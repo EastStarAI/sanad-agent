@@ -141,9 +141,9 @@ general → workspace → conversation. `HookSettingsLoader.load` and
 workspace base and parses the conversation document fresh through the same
 `parseDocument` on every call, so a replaced document applies at the next
 matching event with no restart and no second parser. The hook services
-resolve the workspace path and the conversation document from session
-metadata (`core/di_hooks.dart`); the conversation document is read only
-under the admitted storage key below.
+resolve the workspace path from session metadata and the conversation
+document from the `conversation_hooks` table (`core/di_hooks.dart`); the
+document is never read from session metadata.
 
 Contract constants (Task 720, recorded before implementation):
 
@@ -153,9 +153,11 @@ Contract constants (Task 720, recorded before implementation):
   gateway's own claim — and only then queries `get_capabilities` before
   dispatch; a non-local destination or an Agent without the capability
   fails the command with a clear stderr error and exit `2`, and nothing is
-  sent. An older CLI rejects the unknown `--settings` option with its
-  existing usage error (exit `64`). The in-process standalone runtime is the
-  same build, so it needs no query.
+  sent. The settings run also connects directly (no environment proxy, no
+  followed redirect), so the document cannot leave the machine behind a
+  loopback-looking URL. An older CLI rejects the unknown `--settings`
+  option with its existing usage error (exit `64`). The in-process
+  standalone runtime is the same build, so it needs no query.
 - Reserved metadata key: `conversation_hooks` inside the existing
   `session_metadata` of the `think` command, carrying the validated
   `{"hooks": ...}` document (never a path). No new gateway command, payload
@@ -184,29 +186,30 @@ Contract constants (Task 720, recorded before implementation):
   re-validates the document strictly; an invalid document on an admitted
   turn fails the turn before any model call with the typed refusal
   `invalid_conversation_hooks`. A settings-bearing turn that cannot start
-  directly (its admission disposition is queued or steered) is refused
-  before anything is queued or stored with the typed code
-  `conversation_hooks_busy`; the CLI maps it to exit `2` with one plain
-  sentence. Queued work envelopes and recovery additionally scrub both
-  hooks keys at store/restore (`conversation_hooks_gate.dart`), so a
-  stored or restored row never retains or re-installs a document.
-- Storage: the validated document lives in the existing
-  `sessions.metadata` JSON under the admitted key
-  `conversation_hooks_admitted_v1` — a key only this build's local
-  admission writes, so provenance is the key itself and a generic metadata
-  write (including a pre-upgrade row under the legacy `conversation_hooks`
-  ingress key) can never be read back as hooks; that legacy key is scrubbed
-  on the next metadata save. Creation stores it; a later `--session` run
-  without `--settings` keeps it, with `--settings` replaces it before the
-  stream starts, and `{"hooks": {}}` clears it. Deleting the conversation
-  removes it with the row; forking copies only the notification switch, so
-  a fork starts with no conversation hooks; an Agent restart reads it back.
-  The once-per-process startup/resume gate is not reset by a change: a
-  changed document applies at the next matching event.
-- Projection: `buildSessionPayload` omits both hooks keys, so hook
-  commands are never projected to Clients. Hook commands keep the
-  execution boundary of §4 (user rights, Sanad credentials removed, no
-  approval prompt).
+  directly (its admission disposition is queued or steered, or a manual
+  compaction owns the conversation) is refused at the admission decision
+  point, before anything is queued, steered, or written, with the typed
+  code `conversation_hooks_busy`; the CLI maps it to exit `2` with one
+  plain sentence. Queued work envelopes additionally scrub the ingress key
+  at store (`conversation_hooks_gate.dart`), so a stored row never retains
+  a settings document.
+- Storage: the validated document lives in its own table,
+  `conversation_hooks` (session-keyed, additive migration; sole owner
+  `ConversationHooksRepository`) — never in `sessions.metadata`, which
+  generic writes can populate. Only local admission writes it, so
+  provenance is the table itself; a document planted in session metadata
+  is inert. The ingress key exists only on the turn and is taken out at
+  admission. Creation stores it; a later `--session` run without
+  `--settings` keeps it, with `--settings` replaces it before the stream
+  starts, and `{"hooks": {}}` clears the row. Deleting the conversation
+  removes the row in the same savepoint; forking copies no row, so a fork
+  starts with no conversation hooks; an Agent restart reads it back. The
+  once-per-process startup/resume gate is not reset by a change: a changed
+  document applies at the next matching event.
+- Projection: hook commands are never in session metadata or payloads, so
+  nothing needs projecting away. Hook commands keep the execution
+  boundary of §4 (user rights, Sanad credentials removed, no approval
+  prompt).
 
 ## 3. Conditions and runner seats
 

@@ -172,6 +172,19 @@ delete/fork coverage now runs through real installation in the admission
 integration harness. Live daemon proof (real `sanad run --settings` +
 restart + old-Agent row) remains owed at landing.
 
+Round 3 (final review repair): the document moved out of session
+metadata into its own session-keyed `conversation_hooks` table (additive
+migration, sole owner `ConversationHooksRepository`; only local admission
+writes it, the loader reads only it, deletion removes the row, forks get
+none, `{"hooks": {}}` clears it), and all metadata-era stripping
+(translator, executor, payload builder, admitted key) was removed — the
+ingress key is taken out at admission and goes nowhere else. The busy
+refusal now also fires at the manual-compaction decision point before
+anything is written, and the settings run connects directly (no proxy,
+no redirect; loopback check unchanged). Finding 4 (already-saved nested
+envelope projecting commands) is rejected: no released build ever stored
+such an envelope, so no scrubbing is built for pre-existing rows.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

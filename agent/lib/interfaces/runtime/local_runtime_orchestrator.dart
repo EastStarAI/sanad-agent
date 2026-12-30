@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
+import 'package:sanad_agent/evolution/db/conversation_hooks_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/capabilities/runtime/execution_target_resolver.dart';
@@ -21,7 +22,6 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
-import 'conversation_hooks_gate.dart';
 import 'local_workspace_runtime_service.dart';
 
 /// Typed refusal for a conversation hooks document that an admitted local
@@ -51,7 +51,9 @@ class LocalRuntimeOrchestrator {
     this._workspaceRuntimeService,
     this._runtimeCatalog, {
     RuntimeContextBuilder? runtimeContextBuilder,
-  }) : _runtimeContextBuilder =
+    ConversationHooksRepository? conversationHooksRepository,
+  }) : _conversationHooksRepository = conversationHooksRepository,
+       _runtimeContextBuilder =
            runtimeContextBuilder ?? const RuntimeContextBuilder() {
     _targetResolver = ExecutionTargetResolver(
       workspaceRuntimeService: _workspaceRuntimeService,
@@ -61,6 +63,16 @@ class LocalRuntimeOrchestrator {
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final LocalRuntimeCatalog _runtimeCatalog;
+  final ConversationHooksRepository? _conversationHooksRepository;
+
+  /// The hooks-table owner: injected in production wiring, otherwise the
+  /// shared state behind the registered [SessionManager]. Null only where
+  /// no session store exists, where admission simply writes nowhere.
+  ConversationHooksRepository? get _hooksRepository =>
+      _conversationHooksRepository ??
+      (getIt.isRegistered<SessionManager>()
+          ? ConversationHooksRepository(getIt<SessionManager>().db.state)
+          : null);
   final RuntimeContextBuilder _runtimeContextBuilder;
   late final ExecutionTargetResolver _targetResolver;
 
@@ -99,32 +111,32 @@ class LocalRuntimeOrchestrator {
   }
 
   /// The session metadata one admitted turn persists (Task 720): the one
-  /// admission run, writing the validated document under the admitted key
-  /// only this build's admission can write. A fresh turn builds through
-  /// [buildSessionMetadata]; a resumed turn keeps the stored metadata with
-  /// both hooks keys scrubbed, so an admitted document this turn does not
-  /// replace survives only through the executor's merge over stored
-  /// metadata — never through a turn-carried copy.
+  /// admission run. An admitted document is taken off the turn here and
+  /// written to the `conversation_hooks` table (`{"hooks": {}}` clears the
+  /// row); it never enters the returned metadata. A non-admitted turn
+  /// writes nothing and leaves any stored row untouched.
   Future<Map<String, dynamic>> buildTurnSessionMetadata({
     required String sessionId,
     required String platformId,
     required AgentTurnRequest request,
     required bool isResume,
   }) async {
-    var metadata = isResume
-        ? scrubConversationHooksMetadata(
-            (getIt.isRegistered<SessionManager>()
-                    ? getIt<SessionManager>().getSessionMetadata(sessionId)
-                    : null) ??
-                const <String, dynamic>{},
-          )
+    final metadata = isResume
+        ? (getIt.isRegistered<SessionManager>()
+                  ? getIt<SessionManager>().getSessionMetadata(sessionId)
+                  : null) ??
+              const <String, dynamic>{}
         : await buildSessionMetadata(request, platformId: platformId);
     final admitted = admittedConversationHooks(request, platformId: platformId);
     if (admitted != null) {
-      metadata = {
-        ...metadata,
-        admittedConversationHooksMetadataKey: admitted,
-      };
+      final repository = _hooksRepository;
+      if (repository != null) {
+        if (admitted['hooks'] is Map && (admitted['hooks'] as Map).isEmpty) {
+          repository.clear(sessionId);
+        } else {
+          repository.replace(sessionId, admitted);
+        }
+      }
     }
     return metadata;
   }
@@ -137,16 +149,14 @@ class LocalRuntimeOrchestrator {
     // consumes the daemon-owned one, and the run marker only seeds a new
     // conversation's switch at creation, so a turn never rewrites the durable
     // choice of the conversation it continues.
-    // Both hooks keys are ingress-only: a turn-carried copy never survives
-    // into persisted turn metadata. Admission writes the admitted key in
-    // [buildTurnSessionMetadata] (the single admission run); a turn without
-    // an admitted document leaves the stored one untouched (the executor
-    // merges this map over the stored metadata).
+    // The ingress hooks key is taken out at admission and goes nowhere
+    // else: it never enters persisted turn metadata. The single admission
+    // run in [buildTurnSessionMetadata] writes the validated document to
+    // the hooks table instead.
     final metadata = Map<String, dynamic>.from(request.toMetadata())
       ..remove(compactionCancelPromotedKey)
       ..remove(runCommandTurnMetadataKey)
-      ..remove(conversationHooksMetadataKey)
-      ..remove(admittedConversationHooksMetadataKey);
+      ..remove(conversationHooksMetadataKey);
     final existingSessionMetadata = getIt.isRegistered<SessionManager>()
         ? getIt<SessionManager>().getSessionMetadata(request.sessionId)
         : null;

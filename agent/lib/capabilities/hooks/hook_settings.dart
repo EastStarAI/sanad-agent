@@ -159,19 +159,12 @@ abstract final class HooksConfig {
   static const int maxOutputChars = 50000;
 }
 
-/// The key an admitted local CLI run carries its validated `{"hooks": ...}`
-/// document under (Task 720). It is an ingress-only key: the turn translator
-/// and admission strip it from every incoming turn, and only this build's
-/// local admission writes it into stored session metadata, so a value found
-/// under it was provably written here.
+/// The ingress turn-metadata key a local CLI run carries its validated
+/// `{"hooks": ...}` document under (Task 720). It exists only on the turn:
+/// admission takes it out and writes the document to the
+/// `conversation_hooks` table instead, so nothing stored in session
+/// metadata can ever be read back as hooks.
 const String conversationHooksMetadataKey = 'conversation_hooks';
-
-/// The stored session-metadata key the hook loader reads (Task 720). Only
-/// local admission writes it; generic metadata writes can plant the legacy
-/// [conversationHooksMetadataKey] (kept for pre-upgrade rows) but never
-/// this key, so provenance is the key itself.
-const String admittedConversationHooksMetadataKey =
-    'conversation_hooks_admitted_v1';
 
 /// The one strict-validation failure shape: a value-free reason, never hook
 /// command text and never the offending user-supplied name.

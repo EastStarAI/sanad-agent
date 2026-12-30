@@ -1,11 +1,11 @@
 import 'package:get_it/get_it.dart';
 
-import '../capabilities/hooks/hook_settings.dart';
 import '../capabilities/hooks/lifecycle_hooks.dart';
 import '../capabilities/hooks/session_start_hooks.dart';
 import '../capabilities/hooks/tool_hooks.dart';
 import '../capabilities/hooks/turn_hooks.dart';
 import '../core/models/message.dart';
+import '../evolution/db/conversation_hooks_repository.dart';
 import '../evolution/session_manager.dart';
 import '../interfaces/gateway_manager.dart';
 
@@ -38,14 +38,16 @@ void registerHookServices(GetIt getIt) {
     return path.isEmpty ? null : path;
   }
 
-  // Provenance is the key: only local admission writes the admitted key,
-  // so a document under the legacy key (a pre-upgrade row or any generic
-  // metadata write) is never read back as hooks.
+  // Provenance is the table: only local admission writes a
+  // `conversation_hooks` row, so a document planted in session metadata
+  // (a pre-upgrade row or any generic metadata write) is never read back
+  // as hooks. Conversations without hooks pay no second metadata read —
+  // this resolver never touches session metadata at all.
   Map<String, dynamic>? hookConversationHooksFor(String sessionId) {
-    final document = sessionMetadataFor(
-      sessionId,
-    )?[admittedConversationHooksMetadataKey];
-    return document is Map ? Map<String, dynamic>.from(document) : null;
+    if (!getIt.isRegistered<SessionManager>()) return null;
+    return ConversationHooksRepository(
+      getIt<SessionManager>().db.state,
+    ).documentFor(sessionId);
   }
 
   void publishHookEntry(String sessionId, Message message) {

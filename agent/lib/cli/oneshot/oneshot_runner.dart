@@ -351,6 +351,7 @@ class OneshotRunner {
           } else {
             activeClient = await LocalGatewayClientConnector.connectVerified(
               verifiedDiscovery!,
+              forceDirectTransport: conversationHooks != null,
             );
           }
           shouldDisposeClient = true;
@@ -573,7 +574,10 @@ class OneshotRunner {
             }
 
             reconnectedClient =
-                await LocalGatewayClientConnector.connectVerified(probeResult);
+                await LocalGatewayClientConnector.connectVerified(
+                  probeResult,
+                  forceDirectTransport: conversationHooks != null,
+                );
             break;
           } on GatewayDiscoveryException catch (e) {
             if (e.code == 'home_identity_mismatch') {

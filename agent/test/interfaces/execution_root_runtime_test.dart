@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:mockito/mockito.dart';
 import 'package:path/path.dart' as p;
-import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -193,34 +192,16 @@ void main() {
         'conversation_hooks': document,
       };
 
-      test('keeps a valid document only on an owner local CLI turn, under '
-          'the admitted key', () async {
+      test('takes a valid document out of an owner local CLI turn: the '
+          'returned metadata never carries it', () async {
         for (final platformId in ['local_gateway', 'standalone_cli']) {
           final metadata = await admit(gated(), platformId: platformId);
           expect(
-            metadata[admittedConversationHooksMetadataKey],
-            validDocument,
-            reason: platformId,
-          );
-          expect(
             metadata,
-            isNot(contains(conversationHooksMetadataKey)),
+            isNot(contains('conversation_hooks')),
             reason: platformId,
           );
         }
-      });
-
-      test('never trusts the admitted key when a turn carries it directly', () async {
-        final metadata = await admit({
-          'run_command': true,
-          CommandAuthority.payloadKey: 'owner',
-          admittedConversationHooksMetadataKey: validDocument,
-        }, platformId: 'local_gateway');
-        expect(
-          metadata,
-          isNot(contains(admittedConversationHooksMetadataKey)),
-        );
-        expect(metadata, isNot(contains(conversationHooksMetadataKey)));
       });
 
       test('strips the key from every non-CLI or non-owner turn', () async {
@@ -238,12 +219,7 @@ void main() {
           final result = await admit(metadata, platformId: platformId);
           expect(
             result,
-            isNot(contains(conversationHooksMetadataKey)),
-            reason: '$platformId $metadata',
-          );
-          expect(
-            result,
-            isNot(contains(admittedConversationHooksMetadataKey)),
+            isNot(contains('conversation_hooks')),
             reason: '$platformId $metadata',
           );
         }
@@ -253,10 +229,7 @@ void main() {
           gated(document: const {'hooks': 'nope'}),
           platformId: 'sanad_gateway',
         );
-        expect(
-          stripped,
-          isNot(contains(admittedConversationHooksMetadataKey)),
-        );
+        expect(stripped, isNot(contains('conversation_hooks')));
       });
 
       test('refuses an invalid document on an admitted turn with the '

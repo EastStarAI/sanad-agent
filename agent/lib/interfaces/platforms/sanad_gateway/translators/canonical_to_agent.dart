@@ -1,6 +1,4 @@
-import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
-import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/models/message.dart';
@@ -197,19 +195,12 @@ class CanonicalToAgent {
     final authority = CommandAuthority.fromStamped(
       payload[CommandAuthority.payloadKey],
     );
-    // Conversation hooks are set only by an admitted local CLI run
-    // (Task 720): the platform is assigned by the receiving transport and
-    // the authority was overwritten at ingress, so a cloud payload cannot
-    // pass by forging either the marker or the reserved key. The turn
-    // orchestrator re-checks the same gate and re-validates the document.
-    final admitted =
-        platformId == 'local_gateway' &&
-        authority.isOwner &&
-        sessionMetadata[runCommandTurnMetadataKey] == true;
-    if (!admitted) sessionMetadata.remove(conversationHooksMetadataKey);
-    // The admitted (stored) key is written only by local admission; a
-    // turn-carried copy is never trusted.
-    sessionMetadata.remove(admittedConversationHooksMetadataKey);
+    // Conversation hooks (Task 720): the ingress key rides the turn only
+    // to admission, which admits it solely for an owner local CLI run
+    // (platform assigned by the receiving transport, authority overwritten
+    // at ingress) and writes the validated document to the hooks table —
+    // never back into session metadata. A forged copy elsewhere is taken
+    // out at admission and the turn proceeds without hooks.
     // The promoted-batch marker is daemon-owned; a client never sets it.
     return CommandAuthority.stampTurnMetadata({
         ...sessionMetadata,

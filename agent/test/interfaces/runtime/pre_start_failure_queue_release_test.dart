@@ -41,6 +41,7 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/conversation_hooks_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/session_fork_commit_repository.dart';
@@ -505,11 +506,11 @@ void main() {
       'conversation_hooks': document,
     };
 
-    Object? storedHooks(String sessionId) => sessions
-        .getSessionMetadata(sessionId)?[admittedConversationHooksMetadataKey];
-
-    Object? storedLegacyHooks(String sessionId) => sessions
-        .getSessionMetadata(sessionId)?[conversationHooksMetadataKey];
+    // Round 3: the document lives in its own table, never in metadata.
+    ConversationHooksRepository hooksRepo() =>
+        ConversationHooksRepository(state);
+    Object? storedHooks(String sessionId) =>
+        hooksRepo().documentFor(sessionId);
 
     test('an invalid admitted document fails the turn with the typed '
         'invalid_conversation_hooks refusal before any model call', () async {
@@ -607,15 +608,15 @@ void main() {
         ),
       );
       await terminalFor('req-hooks-clear');
-      expect(storedHooks(sessionId), const {'hooks': {}});
+      expect(storedHooks(sessionId), isNull, reason: '{} clears the row');
     });
 
-    test('a legacy-key document stored by an older build never runs and '
-        'is scrubbed on the next turn', () async {
+    test('a document planted in session metadata by a generic write never '
+        'runs: the loader reads only the hooks table', () async {
       const sessionId = 's-hooks-poison';
       await createSession(sessionId);
       // Simulate a pre-upgrade Agent (or any generic metadata write) that
-      // persisted an arbitrary document under the legacy key.
+      // persisted an arbitrary document under the legacy metadata key.
       sessions.saveSessionMetadata(sessionId, {
         ...?sessions.getSessionMetadata(sessionId),
         conversationHooksMetadataKey: validDocument,
@@ -628,7 +629,10 @@ void main() {
 
       expect(done.message.content, contains('ok'));
       expect(storedHooks(sessionId), isNull);
-      expect(storedLegacyHooks(sessionId), isNull);
+      expect(
+        sessions.getSessionMetadata(sessionId),
+        isNot(contains('conversation_hooks_admitted_v1')),
+      );
     });
 
     test('a settings-bearing turn on a busy conversation is refused before '
@@ -660,7 +664,41 @@ void main() {
         isNull,
       );
       expect(storedHooks(sessionId), isNull);
-      expect(storedLegacyHooks(sessionId), isNull);
+    });
+
+    test('a settings-bearing turn during a running manual compaction is '
+        'refused before anything is written', () async {
+      const sessionId = 's-hooks-compact';
+      await createSession(sessionId);
+      orchestrator.debugEnterCompactionBarrier(sessionId);
+      try {
+        await orchestrator.handleEvent(
+          think(
+            sessionId,
+            'req-hooks-compact',
+            platformId: 'local_gateway',
+            extraMetadata: cliMetadata(validDocument),
+          ),
+        );
+        final refused = await terminalFor('req-hooks-compact');
+        expect(
+          refused.message.metadata?['error_code'],
+          'conversation_hooks_busy',
+        );
+      } finally {
+        orchestrator.debugExitCompactionBarrier(sessionId);
+      }
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-hooks-compact'),
+        isNull,
+      );
+      expect(
+        SessionMessageRepository(state).getMessages(sessionId),
+        isEmpty,
+        reason: 'nothing is written for a refused turn',
+      );
+      expect(storedHooks(sessionId), isNull);
     });
 
     test('a restored queued row cannot re-install hooks from its stored '
@@ -681,7 +719,6 @@ void main() {
               'payload': {
                 'session_metadata': {
                   conversationHooksMetadataKey: validDocument,
-                  admittedConversationHooksMetadataKey: validDocument,
                 },
               },
             },
@@ -698,7 +735,6 @@ void main() {
 
       expect(adapter.calls, greaterThanOrEqualTo(1));
       expect(storedHooks(sessionId), isNull);
-      expect(storedLegacyHooks(sessionId), isNull);
     });
 
     test('fork does not inherit installed hooks and delete removes them '
@@ -731,23 +767,17 @@ void main() {
         targetTurnId: lastIdentity.turnId,
       );
       expect(forkResult.outcome, SessionForkOutcome.accepted);
-      final childMetadata = sessions.getSessionMetadata(
-        forkResult.child!.sessionId,
-      );
       expect(
-        childMetadata,
-        isNot(contains(admittedConversationHooksMetadataKey)),
+        hooksRepo().documentFor(forkResult.child!.sessionId),
+        isNull,
+        reason: 'a fork gets no hooks row',
       );
-      expect(childMetadata, isNot(contains(conversationHooksMetadataKey)));
-      final parentAfterFork = sessions.getSessionMetadata(sessionId);
-      expect(
-        parentAfterFork?[admittedConversationHooksMetadataKey],
-        validDocument,
-      );
+      expect(storedHooks(sessionId), validDocument);
 
       sessions.deleteSession(sessionId);
       expect(sessions.getSessionRecord(sessionId), isNull);
       expect(sessions.getSessionMetadata(sessionId), isNull);
+      expect(storedHooks(sessionId), isNull);
     });
   });
 
