@@ -87,8 +87,9 @@ class CompactionEngineRequest {
     this.outputReservationSource,
   });
 
-  /// This request with PreCompact hook instructions for the summary pass.
-  CompactionEngineRequest withPreCompactInstructions(String instructions) {
+  /// This request with or without PreCompact instructions for the summary pass.
+  CompactionEngineRequest withPreCompactInstructions(String? instructions) {
+    if (instructions == preCompactInstructions) return this;
     return CompactionEngineRequest(
       compactionId: compactionId,
       sessionId: sessionId,

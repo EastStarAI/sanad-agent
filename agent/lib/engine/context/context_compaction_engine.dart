@@ -737,7 +737,7 @@ class ContextCompactionEngine {
         // provider reserves; it would be rejected or truncated, so go
         // straight to the bounded chunk/reduce recovery (Task 118b).
         return _generateRecoverySummary(
-          request: request,
+          originalRequest: request,
           provider: provider,
           source: prunedSource,
           anchors: anchors,
@@ -809,7 +809,7 @@ class ContextCompactionEngine {
           ));
           if (attempts == 0) {
             return _generateRecoverySummary(
-              request: request,
+              originalRequest: request,
               provider: provider,
               source: prunedSource,
               anchors: anchors,
@@ -1123,7 +1123,7 @@ class ContextCompactionEngine {
   /// summary) are reduced in budget-packed batches until one summary remains.
   /// An overflowing chunk is split at most once.
   Future<_GeneratedSummary> _generateRecoverySummary({
-    required CompactionEngineRequest request,
+    required CompactionEngineRequest originalRequest,
     required ProviderProjectionCompactionSummarizer provider,
     required List<IndexedConversationMessage> source,
     required List<CompactionContinuityAnchor> anchors,
@@ -1131,6 +1131,10 @@ class ContextCompactionEngine {
     required RequestPressureSnapshot pressure,
     Map<String, dynamic> presend = const {},
   }) async {
+    CompactionSummaryPrompt.warnAdditionalDroppedForRecovery(
+      originalRequest.preCompactInstructions,
+    );
+    final request = originalRequest.withPreCompactInstructions(null);
     final policy = _recoveryPolicy;
     final ledger = List<CompactionSummarizationAttemptRecord>.from(initialLedger);
     final decision = <String, dynamic>{
@@ -1193,12 +1197,9 @@ class ContextCompactionEngine {
         .where((message) => message.role == MessageRole.system)
         .toList(growable: false);
     final chunkInstruction = CompactionSummaryPrompt.buildJsonInstruction(
-        additionalInstructions: request.preCompactInstructions,
       partial: true,
     );
-    final finalInstruction = CompactionSummaryPrompt.buildJsonInstruction(
-        additionalInstructions: request.preCompactInstructions,
-      );
+    final finalInstruction = CompactionSummaryPrompt.buildJsonInstruction();
     final instructionTokens = CompactionTokenEstimator.estimateText(
       chunkInstruction.length > finalInstruction.length
           ? chunkInstruction
@@ -1461,7 +1462,6 @@ class ContextCompactionEngine {
           ),
         ));
         instruction = CompactionSummaryPrompt.buildJsonInstruction(
-        additionalInstructions: request.preCompactInstructions,
           missingFields: continuity.missingAnchors,
           partial: anchors.isEmpty,
         );
@@ -1518,7 +1518,6 @@ class ContextCompactionEngine {
           ),
         ));
         instruction = CompactionSummaryPrompt.buildJsonInstruction(
-        additionalInstructions: request.preCompactInstructions,
           missingFields: CompactionInternalSummary.requiredSectionKeys,
           partial: anchors.isEmpty,
         );
@@ -1586,7 +1585,6 @@ class ContextCompactionEngine {
           ),
         ));
         instruction = CompactionSummaryPrompt.buildJsonInstruction(
-        additionalInstructions: request.preCompactInstructions,
           missingFields: CompactionInternalSummary.requiredSectionKeys,
           typeMismatches: mismatch?.fields ?? const [],
           partial: anchors.isEmpty,

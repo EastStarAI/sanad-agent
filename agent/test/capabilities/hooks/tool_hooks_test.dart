@@ -354,7 +354,7 @@ void main() {
           'password': 'hunter2hunter2',
           'Authorization': 'Bearer abcdef123456',
           'secret': 'shhvalue123456',
-          'x-api-key': 'headerkey123456',
+          'x-api-key': 'headerheader',
           'nested': {'api_key': 'nestedopaque123'},
           'normal': 'visible-value',
         },
@@ -367,7 +367,7 @@ void main() {
         'hunter2hunter2',
         'abcdef123456',
         'shhvalue123456',
-        'headerkey123456',
+        'headerheader',
         'nestedopaque123',
       ]) {
         expect(text, isNot(contains(secret)), reason: secret);
@@ -384,11 +384,11 @@ void main() {
       final outcome = await service().runPreToolUse(
         sessionId: 's-pre-secret',
         toolName: 'shell_execute',
-        toolInput: const {'token': 'preopaque123456', 'command': 'ls'},
+        toolInput: const {'token': 'hiddenhidden', 'command': 'ls'},
       );
       expect(outcome.denied, isFalse);
       final stdin = captured.readAsStringSync();
-      expect(stdin, isNot(contains('preopaque123456')));
+      expect(stdin, isNot(contains('hiddenhidden')));
       expect(stdin, contains('"token":"***"'));
       expect(stdin, contains('"command":"ls"'));
     });
