@@ -1033,10 +1033,12 @@ class FakeConversationRepository
   Future<List<CanonicalEvent>> openSessionHistory(
     DeviceConfig agent,
     String sessionId,
-  ) async {
+  ) {
     openedHistorySessionIds.add(sessionId);
-    await onLoadSessionHistory?.call(agent, sessionId);
-    return const [];
+    // An opening read is still a history load: delegate so subclass load
+    // overrides (gates, failure switches) and the loaded-history record
+    // observe it exactly once, as the real repository's read does.
+    return loadSessionHistory(agent, sessionId);
   }
 
   @override
@@ -1044,12 +1046,9 @@ class FakeConversationRepository
     DeviceConfig agent,
     String sessionId,
     String anchorEventId,
-  ) async {
+  ) {
     openedHistorySessionIds.add(sessionId);
-    loadedAnchorRequests.add((sessionId, anchorEventId));
-    final handler = loadAnchoredHistoryHandler;
-    if (handler != null) return handler(agent, sessionId, anchorEventId);
-    return currentMessages(agent);
+    return loadAnchoredSessionHistory(agent, sessionId, anchorEventId);
   }
 
   @override

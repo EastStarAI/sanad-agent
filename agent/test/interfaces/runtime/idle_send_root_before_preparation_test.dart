@@ -266,7 +266,40 @@ String _normalize(String raw, TurnTraceTestHarness harness) {
   var out = raw;
   out = out.replaceAll(harness.sessionId, '<session>');
   out = out.replaceAll(harness.workspaceId, '<workspace>');
-  out = out.replaceAll(harness.tempDir.path, '<home>');
+  // Machine-dependent paths appear raw and, on Windows, JSON-escaped; the
+  // temp root also appears resolved (/private/... on macOS). Replace every
+  // form of the temp root and of this machine's home directory so the bytes
+  // compare identically on any host. Everything else stays byte-exact.
+  final tempPaths = <String>{harness.tempDir.path};
+  try {
+    tempPaths.add(Directory(harness.tempDir.path).resolveSymbolicLinksSync());
+  } catch (_) {}
+  if (Platform.isMacOS && harness.tempDir.path.startsWith('/var/')) {
+    tempPaths.add('/private${harness.tempDir.path}');
+  }
+  final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+  final needles = <String>[
+    ...tempPaths,
+    if (home != null && home.isNotEmpty) home,
+  ]..sort((a, b) => b.length.compareTo(a.length));
+  for (final needle in needles) {
+    out = out.replaceAll(needle, '<home>');
+    out = out.replaceAll(needle.replaceAll(r'\', r'\\'), '<home>');
+  }
+  out = out.replaceAll(r'\\workspace', '/workspace');
+  out = out.replaceAll(RegExp(r'Host: [^\\]*'), 'Host: <host>');
+  // OS-conditional hint paragraphs (Windows hostname note and cmd shell
+  // hint, WSL hint) are machine-dependent like the Host line; the baseline
+  // was captured without them, so drop them in the captured bytes too.
+  out = out.replaceAll(RegExp(r'\\nNote: on Windows,.*?never the hostname\.'), '');
+  out = out.replaceAll(
+    RegExp(r'\\n\\nShell: on this Windows host.*?installed and available in PATH\.'),
+    '',
+  );
+  out = out.replaceAll(
+    RegExp(r'\\n\\nYou are running inside WSL.*?username if needed\.'),
+    '',
+  );
   out = out.replaceAll(RegExp(r'Date: \d{4}-\d{2}-\d{2}'), 'Date: <date>');
   return out;
 }

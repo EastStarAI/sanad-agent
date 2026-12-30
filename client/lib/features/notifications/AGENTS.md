@@ -202,7 +202,8 @@ This contract applies to `client/lib/features/notifications/`.
   attention-state listener; desktop is unchanged.
 - Never suppress a local ask because "push is active" (the phone cannot know
   relay configuration, token liveness, or provider delivery). Durable bounded
-  ask event-id dedupe (`notifications_seen_ask_event_ids`, cleared on
+  event-id dedupe (`notifications_seen_event_ids`; the legacy
+  `notifications_seen_ask_event_ids` key is read once and migrated, cleared on
   logout/account switch) prevents dismissed asks from re-notifying after
   restart; the record is persisted on desktop as well, so a desktop restarted
   inside the escalation window stays as silent as a phone.
