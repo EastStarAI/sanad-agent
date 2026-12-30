@@ -408,9 +408,15 @@ recognized checkpoint, with a tool still executing, or — only until the freeze
 expires — with a provider request in flight. A provider request is never cut by
 an ordinary restart: it is awaited beyond the two minutes, also when tools and
 provider requests are both open, and only an explicit force cancels it. A
-durable interactive wait is not a blocker, a held tool that never started is
-not a blocker, and the requesting tool call is never a blocker of its own
-restart, which is what lets the Agent restart itself mid-session. Only an explicit force requests the forced outcome;
+durable answer or approval wait is not a blocker and is excluded per call,
+also when it shares a parallel batch with a running command: the restart
+neither waits for it nor cancels it, and the question stays open and answerable
+once after the restart. A held tool that never started is not a blocker, and
+the requesting tool call is never a blocker of its own restart, which is what
+lets the Agent restart itself mid-session. A command approved from a restored
+permission card registers a foreground task through the active run's scope,
+exactly like a batch call, so the freeze deadline stops it through its
+execution owner. Only an explicit force requests the forced outcome;
 the supervisor's own manual restart (`r` in the Agent terminal) leaves the child
 running when the request is rejected or unavailable. A rejected restart must
 never leave the runtime down, and an accepted one must never degrade into an

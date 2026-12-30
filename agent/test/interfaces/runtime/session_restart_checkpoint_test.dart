@@ -213,10 +213,7 @@ void main() {
           .waitForControlledRestartCheckpoint(timeout: Duration.zero);
 
       expect(result.isSafe, isFalse);
-      expect(result.blockers.single.toolCallIds, [
-        'permission-tool-call',
-        'unowned-tool-call',
-      ]);
+      expect(result.blockers.single.toolCallIds, ['unowned-tool-call']);
     },
   );
 

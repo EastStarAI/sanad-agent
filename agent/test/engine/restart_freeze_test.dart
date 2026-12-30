@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_user_input.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
@@ -14,11 +15,16 @@ import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/runtime/tool_start_freeze.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:test/test.dart';
 
 class _Adapter implements LLMAdapter {
@@ -101,6 +107,132 @@ class _GateTool extends BaseTool {
     ToolContext? context,
   }) async => ToolExecutionResult.text(await execute(args, context: context));
 }
+
+/// A command that stays running until its execution scope is cancelled, then
+/// reports what the shell reports for that cancellation reason.
+class _RunningCommandTool extends BaseTool {
+  _RunningCommandTool(this._name);
+
+  final String _name;
+  final Completer<void> started = Completer<void>();
+  int calls = 0;
+
+  static const String restartInterrupted =
+      'The command was interrupted when the restart freeze expired. '
+      'Its outcome is unknown. Check whether the command took effect '
+      'before running it again.';
+
+  @override
+  bool get backgroundCapable => true;
+
+  @override
+  bool get restartReplaySafe => true;
+
+  @override
+  ToolSchema get schema =>
+      ToolSchema(name: _name, description: 'running command', parameters: const {});
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    calls++;
+    if (!started.isCompleted) started.complete();
+    final scope = context?.cancellationScope;
+    if (scope == null) {
+      // No execution scope: nothing can stop this command.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      return 'ran without a cancellable owner';
+    }
+    await scope.whenCancelled;
+    return scope.reason == RunCancellationReason.restart
+        ? restartInterrupted
+        : 'The command was interrupted.';
+  }
+
+  @override
+  Future<ToolExecutionResult> executeResult(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => ToolExecutionResult.text(await execute(args, context: context));
+}
+
+/// A call that waits durably for an answer the way a permission card or
+/// question does: it persists an awaiting checkpoint and stays parked until
+/// the answer arrives or its own execution scope is cancelled.
+class _DurableWaitTool extends BaseTool {
+  _DurableWaitTool(this._name, this._checkpoints);
+
+  final String _name;
+  final SuspendedCheckpointStore _checkpoints;
+  final Completer<void> started = Completer<void>();
+  final Completer<String> _answer = Completer<String>();
+  int calls = 0;
+  bool cancelled = false;
+
+  @override
+  bool get backgroundCapable => true;
+
+  @override
+  ToolSchema get schema => ToolSchema(
+    name: _name,
+    description: 'durable wait',
+    parameters: const {},
+  );
+
+  void answer(String value) {
+    if (!_answer.isCompleted) _answer.complete(value);
+  }
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    calls++;
+    final now = DateTime.now().toUtc();
+    final sessionId = context?.sessionId ?? 'default';
+    final toolCallId = context?.toolCallId ?? 'call';
+    await _checkpoints.save(
+      SuspendedCheckpoint(
+        checkpointId: '$toolCallId-checkpoint',
+        sessionId: sessionId,
+        requestId: '$toolCallId-request',
+        toolCallId: toolCallId,
+        toolName: _name,
+        status: 'awaiting_permission',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    if (!started.isCompleted) started.complete();
+    final scope = context?.cancellationScope;
+    if (scope == null) return _answer.future;
+    final outcome = await Future.any<Object?>([
+      _answer.future,
+      scope.whenCancelled.then((_) => null),
+    ]);
+    if (outcome == null) {
+      cancelled = true;
+      throw const InteractiveInputCancelled('The wait was cancelled.');
+    }
+    return outcome as String;
+  }
+
+  @override
+  Future<ToolExecutionResult> executeResult(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => ToolExecutionResult.text(await execute(args, context: context));
+}
+
+AgentResponse _callsReply(List<ToolCall> calls) => AgentResponse(
+  message: Message(role: MessageRole.assistant, toolCalls: calls),
+  isToolCall: true,
+);
 
 AgentResponse _toolReply(List<String> calls) => AgentResponse(
   message: Message(
@@ -433,6 +565,188 @@ void main() {
       await streaming;
 
       expect(second.calls, 1);
+    },
+  );
+
+  test(
+    'a command approved from a restored permission card is stopped by the '
+    'restart like any other running command',
+    () async {
+      final persisted = PersistedRuntimeStateRepository.fromState(stateDb);
+      GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+      GetIt.I.registerSingleton<SessionManager>(sessionManager);
+      final backgroundRegistry = ToolBackgroundRegistry(
+        repository: persisted.backgroundTasks,
+      );
+      GetIt.I.registerSingleton<ToolBackgroundRegistry>(backgroundRegistry);
+      final registry = ToolsRegistry();
+      final command = _RunningCommandTool('run_command');
+      registry.registerTool(command);
+      final session = sessionManager.createSession('model-restored-card');
+      final sessionId = session.sessionId;
+      final runner = AgentRunner(
+        _Adapter([
+          () async => AgentResponse(
+            message: Message(role: MessageRole.assistant, content: 'done'),
+          ),
+        ]),
+        registry,
+        sessionManager,
+        existingSessionId: sessionId,
+      );
+      runner.attachCancellationScope(
+        RunCancellationScope(
+          sessionId: sessionId,
+          runId: 'run-restored',
+          workItemId: null,
+          generation: 1,
+        ),
+      );
+
+      final streaming = runner
+          .resumeAfterToolCall(
+            toolCallId: 'approved-call',
+            toolName: 'run_command',
+            arguments: const {},
+          )
+          .toList();
+      await command.started.future;
+
+      expect(
+        backgroundRegistry.taskForToolCall(sessionId, 'approved-call'),
+        isNotNull,
+      );
+
+      final orchestrator = SessionRunOrchestrator();
+      await orchestrator.quiesceToolsForRestart(
+        stopBlockers: [
+          ControlledRestartBlocker(
+            sessionId: sessionId,
+            toolCallIds: const ['approved-call'],
+            checkpointRecognized: true,
+          ),
+        ],
+      );
+      await streaming;
+
+      expect(command.calls, 1);
+      final results = runner.history
+          .where(
+            (message) =>
+                message.role == MessageRole.tool &&
+                message.toolCallId == 'approved-call',
+          )
+          .toList();
+      expect(results, hasLength(1));
+      expect(results.single.content, contains('restart freeze expired'));
+      expect(results.single.content, contains('outcome is unknown'));
+    },
+  );
+
+  test(
+    'a durable wait is left out per call when it shares a parallel batch '
+    'with a running command',
+    () async {
+      final persisted = PersistedRuntimeStateRepository.fromState(stateDb);
+      GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+      GetIt.I.registerSingleton<SessionManager>(sessionManager);
+      final checkpointStore = SuspendedCheckpointStore(
+        sessionManager: sessionManager,
+      );
+      GetIt.I.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
+      final backgroundRegistry = ToolBackgroundRegistry(
+        repository: persisted.backgroundTasks,
+      );
+      GetIt.I.registerSingleton<ToolBackgroundRegistry>(backgroundRegistry);
+
+      final session = sessionManager.createSession('model-mixed-batch');
+      final sessionId = session.sessionId;
+      persisted.executionState.enqueueWorkItem(
+        workItemId: 'mixed-work',
+        sessionId: sessionId,
+        state: SessionWorkState.running,
+        continuationMetadata: const {
+          'checkpoint_kind': AgentRunner.checkpointKindAfterToolResult,
+        },
+      );
+
+      final registry = ToolsRegistry();
+      // Parallel-safe tool names so the batch runs both calls at once.
+      final command = _RunningCommandTool('web_search');
+      final ask = _DurableWaitTool('web_fetch', checkpointStore);
+      registry.registerTool(command);
+      registry.registerTool(ask);
+      final runner = AgentRunner(
+        _Adapter([
+          () async => _callsReply([
+            ToolCall(id: 'command-call', name: 'web_search', arguments: const {}),
+            ToolCall(id: 'question-call', name: 'web_fetch', arguments: const {}),
+          ]),
+          () async => AgentResponse(
+            message: Message(role: MessageRole.assistant, content: 'done'),
+          ),
+        ]),
+        registry,
+        sessionManager,
+        existingSessionId: sessionId,
+      );
+      final orchestrator = SessionRunOrchestrator();
+      orchestrator.adoptPersistedSuspendedRun(
+        sessionId: sessionId,
+        workItemId: 'mixed-work',
+        runId: 'mixed-run',
+        generation: 1,
+        agentRunner: runner,
+      );
+
+      final streaming = runner.streamMessage('start').toList();
+      await Future.wait([command.started.future, ask.started.future]);
+      await orchestrator.beginControlledRestartDrain();
+
+      final checkpoint = await orchestrator.waitForControlledRestartCheckpoint(
+        timeout: Duration.zero,
+      );
+      expect(checkpoint.isSafe, isFalse);
+      expect(checkpoint.blockers.single.toolCallIds, ['command-call']);
+
+      final stopwatch = Stopwatch()..start();
+      await orchestrator.quiesceToolsForRestart(
+        stopBlockers: checkpoint.blockers,
+      );
+      stopwatch.stop();
+
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(ask.cancelled, isFalse);
+      expect(
+        (await checkpointStore.listAwaitingPermission())
+            .map((checkpoint) => checkpoint.toolCallId),
+        contains('question-call'),
+      );
+      expect(command.calls, 1);
+
+      ask.answer('the answer');
+      orchestrator.cancelControlledRestartDrain();
+      await streaming;
+
+      expect(command.calls, 1);
+      expect(ask.calls, 1);
+      final results = runner.history
+          .where((message) => message.role == MessageRole.tool)
+          .toList();
+      expect(
+        results
+            .where((message) => message.toolCallId == 'command-call')
+            .single
+            .content,
+        contains('restart freeze expired'),
+      );
+      expect(
+        results
+            .where((message) => message.toolCallId == 'question-call')
+            .single
+            .content,
+        'the answer',
+      );
     },
   );
 }
