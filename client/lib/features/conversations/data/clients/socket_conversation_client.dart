@@ -271,8 +271,17 @@ class SocketConversationClient
   }
 
   @override
-  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) =>
-      _commands!.deleteQueuedMessage(requestId: requestId, sessionId: sessionId);
+  Future<String?> deleteQueuedMessage({
+    required String requestId,
+    required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) => _commands!.deleteQueuedMessage(
+    requestId: requestId,
+    sessionId: sessionId,
+    commandRequestId: commandRequestId,
+    recoveryOwnerToken: recoveryOwnerToken,
+  );
 
   @override
   Future<String?> cancelPendingSteer({

@@ -5,6 +5,8 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -297,6 +299,122 @@ void main() {
       sent,
       [text],
       reason: 'the next Enter sends the recovered text instead of nothing',
+    );
+  });
+
+  // Card 698 round 2: text typed just before a queued delete recovery lands
+  // must survive it, and the recovery must arrive with it — whichever of the
+  // 500 ms draft save and the recovery comes first.
+  Future<void> pumpPanelWithMarkedDraft(tester) async {
+    final session = Session(
+      id: sessionId,
+      title: 'Session',
+      deviceId: agent.id,
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    conversationRepository.seedSessions(agent, [session]);
+    await sessionCubit.selectSession(session);
+    cacheRepository.setSessionDraft(
+      agent.id,
+      sessionId,
+      ConversationDraft(
+        text: 'saved words',
+        workspaceId: null,
+        providerId: null,
+        model: null,
+        thinkingMode: null,
+        permissionMode: null,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+    await cacheRepository.markStopRecoveryPendingAndFlush(
+      agent.id,
+      sessionId,
+      'cmd-queued-delete-1',
+      ownerToken: 'owner-1',
+    );
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: messagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(
+        sessionId: sessionId,
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+      ),
+    );
+    await tester.pump();
+  }
+
+  void emitQueuedDeleteRecovery() {
+    conversationRepository.emitStopRecovery(
+      StopDraftRecovery(
+        sessionId: sessionId,
+        stopRequestId: 'cmd-queued-delete-1',
+        recoveryReason: 'pending_delete',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'req-queued-1',
+            source: 'queued',
+            text: 'recovered queued words',
+            receivedAt: null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> settleRecovery(tester) async {
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+  }
+
+  testWidgets('recovery inside the draft-save debounce keeps typed text and recovered text', (tester) async {
+    await pumpPanelWithMarkedDraft(tester);
+
+    // The user types (the 500 ms save is now pending) ...
+    await tester.enterText(find.byKey(const Key('chat_input')), 'saved words typed just now');
+    // ... and the queued-delete recovery lands before that save fires.
+    emitQueuedDeleteRecovery();
+    await settleRecovery(tester);
+    // The pending save now fires; it must not overwrite the recovery.
+    await tester.pump(const Duration(milliseconds: 600));
+    await settleRecovery(tester);
+
+    final draft = cacheRepository.sessionDraft(agent.id, sessionId)!;
+    expect(draft.text, contains('recovered queued words'));
+    expect(draft.text, contains('typed just now'));
+    expect(draft.stopRecoveryOwnerTokens['cmd-queued-delete-1'], 'owner-1');
+    expect(draft.appliedStopRecoveryIds, contains('cmd-queued-delete-1'));
+    expect(
+      conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'],
+      'owner-1',
+    );
+    final field = tester.widget<TextField>(find.byKey(const Key('chat_input')));
+    expect(field.controller!.text, contains('recovered queued words'));
+    expect(field.controller!.text, contains('typed just now'));
+  });
+
+  testWidgets('a draft save before recovery keeps the owner marker so recovery applies', (tester) async {
+    await pumpPanelWithMarkedDraft(tester);
+
+    await tester.enterText(find.byKey(const Key('chat_input')), 'saved words typed just now');
+    // The 500 ms save wins this time; it must not erase the owner marker.
+    await tester.pump(const Duration(milliseconds: 600));
+
+    emitQueuedDeleteRecovery();
+    await settleRecovery(tester);
+
+    final draft = cacheRepository.sessionDraft(agent.id, sessionId)!;
+    expect(draft.text, contains('recovered queued words'));
+    expect(draft.text, contains('typed just now'));
+    expect(
+      conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'],
+      'owner-1',
     );
   });
 }

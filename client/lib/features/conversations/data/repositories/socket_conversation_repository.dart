@@ -276,7 +276,14 @@ class SocketConversationRepository
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
-  }) => _clientFor(agent).deleteQueuedMessage(requestId: requestId, sessionId: sessionId);
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) => _clientFor(agent).deleteQueuedMessage(
+    requestId: requestId,
+    sessionId: sessionId,
+    commandRequestId: commandRequestId,
+    recoveryOwnerToken: recoveryOwnerToken,
+  );
 
   @override
   Future<String?> cancelPendingSteer(
