@@ -52,6 +52,7 @@ void main() {
   late List<String> wakes;
   late Map<String, void Function()> compactionRetries;
   late List<CanonicalEvent> published;
+  late List<String> settledNotifications;
   late BackgroundResultDeliveryService delivery;
   late int serializationRuns;
   void Function()? onWake;
@@ -72,6 +73,7 @@ void main() {
     wakes = [];
     compactionRetries = {};
     published = [];
+    settledNotifications = [];
     onWake = null;
     delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
@@ -92,6 +94,9 @@ void main() {
       retryAfterCompaction: (session, retry) =>
           compactionRetries[session] = retry,
       publishFamilyEvent: published.add,
+      onTaskSettledNotification:
+          ({required String sessionId, required String taskId}) =>
+              settledNotifications.add('$sessionId:$taskId'),
     );
   });
 
@@ -813,6 +818,19 @@ void main() {
       'background:task-done',
     ]);
     expect(wakes, ['background-wake:task-done']);
+  });
+
+  test('a background task stopped by the user requests no done notification', () async {
+    insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+    delivery.onTaskSettled(
+      await userStoppedTask('task-stopped'),
+      ToolExecutionResult.text('Command cancelled by user.', isError: true),
+      BackgroundToolTaskStatus.cancelled,
+    );
+    await delivery.retry(sessionId);
+
+    expect(fresh.rows, hasLength(1));
+    expect(settledNotifications, isEmpty);
   });
 
   for (final reason in [

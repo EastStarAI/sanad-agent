@@ -93,6 +93,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     if (!status.isTerminal || status == BackgroundToolTaskStatus.delivered) {
       return;
     }
+    final stoppedByUser =
+        status == BackgroundToolTaskStatus.cancelled &&
+        task.cancellationScope.reason == RunCancellationReason.userStop;
     _pending
         .putIfAbsent(task.sessionId, () => [])
         .removeWhere((pending) => pending.task.taskId == task.taskId);
@@ -104,17 +107,16 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
             result,
             status,
             runtime,
-            stoppedByUser:
-                status == BackgroundToolTaskStatus.cancelled &&
-                task.cancellationScope.reason ==
-                    RunCancellationReason.userStop,
+            stoppedByUser: stoppedByUser,
           ),
         );
     _schedule(task.sessionId, followUp: true);
-    _onTaskSettledNotification?.call(
-      sessionId: task.sessionId,
-      taskId: task.taskId,
-    );
+    if (!stoppedByUser) {
+      _onTaskSettledNotification?.call(
+        sessionId: task.sessionId,
+        taskId: task.taskId,
+      );
+    }
   }
 
   /// Whether a settled task still waits for its row or for the turn's safe
