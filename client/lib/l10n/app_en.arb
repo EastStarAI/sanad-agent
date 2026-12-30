@@ -2824,6 +2824,7 @@
   "runtimeTitleToolRuntime": "Tool execution failed",
   "runtimeTitleLocalRuntime": "Runtime error",
   "runtimeTitleStorageFull": "Storage full",
+  "runtimeTitleEmptyReply": "Empty reply",
   "runtimeTitleWithProvider": "{provider} {title}",
   "@runtimeTitleWithProvider": {
     "placeholders": {
@@ -2851,6 +2852,7 @@
   "runtimeHintToolRuntime": "A tool failed while it was running.",
   "runtimeHintLocalRuntime": "The local runtime hit an error.",
   "runtimeHintStorageFull": "Free disk space, then retry.",
+  "runtimeHintEmptyReply": "The model returned an empty reply.",
   "changeProvider": "Change Provider",
   "changeModelOrProvider": "Change model or provider",
   "deviceSelector": "Device selector",

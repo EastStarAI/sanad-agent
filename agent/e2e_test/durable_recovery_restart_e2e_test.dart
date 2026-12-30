@@ -1045,7 +1045,7 @@ class _RecoveryHarness {
 
   final Directory sanadHome;
   final Directory sanadStateHome;
-  final int gatewayPort;
+  int gatewayPort;
   final FakeLlmServer fakeLlm;
   final FakeLlmServer fakeLlmSecondary;
   final String instanceIdPrimary;
@@ -1057,8 +1057,6 @@ class _RecoveryHarness {
   Process? _firstDaemon;
   Process? _secondDaemon;
   bool _disposed = false;
-
-  static const _baseGatewayPort = 58920;
 
   static Future<_RecoveryHarness> create({
     String templateId = _template,
@@ -1090,8 +1088,7 @@ class _RecoveryHarness {
       policy: WorkspacePolicy(permissionMode: permissionMode),
     );
 
-    final gatewayPort =
-        _baseGatewayPort + (DateTime.now().microsecondsSinceEpoch % 200);
+    final gatewayPort = await reserveFreeLoopbackPort();
     final fake = await FakeLlmServer.start(port: 0);
     final fakeB = await FakeLlmServer.start(port: 0);
 
@@ -1230,45 +1227,44 @@ class _RecoveryHarness {
   }
 
   Future<Process> _spawnDaemon() async {
-    final environment = <String, String>{
-      ...Platform.environment,
-      'SANAD_HOME': sanadHome.path,
-      'SANAD_STATE_HOME': sanadStateHome.path,
-      'ENABLE_LOCAL_GATEWAY': 'true',
-      'ENABLE_GATEWAY': 'false',
-      'LOCAL_GATEWAY_PORT': '$gatewayPort',
-      'LOCAL_GATEWAY_HOST': '127.0.0.1',
-      'LLM_API_KEY': 'fake-gate-f-test-key',
-      'OPENAI_API_KEY': 'fake-gate-f-test-key',
-      'LLM_MODEL': 'test-model',
-      'OPENAI_MODEL': 'test-model',
-      'OPENAI_API_BASE': 'http://127.0.0.1:${fakeLlm.port}/v1',
-      'LLM_BASE_URL': 'http://127.0.0.1:${fakeLlm.port}/v1',
-      'LOG_LEVEL': 'INFO',
-      'PROVIDER_AUTO_FAILOVER': '$autoFailover',
-    };
-    final proc = await Process.start(
-      Platform.resolvedExecutable,
-      <String>['bin/daemon.dart'],
-      workingDirectory: worktreeDir.path,
-      environment: environment,
+    final started = await startDaemonOnReservedLoopbackPort(
+      spawn: (port) async {
+        gatewayPort = port;
+        await _writeEnv();
+        final environment = <String, String>{
+          ...Platform.environment,
+          'SANAD_HOME': sanadHome.path,
+          'SANAD_STATE_HOME': sanadStateHome.path,
+          'ENABLE_LOCAL_GATEWAY': 'true',
+          'ENABLE_GATEWAY': 'false',
+          'LOCAL_GATEWAY_PORT': '$port',
+          'LOCAL_GATEWAY_HOST': '127.0.0.1',
+          'LLM_API_KEY': 'fake-gate-f-test-key',
+          'OPENAI_API_KEY': 'fake-gate-f-test-key',
+          'LLM_MODEL': 'test-model',
+          'OPENAI_MODEL': 'test-model',
+          'OPENAI_API_BASE': 'http://127.0.0.1:${fakeLlm.port}/v1',
+          'LLM_BASE_URL': 'http://127.0.0.1:${fakeLlm.port}/v1',
+          'LOG_LEVEL': 'INFO',
+          'PROVIDER_AUTO_FAILOVER': '$autoFailover',
+        };
+        return Process.start(
+          Platform.resolvedExecutable,
+          <String>['bin/daemon.dart'],
+          workingDirectory: worktreeDir.path,
+          environment: environment,
+        );
+      },
+      waitForHealth: (port, proc) => waitForLocalGatewayHealth(
+        port: port,
+        sanadHomePath: sanadHome.path,
+        process: proc,
+        timeout: const Duration(seconds: 25),
+      ),
+      onStdoutLine: (line) => stderr.writeln('[daemon] $line'),
+      onStderrLine: (line) => stderr.writeln('[daemon!] $line'),
     );
-    unawaited(
-      proc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) => stderr.writeln('[daemon] $line'))
-          .asFuture<void>(),
-    );
-    unawaited(
-      proc.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) => stderr.writeln('[daemon!] $line'))
-          .asFuture<void>(),
-    );
-    await _waitForHealth(gatewayPort, sanadHome.path);
-    return proc;
+    return started.process;
   }
 
   Future<void> stopFirstDaemon() async {
@@ -2402,36 +2398,6 @@ void _expectSingleCancelledTerminal(
   }
 }
 
-Future<void> _waitForHealth(int port, String sanadHomePath) async {
-  final client = HttpClient();
-  final deadline = DateTime.now().add(const Duration(seconds: 25));
-  Object? lastError;
-  try {
-    while (DateTime.now().isBefore(deadline)) {
-      try {
-        final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:$port/health'),
-        );
-        authorizeLocalGatewayTestRequest(request, sanadHomePath);
-        final response = await request.close();
-        final body = await response.transform(utf8.decoder).join();
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(body) as Map<String, dynamic>;
-          if (decoded['status'] == 'ok') return;
-        }
-        lastError = StateError('Unexpected health response: $body');
-      } catch (error) {
-        lastError = error;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-    }
-  } finally {
-    client.close(force: true);
-  }
-  throw StateError(
-    'Local daemon health endpoint did not become ready: $lastError',
-  );
-}
 
 // Silences the analyzer for the unused `Database` import in test-only paths.
 // ignore: unused_element

@@ -108,6 +108,49 @@ Hook output is bounded to 50,000 characters across the matching commands. Longer
 output is cut with a visible truncation note stating how many characters were
 omitted.
 
+## Run a hook in one conversation only
+
+There is no separate conversation level yet: hooks live only in the general and
+workspace files. To serve one conversation, put the hook in the general
+`<Agent Home>/settings.json` and make its command check the `session_id` in the
+JSON it receives on standard input. The configured hook is invoked in every
+conversation that matches `compact`, but the command inside the check runs only
+for the chosen id.
+
+Find the full conversation id with `sanad session list`. Merge the hook group
+below into `hooks.SessionStart` without replacing existing settings or hooks:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "I=$(cat); case \"$I\" in *'\"session_id\":\"11111111-1111-1111-1111-111111111111\"'*) printf '%s\\n' 'Hook ran' ;; esac",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+To check the example, pipe `{"session_id":"11111111-1111-1111-1111-111111111111"}`
+into the shell command (use the decoded `command` value, not the JSON escapes).
+It prints `Hook ran`. Change the id in the input and run it again; it prints
+nothing. Use compact JSON (no spaces around `:`), as Sanad does. Once verified,
+replace the example id and `printf` with your id and command.
+
+When the conversation is finished, remove the entry from
+`<Agent Home>/settings.json` and keep the rest of the file.
+
+This example is for macOS and Linux, where hooks run with `sh -c`. On Windows,
+hooks run with `cmd.exe`, which does not accept this shell syntax.
+
 ## Viewing the result
 
 When a hook produces output, the conversation shows one collapsed row with the
