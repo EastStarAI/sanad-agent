@@ -316,9 +316,10 @@ class _FilesTabState extends State<FilesTab> {
     // toggle still applies the moment a file is open in it.
     final showTree = widget.panel.treeVisible || path == null;
     final tree = widget.treeController;
+    final fileReserve = path == null ? 0.0 : RightPanelFileTreeWidths.fileMinimum;
     final maxTreeWidth = math.max(
       RightPanelFileTreeWidths.minimum,
-      maxWidth - (showTree ? RightPanelResizeHandle.width : 0),
+      maxWidth - (showTree ? RightPanelResizeHandle.width + fileReserve : 0),
     );
     final treeWidth = widget.panel.treeWidth.clamp(RightPanelFileTreeWidths.minimum, maxTreeWidth).toDouble();
     return Column(
@@ -468,6 +469,7 @@ class _FilesTabState extends State<FilesTab> {
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 8, 4),
               child: AppSearchField(
+                hintFontSize: theme.textTheme.bodySmall?.fontSize,
                 textFieldKey: const Key('right_panel_files_search_field'),
                 clearButtonKey: const Key('right_panel_files_search_clear'),
                 controller: _searchController,

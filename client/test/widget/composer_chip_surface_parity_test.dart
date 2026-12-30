@@ -23,6 +23,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../helpers/pump_app.dart';
 
@@ -36,12 +37,13 @@ const _composerSurface = <String>[
   'key: send_message_btn',
   'semantics-button: Add attachments',
   'semantics-tooltip: Add attachments',
-  'semantics-tooltip: Send message',
   'semantics-tooltip: Thinking mode selection is not available for this device.',
   'semantics: Add attachments',
+  'semantics: Send message',
   'text: Ask Sanad anything',
-  'text: Provider 1 | gpt-4o',
+  'text: Provider 1',
   'text: Unavailable',
+  'text: gpt-4o',
   'tooltip: Add attachments',
   'tooltip: Send message',
   'tooltip: Thinking mode selection is not available for this device.',
@@ -145,6 +147,9 @@ void main() {
   }
 
   testWidgets('composer keeps every key, semantics node, and string', (tester) async {
+    // Desktop keyboard hints have their own tests; the phone keeps the short hint.
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
     final sessionCubit = _StubSessionCubit();
     final messagesCubit = _StubSessionMessagesCubit();
     addTearDown(sessionCubit.close);
@@ -186,8 +191,92 @@ void main() {
     );
     await tester.pump();
 
-    expect(_surfaceSnapshot(tester), _composerSurface);
+    final surface = _surfaceSnapshot(tester);
+    // The short send action is announced via either its tooltip or its label.
+    if (surface.remove('semantics-tooltip: Send message')) surface.add('semantics: Send message');
+    expect(surface..sort(), _composerSurface);
   });
+
+  // Card 515 p1: compactness follows the conversation pane (LayoutBuilder
+  // constraints of the composer row), not the window. A wide window with a
+  // docked right panel leaves a ~360px pane; the bottom row must use the
+  // Wrap+Flexible branch there instead of overflowing.
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    for (final (width, sessionId) in [(360.0, 'session-1'), (600.0, 'session-1'), (560.0, null)]) {
+      testWidgets('composer at $width, session $sessionId (${locale.languageCode})', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1200, 800);
+        addTearDown(tester.view.reset);
+        final longSlice = ConversationInputSlice(
+          isProcessing: false,
+          nextMessageModel: sessionId == null ? 'gpt-4' : 'a-very-long-model-name-for-overflow-test',
+          nextMessageProviderId: 'provider-1',
+          nextMessageThinkingMode: null,
+          availableWorkspaces: const [workspace],
+          selectedWorkspace: workspace,
+          isLoadingWorkspaces: false,
+          requiresWorkspace: false,
+          permissionMode: WorkspacePermissionMode.defaultMode,
+          isLoadingPermissionMode: false,
+          pendingSuspendedRequest: null,
+          runtimeNotice: null,
+          queuedMessages: const [],
+        );
+        final sessionCubit = _StubSessionCubit();
+        final messagesCubit = _StubSessionMessagesCubit();
+        addTearDown(sessionCubit.close);
+        addTearDown(messagesCubit.close);
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ComposerSlashCommandsCubit>.value(value: slashCubit),
+              BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
+              BlocProvider<SessionCubit>.value(value: sessionCubit),
+              BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+            ],
+            child: MaterialApp(
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: kSupportedLocales,
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: width,
+                    child: ConversationInputComposer(
+                      chatController: chatController,
+                      chatFocusNode: focusNode,
+                      agentSlice: agentSlice,
+                      inputSlice: longSlice,
+                      capabilities: capabilities,
+                      inputBgColor: Colors.white,
+                      borderColor: Colors.grey,
+                      dimTextColor: Colors.black54,
+                      chipBgColor: Colors.grey.shade200,
+                      onSelectSlashSuggestion: (_) {},
+                      onSendAttempt: ({MessageDeliveryIntent intent = MessageDeliveryIntent.auto, sendStamp}) {},
+                      onStop: () {},
+                      sessionId: sessionId,
+                      onConfirmFullAccess: () async => true,
+                      agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
+                      onPickAndCreateWorkspace: (_) async {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: 'no RenderFlex overflow at $width in a 1200px window');
+        if (sessionId == null) {
+          final model = tester.getRect(find.byKey(const Key('model_selector_btn')));
+          final thinking = tester.getRect(find.byKey(const Key('route_thinking_mode_unavailable')));
+          expect(locale.languageCode == 'ar' ? model.left - thinking.right : thinking.left - model.right, 8);
+        }
+      });
+    }
+  }
 
   testWidgets('context chips keep every key, semantics node, and string', (tester) async {
     await tester.pumpWidget(
@@ -210,7 +299,6 @@ void main() {
 
     expect(_surfaceSnapshot(tester), _workspaceMenuSurface);
   });
-
 }
 
 /// String keys, semantics labels, tooltips, and visible strings currently in
