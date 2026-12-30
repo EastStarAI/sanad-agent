@@ -1948,6 +1948,23 @@ per-conversation switch (§7.13) produces no instruction and no timer. A visible
 conversation suppresses the banner locally on the device showing it, but never
 affects another device or the escalation.
 
+The exclusions travel with the work, not with the surface that happens to
+finish it. One attribution value — who started the work (user, `sanad run`
+CLI, or scheduled) and whether it may notify — is resolved when the turn
+starts and carried by the run's cancellation scope into every background
+task the turn moves, its durable `background_tool_tasks` record, the
+settlement announcement, and the wake turn a settled task starts. A CLI or
+scheduled origin therefore stays excluded at settlement and at the wake
+reply, including after a restart restores the task. `background_task_done`
+addresses only devices that explicitly opted into the kind at every step —
+the origin step, the escalation step, and an origin-less dispatch alike; an
+unregistered, older, or defaulted device is never addressed for it. A
+scheduled run that the user stops produces no notification and no failure
+accounting; a run that leaves a background task notifies exactly once, from
+its final outcome when that task settles. Re-delivery after a daemon restart
+never announces again: replayed settlements and wakes carry the silenced
+attribution, while the durable cancel reason still marks a user stop.
+
 ### 7.4 Locale registration and copy
 
 The Agent renders notification copy. A Client registers its interface locale at
