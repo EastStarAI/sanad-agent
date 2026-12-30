@@ -164,6 +164,7 @@ class McpServerFormFields extends StatelessWidget {
       key: const Key('mcp_form_url_input'),
       hint: 'https://example.com/mcp',
       prefixIcon: const Icon(Icons.link),
+      textDirection: TextDirection.ltr,
       required: true,
       validator: (value) {
         final uri = Uri.tryParse(value?.trim() ?? '');
@@ -316,6 +317,7 @@ class McpServerFormFields extends StatelessWidget {
       key: const Key('mcp_form_command_input'),
       hint: AppLocalizations.of(context)!.mcpBinaryHint,
       prefixIcon: const Icon(Icons.terminal_outlined),
+      textDirection: TextDirection.ltr,
       required: true,
     ),
     const SizedBox(height: 24),
@@ -357,6 +359,7 @@ class McpServerFormFields extends StatelessWidget {
                 AppLocalizations.of(context)!.mcpArgumentNumber(entry.key + 1),
                 hint: AppLocalizations.of(context)!.mcpArgsHint,
                 prefixIcon: const Icon(Icons.code_outlined),
+                textDirection: TextDirection.ltr,
                 isDense: true,
               ),
             ),
@@ -415,6 +418,7 @@ class McpServerFormFields extends StatelessWidget {
                     AppLocalizations.of(context)!.mcpKeyLabel,
                     hint: 'KEY_NAME',
                     prefixIcon: const Icon(Icons.label_outline, size: 18),
+                    textDirection: TextDirection.ltr,
                     isDense: true,
                     required: row.value.text.isNotEmpty || row.configured,
                   ),
@@ -432,6 +436,7 @@ class McpServerFormFields extends StatelessWidget {
                       row.secret ? Icons.lock_outline : Icons.text_fields_outlined,
                       size: 18,
                     ),
+                    textDirection: TextDirection.ltr,
                     isDense: true,
                     obscure: row.secret,
                   ),
@@ -514,6 +519,7 @@ class McpServerFormFields extends StatelessWidget {
     int maxLines = 1,
     Widget? prefixIcon,
     Widget? suffixIcon,
+    TextDirection? textDirection,
     String? Function(String?)? validator,
   }) => TextFormField(
     cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
@@ -522,6 +528,7 @@ class McpServerFormFields extends StatelessWidget {
     controller: controller,
     enabled: enabled,
     obscureText: obscure,
+    textDirection: textDirection,
     maxLines: obscure ? 1 : maxLines,
     decoration: InputDecoration(
       labelText: label,

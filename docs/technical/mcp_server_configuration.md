@@ -336,6 +336,9 @@ admission, and answers `connector_authorization_missing` when there is nothing s
 
 If the custom-server form cannot start OAuth, it shows a localized message in the inspection panel
 without the endpoint or provider details. A new authorization attempt clears the previous result.
+In the Arabic interface the form's machine-text fields (command, arguments, environment names and
+values, remote URL and header names and values) always write left to right, while their labels,
+hints, and icons and the name and description fields keep the automatic direction.
 
 A client draft carries no vault reference. Save and Test refuse one - `bearerTokenRef`,
 OAuth access/refresh/client-secret references, or a secret argument, environment
