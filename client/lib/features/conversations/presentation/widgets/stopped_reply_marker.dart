@@ -22,9 +22,11 @@ class StoppedReplyMarker extends StatelessWidget {
         children: [
           Icon(Icons.stop_outlined, size: 12, color: color),
           const SizedBox(width: 6),
-          Text(
-            AppLocalizations.of(context)!.replyStoppedHere,
-            style: AppTypography.text(context, fontSize: 11, color: color),
+          Flexible(
+            child: Text(
+              AppLocalizations.of(context)!.replyStoppedHere,
+              style: AppTypography.text(context, fontSize: 11, color: color),
+            ),
           ),
         ],
       ),

@@ -86,15 +86,18 @@ Message? persistStoppedPartialAnswer(String sessionId, ActiveRun activeRun) {
   if (content is! String || content.trim().isEmpty) return null;
   final modelStepId = snapshot['model_step_id']?.toString();
   final history = sessionManager.getMessages(sessionId);
-  if (history.isNotEmpty &&
-      _alreadyCommittedAnswer(
-        history.last,
-        runId: activeRun.runId,
-        modelStepId: modelStepId,
-        content: content,
-      )) {
+  if (_alreadyCommittedAnswer(
+    history,
+    runId: activeRun.runId,
+    modelStepId: modelStepId,
+    content: content,
+  )) {
     return null;
   }
+  // A stopped row never stands between a tool call and its result: while the
+  // turn's last call is still waiting for its result the stop keeps today's
+  // tool result handling and stores no stopped row.
+  if (_hasPendingToolCall(history)) return null;
   sessionManager.saveSessionHistory(sessionId, [
     ...history,
     Message(
@@ -112,16 +115,44 @@ Message? persistStoppedPartialAnswer(String sessionId, ActiveRun activeRun) {
   return persisted.isEmpty ? null : persisted.last;
 }
 
-/// True when the model step already committed this exact answer, so a stop
-/// arriving after its commit keeps that row instead of storing a second copy.
+/// True when this turn already committed this run and model step's answer, so a
+/// stop arriving after its commit keeps that row instead of storing a second
+/// copy; the committed row is found anywhere in the turn, not only at the end.
 bool _alreadyCommittedAnswer(
-  Message last, {
+  List<Message> history, {
   required String runId,
   required String? modelStepId,
   required String content,
-}) =>
-    last.role == MessageRole.assistant &&
-    last.content == content &&
-    last.metadata?['run_id']?.toString() == runId &&
-    (modelStepId == null ||
-        last.metadata?['model_step_id']?.toString() == modelStepId);
+}) {
+  for (var index = history.length - 1; index >= 0; index--) {
+    final message = history[index];
+    if (message.role == MessageRole.user) break;
+    if (message.role != MessageRole.assistant) continue;
+    if (message.content != content) continue;
+    if (message.metadata?['run_id']?.toString() != runId) continue;
+    if (modelStepId != null &&
+        message.metadata?['model_step_id']?.toString() != modelStepId) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// True when the turn's last assistant row still waits for a tool result.
+bool _hasPendingToolCall(List<Message> history) {
+  for (var index = history.length - 1; index >= 0; index--) {
+    final message = history[index];
+    if (message.role == MessageRole.user) break;
+    if (message.role != MessageRole.assistant) continue;
+    final calls = message.toolCalls;
+    if (calls == null || calls.isEmpty) return false;
+    final answered = history
+        .skip(index + 1)
+        .where((row) => row.role == MessageRole.tool)
+        .map((row) => row.toolCallId)
+        .toSet();
+    return calls.any((call) => !answered.contains(call.id));
+  }
+  return false;
+}

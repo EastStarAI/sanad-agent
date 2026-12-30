@@ -1134,6 +1134,12 @@ typed `stopped: true` mark plus `run_id`, `turn_id`, and `model_step_id`
 (`persistStoppedPartialAnswer` in `turn_history_projection.dart`). Nothing is
 stored when no answer text was shown yet, reasoning text is never the answer,
 and a model step that already committed the same answer is stored once. The
+step's committed text is retired from the in-flight projection when its
+assistant row is committed to history (`SessionManager.commitHistory`), not
+when a tool event is published, so a single `view_image` call and an ordinary
+tool behave alike; the committed row of that run and model step is looked for
+anywhere in the turn, and no stopped row is stored while the turn's last tool
+call still waits for its result. The
 next provider request reads that row from history with one request-only
 sentence appended, `MessageHistoryIdentity.stoppedReplyModelNote`.
 

@@ -64,6 +64,10 @@ class _RecordingAdapter implements LLMAdapter {
   /// blocks before the first delta, so the answer has shown no text yet.
   Completer<void>? gate;
   int gateAfterDeltas = 0;
+
+  /// The request from which [gate] applies; a later request models a follow-up
+  /// model step that has not written its answer yet.
+  int gateFromRequest = 1;
   int deltasEmitted = 0;
 
   /// The provider history of the most recent request.
@@ -102,7 +106,9 @@ class _RecordingAdapter implements LLMAdapter {
     }
     deltasEmitted = 0;
     lastStreamHistory = List<dynamic>.of(history);
-    if (gate != null && gateAfterDeltas == 0) {
+    if (gate != null &&
+        gateAfterDeltas == 0 &&
+        requests >= gateFromRequest) {
       await gate!.future;
     }
     if (reasoningChars > 0) {
@@ -168,6 +174,9 @@ class _GatedTool extends BaseTool {
   final String _name;
   final Completer<void> started = Completer<void>();
 
+  /// Completes the call successfully instead of leaving it to cancellation.
+  final Completer<void> release = Completer<void>();
+
   @override
   ToolSchema get schema =>
       ToolSchema(name: _name, description: 'slow tool', parameters: const {});
@@ -182,11 +191,14 @@ class _GatedTool extends BaseTool {
     if (scope == null) {
       return ToolExecutionResult.text('ran without a cancellable owner');
     }
-    await scope.whenCancelled;
-    return ToolExecutionResult.text(
-      'Command cancelled by user.',
-      isError: true,
-    );
+    await Future.any<void>([release.future, scope.whenCancelled]);
+    if (scope.reason != null) {
+      return ToolExecutionResult.text(
+        'Command cancelled by user.',
+        isError: true,
+      );
+    }
+    return ToolExecutionResult.text('tool done');
   }
 
   @override
@@ -207,6 +219,7 @@ void main() {
   late _RecordingAdapter adapter;
   late ToolsRegistry registry;
   late _GatedTool gatedTool;
+  late _GatedTool viewTool;
   late SessionRunOrchestrator orchestrator;
   late StreamSubscription<GatewayResponse> responseSub;
 
@@ -265,6 +278,8 @@ void main() {
     registry = ToolsRegistry();
     gatedTool = _GatedTool('slow_tool');
     registry.registerTool(gatedTool);
+    viewTool = _GatedTool('view_image');
+    registry.registerTool(viewTool);
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
       (runnerSessionId, _) => AgentRunner(
         adapter,
@@ -626,5 +641,192 @@ void main() {
     expect(last.role, MessageRole.assistant);
     expect(last.content, adapter.expectedAnswer);
     expect(last.metadata?['stopped'], isNot(true));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  Future<void> waitForToolStart(_GatedTool tool) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!tool.started.isCompleted && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(
+      tool.started.isCompleted,
+      isTrue,
+      reason: 'the tool must run before Stop is requested',
+    );
+  }
+
+  Future<void> waitForToolResult(String sessionId, String callId) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    bool stored() => sessions.getMessages(sessionId).any(
+      (message) =>
+          message.role == MessageRole.tool && message.toolCallId == callId,
+    );
+    while (!stored() && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(stored(), isTrue, reason: 'the tool result must be committed');
+  }
+
+  /// A committed preamble is stored once, the tool call keeps exactly one
+  /// result directly after it, and Stop adds no stopped row beside it.
+  void expectPreambleKeptOnce(
+    String sessionId, {
+    required String callId,
+    required String preamble,
+    bool cancelled = false,
+  }) {
+    final stored = sessions.getMessages(sessionId);
+    final callIndex = stored.indexWhere(
+      (message) =>
+          message.role == MessageRole.assistant &&
+          (message.toolCalls?.any((tool) => tool.id == callId) ?? false),
+    );
+    expect(callIndex, isNonNegative, reason: 'the tool call is committed');
+    expect(stored[callIndex].content, preamble);
+    expect(stored[callIndex].metadata?['stopped'], isNot(true));
+    expect(
+      stored.where(
+        (message) =>
+            message.role == MessageRole.assistant &&
+            (message.content?.contains(preamble) ?? false),
+      ),
+      hasLength(1),
+      reason: 'the committed preamble is stored once',
+    );
+    expect(
+      stored.where((message) => message.metadata?['stopped'] == true),
+      isEmpty,
+      reason: 'Stop stores no stopped row for text already committed',
+    );
+    final results = stored
+        .where(
+          (message) =>
+              message.role == MessageRole.tool && message.toolCallId == callId,
+        )
+        .toList();
+    expect(results, hasLength(1));
+    expect(
+      stored[callIndex + 1].toolCallId,
+      callId,
+      reason: 'the tool result stands directly after its call',
+    );
+    expect(stored[callIndex + 1].role, MessageRole.tool);
+    if (cancelled) expect(results.single.metadata?['status'], 'cancelled');
+  }
+
+  test(
+      'stop while a single view_image call runs stores the streamed preamble '
+      'once with its result directly after the call', () async {
+    const callId = 'call-view-1';
+    adapter
+      ..answerChars = 8
+      ..deltaChars = 4
+      ..toolCall = ToolCall(
+        id: callId,
+        name: 'view_image',
+        arguments: const {},
+      );
+    const sessionId = 's-stop-view-running';
+    unawaited(runTurn(sessionId, 'req-view-1', 'look at the image'));
+    await waitForToolStart(viewTool);
+
+    await orchestrator.requestStop(sessionId);
+    await waitForIdle(sessionId);
+
+    expectPreambleKeptOnce(
+      sessionId,
+      callId: callId,
+      preamble: adapter.expectedAnswer,
+      cancelled: true,
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'stop after a single view_image result and before the next model step '
+      'writes stores no stopped reply', () async {
+    const callId = 'call-view-2';
+    adapter
+      ..answerChars = 8
+      ..deltaChars = 4
+      ..toolCall = ToolCall(
+        id: callId,
+        name: 'view_image',
+        arguments: const {},
+      )
+      ..gate = Completer<void>()
+      ..gateAfterDeltas = 0
+      ..gateFromRequest = 2;
+    const sessionId = 's-stop-view-next-step';
+    unawaited(runTurn(sessionId, 'req-view-2', 'look at the image'));
+    await waitForToolStart(viewTool);
+    viewTool.release.complete();
+    await waitForToolResult(sessionId, callId);
+
+    await orchestrator.requestStop(sessionId);
+    await waitForIdle(sessionId);
+
+    expectPreambleKeptOnce(
+      sessionId,
+      callId: callId,
+      preamble: adapter.expectedAnswer,
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'stop while an ordinary tool runs stores the streamed preamble once with '
+      'its result directly after the call', () async {
+    const callId = 'call-slow-preamble';
+    adapter
+      ..answerChars = 8
+      ..deltaChars = 4
+      ..toolCall = ToolCall(
+        id: callId,
+        name: 'slow_tool',
+        arguments: const {},
+      );
+    const sessionId = 's-stop-tool-preamble';
+    unawaited(runTurn(sessionId, 'req-slow-preamble', 'run the slow tool'));
+    await waitForToolStart(gatedTool);
+
+    await orchestrator.requestStop(sessionId);
+    await waitForIdle(sessionId);
+
+    expectPreambleKeptOnce(
+      sessionId,
+      callId: callId,
+      preamble: adapter.expectedAnswer,
+      cancelled: true,
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'stop after an ordinary tool result and before the next model step '
+      'writes stores no stopped reply', () async {
+    const callId = 'call-slow-next-step';
+    adapter
+      ..answerChars = 8
+      ..deltaChars = 4
+      ..toolCall = ToolCall(
+        id: callId,
+        name: 'slow_tool',
+        arguments: const {},
+      )
+      ..gate = Completer<void>()
+      ..gateAfterDeltas = 0
+      ..gateFromRequest = 2;
+    const sessionId = 's-stop-slow-next-step';
+    unawaited(runTurn(sessionId, 'req-slow-next', 'run the slow tool'));
+    await waitForToolStart(gatedTool);
+    gatedTool.release.complete();
+    await waitForToolResult(sessionId, callId);
+
+    await orchestrator.requestStop(sessionId);
+    await waitForIdle(sessionId);
+
+    expectPreambleKeptOnce(
+      sessionId,
+      callId: callId,
+      preamble: adapter.expectedAnswer,
+    );
   }, timeout: const Timeout(Duration(minutes: 2)));
 }

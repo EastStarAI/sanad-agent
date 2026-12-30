@@ -87,4 +87,31 @@ void main() {
     expect(find.text('the part already shown'), findsOneWidget);
     expect(find.byType(StoppedReplyMarker), findsNothing);
   });
+
+  testWidgets('the stopped mark wraps inside a narrow bubble', (tester) async {
+    const locale = Locale('en');
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SizedBox(
+            width: 120,
+            child: EventTile(
+              key: const ValueKey('event-tile'),
+              event: _answer(metadata: const {'stopped': true}),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text(lookupAppLocalizations(locale).replyStoppedHere),
+      findsOneWidget,
+    );
+  });
 }
