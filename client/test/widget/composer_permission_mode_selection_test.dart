@@ -12,6 +12,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
+import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
@@ -144,6 +146,86 @@ void main() {
       conversationRepository.setPermissionModeRequests.single['mode'],
       WorkspacePermissionMode.fullAccess,
     );
+  });
+
+  // Regression since 31501e0f1: no app theme defined tertiary, so the chip
+  // fell back to the now-neutral secondary instead of the former accent
+  // (in v1.0.29 the teal the then-secondary froze into tertiary). A bare
+  // ThemeData would hide this fault, so every real theme is pumped.
+  testWidgets('Full Access paints the former tertiary accent in every real theme', (
+    tester,
+  ) async {
+    const dim = Color(0xFF123456);
+    const expectedTertiary = <AppThemeStyle, Color>{
+      AppThemeStyle.light: Color(0xFF0D9488),
+      AppThemeStyle.dark: Color(0xFF03DAC6),
+      AppThemeStyle.midnight: Color(0xFF03DAC6),
+      AppThemeStyle.sepia: Color(0xFF78350F),
+    };
+    late ColorScheme scheme;
+
+    Future<void> pumpThemed(
+      ThemeData theme,
+      WorkspacePermissionMode mode, {
+      bool isLoading = false,
+    }) async {
+      await tester.pumpWidget(
+        BlocProvider<ConversationInputCubit>.value(
+          value: inputCubit,
+          child: MaterialApp(
+            theme: theme,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: kSupportedLocales,
+            home: Builder(
+              builder: (context) {
+                scheme = Theme.of(context).colorScheme;
+                return Scaffold(
+                  body: ComposerPermissionModeChip(
+                    permissionMode: mode,
+                    isLoadingPermissionMode: isLoading,
+                    dimTextColor: dim,
+                    chipBgColor: Colors.grey.shade200,
+                    borderColor: Colors.grey,
+                    workspacePath: '/work/root',
+                    onConfirmFullAccess: () async => true,
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      // AnimatedTheme tweens between themes; one frame would still show the
+      // previous theme's colours.
+      await tester.pumpAndSettle();
+    }
+
+    Color shieldColor() =>
+        tester.widget<Icon>(find.byIcon(Icons.shield_outlined).first).color!;
+    Color arrowColor() =>
+        tester.widget<Icon>(find.byIcon(Icons.keyboard_arrow_down)).color!;
+    Color labelColor(String label) =>
+        tester.widget<Text>(find.text(label)).style!.color!;
+
+    for (final entry in expectedTertiary.entries) {
+      final theme = AppThemes.themeForStyle(entry.key);
+      await pumpThemed(theme, WorkspacePermissionMode.fullAccess);
+      expect(scheme.tertiary, entry.value, reason: '${entry.key} tertiary');
+      expect(scheme.tertiary, isNot(scheme.secondary));
+      expect(shieldColor(), entry.value, reason: '${entry.key} shield');
+      expect(arrowColor(), entry.value, reason: '${entry.key} arrow');
+      expect(labelColor('Full Access'), entry.value, reason: '${entry.key} label');
+      expect(shieldColor(), isNot(dim));
+
+      await pumpThemed(theme, WorkspacePermissionMode.defaultMode);
+      expect(shieldColor(), dim, reason: '${entry.key} default shield');
+      expect(arrowColor(), dim, reason: '${entry.key} default arrow');
+      expect(labelColor('Default'), dim, reason: '${entry.key} default label');
+    }
+
+    await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true);
+    expect(shieldColor(), dim);
+    expect(arrowColor(), dim);
   });
 
   testWidgets('a downgrade selection is sent as well', (tester) async {
