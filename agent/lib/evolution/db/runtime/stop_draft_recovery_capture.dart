@@ -140,7 +140,16 @@ class StopDraftRecoveryCapture {
       _recomputeExecution(sessionId, tx);
       // An outside stop with nothing waiting writes no outcome; the app's own
       // Stop keeps its existing empty owner outcome.
-      if (items.isEmpty && !ownerOwned) return null;
+      if (!ownerOwned) {
+        if (items.isEmpty) return null;
+        // Queued messages and pending steers can arrive interleaved.
+        if (pending.isNotEmpty && queued.isNotEmpty) {
+          items.sort((a, b) {
+            final byTime = a.receivedAt.compareTo(b.receivedAt);
+            return byTime == 0 ? a.requestId.compareTo(b.requestId) : byTime;
+          });
+        }
+      }
       return pendingInputs.saveStopOutcome(
         sessionId: sessionId,
         stopRequestId: stopRequestId,

@@ -5156,6 +5156,41 @@ model_capabilities:
       },
     );
 
+    test(
+      'CLI stop restores an earlier queued message before a later steer',
+      () async {
+        final rootTurn = (await startGatedToolTurn('req-root-cli-mixed')).turn;
+        await queueMessage(
+          requestId: 'req-cli-queued',
+          message: 'Queued first',
+        );
+        await orchestrator.handleEvent(
+          steer('req-cli-steer', message: 'Steered second'),
+        );
+        expect(
+          runtime.pendingInputs.find(sessionId, 'req-cli-steer')?.state,
+          PendingSteerState.pending,
+        );
+
+        await cliStop('stop-cli-mixed');
+        await rootTurn.timeout(const Duration(seconds: 8));
+        registerInMemoryAuthManager();
+
+        final reply = await sendStopRecoveryCommand(
+          type: CanonicalEventTypes.sessionStopRecoveryClaim,
+          payload: {
+            'stop_request_id': 'stop-cli-mixed',
+            'command_request_id': 'claim-cli-mixed',
+          },
+        );
+        final items = reply.single['payload']['items'] as List;
+        expect(items.map((item) => item['text']), [
+          'Queued first',
+          'Steered second',
+        ]);
+      },
+    );
+
     test('CLI stop returns two queued messages in order', () async {
       final rootTurn = (await startGatedToolTurn('req-root-cli-two')).turn;
       final firstFile = await stageAttachment(

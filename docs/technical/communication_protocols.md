@@ -1310,9 +1310,10 @@ same pre-barrier pending steers and queued work keyed by its stop command
 request id as a `daemon_restart` outcome with `claim_required = true`, and the
 claim flow above applies unchanged: an open Client claims it at once, a closed
 Client claims it after the next history hydration, and a stop with nothing to
-return writes no outcome or event. A Retry/Edit replay still replaces its
-targeted turn as before; recovered items return to the composer draft and never
-join the replacement. A Client Stop carrying `recovery_owner_token` remains
+return writes no outcome or event. Mixed queued messages and pending steers
+are returned in receipt order. A Retry/Edit replay still replaces its targeted
+turn as before; recovered items return to the composer draft and never join
+the replacement. A Client Stop carrying `recovery_owner_token` remains
 `user_stop`.
 
 ### 4.6. Refused and blocked sends
