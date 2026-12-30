@@ -712,23 +712,29 @@ layout: `https://github.com/EastStarAI/sanad-agent/releases/download/v<version>/
 for a stable version and `release-manifest-rc.json` for an RC version. It
 verifies that the fetched manifest version equals the running version, then
 downloads the `agent-runtime` archive and keeps the existing size, SHA-256,
-trust, and layout checks. On Windows it swaps the verified `<tag>.staged`
-directory into place at once through its `<tag>.rollback` swap/restore path. The
-retry first restores a missing live directory from `<tag>.rollback` when a
-previous crash left only the rollback copy. The live directory then moves to
-`<tag>.rollback`, the staged directory moves to `<tag>`, and a failed second
-rename puts the old directory back; the rollback is deleted only after the
-staged directory is in place. Any failure keeps the staged directory, and
-success clears the failure marker and detail, so dictation becomes ready
-without a restart. A refused swap (for example a loaded DLL) keeps
-`<tag>.staged` and records this attempt's own `runtime_replace_failed` cause and
-bounded detail, never the stale prior cause.
+trust, and layout checks. On Windows the retry stages into its own
+`<tag>.retry.staged` directory, replacing any leftover from an earlier retry,
+and never touches the normal updater's `<tag>.staged` directory, so a pending
+update keeps its files. It swaps the verified `<tag>.retry.staged` directory into
+place at once through its `<tag>.rollback` swap/restore path. The retry first
+restores a missing live directory from `<tag>.rollback` when a previous crash
+left only the rollback copy; if that restore is refused, it stops, keeps both
+the rollback and retry staging copies, and records a fresh
+`runtime_replace_failed` cause without deleting the only good copy. The live
+directory then moves to `<tag>.rollback`, the staged directory moves to `<tag>`,
+and a failed second rename puts the old directory back; the rollback is deleted
+only after the staged directory is in place. Any failure keeps the staged
+directory, and success clears the failure marker and detail, so dictation
+becomes ready without a restart. A refused swap (for example a loaded DLL)
+keeps `<tag>.retry.staged` and records this attempt's own
+`runtime_replace_failed` cause and bounded detail, never the stale prior cause.
 
 If the running version is unversioned, or its release manifest is missing,
 unreadable, or names a different version, the retry replaces no files and
 records a fresh `runtime_download_failed` cause and detail. The same
 running-version manifest rule applies on POSIX through the shared refresh
-entry; POSIX rollback behavior is unchanged.
+entry; POSIX rollback behavior is unchanged. Release candidates that embed the
+base version in the executable are accepted as out of scope for this change.
 
 **Start recovery is crash repair only.** At Agent start, before any native
 library loads, the daemon calls `AgentRuntimeBundle.recoverStagedRuntime()`. On
@@ -890,7 +896,7 @@ live acceptance run on Intel hardware.
 | `agent/test/stt/stt_native_platform_test.dart` | ABI matrix, Intel platform scope, Metal per architecture, required files, legacy alias bounds, candidate order, Mach-O/ELF/PE inspection, ELF `$ORIGIN` search-path parsing |
 | `agent/test/stt/native_runtime_readiness_test.dart` | missing/preparing readiness, the native-root marker, foreign-architecture rejection, the recorded install-failure reason, a complete stale runtime blocked by the recorded failure, the packaged retry path, and the Windows retry clearing the reason through the real updater |
 | `agent/test/guards/installer_runtime_rollback_test.dart` | real `scripts/install.sh`: a runtime failure, checksum mismatch, or download error still installs the Agent, restores the predecessor runtime, and records the reason; transaction rollback; verified install clears the record |
-| `agent/test/core/update/agent_update_runtime_policy_test.dart` | Agent self-update completes with `restart_required` on a runtime download error or checksum mismatch and records the cause; a verified runtime installs and clears it; a Windows update with a nested sherpa runtime stages it, preserves the marker until replacement, and schedules the script; a Windows retry fetches the running version's manifest, installs that runtime even when a newer release exists, and swaps the staged runtime and clears the marker; mismatch, unavailable manifest, and unversioned build leave files untouched with a fresh `runtime_download_failed` cause; a refused swap keeps the staged copy with a fresh `runtime_replace_failed` cause, restores the old runtime on a failed swap, and keeps a rollback-only runtime |
+| `agent/test/core/update/agent_update_runtime_policy_test.dart` | Agent self-update completes with `restart_required` on a runtime download error or checksum mismatch and records the cause; a verified runtime installs and clears it; a Windows update with a nested sherpa runtime stages it, preserves the marker until replacement, and schedules the script; a Windows retry fetches the running version's manifest, installs that runtime even when a newer release exists, stages in its own directory while leaving a pending update's staging alone, replaces its own leftover staging, and swaps the staged runtime and clears the marker; mismatch, unavailable manifest, and unversioned build leave files untouched with a fresh `runtime_download_failed` cause; a refused swap keeps the staged copy with a fresh `runtime_replace_failed` cause, restores the old runtime on a failed swap, keeps both copies when rollback restore is refused, and keeps a rollback-only runtime |
 | `agent/test/core/update/agent_runtime_bundle_test.dart` | verification order, layout allowlist, Windows staging (including the nested sherpa subtree), host separator normalization, extract-vs-layout cause mapping, bounded failure detail, staged-runtime marker preservation, rollback-only restoration when live is missing, and start recovery never installing or deleting a staged runtime |
 | `agent/test/core/update/release_manifest_test.dart` | Windows replacement script moves the staged runtime and clears the marker and detail only on the success path after service installation |
 | `client/test/unit/services/verified_agent_bootstrap_installer_test.dart` | Client bootstrap: a runtime download/checksum/layout/extraction failure never fails the install and records the cause and detail; a verified runtime installs |

@@ -429,7 +429,7 @@ void main() {
       'onnx',
     );
     expect(
-      Directory('${nativeRoot().path}/windows-x64.staged').existsSync(),
+      Directory('${nativeRoot().path}/windows-x64.retry.staged').existsSync(),
       isFalse,
     );
     expect(
@@ -438,6 +438,85 @@ void main() {
     );
     expect(NativeRuntimeInstall.read(nativeRoot()), isNull);
     expect(NativeRuntimeInstall.readDetail(nativeRoot()), isNull);
+  });
+
+  test('a Windows retry leaves a pending update staging directory alone',
+      () async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'shim'},
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    final pending = Directory('${nativeRoot().path}/windows-x64.staged')
+      ..createSync(recursive: true);
+    File('${pending.path}/sanad_whisper.dll')
+        .writeAsStringSync('pending-update');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+    );
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: '1.1.0',
+      operatingSystem: 'windows',
+      architecture: 'x64',
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.installed);
+    expect(
+      File('${pending.path}/sanad_whisper.dll').readAsStringSync(),
+      'pending-update',
+    );
+    expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'shim');
+    expect(
+      Directory('${live.path}.retry.staged').existsSync(),
+      isFalse,
+    );
+  });
+
+  test('a Windows retry replaces its own leftover staging directory',
+      () async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'shim'},
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    final leftover = Directory('${live.path}.retry.staged')
+      ..createSync(recursive: true);
+    File('${leftover.path}/stale.dll').writeAsStringSync('stale');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+    );
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: '1.1.0',
+      operatingSystem: 'windows',
+      architecture: 'x64',
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.installed);
+    expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'shim');
+    expect(File('${leftover.path}/stale.dll').existsSync(), isFalse);
+    expect(leftover.existsSync(), isFalse);
   });
 
   test('a Windows retry installs the running release runtime over a newer one',
@@ -560,7 +639,7 @@ void main() {
     final result = await service.refreshRuntime();
 
     expect(result.status, AgentRuntimeBundleStatus.replaceFailed);
-    final staged = Directory('${nativeRoot().path}/windows-x64.staged');
+    final staged = Directory('${nativeRoot().path}/windows-x64.retry.staged');
     expect(File('${staged.path}/sanad_whisper.dll').readAsStringSync(), 'shim');
     expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
     expect(
@@ -612,7 +691,7 @@ void main() {
     expect(result.status, AgentRuntimeBundleStatus.replaceFailed);
     expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
     expect(Directory('${live.path}.rollback').existsSync(), isFalse);
-    expect(Directory('${live.path}.staged').existsSync(), isTrue);
+    expect(Directory('${live.path}.retry.staged').existsSync(), isTrue);
     expect(
       NativeRuntimeInstall.read(nativeRoot()),
       NativeRuntimeInstall.replaceFailed,
@@ -655,6 +734,59 @@ void main() {
     expect(result.status, AgentRuntimeBundleStatus.replaceFailed);
     expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
     expect(rollback.existsSync(), isFalse);
-    expect(Directory('${live.path}.staged').existsSync(), isTrue);
+    expect(Directory('${live.path}.retry.staged').existsSync(), isTrue);
+  });
+
+  test('a Windows retry keeps both copies when rollback restore is refused',
+      () async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'shim'},
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64');
+    final rollback = Directory('${live.path}.rollback')
+      ..createSync(recursive: true);
+    File('${rollback.path}/sanad_whisper.dll').writeAsStringSync('old');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+      detail: 'the previous runtime was rejected',
+    );
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: '1.1.0',
+      operatingSystem: 'windows',
+      architecture: 'x64',
+      directoryRenamer: (from, to) async {
+        if (from.path == rollback.path && to.path == live.path) {
+          throw const FileSystemException('rollback runtime is in use');
+        }
+        await from.rename(to.path);
+      },
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.replaceFailed);
+    expect(live.existsSync(), isFalse);
+    expect(
+      File('${rollback.path}/sanad_whisper.dll').readAsStringSync(),
+      'old',
+    );
+    final staged = Directory('${live.path}.retry.staged');
+    expect(File('${staged.path}/sanad_whisper.dll').readAsStringSync(), 'shim');
+    expect(
+      NativeRuntimeInstall.read(nativeRoot()),
+      NativeRuntimeInstall.replaceFailed,
+    );
+    expect(
+      NativeRuntimeInstall.readDetail(nativeRoot()),
+      isNot('the previous runtime was rejected'),
+    );
   });
 }

@@ -442,6 +442,7 @@ class AgentUpdateService {
     final result = await _runtimeBundle.refresh(
       manifest: manifest,
       executablePath: executablePath,
+      forRetry: true,
     );
     if (operatingSystem == 'windows' &&
         result.status == AgentRuntimeBundleStatus.stagedForRestart) {
