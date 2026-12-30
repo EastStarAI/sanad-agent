@@ -93,7 +93,18 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         .removeWhere((pending) => pending.task.taskId == task.taskId);
     _pending
         .putIfAbsent(task.sessionId, () => [])
-        .add(_PendingResult(task, result, status, runtime));
+        .add(
+          _PendingResult(
+            task,
+            result,
+            status,
+            runtime,
+            stoppedByUser:
+                status == BackgroundToolTaskStatus.cancelled &&
+                task.cancellationScope.reason ==
+                    RunCancellationReason.userStop,
+          ),
+        );
     _schedule(task.sessionId, followUp: true);
   }
 
@@ -166,11 +177,13 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     try {
       while (true) {
         String? wakeId;
+        var deliveredIdle = false;
         while (true) {
           final wake = await _serialize(
             sessionId,
             () => _deliverInChain(sessionId),
           );
+          if (wake != null) deliveredIdle = true;
           wakeId ??= wake?.wakeId;
           // A round without a delivery made no progress: whatever stayed
           // pending was deferred for compaction or postponed by an error, and
@@ -178,7 +191,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           if (wake == null) break;
           if (_pending[sessionId]?.isEmpty ?? true) break;
         }
-        if (wakeId != null) await _wake(sessionId, wakeId);
+        if (deliveredIdle) await _wake(sessionId, wakeId);
         if (!_followUp.remove(sessionId)) break;
       }
     } finally {
@@ -190,7 +203,10 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     }
   }
 
-  Future<void> _wake(String sessionId, String wakeId) async {
+  /// [wakeId] is null when every entry this round delivered was a user stop:
+  /// the entries are in history for the next request, whatever starts it,
+  /// but no turn of their own — a message already waiting is still drained.
+  Future<void> _wake(String sessionId, String? wakeId) async {
     if (_isSessionBusy(sessionId)) {
       // A turn already started while the entries were written; its next
       // request reads them from history, so no second wake is started.
@@ -201,6 +217,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       _drainQueue(sessionId);
       return;
     }
+    if (wakeId == null) return;
     await _startWake(sessionId, wakeId);
   }
 
@@ -238,6 +255,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final active = _activeRunnerFor(sessionId);
     final idleRunner = active == null ? _runnerFor(sessionId) : null;
     String? wakeId;
+    var deliveredIdle = false;
     for (final item in deliverable) {
       final message = _secondEntry(item);
       try {
@@ -256,14 +274,21 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         _removePending(sessionId, item.pending);
         _markDelivered(item.record.taskId, message);
         _publishEntry(sessionId, message);
-        wakeId ??= _wakeId(item);
+        deliveredIdle = true;
+        // A user stop is written like every other entry but earns no wake:
+        // the cause is known in memory from the settlement and, after a
+        // restart, from the record's cancel reason. A model stop, a self
+        // finish, a failure and a timeout all keep their wake.
+        if (!item.pending.stoppedByUser && !item.record.stoppedByUser) {
+          wakeId ??= _wakeId(item);
+        }
       } catch (error) {
         _logger.warning(
           'Second entry for task ${item.record.taskId} is postponed: $error',
         );
       }
     }
-    return wakeId == null ? null : _WakeRequest(wakeId);
+    return deliveredIdle ? _WakeRequest(wakeId) : null;
   }
 
   void _removePending(String sessionId, _PendingResult pending) {
@@ -490,11 +515,18 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
 }
 
 class _PendingResult {
-  const _PendingResult(this.task, this.result, this.status, this.runtime);
+  const _PendingResult(this.task, this.result, this.status, this.runtime, {
+    this.stoppedByUser = false,
+  });
 
   final BackgroundToolTask task;
   final ToolExecutionResult result;
   final BackgroundToolTaskStatus status;
+
+  /// Whether the user stopped this task, known at the settlement from its
+  /// cancellation scope. A record-only carrier (a restart) has no scope
+  /// reason; the durable record's `cancel_reason` covers that path.
+  final bool stoppedByUser;
 
   /// The call's whole run, handed over by the settlement; null for a
   /// record-only carrier whose live start is gone.
@@ -511,5 +543,7 @@ class _Deliverable {
 class _WakeRequest {
   const _WakeRequest(this.wakeId);
 
-  final String wakeId;
+  /// Null when the round delivered idle entries but every one was a user
+  /// stop: history is written, and only a waiting queue still drains.
+  final String? wakeId;
 }

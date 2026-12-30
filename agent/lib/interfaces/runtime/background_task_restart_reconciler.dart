@@ -96,7 +96,11 @@ class BackgroundTaskRestartReconciler {
               to: BackgroundToolTaskStatus.delivered,
               resultMessageId: existingEntryId,
             );
-            if (!_wasProcessed(record)) _wakeNeeded.add(record);
+            // A user stop's entry was written but never woke the Agent on
+            // purpose; a restart must not wake it either.
+            if (!_wasProcessed(record) && !record.stoppedByUser) {
+              _wakeNeeded.add(record);
+            }
           }
           continue;
         }
