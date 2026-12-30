@@ -305,9 +305,10 @@ class RunnerContextProjector {
   }
 
   List<Message> _requestConversation(List<Message> messages) {
-    final withoutPending = _withoutPendingPrecommittedRoots(
-      messages,
-    ).map(wrapMachineOriginForModel).toList(growable: false);
+    final withoutPending = _withoutPendingPrecommittedRoots(messages)
+        .map(wrapMachineOriginForModel)
+        .map(wrapStoppedReplyForModel)
+        .toList(growable: false);
     if (!withoutPending.any(MessageHistoryIdentity.isDisplayOnlyFailedTurn)) {
       return withoutPending;
     }
@@ -316,6 +317,20 @@ class RunnerContextProjector {
           (message) => !MessageHistoryIdentity.isDisplayOnlyFailedTurn(message),
         )
         .toList(growable: false);
+  }
+
+  /// A reply the user stopped keeps the text they saw in the model's history;
+  /// one short sentence tells the model the answer ends there because the user
+  /// stopped it. Request-only: the stored row keeps the plain text.
+  static Message wrapStoppedReplyForModel(Message message) {
+    if (!MessageHistoryIdentity.isStoppedReply(message)) return message;
+    final content = message.content ?? '';
+    if (content.contains(MessageHistoryIdentity.stoppedReplyModelNote)) {
+      return message;
+    }
+    return message.copyWith(
+      content: '$content\n\n${MessageHistoryIdentity.stoppedReplyModelNote}',
+    );
   }
 
   /// A background result is untrusted tool output for the model, never a user

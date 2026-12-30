@@ -18,6 +18,7 @@ import 'background_result_delivery.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
+import 'turn_history_projection.dart';
 
 /// The Stop entry point a Stop-all dispatches through.
 typedef SessionStopDispatch = Future<void> Function(
@@ -533,6 +534,16 @@ class SessionStopCoordinator {
         sessionId: sessionId,
       );
     }
+    // A user's Stop keeps the part of the answer already shown: it becomes one
+    // assistant message with the typed stopped mark before the memory-only
+    // projection is released. A restart (preserveInteractiveWait) keeps today's
+    // behaviour and stores nothing.
+    final stoppedReply =
+        !preserveInteractiveWait &&
+            activeRun != null &&
+            getIt.isRegistered<SessionManager>()
+        ? persistStoppedPartialAnswer(sessionId, activeRun)
+        : null;
     // The partial-stream projection belongs to the stopped owner. Releasing it
     // here (synchronously with the invalidation) keeps `get_session_history` /
     // `session show` from reporting a stopped session as `running` forever
@@ -637,6 +648,7 @@ class SessionStopCoordinator {
         turnId: stoppedTurnId,
         modelStepId: stoppedModelStepId,
         keptRequestIds: keptRequestIds,
+        stoppedReply: stoppedReply,
       );
       // Durable cleanup is already committed, but response delivery is
       // asynchronous while execution-snapshot publication is synchronous.
