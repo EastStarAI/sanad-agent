@@ -432,15 +432,19 @@ root user row, and any staged attachment claim in that same admission
 transaction, then publishes the canonical user-message echo before runner
 construction, preparation, and provider execution. The turn reuses that root
 row by identity, appends nothing, saves no extra history, and notifies plugins
-once at dispatch; the persisted admission event carries `root_precommitted:
-true` so restart recovery suppresses the duplicate echo and reuses the same
-root. The stored row itself stays unflagged. A root-store or attachment
-failure rolls back ownership, the row, and the echo, invalidates any optimistic
-history snapshot, and surfaces the failure for retry. A runner-construction
-failure after admission keeps the visible root, cancels the owned work item,
-and closes the turn with the existing typed `turn_failed` response. Stop while
-preparation is held leaves the stored root in place, sends no model request,
-and emits the ordinary stopped outcome. The released provider request bytes
+once at dispatch; only the admitted running work item carries
+`root_precommitted: true` in its persisted `eventMetadata` (stamped inside the
+admission transaction once the root commits), never the input event, so a Send
+that queues behind another owner cannot suppress its later live echo after
+restart. The stored row itself stays unflagged. An existing durable root
+without a work item is reused without a second plugin notification. A
+root-store or attachment failure rolls back ownership, the row, and the echo,
+invalidates any optimistic history snapshot, and surfaces the failure for
+retry. Runner construction happens inside `SessionTurnExecutor.runTurn`'s
+existing try/catch: a construction failure keeps the visible root, cancels the
+owned work item, and closes the turn with the existing typed `turn_failed`
+response. Stop while preparation is held leaves the stored root in place, sends
+no model request, and emits the ordinary stopped outcome. The released provider request bytes
 remain pinned to the pre-change main baseline in
 `agent/test/interfaces/runtime/fixtures/idle_send_request_main_baseline.json`
 by `agent/test/interfaces/runtime/idle_send_root_before_preparation_test.dart`.

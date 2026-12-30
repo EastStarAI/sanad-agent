@@ -8,10 +8,8 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
-import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/core/models/message.dart';
-import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
@@ -1049,7 +1047,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   Future<void> _runTurn({
     required GatewayEvent event,
     required AgentTurnRequest turnRequest,
-    required AgentRunner agentRunner,
+    AgentRunner? agentRunner,
     bool isResume = false,
     String? workItemId,
     String? runId,

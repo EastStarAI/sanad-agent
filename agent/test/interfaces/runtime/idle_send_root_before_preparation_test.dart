@@ -20,6 +20,7 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
@@ -168,6 +169,15 @@ class _ResponseRecorder {
         (response) =>
             response.message.role == MessageRole.user &&
             response.message.metadata?['request_id'] == requestId,
+      )
+      .length;
+
+  int liveUserEchoes(String requestId) => _items
+      .where(
+        (response) =>
+            response.message.role == MessageRole.user &&
+            response.message.metadata?['request_id'] == requestId &&
+            response.message.metadata?['queued'] != true,
       )
       .length;
 
@@ -654,6 +664,158 @@ void main() {
       } finally {
         await restartedResponses?.dispose();
         restarted?.dispose();
+        await responses.dispose();
+        await harness.dispose();
+      }
+    },
+  );
+
+  test(
+    'racing idle Sends queue the second without precommitting its root',
+    () async {
+      final adapter = _CapturingAdapter('RACE_ANSWER');
+      final metadataEntered = Completer<void>();
+      final metadataRelease = Completer<void>();
+      final pluginManager = _HoldingPluginManager();
+      final harness = await TurnTraceTestHarness.create(
+        adapter: adapter,
+        pluginManager: pluginManager,
+        mcpServerCount: 0,
+        mcpDelay: Duration.zero,
+      );
+      final responses = _ResponseRecorder(harness.orchestrator);
+      SessionRunOrchestrator? restarted;
+      _ResponseRecorder? restartedResponses;
+      try {
+        getIt.registerSingleton<LocalRuntimeOrchestrator>(
+          _GateRuntimeOrchestrator(
+            harness.workspace,
+            getIt<LocalRuntimeCatalog>(),
+            entered: metadataEntered,
+            release: metadataRelease,
+          ),
+        );
+        final chainBarrier = Completer<void>();
+        final heldChain = harness.orchestrator.stopCoordinator
+            .serializeSessionOperation(
+              harness.sessionId,
+              () => chainBarrier.future,
+            );
+        unawaited(
+          harness.orchestrator.handleEvent(
+            harness.buildEvent(
+              requestId: 'req-race-first',
+              message: 'first racing send',
+            ),
+          ),
+        );
+        unawaited(
+          harness.orchestrator.handleEvent(
+            harness.buildEvent(
+              requestId: 'req-race-second',
+              message: 'second racing send',
+            ),
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        chainBarrier.complete();
+        await heldChain;
+        await metadataEntered.future.timeout(const Duration(seconds: 5));
+        await _waitFor(
+          () => responses.userEchoes('req-race-second') == 1,
+          reason: 'queued acknowledgement for the second send',
+        );
+        final queued = harness.runtime.workItems.findByRequestId(
+          harness.sessionId,
+          'req-race-second',
+        );
+        expect(queued?.state, SessionWorkState.queued);
+        expect(
+          (queued?.payload['eventMetadata'] as Map?)?['root_precommitted'],
+          isNot(true),
+        );
+        expect(_roots(harness, 'req-race-first'), hasLength(1));
+        expect(_roots(harness, 'req-race-second'), isEmpty);
+
+        restarted = SessionRunOrchestrator();
+        restartedResponses = _ResponseRecorder(restarted);
+        await restarted.restorePersistedState();
+        await _waitFor(
+          () =>
+              _roots(harness, 'req-race-second').length == 1 &&
+              harness.runtime.findRestorableWorkItems(harness.sessionId).isEmpty,
+          reason: 'restored queued send completed',
+        );
+        await _waitFor(
+          () => adapter.calls == 2,
+          reason: 'both racing sends reached the model once',
+        );
+
+        expect(_roots(harness, 'req-race-second'), hasLength(1));
+        expect(responses.liveUserEchoes('req-race-second'), 0);
+        expect(restartedResponses.liveUserEchoes('req-race-second'), 1);
+        expect(
+          adapter.requests
+              .where(
+                (request) => (request['messages'] as List).any(
+                  (message) =>
+                      message is Map &&
+                      message['role'] == 'user' &&
+                      message['content'] == 'second racing send',
+                ),
+              )
+              .length,
+          1,
+          reason: 'queued message sent once',
+        );
+      } finally {
+        await restartedResponses?.dispose();
+        restarted?.dispose();
+        await responses.dispose();
+        await harness.dispose();
+      }
+    },
+  );
+
+  test(
+    'existing durable root without work item is not re-notified to plugins',
+    () async {
+      final adapter = _CapturingAdapter('ROOT_ONCE_ANSWER');
+      final pluginManager = _HoldingPluginManager();
+      final harness = await TurnTraceTestHarness.create(
+        adapter: adapter,
+        pluginManager: pluginManager,
+        mcpServerCount: 0,
+        mcpDelay: Duration.zero,
+      );
+      final responses = _ResponseRecorder(harness.orchestrator);
+      try {
+        await harness.orchestrator.handleEvent(
+          harness.buildEvent(
+            requestId: 'req-root-once',
+            message: 'notify root once',
+          ),
+        );
+        await _waitFor(() => adapter.calls == 1, reason: 'first model send');
+        expect(pluginManager.rootNotifications, 1);
+        final work = harness.runtime.workItems.findByRequestId(
+          harness.sessionId,
+          'req-root-once',
+        );
+        expect(work, isNotNull);
+        harness.runtime.workItems.deleteWorkItem(work!.workItemId);
+
+        await harness.orchestrator.handleEvent(
+          harness.buildEvent(
+            requestId: 'req-root-once',
+            message: 'notify root once',
+          ),
+        );
+        await _waitFor(() => adapter.calls == 2, reason: 'reused root send');
+
+        expect(_roots(harness, 'req-root-once'), hasLength(1));
+        expect(pluginManager.rootNotifications, 1);
+      } finally {
         await responses.dispose();
         await harness.dispose();
       }

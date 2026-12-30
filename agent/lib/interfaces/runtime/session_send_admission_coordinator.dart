@@ -223,26 +223,23 @@ class SessionSendAdmissionCoordinator {
             : const <String>[];
         final machineContinuation =
             request.metadata['machine_continuation'] == true;
-        IdleRootAdmission? rootAdmission;
-        if (store != null &&
-            sessionManager != null &&
-            !machineContinuation &&
-            (request.message.isNotEmpty || attachmentIds.isNotEmpty)) {
-          rootAdmission = IdleRootAdmission.prepare(
-            sessionManager: sessionManager,
-            attachmentStore:
-                store.attachmentStore ??
-                (getIt.isRegistered<AttachmentStore>()
-                    ? getIt<AttachmentStore>()
-                    : null),
-            sessionId: event.sessionId,
-            requestId: request.requestId,
-            content: request.message,
-            receivedAt: receivedAt,
-            attachmentIds: attachmentIds,
-          );
-        }
-        final admission = rootAdmission;
+        final rootCommit = store == null ||
+                sessionManager == null ||
+                machineContinuation
+            ? null
+            : prepareIdleRootAdmission(
+                sessionManager: sessionManager,
+                attachmentStore:
+                    store.attachmentStore ??
+                    (getIt.isRegistered<AttachmentStore>()
+                        ? getIt<AttachmentStore>()
+                        : null),
+                sessionId: event.sessionId,
+                requestId: request.requestId,
+                content: request.message,
+                receivedAt: receivedAt,
+                attachmentIds: attachmentIds,
+              );
         final enqueueWatch = trace?.begin();
         final appendWatch = trace?.begin();
         Message? committedRoot;
@@ -255,17 +252,33 @@ class SessionSendAdmissionCoordinator {
             request,
             SessionWorkState.running,
             trace: trace,
-            onAdmittedRunning: admission == null
+            onAdmittedRunning: rootCommit == null
                 ? null
                 : (transaction, item) {
-                    final commit = admission.commitInTransaction(transaction);
+                    final commit = rootCommit(transaction);
                     committedRoot = commit.message;
                     rootInserted = commit.inserted;
                     recordAppendRootTrace(
                       trace,
                       appendWatch,
                       inserted: commit.inserted,
-                      attachments: admission.attachmentIds.length,
+                      attachments: attachmentIds.length,
+                    );
+                    // Only an item admitted as running owns this stored root,
+                    // so the restart marker lives on its durable payload, not
+                    // on the input event every queued admission would copy.
+                    final eventMetadata = item.payload['eventMetadata'];
+                    store!.workItems.updateWorkItem(
+                      item.copyWith(
+                        payload: {
+                          ...item.payload,
+                          'eventMetadata': {
+                            if (eventMetadata is Map) ...eventMetadata,
+                            'root_precommitted': true,
+                          },
+                        },
+                      ),
+                      transaction: transaction,
                     );
                   },
           );
@@ -308,7 +321,7 @@ class SessionSendAdmissionCoordinator {
           }
         }
         _busySessions.add(event.sessionId);
-        final turn = startTurn(liveWorkItem?.workItemId, root);
+        final turn = startTurn(liveWorkItem?.workItemId, rootInserted ? root : null);
         unawaited(turn.then((_) {}, onError: (Object _) {}));
         startedTurn = turn;
       },

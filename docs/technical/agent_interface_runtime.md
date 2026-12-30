@@ -67,9 +67,12 @@ echo before runner construction and preparation; the runner reuses that stored
 row by identity without a second append or history read, and notifies plugins
 once at dispatch. The live user echo uses the committed
 message/turn/request identity, while retries with the same raw request id reuse
-that row. Restart recovery suppresses a duplicate echo through the persisted
-admission event's `root_precommitted` marker. Queued and steer paths retain
-their own ordering and aggregate-commit ownership.
+that row without re-notifying plugins when the root already exists. Restart
+recovery suppresses a duplicate echo through the admitted running work item's
+persisted `eventMetadata` `root_precommitted` marker, stamped only inside the
+admission transaction when the root commits; a Send that queues never writes
+that marker. Queued and steer paths retain their own ordering and
+aggregate-commit ownership.
 
 Final delivery follows a successful idempotent terminal commit for the exact
 owner. Automatic failover is bounded to one model invocation: every instance

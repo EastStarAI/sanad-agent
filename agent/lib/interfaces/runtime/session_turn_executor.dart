@@ -158,7 +158,7 @@ class SessionTurnExecutor {
   Future<void> runTurn({
     required GatewayEvent event,
     required AgentTurnRequest turnRequest,
-    required AgentRunner agentRunner,
+    AgentRunner? agentRunner,
     String? workItemId,
     bool isResume = false,
     String? turnRunId,
@@ -205,15 +205,19 @@ class SessionTurnExecutor {
         ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
         : MessageHistoryIdentity.read(existingRoot).turnId;
     ActiveRun? activeRun;
+    late AgentRunner runner;
+    AgentRunner? resolvedRunner;
 
     try {
+      runner = resolvedRunner =
+          agentRunner ?? getIt<AgentRunner>(param1: event.sessionId);
       activeRun = ActiveRun(
         sessionId: event.sessionId,
         generation: generation,
         runId: runId,
         workItemId: workItemId,
         completer: Completer<void>(),
-        agentRunner: agentRunner,
+        agentRunner: runner,
         turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
       );
       final owner = activeRun;
@@ -241,8 +245,8 @@ class SessionTurnExecutor {
       }
 
       activeRuns[event.sessionId] = activeRun;
-      agentRunner.attachCancellationScope(owner.cancellationScope);
-      agentRunner.beginAuthoritativeRun(
+      runner.attachCancellationScope(owner.cancellationScope);
+      runner.beginAuthoritativeRun(
         runId,
         workItemId: workItemId,
         generation: generation,
@@ -255,9 +259,9 @@ class SessionTurnExecutor {
                 ? existingRoot
                 : null);
         if (committedWithAdmission != null) {
-          agentRunner.configurePrecommittedRoot(committedWithAdmission);
+          runner.configurePrecommittedRoot(committedWithAdmission);
         }
-        agentRunner.configureRootMessageCommitted((message) {
+        runner.configureRootMessageCommitted((message) {
           final echoWatch = trace?.begin();
           committedRoot = message;
           final identity = MessageHistoryIdentity.read(message);
@@ -301,7 +305,7 @@ class SessionTurnExecutor {
             activeRun.workItemId!,
           );
           if (persistedWork != null) {
-            agentRunner.runStartTime = persistedWork.createdAt;
+            runner.runStartTime = persistedWork.createdAt;
           }
         }
       }
@@ -374,7 +378,7 @@ class SessionTurnExecutor {
         _events.emitThoughtDelta(
           owner: owner,
           event: event,
-          agentRunner: agentRunner,
+          agentRunner: runner,
           thought: thought,
         );
         startTitleOnce();
@@ -384,7 +388,7 @@ class SessionTurnExecutor {
         _events.emitReasoningDelta(
           owner: owner,
           event: event,
-          agentRunner: agentRunner,
+          agentRunner: runner,
           fallbackRunId: runId,
           reasoning: reasoning,
         );
@@ -393,7 +397,7 @@ class SessionTurnExecutor {
 
       final stream = isResume && !machineContinuation
           ? runtimeOrchestrator.resumeTurn(
-              agentRunner: agentRunner,
+              agentRunner: runner,
               request: turnRequest,
               onToolEvent: onToolEvent,
               onSteerContinuation: onSteerContinuation,
@@ -401,7 +405,7 @@ class SessionTurnExecutor {
               onReasoningDelta: onReasoningDelta,
             )
           : runtimeOrchestrator.streamTurn(
-              agentRunner: agentRunner,
+              agentRunner: runner,
               request: turnRequest,
               onToolEvent: onToolEvent,
               onSteerContinuation: onSteerContinuation,
@@ -432,7 +436,7 @@ class SessionTurnExecutor {
           _events.emitContentDelta(
             owner: owner,
             event: event,
-            agentRunner: agentRunner,
+            agentRunner: runner,
             content: chunk,
           );
           startTitleOnce();
@@ -474,25 +478,25 @@ class SessionTurnExecutor {
       final contextUsageWatch = trace?.begin();
       final contextUsage = await _captureContextUsage(
         sessionId: event.sessionId,
-        agentRunner: agentRunner,
+        agentRunner: runner,
       );
       recordContextUsageTrace(trace, contextUsageWatch, contextUsage != null);
-      final contextTokens = await agentRunner.getContextTokens();
+      final contextTokens = await runner.getContextTokens();
       if (!ownsRun(activeRun)) return;
       final turnMetadata = <String, dynamic>{
         ...sessionMetadata,
-        if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
-        if (agentRunner.activeModelDisplay != null)
-          'model_display': agentRunner.activeModelDisplay,
-        if (agentRunner.activeProvider != null)
-          'provider': agentRunner.activeProvider,
-        if (agentRunner.runtimeMs != null) 'runtime_ms': agentRunner.runtimeMs,
+        if (runner.activeModel != null) 'model': runner.activeModel,
+        if (runner.activeModelDisplay != null)
+          'model_display': runner.activeModelDisplay,
+        if (runner.activeProvider != null)
+          'provider': runner.activeProvider,
+        if (runner.runtimeMs != null) 'runtime_ms': runner.runtimeMs,
         'context_tokens': contextTokens,
-        'usage': agentRunner.lastUsage,
+        'usage': runner.lastUsage,
         'context_usage': ?contextUsage,
       };
 
-      agentRunner.attachMetadataToLastAssistantMessage(turnMetadata);
+      runner.attachMetadataToLastAssistantMessage(turnMetadata);
 
       final terminalMessage = Message(
         role: MessageRole.assistant,
@@ -501,8 +505,8 @@ class SessionTurnExecutor {
           ...turnMetadata,
           'run_id': activeRun.runId,
           if (activeRun.turnId != null) 'turn_id': activeRun.turnId,
-          if (agentRunner.currentModelStepId != null)
-            'model_step_id': agentRunner.currentModelStepId,
+          if (runner.currentModelStepId != null)
+            'model_step_id': runner.currentModelStepId,
         },
       );
       final terminalWatch = trace?.begin();
@@ -543,7 +547,7 @@ class SessionTurnExecutor {
         return;
       }
 
-      agentRunner.markProviderResponseTerminalCommitted();
+      runner.markProviderResponseTerminalCommitted();
       sessionManager.clearInFlightSnapshot(event.sessionId);
       final durableTerminal = _findDurableMessage(
         sessionId: event.sessionId,
@@ -560,13 +564,13 @@ class SessionTurnExecutor {
           isComplete: true,
           runId: activeRun.runId,
           turnId: activeRun.turnId,
-          modelStepId: agentRunner.currentModelStepId,
-          usage: agentRunner.lastUsage,
+          modelStepId: runner.currentModelStepId,
+          usage: runner.lastUsage,
           contextUsage: contextUsage,
-          runtimeMs: agentRunner.runtimeMs,
-          model: agentRunner.activeModel,
-          modelDisplay: agentRunner.activeModelDisplay,
-          provider: agentRunner.activeProvider,
+          runtimeMs: runner.runtimeMs,
+          model: runner.activeModel,
+          modelDisplay: runner.activeModelDisplay,
+          provider: runner.activeProvider,
           contextTokens: contextTokens,
         ),
       );
@@ -590,7 +594,7 @@ class SessionTurnExecutor {
         onRecoveryRequired(
           event,
           turnRequest,
-          agentRunner,
+          runner,
           activeRun.workItemId,
         );
       }
@@ -617,14 +621,14 @@ class SessionTurnExecutor {
         workItemId: target.workItemId,
         turnId: target.turnId,
         record: failure.record,
-        history: agentRunner.history,
+        history: runner.history,
         requestId: turnRequest.requestId,
-        model: agentRunner.activeModel,
-        modelDisplay: agentRunner.activeModelDisplay,
-        provider: agentRunner.activeProvider,
-        modelStepId: agentRunner.currentModelStepId,
-        usage: agentRunner.lastUsage,
-        runtimeMs: agentRunner.runtimeMs,
+        model: runner.activeModel,
+        modelDisplay: runner.activeModelDisplay,
+        provider: runner.activeProvider,
+        modelStepId: runner.currentModelStepId,
+        usage: runner.lastUsage,
+        runtimeMs: runner.runtimeMs,
         invalidateRun: () {
           target.invalidated = true;
           final snapshotRunId = sessionManager.inFlightRunId(event.sessionId);
@@ -682,10 +686,53 @@ class SessionTurnExecutor {
           runId: activeRun.runId,
           turnId: activeRun.turnId,
           requestId: turnRequest.requestId,
-          modelStepId: agentRunner.currentModelStepId,
+          modelStepId: runner.currentModelStepId,
         ),
       );
     } catch (e, stack) {
+      if (resolvedRunner == null) {
+        // The runner could not be constructed before a turn existed: keep the
+        // stored root visible, release the owned work item, and return the
+        // ordinary typed failure so a retry is possible.
+        final repo = getPersistedState();
+        final redactedError = _secretsRedactor.redact(e.toString());
+        _logger.severe(
+          'Turn preparation failed for session ${event.sessionId}: '
+          '$redactedError',
+          e,
+          stack,
+        );
+        if (repo != null && workItemId != null) {
+          repo.transitionOwnedWorkItem(
+            sessionId: event.sessionId,
+            workItemId: workItemId,
+            toState: SessionWorkState.cancelled,
+          );
+        }
+        if (getIt.isRegistered<RuntimeRecoveryService>()) {
+          final recovery = getIt<RuntimeRecoveryService>();
+          if (recovery.activeNotice(event.sessionId)?.runId == runId) {
+            recovery.clear(event.sessionId, runId: runId);
+          }
+        }
+        emitResponse(
+          GatewayResponse(
+            sessionId: event.sessionId,
+            platformId: event.platformId,
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Error: $redactedError',
+              metadata: const {'error_code': turnFailedErrorCode},
+            ),
+            isComplete: true,
+            runId: runId,
+            turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
+            requestId: turnRequest.requestId,
+          ),
+        );
+        await onTurnComplete();
+        return;
+      }
       if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
         return;
       }
@@ -725,7 +772,7 @@ class SessionTurnExecutor {
         onRecoveryRequired(
           event,
           turnRequest,
-          agentRunner,
+          runner,
           activeRun.workItemId,
         );
         return;
@@ -756,22 +803,22 @@ class SessionTurnExecutor {
       }
       final contextUsageOnError = await _captureContextUsage(
         sessionId: event.sessionId,
-        agentRunner: agentRunner,
+        agentRunner: runner,
       );
-      final contextTokensOnError = await agentRunner.getContextTokens();
+      final contextTokensOnError = await runner.getContextTokens();
       if (!ownsRun(activeRun)) return;
       final errorMetadata = <String, dynamic>{
         ...?sessionManager.getSessionMetadata(event.sessionId),
-        if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
-        if (agentRunner.activeModelDisplay != null)
-          'model_display': agentRunner.activeModelDisplay,
-        if (agentRunner.activeProvider != null)
-          'provider': agentRunner.activeProvider,
+        if (runner.activeModel != null) 'model': runner.activeModel,
+        if (runner.activeModelDisplay != null)
+          'model_display': runner.activeModelDisplay,
+        if (runner.activeProvider != null)
+          'provider': runner.activeProvider,
         'context_tokens': contextTokensOnError,
-        'usage': agentRunner.lastUsage,
+        'usage': runner.lastUsage,
         'context_usage': ?contextUsageOnError,
       };
-      agentRunner.attachMetadataToLastAssistantMessage(errorMetadata);
+      runner.attachMetadataToLastAssistantMessage(errorMetadata);
       sessionManager.clearInFlightSnapshot(event.sessionId);
       emitResponse(
         GatewayResponse(
@@ -786,13 +833,13 @@ class SessionTurnExecutor {
           runId: activeRun.runId,
           turnId: activeRun.turnId,
           requestId: turnRequest.requestId,
-          modelStepId: agentRunner.currentModelStepId,
-          usage: agentRunner.lastUsage,
+          modelStepId: runner.currentModelStepId,
+          usage: runner.lastUsage,
           contextUsage: contextUsageOnError,
-          runtimeMs: agentRunner.runtimeMs,
-          model: agentRunner.activeModel,
-          modelDisplay: agentRunner.activeModelDisplay,
-          provider: agentRunner.activeProvider,
+          runtimeMs: runner.runtimeMs,
+          model: runner.activeModel,
+          modelDisplay: runner.activeModelDisplay,
+          provider: runner.activeProvider,
           contextTokens: contextTokensOnError,
         ),
       );
@@ -802,8 +849,8 @@ class SessionTurnExecutor {
         if (identical(activeRuns[event.sessionId], activeRun)) {
           activeRuns.remove(event.sessionId);
         }
-        agentRunner.detachCancellationScope(activeRun.cancellationScope);
-        agentRunner.endAuthoritativeRun(activeRun.runId);
+        runner.detachCancellationScope(activeRun.cancellationScope);
+        runner.endAuthoritativeRun(activeRun.runId);
         if (getIt.isRegistered<RuntimeRecoveryService>()) {
           getIt<RuntimeRecoveryService>().endRun(
             event.sessionId,
