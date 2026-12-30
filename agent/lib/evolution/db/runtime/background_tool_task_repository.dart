@@ -48,8 +48,10 @@ enum BackgroundToolTaskStatus {
 ///
 /// It is the session-scoped record of a call that outlived its turn: identity,
 /// the run that moved it, its status, when it moved and its deadline, the
-/// process fingerprint a restart terminates it from, and the message id of the
-/// second entry once one is delivered.
+/// process fingerprint a restart terminates it from, the message id of the
+/// second entry once one is delivered, and — for a `cancelled` row — who
+/// stopped it, spelled as the engine's cancellation-reason name
+/// (`userStop`, `assistantStop`, …) or null when no stop caused it.
 class BackgroundToolTaskRecord {
   final String taskId;
   final String sessionId;
@@ -62,6 +64,10 @@ class BackgroundToolTaskRecord {
   final DateTime? deadlineAt;
   final Map<String, dynamic>? processFingerprint;
   final String? resultMessageId;
+
+  /// Who stopped a `cancelled` task, as the engine cancellation-reason name;
+  /// null for every other outcome and for rows written before the column.
+  final String? cancelReason;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -77,9 +83,17 @@ class BackgroundToolTaskRecord {
     this.deadlineAt,
     this.processFingerprint,
     this.resultMessageId,
+    this.cancelReason,
     required this.createdAt,
     required this.updatedAt,
   });
+
+  /// Whether the user stopped this task. The durable cause of a stop, so a
+  /// restart between the stop and the delivery still knows it: the delivery
+  /// owner writes the entry but starts no wake for it.
+  bool get stoppedByUser =>
+      status == BackgroundToolTaskStatus.cancelled &&
+      cancelReason == 'userStop';
 
   /// The additive `background` wire block for this durable task record.
   Map<String, dynamic> toEventBlock() => {
@@ -106,6 +120,7 @@ class BackgroundToolTaskRecord {
           ? null
           : _decodeMap(fingerprint),
       resultMessageId: row['result_message_id'] as String?,
+      cancelReason: row['cancel_reason'] as String?,
       createdAt: DateTime.parse(row['created_at'] as String),
       updatedAt: DateTime.parse(row['updated_at'] as String),
     );
@@ -117,6 +132,7 @@ class BackgroundToolTaskRecord {
     DateTime? deadlineAt,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? updatedAt,
   }) => BackgroundToolTaskRecord(
     taskId: taskId,
@@ -130,6 +146,7 @@ class BackgroundToolTaskRecord {
     deadlineAt: deadlineAt ?? this.deadlineAt,
     processFingerprint: processFingerprint ?? this.processFingerprint,
     resultMessageId: resultMessageId ?? this.resultMessageId,
+    cancelReason: cancelReason ?? this.cancelReason,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -224,8 +241,8 @@ class BackgroundToolTaskRepository {
       INSERT INTO $tableName (
         task_id, session_id, tool_call_id, tool_name, run_id, generation,
         status, moved_at, deadline_at, process_fingerprint, result_message_id,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cancel_reason, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
       [
         record.taskId,
@@ -241,6 +258,7 @@ class BackgroundToolTaskRepository {
             ? null
             : jsonEncode(record.processFingerprint),
         record.resultMessageId,
+        record.cancelReason,
         record.createdAt.toUtc().toIso8601String(),
         record.updatedAt.toUtc().toIso8601String(),
       ],
@@ -435,6 +453,7 @@ class BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -445,6 +464,7 @@ class BackgroundToolTaskRepository {
         to: to,
         processFingerprint: processFingerprint,
         resultMessageId: resultMessageId,
+        cancelReason: cancelReason,
         deadlineAt: deadlineAt,
         at: at,
       ),
@@ -459,6 +479,7 @@ class BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -480,6 +501,7 @@ class BackgroundToolTaskRepository {
         status = ?,
         process_fingerprint = COALESCE(?, process_fingerprint),
         result_message_id = COALESCE(?, result_message_id),
+        cancel_reason = COALESCE(?, cancel_reason),
         deadline_at = COALESCE(?, deadline_at),
         updated_at = ?
       WHERE task_id = ?
@@ -488,6 +510,7 @@ class BackgroundToolTaskRepository {
         to.storageName,
         processFingerprint == null ? null : jsonEncode(processFingerprint),
         resultMessageId,
+        cancelReason,
         deadlineAt?.toUtc().toIso8601String(),
         updatedAt.toIso8601String(),
         taskId,
@@ -498,6 +521,7 @@ class BackgroundToolTaskRepository {
       status: to,
       processFingerprint: processFingerprint,
       resultMessageId: resultMessageId,
+      cancelReason: cancelReason,
       deadlineAt: deadlineAt,
       updatedAt: updatedAt,
     );
@@ -537,15 +561,24 @@ class BackgroundToolTaskRepository {
   /// call; the delivery owner then writes the one entry the model sees.
   BackgroundToolTaskRecord? cancelWaitingTask(
     String sessionId,
-    String toolCallId,
-  ) => cancelWaitingTaskWithRequest(sessionId, toolCallId)?.record;
+    String toolCallId, {
+    String? cancelReason,
+  }) => cancelWaitingTaskWithRequest(
+    sessionId,
+    toolCallId,
+    cancelReason: cancelReason,
+  )?.record;
 
   /// Ends a restored wait and returns both the terminal record and the request
   /// id whose checkpoint was removed, so a late answer can be told the wait
   /// was already resolved. The terminal write and the checkpoint removal
   /// commit together.
   ({BackgroundToolTaskRecord record, String? requestId})?
-  cancelWaitingTaskWithRequest(String sessionId, String toolCallId) {
+  cancelWaitingTaskWithRequest(
+    String sessionId,
+    String toolCallId, {
+    String? cancelReason,
+  }) {
     final cancelled = _state.transaction((tx) {
       final task = findUnfinishedTaskForToolCall(
         sessionId,
@@ -560,6 +593,7 @@ class BackgroundToolTaskRepository {
         tx,
         taskId: task.taskId,
         to: BackgroundToolTaskStatus.cancelled,
+        cancelReason: cancelReason,
       );
       if (record == null) return null;
       return (record: record, requestId: wait.requestId);

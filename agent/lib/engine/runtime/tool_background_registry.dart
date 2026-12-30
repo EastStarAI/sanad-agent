@@ -381,6 +381,7 @@ class ToolBackgroundRegistry {
     final cancelled = _repository.cancelWaitingTaskWithRequest(
       sessionId,
       toolCallId,
+      cancelReason: reason.name,
     );
     if (cancelled == null) return false;
     _rememberCancelledWait(cancelled.requestId, sessionId);
@@ -912,6 +913,10 @@ class ToolBackgroundRegistry {
         taskId: taskId,
         to: write.status,
         processFingerprint: write.processFingerprint,
+        // The stop's cause rides the terminal write (restart-safe).
+        cancelReason: write.status == BackgroundToolTaskStatus.cancelled
+            ? write.task.cancellationScope.reason?.name
+            : null,
       );
       return true;
     } catch (_) {

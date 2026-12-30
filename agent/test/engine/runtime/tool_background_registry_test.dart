@@ -661,6 +661,11 @@ void main() {
       records.findTask(task.taskId)!.status,
       BackgroundToolTaskStatus.cancelled,
     );
+    expect(
+      records.findTask(task.taskId)!.cancelReason,
+      'userStop',
+      reason: 'the stop cause is durable before the delivery wakes anything',
+    );
   });
 
   test('releasing the cleanup handle skips it on cancel', () async {
@@ -1029,6 +1034,7 @@ class _CountingFailureRepository extends BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -1049,6 +1055,7 @@ class _FailThenRecoverRepository extends BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -1061,6 +1068,7 @@ class _FailThenRecoverRepository extends BackgroundToolTaskRepository {
       to: to,
       processFingerprint: processFingerprint,
       resultMessageId: resultMessageId,
+      cancelReason: cancelReason,
       deadlineAt: deadlineAt,
       at: at,
     );

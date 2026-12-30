@@ -140,6 +140,7 @@ void main() {
     String toolName = 'shell_execute',
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running,
     Map<String, dynamic>? processFingerprint,
+    String? cancelReason,
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
@@ -150,6 +151,7 @@ void main() {
         runId: 'run-1',
         generation: 1,
         status: status,
+        cancelReason: cancelReason,
         movedAt: DateTime.utc(2026, 12, 23),
         processFingerprint: processFingerprint,
         createdAt: DateTime.utc(2026, 12, 23),
@@ -468,6 +470,30 @@ void main() {
     await reconcile();
 
     expect(wakes, ['$sessionId:background-wake:task-1']);
+  });
+
+  test('a user stop entry that was never processed does not wake', () async {
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      status: BackgroundToolTaskStatus.cancelled,
+      cancelReason: 'userStop',
+    );
+    appender.rows.add(
+      Message(
+        role: MessageRole.user,
+        content: 'cancelled by the user',
+        metadata: const {'message_id': 'background:task-1'},
+      ),
+    );
+
+    await reconcile();
+
+    expect(wakes, isEmpty, reason: 'a restart never wakes for a user stop');
+    expect(
+      persisted.backgroundTasks.findTask('task-1')?.status,
+      BackgroundToolTaskStatus.delivered,
+    );
   });
 
   test('an existing entry the model already saw does not wake', () async {

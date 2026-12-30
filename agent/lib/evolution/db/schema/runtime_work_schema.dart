@@ -370,11 +370,19 @@ class RuntimeWorkSchema {
         deadline_at TEXT,
         process_fingerprint TEXT,
         result_message_id TEXT,
+        cancel_reason TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
       );
     ''');
+    // Who stopped a cancelled task (engine cancellation-reason name), so the
+    // delivery owner still knows after a restart and writes no wake for a
+    // user stop.
+    safeAddColumn(
+      db,
+      'ALTER TABLE background_tool_tasks ADD COLUMN cancel_reason TEXT',
+    );
     db.execute('''
       CREATE INDEX IF NOT EXISTS idx_background_tool_tasks_session
       ON background_tool_tasks(session_id, status);
