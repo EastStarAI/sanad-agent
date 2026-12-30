@@ -485,6 +485,35 @@ void main() {
     expect(tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width, 140);
   });
 
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets('empty hint keeps a readable width at both ends of the divider (${locale.languageCode})', (
+      tester,
+    ) async {
+      transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+        const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+      ]);
+      await pumpTab(tester, locale: locale);
+      final l10n = AppLocalizations.of(tester.element(find.byType(FilesTab)))!;
+      expect(find.text(l10n.rightPanelFilesSelectFileHint), findsOneWidget);
+
+      // Tree dragged to its widest: the empty file pane keeps the file minimum.
+      panel.setTreeWidth(100000);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('right_panel_file_pane'))).width,
+        greaterThanOrEqualTo(200),
+        reason: 'the hint is never squeezed into a vertical strip',
+      );
+      expect(tester.getSize(find.byKey(const Key('right_panel_files_hint'))).width, greaterThan(100));
+
+      // Tree at its narrowest: the hint plainly keeps its width too.
+      panel.setTreeWidth(140);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byKey(const Key('right_panel_file_pane'))).width, greaterThanOrEqualTo(200));
+      expect(tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width, 140);
+    });
+  }
+
   testWidgets('narrow panel is single column tree-first until a file opens over it, and back returns', (tester) async {
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
       const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),

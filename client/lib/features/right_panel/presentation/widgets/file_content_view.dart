@@ -60,9 +60,11 @@ class FileContentView extends StatelessWidget {
         key: const Key('right_panel_file_markdown'),
         controller: scrollController,
         padding: const EdgeInsets.all(12),
-        child: Directionality(
-          textDirection: dir,
-          child: AppMarkdownRenderer(data: content, isFinal: true, safeMode: true),
+        child: SelectionArea(
+          child: Directionality(
+            textDirection: dir,
+            child: AppMarkdownRenderer(data: content, isFinal: true, safeMode: true),
+          ),
         ),
       );
     }
@@ -108,34 +110,40 @@ class FileContentView extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: SizedBox(
                 width: width,
-                child: ListView.builder(
-                  key: const Key('right_panel_file_plain_list'),
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(10),
-                  itemExtent: 18,
-                  itemCount: lines.length,
-                  itemBuilder: (context, index) => Row(
-                    children: [
-                      SizedBox(
-                        width: gutterWidth,
-                        child: Text(
-                          '${index + 1}',
-                          textAlign: TextAlign.right,
-                          maxLines: 1,
-                          style: lineNumberStyle,
+                child: SelectionArea(
+                  child: ListView.builder(
+                    key: const Key('right_panel_file_plain_list'),
+                    controller: scrollController,
+                    padding: const EdgeInsets.all(10),
+                    itemExtent: 18,
+                    itemCount: lines.length,
+                    itemBuilder: (context, index) => Row(
+                      children: [
+                        // The gutter stays out of the selection, like the diff
+                        // rows: copied text carries the lines, not their numbers.
+                        SelectionContainer.disabled(
+                          child: SizedBox(
+                            width: gutterWidth,
+                            child: Text(
+                              '${index + 1}',
+                              textAlign: TextAlign.right,
+                              maxLines: 1,
+                              style: lineNumberStyle,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          lines[index],
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.visible,
-                          style: monoStyle,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            lines[index],
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.visible,
+                            style: monoStyle,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
