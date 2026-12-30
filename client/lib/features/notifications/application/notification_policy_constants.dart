@@ -9,3 +9,8 @@ abstract final class NotificationReportCommandsWire {
   static const String itemSeen = 'notification.item_seen';
   static const String deviceUsed = 'notification.device_used';
 }
+
+/// Additive Agent -> Client policy signals.
+abstract final class NotificationPolicyWire {
+  static const String lastUsed = 'notification.last_used';
+}

@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/application/notification_policy_constants.dart';
 import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
@@ -75,9 +76,11 @@ class NotificationService {
     })? onWithdrawAsk,
     Set<String> initialSeenEventIds = const <String>{},
     void Function(Set<String> ids)? onSeenEventIdsChanged,
+    void Function()? onOtherDeviceUsed,
     DateTime Function()? clock,
   }) : _adapter = adapter,
        _clientInstanceId = clientInstanceId,
+       _onOtherDeviceUsed = onOtherDeviceUsed,
        _eventStreams = eventStreams,
        _copyResolver = copyResolver,
        _readPreferences = readPreferences,
@@ -140,6 +143,7 @@ class NotificationService {
     bool allowWholeSession,
   })? _onWithdrawAsk;
   final void Function(Set<String> ids)? _onSeenEventIdsChanged;
+  final void Function()? _onOtherDeviceUsed;
 
   static const int _maxSeenEventIds = 128;
 
@@ -289,6 +293,14 @@ class NotificationService {
     final resolvedEventType = (eventName == null || eventName.trim().isEmpty)
         ? payloadMap['type']?.toString().trim()
         : eventName.trim();
+    if (resolvedEventType == NotificationPolicyWire.lastUsed) {
+      final usedBy = payloadMap['client_instance_id']?.toString().trim().toLowerCase();
+      final mine = _clientInstanceId?.trim().toLowerCase();
+      if (usedBy != null && usedBy.isNotEmpty && usedBy != mine) {
+        _onOtherDeviceUsed?.call();
+      }
+      return null;
+    }
     final isTerminalEvent = NotificationAskRegistry.terminalSessionEvents.contains(resolvedEventType);
     final keptRequestIds = _keptRequestIds(payloadMap);
     // A terminal event that keeps background-owned cards does not end this

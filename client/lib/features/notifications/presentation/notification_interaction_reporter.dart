@@ -53,6 +53,7 @@ class _NotificationInteractionReporterState extends State<NotificationInteractio
   Widget build(BuildContext context) => Listener(
     behavior: HitTestBehavior.translucent,
     onPointerDown: (_) => _onPointer(),
+    onPointerHover: (_) => _onPointer(),
     onPointerSignal: (_) => _onPointer(),
     child: widget.child,
   );

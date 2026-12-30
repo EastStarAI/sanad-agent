@@ -225,6 +225,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       onSeenEventIdsChanged: prefs == null
           ? null
           : (ids) => unawaited(prefs.setStringList(_seenEventIdsKey, ids.toList(growable: false))),
+      onOtherDeviceUsed: _owner.noteOtherDeviceUsed,
     );
     // Settings owns the button; the pipeline owns the action. Attaching the
     // probe here keeps one path to the platform and lets the test result honour

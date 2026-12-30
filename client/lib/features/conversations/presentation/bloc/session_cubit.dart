@@ -42,6 +42,9 @@ class SessionCubit extends Cubit<SessionState> {
   final DeviceConnectionCoordinator? connectionCoordinator;
   final ConversationHistoryController historyController;
 
+  /// Reports an explicit user action (opening a conversation) as device use.
+  final void Function()? onDeviceUsed;
+
   final Map<String, StreamSubscription> _sessionsSubscriptions = {};
   final Map<String, StreamSubscription> _sessionCreatedSubscriptions = {};
   final Map<String, StreamSubscription> _processingSubscriptions = {};
@@ -78,6 +81,7 @@ class SessionCubit extends Cubit<SessionState> {
     ProcessingStore? processingStore,
     this.conversationCacheRepository,
     this.connectionCoordinator,
+    this.onDeviceUsed,
   }) : historyController = historyController ?? ConversationHistoryController(),
        processingStore = processingStore ?? ProcessingStore(),
        super(const SessionState()) {
@@ -344,6 +348,7 @@ class SessionCubit extends Cubit<SessionState> {
     final agent = agents.where((a) => a.id == session.deviceId).firstOrNull ?? _agentForSessionType(agents, session);
 
     final resolvedSession = _resolveSessionSelection(agent, session);
+    onDeviceUsed?.call();
     _clearNewConversationPresentation();
     if (agent != null) {
       conversationCacheRepository?.recordLastDestination(

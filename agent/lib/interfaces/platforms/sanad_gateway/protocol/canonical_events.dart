@@ -319,6 +319,10 @@ class CanonicalEventTypes {
   static const String notificationDeviceUsed = 'notification.device_used';
   static const String notificationItemSeen = 'notification.item_seen';
 
+  /// Agent -> Client coarse handoff signal: another Client instance reported
+  /// last-used, so the receiver resets its passive interaction throttle.
+  static const String notificationLastUsed = 'notification.last_used';
+
   /// A visible conversation tells the Agent to cancel its result escalation
   /// timer and withdraw its result notification.
 

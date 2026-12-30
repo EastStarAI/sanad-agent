@@ -303,6 +303,43 @@ void main() {
       });
     });
 
+    test('explicit device-used reports always, even back to back', () {
+      fakeAsync((async) {
+        build();
+        owner.recordDeviceUsed();
+        owner.recordDeviceUsed();
+        expect(deviceUsedReports, 2);
+      });
+    });
+
+    test('plain interaction reports again after another device may have been used', () {
+      fakeAsync((async) {
+        build();
+        owner.recordDeviceUsed();
+        expect(deviceUsedReports, 1);
+
+        // The phone used Sanad: the Agent tells this Client another device may
+        // now be last used, so the local throttle must reset for the next
+        // interaction even within the presence-proof minute.
+        clock.now = clock.now.add(const Duration(seconds: 10));
+        owner.noteOtherDeviceUsed();
+        owner.recordInteraction();
+        expect(deviceUsedReports, 2);
+        owner.recordInteraction();
+        expect(deviceUsedReports, 2, reason: 'still throttled after the fresh report');
+      });
+    });
+
+    test('presence store explicit use signal reaches the owner and always reports', () {
+      fakeAsync((async) {
+        build();
+        store.requestDeviceUsed();
+        store.requestDeviceUsed();
+        async.flushMicrotasks();
+        expect(deviceUsedReports, 2);
+      });
+    });
+
     test('local display policy uses the owner answer instead of a second rule', () {
       for (final unattended in [false, true]) {
         build();

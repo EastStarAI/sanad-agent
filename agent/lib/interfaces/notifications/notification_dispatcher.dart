@@ -178,6 +178,17 @@ class NotificationDispatcher {
     if (!isValidClientInstanceId(normalized)) return false;
     _lastUsedDeviceId = normalized;
     _profiles.markNotificationPolicyCapable(normalized);
+    _publish(
+      NotificationInstructionMessage(
+        eventType: CanonicalEventTypes.notificationLastUsed,
+        sessionId: '',
+        payload: {
+          'protocol': NotificationWire.protocol,
+          'version': NotificationWire.version,
+          'client_instance_id': normalized,
+        },
+      ),
+    );
     return true;
   }
 

@@ -574,6 +574,16 @@ void main() {
   });
 
   group('report wire path', () {
+    test('device used broadcasts the coarse last-used handoff to every client', () {
+      final h = _Harness();
+      expect(h.dispatcher.onDeviceUsed(_desktop), isTrue);
+      final handoff = h.instructions.where(
+        (item) => item.eventType == CanonicalEventTypes.notificationLastUsed,
+      );
+      expect(handoff, hasLength(1));
+      expect(handoff.single.payload['client_instance_id'], _desktop);
+    });
+
     test('translator admits both additive report commands', () {
       final used = CanonicalCommandTranslator.translate({
         'command': CanonicalEventTypes.notificationDeviceUsed,

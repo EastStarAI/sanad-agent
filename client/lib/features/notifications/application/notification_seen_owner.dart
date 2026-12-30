@@ -53,6 +53,9 @@ class NotificationSeenOwner {
        _onSeenChanged = onSeenChanged,
        _onDeviceUsed = onDeviceUsed {
     _presenceSubscription = presence.changes.listen((_) => refresh());
+    _deviceUsedSubscription = presence.deviceUsedRequests.listen(
+      (_) => recordDeviceUsed(),
+    );
   }
 
   final NotificationPresenceStore _presence;
@@ -62,6 +65,7 @@ class NotificationSeenOwner {
   final void Function()? _onDeviceUsed;
 
   StreamSubscription<NotificationPresence>? _presenceSubscription;
+  StreamSubscription<void>? _deviceUsedSubscription;
   final Map<String, NotificationSeenItem> _items = {};
   final Map<String, bool> _reportedSeen = {};
   DateTime? _lastInteractionAt;
@@ -157,8 +161,18 @@ class NotificationSeenOwner {
     _evaluate();
   }
 
+  /// Another device may now be the last used one, so the next local
+  /// interaction must report this device again even inside the throttle
+  /// window. Only coarse "another device was used" knowledge arrives here;
+  /// no remote activity detail is kept.
+  void noteOtherDeviceUsed() {
+    if (_disposed) return;
+    _lastDeviceUsedAt = null;
+  }
+
   /// A local pointer or key action. It refreshes presence locally without
-  /// sending activity; last-used is reported only after being away.
+  /// sending activity; last-used is reported only after being away or after
+  /// another device may have become the last used one.
   void recordInteraction() {
     if (_disposed) return;
     final now = _clock();
@@ -239,6 +253,8 @@ class NotificationSeenOwner {
     _presenceTimer = null;
     unawaited(_presenceSubscription?.cancel());
     _presenceSubscription = null;
+    unawaited(_deviceUsedSubscription?.cancel());
+    _deviceUsedSubscription = null;
     _items.clear();
     _reportedSeen.clear();
   }

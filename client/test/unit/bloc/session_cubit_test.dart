@@ -550,6 +550,51 @@ void main() {
     await cubit.close();
   });
 
+  test('selectSession reports explicit device use without a throttle', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    var used = 0;
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      onDeviceUsed: () => used += 1,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await cubit.selectSession(session);
+    await cubit.selectSession(session);
+
+    expect(used, 2);
+    await cubit.close();
+  });
+
+  test('sending a message reports explicit device use without a throttle', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    var used = 0;
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      onDeviceUsed: () => used += 1,
+    );
+    final messagesCubit = SessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: cubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await messagesCubit.sendMessage('first');
+    await messagesCubit.sendMessage('second');
+
+    expect(used, 2);
+    await messagesCubit.close();
+    await cubit.close();
+  });
+
   test('adoptForkedSession adds the child and selects it', () async {
     socket.setConnected(true);
     agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
