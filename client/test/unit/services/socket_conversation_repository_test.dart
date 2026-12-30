@@ -324,6 +324,18 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   }
 
   @override
+  void reportNotificationDeviceUsed() {}
+
+  @override
+  void reportNotificationItemSeen({
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) {}
+
+  @override
   Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) {
     throw UnimplementedError();
   }

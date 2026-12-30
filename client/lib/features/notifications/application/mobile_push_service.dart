@@ -5,6 +5,7 @@ import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
@@ -55,6 +56,7 @@ class MobilePushService {
     required NotificationService notifications,
     required NotificationActionRouter actionRouter,
     required NotificationPresence Function() readPresence,
+    NotificationSeenOwner? seenOwner,
     required bool Function() isAppInForeground,
     bool Function()? isAuthenticated,
     bool Function()? isAuthPending,
@@ -70,6 +72,7 @@ class MobilePushService {
        _notifications = notifications,
        _actionRouter = actionRouter,
        _readPresence = readPresence,
+       _seenOwner = seenOwner,
        _isAppInForeground = isAppInForeground,
        _isAuthenticated = isAuthenticated ?? _notAuthenticated,
        _isAuthPending = isAuthPending ?? _notPending,
@@ -173,6 +176,7 @@ class MobilePushService {
   final NotificationService _notifications;
   final NotificationActionRouter _actionRouter;
   final NotificationPresence Function() _readPresence;
+  final NotificationSeenOwner? _seenOwner;
   final bool Function() _isAppInForeground;
   final bool Function() _isAuthenticated;
   final bool Function() _isAuthPending;
@@ -301,10 +305,12 @@ class MobilePushService {
       return null;
     }
 
+    _seenOwner?.registerItem(payload);
     final decision = MobileForegroundPolicy.decide(
       payload: payload,
       presence: _readPresence(),
       appInForeground: _isAppInForeground(),
+      seenByUser: _seenOwner?.sees(payload),
     );
     lastDecision = decision;
     if (decision.isInAppOnly) {

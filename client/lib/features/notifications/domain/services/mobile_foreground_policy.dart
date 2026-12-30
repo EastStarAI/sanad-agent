@@ -56,6 +56,7 @@ class MobileForegroundPolicy {
     required NotificationPayload payload,
     required NotificationPresence presence,
     required bool appInForeground,
+    bool? seenByUser,
   }) {
     if (!appInForeground) {
       return MobileForegroundDecision(
@@ -64,10 +65,12 @@ class MobileForegroundPolicy {
         sessionId: payload.sessionId,
       );
     }
-    final outcome = presence.showsAsk(
-      sessionId: payload.sessionId,
-      requestId: payload.requestId,
-    )
+    final inAppOnly = seenByUser ??
+        presence.showsAsk(
+          sessionId: payload.sessionId,
+          requestId: payload.requestId,
+        );
+    final outcome = inAppOnly
         ? MobileForegroundOutcome.inAppOnly
         : MobileForegroundOutcome.headsUp;
     return MobileForegroundDecision(
@@ -88,7 +91,9 @@ class MobileForegroundPolicy {
     NotificationPresence presence, {
     required bool appInForeground,
   }) {
-    if (!appInForeground || !presence.windowVisible) return null;
+    if (!appInForeground || !presence.windowVisible || !presence.atEnd) {
+      return null;
+    }
     final sessionId = presence.sessionId;
     if (sessionId == null || sessionId.isEmpty) return null;
     return sessionId;

@@ -3802,6 +3802,18 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Future<void> reportConversationOpened(String sessionId) async {}
 
   @override
+  void reportNotificationDeviceUsed() {}
+
+  @override
+  void reportNotificationItemSeen({
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) {}
+
+  @override
   Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) async {
     return _currentMessages;
   }

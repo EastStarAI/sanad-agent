@@ -723,6 +723,29 @@ class SocketConversationRepository
   }
 
   @override
+  Future<void> reportNotificationDeviceUsed(DeviceConfig agent) async {
+    _clientFor(agent).reportNotificationDeviceUsed();
+  }
+
+  @override
+  Future<void> reportNotificationItemSeen(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) async {
+    _clientFor(agent).reportNotificationItemSeen(
+      sessionId: sessionId,
+      requestId: requestId,
+      kind: kind,
+      eventId: eventId,
+      seen: seen,
+    );
+  }
+
+  @override
   Future<void> querySessionHistory(
     DeviceConfig agent,
     String sessionId,

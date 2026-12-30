@@ -2,7 +2,7 @@
 title: "1175: Notification policy (seen, asks, one entry per item)"
 description: "Implement docs/product/notification_policy.md on Agent and Client with compatibility for older peers (Cards 686, 740, 732)."
 status: in_progress
-current_gate: "G2"
+current_gate: "G3"
 base_branch: main
 merge_into: main
 size: L
@@ -24,10 +24,10 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 - [x] Red-first and table-driven Agent tests cover section 6; focused tests pass — `notification_policy_cases_test.dart` (23 tests), 168 notification tests and 44 protocol tests pass; analyzer clean.
 
 ### G2 — Client owner
-- [ ] One Client owner evaluates seeing an item from window/lifecycle, end-of-list (`conversation_tail_follow.dart` `isAtBottom`) or visible ask card, and last interaction (1 min proof), continuously with an injected clock.
-- [ ] Client reports only seen/no-longer-seen changes and last-used device, never raw activity; local display and mobile foreground use the same answer.
-- [ ] Remove `_pendingResultSessions` and report-on-leaving workaround; fix restore-without-action, `_agentForSession` across two Agents, and the stale native comment.
-- [ ] Red-first table-driven Client tests cover section 6; focused tests pass.
+- [x] One Client owner evaluates seeing an item from window/lifecycle, end-of-list (`conversation_tail_follow.dart` `isAtBottom`) or visible ask card, and last interaction (1 min proof), continuously with an injected clock — `notification_seen_owner.dart`.
+- [x] Client reports only seen/no-longer-seen changes and last-used device, never raw activity; local display and mobile foreground use the same answer — `notification_policy_reporter.dart`, `notification_display_policy.dart`, `mobile_foreground_policy.dart`.
+- [x] Remove `_pendingResultSessions` and report-on-leaving workaround; fix restore-without-action, `_agentForSession` across two Agents, and the stale native comment.
+- [x] Red-first table-driven Client tests cover section 6; focused tests pass — `notification_seen_owner_test.dart`, notification suites (all passing), guard suites pass; analyzer clean.
 
 ### G3 — One entry per item
 - [ ] Push identity of results uses the relay collapse key on iOS as Android does since `edc5da91c`; relay and gateway unchanged.

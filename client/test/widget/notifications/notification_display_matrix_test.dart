@@ -149,8 +149,7 @@ Map<String, dynamic> _ask({
 /// Two Client instance identities and the Agent's two target shapes.
 const String _mine = '11111111-1111-4111-8111-111111111111';
 const String _other = '22222222-2222-4222-8222-222222222222';
-Map<String, dynamic> _toInstance(String id) =>
-    <String, dynamic>{'scope': 'client_instance', 'client_instance_id': id};
+Map<String, dynamic> _toInstance(String id) => <String, dynamic>{'scope': 'client_instance', 'client_instance_id': id};
 const Map<String, dynamic> _toAccount = <String, dynamic>{'scope': 'account'};
 
 /// The Agent's withdrawal of one ask, carrying its exact identity.
@@ -944,7 +943,6 @@ void main() {
         _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
       );
       expect(origin!.outcome, NotificationDisplayOutcome.display);
-      expect(service.hasPendingResult('s1'), isTrue);
 
       final escalation = await service.handleEvent(
         _ask(eventId: 'result-1', kind: 'completed', target: _toAccount, step: 'escalation'),
@@ -970,7 +968,6 @@ void main() {
       expect(request.actions, isEmpty, reason: 'results carry no action buttons');
       expect(request.nativeEnvelope, isNotNull);
       expect(request.iosIdentifier, isNull, reason: 'iOS presentation stays unchanged');
-      expect(service.hasPendingResult('s1'), isTrue);
 
       // The withdrawal retires the tagged copy (and any numeric-id copy a
       // fallback or older version left) by the same tag.
@@ -995,30 +992,21 @@ void main() {
       expect(adapter.shown.single.tag, isNull);
     });
 
-    testWidgets('a result silenced by the open conversation stays pending', (tester) async {
+    testWidgets('a result scrolled out of view is not on screen', (tester) async {
       await mount(tester, clientInstanceId: _mine);
       presence = const NotificationPresence(
         windowVisible: true,
         deviceId: 'd1',
         sessionId: 's1',
+        atEnd: false,
       );
-
-      // An ask silenced on screen is not a pending result.
-      await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_mine)));
-      expect(service.hasPendingResult('s1'), isFalse);
 
       final decision = await service.handleEvent(
         _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
       );
 
-      expect(decision!.outcome, NotificationDisplayOutcome.suppressedOnScreen);
-      expect(adapter.shown, isEmpty);
-      expect(
-        service.hasPendingResult('s1'),
-        isTrue,
-        reason: 'leaving the open conversation must still be able to cancel '
-            'the escalation this device silenced',
-      );
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
     });
 
     testWidgets('a result shown before a restart stays silent and the seen memory is bounded', (tester) async {

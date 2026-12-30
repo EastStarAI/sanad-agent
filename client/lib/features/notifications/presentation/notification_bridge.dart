@@ -19,12 +19,15 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_platform_readiness.dart';
+import 'package:sanad_client/features/notifications/application/notification_policy_reporter.dart';
 import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
+import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
 import 'package:sanad_client/features/notifications/application/notification_session_opener.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_service.dart';
@@ -47,6 +50,7 @@ import 'package:sanad_client/features/notifications/domain/services/web_push_cli
 import 'package:sanad_client/features/notifications/infrastructure/mobile_push_token_relay.dart';
 import 'package:sanad_client/features/notifications/presentation/bloc/notification_settings_cubit.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_copy_source.dart';
+import 'package:sanad_client/features/notifications/presentation/notification_interaction_reporter.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_window_presence_reporter.dart';
 import 'package:sanad_client/infrastructure/platform/desktop_lifecycle_manager.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -85,8 +89,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   static final Logger _logger = Logger('notifications.bridge');
 
   static const String _seenEventIdsKey = 'notifications_seen_event_ids';
-  static const String _legacySeenAskEventIdsKey =
-      'notifications_seen_ask_event_ids';
+  static const String _legacySeenAskEventIdsKey = 'notifications_seen_ask_event_ids';
 
   late final NotificationPresenceStore _presence;
   late final NotificationPlatformAdapter _adapter;
@@ -95,6 +98,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   late final NotificationActionRouter _actionRouter;
   late final ConversationCacheRepository _cache;
   late final ConversationRepository _conversations;
+  late final NotificationSeenOwner _owner;
+  late final NotificationPolicyReporter _policyReporter;
 
   /// The pipeline this bridge owns. Window visibility is projected separately by
   /// [NotificationWindowPresenceReporter], and the lifecycle observer here only
@@ -112,9 +117,6 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
   StreamSubscription<DeviceState>? _attentionDeviceSubscription;
-  String? _lastVisibleSessionId;
-  bool _windowWasVisible = false;
-  NotificationPresence _lastPresence = NotificationPresence.none;
   StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
   String? _attentionAgentId;
   String _attentionPendingFingerprint = '';
@@ -136,6 +138,22 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     _cache = getIt<ConversationCacheRepository>();
     _conversations = getIt<ConversationRepository>();
     _askRegistry = NotificationAskRegistry();
+    _policyReporter = NotificationPolicyReporter(
+      conversations: _conversations,
+      readDevices: _readDevices,
+      activeDeviceId: () => _cache.activeDeviceId,
+      sessionIdsForDevice: (deviceId) => _cache.sessionsForDevice(deviceId).map((session) => session.id),
+      coordinator: getIt<DeviceConnectionCoordinator>(),
+      readPresence: () => _presence.presence,
+      isMounted: () => mounted,
+      capabilities: getIt.isRegistered<DeviceCapabilitiesStore>() ? getIt<DeviceCapabilitiesStore>() : null,
+    );
+    _owner = NotificationSeenOwner(
+      presence: _presence,
+      isPhone: AppPlatform.isMobile,
+      onSeenChanged: _onSeenChanged,
+      onDeviceUsed: () => unawaited(_policyReporter.reportDeviceUsed()),
+    );
 
     _opener = NotificationSessionOpener(
       readDevices: _readDevices,
@@ -170,12 +188,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     // inside the escalation window must stay as silent as a phone.
     final prefs = getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
     final storedSeenEventIds =
-        prefs?.getStringList(_seenEventIdsKey) ??
-        prefs?.getStringList(_legacySeenAskEventIdsKey) ??
-        const <String>[];
-    if (prefs != null &&
-        prefs.getStringList(_seenEventIdsKey) == null &&
-        storedSeenEventIds.isNotEmpty) {
+        prefs?.getStringList(_seenEventIdsKey) ?? prefs?.getStringList(_legacySeenAskEventIdsKey) ?? const <String>[];
+    if (prefs != null && prefs.getStringList(_seenEventIdsKey) == null && storedSeenEventIds.isNotEmpty) {
       unawaited(
         prefs.setStringList(
           _seenEventIdsKey,
@@ -203,6 +217,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       readApprovalActionLabels: _resolveApprovalLabels,
       readKindLabels: _resolveKindLabels,
       askRegistry: _askRegistry,
+      seenOwner: _owner,
       actionRouter: _actionRouter,
       readDeliveredAsks: isMobilePush ? mobileTransport.deliveredAsks : null,
       onWithdrawAsk: isMobilePush ? _withdrawMobileAsk : null,
@@ -287,6 +302,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       notifications: _service!,
       actionRouter: _actionRouter,
       readPresence: () => _presence.presence,
+      seenOwner: _owner,
       isAppInForeground: () => _presence.presence.windowVisible,
       isAuthenticated: () => mounted && context.read<AuthCubit>().state is AuthAuthenticated,
       isAuthPending: _isAuthPending,
@@ -464,7 +480,6 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   /// Mirrors the exact session on screen to the native foreground hook.
   void _publishVisibleSession(NotificationPresence presence) {
-    unawaited(_notifyConversationOpenedFallback(presence));
     final transport = _mobileTransport;
     if (transport == null || !transport.isSupported) return;
     final sessionId = MobileForegroundPolicy.visibleSessionForNative(
@@ -474,72 +489,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(transport.reportVisibleSession(sessionId));
   }
 
-  /// Handles a focus/restore with no history read, and leaving a
-  /// conversation inside the app (card 727 (b)).
-  ///
-  /// Explicit navigation marks its normal history read, so the focus path
-  /// only runs when the same conversation becomes visible again and this
-  /// Client already holds a pending result for it. The leaving path runs
-  /// when the visible session changes (another conversation, or no
-  /// conversation surface) while the window stays visible: the reply that
-  /// arrived while it was open in front was seen, so the smallest history
-  /// read cancels its escalation everywhere. Losing window visibility is
-  /// not leaving — background, tray and screen lock send nothing.
-  /// Without a pending result both paths send nothing; neither opens a
-  /// connection for the marker.
-  Future<void> _notifyConversationOpenedFallback(
-    NotificationPresence presence,
-  ) async {
-    final previous = _lastPresence;
-    _lastPresence = presence;
-    final visible = presence.windowVisible ? presence.sessionId : null;
-    final showsSession = visible != null && visible.isNotEmpty;
-    final sameSession = showsSession && visible == _lastVisibleSessionId;
-    final becameVisible = showsSession && !_windowWasVisible;
-    if (showsSession) {
-      _lastVisibleSessionId = visible;
-      _windowWasVisible = true;
-    } else {
-      _windowWasVisible = false;
-    }
-    final left = seenReplyLeftSession(previous: previous, current: presence);
-    final toReport = left ?? (sameSession && becameVisible ? visible : null);
-    if (toReport == null) return;
-    final service = _service;
-    if (service == null || !service.hasPendingResult(toReport)) return;
-    final agent = _agentForSession(toReport);
-    if (agent == null) return;
-    if (!getIt<DeviceConnectionCoordinator>().isTransportReadyForAgent(agent)) {
-      return;
-    }
-    if (!mounted) return;
-    // The became-visible path only reports a conversation still in front
-    // when the read is actually sent; a leaving report has already left.
-    if (left == null &&
-        (!_presence.presence.windowVisible ||
-            _presence.presence.sessionId != toReport)) {
-      return;
-    }
-    try {
-      await _conversations.reportConversationOpened(agent, toReport);
-      service.clearPendingResult(toReport);
-    } catch (error) {
-      _logger.fine('could not report opened conversation: $error');
-    }
-  }
-
-  DeviceConfig? _agentForSession(String sessionId) {
-    final devices = _readDevices();
-    final activeId = _cache.activeDeviceId;
-    for (final device in devices) {
-      if (device.id == activeId) return device;
-    }
-    for (final device in devices) {
-      if (_cache.sessionsForDevice(device.id).any((s) => s.id == sessionId)) {
-        return device;
-      }
-    }
-    return null;
+  void _onSeenChanged(NotificationSeenItem item, bool seen) {
+    unawaited(_policyReporter.reportItemSeen(item, seen));
   }
 
   bool _isAuthPending() {
@@ -562,11 +513,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     return _openPushSession(
       payload,
       inventory,
-      () =>
-          mounted &&
-          _authenticated &&
-          _readSessionKey() == readyAccountKey &&
-          !payload.isExpiredAt(DateTime.now()),
+      () => mounted && _authenticated && _readSessionKey() == readyAccountKey && !payload.isExpiredAt(DateTime.now()),
     );
   }
 
@@ -707,6 +654,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(_attentionSubscription?.cancel());
     unawaited(_mobilePushService?.dispose());
     unawaited(_pushRegistrar?.dispose());
+    _owner.dispose();
     _presence.reset();
     unawaited(_service?.dispose());
     super.dispose();
@@ -899,14 +847,14 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     // The requested destination is owned until a route is presented: an
     // automatic start route that lands afterwards must yield to it.
     _history?.requestDestination(destination);
+    _owner.recordDeviceUsed();
     GoRouter.of(context).go(destination.routePath);
     return true;
   }
 
   /// The typed navigation owner, when this build registers it.
-  ConversationHistoryController? get _history => getIt.isRegistered<ConversationHistoryController>()
-      ? getIt<ConversationHistoryController>()
-      : null;
+  ConversationHistoryController? get _history =>
+      getIt.isRegistered<ConversationHistoryController>() ? getIt<ConversationHistoryController>() : null;
 
   Future<bool> _respondToAsk(
     DeviceSuspendedRequest request,
@@ -954,25 +902,13 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   }
 
   @override
-  Widget build(BuildContext context) => NotificationWindowPresenceReporter(
-    lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
-    child: widget.child,
+  Widget build(BuildContext context) => NotificationInteractionReporter(
+    owner: _owner,
+    child: NotificationWindowPresenceReporter(
+      lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
+      child: widget.child,
+    ),
   );
-}
-
-/// The session [current] proves the user left inside the app, if any.
-///
-/// Leaving is a visible session replaced by another session — or by no
-/// conversation surface — while the window stays visible. Losing window
-/// visibility (background, tray, screen lock) never counts: the user did
-/// not act in the app, so a pending escalation must still reach them.
-String? seenReplyLeftSession({
-  required NotificationPresence previous,
-  required NotificationPresence current,
-}) {
-  final left = previous.windowVisible ? previous.sessionId : null;
-  if (left == null || left.isEmpty || !current.windowVisible) return null;
-  return current.sessionId == left ? null : left;
 }
 
 class _PendingOpen {

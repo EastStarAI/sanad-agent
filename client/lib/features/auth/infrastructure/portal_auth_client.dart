@@ -119,6 +119,7 @@ class PortalAuthClient {
         'capabilities': const [
           'account_sessions_v1',
           'delivery_presence_v1',
+          'notification_policy_v1',
         ],
     });
     return PortalClientTransaction.fromJson(data);

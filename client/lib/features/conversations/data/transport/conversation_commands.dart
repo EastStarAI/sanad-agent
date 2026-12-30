@@ -18,6 +18,7 @@ import 'package:sanad_client/features/conversations/data/mappers/device_event_ma
 import 'package:sanad_client/features/conversations/data/transport/command_response_errors.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
+import 'package:sanad_client/features/conversations/data/transport/notification_report_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
@@ -36,6 +37,7 @@ class ConversationCommands {
   final DeviceEventMapper _mapper;
   final WorkspaceCommands _workspace;
   final ConversationHistoryCommands _history;
+  final NotificationReportCommands _notificationReports;
   final ConversationLatencyTrace _latencyTrace;
 
   /// Bounded wait for one stream repair answer; a repair is advisory, so it
@@ -59,6 +61,7 @@ class ConversationCommands {
          mapper: mapper,
          onSessionHydrated: onSessionHydrated,
        ),
+       _notificationReports = NotificationReportCommands(gateway: gateway),
        _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance;
 
   Future<String?> sendMessage(
@@ -228,16 +231,14 @@ class ConversationCommands {
     String? recoveryOwnerToken,
   }) async {
     if (!_gateway.isConnected) return null;
-    final effectiveCommandRequestId =
-        commandRequestId ?? generateConversationRequestId();
+    final effectiveCommandRequestId = commandRequestId ?? generateConversationRequestId();
     _gateway.sendCommand(
       command: 'session.queued_message_delete',
       payload: {
         'session_id': sessionId,
         'request_id': requestId,
         'command_request_id': effectiveCommandRequestId,
-        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty)
-          'recovery_owner_token': recoveryOwnerToken,
+        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
     return effectiveCommandRequestId;
@@ -934,6 +935,24 @@ class ConversationCommands {
     }
   }
 
+  /// Reports that this Client is the device on which the user last used Sanad.
+  void reportNotificationDeviceUsed() => _notificationReports.reportDeviceUsed();
+
+  /// Reports one notification item becoming seen or no longer seen.
+  void reportNotificationItemSeen({
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) => _notificationReports.reportItemSeen(
+    sessionId: sessionId,
+    requestId: requestId,
+    kind: kind,
+    eventId: eventId,
+    seen: seen,
+  );
+
   Future<void> respondToSuspendedRequest(
     DeviceSuspendedRequest request,
     SuspendedRequestResponse response,
@@ -955,14 +974,11 @@ class ConversationCommands {
         // A skip is an explicit refusal: the Agent words it differently from a
         // plain deny while never running the tool.
         if (response.decision != null) 'decision': response.decision,
-        if (response.comment != null && response.comment!.trim().isNotEmpty)
-          'comment': response.comment!.trim(),
-        if (response.answer != null && response.answer!.trim().isNotEmpty)
-          'answer': response.answer!.trim(),
+        if (response.comment != null && response.comment!.trim().isNotEmpty) 'comment': response.comment!.trim(),
+        if (response.answer != null && response.answer!.trim().isNotEmpty) 'answer': response.answer!.trim(),
         // Secret values are sent exactly as typed and only in this field;
         // they are never logged, cached or projected into the timeline.
-        if (response.secretValues != null && response.secretValues!.isNotEmpty)
-          'secret_values': response.secretValues,
+        if (response.secretValues != null && response.secretValues!.isNotEmpty) 'secret_values': response.secretValues,
         // Elicitation answers travel only with this response command. Submitted
         // values are included only for an explicit accept, never on dismiss.
         if (response.elicitationAction != null && response.elicitationAction!.isNotEmpty)

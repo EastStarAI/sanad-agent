@@ -45,17 +45,30 @@ class NotificationPresenceStore {
     ));
   }
 
+  /// Records whether the visible conversation timeline is at its end.
+  void reportConversationTail(bool atEnd) {
+    if (_presence.sessionId == null) return;
+    if (_presence.atEnd == atEnd) return;
+    _publish(_presence.copyWith(atEnd: atEnd));
+  }
+
+  /// Records which ask cards are currently visible on screen.
+  void reportVisibleAskCards(Set<String> requestIds) {
+    if (_presence.sessionId == null) return;
+    final next = Set<String>.unmodifiable(requestIds);
+    if (_presence.visibleAskRequestIds.length == next.length &&
+        _presence.visibleAskRequestIds.containsAll(next)) {
+      return;
+    }
+    _publish(_presence.copyWith(visibleAskRequestIds: next));
+  }
+
   /// Records the pending ask of the session already on screen.
   void reportPendingRequest(String? requestId) {
     final sessionId = _presence.sessionId;
     if (sessionId == null) return;
     if (_presence.requestId == requestId) return;
-    _publish(NotificationPresence(
-      windowVisible: _presence.windowVisible,
-      deviceId: _presence.deviceId,
-      sessionId: sessionId,
-      requestId: requestId,
-    ));
+    _publish(_presence.copyWith(requestId: requestId));
   }
 
   /// Clears the conversation surface, leaving window visibility intact.
@@ -69,6 +82,7 @@ class NotificationPresenceStore {
   }
 
   void _publish(NotificationPresence next) {
+    if (next == _presence) return;
     _presence = next;
     if (!_changes.isClosed) _changes.add(next);
   }

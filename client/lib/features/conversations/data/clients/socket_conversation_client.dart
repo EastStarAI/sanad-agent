@@ -634,6 +634,28 @@ class SocketConversationClient
   }
 
   @override
+  void reportNotificationDeviceUsed() {
+    _commands?.reportNotificationDeviceUsed();
+  }
+
+  @override
+  void reportNotificationItemSeen({
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) {
+    _commands?.reportNotificationItemSeen(
+      sessionId: sessionId,
+      requestId: requestId,
+      kind: kind,
+      eventId: eventId,
+      seen: seen,
+    );
+  }
+
+  @override
   Future<void> querySessionHistory(String sessionId) {
     return _commands!.querySessionHistory(sessionId);
   }

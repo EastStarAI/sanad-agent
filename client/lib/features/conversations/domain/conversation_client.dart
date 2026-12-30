@@ -229,6 +229,16 @@ abstract class ConversationClient {
   /// result: the smallest history request, carrying only the open marker.
   Future<void> reportConversationOpened(String sessionId) async {}
 
+  void reportNotificationDeviceUsed() {}
+
+  void reportNotificationItemSeen({
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) {}
+
   Future<void> querySessionHistory(String sessionId);
 
   Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) => loadSessionHistory(sessionId);
