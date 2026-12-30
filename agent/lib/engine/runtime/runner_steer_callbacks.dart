@@ -95,6 +95,9 @@ class RunnerSteerCallbacks extends steer_lib.SteerCallbacks {
   @override
   void addUserMessage(Message message) {
     _runner.history.add(message);
+    // Actual delivery feeds the UserPromptSubmit queue (never a history
+    // scan), so a steer gets its hook exactly once, at the next drain.
+    _runner.noteUserPromptSubmitDelivery(message);
   }
 
   @override
@@ -104,6 +107,7 @@ class RunnerSteerCallbacks extends steer_lib.SteerCallbacks {
       _runner.history.length - count,
       _runner.history.length,
     );
+    _runner.noteUserPromptSubmitRollback(count);
   }
 
   @override

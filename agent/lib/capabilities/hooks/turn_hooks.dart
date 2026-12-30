@@ -275,30 +275,3 @@ class TurnHookService {
   }
 }
 
-/// The stable once-per-message key for UserPromptSubmit dedupe: the durable
-/// message id when present, else turn + receipt time + text. Stable across
-/// history replacements (reload, compaction refresh), unlike object
-/// identity or list position.
-String userPromptSubmitKey(Message message) {
-  final identity = MessageHistoryIdentity.read(message);
-  if (identity.messageId.isNotEmpty) return identity.messageId;
-  final receivedAt = message.metadata?['received_at']?.toString() ?? '';
-  return '${identity.turnId}|$receivedAt|${message.content ?? ''}';
-}
-
-/// Ordinary user rows in [history] whose key is not in [doneKeys], in
-/// history order: the root message and every message delivered while the
-/// turn runs (steers at tool/compaction boundaries), never machine-origin
-/// rows. Scanning at the safe point before a model request — after all
-/// tool results are in history — gives each message its hook entry exactly
-/// once, after those results and before the projection.
-List<Message> pendingUserPromptSubmitMessages(
-  List<Message> history,
-  Set<String> doneKeys,
-) => [
-  for (final message in history)
-    if (message.role == MessageRole.user &&
-        !MessageHistoryIdentity.isMachineOrigin(message) &&
-        !doneKeys.contains(userPromptSubmitKey(message)))
-      message,
-];

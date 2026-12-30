@@ -45,32 +45,55 @@ mixin RunnerSessionStartHookHost
   @override
   bool get isSubAgentRunner;
 
-  /// Keys of user messages that already had their UserPromptSubmit seat,
-  /// for this runner's lifetime (one runner per conversation). Stable
-  /// identity keys, so history replacements never re-fire a message.
-  final Set<String> _userPromptSubmitDone = {};
+  /// User messages actually delivered to this runner whose
+  /// UserPromptSubmit seat has not run yet, in delivery order. Fed only by
+  /// real deliveries (the root seat and steer callbacks), never by
+  /// scanning stored history, so a rebuilt runner or a restart never
+  /// re-fires earlier prompts.
+  final List<Message> _pendingUserPromptSubmit = [];
+
+  /// Notes one user message delivered to this runner during its turn (a
+  /// steer row appended by the steer callbacks). Rolled-back deliveries
+  /// are removed again via [noteUserPromptSubmitRollback].
+  void noteUserPromptSubmitDelivery(Message message) {
+    if (isSubAgentRunner) return;
+    if (MessageHistoryIdentity.isMachineOrigin(message)) return;
+    _pendingUserPromptSubmit.add(message);
+  }
+
+  /// Drops the last [count] noted deliveries (their rows were rolled back).
+  void noteUserPromptSubmitRollback(int count) {
+    if (count <= 0) return;
+    final drop = count > _pendingUserPromptSubmit.length
+        ? _pendingUserPromptSubmit.length
+        : count;
+    _pendingUserPromptSubmit.removeRange(
+      _pendingUserPromptSubmit.length - drop,
+      _pendingUserPromptSubmit.length,
+    );
+  }
 
   TurnHookService? get _turnHooks =>
       getIt.isRegistered<TurnHookService>() ? getIt<TurnHookService>() : null;
 
   @override
   Future<void> runUserPromptSubmitHooksForMessage(Message message) async {
-    _userPromptSubmitDone.add(userPromptSubmitKey(message));
+    // A root committed at admission but not dispatched yet
+    // (`root_precommitted`) is not taken here; it joins the delivery queue
+    // and runs when this turn drains it before its first projection.
+    if (message.metadata?['root_precommitted'] == true) {
+      noteUserPromptSubmitDelivery(message);
+      return;
+    }
     await _runUserPromptSubmit(message.content ?? '');
   }
 
   @override
   Future<void> runPendingUserPromptSubmitHooks() async {
-    if (isSubAgentRunner) return;
-    final pending = pendingUserPromptSubmitMessages(
-      history,
-      _userPromptSubmitDone,
-    );
-    if (pending.isEmpty) return;
+    if (isSubAgentRunner || _pendingUserPromptSubmit.isEmpty) return;
     // Claim before running: a failing hook must not re-run every step.
-    for (final message in pending) {
-      _userPromptSubmitDone.add(userPromptSubmitKey(message));
-    }
+    final pending = List<Message>.of(_pendingUserPromptSubmit);
+    _pendingUserPromptSubmit.clear();
     for (final message in pending) {
       await _runUserPromptSubmit(message.content ?? '');
     }

@@ -45,10 +45,11 @@ abstract interface class TurnHookHost {
   /// done so the pending scan never repeats it).
   Future<void> runUserPromptSubmitHooksForMessage(Message message);
 
-  /// Runs UserPromptSubmit hooks for every ordinary user message delivered
-  /// while the turn runs that has not had them yet (steers at tool and
-  /// compaction boundaries), after all tool results and before the next
-  /// model projection, once per message.
+  /// Drains the UserPromptSubmit queue fed by actual deliveries during
+  /// this turn (steers at tool and compaction boundaries), after all tool
+  /// results and before the next model projection, once per message.
+  /// Stored history is never scanned, so an earlier prompt in a continued
+  /// conversation never re-fires.
   Future<void> runPendingUserPromptSubmitHooks();
 
   /// Runs the Stop/SubagentStop seat at a normal final answer. Returns the

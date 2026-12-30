@@ -9,8 +9,10 @@ import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/capabilities/hooks/turn_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/core/models/llm_finish_reason.dart';
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/runner_session_start_hook_host.dart';
 import 'package:test/test.dart';
 
 Map<String, dynamic> _group(String command, {String? matcher}) => {
@@ -522,36 +524,73 @@ void main() {
       );
     });
 
-    test('pendingUserPromptSubmitMessages: ordinary user rows once, in '
-        'order, machine rows excluded', () {
-      Message user(String text, String at) => Message(
-        role: MessageRole.user,
-        content: text,
-        metadata: {'received_at': at},
-      );
-      final root = user('first', '2026-01-01T00:00:00Z');
-      final steer = user('mid-turn steer', '2026-01-01T00:01:00Z');
-      final history = [
-        root,
-        Message(role: MessageRole.assistant, content: 'answer'),
-        Message(role: MessageRole.tool, content: 'result'),
-        steer,
-        Message(
+    group('delivery-fed UserPromptSubmit (restart/rebuilt runner)', () {
+      late _FakeHookHost host;
+
+      setUp(() async {
+        await saveHooks({
+          'UserPromptSubmit': [_group("printf 'hook note'")],
+        });
+        getIt.registerSingleton<TurnHookService>(
+          TurnHookService(
+            settingsStore: store,
+            commandRunner: runner,
+            workspacePathFor: (_) => workspace.path,
+            userHomeDirectory: home.path,
+            logger: logger,
+          ),
+        );
+        host = _FakeHookHost('s1');
+      });
+
+      tearDown(() async {
+        await getIt.unregister<TurnHookService>();
+      });
+
+      Message user(String text) =>
+          Message(role: MessageRole.user, content: text);
+
+      test('restart: earlier stored prompt never fires, new one fires once',
+          () async {
+        host.history.add(user('earlier prompt'));
+        host.history.add(Message(role: MessageRole.assistant, content: 'old'));
+        await host.runUserPromptSubmitHooksForMessage(user('new prompt'));
+        expect(runner.calls, 1);
+        expect(runner.payloads.single['prompt'], 'new prompt');
+        await host.runPendingUserPromptSubmitHooks();
+        expect(runner.calls, 1);
+      });
+
+      test('steer delivered during a tool fires once at the drain, never '
+          'twice', () async {
+        host.noteUserPromptSubmitDelivery(user('mid-turn steer'));
+        await host.runPendingUserPromptSubmitHooks();
+        expect(runner.calls, 1);
+        expect(runner.payloads.single['prompt'], 'mid-turn steer');
+        await host.runPendingUserPromptSubmitHooks();
+        expect(runner.calls, 1);
+      });
+
+      test('a rolled-back delivery never fires', () async {
+        host.noteUserPromptSubmitDelivery(user('rolled back'));
+        host.noteUserPromptSubmitRollback(1);
+        await host.runPendingUserPromptSubmitHooks();
+        expect(runner.calls, 0);
+      });
+
+      test('a root_precommitted row is taken only when its turn drains it',
+          () async {
+        final precommitted = Message(
           role: MessageRole.user,
-          content: 'machine wake',
-          metadata: {
-            'origin_kind': 'background_result',
-            'received_at': '2026-01-01T00:02:00Z',
-          },
-        ),
-      ];
-      final done = <String>{};
-      final pending = pendingUserPromptSubmitMessages(history, done);
-      expect(pending.map((m) => m.content), ['first', 'mid-turn steer']);
-      for (final message in pending) {
-        done.add(userPromptSubmitKey(message));
-      }
-      expect(pendingUserPromptSubmitMessages(history, done), isEmpty);
+          content: 'admitted earlier',
+          metadata: {'root_precommitted': true},
+        );
+        await host.runUserPromptSubmitHooksForMessage(precommitted);
+        expect(runner.calls, 0);
+        await host.runPendingUserPromptSubmitHooks();
+        expect(runner.calls, 1);
+        expect(runner.payloads.single['prompt'], 'admitted earlier');
+      });
     });
 
     test('SessionEnd clears the per-session Stop counters', () async {
@@ -621,4 +660,38 @@ void main() {
       expect(appended, isEmpty);
     });
   });
+}
+
+/// Minimal host for the runner hook mixin: history is a plain list and
+/// machine entries append straight to it.
+class _FakeHookHost with RunnerSessionStartHookHost {
+  _FakeHookHost(this._sessionId);
+
+  final String _sessionId;
+  final List<Message> _history = [];
+
+  @override
+  String get sessionId => _sessionId;
+
+  @override
+  List<Message> get history => _history;
+
+  @override
+  bool get rootFreshlyAdmitted => false;
+
+  @override
+  RunCancellationScope? get cancellationScope => null;
+
+  @override
+  bool get isSubAgentRunner => false;
+
+  @override
+  Future<void> appendMachineEntry(Message message) async =>
+      _history.add(message);
+
+  @override
+  bool get hasPendingMachineEntries => false;
+
+  @override
+  Future<int> flushPendingMachineEntries() async => 0;
 }

@@ -267,13 +267,17 @@ file and starts no process. One file stat per tool call is accepted.
   the root seat, right after the SessionStart seat and inside the
   not-machine-continuation branch, so app/phone/CLI roots (and queued
   follow-ups admitted as their own roots) run it while machine entries and
-  the sub-agent `sendMessage` path never do. Messages delivered while the
-  turn runs are caught by a pending scan (`runPendingUserPromptSubmitHooks`)
-  at the safe points before each model projection — after the pre-API
-  steer drain and at the compaction-boundary delivery, in both response
-  loops — so every ordinary user row gets its entry after all tool
-  results and before the projection, exactly once per message (dedupe by
-  stable message identity key in the runner-lifetime host mixin). Output
+  the sub-agent `sendMessage` path never do. The hook is fed by actual
+  delivery, never by scanning stored history: steer rows delivered while
+  the turn runs enter a runner-local queue at the steer callbacks'
+  `addUserMessage` (the single delivery funnel for tool-boundary, pre-API
+  drain, and compaction-boundary steers; rolled-back deliveries leave the
+  queue again), drained at the safe points before each model projection
+  in both response loops, so each delivered message gets its entry after
+  all tool results and before the projection, exactly once. A continued
+  conversation after a restart or runner rebuild therefore runs the hook
+  only for its new message, and `root_precommitted` rows are taken only
+  when their own turn drains them. Output
   becomes one machine `hook_output` entry through `appendMachineEntry`,
   exactly like SessionStart, and is published live through the same
   `hook_output` family event; exit 2 is one runner warning and no entry

@@ -417,6 +417,23 @@ void main() {
       expect(out['token_count'], 3);
     });
 
+    test('keeps pagination token fields visible while hiding credentials', () {
+      final out = redactor.redactMap({
+        'page_token': 'page-value',
+        'next_page_token': 'next-value',
+        'continuation_token': 'cont-value',
+        'sync_token': 'sync-value',
+        'client_secret': 'cw-secret-value',
+        'user_token': 'tok-secret-value',
+      });
+      expect(out['page_token'], 'page-value');
+      expect(out['next_page_token'], 'next-value');
+      expect(out['continuation_token'], 'cont-value');
+      expect(out['sync_token'], 'sync-value');
+      expect(out['client_secret'], '***');
+      expect(out['user_token'], '***');
+    });
+
     test('redactForLog never interpolates nested secret values', () {
       const canary = 'g6-canary-bearer-9f3a7c2e1b88';
       final logged = redactor.redactForLog({
