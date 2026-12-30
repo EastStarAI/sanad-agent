@@ -58,16 +58,21 @@ mixin RunnerSessionStartHookHost
   @override
   Future<void> runContextThresholdHooks({required double usedPercent}) async {
     if (!getIt.isRegistered<SessionStartHookService>()) return;
-    DateTime? lastCompactionCompletedAt;
-    if (getIt.isRegistered<CompactionBoundaryRepository>()) {
+    // Lazy boundary lookup: the service resolves it only after the cached
+    // settings show a reached threshold, so a model step with no
+    // ContextThreshold hook configured performs no database read at all.
+    // When resolved, only the latest completed compaction row is read.
+    DateTime? lastCompactionCompletedAt() {
+      if (!getIt.isRegistered<CompactionBoundaryRepository>()) return null;
       try {
-        lastCompactionCompletedAt = getIt<CompactionBoundaryRepository>()
-            .findLatestCompletedForSession(sessionId)
-            ?.completedAt;
+        return getIt<CompactionBoundaryRepository>()
+            .findLatestCompletedAtForSession(sessionId);
       } catch (_) {
         // The in-history derivation without a boundary time still applies.
+        return null;
       }
     }
+
     await getIt<SessionStartHookService>().runForContextThreshold(
       sessionId: sessionId,
       usedPercent: usedPercent,

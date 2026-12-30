@@ -403,7 +403,8 @@ void main() {
         sessionId: 's',
         usedPercent: 75,
         history: history,
-        lastCompactionCompletedAt: receivedAt.add(const Duration(seconds: 1)),
+        lastCompactionCompletedAt: () =>
+            receivedAt.add(const Duration(seconds: 1)),
         appendEntry: append,
       );
       expect(appended, hasLength(2));
@@ -481,5 +482,60 @@ void main() {
         PreCompactTrigger.auto,
       );
     });
+
+    test('no configured hook and no reached threshold never resolve the '
+        'latest-compaction lookup', () async {
+      var lookups = 0;
+      DateTime? lookup() {
+        lookups++;
+        return null;
+      }
+
+      // Nothing configured: cached settings answer with no database read.
+      await service().runForContextThreshold(
+        sessionId: 's',
+        usedPercent: 95,
+        history: history,
+        lastCompactionCompletedAt: lookup,
+        appendEntry: append,
+      );
+      expect(lookups, 0);
+      expect(appended, isEmpty);
+
+      // Configured but not reached: still no lookup.
+      await save('ContextThreshold', [_group('printf fired', matcher: '80')]);
+      await service().runForContextThreshold(
+        sessionId: 's',
+        usedPercent: 70,
+        history: history,
+        lastCompactionCompletedAt: lookup,
+        appendEntry: append,
+      );
+      expect(lookups, 0);
+      expect(appended, isEmpty);
+    });
+
+    test(
+      'a reached threshold resolves the latest-compaction lookup once',
+      () async {
+        await save('ContextThreshold', [
+          _group('printf a', matcher: '70'),
+          _group('printf b', matcher: '80'),
+        ]);
+        var lookups = 0;
+        await service().runForContextThreshold(
+          sessionId: 's',
+          usedPercent: 85,
+          history: history,
+          lastCompactionCompletedAt: () {
+            lookups++;
+            return null;
+          },
+          appendEntry: append,
+        );
+        expect(lookups, 1);
+        expect(appended, hasLength(2));
+      },
+    );
   });
 }

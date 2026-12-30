@@ -796,6 +796,25 @@ class CompactionBoundaryRepository {
     return completed.isEmpty ? null : completed.first;
   }
 
+  /// Completion time of the latest completed compaction for [sessionId],
+  /// reading only that one row (the ContextThreshold re-arm check runs on
+  /// model steps and must not decode every completed boundary).
+  DateTime? findLatestCompletedAtForSession(String sessionId) {
+    final rows = _state.db.select(
+      '''
+      SELECT completed_at FROM session_compaction_operations
+      WHERE session_id = ? AND status = ?
+        AND superseded_by_turn_id IS NULL
+      ORDER BY completed_at DESC, compaction_id DESC
+      LIMIT 1
+      ''',
+      [sessionId, CompactionStatus.completed.wireValue],
+    );
+    if (rows.isEmpty) return null;
+    final raw = rows.first['completed_at'];
+    return raw is String ? DateTime.tryParse(raw) : null;
+  }
+
   List<CompactionOperationRecord> listCompletedForSession(String sessionId) {
     final rows = _state.db.select(
       '''

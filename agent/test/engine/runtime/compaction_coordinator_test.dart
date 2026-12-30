@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
@@ -1599,6 +1600,79 @@ void main() {
         },
       );
     }
+
+    test('oversized PreCompact instructions are dropped with one warning '
+        'on a small window and compaction completes', () async {
+      final warnings = <LogRecord>[];
+      final subscription = Logger('CompactionCoordinator').onRecord
+          .listen(warnings.add);
+      addTearDown(subscription.cancel);
+      await savePreCompact("printf 'y%.0s' \$(seq 1 9000)");
+      sessions.replaceMessages(
+        'session-a',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+
+      final outcome = await coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-a',
+          timeline: _heavyTimeline(),
+          trigger: CompactionTrigger.manual,
+          compactionId: 'cmp-precompact-oversized-share',
+        ),
+        force: true,
+      );
+
+      expect(outcome?.status, CompactionStatus.completed);
+      final prompt = capturing.prompts.join('\n');
+      expect(prompt, contains('FINAL REQUIREMENT'));
+      expect(prompt, isNot(contains('yyyyyyyyyyyyyyyyyyyy')));
+      expect(
+        warnings.where(
+          (record) =>
+              record.level >= Level.WARNING &&
+              record.message.contains('PreCompact'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('PreCompact instructions over the character cap are dropped '
+        'with one warning and compaction completes', () async {
+      final warnings = <LogRecord>[];
+      final subscription = Logger('CompactionCoordinator').onRecord
+          .listen(warnings.add);
+      addTearDown(subscription.cancel);
+      await savePreCompact("printf 'y%.0s' \$(seq 1 20000)");
+      sessions.replaceMessages(
+        'session-a',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+
+      final outcome = await coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-a',
+          timeline: _heavyTimeline(),
+          trigger: CompactionTrigger.manual,
+          contextWindowTokens: 1000000,
+          compactionId: 'cmp-precompact-oversized-chars',
+        ),
+        force: true,
+      );
+
+      expect(outcome?.status, CompactionStatus.completed);
+      final prompt = capturing.prompts.join('\n');
+      expect(prompt, contains('FINAL REQUIREMENT'));
+      expect(prompt, isNot(contains('yyyyyyyyyyyyyyyyyyyy')));
+      expect(
+        warnings.where(
+          (record) =>
+              record.level >= Level.WARNING &&
+              record.message.contains('PreCompact'),
+        ),
+        hasLength(1),
+      );
+    });
 
     test('a failing or timing-out PreCompact hook does not stop the '
         'compaction', () async {

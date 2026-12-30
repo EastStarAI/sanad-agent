@@ -196,6 +196,10 @@ void main() {
 
       final latest = boundaries.findLatestCompletedForSession('session-1');
       expect(latest?.compactionId, 'cmp-complete');
+      expect(
+        boundaries.findLatestCompletedAtForSession('session-1'),
+        DateTime.utc(2026, 8, 29, 2),
+      );
       expect(latest?.internalSummary?.currentGoal, 'Goal');
       expect(latest?.metrics?.summarizationInputTokens, 1_200);
       expect(latest?.metrics?.summarizationCachedInputTokens, 900);
