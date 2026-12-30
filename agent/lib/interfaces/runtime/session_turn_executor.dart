@@ -194,16 +194,9 @@ class SessionTurnExecutor {
         turnRunId ??
         event.runId ??
         'run_${DateTime.now().microsecondsSinceEpoch}_$generation';
-    final existingRoot =
-        _findDurableMessage(
-          sessionId: event.sessionId,
-          role: MessageRole.user,
-          requestId: turnRequest.requestId,
-        ) ??
-        precommittedRoot;
-    final existingTurnId = existingRoot == null
-        ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
-        : MessageHistoryIdentity.read(existingRoot).turnId;
+    String? existingTurnId = precommittedRoot == null
+        ? null
+        : MessageHistoryIdentity.read(precommittedRoot).turnId;
     ActiveRun? activeRun;
     late AgentRunner runner;
     AgentRunner? resolvedRunner;
@@ -211,6 +204,16 @@ class SessionTurnExecutor {
     try {
       runner = resolvedRunner =
           agentRunner ?? getIt<AgentRunner>(param1: event.sessionId);
+      final existingRoot =
+          _findDurableMessage(
+            sessionId: event.sessionId,
+            role: MessageRole.user,
+            requestId: turnRequest.requestId,
+          ) ??
+          precommittedRoot;
+      existingTurnId = existingRoot == null
+          ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
+          : MessageHistoryIdentity.read(existingRoot).turnId;
       activeRun = ActiveRun(
         sessionId: event.sessionId,
         generation: generation,
