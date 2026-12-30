@@ -1310,20 +1310,20 @@ void main() {
         'mcpServers': {
           'stdio': {
             'command': 'node',
-            'args': ['server', '--api-key=plain-value', '--token='],
+            'args': ['server', '--api-key=plain=value with spaces', '--token='],
           },
         },
       }),
     );
     final first = await settings.readUserMcpConfigDocument();
-    expect(jsonEncode(first), isNot(contains('plain-value')));
+    expect(jsonEncode(first), isNot(contains('plain=value with spaces')));
     final stdio = settings
         .parseMcpServersDocument(first)
         .singleWhere((server) => server.name == 'stdio');
     expect(stdio.args, ['server', '--api-key=<secret>', '--token=']);
     expect(settings.resolveArguments(stdio), [
       'server',
-      '--api-key=plain-value',
+      '--api-key=plain=value with spaces',
       '--token=',
     ]);
   });
@@ -1461,7 +1461,7 @@ void main() {
     expect(stored('own').secretArgs, {3: ownRef});
 
     // Every program-starting command: only the identical list keeps secrets.
-    for (final command in [
+    final wrapperCommands = [
       'docker',
       'podman',
       'sh',
@@ -1470,8 +1470,15 @@ void main() {
       'env',
       'cmd',
       'powershell',
-    ]) {
-      final name = 'wrap-$command';
+      'pwsh',
+      '/usr/bin/env',
+      'env.exe',
+      'DOCKER',
+      'PWSH',
+    ];
+    for (var w = 0; w < wrapperCommands.length; w++) {
+      final command = wrapperCommands[w];
+      final name = 'wrap-w$w';
       final reason = command;
       await runtime.saveMcpServer(
         scope: 'global',
@@ -1584,6 +1591,110 @@ void main() {
       refusal(config(['server.js', '<secret>'])),
       contains('argument 1'),
     );
+  });
+
+  test('an inline stored secret belongs only to its own flag, never to a '
+      'bare flag before it or a positional argument', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final stealRef = await secrets.put('steal-value');
+    final positionalRef = await secrets.put('positional-value');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'steal': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--verbose', '--api-key=<secret>'],
+            'secretArgs': {'2': stealRef},
+          },
+          'positional': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key=<secret>'],
+            'secretArgs': {'1': positionalRef},
+          },
+        },
+      }),
+    );
+    McpServerConfig stored(String name) => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)[name]
+          as Map<String, dynamic>,
+    );
+    Map<String, dynamic> draft(String name, List<String> args) => {
+      'name': name,
+      'transport': 'stdio',
+      'authType': 'none',
+      'command': 'node',
+      'args': args,
+    };
+
+    // Positive control: the inline flag itself still binds its secret.
+    await runtime.inspectMcpDraft(
+      serverName: 'steal',
+      scope: 'global',
+      draftConfig: draft('steal', [
+        'server.js',
+        '--verbose',
+        '--api-key=<secret>',
+      ]),
+    );
+    expect(settings.resolveArguments(manager.capturedConfig!), [
+      'server.js',
+      '--verbose',
+      '--api-key=steal-value',
+    ]);
+
+    // Blocker 1: a bare flag before the inline flag must not steal its ref.
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'steal',
+        scope: 'global',
+        draftConfig: draft('steal', ['server.js', '--verbose', '<secret>']),
+      ),
+      throwsFormatException,
+    );
+    expect(manager.capturedConfig, isNull);
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('steal', ['server.js', '--verbose', '<secret>']),
+      ),
+      throwsFormatException,
+    );
+    expect(stored('steal').secretArgs, {2: stealRef});
+    expect(secrets.resolve(stealRef), 'steal-value');
+
+    // Blocker 2: deleting the inline flag name must not rebind its ref as a
+    // positional argument.
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'positional',
+        scope: 'global',
+        draftConfig: draft('positional', ['server.js', '<secret>']),
+      ),
+      throwsFormatException,
+    );
+    expect(manager.capturedConfig, isNull);
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('positional', ['server.js', '<secret>']),
+      ),
+      throwsFormatException,
+    );
+    expect(stored('positional').secretArgs, {1: positionalRef});
+    expect(secrets.resolve(positionalRef), 'positional-value');
   });
 
   test('draft inspection keeps entered credentials transient', () async {

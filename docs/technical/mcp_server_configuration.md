@@ -359,7 +359,7 @@ subcommand, an unknown launcher form, or inline evaluation — the
 identity is the whole argument list, so any change to the arguments drops
 the secrets rather than keeping them. Commands that only start another
 program (`docker`, `podman`, `sh`, `bash`, `zsh`, `env`, `cmd`,
-`powershell`) are never parsed: their whole argument list is the identity,
+`powershell`, `pwsh`) are never parsed: their whole argument list is the identity,
 so editing the image or script behind them drops the stored secrets, while
 an ordinary own binary keeps the rules above. Ordinary arguments after the target
 and version changes of the same npm registry package (for example `pkg@1`
@@ -383,7 +383,10 @@ arguments added, removed, or reordered before it change only the index.
 `--flag <secret>` and `--flag=<secret>` are the same flag for this matching
 in either direction, duplicates keep their order across mixed forms, and
 the inline stored form keeps its reference at the token itself, resolved
-back to `--flag=<value>` only when the command runs. A secret argument with
+back to `--flag=<value>` only when the command runs. Each stored reference
+has exactly one owner — its inline flag, the bare flag before it, or its
+position — so an inline secret never rebinds to a preceding bare flag or to
+a positional argument when the flag name is edited away. A secret argument with
 no flag keeps its reference only at an unchanged index. A changed program, a
 removed flag, a newly typed value in either form, or an empty value drops
 the old reference, and a save cleans it once no document names it; a newly

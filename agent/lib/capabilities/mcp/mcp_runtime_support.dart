@@ -59,7 +59,8 @@ String? _npmPackageIdentity(String? target) => target == null
 /// launcher form — the identity is the whole argument list, so any change
 /// to the arguments drops the stored secrets instead of keeping them.
 /// Commands that only start another program (`docker`, `podman`, `sh`,
-/// `bash`, `zsh`, `env`, `cmd`, `powershell`) are not parsed at all: their
+/// `bash`, `zsh`, `env`, `cmd`, `powershell`, `pwsh`) are not parsed at
+/// all: their
 /// identity is the whole argument list, so any change drops the stored
 /// secrets. Returns null only when the command chooses no target inside its
 /// arguments and is not a known launcher or program-starting command.
@@ -356,6 +357,7 @@ String? executedMcpProgram(McpServerConfig config) {
         'env',
         'cmd',
         'powershell',
+        'pwsh',
       }.contains(executable)
           ? wholeArgsIdentity()
           : null;
@@ -415,29 +417,42 @@ McpServerConfig bindMcpSecretArguments(
   final storedByFlag = <String, List<String?>>{};
   final storedUnflagged = <int, String>{};
   if (stored != null) {
+    // One ownership pass over the stored secrets: each reference belongs to
+    // the flag that holds it — an inline flag's own token, or the bare flag
+    // before it — or to its position when neither applies. Keying every
+    // reference by its owner keeps an inline secret from ever being read as
+    // the next bare flag's value or as a positional argument.
+    final flagOccurrence = <int, ({String flag, int occurrence})>{};
     final occurrences = <String, int>{};
     for (var i = 0; i < stored.args.length; i++) {
       final parsed = _argumentFlag(stored.args[i]);
       if (parsed == null) continue;
-      final occurrence = occurrences[parsed.flag] =
-          (occurrences[parsed.flag] ?? 0) + 1;
-      final ref = parsed.inlineValue != null
-          ? stored.secretArgs[i]
-          : (i + 1 < stored.args.length ? stored.secretArgs[i + 1] : null);
-      final refs = storedByFlag[parsed.flag] ??= <String?>[];
-      while (refs.length < occurrence) {
-        refs.add(null);
-      }
-      if (ref != null) refs[occurrence - 1] = ref;
+      flagOccurrence[i] = (
+        flag: parsed.flag,
+        occurrence: occurrences[parsed.flag] =
+            (occurrences[parsed.flag] ?? 0) + 1,
+      );
     }
     for (final entry in stored.secretArgs.entries) {
       final index = entry.key;
       if (index < 0 || index >= stored.args.length) continue;
-      if (index > 0) {
-        final previous = _argumentFlag(stored.args[index - 1]);
-        if (previous != null && previous.inlineValue == null) continue;
+      final own = _argumentFlag(stored.args[index]);
+      final previousFlag =
+          index > 0 ? _argumentFlag(stored.args[index - 1]) : null;
+      final owner = own != null && own.inlineValue != null
+          ? flagOccurrence[index]
+          : previousFlag != null && previousFlag.inlineValue == null
+          ? flagOccurrence[index - 1]
+          : null;
+      if (owner == null) {
+        storedUnflagged[index] = entry.value;
+        continue;
       }
-      storedUnflagged[index] = entry.value;
+      final refs = storedByFlag[owner.flag] ??= <String?>[];
+      while (refs.length < owner.occurrence) {
+        refs.add(null);
+      }
+      refs[owner.occurrence - 1] = entry.value;
     }
   }
   String? nthRef(String flag, int occurrence) {
