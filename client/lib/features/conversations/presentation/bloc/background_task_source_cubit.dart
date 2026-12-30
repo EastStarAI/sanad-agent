@@ -4,6 +4,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -63,10 +64,11 @@ class BackgroundTaskSourceState extends Equatable {
 }
 
 /// The one owner of the Agent's background task list for the shown
-/// conversation. It reads the list when the conversation changes, when the
-/// Agent's live counts signal that conversation, on reconnect and when the
-/// panel asks; it never polls the list. Only [readOutput] is a per-task read,
-/// issued by the opened row while the task runs.
+/// conversation. While a view that renders the rows is on screen ([setVisible])
+/// it reads the list on opening, when the Agent's live counts signal that
+/// conversation and on reconnect; while closed it reads nothing. It never
+/// polls the list. Only [readOutput] is a per-task read, issued by the opened
+/// row while the task runs.
 class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
   BackgroundTaskSourceCubit({
     required this.agentStates,
@@ -81,7 +83,23 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
     _agentSubscription = agentStates.listen(_onAgentState);
     _sessionSubscription = sessionStates.listen((_) => _bind());
     _capabilitySubscription = capabilityChanges?.listen((_) => _bind());
+    final source = repository;
+    if (source is ConversationResynchronizationSource) {
+      _resyncSubscription = (source as ConversationResynchronizationSource).resynchronizations.listen(
+        _onResynchronized,
+      );
+    }
     _bind();
+  }
+
+  /// Marks whether a view that renders the Agent rows is on screen. Only while
+  /// visible does this cubit transact `get_background_tasks`.
+  void setVisible(bool visible) {
+    if (_visible == visible || isClosed) return;
+    _visible = visible;
+    _listToken++;
+    final agent = _agent;
+    if (visible && agent != null && _sessionId != null) unawaited(refresh());
   }
 
   /// The device inventory and the selected conversation, read through one
@@ -103,9 +121,10 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
   StreamSubscription? _sessionSubscription;
   StreamSubscription<void>? _capabilitySubscription;
   StreamSubscription<String>? _changesSubscription;
+  StreamSubscription<DeviceConfig>? _resyncSubscription;
   DeviceConfig? _agent;
   String? _sessionId;
-  bool _wasOnline = false;
+  bool _visible = false;
   int _listToken = 0;
 
   DeviceConfig? _agentFor(Session? session) {
@@ -119,21 +138,19 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
 
   void _onAgentState(DeviceState _) => _bind();
 
+  void _onResynchronized(DeviceConfig agent) {
+    if (isClosed || !_visible || _agent?.id != agent.id || _sessionId == null) return;
+    unawaited(refresh());
+  }
+
   void _bind() {
     final session = sessionState().selectedSession;
     final agent = _agentFor(session);
-    final online = agent?.isOnline ?? false;
-    final wasOnline = _wasOnline;
-    _wasOnline = online;
     final supported = agent != null && supportsTaskSource(agent.id);
     final nextSessionId = supported && session != null ? session.id : null;
     final sameTarget = nextSessionId == _sessionId && agent?.id == _agent?.id;
     _agent = agent;
-    if (sameTarget) {
-      // Same conversation: only a reconnect reads the list again.
-      if (supported && online && !wasOnline) unawaited(refresh());
-      return;
-    }
+    if (sameTarget) return;
     _sessionId = nextSessionId;
     unawaited(_changesSubscription?.cancel());
     _changesSubscription = null;
@@ -144,9 +161,9 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
     }
     emit(BackgroundTaskSourceState(sessionId: nextSessionId));
     _changesSubscription = repository.watchBackgroundTasksChanged(agent).listen((sessionId) {
-      if (sessionId == _sessionId) unawaited(refresh());
+      if (sessionId == _sessionId && _visible) unawaited(refresh());
     });
-    unawaited(refresh());
+    if (_visible) unawaited(refresh());
   }
 
   /// Reads the shown conversation's list, keeping the finished pages already
@@ -243,6 +260,7 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
   @override
   Future<void> close() async {
     await _changesSubscription?.cancel();
+    await _resyncSubscription?.cancel();
     await _agentSubscription?.cancel();
     await _sessionSubscription?.cancel();
     await _capabilitySubscription?.cancel();

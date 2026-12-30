@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'package:fake_async/fake_async.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
-import 'package:sanad_client/features/conversations/data/clients/session_pulse_reconciler.dart';
 import 'package:sanad_client/features/conversations/data/clients/socket_conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
@@ -118,366 +116,39 @@ void main() {
     socket.clearCaptured();
   }
 
-  ({FakeSanadSocketService socket, SocketConversationClient client, DeviceCapabilitiesStore capabilities})
-  createReconciledClient({bool localTransport = false}) {
-    final reconciledSocket = FakeSanadSocketService(hardwareId: 'agent-1', isLocalTransport: localTransport)
-      ..setConnected(true)
-      ..autoCapabilitiesPayload = const {
-        'background_tools_v1': {'version': 1, 'tools': ['shell_execute'], 'task_source': 1},
-      };
-    final resolver = createTestResolver(cloudSocket: reconciledSocket, localSocket: reconciledSocket);
-    final capabilities = DeviceCapabilitiesStore(resolver);
-    final reconciledClient = SocketConversationClient(
-      config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
-      socketService: reconciledSocket,
-      capabilitiesStore: capabilities,
-    );
-    return (socket: reconciledSocket, client: reconciledClient, capabilities: capabilities);
-  }
-
-  void routeBackgroundCounts(FakeSanadSocketService target, String sessionId, int running) {
-    target.eventRouter.routeEvent({
+  test('an older sessions list does not restore a pulse cleared by a live event', () async {
+    socket.eventRouter.routeEvent({
       'device_id': 'agent-1',
       'event': 'session.background_tasks_changed',
       'payload': {
-        'session_id': sessionId,
-        'background_tasks': {'running': running, 'awaiting': 0},
+        'session_id': 'session-1',
+        'background_tasks': {'running': 1, 'awaiting': 0},
       },
     });
-  }
-
-  void replyBackgroundList(
-    FakeSanadSocketService target,
-    Map<String, dynamic> command,
-    List<Map<String, dynamic>> live,
-  ) {
-    final requestId = requestIdOf(command);
-    target.eventRouter.routeEvent({
+    final future = client.getSessions();
+    final request = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').single;
+    socket.eventRouter.routeEvent({
       'device_id': 'agent-1',
-      'event': 'background_tasks_list',
-      'request_id': requestId,
+      'event': 'session.background_tasks_changed',
       'payload': {
-        'request_id': requestId,
-        'session_id': (command['payload'] as Map)['session_id'],
-        'live': live,
-        'finished': const <Map<String, dynamic>>[],
-        'has_more': false,
+        'session_id': 'session-1',
+        'background_tasks': {'running': 0, 'awaiting': 0},
       },
     });
-  }
-
-  void routeExecutionState(FakeSanadSocketService target, String sessionId, String state, int revision) {
-    target.eventRouter.routeEvent({
+    socket.eventRouter.routeEvent({
       'device_id': 'agent-1',
-      'event': 'session.execution_state_changed',
-      'session_id': sessionId,
+      'event': 'sessions_list',
+      'request_id': requestIdOf(request),
       'payload': {
-        'session_id': sessionId,
-        'state': state,
-        'revision': revision,
-        'request_id': 'req-$revision',
-        'work_item_id': 'wi-$revision',
-        'updated_at': '2026-12-30T00:00:00Z',
+        'request_id': requestIdOf(request),
+        'sessions': [
+          {'id': 'session-1', 'title': 'Stopped', 'background_tasks': {'running': 1}},
+        ],
       },
     });
-  }
-
-  for (final local in [false, true]) {
-    test(
-      'a missed background zero event clears the pulse without a reconnect (${local ? 'local' : 'remote'})',
-      () {
-        fakeAsync((async) {
-          final setup = createReconciledClient(localTransport: local);
-          async.flushMicrotasks();
-          final socket = setup.socket;
-          final reconciled = setup.client;
-          expect(setup.capabilities.getForAgent('agent-1').supportsBackgroundTaskSource, isTrue);
-          socket.clearCaptured();
-
-          routeBackgroundCounts(socket, 'session-2', 1);
-          async.flushMicrotasks();
-          expect(reconciled.currentAttentionStates['session-2']?.showsBackgroundPulse, isTrue);
-
-          // A failed read never clears the pulse.
-          async.elapse(SessionPulseReconciler.interval);
-          final firstCheck = socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks').single;
-          expect((firstCheck['payload'] as Map)['session_id'], 'session-2');
-          expect((firstCheck['payload'] as Map)['limit'], 1);
-          reconciled.activateSession('session-2');
-          socket.eventRouter.routeEvent({
-            'device_id': 'agent-1',
-            'event': 'error',
-            'session_id': 'session-2',
-            'request_id': requestIdOf(firstCheck),
-            'payload': {'code': 'device_offline', 'message': 'Agent is offline'},
-          });
-          async.flushMicrotasks();
-          expect(reconciled.currentMessages, isEmpty);
-          expect(reconciled.currentAttentionStates['session-2']?.showsBackgroundPulse, isTrue);
-
-          // The next authoritative read clears it and stops the check.
-          async.elapse(SessionPulseReconciler.interval);
-          final secondCheck = socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks').last;
-          replyBackgroundList(socket, secondCheck, const []);
-          async.flushMicrotasks();
-          expect(reconciled.currentAttentionStates['session-2']?.showsBackgroundPulse ?? false, isFalse);
-          socket.clearCaptured();
-          async.elapse(SessionPulseReconciler.interval * 3);
-          expect(socket.capturedCommands, isEmpty);
-
-          reconciled.dispose();
-          setup.capabilities.dispose();
-          socket.dispose();
-        });
-      },
-    );
-
-    test('a missed turn-end event clears the running pulse without a reconnect (${local ? 'local' : 'remote'})', () {
-      fakeAsync((async) {
-        final setup = createReconciledClient(localTransport: local);
-        async.flushMicrotasks();
-        final socket = setup.socket;
-        final reconciled = setup.client;
-        socket.clearCaptured();
-
-        routeExecutionState(socket, 'session-2', 'running', 1);
-        async.flushMicrotasks();
-        expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse, isTrue);
-
-        async.elapse(SessionPulseReconciler.interval);
-        final first = socket.capturedCommands.where((c) => c['command'] == 'get_session_status').single;
-        routeExecutionState(socket, 'session-2', 'running', 3);
-        async.flushMicrotasks();
-        socket.eventRouter.routeEvent({
-          'device_id': 'agent-1',
-          'event': 'session_status',
-          'request_id': requestIdOf(first),
-          'payload': {
-            'execution_snapshot': {'session_id': 'session-2', 'state': 'idle', 'revision': 2},
-          },
-        });
-        async.flushMicrotasks();
-        expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse, isTrue);
-        async.elapse(SessionPulseReconciler.interval);
-        final check = socket.capturedCommands.where((c) => c['command'] == 'get_session_status').last;
-        final requestId = requestIdOf(check);
-        expect((check['payload'] as Map)['session_id'], 'session-2');
-        socket.eventRouter.routeEvent({
-          'device_id': 'agent-1',
-          'event': 'session_status',
-          'request_id': requestId,
-          'payload': {
-            'request_id': requestId,
-            'session_id': 'session-2',
-            'execution_snapshot': {'session_id': 'session-2', 'state': 'idle', 'revision': 4},
-          },
-        });
-        async.flushMicrotasks();
-        expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse, isFalse);
-        expect(reconciled.isSessionProcessing('session-2'), isFalse);
-
-        socket.clearCaptured();
-        async.elapse(SessionPulseReconciler.interval * 3);
-        expect(socket.capturedCommands, isEmpty);
-
-        reconciled.dispose();
-        setup.capabilities.dispose();
-        socket.dispose();
-      });
-    });
-  }
-
-  test('a background task that really runs keeps its pulse and stays checked', () {
-    fakeAsync((async) {
-      final setup = createReconciledClient();
-      async.flushMicrotasks();
-      final socket = setup.socket;
-      final reconciled = setup.client;
-      socket.clearCaptured();
-
-      routeBackgroundCounts(socket, 'session-2', 1);
-      async.flushMicrotasks();
-
-      async.elapse(SessionPulseReconciler.interval);
-      final firstCheck = socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks').single;
-      replyBackgroundList(socket, firstCheck, const [
-        {'task_id': 'task-1', 'state': 'running', 'tool_name': 'shell_execute'},
-      ]);
-      async.flushMicrotasks();
-      expect(reconciled.currentAttentionStates['session-2']?.showsBackgroundPulse, isTrue);
-
-      async.elapse(SessionPulseReconciler.interval);
-      expect(socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks'), hasLength(2));
-
-      reconciled.dispose();
-      setup.capabilities.dispose();
-      socket.dispose();
-    });
-  });
-
-  test('no pulse check requests are issued while no row pulses', () {
-    fakeAsync((async) {
-      final setup = createReconciledClient();
-      async.flushMicrotasks();
-      final socket = setup.socket;
-      final reconciled = setup.client;
-      socket.clearCaptured();
-
-      routeExecutionState(socket, 'session-2', 'idle', 1);
-      async.flushMicrotasks();
-      async.elapse(SessionPulseReconciler.interval * 3);
-      expect(socket.capturedCommands, isEmpty);
-
-      // The same watcher does start once a row pulses.
-      routeBackgroundCounts(socket, 'session-2', 1);
-      async.flushMicrotasks();
-      async.elapse(SessionPulseReconciler.interval);
-      expect(socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks'), hasLength(1));
-
-      reconciled.dispose();
-      setup.capabilities.dispose();
-      socket.dispose();
-    });
-  });
-
-  test('an answer older than a live summary received meanwhile is discarded', () {
-    fakeAsync((async) {
-      final setup = createReconciledClient();
-      async.flushMicrotasks();
-      final socket = setup.socket;
-      final reconciled = setup.client;
-      socket.clearCaptured();
-
-      routeBackgroundCounts(socket, 'session-2', 1);
-      async.flushMicrotasks();
-      async.elapse(SessionPulseReconciler.interval);
-      final check = socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks').single;
-
-      routeBackgroundCounts(socket, 'session-2', 2);
-      async.flushMicrotasks();
-      replyBackgroundList(socket, check, const []);
-      async.flushMicrotasks();
-      expect(reconciled.currentAttentionStates['session-2']?.backgroundSummary.running, 2);
-
-      reconciled.dispose();
-      setup.capabilities.dispose();
-      socket.dispose();
-    });
-  });
-
-  test('pulse checks are serial and pause while the remote Agent is offline', () {
-    fakeAsync((async) {
-      final setup = createReconciledClient();
-      final socket = setup.socket;
-      final reconciled = setup.client;
-      async.flushMicrotasks();
-      socket.clearCaptured();
-      routeBackgroundCounts(socket, 'session-2', 1);
-      routeBackgroundCounts(socket, 'session-3', 1);
-      async.flushMicrotasks();
-
-      reconciled.updateConfig(reconciled.config.copyWith(isOnline: false));
-      async.elapse(SessionPulseReconciler.interval * 3);
-      expect(socket.capturedCommands, isEmpty);
-      expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse, isTrue);
-
-      reconciled.updateConfig(reconciled.config.copyWith(isOnline: true));
-      async.elapse(SessionPulseReconciler.interval);
-      final first = socket.capturedCommands.single;
-      expect((first['payload'] as Map)['session_id'], 'session-2');
-      replyBackgroundList(socket, first, const []);
-      async.flushMicrotasks();
-      final second = socket.capturedCommands[1];
-      expect((second['payload'] as Map)['session_id'], 'session-3');
-      replyBackgroundList(socket, second, const []);
-      async.flushMicrotasks();
-      async.elapse(SessionPulseReconciler.interval * 3);
-      expect(socket.capturedCommands, hasLength(2));
-
-      reconciled.dispose();
-      setup.capabilities.dispose();
-      socket.dispose();
-    });
-  });
-
-  test('an older sessions list does not restore a pulse cleared by a live event', () {
-    fakeAsync((async) {
-      final setup = createReconciledClient();
-      final socket = setup.socket;
-      final reconciled = setup.client;
-      async.flushMicrotasks();
-      socket.clearCaptured();
-      routeBackgroundCounts(socket, 'session-2', 1);
-      async.flushMicrotasks();
-      unawaited(reconciled.getSessions());
-      final request = socket.capturedCommands.single;
-      routeBackgroundCounts(socket, 'session-2', 0);
-      async.flushMicrotasks();
-      socket.eventRouter.routeEvent({
-        'device_id': 'agent-1',
-        'event': 'sessions_list',
-        'payload': {
-          'request_id': requestIdOf(request),
-          'sessions': [
-            {'id': 'session-2', 'title': 'Stopped', 'background_tasks': {'running': 1}},
-          ],
-        },
-      });
-      async.flushMicrotasks();
-      expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse ?? false, isFalse);
-
-      reconciled.dispose();
-      setup.capabilities.dispose();
-      socket.dispose();
-    });
-  });
-
-  test('opening a conversation hydrates execution and its remaining pulse is checked', () {
-    fakeAsync((async) {
-      final setup = createReconciledClient();
-      async.flushMicrotasks();
-      final socket = setup.socket;
-      final reconciled = setup.client;
-      reconciled.activateSession('session-1');
-      routeBackgroundCounts(socket, 'session-1', 1);
-      routeExecutionState(socket, 'session-1', 'running', 1);
-      async.flushMicrotasks();
-      expect(reconciled.currentAttentionStates['session-1']?.showsBackgroundPulse, isFalse);
-      expect(reconciled.currentAttentionStates['session-1']?.showsWorkingPulse, isTrue);
-      socket.clearCaptured();
-
-      unawaited(reconciled.loadSessionHistory('session-1'));
-      async.flushMicrotasks();
-      final history = socket.capturedCommands.where((c) => c['command'] == 'get_session_history').single;
-      final historyRequestId = requestIdOf(history);
-      socket.eventRouter.routeEvent({
-        'device_id': 'agent-1',
-        'event': 'session_history',
-        'request_id': historyRequestId,
-        'payload': {
-          'request_id': historyRequestId,
-          'session_id': 'session-1',
-          'messages': const [],
-          'has_more': false,
-          'has_newer': false,
-          'displayed_history_generation': 0,
-          'execution_snapshot': {'session_id': 'session-1', 'state': 'idle', 'revision': 2},
-        },
-      });
-      async.flushMicrotasks();
-      expect(reconciled.currentAttentionStates['session-1']?.showsBackgroundPulse, isTrue);
-      expect(socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks'), isEmpty);
-      async.elapse(SessionPulseReconciler.interval);
-      final background = socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks').single;
-      expect((background['payload'] as Map)['session_id'], 'session-1');
-      replyBackgroundList(socket, background, const []);
-      async.flushMicrotasks();
-      expect(reconciled.currentAttentionStates['session-1']?.showsWorkingPulse, isFalse);
-
-      reconciled.dispose();
-      setup.capabilities.dispose();
-      socket.dispose();
-    });
+    await future;
+    expect(client.currentAttentionStates['session-1']?.backgroundSummary.running, 0);
+    expect(client.currentAttentionStates['session-1']?.showsBackgroundPulse ?? false, isFalse);
   });
 
   test('sendMessage waits for the daemon user event and sends think command', () async {

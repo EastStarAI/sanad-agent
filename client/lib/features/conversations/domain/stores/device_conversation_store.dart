@@ -255,6 +255,19 @@ class DeviceConversationStore {
   /// The summary version a read must still see before applying its answer.
   int backgroundSummaryVersionFor(String sessionId) => backgroundTaskSummaries.versionFor(sessionId);
 
+  /// Forgets counts and running states learned over a connection that was
+  /// lost; the reconnected list rows and live events replace them.
+  void forgetConnectionScopedState() {
+    final backgroundChanged = backgroundTaskSummaries.forgetAll();
+    final executionChanged = _executionRegistry.forgetExecuting();
+    if (executionChanged) {
+      final before = processingSnapshot;
+      _syncProcessingProjection();
+      _emitProcessingIfChanged(before);
+    }
+    if (backgroundChanged || executionChanged) _emitAttention();
+  }
+
   /// Drops loaded pending-ask snapshots so only a fresh authoritative reply can
   /// prove an ask answered. Open pending requests stay known until then.
   void invalidatePendingSnapshots() {

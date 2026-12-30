@@ -42,6 +42,14 @@ class SessionExecutionRegistry {
   SessionExecutionSnapshot snapshotFor(String sessionId) =>
       _snapshotsBySessionId[sessionId] ?? SessionExecutionSnapshot.virtualIdle(sessionId);
 
+  /// Drops running/resuming snapshots learned over a lost connection; their
+  /// next row or live event is applied as fresh authority.
+  bool forgetExecuting() {
+    final before = _snapshotsBySessionId.length;
+    _snapshotsBySessionId.removeWhere((_, snapshot) => snapshot.isExecuting);
+    return _snapshotsBySessionId.length != before;
+  }
+
   SessionExecutionApplyResult apply(SessionExecutionSnapshot incoming) {
     final current = snapshotFor(incoming.sessionId);
     if (incoming.revision < current.revision) {

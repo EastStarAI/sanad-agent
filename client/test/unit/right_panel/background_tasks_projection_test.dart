@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_summary.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
@@ -295,5 +296,22 @@ void main() {
       ]),
       isEmpty,
     );
+  });
+
+  test('summary counts keep cards and awaiting tasks counted once', () {
+    final held = backgroundTaskCountsFromSummary(
+      const BackgroundTaskSummary(running: 2, awaiting: 1),
+      waitingRequests: 1,
+      heldAwaitingBackgroundCards: 1,
+    );
+    expect(held.running, 2);
+    expect(held.waiting, 1);
+
+    final unheld = backgroundTaskCountsFromSummary(
+      const BackgroundTaskSummary(running: 0, awaiting: 1),
+      waitingRequests: 1,
+      heldAwaitingBackgroundCards: 0,
+    );
+    expect(unheld.waiting, 2, reason: 'a held card plus an awaiting task without a card');
   });
 }

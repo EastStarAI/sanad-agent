@@ -68,16 +68,23 @@ class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
   @override
   void initState() {
     super.initState();
-    // The panel just opened: read the Agent's list once.
-    if (widget.source != null) unawaited(widget.source!.refresh());
+    // The panel just opened: the list owner may read the Agent's list now.
+    widget.source?.setVisible(true);
   }
 
   @override
   void didUpdateWidget(covariant BackgroundTasksTabHost oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.source != null && widget.source != oldWidget.source) {
-      unawaited(widget.source!.refresh());
+    if (widget.source != oldWidget.source) {
+      oldWidget.source?.setVisible(false);
+      widget.source?.setVisible(true);
     }
+  }
+
+  @override
+  void dispose() {
+    widget.source?.setVisible(false);
+    super.dispose();
   }
 
   BackgroundTasksTab _tab(BackgroundTasksView view, BackgroundTaskSourceState? sourceState) => BackgroundTasksTab(

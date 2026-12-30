@@ -41,6 +41,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
 
       if (!_connectionCoordinator.isTransportReadyForAgent(config)) {
         client.invalidatePendingSnapshots();
+        client.forgetConnectionScopedState();
         _lastConnectedState[config.id] = false;
         continue;
       }
@@ -52,6 +53,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       final scopeChanged = currentScope != null && currentScope != endpoint.scope;
       if (scopeChanged) {
         client.invalidatePendingSnapshots();
+        client.forgetConnectionScopedState();
       }
       final becameConnected = !wasConnected && isNowConnected;
 
@@ -60,7 +62,10 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
         _scopeByAgentId[config.id] = endpoint.scope;
         _lastConnectedState[config.id] = isNowConnected;
 
-        if (isNowConnected) _synchronize(client);
+        if (isNowConnected) {
+          client.forgetConnectionScopedState();
+          _synchronize(client);
+        }
       } else {
         _lastConnectedState[config.id] = isNowConnected;
       }
@@ -93,6 +98,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     if (wasOnline != false || !agent.isOnline) return;
     final client = _clientsByAgentId[agent.id];
     if (client == null || !_connectionCoordinator.isTransportReadyForAgent(agent)) return;
+    client.forgetConnectionScopedState();
     _synchronize(client);
   }
 

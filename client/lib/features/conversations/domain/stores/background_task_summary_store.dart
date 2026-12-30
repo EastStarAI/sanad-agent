@@ -27,6 +27,18 @@ class BackgroundTaskSummaryStore {
   /// one version may not overwrite a summary applied since.
   int versionFor(String sessionId) => _versions[sessionId] ?? 0;
 
+  /// Forgets every count learned over a connection that was lost. The bumped
+  /// versions stop an older in-flight list reply from restoring them.
+  bool forgetAll() {
+    if (_bySession.isEmpty) return false;
+    _version++;
+    for (final sessionId in _versions.keys.toList()) {
+      _versions[sessionId] = _version;
+    }
+    _bySession.clear();
+    return true;
+  }
+
   /// Applies one session's wire object; returns whether the counts changed.
   bool apply(String sessionId, dynamic raw) {
     final next = BackgroundTaskSummary.fromWire(raw);

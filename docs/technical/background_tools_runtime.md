@@ -341,9 +341,11 @@ through `BackgroundTasksProjection`, which gates the per-task work on a cheap
 change signal: the background-relevant events compared by identity plus the
 session's waiting list compared by value, so a streamed text delta re-projects
 nothing while both live transitions update the row immediately. When the Agent
-advertises `background_tools_v1.task_source`, the tab and the status pill instead
-read the Agent list once through `BackgroundTaskSourceCubit`
-(`get_background_tasks`, keyset page of 10) and the history-only projection is
+advertises `background_tools_v1.task_source`, an on-screen tab reads the Agent
+list through `BackgroundTaskSourceCubit` (`get_background_tasks`, keyset page
+of 10): on opening, on a live counts event for the shown conversation, and on
+a re-established connection while open. A closed tab reads nothing on a
+conversation change, live event or reconnect. The history-only projection is
 only the fallback for an older Agent. A list-change refresh keeps every page
 already loaded: it re-reads enough rows to cover what the list currently shows
 (capped at the Agent's 50-row page), follows the cursor only while more loaded
@@ -360,8 +362,8 @@ same `ConversationPermissionCard` answerable in place (card keyed
 `waiting_request_item_<id>`, shared `WaitingCardFrame`, reveal target keyed
 `waiting_request_<id>`); tapping the item header closes the sheet first and
 reveals the timeline card through `PendingCardRevealController`. The summary
-under the sheet title states the running and waiting counts from the
-same `BackgroundTasksView` the status pill reads, as two icon-and-text parts
+under the sheet title states the running and waiting counts from the tab's
+`BackgroundTasksView`, as two icon-and-text parts
 (`background_tasks_summary_running` with the layers icon,
 `background_tasks_summary_waiting` with the raised-hand icon) separated only
 by a gap and wrapping on a narrow panel in the text direction's order; a part
@@ -406,13 +408,17 @@ answer or cancel that never left the Client (the Agent is unreachable) removes
 nothing and shows one "not sent" message, so the pending request stays in
 sight. A finished task leaves both sections and stays in the conversation.
 
-The same `BackgroundTasksView` feeds the tab, its summary, and the status
-indicator the
-activity bar shows beside the elapsed timer: it renders one compact pill of
+The same `BackgroundTasksView` feeds the tab and its summary. The status
+indicator the activity bar shows beside the elapsed timer does not read the
+tab's list: it takes its running and awaiting counts from the one summary
+store (`sessions_list` rows and `session.background_tasks_changed`), and joins
+them with the waiting cards the Client holds, counting an awaiting task with
+its held card once (a held card plus an awaiting task without a card counts
+two). It renders one compact pill of
 non-zero icon-plus-count pairs (layers icon + running count, raised-hand icon +
 waiting count), carries the full localized sentence ("N running in the
 background", "M waiting for you") in semantics and tooltip instead of visible
-text, counts an unheld waiting task like a waiting card, keeps the bar visible
+text, keeps the bar visible
 while the Agent is idle, and opens this tab. When the Agent is idle and the
 waiting count is positive, the bar shows the leading raised-hand icon and
 localized \"Waiting for you\" label beside the pill; a background-only idle bar
@@ -434,17 +440,22 @@ session summary is stored per session beside the execution snapshot so the
 pulse and the list stay in step. Both the correlated `get_sessions` reply
 (`ConversationCommands.getSessions`) and an uncorrelated `sessions_list` event
 apply the row's summary, including an omitted summary as zero, so a reconnect
-or cold start clears a count whose live zero event was missed.
+or cold start clears a count whose live zero event was missed. An answer older
+than a live summary received meanwhile is discarded through the store's
+version guard.
 
-Opening a conversation hydrates execution state through the history
-`execution_snapshot`. While a reachable Agent has at least one row showing the
-working pulse, `SessionPulseReconciler` checks only those pulsing rows every
-20 s, without overlapping reads on that Agent:
-`get_session_status` while a turn is running and `get_background_tasks`
-(limit 1) while a background count is running, for both local and remote
-devices. The check stops as soon as no row pulses; a failed read, an omitted
-page, or time alone never clears the pulse, an answer older than a summary
-applied meanwhile is discarded, and execution snapshots stay revision-ordered.
+A count or running execution state learned over a lost connection is no longer
+known to be true. The connection handling in
+`ConversationClientRegistryImpl` forgets the device's background summaries and
+running/resuming execution snapshots when the transport is lost, replaced, or
+comes back, and when a remote device's inventory edge returns it online (its
+re-announce while the Client's cloud connection stays up). The reconnected
+session list then refills the first-page rows; when the open conversation is
+missing from that page, one smallest-page `get_background_tasks` (limit 1)
+reads its live tasks into the summary store, and no request is issued for any
+other conversation. A task that still runs shows its pulse again from its row
+or its next live event; there is no timer, polling, or request on opening a
+conversation.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An

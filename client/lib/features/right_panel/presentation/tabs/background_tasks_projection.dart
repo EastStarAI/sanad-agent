@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_summary.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
@@ -362,6 +363,21 @@ class BackgroundTasksView {
     hasMoreFinished,
     agentSourced,
   );
+}
+
+/// The compact indicator counts from the one summary store: the Agent's
+/// summary carries running and awaiting background tasks, and waiting joins
+/// the cards the Client holds with the awaiting tasks that have no held card,
+/// each waiting item counted once.
+({int running, int waiting}) backgroundTaskCountsFromSummary(
+  BackgroundTaskSummary summary, {
+  required int waitingRequests,
+  required int heldAwaitingBackgroundCards,
+}) {
+  final unheldAwaiting = summary.awaiting > heldAwaitingBackgroundCards
+      ? summary.awaiting - heldAwaitingBackgroundCards
+      : 0;
+  return (running: summary.running, waiting: waitingRequests + unheldAwaiting);
 }
 
 BackgroundTaskEntry _agentTaskEntry(

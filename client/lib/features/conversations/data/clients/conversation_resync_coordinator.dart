@@ -21,6 +21,7 @@ class ConversationResyncCoordinator {
   final String? Function() _activeSessionId;
   final bool Function() _isConnected;
   final ConversationCommands? Function() _commands;
+  final Future<void> Function(String sessionId)? _onActiveSessionMissingFromList;
 
   final Set<String> _resolvedSessionIds = {};
   int _generation = 0;
@@ -31,10 +32,12 @@ class ConversationResyncCoordinator {
     required String? Function() activeSessionId,
     required bool Function() isConnected,
     required ConversationCommands? Function() commands,
+    Future<void> Function(String sessionId)? onActiveSessionMissingFromList,
   }) : _listSessions = listSessions,
        _activeSessionId = activeSessionId,
        _isConnected = isConnected,
-       _commands = commands;
+       _commands = commands,
+       _onActiveSessionMissingFromList = onActiveSessionMissingFromList;
 
   void markSessionResolved(String sessionId) {
     if (sessionId.isNotEmpty) _resolvedSessionIds.add(sessionId);
@@ -125,7 +128,12 @@ class ConversationResyncCoordinator {
 
   Future<void> _issueList(int generation) async {
     try {
-      await _listSessions();
+      final result = await _listSessions();
+      if (generation != _generation) return;
+      final activeSessionId = _activeSessionId();
+      if (activeSessionId == null || activeSessionId.isEmpty) return;
+      if (result.sessions.any((session) => session.id == activeSessionId)) return;
+      await _onActiveSessionMissingFromList?.call(activeSessionId);
     } catch (error) {
       if (generation == _generation) {
         _logger.fine('Session-list re-sync failed: ${error.runtimeType}');
