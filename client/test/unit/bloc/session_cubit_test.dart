@@ -768,6 +768,49 @@ void main() {
     await sessionCubit.close();
   });
 
+  test('the history read following an Agent switch carries the opening intent', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final sessionCubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+    );
+    final messagesCubit = SessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final otherAgent = DeviceConfig(id: 'agent-2', name: 'Other', isOnline: true);
+    final otherSession = Session(
+      id: 'session-2',
+      title: 'Other session',
+      deviceId: otherAgent.id,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    await sessionCubit.selectSession(otherSession);
+    await Future<void>.delayed(Duration.zero);
+    client.openedHistorySessionIds.clear();
+    client.loadedHistorySessionIds.clear();
+
+    agentCubit.emitState(
+      DeviceActive(activeAgent: otherAgent, agents: [agent, otherAgent]),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      client.openedHistorySessionIds,
+      [otherSession.id],
+      reason: 'the read that presents the conversation after the switch '
+          'must carry the opening marker, not a plain load',
+    );
+    await messagesCubit.close();
+    await sessionCubit.close();
+  });
+
   test('SessionMessagesCubit coalesces older loads and preserves history on failure', () async {
     socket.setConnected(true);
     client.historyHasMoreValue = true;
@@ -3335,6 +3378,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   int getSessionsCalls = 0;
   String? activatedSessionId;
   final List<String> loadedHistorySessionIds = [];
+  final List<String> openedHistorySessionIds = [];
   final List<String> loadedOlderHistorySessionIds = [];
   bool historyHasMoreValue = false;
   String? historyNextCursorValue;
@@ -3644,8 +3688,10 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   ) => loadSessionHistory(sessionId);
 
   @override
-  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) =>
-      loadSessionHistory(sessionId);
+  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) {
+    openedHistorySessionIds.add(sessionId);
+    return loadSessionHistory(sessionId);
+  }
 
   @override
   Future<List<CanonicalEvent>> openAnchoredSessionHistory(

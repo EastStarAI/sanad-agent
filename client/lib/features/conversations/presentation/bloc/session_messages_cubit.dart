@@ -645,7 +645,17 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           final generation = ++_requestGeneration;
           final sessionId = _selectedSessionId!;
           _scheduleDelayedLoading(sessionId);
-          unawaited(_loadHistoryForAtomicSwap(agent, sessionId, generation));
+          // The read that presents the selected conversation after an Agent
+          // switch is explicit foreground navigation: its opening intent
+          // travels with it, exactly as a tapped conversation does.
+          unawaited(
+            _loadHistoryForAtomicSwap(
+              agent,
+              sessionId,
+              generation,
+              explicitNavigation: true,
+            ),
+          );
         }
       } else {
         isFreshSession = false;
