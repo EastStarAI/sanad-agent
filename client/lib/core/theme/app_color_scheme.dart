@@ -19,6 +19,11 @@ class AppColorScheme {
     onSecondary: Colors.white,
     secondaryContainer: Color(0xFFDDDDDD),
     onSecondaryContainer: Color(0xFF111111),
+    // The pre-neutral-palette accent: in v1.0.29 tertiary defaulted to the
+    // then-secondary teal and copyWith froze it there. Defined explicitly so
+    // the neutral secondary cannot silently take it over again.
+    tertiary: Color(0xFF0D9488),
+    onTertiary: Colors.white,
     error: Color(0xFFB3261E),
     onError: Colors.white,
     surface: Color(0xFFF7F7F7), // Sidebar
@@ -43,6 +48,8 @@ class AppColorScheme {
     onSecondary: Color(0xFF111111),
     secondaryContainer: Color(0xFF333333),
     onSecondaryContainer: Color(0xFFF5F5F5),
+    tertiary: Color(0xFF03DAC6),
+    onTertiary: Colors.black,
     error: Color(0xFFCF6679),
     onError: Colors.black,
     surface: Color(0xFF141414), // Sidebar
@@ -67,6 +74,8 @@ class AppColorScheme {
     onSecondary: Color(0xFF0A0A0A),
     secondaryContainer: Color(0xFF242424),
     onSecondaryContainer: Color(0xFFF5F5F5),
+    tertiary: Color(0xFF03DAC6),
+    onTertiary: Colors.black,
     error: Color(0xFFCF6679),
     onError: Colors.black,
     surface: Color(0xFF000000), // Pure OLED black
@@ -91,6 +100,8 @@ class AppColorScheme {
     onSecondary: Colors.white,
     secondaryContainer: Color(0xFFE3D0B4),
     onSecondaryContainer: Color(0xFF2C2416),
+    tertiary: Color(0xFF78350F),
+    onTertiary: Colors.white,
     error: Color(0xFFB3261E),
     onError: Colors.white,
     surface: Color(0xFFF5E8D3),
