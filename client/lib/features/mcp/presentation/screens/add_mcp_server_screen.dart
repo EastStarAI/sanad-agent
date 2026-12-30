@@ -84,14 +84,16 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   bool get _savedSignInMatchesAddress =>
       widget.initialConfig?.oauthConfigured == true && !_addressChanged;
 
-  /// Whether the command names another program than the saved connector's.
-  ///
-  /// Stored secrets belong to the saved program, so naming another one
-  /// empties their fields below: the daemon refuses the edit until a new
-  /// value is entered instead of saving it without the secret.
-  bool get _programChanged =>
-      widget.initialConfig != null &&
-      _command.text.trim() != (widget.initialConfig!.command ?? '').trim();
+  /// Whether the draft names another program than the saved connector's
+  /// (see [mcpProgramChanged]). Stored secrets belong to the saved
+  /// program, so naming another one empties their fields below: the
+  /// daemon refuses the edit until a new value is entered instead of
+  /// saving it without the secret.
+  bool get _programChanged {
+    final initial = widget.initialConfig;
+    return initial != null &&
+        mcpProgramChanged(command: _command.text, args: _args, initial: initial);
+  }
 
   bool _programChangeClearedSecrets = false;
 
@@ -181,9 +183,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       enabled: widget.initialConfig?.enabled ?? true,
       disabledTools: _disabledTools.toList(growable: false)..sort(),
       command: remote ? null : _trimOrNull(_command.text),
-      args: remote
-          ? const []
-          : _args.map((item) => item.text.trim()).where((item) => item.isNotEmpty).toList(growable: false),
+      args: remote ? const [] : mcpDraftArgs(_args),
       env: remote ? const {} : mcpPlainRowValues(_env),
       secretEnvConfigured: widget.initialConfig?.secretEnvConfigured ?? const {},
       headers: remote && _authType == McpAuthType.customHeaders ? mcpPlainRowValues(_headers) : const {},
@@ -781,7 +781,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
         _inspection = null;
         if (_programChanged && !_programChangeClearedSecrets) {
           _programChangeClearedSecrets = true;
-          clearStoredSecretsForNewProgram(env: _env, headers: _headers, args: _args);
+          clearStoredSecretsForNewProgram(env: _env, args: _args);
+        } else if (!_programChanged && _programChangeClearedSecrets) {
+          _programChangeClearedSecrets = false;
+          restoreStoredSecretMarks(
+            env: _env,
+            args: _args,
+            initialArgs: widget.initialConfig?.args ?? const [],
+          );
         }
       }),
     );

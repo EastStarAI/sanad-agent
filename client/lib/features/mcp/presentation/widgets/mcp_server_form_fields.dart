@@ -563,6 +563,11 @@ class McpKeyValueRowState {
   final TextEditingController value;
   bool secret;
   bool configured;
+
+  /// The stored secret was emptied for a changed program: deleting this
+  /// row still submits its removal even though it no longer reads as
+  /// configured.
+  bool clearedStoredSecret = false;
   bool removed = false;
 
   void dispose() {
@@ -608,10 +613,11 @@ Map<String, dynamic> mcpSecretMutations({
     if (removeBearer) 'remove_bearer': true,
     if (secretEnv.isNotEmpty) 'secret_env': secretEnv,
     if (secretHeaders.isNotEmpty) 'secret_headers': secretHeaders,
-    if (env.any((row) => row.removed && row.configured))
+    if (env.any((row) => row.removed && (row.configured || row.clearedStoredSecret)))
       'remove_secret_env': [
         for (final row in env)
-          if (row.removed && row.configured) row.key.text.trim(),
+          if (row.removed && (row.configured || row.clearedStoredSecret))
+            row.key.text.trim(),
       ],
     if (headers.any((row) => row.removed && row.configured))
       'remove_secret_headers': [
@@ -623,17 +629,22 @@ Map<String, dynamic> mcpSecretMutations({
   };
 }
 
-/// Empties every stored-secret marker: configured rows stop reading as
-/// configured and `<secret>` argument placeholders clear (an inline
-/// `--flag=<secret>` keeps its flag), so a changed program asks for each
-/// value again instead of carrying the old secret to the new program.
+/// Empties every stored-secret marker of the local command: configured
+/// environment rows stop reading as configured (remembering the stored
+/// secret so deleting the row still removes it) and `<secret>` argument
+/// placeholders clear (an inline `--flag=<secret>` keeps its flag), so a
+/// changed program asks for each value again instead of carrying the old
+/// secret to the new program. Remote header rows are not a local
+/// program's secrets and keep their marks.
 void clearStoredSecretsForNewProgram({
   required List<McpKeyValueRowState> env,
-  required List<McpKeyValueRowState> headers,
   required List<TextEditingController> args,
 }) {
-  for (final row in [...env, ...headers]) {
-    if (row.configured) row.configured = false;
+  for (final row in env) {
+    if (row.configured) {
+      row.configured = false;
+      row.clearedStoredSecret = true;
+    }
   }
   for (final arg in args) {
     final value = arg.text.trim();
@@ -643,4 +654,115 @@ void clearStoredSecretsForNewProgram({
       arg.text = value.substring(0, value.length - '<secret>'.length);
     }
   }
+}
+
+/// Restores the stored-secret marks [clearStoredSecretsForNewProgram]
+/// emptied, for the fields still empty: a program typed and put back is
+/// the saved program again, so its secrets are configured as before.
+void restoreStoredSecretMarks({
+  required List<McpKeyValueRowState> env,
+  required List<TextEditingController> args,
+  required List<String> initialArgs,
+}) {
+  for (final row in env) {
+    if (row.clearedStoredSecret && !row.removed && row.value.text.isEmpty) {
+      row.configured = true;
+      row.clearedStoredSecret = false;
+    }
+  }
+  for (var i = 0; i < args.length && i < initialArgs.length; i++) {
+    final original = initialArgs[i];
+    final current = args[i].text.trim();
+    if (original == '<secret>' && current.isEmpty) {
+      args[i].text = original;
+    } else if (original.endsWith('=<secret>') &&
+        current ==
+            original.substring(0, original.length - '<secret>'.length)) {
+      args[i].text = original;
+    }
+  }
+}
+
+/// The draft's argument slots as typed: interior empty slots keep their
+/// position (a cleared secret value stays where it was, so the following
+/// argument never shifts into its place); trailing empty rows drop, as
+/// they only await typing.
+List<String> mcpDraftArgs(List<TextEditingController> args) {
+  final values = args.map((arg) => arg.text.trim()).toList(growable: true);
+  while (values.isNotEmpty && values.last.isEmpty) {
+    values.removeLast();
+  }
+  return values;
+}
+
+/// Whether [command] launches its program from the argument list, the
+/// same launcher and interpreter set the agent treats as program
+/// identity: for these, an argument edit is a program change.
+bool mcpCommandIsLauncher(String command) {
+  var executable = command.trim().split(RegExp(r'[/\\]')).last.toLowerCase();
+  if (executable.endsWith('.exe')) {
+    executable = executable.substring(0, executable.length - 4);
+  }
+  return _mcpLauncherExecutables.contains(executable) ||
+      RegExp(r'^python\d*(\.\d+)*$').hasMatch(executable);
+}
+
+const _mcpLauncherExecutables = {
+  'bash',
+  'bun',
+  'bunx',
+  'cmd',
+  'deno',
+  'docker',
+  'env',
+  'node',
+  'npm',
+  'npx',
+  'pipx',
+  'pnpm',
+  'podman',
+  'powershell',
+  'pwsh',
+  'py',
+  'sh',
+  'uv',
+  'uvx',
+  'yarn',
+  'zsh',
+};
+
+/// Whether the draft runs another program than [initial]: a different
+/// command, or — for a launcher — a different argument list. Cleared
+/// secret slots compare equal to their saved placeholders, so putting
+/// the program back reads as the saved program again.
+bool mcpProgramChanged({
+  required String command,
+  required List<TextEditingController> args,
+  required McpServerConfig initial,
+}) {
+  if (command.trim() != (initial.command ?? '').trim()) return true;
+  if (!mcpCommandIsLauncher(command)) return false;
+  List<String> normalized(Iterable<String> values) {
+    final result = values
+        .map(
+          (value) => value == '<secret>'
+              ? ''
+              : value.endsWith('=<secret>')
+              ? value.substring(0, value.length - '<secret>'.length)
+              : value,
+        )
+        .toList(growable: true);
+    while (result.isNotEmpty && result.last.isEmpty) {
+      result.removeLast();
+    }
+    return result;
+  }
+
+  final current = normalized(args.map((arg) => arg.text.trim()));
+  final expected = normalized(initial.args);
+  if (current.length != expected.length) return true;
+  for (var i = 0; i < current.length; i++) {
+    if (current[i] != expected[i]) return true;
+  }
+  return false;
 }

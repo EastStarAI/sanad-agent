@@ -607,6 +607,186 @@ void main() {
     },
   );
 
+  List<String> fieldTextsOf(WidgetTester tester) => tester
+      .widgetList<TextFormField>(find.byType(TextFormField))
+      .map((field) => field.controller?.text ?? '')
+      .toList();
+
+  testWidgets('deleting a cleared stored env row sends its removal', (
+    tester,
+  ) async {
+    final commands = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commands,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'progcli',
+        transport: McpTransportType.stdio,
+        command: 'myserver',
+        secretEnvConfigured: const {'API_TOKEN'},
+      ),
+    );
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_command_input')),
+      'otherserver',
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text(l10n.mcpEnvVariables),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(fieldTextsOf(tester), contains('API_TOKEN'));
+    await tester.tap(find.byTooltip(l10n.mcpRemoveRow));
+    await tester.pumpAndSettle();
+
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+    final secrets = Map<String, dynamic>.from(
+      commands.payloads.last['secrets'] as Map,
+    );
+    expect(secrets['remove_secret_env'], contains('API_TOKEN'));
+  });
+
+  testWidgets('a cleared argument secret keeps its empty slot in the draft', (
+    tester,
+  ) async {
+    final commands = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commands,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'progcli',
+        transport: McpTransportType.stdio,
+        command: 'myserver',
+        args: const ['serve', '--api-key', '<secret>', '--verbose'],
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_command_input')),
+      'otherserver',
+    );
+    await tester.pumpAndSettle();
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(testButton);
+    await tester.pumpAndSettle();
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+    final config = Map<String, dynamic>.from(
+      commands.payloads.last['config'] as Map,
+    );
+    expect(config['args'], ['serve', '--api-key', '', '--verbose']);
+  });
+
+  testWidgets(
+    'a launcher argument change clears stored secrets and putting the '
+    'command back restores them',
+    (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpForm(
+        tester,
+        initialConfig: McpServerConfig(
+          name: 'launchcli',
+          transport: McpTransportType.stdio,
+          command: 'npx',
+          args: const ['pkg@1', '--api-key', '<secret>'],
+          secretEnvConfigured: const {'API_TOKEN'},
+        ),
+      );
+      Finder fieldWith(String text) => find.byWidgetPredicate(
+        (widget) =>
+            widget is TextFormField && widget.controller?.text == text,
+      );
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpEnvVariables),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('<secret>'));
+
+      await tester.enterText(fieldWith('pkg@1'), 'pkg@2');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsNothing);
+      expect(fieldTextsOf(tester), isNot(contains('<secret>')));
+
+      await tester.enterText(fieldWith('pkg@2'), 'pkg@1');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('<secret>'));
+
+      final command = find.byKey(const Key('mcp_form_command_input'));
+      await tester.enterText(command, 'uvx');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsNothing);
+      await tester.enterText(command, 'npx');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('<secret>'));
+    },
+  );
+
+  testWidgets(
+    'switching the server type there and back keeps remote header '
+    'secrets configured',
+    (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpForm(
+        tester,
+        initialConfig: McpServerConfig(
+          name: 'remotehdr',
+          serverUrl: 'https://example.test/mcp',
+          authType: McpAuthType.customHeaders,
+          secretHeadersConfigured: const {'X-Key'},
+        ),
+      );
+      await tester.tap(find.text(l10n.mcpLocalCommand));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('mcp_form_command_input')),
+        'myserver',
+      );
+      await tester.pumpAndSettle();
+      final segment = find.byKey(const Key('mcp_form_segment_btn'));
+      await tester.ensureVisible(segment);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: segment, matching: find.text(l10n.mcpRemoteServer)),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpConfiguredEnterReplacement),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('X-Key'));
+    },
+  );
+
   testWidgets(
     'argument rows and required fields show ARB copy in both languages',
     (tester) async {

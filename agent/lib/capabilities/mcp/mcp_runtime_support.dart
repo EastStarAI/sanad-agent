@@ -161,7 +161,15 @@ void requireMcpSecretsForProgramChange({
       value.isNotEmpty &&
       value != mcpSecretArgumentPlaceholder &&
       !McpSecretStore.isReference(value);
-  final providedEnv = <String>{...draft.env.keys};
+  // A flag token is never the missing value's replacement: when an
+  // empty slot is dropped, the following flag shifts into the secret
+  // position and must not be taken (or vaulted) as the typed value.
+  bool argTyped(String? value) =>
+      typed(value) && mcpArgumentFlag(value!) == null;
+  final providedEnv = <String>{
+    for (final entry in draft.env.entries)
+      if (typed(entry.value)) entry.key,
+  };
   final mutationsEnv = secretMutations['secret_env'];
   if (mutationsEnv is Map) {
     for (final entry in mutationsEnv.entries) {
@@ -201,7 +209,7 @@ void requireMcpSecretsForProgramChange({
           : null;
       if (draftFlag == null || draftFlag.flag != previous.flag) continue;
       final draftValue = index < draft.args.length ? draft.args[index] : null;
-      if (!typed(draftValue)) {
+      if (!argTyped(draftValue)) {
         _requireSecretArgument(
           _knownFlagForm.hasMatch(stored.args[index - 1])
               ? stored.args[index - 1]
@@ -211,7 +219,7 @@ void requireMcpSecretsForProgramChange({
       continue;
     }
     final draftValue = index < draft.args.length ? draft.args[index] : null;
-    if (!typed(draftValue)) _requireSecretArgument('argument $index');
+    if (!argTyped(draftValue)) _requireSecretArgument('argument $index');
   }
 }
 

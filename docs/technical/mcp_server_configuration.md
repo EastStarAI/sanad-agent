@@ -397,11 +397,17 @@ command, or for a launcher or interpreter a different argument list) makes
 Save and Test refuse a stored secret environment value or secret argument
 for which the draft enters no new value and removes no field, naming the
 environment key, flag, or argument index and writing nothing; entering a
-new value saves that program with the new secret, and an ordinary edit of
-the same program (name, description, or an ordinary option) keeps the
-stored secrets as before. The client empties the stored-secret fields when
-the command changes, so the form asks for the value instead of still
-reading as configured. The refusal carries the bounded code
+new value saves that program with the new secret, removing the field
+outright (for an environment row, its explicit removal mutation) lets the
+change proceed without it, and an ordinary edit of the same program
+(name, description, or an ordinary option) keeps the stored secrets as
+before. An empty plain environment value is no replacement, and a flag
+token shifted into a cleared argument slot is never taken as its value.
+The client empties the stored-secret fields when the program changes (the
+command, or a launcher's arguments), keeps a cleared argument's slot so
+later arguments do not shift into it, restores the marks when the program
+is put back, and leaves remote header secrets untouched, so the form
+asks for the value instead of still reading as configured. The refusal carries the bounded code
 `secret_argument_required`, which the client renders as its own localized
 "enter the secret value again" copy on Save and Test instead of the raw
 daemon message. Stale `secretArgs` keys outside the argument list are
