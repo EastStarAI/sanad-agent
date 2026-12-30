@@ -18,6 +18,8 @@ import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/device_product_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/gestures.dart';
@@ -136,10 +138,13 @@ void main() {
     GoRouter? router,
     bool isDrawerMode = false,
     DeviceProductSurface productSurface = DeviceProductSurface.conversation,
+    Locale? locale,
+    double? width,
   }) {
     return pumpTestApp(
       tester,
       router: router,
+      locale: locale,
       agentCubit: agentCubit,
       sessionCubit: sessionCubit,
       sessionSidebarCubit: sessionSidebarCubit,
@@ -152,6 +157,7 @@ void main() {
           showChrome: false,
           key: const Key('sidebar'),
           isDrawerMode: isDrawerMode,
+          width: width,
         ),
       ),
     );
@@ -175,21 +181,19 @@ void main() {
     await sessionCubit.selectSession(opened);
     expect(sessionCubit.state.selectedSession?.id, 's-unscoped');
 
-    Color rowColor(WidgetTester tester, Key key) =>
-        tester.widget<Material>(find.byKey(key)).color!;
-    bool conversationSelected(WidgetTester tester) => tester
-        .widget<Semantics>(
-          find.descendant(
-            of: find.byKey(const ValueKey('unscoped:s-unscoped')),
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Semantics &&
-                  widget.properties.label == 'Conversation Free chat',
-            ),
-          ),
-        )
-        .properties
-        .selected ??
+    Color rowColor(WidgetTester tester, Key key) => tester.widget<Material>(find.byKey(key)).color!;
+    bool conversationSelected(WidgetTester tester) =>
+        tester
+            .widget<Semantics>(
+              find.descendant(
+                of: find.byKey(const ValueKey('unscoped:s-unscoped')),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Semantics && widget.properties.label == 'Conversation Free chat',
+                ),
+              ),
+            )
+            .properties
+            .selected ??
         false;
 
     await pumpSidebar(tester);
@@ -982,9 +986,8 @@ void main() {
       await pumpSidebar(tester);
       await settle();
 
-      int workspaceQueries() => conversationRepository.refreshSessionQueries
-          .where((query) => query?.workspaceId == workspace.id)
-          .length;
+      int workspaceQueries() =>
+          conversationRepository.refreshSessionQueries.where((query) => query?.workspaceId == workspace.id).length;
 
       // Rendering a collapsed, restored section is not a fetch intent. The
       // baseline absorbs the device-level refresh the session cubit issued
@@ -1012,6 +1015,104 @@ void main() {
       expect(find.text('Arrived while closed'), findsNothing);
     },
   );
+
+  group('failed local agent update notice', () {
+    late _FailedUpdateDaemon failedDaemon;
+    late DeviceConnectionCoordinator failedCoordinator;
+
+    Future<void> seedFailedUpdate({required bool ownDevice}) async {
+      failedDaemon = _FailedUpdateDaemon();
+      failedCoordinator = DeviceConnectionCoordinator(
+        cloudSocketService: FakeSanadSocketService(hardwareId: 'test-device-id'),
+        localSocketService: FakeSanadSocketService(hardwareId: 'test-device-id')..setConnected(true),
+        currentDeviceId: 'test-device-id',
+        daemonController: failedDaemon,
+        expectedVersion: '1.0.23',
+      );
+      getIt.registerSingleton<DeviceConnectionCoordinator>(failedCoordinator);
+      addTearDown(() async {
+        await getIt.unregister<DeviceConnectionCoordinator>();
+        failedCoordinator.dispose();
+      });
+      await failedCoordinator.checkAndStartLocalDaemon();
+      final seeded = ownDevice ? device.copyWith(hardwareId: 'test-device-id') : device;
+      agentRepository.seedAgents([seeded], activeAgentId: seeded.id);
+      agentCubit.emitState(DeviceActive(activeAgent: seeded, agents: [seeded]));
+      cacheStore.setActiveDevice(seeded.id);
+    }
+
+    testWidgets('shows the failed-update notice for this computer and retry starts one update', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsOneWidget);
+      expect(find.text(l10n.agentUpdateFailedRunningVersion('1.0.16')), findsOneWidget);
+      expect(find.text(l10n.tryAgain), findsOneWidget);
+
+      final before = failedDaemon.updateCalls;
+      await tester.tap(find.byKey(const Key('sidebar_local_agent_update_retry_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(failedDaemon.updateCalls, before + 1, reason: 'one tap starts exactly one update');
+    });
+
+    testWidgets('keeps the message readable above the button at narrow sidebar width (ar RTL)', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      await pumpSidebar(tester, locale: const Locale('ar'), width: 240);
+      await tester.pump();
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('ar'));
+      final textRect = tester.getRect(find.text(l10n.agentUpdateFailedRunningVersion('1.0.16')));
+      final buttonRect = tester.getRect(find.byKey(const Key('sidebar_local_agent_update_retry_button')));
+      expect(buttonRect.top, greaterThanOrEqualTo(textRect.bottom - 1), reason: 'button sits under the text');
+    });
+
+    testWidgets('hides the failed-update notice for a remote device', (tester) async {
+      await seedFailedUpdate(ownDevice: false);
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsNothing);
+    });
+  });
+}
+
+/// A running older agent whose begun update fails; the old version stays up.
+class _FailedUpdateDaemon implements LocalDaemonController {
+  int updateCalls = 0;
+
+  @override
+  bool get ownsStoppedAgentLifecycle => true;
+  @override
+  bool get shouldAutoStart => true;
+  @override
+  bool isServiceInstalled() => true;
+  @override
+  Future<bool> isDaemonRunning() async => true;
+  @override
+  Future<Map<String, dynamic>?> getDaemonHealth() async => {'version': '1.0.16'};
+  @override
+  Future<String?> getDaemonVersion() async => '1.0.16';
+  @override
+  Future<bool> install() async => false;
+  @override
+  Future<bool> restartDaemon() async => false;
+  @override
+  Future<bool> startDaemon() async => false;
+  @override
+  Future<bool> stopDaemon() async => false;
+  @override
+  Future<AgentLifecycleResult> updateDaemon({
+    required String targetVersion,
+    void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
+  }) async {
+    updateCalls++;
+    onUpdateStarted?.call();
+    return const AgentLifecycleResult(AgentLifecycleStatus.networkFailed);
+  }
 }
 
 class _FakeDeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {

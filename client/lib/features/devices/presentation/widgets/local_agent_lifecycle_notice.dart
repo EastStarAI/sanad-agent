@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Informational notice for the local agent's last lifecycle outcome.
@@ -12,10 +13,15 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 /// (with a retry that reruns the same pairing update). Every other outcome
 /// renders nothing; with no agent running the caller's offline surface
 /// stands as it is.
+///
+/// With [sidebarDevice] set, the failed-update notice takes the sidebar
+/// status-banner look and renders only for that device when it is this
+/// computer's own local agent; both presentations share the one retry.
 class LocalAgentLifecycleNotice extends StatefulWidget {
-  const LocalAgentLifecycleNotice({super.key, required this.coordinator});
+  const LocalAgentLifecycleNotice({super.key, required this.coordinator, this.sidebarDevice});
 
   final DeviceConnectionCoordinator coordinator;
+  final DeviceConfig? sidebarDevice;
 
   @override
   State<LocalAgentLifecycleNotice> createState() => _LocalAgentLifecycleNoticeState();
@@ -57,6 +63,14 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
 
+    final sidebarDevice = widget.sidebarDevice;
+    if (sidebarDevice != null) {
+      if (!result.isFailedUpdate || !widget.coordinator.isLocalCandidate(sidebarDevice)) {
+        return const SizedBox.shrink();
+      }
+      return _sidebarBanner(context, result.agentVersion!);
+    }
+
     if (result.status == AgentLifecycleStatus.newerAgentInUse) {
       final message = l10n.newerAgentInUseNotice(
         result.agentVersion ?? '',
@@ -76,10 +90,8 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
       );
     }
 
-    final runningVersion = result.agentVersion;
-    if (result.isSuccess || runningVersion == null || runningVersion.isEmpty) {
-      return const SizedBox.shrink();
-    }
+    if (!result.isFailedUpdate) return const SizedBox.shrink();
+    final runningVersion = result.agentVersion!;
 
     final busy = _retrying || widget.coordinator.isUpdatingLocalAgent;
     return Padding(
@@ -97,6 +109,79 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
             child: Text(l10n.tryAgain),
           ),
         ],
+      ),
+    );
+  }
+
+  /// The failed-update notice in the sidebar status-banner look: same
+  /// container, spacing, and text size as `_SidebarStatusBanner`, with the
+  /// retry under the text when the sidebar is too narrow for both.
+  Widget _sidebarBanner(BuildContext context, String runningVersion) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final message = l10n.agentUpdateFailedRunningVersion(runningVersion);
+    final busy = _retrying || widget.coordinator.isUpdatingLocalAgent;
+    final textStyle = TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 11, height: 1.35);
+    final retry = TextButton(
+      key: const Key('sidebar_local_agent_update_retry_button'),
+      onPressed: busy ? null : _retryUpdate,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(44, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+      child: Text(l10n.tryAgain),
+    );
+    final icon = Icon(
+      Icons.warning_amber_outlined,
+      size: 16,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return Padding(
+      key: const Key('sidebar_local_agent_update_failed_notice'),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        label: message,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final text = Text(message, style: textStyle);
+              if (constraints.maxWidth < 280) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        icon,
+                        const SizedBox(width: 8),
+                        Expanded(child: text),
+                      ],
+                    ),
+                    Align(alignment: AlignmentDirectional.centerEnd, child: retry),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  icon,
+                  const SizedBox(width: 8),
+                  Expanded(child: text),
+                  retry,
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }

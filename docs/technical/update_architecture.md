@@ -172,15 +172,27 @@ executable.
 
 While that startup pairing update runs, the Client splash names the target
 version (`splashUpdatingAgentToVersion`) instead of showing the gateway check
-text for the whole window; every other startup phase keeps its text. When the
-update fails but the old Agent still runs and reports its version, the app
-opens as usual and the existing local-agent lifecycle notice
-(`LocalAgentLifecycleNotice`, in the local device overview) shows one message
-naming the running version with a retry action. The retry reruns the same
-pairing update through the connection coordinator — whose in-flight attempt
-is the busy state, so a second tap starts nothing — and reconnects the local
-socket afterwards. When no Agent runs after the failure, no notice is shown
-and the existing offline flow stands unchanged.
+text for the whole window; every other startup phase keeps its text. Only a
+real update reports the target version: the daemon controller signals
+`onUpdateStarted` when a running older Agent is asked to replace itself or
+an older installed executable is about to be replaced — never for an
+up-to-date, newer, source-managed, or first-install answer, so a plain start
+keeps the gateway text. The gateway status carries the version to the splash
+through the coordinator's change stream for exactly that window.
+
+When a begun update fails but the old Agent still runs and reports its
+version, the app opens as usual with the notice visible: the existing
+`LocalAgentLifecycleNotice` shows one message naming the running version in
+both the local device overview and, in the sidebar status-banner look, at
+the top of the device sidebar for this computer's own device (the sidebar
+status banner is suppressed for that one cause, never shown twice). The
+retry reruns the same pairing update through the connection coordinator —
+whose in-flight attempt is the busy state, so a second tap starts nothing —
+and reconnects the local socket afterwards; on success the notice
+disappears. A lifecycle result whose update never began (for example an
+auth refusal or an unreachable first install) carries `updateAttempted ==
+false` and is never claimed as a failed update. When no Agent runs after the
+failure, no notice is shown and the existing offline flow stands unchanged.
 
 A successful lifecycle result means authenticated health reports the target
 version and the local WebSocket reaches ready. Download, staging, replacement,

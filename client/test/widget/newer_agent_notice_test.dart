@@ -46,6 +46,7 @@ class _NewerAgentController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async => const AgentLifecycleResult(AgentLifecycleStatus.newerAgentInUse, agentVersion: '1.0.18');
 }
 
@@ -75,15 +76,20 @@ class _TlsTrustFailedController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async => const AgentLifecycleResult(AgentLifecycleStatus.tlsTrustFailed);
 }
 
 /// A running older agent whose update fails; [runningVersion] is what the
 /// agent still reports afterwards (`null` when no agent runs at all).
 class _FailedUpdateController implements LocalDaemonController {
-  _FailedUpdateController({this.runningVersion = '1.0.16'});
+  _FailedUpdateController({
+    this.runningVersion = '1.0.16',
+    this.status = AgentLifecycleStatus.networkFailed,
+  });
 
   final String? runningVersion;
+  final AgentLifecycleStatus status;
   int updateCalls = 0;
   Completer<void>? updateGate;
 
@@ -111,10 +117,12 @@ class _FailedUpdateController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async {
     updateCalls++;
+    onUpdateStarted?.call();
     await updateGate?.future;
-    return const AgentLifecycleResult(AgentLifecycleStatus.networkFailed);
+    return AgentLifecycleResult(status);
   }
 }
 
@@ -313,6 +321,25 @@ void main() {
         failedController.updateGate = null;
         await tester.pumpAndSettle();
         expect(failedController.updateCalls, 2);
+      });
+
+      testWidgets('an auth failure is not claimed as a failed update ($locale)', (tester) async {
+        await GetIt.instance.reset();
+        final authController = _FailedUpdateController(status: AgentLifecycleStatus.authFailed);
+        coordinator.dispose();
+        coordinator = DeviceConnectionCoordinator(
+          cloudSocketService: FakeSanadSocketService(hardwareId: 'device-1'),
+          localSocketService: _ReadySocket(),
+          currentDeviceId: 'device-1',
+          daemonController: authController,
+          expectedVersion: '1.0.23',
+        );
+
+        await tester.pumpWidget(_app(LocalAgentLifecycleNotice(coordinator: coordinator), locale));
+        await coordinator.checkAndStartLocalDaemon();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('local_agent_update_failed_notice')), findsNothing);
       });
 
       testWidgets('shows nothing when no agent runs after the failed update ($locale)', (tester) async {

@@ -145,27 +145,36 @@ class DeviceConnectionCoordinator {
   bool get isUpdatingLocalAgent => _isUpdatingLocalAgent;
 
   Future<bool> _pairLocalAgent() async {
-    _isUpdatingLocalAgent = true;
-    _emitChange();
+    var updateBegan = false;
     try {
-      var result = await _serviceManager.updateDaemon(targetVersion: expectedVersion);
-      if (!result.isSuccess && result.agentVersion == null) {
-        // Name the version the old agent is still running so callers can
-        // tell a usable old agent from no agent at all. The probe is the
-        // controller's own bounded health read.
-        String? runningVersion;
+      final result = await _serviceManager.updateDaemon(
+        targetVersion: expectedVersion,
+        onUpdateStarted: () {
+          updateBegan = true;
+          _isUpdatingLocalAgent = true;
+          _emitChange();
+        },
+      );
+      // Name the version the old agent is still running so callers can tell
+      // a usable old agent from no agent at all. The probe is the
+      // controller's own bounded health read.
+      String? runningVersion = result.agentVersion;
+      if (!result.isSuccess && runningVersion == null) {
         try {
           runningVersion = await _serviceManager.getDaemonVersion();
         } catch (_) {}
-        if (runningVersion != null && runningVersion.isNotEmpty) {
-          result = AgentLifecycleResult(
-            result.status,
-            message: result.message,
-            agentVersion: runningVersion,
-          );
-        }
       }
-      _localAgentLifecycle = result;
+      // An auth refusal means the update request was rejected before any
+      // update began, even when the controller signalled its attempt.
+      final attempted = updateBegan && result.status != AgentLifecycleStatus.authFailed;
+      _localAgentLifecycle = attempted != result.updateAttempted || runningVersion != result.agentVersion
+          ? AgentLifecycleResult(
+              result.status,
+              message: result.message,
+              agentVersion: runningVersion,
+              updateAttempted: attempted,
+            )
+          : result;
       return result.isSuccess;
     } finally {
       _isUpdatingLocalAgent = false;

@@ -7,10 +7,13 @@ import 'package:equatable/equatable.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../../../../../core/di/injection.dart';
 import '../../../../../core/navigation/app_routes.dart';
 import '../../../../../utils/app_platform.dart';
 import '../../../../auth/presentation/widgets/user_profile_tile.dart';
+import '../../../../devices/data/device_connection_coordinator.dart';
 import '../../../../devices/domain/models/device_config.dart';
+import '../../../../devices/presentation/widgets/local_agent_lifecycle_notice.dart';
 import '../../../../devices/presentation/bloc/device_cubit.dart';
 import '../../../../devices/presentation/bloc/device_state.dart';
 import '../../../data/repositories/conversation_cache_repository.dart';
@@ -307,12 +310,22 @@ class _SidebarBody extends StatelessWidget {
       }
     }
 
+    final localAgentCoordinator = getIt.isRegistered<DeviceConnectionCoordinator>()
+        ? getIt<DeviceConnectionCoordinator>()
+        : null;
+    final failedLocalUpdate =
+        localAgentCoordinator != null &&
+        localAgentCoordinator.isLocalCandidate(device) &&
+        (localAgentCoordinator.localAgentLifecycle?.isFailedUpdate ?? false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (localAgentCoordinator != null)
+          LocalAgentLifecycleNotice(coordinator: localAgentCoordinator, sidebarDevice: device),
         _SidebarStatusBanner(
           device: device,
           isDrawerMode: isDrawerMode,
+          suppressForFailedUpdate: failedLocalUpdate,
           onRetry: () => sidebarCubit.refreshDevice(device),
         ),
         // The product actions are the fixed top section: they stay visible
@@ -459,11 +472,15 @@ String _sidebarGroupRevision(SidebarConversationGroup group) {
 class _SidebarStatusBanner extends StatelessWidget {
   final DeviceConfig device;
   final bool isDrawerMode;
+
+  /// The failed-update notice above owns this cause; never show both.
+  final bool suppressForFailedUpdate;
   final Future<void> Function() onRetry;
 
   const _SidebarStatusBanner({
     required this.device,
     required this.isDrawerMode,
+    this.suppressForFailedUpdate = false,
     required this.onRetry,
   });
 
@@ -474,6 +491,7 @@ class _SidebarStatusBanner extends StatelessWidget {
           state.workspacesState == ConversationResourceState.staleError ||
           state.sectionStates.values.contains(ConversationResourceState.staleError),
       builder: (context, hasStaleError) {
+        if (suppressForFailedUpdate) return const SizedBox.shrink();
         if (!hasStaleError && device.isOnline) {
           return const SizedBox.shrink();
         }

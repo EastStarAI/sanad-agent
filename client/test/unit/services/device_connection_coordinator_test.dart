@@ -41,6 +41,7 @@ class _ReadyDaemonController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async => const AgentLifecycleResult(AgentLifecycleStatus.upToDate);
   @override
   bool get ownsStoppedAgentLifecycle => false;
@@ -54,6 +55,7 @@ class _ScriptedDaemonController implements LocalDaemonController {
     this.serviceInstalled = true,
     this.ownsLifecycle = true,
     this.updateStatus = AgentLifecycleStatus.ready,
+    this.signalUpdateStarted = false,
   });
 
   bool running;
@@ -61,6 +63,10 @@ class _ScriptedDaemonController implements LocalDaemonController {
   bool serviceInstalled;
   bool ownsLifecycle;
   AgentLifecycleStatus updateStatus;
+
+  /// Whether [updateDaemon] signals through `onUpdateStarted` that a real
+  /// update began (as opposed to an up-to-date/newer/source answer).
+  bool signalUpdateStarted;
   Completer<void>? updateGate;
   final calls = <String>[];
   final updateTargets = <String>[];
@@ -94,9 +100,11 @@ class _ScriptedDaemonController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async {
     calls.add('update');
     updateTargets.add(targetVersion);
+    if (signalUpdateStarted) onUpdateStarted?.call();
     await updateGate?.future;
     return AgentLifecycleResult(updateStatus);
   }
@@ -370,6 +378,78 @@ void main() {
       expect(await coordinator.checkAndStartLocalDaemon(), isTrue);
       await changed;
       expect(coordinator.localAgentLifecycle?.status, AgentLifecycleStatus.newerAgentInUse);
+    });
+
+    test('a pairing that updates nothing never reports an updating target version', () async {
+      final daemon = _ScriptedDaemonController(
+        running: true,
+        updateStatus: AgentLifecycleStatus.upToDate,
+      )..updateGate = Completer<void>();
+      final coordinator = _coordinatorFor(daemon);
+      addTearDown(coordinator.dispose);
+      final seen = <String?>[];
+      final subscription = coordinator.changes.listen((_) => seen.add(coordinator.updatingLocalAgentTargetVersion));
+      addTearDown(subscription.cancel);
+
+      final attempt = coordinator.checkAndStartLocalDaemon();
+      await Future<void>.delayed(Duration.zero);
+      expect(coordinator.updatingLocalAgentTargetVersion, isNull);
+      daemon.updateGate!.complete();
+
+      expect(await attempt, isTrue);
+      expect(seen, everyElement(isNull), reason: 'equal versions must keep the plain splash text');
+      expect(coordinator.localAgentLifecycle?.updateAttempted, isFalse);
+    });
+
+    test('a begun update reports the target version and clears it on success', () async {
+      final daemon = _ScriptedDaemonController(
+        running: true,
+        signalUpdateStarted: true,
+      )..updateGate = Completer<void>();
+      final coordinator = _coordinatorFor(daemon);
+      addTearDown(coordinator.dispose);
+
+      final attempt = coordinator.checkAndStartLocalDaemon();
+      await Future<void>.delayed(Duration.zero);
+      expect(coordinator.updatingLocalAgentTargetVersion, '1.2.3');
+      daemon.updateGate!.complete();
+
+      expect(await attempt, isTrue);
+      expect(coordinator.updatingLocalAgentTargetVersion, isNull);
+    });
+
+    test('a begun update reports the target version and clears it on failure', () async {
+      final daemon = _ScriptedDaemonController(
+        running: true,
+        updateStatus: AgentLifecycleStatus.networkFailed,
+        signalUpdateStarted: true,
+      )..updateGate = Completer<void>();
+      final coordinator = _coordinatorFor(daemon);
+      addTearDown(coordinator.dispose);
+
+      final attempt = coordinator.checkAndStartLocalDaemon();
+      await Future<void>.delayed(Duration.zero);
+      expect(coordinator.updatingLocalAgentTargetVersion, '1.2.3');
+      daemon.updateGate!.complete();
+
+      expect(await attempt, isFalse);
+      expect(coordinator.updatingLocalAgentTargetVersion, isNull);
+      expect(coordinator.localAgentLifecycle?.updateAttempted, isTrue);
+      expect(coordinator.localAgentLifecycle?.isFailedUpdate, isTrue);
+    });
+
+    test('a failure before any update began is not claimed as a failed update', () async {
+      final daemon = _ScriptedDaemonController(
+        running: true,
+        updateStatus: AgentLifecycleStatus.networkFailed,
+      );
+      final coordinator = _coordinatorFor(daemon);
+      addTearDown(coordinator.dispose);
+
+      expect(await coordinator.checkAndStartLocalDaemon(), isFalse);
+      expect(coordinator.localAgentLifecycle?.agentVersion, '1.0.0');
+      expect(coordinator.localAgentLifecycle?.updateAttempted, isFalse);
+      expect(coordinator.localAgentLifecycle?.isFailedUpdate, isFalse);
     });
 
     test('concurrent callers share one lifecycle attempt', () async {
