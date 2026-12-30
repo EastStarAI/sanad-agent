@@ -729,8 +729,10 @@ Use the review skill.''');
         final requiredOrder = [
           'intake',
           'admission',
-          'ctor',
+          'append_root',
           'enqueue',
+          'echo',
+          'ctor',
           'find_durable_message',
           'ownership',
           'metadata',
@@ -746,9 +748,7 @@ Use the review skill.''');
           'build_runtime_context',
           'capability',
           'reload_history',
-          'append_root',
           'notify_message',
-          'echo',
           'save_history',
           'capture_context_usage',
           'terminal_commit',
@@ -811,7 +811,8 @@ Use the review skill.''');
         final preLookup = parsed
             .firstWhere((entry) => entry.$1 == 'find_durable_message')
             .$2;
-        expect(preLookup['found'], equals('false'));
+        // Idle admission commits the root before the executor's durable lookup.
+        expect(preLookup['found'], equals('true'));
 
         final terminal = parsed
             .firstWhere((entry) => entry.$1 == 'terminal_commit')

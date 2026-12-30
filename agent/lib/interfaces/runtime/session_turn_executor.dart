@@ -13,6 +13,7 @@ import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/precommitted_root_dispatch.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -160,6 +161,8 @@ class SessionTurnExecutor {
     required AgentRunner agentRunner,
     String? workItemId,
     bool isResume = false,
+    String? turnRunId,
+    Message? precommittedRoot,
     required void Function(
       GatewayEvent event,
       AgentTurnRequest request,
@@ -172,7 +175,9 @@ class SessionTurnExecutor {
   }) async {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
-    final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
+    final rootPrecommitted =
+        precommittedRoot != null ||
+        turnRequest.metadata['root_precommitted'] == true;
     // A machine wake continues from the entry already in history: no root.
     final machineContinuation =
         turnRequest.metadata['machine_continuation'] == true;
@@ -186,13 +191,16 @@ class SessionTurnExecutor {
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
     _sessionGenerations[event.sessionId] = generation;
     final runId =
+        turnRunId ??
         event.runId ??
         'run_${DateTime.now().microsecondsSinceEpoch}_$generation';
-    final existingRoot = _findDurableMessage(
-      sessionId: event.sessionId,
-      role: MessageRole.user,
-      requestId: turnRequest.requestId,
-    );
+    final existingRoot =
+        _findDurableMessage(
+          sessionId: event.sessionId,
+          role: MessageRole.user,
+          requestId: turnRequest.requestId,
+        ) ??
+        precommittedRoot;
     final existingTurnId = existingRoot == null
         ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
         : MessageHistoryIdentity.read(existingRoot).turnId;
@@ -240,6 +248,15 @@ class SessionTurnExecutor {
         generation: generation,
       );
       if (!isResume) {
+        final committedWithAdmission = precommittedRoot ??
+            (rootPrecommitted &&
+                    existingRoot != null &&
+                    existingRoot.metadata?['root_precommitted'] != true
+                ? existingRoot
+                : null);
+        if (committedWithAdmission != null) {
+          agentRunner.configurePrecommittedRoot(committedWithAdmission);
+        }
         agentRunner.configureRootMessageCommitted((message) {
           final echoWatch = trace?.begin();
           committedRoot = message;

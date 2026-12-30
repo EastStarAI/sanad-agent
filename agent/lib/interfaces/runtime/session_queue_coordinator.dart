@@ -92,6 +92,8 @@ class SessionQueueCoordinator {
     TurnStageTrace? trace,
     AgentStateTransaction? transaction,
     bool aheadOfQueue = false,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     final item = aheadOfQueue &&
             state == SessionWorkState.queued &&
@@ -106,6 +108,7 @@ class SessionQueueCoordinator {
             request,
             state,
             transaction: transaction,
+            onAdmittedRunning: onAdmittedRunning,
           );
     final admittedState = item?.state ?? state;
     if (transaction == null && admittedState == SessionWorkState.queued) {
@@ -310,6 +313,8 @@ class SessionQueueCoordinator {
     AgentTurnRequest request,
     SessionWorkState state, {
     AgentStateTransaction? transaction,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     final repo = _getPersistedState();
     if (repo == null) return null;
@@ -325,6 +330,7 @@ class SessionQueueCoordinator {
         workspaceId: arguments.workspaceId,
         payload: arguments.payload,
         attempt: arguments.attempt,
+        onAdmittedRunning: onAdmittedRunning,
       );
     }
     return repo.workItems.enqueueWorkItem(

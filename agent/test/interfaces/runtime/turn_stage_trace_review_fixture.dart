@@ -49,9 +49,14 @@ const String reviewMcpToolSentinel = 'SENTINEL_MCP_TOOL_DESCRIPTION_526_T2';
 const String reviewAnswerSentinel = 'SENTINEL_ASSISTANT_ANSWER_526_T2';
 
 class TurnTraceTestAdapter implements LLMAdapter {
-  TurnTraceTestAdapter([this.answer = reviewAnswerSentinel]);
+  TurnTraceTestAdapter([this.answer = reviewAnswerSentinel])
+    : traceSendBoundary = false;
+
+  TurnTraceTestAdapter.withSendBoundary([this.answer = reviewAnswerSentinel])
+    : traceSendBoundary = true;
 
   final String answer;
+  final bool traceSendBoundary;
   int calls = 0;
 
   @override
@@ -71,7 +76,11 @@ class TurnTraceTestAdapter implements LLMAdapter {
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    final checkpoint = traceSendBoundary
+        ? AdapterSendCheckpoint.begin()
+        : null;
     calls++;
+    checkpoint?.finishBeforeSend();
     yield AgentResponse(
       message: Message(role: MessageRole.assistant, content: answer),
     );
@@ -156,6 +165,9 @@ class TurnTraceTestMcpManager extends McpRuntimeManager {
   void Function()? onConnect;
   int connectCalls = 0;
 
+  /// Optional barrier held inside one MCP connect before the client is built.
+  Future<void> Function()? beforeConnect;
+
   @override
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async =>
       servers;
@@ -166,6 +178,7 @@ class TurnTraceTestMcpManager extends McpRuntimeManager {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
   }) async {
+    await beforeConnect?.call();
     connectCalls++;
     onConnect?.call();
     if (connectDelay > Duration.zero) {
@@ -199,12 +212,22 @@ class ControlledAgentStateDatabase extends AgentStateDatabase {
 
   void Function()? onTraceTransaction;
 
+  /// Count of outer SQLite transactions entered through this database.
+  int topLevelTransactions = 0;
+  int _transactionDepth = 0;
+
   @override
   T transaction<T>(T Function(AgentStateTransaction transaction) action) {
     if (TurnStageTrace.current != null) {
       onTraceTransaction?.call();
     }
-    return super.transaction(action);
+    if (_transactionDepth == 0) topLevelTransactions++;
+    _transactionDepth++;
+    try {
+      return super.transaction(action);
+    } finally {
+      _transactionDepth--;
+    }
   }
 }
 
@@ -246,6 +269,8 @@ class ControlledPersistedRuntimeStateRepository
     String? workspaceId,
     Map<String, dynamic> payload = const {},
     int attempt = 0,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     onEnqueue?.call();
     return super.admitWorkItem(
@@ -257,6 +282,7 @@ class ControlledPersistedRuntimeStateRepository
       workspaceId: workspaceId,
       payload: payload,
       attempt: attempt,
+      onAdmittedRunning: onAdmittedRunning,
     );
   }
 }
@@ -334,6 +360,7 @@ class TurnTraceTestHarness {
     LLMAdapter? adapter,
     PluginManager? pluginManager,
     List<Message>? initialMessages,
+    Future<void> Function()? mcpGate,
   }) async {
     final tempDir = Directory.systemTemp.createTempSync(prefix);
     final workspaceDir = Directory('${tempDir.path}/workspace')
@@ -426,6 +453,7 @@ Use the review skill.''');
       settingsStore: SanadSettingsStore(homeDirectoryPath: tempDir.path),
     );
     mcpManager.connectDelay = mcpDelay;
+    mcpManager.beforeConnect = mcpGate;
     mcpManager.servers = List<McpServerConfig>.generate(
       mcpServerCount,
       (index) => McpServerConfig(

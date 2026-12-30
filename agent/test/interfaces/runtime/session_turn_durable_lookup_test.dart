@@ -80,7 +80,9 @@ void main() {
           lessThanOrEqualTo(1),
           reason: 'pre-admission lookup must not scan the full history',
         );
-        expect(preLookup['found'], equals('false'));
+        // The idle admission already stored the root row before the executor
+        // looks it up, so the bounded pre-lookup now finds it.
+        expect(preLookup['found'], equals('true'));
         expect(
           int.parse(postLookup['rows']!),
           lessThanOrEqualTo(1),

@@ -25,6 +25,7 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | Mutate canonical history outside the manager after snapshot creation | Revision mismatch rejects the stale projection and reloads authoritative active rows | `agent/test/evolution/memory_test.dart` |
 | Start more than eight distinct session histories | The least-recently-used projection is evicted; later access reloads it from persistence | `agent/test/evolution/memory_test.dart` |
 | Commit a normal runner root message | Durable append returns the canonical identity and the runner adds it without full-history replacement/reload | `agent/test/engine/agent_runner_test.dart` |
+| Idle Send admission and show-first turn | Running ownership, root user row, and staged attachment claim commit in one admission transaction (6 top-level transactions vs 7 on main; one `append_root`, one full `ctor` history read, one cached `reload_history`); the stored root and one user echo exist while metadata, MCP, and plugin holds see zero model requests; the released provider request bytes equal the main baseline fixture; Stop, preparation or runner-construction failure, root-store rollback, duplicate Send, restart recovery, and startup-hook history preserve one root, one echo, and one plugin dispatch | `agent/test/interfaces/runtime/idle_send_root_before_preparation_test.dart` |
 | Retry, restart, replay, compaction, title generation, queue, steer, and stale-owner paths | Existing identity, recovery, and ordering outcomes remain unchanged | `agent/test/engine/agent_runner_test.dart`, `agent/test/interfaces/interfaces_test.dart` |
 
 | Normal send with tracing disabled | Zero `TurnStageTrace` records; cached `turnStageTrace` never stats or reloads `.env` per event (changed synthetic persisted `.env` is ignored until explicit reload); no trace clock, hashing, formatting, or zone fork occurs | `agent/test/core/config_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
@@ -35,7 +36,7 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | Same connector configuration in a second workspace, concurrent miss, warm-up already running | Each shares one request; a different configuration lists once more; a failure stays under its own configuration; revocation empties every workspace | `agent/test/capabilities/mcp_tool_specs_listing_test.dart` |
 | Connector revoked, fenced, or deleted while its listing runs | No tools and no failure are written back, no retry opens a session or a child process, and the next turn makes a real attempt; a warm-up pass attempts each configuration once | `agent/test/capabilities/mcp_tool_specs_listing_test.dart`, `agent/test/capabilities/mcp_runtime_manager_test.dart` |
 | Sentinel ids/fields and pathological long ids | No raw or underscore-sanitized ids and no free-text fields appear, including in the truncation marker; stable 16-hex digests correlate lines; request ids over 512 UTF-16 code units omit the digest (`request=-`) and correlate by trace identity; raw durable `request_id` is unchanged | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
-| Controlled-clock admission, enqueue, discovery, attachment append/persist, and plugin notify | `intake` at 0; `admission` 3 ms, `enqueue` 4 ms, `mcp_server` 2 ms, attachment persistence `append_root` 5 ms, `notify_message` 6 ms; exact singleton milestones, order, and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Controlled-clock admission, enqueue, discovery, attachment append/persist, and plugin notify | `intake` at 0; `admission` 3 ms, `append_root` and `enqueue` 4 ms, `mcp_server` 2 ms, `notify_message` 6 ms; order `intake, admission, append_root, enqueue, echo, ctor, ..., notify_message`; exact singleton milestones and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only, exact singleton milestones, and no sentinel content or user path; helper formatting microbenchmark stays bounded on a 2,000-row synthetic list | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
 | Matched tracing-off/on consecutive turns | At root log level `INFO`, each cold and warm turn emits zero markers when off and 10..`maxStageLines` markers when on, with no wall-clock measurement | `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` |
 | Unchanged skill and instruction files on a second message | Zero file reads on the warm preparation; prompt bytes and ordering stay identical; only confirmed skill roots are listed (never ancestor directories, `HOME`, or `SANAD_HOME`), each at most once per turn | `agent/test/capabilities/skills/skill_registry_sanad_home_test.dart`, `agent/test/capabilities/runtime_catalog_test.dart` |
@@ -57,7 +58,7 @@ before creating a clock, hashing an id, or forking a zone when disabled, and
 direct path execution uses `runIfActive` to avoid a disabled zone fork;
 `runIn(null, body)` also takes a no-fork fast path when no outer trace is
 inherited. `stop` and `create_session` events emit no trace. Durable
-`received_at` is unchanged and still stamped after runner construction.
+`received_at` is unchanged and stamped once before admission.
 
 `SessionRunOrchestrator.handleEvent` starts the trace at entry and emits
 `intake` before session lookup/classification. `admission` times session lookup
@@ -91,33 +92,34 @@ capped (`mcp_server` 16, discovery sub-stages 4, repeated milestones 8,
 non-milestone stages 64) while reserving total capacity for root and terminal
 milestones; helpers that short-circuit on budget call `noteOmitted()` once.
 
-An ordinary non-attachment direct turn emits stages in this order: `intake`,
-`admission`, `ctor` (cache hit/miss token, rows/chars, heal query/rows/inserted/
-rewrite counts, heal duration), `enqueue`, `find_durable_message`, `ownership`,
-`metadata`, discovery sub-stages (`discovery_workspace`,
-`discovery_attachments`, `discovery_host`, at most 16 `mcp_server` lines in
-order, then the `discovery_mcp` cache/summary line), `build_tools`, context
-sub-stages (`context_instructions`, `context_skills`), `build_runtime_context`,
-`capability`, `reload_history`, `append_root`, `notify_message`, `echo`, one
+An ordinary non-attachment direct idle send emits stages in this order: `intake`,
+`admission`, `append_root`, `enqueue`, `echo`, `ctor` (cache hit/miss token,
+rows/chars, heal query/rows/inserted/rewrite counts, heal duration),
+`find_durable_message`, `ownership`, `metadata`, discovery sub-stages
+(`discovery_workspace`, `discovery_attachments`, `discovery_host`, at most 16
+`mcp_server` lines in order, then the `discovery_mcp` cache/summary line),
+`build_tools`, context sub-stages (`context_instructions`, `context_skills`),
+`build_runtime_context`, `capability`, `reload_history`, `notify_message`, one
 `save_history` line per history save (up to 8), `capture_context_usage`,
 `terminal_commit`, `post_commit_lookup`, and `terminal_emit`. A queued trace
 already carries `intake`, `admission`, and `enqueue` before the claimed drain
-emits `ctor` onward. A turn with attachments also emits
-`attachments_admission` (`requested`/`loaded` counts) for `loadAdmission`, times
-root persistence including the attachment-store `claimAdmissionAndPersist` call
-as `append_root` (with attachment count; this is the attachment persistence
-claim, distinct from FIFO SQLite `queued_claim`), and times the awaited plugin
-notify. Other sub-stages that do not run on a path may be absent.
+emits `ctor` onward and keeps the late `append_root` and `echo` order. A direct
+turn with attachments reports the attachment count on the admission
+`append_root` and emits `attachments_admission` (`requested`/`loaded` counts)
+for `loadAdmission` during preparation. Other sub-stages that do not run on a
+path may be absent.
 
 Slow preparation adds at most one companion summary line per phase, gated
 strictly above 500 ms: `root_commit` spans accept through durable root
-persistence (parts `chain_wait`, `ctor`, `metadata`, `tools_mcp`,
-`instructions`, `skills`, `capability`, `reload`, `append`) and
-`first_model_send` spans root commit through the transport send boundary (parts
-`notify_hooks`, `sql_decode_project`, `preflight_compaction`, `baseline`,
-`limiter_dump`, `build_encode`). Each summary is emitted once, carries only
-named part durations, `file_ms` (union wall time of tracked awaited file
-access) and `isolate_ms` (remaining phase wall time), and includes no message
+persistence, which for an idle admission is the admission commit itself (parts
+`chain_wait` and any early `append`), and `first_model_send` spans root commit
+through the transport send boundary (parts finished after the root commit:
+`ctor`, `metadata`, `tools_mcp`, `instructions`, `skills`, `capability`,
+`reload`, late `append`, `notify_hooks`, `sql_decode_project`,
+`preflight_compaction`, `baseline`, `limiter_dump`, `build_encode`). Each
+summary is emitted once, carries only named part durations, `file_ms` (union
+wall time of tracked awaited file access) and `isolate_ms` (remaining phase
+wall time), and includes no message
 text; a finished phase drops its start so later work cannot emit it.
 
 Fields carry only ids/digests, counts, character counts, booleans, closed-set

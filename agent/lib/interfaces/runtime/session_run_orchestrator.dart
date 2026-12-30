@@ -8,8 +8,10 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
+import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
@@ -54,6 +56,7 @@ export 'session_startup_recovery_coordinator.dart'
 export 'suspended_run.dart' show SuspendedRun;
 
 part 'session_background_wake.dart';
+part 'session_idle_send_launch.dart';
 
 class SessionRunOrchestrator implements SessionQueueProviderOverride {
   // Restart timeouts are owned by the restart checkpoint manager; the stop
@@ -1028,10 +1031,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       );
     }
 
-    final agentRunner = TurnStageTrace.runIfActive(
-      trace,
-      () => getIt<AgentRunner>(param1: event.sessionId),
-    );
     final receivedAt = DateTime.now();
     final liveTurnRequest = turnRequest.copyWith(
       metadata: {
@@ -1039,20 +1038,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         'received_at': receivedAt.toUtc().toIso8601String(),
       },
     );
-    await _sendAdmission.admitImmediate(
+    await _launchIdleSend(
       event: event,
-      request: liveTurnRequest,
+      turnRequest: liveTurnRequest,
       receivedAt: receivedAt,
       trace: trace,
-      startTurn: (workItemId) => TurnStageTrace.runIfActive(
-        trace,
-        () => _runTurn(
-          event: event,
-          turnRequest: liveTurnRequest,
-          agentRunner: agentRunner,
-          workItemId: workItemId,
-        ),
-      ),
     );
   }
 
@@ -1062,6 +1052,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     required AgentRunner agentRunner,
     bool isResume = false,
     String? workItemId,
+    String? runId,
+    Message? precommittedRoot,
   }) async {
     await _turnExecutor.runTurn(
       event: event,
@@ -1069,6 +1061,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       agentRunner: agentRunner,
       isResume: isResume,
       workItemId: workItemId,
+      turnRunId: runId,
+      precommittedRoot: precommittedRoot,
       onRecoveryRequired: _handleRecoveryRequired,
       onTurnComplete: () => _notifyTurnComplete(event.sessionId),
       onTurnClosed: () => _notifyTurnClosed(event.sessionId),

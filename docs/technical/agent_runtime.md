@@ -426,6 +426,24 @@ any need for artificial active-row ordering. In-memory busy/suspended maps are
 only projections: `running`, `resuming`, `waiting`, or `blocked` durable work
 also makes the session busy. If another connection wins the active-row race,
 admission retries as queued rather than exposing a SQLite uniqueness error.
+
+An idle Send with a text or attachment root commits its running work item, the
+root user row, and any staged attachment claim in that same admission
+transaction, then publishes the canonical user-message echo before runner
+construction, preparation, and provider execution. The turn reuses that root
+row by identity, appends nothing, saves no extra history, and notifies plugins
+once at dispatch; the persisted admission event carries `root_precommitted:
+true` so restart recovery suppresses the duplicate echo and reuses the same
+root. The stored row itself stays unflagged. A root-store or attachment
+failure rolls back ownership, the row, and the echo, invalidates any optimistic
+history snapshot, and surfaces the failure for retry. A runner-construction
+failure after admission keeps the visible root, cancels the owned work item,
+and closes the turn with the existing typed `turn_failed` response. Stop while
+preparation is held leaves the stored root in place, sends no model request,
+and emits the ordinary stopped outcome. The released provider request bytes
+remain pinned to the pre-change main baseline in
+`agent/test/interfaces/runtime/fixtures/idle_send_request_main_baseline.json`
+by `agent/test/interfaces/runtime/idle_send_root_before_preparation_test.dart`.
 An unexpected platform command Future is contained by `GatewayManager`, which
 returns one controlled command error while keeping the daemon event loop live.
 During Stop, an expected recovery transition surfaced by stream cancellation is

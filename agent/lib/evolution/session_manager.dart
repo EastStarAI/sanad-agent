@@ -264,7 +264,7 @@ class SessionManager {
           },
         );
         if (traceStage == 'reload_history') {
-          trace.noteSummaryPart('root_commit', 'reload', watch?.finish());
+          trace.notePreparationPart('reload', watch?.finish());
         }
       }
     }

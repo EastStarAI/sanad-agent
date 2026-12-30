@@ -26,6 +26,7 @@ import '../llm_request_dumper.dart';
 import 'continuation_checkpoint_coordinator.dart';
 import 'llm_route_snapshot.dart';
 import 'post_boundary_usage_reservation.dart';
+import 'precommitted_root_dispatch.dart';
 import 'response_continuation_coordinator.dart';
 import 'run_cancellation_scope.dart';
 import 'runner_admission_gate.dart';
@@ -281,15 +282,16 @@ class RunnerStreamCoordinator {
     final machineContinuation = host.machineContinuation;
     TurnStageWatch? postCommitWatch;
     if (!machineContinuation) {
-      final hasPriorHistory = host.history.any(
-        (message) => message.metadata?['root_precommitted'] != true,
-      );
       final durableRoot = await host.commitUserMessage(
         userContent,
         requestId: effectiveRequestId,
         receivedAt: receivedAt,
       );
       postCommitWatch = TurnStageTrace.current?.begin();
+      final hasPriorHistory = hasPriorHistoryForRoot(
+        host.history,
+        durableRoot,
+      );
       final onRootMessageCommitted = host.onRootMessageCommitted;
       if (onRootMessageCommitted != null) {
         await onRootMessageCommitted(durableRoot);
