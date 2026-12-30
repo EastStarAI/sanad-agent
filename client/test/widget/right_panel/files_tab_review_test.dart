@@ -17,7 +17,9 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_files_header.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_resize_handle.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -667,10 +669,18 @@ void main() {
     expect(find.byType(FileViewerTab), findsOneWidget);
   });
 
-  testWidgets('empty Files at the default dock width keeps the default tree width', (tester) async {
+  testWidgets('empty Files at the default dock width keeps the file side at its minimum', (tester) async {
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', const []);
     await pumpTab(tester, size: const Size(380, 600));
-    expect(tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width, 180);
+    expect(
+      tester.getSize(find.byKey(const Key('right_panel_file_pane'))).width,
+      RightPanelFileTreeWidths.fileMinimum,
+      reason: 'the hint keeps its readable width even before a file opens',
+    );
+    expect(
+      tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width,
+      380 - RightPanelResizeHandle.width - RightPanelFileTreeWidths.fileMinimum,
+    );
   });
 
   for (final (locale, rtl) in locales) {

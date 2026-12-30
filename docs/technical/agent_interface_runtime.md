@@ -212,8 +212,22 @@ the exact waiting/blocked work owner to `resuming` in that transaction. The
 continuation adopts a normal `ActiveRun`, so Stop cancels execution and blocks
 late publication while concurrent message input follows Steer. If the process
 exits before consuming the decision, startup reclaims the stored unrun decision
-once. A denied permission or question answer remains `decision_ready` with its
-stored decision; before an allowed permission can execute its external tool,
+once. One identity rule governs an allowed permission answer: the waiting
+call's identity is its session, call, tool, hash of all arguments, canonical
+execution root (a known no-root state for a conversation without a project
+folder, never equal to a real root), and for a tool with a working directory
+its resolved directory found the way that tool resolves it, captured at the
+ask and computed again when the answer is used. A different, unknown or
+older-request identity (including an unknown, deleted or changed root, a
+given root that cannot be resolved, or shell_execute without a root) asks
+again and stores no scope. Only an equal identity resolves everything that
+needs await first (a policy resolution awaits every binding before reading
+any row), then without any await in between reads the applicable session and
+workspace denials, stops on a denial, otherwise spends the answer once and
+stores any broader workspace or session choice as the live path does; without
+a root that choice falls back to the session. A denied
+permission or question answer remains `decision_ready` with its stored
+decision; before an allowed permission can execute its external tool,
 `PermissionManager` marks `executing_tool`, so a later crash records unknown or
 interrupted outcome rather than replaying the side effect. Current checkpoints
 never write `approved`/`denied`: startup retires legacy `approved` as started

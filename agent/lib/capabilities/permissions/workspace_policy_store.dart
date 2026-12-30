@@ -158,9 +158,13 @@ class WorkspacePolicyStore {
     final repository = _repository();
     if (repository == null) return null;
     final canonicalRoot = _canonical(trimmed);
+    // Every await happens before the first policy row is read, so no write
+    // can land between the rows of one resolution.
+    final execBinding = await resolveBinding('$execRootPrefix$canonicalRoot');
+    final registered = await _registeredWorkspaces();
 
     final containing = <({String id, String path})>[];
-    for (final workspace in await _registeredWorkspaces()) {
+    for (final workspace in registered) {
       final workspaceRoot = _canonical(workspace.path);
       if (canonicalRoot == workspaceRoot ||
           p.isWithin(workspaceRoot, canonicalRoot)) {
@@ -183,7 +187,6 @@ class WorkspacePolicyStore {
           ),
         ),
     ];
-    final execBinding = await resolveBinding('$execRootPrefix$canonicalRoot');
     final execPolicy = execBinding == null
         ? null
         : repository.read(execBinding);
@@ -342,10 +345,12 @@ class WorkspacePolicyStore {
   ///
   /// The caller is the permission owner after the user explicitly approved or
   /// denied this exact action; the decision never changes any mode axis.
+  /// [preserveDenial] keeps asks from overwriting an existing denial.
   Future<void> recordDecision(
     String workspaceId, {
     required String approvalKey,
     required bool allowed,
+    bool preserveDenial = false,
   }) async {
     final (binding, repository) = await _requireStorage(workspaceId);
     var previousRevision = 0;
@@ -353,6 +358,11 @@ class WorkspacePolicyStore {
       binding,
       mutate: (current) {
         previousRevision = current.revision;
+        if (preserveDenial &&
+            allowed &&
+            current.permissions.deny.contains(approvalKey)) {
+          return current;
+        }
         final allow = [...current.permissions.allow]..remove(approvalKey);
         final deny = [...current.permissions.deny]..remove(approvalKey);
         (allowed ? allow : deny).add(approvalKey);
