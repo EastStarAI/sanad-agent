@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
@@ -46,6 +47,15 @@ class SessionInterventionCoordinator {
   final bool Function()? getSupportsBackgroundTools;
   final Capability Function(String agentId)? getCapability;
   final void Function(RecoveredDraftAttachments recovered) publishRecoveredDraftAttachments;
+
+  /// The live composer editor, registered by the input panel while it shows
+  /// a session: its current text for that session (including edits whose
+  /// debounced draft save has not fired yet), and the sink that replaces
+  /// the editor text with a merged recovery. Both stay null when no panel
+  /// is showing the session, and recovery then merges with the persisted
+  /// draft only.
+  String? Function(String sessionId)? currentEditorTextForSession;
+  void Function(String sessionId, String text)? applyEditorTextForSession;
 
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
@@ -472,16 +482,51 @@ class SessionInterventionCoordinator {
       }
     } else {
       try {
-        final changed = await cache.prependStopRecoveryAndFlush(
-          agent.id,
-          recovery.sessionId,
-          stopRequestId: recovery.stopRequestId,
-          texts: recovery.inputs.map((input) => input.text),
-          requestIds: recovery.inputs.map((input) => input.requestId),
-        );
-        if (!changed) {
-          _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
-          return;
+        // When the panel is showing this session, merge with the current
+        // editor text first — synchronously, so neither the panel's pending
+        // debounced save nor the acknowledgment below can overtake the
+        // merge: store the editor text preserving recovery metadata,
+        // prepend onto it, hand the merged text back to the editor (which
+        // cancels its pending save), and only then flush and acknowledge.
+        final editorText = currentEditorTextForSession?.call(recovery.sessionId);
+        final bool changed;
+        if (editorText != null) {
+          final current =
+              cache.sessionDraft(agent.id, recovery.sessionId) ??
+              ConversationDraft.empty();
+          cache.setSessionDraft(
+            agent.id,
+            recovery.sessionId,
+            current.copyWith(text: editorText),
+          );
+          changed = cache.prependStopRecovery(
+            agent.id,
+            recovery.sessionId,
+            stopRequestId: recovery.stopRequestId,
+            texts: recovery.inputs.map((input) => input.text),
+            requestIds: recovery.inputs.map((input) => input.requestId),
+          );
+          if (!changed) {
+            _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+            return;
+          }
+          final merged = cache.sessionDraft(agent.id, recovery.sessionId)?.text;
+          if (merged != null) {
+            applyEditorTextForSession?.call(recovery.sessionId, merged);
+          }
+          await cache.flushStopRecoveryDraft();
+        } else {
+          changed = await cache.prependStopRecoveryAndFlush(
+            agent.id,
+            recovery.sessionId,
+            stopRequestId: recovery.stopRequestId,
+            texts: recovery.inputs.map((input) => input.text),
+            requestIds: recovery.inputs.map((input) => input.requestId),
+          );
+          if (!changed) {
+            _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+            return;
+          }
         }
         final recoveredFiles = [
           for (final input in recovery.inputs) ...input.attachments,

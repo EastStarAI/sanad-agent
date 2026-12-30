@@ -1051,6 +1051,10 @@ pending -> recovered
   answers `already_removed`, already-promoted batch work captures nothing, and
   a token-less delete from an older Client deletes as before with no outcome,
   while an older daemon ignores the unknown token field and deletes as before.
+  A current Client merges an owned recovery with the shown session's current
+  editor text (including edits still inside its debounced draft save) before
+  acknowledging, and its draft saves preserve the recovery owner markers, so
+  typed text and recovered text/files land together exactly once.
 
 #### Atomic send-now promotion (Plan 566)
 

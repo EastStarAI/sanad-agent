@@ -412,6 +412,70 @@ void main() {
       expect(messagesCubit.state.queuedMutationRequestIds, isNot(contains('queued-disconnected')));
     });
 
+    test('recovery merges with the current editor text before acknowledging', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'saved words'),
+      );
+      const stopRequestId = 'editor-merge-cmd';
+      const ownerToken = 'editor-merge-owner';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+
+      String? appliedText;
+      var acksAtApply = -1;
+      messagesCubit.registerStopRecoveryEditor(
+        currentText: (sessionId) => sessionId == session.id ? 'saved words typed just now' : null,
+        applyText: (sessionId, text) {
+          appliedText = text;
+          acksAtApply = conversationRepository.acknowledgeStopRecoveryCalls;
+        },
+      );
+      final recovery = StopDraftRecovery(
+        sessionId: session.id,
+        stopRequestId: stopRequestId,
+        recoveryReason: 'pending_delete',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'req-queued-merge',
+            source: 'queued',
+            text: 'recovered queued words',
+            receivedAt: null,
+          ),
+        ],
+      );
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'editor-merged recovery acknowledged',
+      );
+
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(draft.text, 'recovered queued words\nsaved words typed just now');
+      expect(appliedText, draft.text);
+      expect(acksAtApply, 0, reason: 'the merge reached the editor before any acknowledgment');
+      expect(draft.stopRecoveryOwnerTokens[stopRequestId], ownerToken);
+      expect(draft.appliedStopRecoveryIds, contains(stopRequestId));
+
+      // A redelivery while retained re-acknowledges but prepends nothing again.
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 2,
+        reason: 'redelivered editor-merged recovery re-acknowledged',
+      );
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'recovered queued words\nsaved words typed just now',
+      );
+    });
+
     test('pending_delete recovery prepends deleted text once, acknowledges by token, and re-acks redelivery', () async {
       await sessionCubit.selectSession(session);
       await Future<void>.delayed(Duration.zero);

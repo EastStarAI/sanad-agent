@@ -847,6 +847,31 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   Future<void> cancelPendingSteer({required String requestId}) =>
       _interventionCoordinator.cancelPendingSteer(requestId: requestId);
 
+  /// Registers the live composer editor's text access so a stop-draft
+  /// recovery for the shown session merges with the current editor text
+  /// (including edits not yet debounce-saved) before it is acknowledged.
+  void registerStopRecoveryEditor({
+    required String? Function(String sessionId) currentText,
+    required void Function(String sessionId, String text) applyText,
+  }) {
+    _interventionCoordinator.currentEditorTextForSession = currentText;
+    _interventionCoordinator.applyEditorTextForSession = applyText;
+  }
+
+  /// Drops a registration made by [registerStopRecoveryEditor], unless a
+  /// newer editor has already replaced it.
+  void unregisterStopRecoveryEditor({
+    required String? Function(String sessionId) currentText,
+    required void Function(String sessionId, String text) applyText,
+  }) {
+    if (identical(_interventionCoordinator.currentEditorTextForSession, currentText)) {
+      _interventionCoordinator.currentEditorTextForSession = null;
+    }
+    if (identical(_interventionCoordinator.applyEditorTextForSession, applyText)) {
+      _interventionCoordinator.applyEditorTextForSession = null;
+    }
+  }
+
   Future<void> sendPendingSteerNow({required String messageId}) =>
       _interventionCoordinator.sendPendingSteerNow(messageId: messageId);
 
