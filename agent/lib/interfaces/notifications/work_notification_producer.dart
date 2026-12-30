@@ -100,22 +100,13 @@ bool terminalizeScheduledRunRow({
   );
 }
 
-/// What one [decideScheduledRunClose] call did.
-enum ScheduledRunCloseOutcome { ignored, silent, succeeded, failed }
-
 /// The one scheduled-run close table; every closer (turn end, delivery,
 /// restart reconciler) funnels here with its reason and no conditions of
-/// its own:
-///
-/// 1. Work of the run still open (an undelivered task of this run) ->
-///    ignored; the next carrying turn decides.
-/// 2. `covered` while the active turn carries the same run id -> ignored;
-///    that turn's end decides.
-/// 3. Answered -> close succeeded + `scheduled_result`; failed -> close
-///    failed + `failed`; stopped or covered -> close silently.
-/// 4. Already closed (decided set, or the row terminalize refusing) ->
-///    ignored.
-ScheduledRunCloseOutcome decideScheduledRunClose({
+/// its own. Open work of the run, a `covered` close while the active turn
+/// carries this run, and an already-closed run are ignored; answered
+/// closes succeeded, failed closes failed, stopped/covered close
+/// silently. Returns the notification kind to emit, or null.
+NotificationKind? decideScheduledRunClose({
   required String sessionId,
   required String scheduleId,
   required String runId,
@@ -125,33 +116,37 @@ ScheduledRunCloseOutcome decideScheduledRunClose({
   required ScheduledRunTerminalSink terminalize,
   Set<String>? decidedRuns,
 }) {
-  if (runId.isEmpty) return ScheduledRunCloseOutcome.ignored;
+  if (runId.isEmpty) return null;
   if (reason == ScheduledRunCloseReason.covered &&
       activeTurnRunId == runId) {
-    return ScheduledRunCloseOutcome.ignored;
+    return null;
   }
-  if (decidedRuns?.contains(runId) ?? false) {
-    return ScheduledRunCloseOutcome.ignored;
-  }
-  if (hasOpenRunWork(sessionId, runId)) {
-    return ScheduledRunCloseOutcome.ignored;
-  }
+  if (decidedRuns?.contains(runId) ?? false) return null;
+  if (hasOpenRunWork(sessionId, runId)) return null;
   decidedRuns?.add(runId);
-  final succeeded = reason != ScheduledRunCloseReason.turnFailed;
   if (!terminalize(
     sessionId: sessionId,
     scheduleId: scheduleId,
     runId: runId,
-    succeeded: succeeded,
+    succeeded: reason != ScheduledRunCloseReason.turnFailed,
   )) {
-    return ScheduledRunCloseOutcome.ignored;
+    return null;
   }
   return switch (reason) {
-    ScheduledRunCloseReason.turnAnswered =>
-      ScheduledRunCloseOutcome.succeeded,
-    ScheduledRunCloseReason.turnFailed => ScheduledRunCloseOutcome.failed,
+    ScheduledRunCloseReason.turnAnswered => NotificationKind.scheduledResult,
+    ScheduledRunCloseReason.turnFailed => NotificationKind.failed,
     ScheduledRunCloseReason.turnStopped ||
-    ScheduledRunCloseReason.covered => ScheduledRunCloseOutcome.silent,
+    ScheduledRunCloseReason.covered => null,
+  };
+}
+
+/// The close reason a finished turn's outcome maps to.
+extension WorkNotificationOutcomeClose on WorkNotificationOutcome {
+  ScheduledRunCloseReason get closeReason => switch (this) {
+    WorkNotificationOutcome.completed =>
+      ScheduledRunCloseReason.turnAnswered,
+    WorkNotificationOutcome.failed => ScheduledRunCloseReason.turnFailed,
+    WorkNotificationOutcome.stopped => ScheduledRunCloseReason.turnStopped,
   };
 }
 
@@ -225,15 +220,7 @@ class WorkNotificationProducer {
         sessionId: sessionId,
         scheduleId: attribution.scheduleId ?? '',
         runId: attribution.scheduleRunId ?? '',
-        reason: switch (outcome) {
-          WorkNotificationOutcome.completed =>
-            ScheduledRunCloseReason.turnAnswered,
-          WorkNotificationOutcome.failed =>
-            ScheduledRunCloseReason.turnFailed,
-          WorkNotificationOutcome.stopped =>
-            ScheduledRunCloseReason.turnStopped,
-        },
-        activeTurnRunId: attribution.scheduleRunId,
+        reason: outcome.closeReason,
       );
       return;
     }
@@ -255,8 +242,7 @@ class WorkNotificationProducer {
   }
 
   /// Closes one scheduled run through [decideScheduledRunClose] and emits
-  /// the notification the table prescribes. [activeTurnRunId] defaults to
-  /// the run the session's active turn carries.
+  /// what it returns. [activeTurnRunId] defaults to the active turn's run.
   void closeScheduledRun({
     required String sessionId,
     required String scheduleId,
@@ -264,38 +250,27 @@ class WorkNotificationProducer {
     required ScheduledRunCloseReason reason,
     String? activeTurnRunId,
   }) {
-    final outcome = decideScheduledRunClose(
+    final kind = decideScheduledRunClose(
       sessionId: sessionId,
       scheduleId: scheduleId,
       runId: runId,
       reason: reason,
-      activeTurnRunId:
-          activeTurnRunId ?? _activeTurnRunBySession[sessionId],
+      activeTurnRunId: activeTurnRunId ?? _activeTurnRunBySession[sessionId],
       hasOpenRunWork: _hasOpenRunWork,
-      terminalize:
-          _onScheduledRunTerminal ??
-          ({
-            required String sessionId,
-            required String scheduleId,
-            required String runId,
-            required bool succeeded,
-          }) => true,
+      terminalize: _onScheduledRunTerminal ?? _alwaysApply,
       decidedRuns: _decidedScheduleRuns,
     );
-    final kind = switch (outcome) {
-      ScheduledRunCloseOutcome.succeeded => NotificationKind.scheduledResult,
-      ScheduledRunCloseOutcome.failed => NotificationKind.failed,
-      ScheduledRunCloseOutcome.ignored ||
-      ScheduledRunCloseOutcome.silent => null,
-    };
-    if (kind == null) return;
-    _emit(
-      sessionId: sessionId,
-      requestId: runId,
-      kind: kind,
-      origin: null,
-    );
+    if (kind != null) {
+      _emit(sessionId: sessionId, requestId: runId, kind: kind, origin: null);
+    }
   }
+
+  static bool _alwaysApply({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+    required bool succeeded,
+  }) => true;
 
   /// Decides the one notification for a background task that just settled.
   ///

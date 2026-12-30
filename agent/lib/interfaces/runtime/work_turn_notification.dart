@@ -74,14 +74,7 @@ void notifyWorkTurnEnded({
     sessionId: event.sessionId,
     scheduleId: attribution.scheduleId ?? '',
     runId: runId,
-    reason: switch (outcome) {
-      WorkNotificationOutcome.completed =>
-        ScheduledRunCloseReason.turnAnswered,
-      WorkNotificationOutcome.failed => ScheduledRunCloseReason.turnFailed,
-      WorkNotificationOutcome.stopped =>
-        ScheduledRunCloseReason.turnStopped,
-    },
-    activeTurnRunId: runId,
+    reason: outcome.closeReason,
     hasOpenRunWork: (sessionId, runId) =>
         hasOpenRunWorkFor(persisted.backgroundTasks, sessionId, runId),
     terminalize:
