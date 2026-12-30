@@ -3003,7 +3003,7 @@ void main() {
           .findTasksForSession(runner.sessionId)
           .single;
       expect(record.status, BackgroundToolTaskStatus.running);
-      expect(background.hasRunningTasksFor(runner.sessionId), isTrue);
+      expect(background.task(record.taskId)?.isMoved, isTrue);
 
       gate.complete(ToolExecutionResult.text('real late result'));
       await background.task(record.taskId)!.settled.future;

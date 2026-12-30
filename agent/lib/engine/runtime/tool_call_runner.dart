@@ -155,7 +155,6 @@ class ToolCallRunner {
           ? ToolResultErrorCode.executionFailed
           : forcedErrorCode,
       appendToHistory: true,
-      allowBackgroundMove: !heldNotRun,
       adoptClaimedBackgroundTask: !heldNotRun && adoptClaimedBackgroundTask,
     );
     return execution.result.displayText;
@@ -250,9 +249,9 @@ class ToolCallRunner {
         Object? lateError;
         try {
           final execution = await runOrMoveWhenPossible(
-            registry:
-                (adoptClaimedBackgroundTask && claimedTask?.isMoved == true) ||
-                    allowBackgroundMove
+            // A restored foreground approval still belongs to its turn;
+            // register it for cancellation without letting it detach.
+            registry: adoptClaimedBackgroundTask || allowBackgroundMove
                 ? backgroundRegistry
                 : null,
             sessionId: sessionId,
@@ -260,7 +259,7 @@ class ToolCallRunner {
             runScope: cancellationScope,
             options: backgroundOptions,
             adoptClaimedTask: adoptClaimedBackgroundTask,
-            allowMove: registry.backgroundToolsAllowed,
+            allowMove: allowBackgroundMove && registry.backgroundToolsAllowed,
             run: (scope, onProgress) => resolution.tool.executeResult(
               resolution.arguments,
               context: toolContextFor(

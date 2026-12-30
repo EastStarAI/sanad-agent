@@ -129,8 +129,11 @@ class _RunningCommandTool extends BaseTool {
   bool get restartReplaySafe => true;
 
   @override
-  ToolSchema get schema =>
-      ToolSchema(name: _name, description: 'running command', parameters: const {});
+  ToolSchema get schema => ToolSchema(
+    name: _name,
+    description: 'running command',
+    parameters: const {},
+  );
 
   @override
   Future<String> execute(
@@ -238,8 +241,7 @@ AgentResponse _toolReply(List<String> calls) => AgentResponse(
   message: Message(
     role: MessageRole.assistant,
     toolCalls: [
-      for (final id in calls)
-        ToolCall(id: id, name: id, arguments: const {}),
+      for (final id in calls) ToolCall(id: id, name: id, arguments: const {}),
     ],
   ),
   isToolCall: true,
@@ -258,8 +260,9 @@ void main() {
 
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('sanad_restart_freeze_');
-    Directory('${tempDir.path}${Platform.pathSeparator}memories')
-        .createSync(recursive: true);
+    Directory(
+      '${tempDir.path}${Platform.pathSeparator}memories',
+    ).createSync(recursive: true);
     setSanadHomeOverride(tempDir.path);
     stateDb = AgentStateDatabase.inMemory();
     GetIt.I.registerSingleton<AgentStateDatabase>(stateDb);
@@ -366,7 +369,9 @@ void main() {
     registry.registerTool(first);
     registry.registerTool(second);
     final runner = AgentRunner(
-      _Adapter([() async => _toolReply(['tool_a', 'tool_b'])]),
+      _Adapter([
+        () async => _toolReply(['tool_a', 'tool_b']),
+      ]),
       registry,
       sessionManager,
     );
@@ -520,235 +525,247 @@ void main() {
     },
   );
 
-  test(
-    'cancelling a prepared restart releases the held tool to run',
-    () async {
-      final registry = ToolsRegistry();
-      final first = _GateTool('tool_a', restartReplaySafe: true);
-      final second = _GateTool('tool_b', restartReplaySafe: true);
-      registry.registerTool(first);
-      registry.registerTool(second);
-      final runner = AgentRunner(
-        _Adapter([
-          () async => _toolReply(['tool_a', 'tool_b']),
-          () async => AgentResponse(
-            message: Message(role: MessageRole.assistant, content: 'done'),
-          ),
-        ]),
-        registry,
-        sessionManager,
-      );
-      final orchestrator = _RunnerDrainOrchestrator(runner);
-      final coordinator = DaemonRestartCoordinator(
-        sessionOrchestrator: orchestrator,
-        exitDaemon: (_) {},
-      );
+  test('cancelling a prepared restart releases the held tool to run', () async {
+    final registry = ToolsRegistry();
+    final first = _GateTool('tool_a', restartReplaySafe: true);
+    final second = _GateTool('tool_b', restartReplaySafe: true);
+    registry.registerTool(first);
+    registry.registerTool(second);
+    final runner = AgentRunner(
+      _Adapter([
+        () async => _toolReply(['tool_a', 'tool_b']),
+        () async => AgentResponse(
+          message: Message(role: MessageRole.assistant, content: 'done'),
+        ),
+      ]),
+      registry,
+      sessionManager,
+    );
+    final orchestrator = _RunnerDrainOrchestrator(runner);
+    final coordinator = DaemonRestartCoordinator(
+      sessionOrchestrator: orchestrator,
+      exitDaemon: (_) {},
+    );
 
-      final streaming = runner.streamMessage('start').toList();
-      await first.started.future;
-      final preparing = coordinator.prepareRestart(
-        timeout: const Duration(seconds: 30),
-      );
-      await _pump();
-      first.finish('first ok');
-      await _pump();
+    final streaming = runner.streamMessage('start').toList();
+    await first.started.future;
+    final preparing = coordinator.prepareRestart(
+      timeout: const Duration(seconds: 30),
+    );
+    await _pump();
+    first.finish('first ok');
+    await _pump();
 
-      expect(second.calls, 0);
+    expect(second.calls, 0);
 
-      orchestrator.checkpoint.complete(ControlledRestartCheckpointResult.safe);
-      final preparation = await preparing;
-      expect(preparation.accepted, isTrue);
+    orchestrator.checkpoint.complete(ControlledRestartCheckpointResult.safe);
+    final preparation = await preparing;
+    expect(preparation.accepted, isTrue);
 
-      coordinator.abandonPreparedRestart(preparation);
-      await second.started.future;
-      second.finish('second ok');
-      await streaming;
+    coordinator.abandonPreparedRestart(preparation);
+    await second.started.future;
+    second.finish('second ok');
+    await streaming;
 
-      expect(second.calls, 1);
-    },
-  );
+    expect(second.calls, 1);
+  });
 
-  test(
-    'a command approved from a restored permission card is stopped by the '
-    'restart like any other running command',
-    () async {
-      final persisted = PersistedRuntimeStateRepository.fromState(stateDb);
-      GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(persisted);
-      GetIt.I.registerSingleton<SessionManager>(sessionManager);
-      final backgroundRegistry = ToolBackgroundRegistry(
-        repository: persisted.backgroundTasks,
-      );
-      GetIt.I.registerSingleton<ToolBackgroundRegistry>(backgroundRegistry);
-      final registry = ToolsRegistry();
-      final command = _RunningCommandTool('run_command');
-      registry.registerTool(command);
-      final session = sessionManager.createSession('model-restored-card');
-      final sessionId = session.sessionId;
-      final runner = AgentRunner(
-        _Adapter([
-          () async => AgentResponse(
-            message: Message(role: MessageRole.assistant, content: 'done'),
-          ),
-        ]),
-        registry,
-        sessionManager,
-        existingSessionId: sessionId,
-      );
-      runner.attachCancellationScope(
-        RunCancellationScope(
+  for (final restart in [true, false]) {
+    test(
+      'a restored approved command stays foreground and respects ${restart ? 'restart' : 'Stop'}',
+      () async {
+        final persisted = PersistedRuntimeStateRepository.fromState(stateDb);
+        GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+        GetIt.I.registerSingleton<SessionManager>(sessionManager);
+        final backgroundRegistry = ToolBackgroundRegistry(
+          repository: persisted.backgroundTasks,
+        );
+        GetIt.I.registerSingleton<ToolBackgroundRegistry>(backgroundRegistry);
+        final registry = ToolsRegistry();
+        final command = _RunningCommandTool('run_command');
+        registry.registerTool(command);
+        final session = sessionManager.createSession('model-restored-card');
+        final sessionId = session.sessionId;
+        final runner = AgentRunner(
+          _Adapter([
+            () async => AgentResponse(
+              message: Message(role: MessageRole.assistant, content: 'done'),
+            ),
+          ]),
+          registry,
+          sessionManager,
+          existingSessionId: sessionId,
+        );
+        final scope = RunCancellationScope(
           sessionId: sessionId,
           runId: 'run-restored',
           workItemId: null,
           generation: 1,
-        ),
-      );
+        );
+        runner.attachCancellationScope(scope);
 
-      final streaming = runner
-          .resumeAfterToolCall(
-            toolCallId: 'approved-call',
-            toolName: 'run_command',
-            arguments: const {},
-          )
-          .toList();
-      await command.started.future;
+        final streaming = runner
+            .resumeAfterToolCall(
+              toolCallId: 'approved-call',
+              toolName: 'run_command',
+              arguments: const {},
+            )
+            .toList();
+        await command.started.future;
 
-      expect(
-        backgroundRegistry.taskForToolCall(sessionId, 'approved-call'),
-        isNotNull,
-      );
+        expect(
+          backgroundRegistry.taskForToolCall(sessionId, 'approved-call'),
+          isNotNull,
+        );
 
-      final orchestrator = SessionRunOrchestrator();
-      await orchestrator.quiesceToolsForRestart(
-        stopBlockers: [
-          ControlledRestartBlocker(
-            sessionId: sessionId,
-            toolCallIds: const ['approved-call'],
-            checkpointRecognized: true,
-          ),
-        ],
-      );
-      await streaming;
+        final task = backgroundRegistry.taskForToolCall(
+          sessionId,
+          'approved-call',
+        )!;
+        expect(
+          backgroundRegistry.requestMove(sessionId, 'approved-call'),
+          isFalse,
+        );
+        if (!restart) {
+          runner.requestStop();
+          await scope.cancel(reason: RunCancellationReason.userStop);
+          await streaming;
+          expect(task.cancellationScope.reason, RunCancellationReason.userStop);
+          expect(command.calls, 1);
+          return;
+        }
 
-      expect(command.calls, 1);
-      final results = runner.history
-          .where(
-            (message) =>
-                message.role == MessageRole.tool &&
-                message.toolCallId == 'approved-call',
-          )
-          .toList();
-      expect(results, hasLength(1));
-      expect(results.single.content, contains('restart freeze expired'));
-      expect(results.single.content, contains('outcome is unknown'));
-    },
-  );
+        final orchestrator = SessionRunOrchestrator();
+        await orchestrator.quiesceToolsForRestart(
+          stopBlockers: [
+            ControlledRestartBlocker(
+              sessionId: sessionId,
+              toolCallIds: const ['approved-call'],
+              checkpointRecognized: true,
+            ),
+          ],
+        );
+        await streaming;
 
-  test(
-    'a durable wait is left out per call when it shares a parallel batch '
-    'with a running command',
-    () async {
-      final persisted = PersistedRuntimeStateRepository.fromState(stateDb);
-      GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(persisted);
-      GetIt.I.registerSingleton<SessionManager>(sessionManager);
-      final checkpointStore = SuspendedCheckpointStore(
-        sessionManager: sessionManager,
-      );
-      GetIt.I.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
-      final backgroundRegistry = ToolBackgroundRegistry(
-        repository: persisted.backgroundTasks,
-      );
-      GetIt.I.registerSingleton<ToolBackgroundRegistry>(backgroundRegistry);
+        expect(command.calls, 1);
+        final results = runner.history
+            .where(
+              (message) =>
+                  message.role == MessageRole.tool &&
+                  message.toolCallId == 'approved-call',
+            )
+            .toList();
+        expect(results, hasLength(1));
+        expect(results.single.content, contains('restart freeze expired'));
+        expect(results.single.content, contains('outcome is unknown'));
+      },
+    );
+  }
 
-      final session = sessionManager.createSession('model-mixed-batch');
-      final sessionId = session.sessionId;
-      persisted.executionState.enqueueWorkItem(
-        workItemId: 'mixed-work',
-        sessionId: sessionId,
-        state: SessionWorkState.running,
-        continuationMetadata: const {
-          'checkpoint_kind': AgentRunner.checkpointKindAfterToolResult,
-        },
-      );
+  test('a durable wait is left out per call when it shares a parallel batch '
+      'with a running command', () async {
+    final persisted = PersistedRuntimeStateRepository.fromState(stateDb);
+    GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+    GetIt.I.registerSingleton<SessionManager>(sessionManager);
+    final checkpointStore = SuspendedCheckpointStore(
+      sessionManager: sessionManager,
+    );
+    GetIt.I.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
+    final backgroundRegistry = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+    );
+    GetIt.I.registerSingleton<ToolBackgroundRegistry>(backgroundRegistry);
 
-      final registry = ToolsRegistry();
-      // Parallel-safe tool names so the batch runs both calls at once.
-      final command = _RunningCommandTool('web_search');
-      final ask = _DurableWaitTool('web_fetch', checkpointStore);
-      registry.registerTool(command);
-      registry.registerTool(ask);
-      final runner = AgentRunner(
-        _Adapter([
-          () async => _callsReply([
-            ToolCall(id: 'command-call', name: 'web_search', arguments: const {}),
-            ToolCall(id: 'question-call', name: 'web_fetch', arguments: const {}),
-          ]),
-          () async => AgentResponse(
-            message: Message(role: MessageRole.assistant, content: 'done'),
-          ),
+    final session = sessionManager.createSession('model-mixed-batch');
+    final sessionId = session.sessionId;
+    persisted.executionState.enqueueWorkItem(
+      workItemId: 'mixed-work',
+      sessionId: sessionId,
+      state: SessionWorkState.running,
+      continuationMetadata: const {
+        'checkpoint_kind': AgentRunner.checkpointKindAfterToolResult,
+      },
+    );
+
+    final registry = ToolsRegistry();
+    // Parallel-safe tool names so the batch runs both calls at once.
+    final command = _RunningCommandTool('web_search');
+    final ask = _DurableWaitTool('web_fetch', checkpointStore);
+    registry.registerTool(command);
+    registry.registerTool(ask);
+    final runner = AgentRunner(
+      _Adapter([
+        () async => _callsReply([
+          ToolCall(id: 'command-call', name: 'web_search', arguments: const {}),
+          ToolCall(id: 'question-call', name: 'web_fetch', arguments: const {}),
         ]),
-        registry,
-        sessionManager,
-        existingSessionId: sessionId,
-      );
-      final orchestrator = SessionRunOrchestrator();
-      orchestrator.adoptPersistedSuspendedRun(
-        sessionId: sessionId,
-        workItemId: 'mixed-work',
-        runId: 'mixed-run',
-        generation: 1,
-        agentRunner: runner,
-      );
+        () async => AgentResponse(
+          message: Message(role: MessageRole.assistant, content: 'done'),
+        ),
+      ]),
+      registry,
+      sessionManager,
+      existingSessionId: sessionId,
+    );
+    final orchestrator = SessionRunOrchestrator();
+    orchestrator.adoptPersistedSuspendedRun(
+      sessionId: sessionId,
+      workItemId: 'mixed-work',
+      runId: 'mixed-run',
+      generation: 1,
+      agentRunner: runner,
+    );
 
-      final streaming = runner.streamMessage('start').toList();
-      await Future.wait([command.started.future, ask.started.future]);
-      await orchestrator.beginControlledRestartDrain();
+    final streaming = runner.streamMessage('start').toList();
+    await Future.wait([command.started.future, ask.started.future]);
+    await orchestrator.beginControlledRestartDrain();
 
-      final checkpoint = await orchestrator.waitForControlledRestartCheckpoint(
-        timeout: Duration.zero,
-      );
-      expect(checkpoint.isSafe, isFalse);
-      expect(checkpoint.blockers.single.toolCallIds, ['command-call']);
+    final checkpoint = await orchestrator.waitForControlledRestartCheckpoint(
+      timeout: Duration.zero,
+    );
+    expect(checkpoint.isSafe, isFalse);
+    expect(checkpoint.blockers.single.toolCallIds, ['command-call']);
 
-      final stopwatch = Stopwatch()..start();
-      await orchestrator.quiesceToolsForRestart(
-        stopBlockers: checkpoint.blockers,
-      );
-      stopwatch.stop();
+    final stopwatch = Stopwatch()..start();
+    await orchestrator.quiesceToolsForRestart(
+      stopBlockers: checkpoint.blockers,
+    );
+    stopwatch.stop();
 
-      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
-      expect(ask.cancelled, isFalse);
-      expect(
-        (await checkpointStore.listAwaitingPermission())
-            .map((checkpoint) => checkpoint.toolCallId),
-        contains('question-call'),
-      );
-      expect(command.calls, 1);
+    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+    expect(ask.cancelled, isFalse);
+    expect(
+      (await checkpointStore.listAwaitingPermission()).map(
+        (checkpoint) => checkpoint.toolCallId,
+      ),
+      contains('question-call'),
+    );
+    expect(command.calls, 1);
 
-      ask.answer('the answer');
-      orchestrator.cancelControlledRestartDrain();
-      await streaming;
+    ask.answer('the answer');
+    orchestrator.cancelControlledRestartDrain();
+    await streaming;
 
-      expect(command.calls, 1);
-      expect(ask.calls, 1);
-      final results = runner.history
-          .where((message) => message.role == MessageRole.tool)
-          .toList();
-      expect(
-        results
-            .where((message) => message.toolCallId == 'command-call')
-            .single
-            .content,
-        contains('restart freeze expired'),
-      );
-      expect(
-        results
-            .where((message) => message.toolCallId == 'question-call')
-            .single
-            .content,
-        'the answer',
-      );
-    },
-  );
+    expect(command.calls, 1);
+    expect(ask.calls, 1);
+    final results = runner.history
+        .where((message) => message.role == MessageRole.tool)
+        .toList();
+    expect(
+      results
+          .where((message) => message.toolCallId == 'command-call')
+          .single
+          .content,
+      contains('restart freeze expired'),
+    );
+    expect(
+      results
+          .where((message) => message.toolCallId == 'question-call')
+          .single
+          .content,
+      'the answer',
+    );
+  });
 }
 
 /// Forwards the coordinator's drain to one runner and answers its checkpoint
