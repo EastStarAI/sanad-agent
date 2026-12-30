@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
@@ -704,6 +705,28 @@ class CronScheduler extends BasePlatform {
     );
   }
 
+  /// Whether [item] is the active background-wake work item of run [runId].
+  ///
+  /// A wake turn's own assistant tool-call row behind the delivered entry
+  /// must never read as a finished wake, so the run stays open while the
+  /// wake work item is active. New rows carry the originating attribution
+  /// in their payload; a legacy row is matched through its wake request
+  /// id to the background task that run owns.
+  bool _isWakeWorkItemOfRun(SessionWorkItem item, String runId) {
+    final payload = item.payload;
+    final wakeRequest = isBackgroundWakeRequestId(item.requestId);
+    if (payload['machine_continuation'] != true && !wakeRequest) return false;
+    final attribution = WorkNotificationAttribution.fromMetadata(payload);
+    if (attribution?.scheduleRunId == runId) return true;
+    if (!wakeRequest) return false;
+    final taskId =
+        item.requestId!.substring(backgroundWakeRequestIdPrefix.length);
+    final tasks =
+        _persistedState?.backgroundTasks.findTasksByScheduleRunId(runId) ??
+        const [];
+    return tasks.any((task) => task.taskId == taskId);
+  }
+
   /// Whether the model already saw a delivered task's entry: a later
   /// assistant message means a request was built after the append.
   bool _entryProcessed(String sessionId, String taskId) {
@@ -727,6 +750,7 @@ class CronScheduler extends BasePlatform {
         if (sessionId != null) {
           final item = _persistedState?.workItems.findActiveWorkItem(sessionId);
           if (item != null && item.requestId == runId) return true;
+          if (item != null && _isWakeWorkItemOfRun(item, runId)) return true;
         }
         // A run stays open while a stored task of it is undelivered, or its
         // delivered entry was never processed by a wake/turn yet.

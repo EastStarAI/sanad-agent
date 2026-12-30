@@ -36,7 +36,7 @@ import '../../helpers/fake_socket.dart';
 const String _mine = '11111111-1111-4111-8111-111111111111';
 
 /// The persisted ask history both desktop and mobile read.
-const String _seenAskKey = 'notifications_seen_ask_event_ids';
+const String _seenEventIdsKey = 'notifications_seen_event_ids';
 
 class _RecordingAdapter extends Fake implements NotificationPlatformAdapter {
   final List<NotificationPresentationRequest> shown = <NotificationPresentationRequest>[];
@@ -250,7 +250,7 @@ void main() {
 
     expect(adapter.shown, hasLength(1));
     expect(
-      preferences.getStringList(_seenAskKey),
+      preferences.getStringList(_seenEventIdsKey),
       contains('ask-1'),
       reason: 'desktop persists what it showed, like the phone',
     );

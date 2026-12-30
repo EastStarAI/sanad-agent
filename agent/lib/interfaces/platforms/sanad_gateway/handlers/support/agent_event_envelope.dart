@@ -53,7 +53,9 @@ Map<String, dynamic> buildCommandMutationErrorEnvelope({
         'request_id': requestId,
         if (error is WorkspaceCommandException) 'code': error.code,
         if (error is McpSecretArgumentRequiredException)
-          'code': mcpSecretArgumentRequiredCode,
+          'code': error.writtenAsFlagValue
+              ? mcpSecretFlagValueRequiredCode
+              : mcpSecretArgumentRequiredCode,
         'message': 'Failed to $action: ${commandErrorMessage(error)}',
       },
     ),

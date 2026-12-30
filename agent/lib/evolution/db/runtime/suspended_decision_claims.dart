@@ -86,6 +86,12 @@ class SuspendedDecisionClaims {
           ? 'decision_ready'
           : 'awaiting_permission';
       if (durableCheckpoint.status != expectedStatus) return null;
+      // A fresh claim never overwrites a stored decision (a timeout
+      // settlement on an awaiting row): the first settlement owns the row.
+      if (!reclaimPersistedDecision &&
+          durableCheckpoint.resolvedDecision != null) {
+        return null;
+      }
       final resolvedDecision = reclaimPersistedDecision
           ? durableCheckpoint.resolvedDecision
           : decision;
@@ -191,6 +197,12 @@ class SuspendedDecisionClaims {
           ? 'decision_ready'
           : 'awaiting_permission';
       if (durableCheckpoint.status != expectedStatus) return null;
+      // A fresh claim never overwrites a stored decision (a timeout
+      // settlement on an awaiting row): the first settlement owns the row.
+      if (!reclaimPersistedDecision &&
+          durableCheckpoint.resolvedDecision != null) {
+        return null;
+      }
       final resolvedDecision = reclaimPersistedDecision
           ? durableCheckpoint.resolvedDecision
           : decision;

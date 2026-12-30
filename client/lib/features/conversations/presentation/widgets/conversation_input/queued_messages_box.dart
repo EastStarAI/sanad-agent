@@ -3,6 +3,8 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/file_reference_link.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/user_message_link_builder.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 class QueuedMessagesBox extends StatelessWidget {
@@ -137,14 +139,26 @@ class QueuedMessageRow extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final msg = message;
     final requestId = msg.requestId;
-    final preview = Text(
-      msg.text,
+    // Keep the plain-text preview; only composer file references become chips.
+    final spans = <InlineSpan>[];
+    var offset = 0;
+    for (final match in FileReferenceLink.pattern.allMatches(msg.text)) {
+      final file = FileReferenceLink.parse(match);
+      if (file == null) continue;
+      spans.add(TextSpan(text: msg.text.substring(offset, match.start)));
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: UserMessageFileChip(fileName: file.fileName, fullPath: file.path),
+        ),
+      );
+      offset = match.end;
+    }
+    final preview = Text.rich(
+      TextSpan(children: [...spans, TextSpan(text: msg.text.substring(offset))]),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: 13,
-        color: colorScheme.onSurface,
-      ),
+      style: TextStyle(fontSize: 13, color: colorScheme.onSurface),
     );
 
     if (isPending) {

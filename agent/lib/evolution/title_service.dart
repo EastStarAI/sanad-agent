@@ -1,9 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:logging/logging.dart';
 import '../core/agent_runtime_service.dart';
 import '../core/di.dart';
+import '../core/provider_runtime/route_capability_resolver.dart';
+import '../core/provider_thinking/native_thinking_directive.dart';
 import '../core/models/agent_response.dart';
 import '../core/models/message.dart';
 import '../core/models/user_attachment.dart';
@@ -16,6 +18,8 @@ import 'db/persisted_runtime_state_repository.dart';
 import 'models/session_state.dart';
 import 'session_manager.dart';
 import 'title_attempt_gate.dart';
+import 'title_output_extraction.dart';
+import 'title_thinking_plan.dart';
 
 export 'title_attempt_gate.dart' show TitleAttemptGate;
 
@@ -32,6 +36,12 @@ typedef TitleRoute = ({
   String? modelOverride,
   String? providerInstanceId,
   String routeKey,
+  String? thinkingMode,
+  NativeThinkingDirective? thinkingDirective,
+  RouteCapabilityProfile? routeCapabilityProfile,
+  int maxOutputTokens,
+  bool thinkingOff,
+  NativeThinkingDirective? starvedRetryDirective,
 });
 
 /// Why one title attempt ended.
@@ -107,26 +117,11 @@ void recordTitleAttempt(
 class TitleService {
   static final Logger _logger = Logger('TitleService');
   static const Duration _defaultRequestTimeout = Duration(seconds: 30);
-  static const int _maxOutputTokens = 500;
-
-  /// Stored titles never exceed this, untouched by the new input shape.
-  static const int _maxStoredTitleLength = 80;
 
   /// The opener is the only input, so the prompt carries at most this much of
   /// it. It is deliberately larger than one line: a short multi-line request is
   /// still one message.
   static const int _maxOpenerCharacters = 500;
-
-  /// Output longer than this is an answer to the opener, not a name for it.
-  static const int _maxTitleWords = 12;
-
-  /// The examples in the prompt. A reply that repeats one of them is a model
-  /// echo, never a title for this conversation.
-  static const List<String> _promptExamples = [
-    'Fix flaky daemon restart test',
-    'Help with code',
-    'How to debug the failing macOS dictation test',
-  ];
 
   static const String _systemPrompt =
       'You name chat sessions. Given the user\'s opening message, write a '
@@ -208,6 +203,7 @@ class TitleService {
 
   final LLMAdapter? _adapter;
   final Duration _requestTimeout;
+  final void Function(String sessionId, String title)? _onTitleRecovered;
   final Map<String, bool> _omitsUnsupportedOutputBound = {};
 
   /// Process-wide in-memory guard and retry budget shared with the live title
@@ -218,13 +214,15 @@ class TitleService {
   TitleService({
     LLMAdapter? adapter,
     Duration requestTimeout = _defaultRequestTimeout,
+    void Function(String sessionId, String title)? onTitleRecovered,
   }) : _adapter = adapter,
-       _requestTimeout = requestTimeout;
+       _requestTimeout = requestTimeout,
+       _onTitleRecovered = onTitleRecovered;
 
   /// Produces the model title of [sessionId] from its opening message alone.
   ///
   /// The request runs on the session's own provider route, is bounded by
-  /// [_requestTimeout] and [_maxOutputTokens], and never returns a title for a
+  /// [_requestTimeout] and its thinking plan's output bound, and never returns a title for a
   /// greeting, an unresolved route, a rejected answer-shaped reply, or a
   /// failure. Callers therefore write only [TitleAttemptOutcome.generated], and
   /// every other outcome keeps the durable placeholder `pending`.
@@ -285,9 +283,15 @@ class TitleService {
         sessionId: sessionId,
         providerInstanceId: providerInstanceId,
         routeKey: resolvedRoute.routeKey,
+        thinkingMode: resolvedRoute.thinkingMode,
+        thinkingDirective: resolvedRoute.thinkingDirective,
+        routeCapabilityProfile: resolvedRoute.routeCapabilityProfile,
+        maxOutputTokens: resolvedRoute.maxOutputTokens,
+        thinkingOff: resolvedRoute.thinkingOff,
+        starvedRetryDirective: resolvedRoute.starvedRetryDirective,
       );
 
-      final extraction = _extractTitle(
+      final extraction = extractTitleFromReply(
         response.message.content ?? '',
         opener: openingMessage.content ?? '',
       );
@@ -300,7 +304,7 @@ class TitleService {
         );
         return (
           title: null,
-          outcome: extraction.rejection == _TitleRejection.empty
+          outcome: extraction.rejection == TitleRejection.empty
               ? TitleAttemptOutcome.emptyOutput
               : TitleAttemptOutcome.rejectedOutput,
           providerInstanceId: providerInstanceId,
@@ -347,16 +351,26 @@ class TitleService {
     required String sessionId,
     required String? providerInstanceId,
     required String routeKey,
+    required String? thinkingMode,
+    required NativeThinkingDirective? thinkingDirective,
+    required RouteCapabilityProfile? routeCapabilityProfile,
+    required int maxOutputTokens,
+    required bool thinkingOff,
+    required NativeThinkingDirective? starvedRetryDirective,
   }) async {
     final shouldBoundOutput = _omitsUnsupportedOutputBound[routeKey] != true;
+    final AgentResponse response;
     try {
-      return await _requestTitleResponse(
+      response = await _requestTitleResponse(
         adapter: adapter,
         messages: messages,
         modelOverride: modelOverride,
         sessionId: sessionId,
         providerInstanceId: providerInstanceId,
-        maxOutputTokens: shouldBoundOutput ? _maxOutputTokens : null,
+        maxOutputTokens: shouldBoundOutput ? maxOutputTokens : null,
+        thinkingMode: thinkingMode,
+        thinkingDirective: thinkingDirective,
+        routeCapabilityProfile: routeCapabilityProfile,
       );
     } on LlmHttpException catch (error) {
       if (!shouldBoundOutput || !_rejectsOutputTokenParameter(error)) {
@@ -373,8 +387,48 @@ class TitleService {
         sessionId: sessionId,
         providerInstanceId: providerInstanceId,
         maxOutputTokens: null,
+        thinkingMode: thinkingMode,
+        thinkingDirective: thinkingDirective,
+        routeCapabilityProfile: routeCapabilityProfile,
       );
     }
+    if (!_thinkingConsumedReply(response) ||
+        thinkingOff ||
+        starvedRetryDirective == null) {
+      return response;
+    }
+    // Thinking ate the whole reply (reasoning present, no text, or a length
+    // finish): one immediate retry whose thinking directive switches
+    // thinking off in a form this route's codec carries (the catalogue's own
+    // off option, else the off sibling of the directive just sent), under a
+    // roomy bound. Never retried when thinking was already off — that would
+    // send the same request twice. This stays inside the one charged
+    // attempt, so the provider request count stays bounded.
+    _logger.info(
+      'Title reply for session $sessionId carried reasoning but no text; '
+      'retrying once with thinking off.',
+    );
+    return _requestTitleResponse(
+      adapter: adapter,
+      messages: messages,
+      modelOverride: modelOverride,
+      sessionId: sessionId,
+      providerInstanceId: providerInstanceId,
+      maxOutputTokens: shouldBoundOutput
+          ? math.max(maxOutputTokens, titleRoomyOutputTokens)
+          : null,
+      thinkingMode: null,
+      thinkingDirective: starvedRetryDirective,
+      routeCapabilityProfile: routeCapabilityProfile,
+    );
+  }
+
+  /// Whether [response] shows thinking consuming the whole output budget:
+  /// no text, but reasoning was produced or the finish was a length cut.
+  bool _thinkingConsumedReply(AgentResponse response) {
+    if ((response.message.content ?? '').trim().isNotEmpty) return false;
+    return (response.message.reasoning ?? '').trim().isNotEmpty ||
+        response.finishReason == LLMFinishReason.length;
   }
 
   Future<AgentResponse> _requestTitleResponse({
@@ -384,6 +438,9 @@ class TitleService {
     required String sessionId,
     required String? providerInstanceId,
     required int? maxOutputTokens,
+    required String? thinkingMode,
+    required NativeThinkingDirective? thinkingDirective,
+    required RouteCapabilityProfile? routeCapabilityProfile,
   }) async {
     // Every title request owns a title-scoped cancellation scope. The limiter
     // and transport observe it, so when the request budget expires the waiter
@@ -403,9 +460,12 @@ class TitleService {
             options: LLMRequestOptions(
               sessionId: sessionId,
               providerInstanceId: providerInstanceId,
+              thinkingMode: thinkingMode,
+              thinkingDirective: thinkingDirective,
               timeout: _requestTimeout,
               maxOutputTokens: maxOutputTokens,
               cancellationScope: scope,
+              routeCapabilityProfile: routeCapabilityProfile,
             ),
           )
           .timeout(_requestTimeout);
@@ -476,7 +536,20 @@ class TitleService {
           title: title,
         );
         gate.prune(sessionId);
-        if (updated) updatedCount++;
+        if (updated) {
+          updatedCount++;
+          // Recovery has no turn to emit through; announce the write so an
+          // already-open client updates its list live instead of waiting
+          // for the next session list.
+          try {
+            _onTitleRecovered?.call(sessionId, title);
+          } catch (error) {
+            _logger.warning(
+              'Title recovery announcement for session $sessionId failed: '
+              '${error.runtimeType}',
+            );
+          }
+        }
       } finally {
         gate.leave(sessionId);
       }
@@ -554,260 +627,8 @@ class TitleService {
   }
 
   String _bounded(String value) => value.length > _maxOpenerCharacters
-      ? _truncate(value, _maxOpenerCharacters).trim()
+      ? truncateTitleText(value, _maxOpenerCharacters).trim()
       : value.trim();
-
-  /// Truncates without splitting a surrogate pair, so an emoji or a non-BMP
-  /// character at the boundary is dropped whole instead of becoming garbage.
-  String _truncate(String value, int limit) {
-    if (value.length <= limit) return value;
-    var end = limit;
-    if (end > 0 && _isHighSurrogate(value.codeUnitAt(end - 1))) {
-      end -= 1;
-    }
-    return value.substring(0, end);
-  }
-
-  bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
-
-  /// Extracts one title from a provider reply.
-  ///
-  /// Tolerant by design: every opening brace is tried in turn, a prose preamble
-  /// ending in a title label is stripped to the labelled text, and an empty
-  /// remainder is rejected. A reply that opens a structured `"title"` object
-  /// without closing it is rejected outright — a truncated fragment must never
-  /// become a name — and a reply that reads like an answer, or that repeats one
-  /// of the prompt's own examples (unless the user's own [opener] says exactly
-  /// that text), is rejected too.
-  _TitleExtraction _extractTitle(String rawContent, {String opener = ''}) {
-    final stripped = _stripReasoningAndMarkup(rawContent);
-    if (stripped.isEmpty) {
-      return const _TitleExtraction.reject(_TitleRejection.empty);
-    }
-
-    final structured = _structuredTitle(stripped);
-    if (structured.isStructured) {
-      if (structured.title == null) {
-        return const _TitleExtraction.reject(_TitleRejection.fragment);
-      }
-      return _validate(structured.title!, opener: opener);
-    }
-
-    final line = _firstProseLine(stripped);
-    if (line.isEmpty) {
-      return const _TitleExtraction.reject(_TitleRejection.empty);
-    }
-    if (_looksTruncatedStructured(line)) {
-      return const _TitleExtraction.reject(_TitleRejection.fragment);
-    }
-    return _validate(line, opener: opener);
-  }
-
-  _TitleExtraction _validate(String candidate, {String opener = ''}) {
-    final cleaned = _cleanTitle(candidate);
-    if (cleaned.isEmpty) {
-      return const _TitleExtraction.reject(_TitleRejection.empty);
-    }
-    if (_wordCount(cleaned) > _maxTitleWords) {
-      return const _TitleExtraction.reject(_TitleRejection.answerShaped);
-    }
-    final normalized = _normalizeForComparison(cleaned);
-    final normalizedOpener = _normalizeForComparison(opener);
-    for (final example in _promptExamples) {
-      final normalizedExample = _normalizeForComparison(example);
-      // A reply that repeats an example is a model echo — unless the user's own
-      // opener is that text, where the same words are a legitimate title.
-      if (normalized == normalizedExample &&
-          normalizedOpener != normalizedExample) {
-        return const _TitleExtraction.reject(_TitleRejection.exampleEcho);
-      }
-    }
-    return _TitleExtraction.title(cleaned);
-  }
-
-  String _normalizeForComparison(String value) => value
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^\w\u0600-\u06FF]+'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-
-  int _wordCount(String value) => RegExp(r'\S+').allMatches(value).length;
-
-  /// Reads a JSON object that carries `title`.
-  ///
-  /// [_StructuredTitle.isStructured] is true when the reply looks like a
-  /// JSON-style reply at all; [title] is then the extracted title, or null when
-  /// the object could not be parsed (a fragment) or carried no title.
-  _StructuredTitle _structuredTitle(String content) {
-    final unfenced = content
-        .replaceAll(RegExp(r'```[a-zA-Z]*'), '')
-        .replaceAll('```', '')
-        .trim();
-    if (!unfenced.contains('{')) {
-      return unfenced.contains('"title"')
-          ? const _StructuredTitle.structured(null)
-          : const _StructuredTitle.notStructured();
-    }
-    // A preamble may carry its own brace (a code sample, a `{` in prose), so
-    // every opening brace is tried in turn until one parses into a title.
-    // A brace that is never closed marks the rest as broken and ends the scan.
-    var unterminated = false;
-    var sawTitleKey = false;
-    for (
-      var start = unfenced.indexOf('{');
-      start >= 0;
-      start = unfenced.indexOf('{', start + 1)
-    ) {
-      final object = _balancedJsonObject(unfenced, start);
-      if (object == null) {
-        if (unfenced.substring(start).contains('"title"')) unterminated = true;
-        break;
-      }
-      final decoded = _tryDecode(object);
-      if (decoded == null) {
-        sawTitleKey = sawTitleKey || object.contains('"title"');
-        continue;
-      }
-      final title = decoded['title'];
-      if (title is String && title.trim().isNotEmpty) {
-        return _StructuredTitle.structured(title);
-      }
-      sawTitleKey = true;
-    }
-    if (unterminated) return const _StructuredTitle.structured(null);
-    return sawTitleKey
-        ? const _StructuredTitle.structured(null)
-        : const _StructuredTitle.notStructured();
-  }
-
-  /// The first balanced `{...}` object starting at [start], respecting quoted
-  /// strings so a brace inside a title cannot unbalance it.
-  String? _balancedJsonObject(String value, int start) {
-    var depth = 0;
-    var inString = false;
-    var escaped = false;
-    for (var index = start; index < value.length; index++) {
-      final char = value[index];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (char == r'\') {
-          escaped = true;
-        } else if (char == '"') {
-          inString = false;
-        }
-        continue;
-      }
-      if (char == '"') {
-        inString = true;
-      } else if (char == '{') {
-        depth++;
-      } else if (char == '}') {
-        depth--;
-        if (depth == 0) return value.substring(start, index + 1);
-      }
-    }
-    return null;
-  }
-
-  Map<String, dynamic>? _tryDecode(String value) {
-    try {
-      final decoded = jsonDecode(value);
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
-    } catch (_) {}
-    return null;
-  }
-
-  /// The first line of prose in [value], with common labels removed.
-  String _firstProseLine(String value) {
-    for (final line in value.split('\n')) {
-      var candidate = line.trim();
-      if (candidate.isEmpty) continue;
-      candidate = candidate.replaceAll(RegExp(r'^[-*•]\s*'), '').trim();
-      // A reply that opens with a lead-in sentence ending in a title label
-      // ("Here is a title for this conversation: ...") still names the title
-      // after the label. The lead-in must begin the line, so a real title that
-      // merely mentions a title label ("Fix the title: update README") stays
-      // whole. A label with nothing after it is a reply with no title at all.
-      final preamble = RegExp(
-        r"^(?:here(?:'s|’s| is)|this is|that is|it is|below is|"
-        r"the following is|the title (?:is|would be|could be|should be))"
-        r'\b[^:\n]{0,60}:\s*',
-        caseSensitive: false,
-      ).firstMatch(candidate);
-      if (preamble != null) {
-        return candidate.substring(preamble.end).trim();
-      }
-      candidate = candidate.replaceFirst(
-        RegExp(r'^(?:title|thread title)\s*[:\-—]\s*', caseSensitive: false),
-        '',
-      );
-      if (candidate.isEmpty) continue;
-      return candidate;
-    }
-    return '';
-  }
-
-  bool _looksTruncatedStructured(String value) {
-    final trimmed = value.trimLeft();
-    return trimmed.startsWith('{') || trimmed.startsWith('"title"');
-  }
-
-  /// Removes reasoning blocks and markup, keeping the reply itself.
-  String _stripReasoningAndMarkup(String rawContent) {
-    var title = rawContent.replaceAll(
-      RegExp(
-        r'<(?:mm:)?(think|thinking|thought|reasoning)\b[^>]*>.*?</(?:mm:)?\1>',
-        caseSensitive: false,
-        dotAll: true,
-      ),
-      '',
-    );
-    title = title.replaceAll(RegExp(r'<[^>]*>'), '');
-    return title.trim();
-  }
-
-  /// Cleans one extracted title: quotes, prefix labels, spacing, trailing
-  /// punctuation, and the 80-character storage cap.
-  String _cleanTitle(String rawContent) {
-    var title = rawContent;
-
-    // 1. Strip quotes/punctuation first so that ^ anchor matches prefix labels inside quotes
-    title = title
-        .replaceAll(
-          RegExp(r'^[\u0022\u0027“‘”“‘’]+|[\u0022\u0027”’”“‘’]+$'),
-          '',
-        )
-        .trim();
-
-    // 2. Strip prefix labels like 'Title:', 'العنوان:', 'Thread Title:'
-    title = title
-        .replaceAll(
-          RegExp(
-            r'^\s*(title|thread title|العنوان)\s*[:：-]\s*',
-            caseSensitive: false,
-          ),
-          '',
-        )
-        .trim();
-
-    // 3. Normalize spaces and strip quotes/punctuation again
-    title = title.replaceAll(RegExp(r'\s+'), ' ').trim();
-    title = title
-        .replaceAll(
-          RegExp(r'^[\u0022\u0027“‘”“‘’]+|[\u0022\u0027”’”“‘’]+$'),
-          '',
-        )
-        .trim();
-
-    // 4. Trim trailing punctuation
-    title = title.replaceAll(RegExp(r'[ .،,؛;:：-]+$'), '').trim();
-
-    if (title.length > _maxStoredTitleLength) {
-      title = _truncate(title, _maxStoredTitleLength).trim();
-    }
-    return title;
-  }
 
   /// The provider instance a title request for [sessionId] would be sent to,
   /// or null when no route resolves (or an adapter was injected).
@@ -831,13 +652,21 @@ class TitleService {
   /// `null` when the session's own route cannot be resolved, so the caller skips
   /// the request and the title stays eligible.
   TitleRoute? _resolveSessionRoute(String sessionId) {
-    // When an explicit adapter was injected (tests), use it directly.
+    // When an explicit adapter was injected (tests), use it directly. No
+    // catalogue evidence reaches this path, so the provider default may
+    // think and the bound leaves it room.
     if (_adapter != null) {
       return (
         adapter: _adapter,
         modelOverride: null,
         providerInstanceId: null,
         routeKey: 'injected',
+        thinkingMode: null,
+        thinkingDirective: null,
+        routeCapabilityProfile: null,
+        maxOutputTokens: titleRoomyOutputTokens,
+        thinkingOff: false,
+        starvedRetryDirective: const ThinkingToggleDirective(enabled: false),
       );
     }
     if (!getIt.isRegistered<AgentRuntimeService>()) {
@@ -851,6 +680,7 @@ class TitleService {
     final signature = _sessionSignature(runtime, sessionId);
     if (signature == null) return null;
 
+    final thinking = lowestTitleThinkingPlan(signature);
     try {
       return (
         adapter: runtime.titleAdapterFor(signature),
@@ -859,6 +689,12 @@ class TitleService {
         routeKey:
             '${signature.providerInstanceId}|${signature.modelId}|'
             '${signature.protocol}',
+        thinkingMode: thinking.thinkingMode,
+        thinkingDirective: thinking.thinkingDirective,
+        routeCapabilityProfile: thinking.routeCapabilityProfile,
+        maxOutputTokens: thinking.maxOutputTokens,
+        thinkingOff: thinking.thinkingOff,
+        starvedRetryDirective: thinking.starvedRetryDirective,
       );
     } catch (error) {
       _logger.warning(
@@ -917,24 +753,4 @@ class TitleService {
       return (hasRouteMetadata: true, signature: null);
     }
   }
-}
-
-enum _TitleRejection { none, empty, fragment, answerShaped, exampleEcho }
-
-class _TitleExtraction {
-  const _TitleExtraction.title(this.title) : rejection = _TitleRejection.none;
-
-  const _TitleExtraction.reject(this.rejection) : title = null;
-
-  final String? title;
-  final _TitleRejection rejection;
-}
-
-class _StructuredTitle {
-  const _StructuredTitle.structured(this.title) : isStructured = true;
-
-  const _StructuredTitle.notStructured() : title = null, isStructured = false;
-
-  final String? title;
-  final bool isStructured;
 }

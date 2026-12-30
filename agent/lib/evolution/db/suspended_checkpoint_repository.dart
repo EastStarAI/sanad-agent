@@ -143,6 +143,7 @@ class SuspendedCheckpointRepository {
         SET status = ?, resolved_decision = COALESCE(?, resolved_decision),
             updated_at = ?
         WHERE request_id = ? AND status = 'awaiting_permission'
+          AND resolved_decision IS NULL
         ''',
         [status, decisionJson, DateTime.now().toIso8601String(), requestId],
       );
