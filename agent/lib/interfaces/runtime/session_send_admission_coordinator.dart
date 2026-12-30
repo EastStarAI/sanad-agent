@@ -174,9 +174,11 @@ class SessionSendAdmissionCoordinator {
     TurnStageTrace? trace,
   }) async {
     Future<void>? startedTurn;
+    final chainWatch = trace?.begin();
     await _stopCoordinator.serializeSessionOperation<void>(
       event.sessionId,
       () async {
+        trace?.noteSummaryPart('root_commit', 'chain_wait', chainWatch?.finish());
         final store = _getPersistedState();
         if (_duplicateAdmission(event: event, request: request, store: store) !=
             null) {

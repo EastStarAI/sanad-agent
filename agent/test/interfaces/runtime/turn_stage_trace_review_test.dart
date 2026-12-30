@@ -626,5 +626,66 @@ void main() {
         }
       },
     );
+
+    test(
+      'slow root preparation emits one root_commit summary with named parts',
+      () async {
+        final harness = await TurnTraceTestHarness.create(
+          traceEnabled: true,
+          controlled: true,
+          mcpServerCount: 1,
+          mcpDelay: Duration.zero,
+        );
+        final capture = TurnTraceTestLogCapture();
+        final previousClock = TurnStageTrace.debugClockFactory;
+        try {
+          var now = Duration.zero;
+          TurnStageTrace.debugClockFactory = () => () => now;
+          var advanced = false;
+          harness.mcpManager.onConnect = () {
+            if (advanced) return;
+            advanced = true;
+            now += const Duration(milliseconds: 700);
+          };
+          await harness.orchestrator.handleEvent(
+            harness.buildEvent(requestId: 'req-slow-root'),
+          );
+          await Future<void>.delayed(Duration.zero);
+          final parsed = _parseLines(capture.lines);
+          _expectContiguousSequenceAndMonotonicAt(parsed);
+          final rootLines = parsed
+              .where((entry) => entry.$1 == 'root_commit')
+              .toList();
+          expect(rootLines, hasLength(1));
+          final fields = rootLines.single.$2;
+          expect(
+            double.parse(fields['ms']!),
+            greaterThan(
+              TurnStageTrace.summaryThreshold.inMilliseconds.toDouble(),
+            ),
+          );
+          for (final part in [
+            'chain_wait',
+            'ctor',
+            'metadata',
+            'tools_mcp',
+            'instructions',
+            'skills',
+            'capability',
+            'reload',
+            'append',
+            'file_ms',
+            'isolate_ms',
+          ]) {
+            expect(fields.containsKey(part), isTrue, reason: part);
+          }
+          expect(capture.lines.join('\n'), isNot(contains('SENTINEL')));
+        } finally {
+          TurnStageTrace.debugClockFactory = previousClock;
+          await capture.dispose();
+          await harness.dispose();
+        }
+      },
+    );
   });
 }

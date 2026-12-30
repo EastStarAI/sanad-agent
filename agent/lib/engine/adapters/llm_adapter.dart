@@ -1,6 +1,7 @@
 import '../../core/models/message.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/agent_response.dart';
+import '../../core/utils/turn_stage_trace.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'llm_request_options.dart';
@@ -8,6 +9,30 @@ import 'llm_request_options.dart';
 typedef ModelContextLimitLookup = int? Function(String modelId);
 
 enum ToolResultMediaCapability { textOnly, imageToolResults }
+
+/// Measures adapter request preparation up to the transport send boundary for
+/// the slow-preparation `first_model_send` summary.
+class AdapterSendCheckpoint {
+  AdapterSendCheckpoint._(this._trace, this._watch);
+
+  factory AdapterSendCheckpoint.begin() {
+    final trace = TurnStageTrace.current;
+    return AdapterSendCheckpoint._(trace, trace?.begin());
+  }
+
+  final TurnStageTrace? _trace;
+  final TurnStageWatch? _watch;
+
+  /// Records build/encode time and closes the summary phase.
+  void finishBeforeSend() {
+    _trace?.noteSummaryPart(
+      'first_model_send',
+      'build_encode',
+      _watch?.finish(),
+    );
+    _trace?.finishPhase('first_model_send');
+  }
+}
 
 /// Explicit capability seam for adapters and transparent wrappers.
 abstract interface class ToolResultMediaCapabilityProvider {

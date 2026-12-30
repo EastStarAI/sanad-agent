@@ -278,11 +278,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     } else {
       _turnCapabilityProfile = null;
     }
-    trace?.stage(
-      'capability',
-      watch: capabilityWatch,
-      fields: {'resolved': _turnCapabilityProfile != null},
-    );
+    recordRootCapabilityTrace(trace, capabilityWatch, _turnCapabilityProfile != null);
   }
 
   @override
@@ -664,6 +660,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
           },
         );
         recordAppendRootTrace(trace, appendWatch, inserted: true, attachments: attachments.length);
+        recordRootCommitTrace(trace);
         _reloadPersistedHistory();
         index = _persistedUserMessageIndex(requestId);
         if (index >= 0 && index < history.length) {
@@ -681,6 +678,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         if (commit.inserted) {
           history.add(commit.message);
           index = history.length - 1;
+          recordRootCommitTrace(trace);
           final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(commit.message);
           recordNotifyMessageTrace(trace, notifyWatch);
@@ -701,6 +699,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         'Committed user message is missing from session history.',
       );
     }
+    recordRootCommitTrace(trace);
     _currentTurnStartIndex = index;
     return history[index];
   }
