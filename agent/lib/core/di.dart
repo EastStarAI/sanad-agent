@@ -118,6 +118,7 @@ import 'package:sanad_agent/core/provider_thinking/thinking_route_revalidator.da
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 
+import 'package:sanad_agent/core/recovered_title_announcer.dart';
 import 'package:sanad_agent/evolution/title_service.dart';
 
 final GetIt getIt = GetIt.instance;
@@ -565,19 +566,9 @@ void setupDI() {
   );
   getIt.registerLazySingleton<TitleService>(
     () => TitleService(
-      // A title recovered at startup has no turn to emit through; announce
-      // it as a family session_updated so an open client updates its list
-      // live instead of waiting for the next session list.
-      onTitleRecovered: (sessionId, title) {
-        if (!getIt.isRegistered<GatewayManager>()) return;
-        getIt<GatewayManager>().publishFamilyEvent(
-          CanonicalEvent(
-            type: CanonicalEventTypes.sessionUpdated,
-            sessionId: sessionId,
-            payload: {'session_id': sessionId, 'title': title},
-          ),
-        );
-      },
+      // Recovery has no turn to emit through; the announcer publishes the
+      // same full session_updated envelope every other update carries.
+      onTitleRecovered: publishRecoveredTitleUpdate,
     ),
   );
 

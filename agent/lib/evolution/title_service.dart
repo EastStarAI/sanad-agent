@@ -40,6 +40,8 @@ typedef TitleRoute = ({
   NativeThinkingDirective? thinkingDirective,
   RouteCapabilityProfile? routeCapabilityProfile,
   int maxOutputTokens,
+  bool thinkingOff,
+  NativeThinkingDirective? starvedRetryDirective,
 });
 
 /// Why one title attempt ended.
@@ -285,6 +287,8 @@ class TitleService {
         thinkingDirective: resolvedRoute.thinkingDirective,
         routeCapabilityProfile: resolvedRoute.routeCapabilityProfile,
         maxOutputTokens: resolvedRoute.maxOutputTokens,
+        thinkingOff: resolvedRoute.thinkingOff,
+        starvedRetryDirective: resolvedRoute.starvedRetryDirective,
       );
 
       final extraction = extractTitleFromReply(
@@ -351,6 +355,8 @@ class TitleService {
     required NativeThinkingDirective? thinkingDirective,
     required RouteCapabilityProfile? routeCapabilityProfile,
     required int maxOutputTokens,
+    required bool thinkingOff,
+    required NativeThinkingDirective? starvedRetryDirective,
   }) async {
     final shouldBoundOutput = _omitsUnsupportedOutputBound[routeKey] != true;
     final AgentResponse response;
@@ -386,11 +392,18 @@ class TitleService {
         routeCapabilityProfile: routeCapabilityProfile,
       );
     }
-    if (!_thinkingConsumedReply(response)) return response;
+    if (!_thinkingConsumedReply(response) ||
+        thinkingOff ||
+        starvedRetryDirective == null) {
+      return response;
+    }
     // Thinking ate the whole reply (reasoning present, no text, or a length
-    // finish): one immediate retry with thinking switched off where the wire
-    // admits the toggle, under a roomy bound. This stays inside the one
-    // charged attempt, so the provider request count stays bounded.
+    // finish): one immediate retry whose thinking directive switches
+    // thinking off in a form this route's codec carries (the catalogue's own
+    // off option, else the off sibling of the directive just sent), under a
+    // roomy bound. Never retried when thinking was already off — that would
+    // send the same request twice. This stays inside the one charged
+    // attempt, so the provider request count stays bounded.
     _logger.info(
       'Title reply for session $sessionId carried reasoning but no text; '
       'retrying once with thinking off.',
@@ -405,7 +418,7 @@ class TitleService {
           ? math.max(maxOutputTokens, titleRoomyOutputTokens)
           : null,
       thinkingMode: null,
-      thinkingDirective: const ThinkingToggleDirective(enabled: false),
+      thinkingDirective: starvedRetryDirective,
       routeCapabilityProfile: routeCapabilityProfile,
     );
   }
@@ -652,6 +665,8 @@ class TitleService {
         thinkingDirective: null,
         routeCapabilityProfile: null,
         maxOutputTokens: titleRoomyOutputTokens,
+        thinkingOff: false,
+        starvedRetryDirective: const ThinkingToggleDirective(enabled: false),
       );
     }
     if (!getIt.isRegistered<AgentRuntimeService>()) {
@@ -678,6 +693,8 @@ class TitleService {
         thinkingDirective: thinking.thinkingDirective,
         routeCapabilityProfile: thinking.routeCapabilityProfile,
         maxOutputTokens: thinking.maxOutputTokens,
+        thinkingOff: thinking.thinkingOff,
+        starvedRetryDirective: thinking.starvedRetryDirective,
       );
     } catch (error) {
       _logger.warning(

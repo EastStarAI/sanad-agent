@@ -313,7 +313,11 @@ class BaseAnthropicAdapter
       );
     }
 
-    final parsed = parseAnthropicResponseBody(response.body);
+    final parsed = parseAnthropicResponseBody(
+      response.body,
+      statusCode: response.statusCode,
+      headers: response.headers,
+    );
     var content = parsed.content;
     var reasoning = parsed.reasoning;
     final toolCalls = parsed.toolCalls;

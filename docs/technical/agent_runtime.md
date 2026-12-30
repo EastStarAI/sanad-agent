@@ -246,7 +246,9 @@ catalogue evidence behind the provider default) the bound leaves reasoning
 room (4096, or the budget plus 1024), because thinking tokens count against
 the same ceiling and a small bound can return reasoning with no text at all.
 When a reply nevertheless carries reasoning but no text (or ends at the length
-cut), the same attempt retries once with thinking toggled off under a roomy
+cut), the same attempt retries once with thinking switched off in a form the
+route's codec carries (the catalogue's own off option, else the off sibling of
+the directive family just sent — never when thinking was already off) under a roomy
 bound, inside the one charged gate attempt. The opener bound and the storage cap
 truncate without splitting a surrogate pair. If a structured HTTP 400 response
 explicitly rejects the protocol's output-token field, the service records that

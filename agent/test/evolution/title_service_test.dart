@@ -1336,6 +1336,152 @@ void main() {
       }
     });
 
+    test('does not retry when thinking was already off', () async {
+      await getIt.reset();
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      final sessions = SessionManager();
+      getIt.registerSingleton<SessionManager>(sessions);
+      final runtime = _FakeRuntime(
+        Config(
+          environment: const {},
+          modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+        ),
+        ProviderInstanceRepository.fromDatabase(state.db),
+      );
+      getIt.registerSingleton<AgentRuntimeService>(runtime);
+      getIt.registerSingleton<RouteCapabilityResolver>(
+        _FakeRouteCapabilityResolver(
+          const ThinkingControlDescriptor(
+            status: ThinkingCapabilityStatus.supported,
+            options: [
+              ThinkingControlOption(id: 'high', label: 'High'),
+              ThinkingControlOption(id: 'off', label: 'Off', isOff: true),
+            ],
+            capabilityRevision: 'test',
+            source: 'test',
+          ),
+          const {'off': ThinkingToggleDirective(enabled: false)},
+        ),
+      );
+      try {
+        final now = DateTime.utc(2026, 12, 14);
+        sessions.db.saveSession(
+          SessionState(
+            sessionId: 'already-off-starved',
+            model: 'thinking-model',
+            providerId: 'provider-1',
+            title: 'Placeholder',
+            titleStatus: SessionTitleStatus.pending,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final provider = FakeLLMAdapter()
+          ..scriptedOutcomes.addAll([
+            AgentResponse(
+              message: Message(
+                role: MessageRole.assistant,
+                content: '',
+                reasoning: 'still thinking',
+              ),
+              finishReason: LLMFinishReason.length,
+            ),
+            _reply('{"title": "Must Not Be Asked Twice"}'),
+          ]);
+        runtime.providerAdapters['provider-1'] = provider;
+
+        final attempt = await TitleService().generateTitle(
+          sessionId: 'already-off-starved',
+          openingMessage: _opener('Study the already off route'),
+        );
+
+        expect(attempt.outcome, TitleAttemptOutcome.emptyOutput);
+        expect(provider.optionsSeen, hasLength(1));
+      } finally {
+        SessionManager.resetForTesting();
+        state.dispose();
+        await getIt.reset();
+      }
+    });
+
+    test(
+      'retry lowers an effort directive to none the chat codec can carry',
+      () async {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        final state = AgentStateDatabase.inMemory();
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        final sessions = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessions);
+        final runtime = _FakeRuntime(
+          Config(
+            environment: const {},
+            modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+          ),
+          ProviderInstanceRepository.fromDatabase(state.db),
+        );
+        getIt.registerSingleton<AgentRuntimeService>(runtime);
+        getIt.registerSingleton<RouteCapabilityResolver>(
+          _FakeRouteCapabilityResolver(
+            const ThinkingControlDescriptor(
+              status: ThinkingCapabilityStatus.supported,
+              options: [
+                ThinkingControlOption(id: 'high', label: 'High'),
+                ThinkingControlOption(id: 'low', label: 'Low'),
+              ],
+              capabilityRevision: 'test',
+              source: 'test',
+            ),
+            const {'low': OpenAiEffortDirective('low')},
+          ),
+        );
+        try {
+          final now = DateTime.utc(2026, 12, 14);
+          sessions.db.saveSession(
+            SessionState(
+              sessionId: 'effort-retry',
+              model: 'thinking-model',
+              providerId: 'provider-1',
+              title: 'Placeholder',
+              titleStatus: SessionTitleStatus.pending,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          final provider = FakeLLMAdapter()
+            ..scriptedOutcomes.addAll([
+              AgentResponse(
+                message: Message(
+                  role: MessageRole.assistant,
+                  content: '',
+                  reasoning: 'thinking at low effort',
+                ),
+                finishReason: LLMFinishReason.length,
+              ),
+              _reply('{"title": "Effort None Title"}'),
+            ]);
+          runtime.providerAdapters['provider-1'] = provider;
+
+          final attempt = await TitleService().generateTitle(
+            sessionId: 'effort-retry',
+            openingMessage: _opener('Study the effort retry route'),
+          );
+
+          expect(attempt.title, 'Effort None Title');
+          expect(provider.optionsSeen, hasLength(2));
+          final retryDirective = provider.optionsSeen.last.thinkingDirective;
+          expect(retryDirective, isA<OpenAiEffortDirective>());
+          expect((retryDirective as OpenAiEffortDirective).effort, 'none');
+        } finally {
+          SessionManager.resetForTesting();
+          state.dispose();
+          await getIt.reset();
+        }
+      },
+    );
+
     test('reports a full-budget timeout without retrying', () async {
       adapter
         ..responseDelay = const Duration(milliseconds: 40)

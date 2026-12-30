@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../../core/models/tool_call.dart';
+import 'llm_http_exception.dart';
 import 'provider_payload_decode_exception.dart';
 import 'tool_call_decoder.dart';
 
@@ -16,14 +19,31 @@ typedef AnthropicResponseParts = ({
 ///
 /// Provider payloads are untrusted shapes: a gateway may answer with plain
 /// text content, bare-string blocks, or partial blocks. Hard casts here used
-/// to turn a 200 reply into a _TypeError, so every field is read defensively
-/// and an unusable shape degrades to empty text.
-AnthropicResponseParts parseAnthropicResponseBody(String body) {
+/// to turn a 200 reply into a _TypeError, so block fields are read defensively.
+/// Shapes that are not an answer at all keep the typed failures the streaming
+/// path raises: an HTTP 200 error object becomes an [LlmHttpException], and a
+/// non-object body or a missing/non-text content becomes a
+/// [ProviderPayloadDecodeException]. Empty text is returned only for a real
+/// empty answer (`content: []` or an empty text block).
+AnthropicResponseParts parseAnthropicResponseBody(
+  String body, {
+  int statusCode = 200,
+  Map<String, String> headers = const {},
+}) {
   final decodedPayload = decodeProviderPayload(body);
   if (decodedPayload is! Map) {
-    throw const FormatException('Anthropic response is not a JSON object.');
+    throw const ProviderPayloadDecodeException(
+      FormatException('Anthropic response is not a JSON object.'),
+    );
   }
   final data = Map<String, dynamic>.from(decodedPayload);
+  _throwIfErrorObject(data, statusCode: statusCode, headers: headers);
+  if (!data.containsKey('content') ||
+      (data['content'] is! List && data['content'] is! String)) {
+    throw const ProviderPayloadDecodeException(
+      FormatException('Anthropic response carries no content.'),
+    );
+  }
   final rawContent = data['content'];
   final contentBlocks = rawContent is List ? rawContent : const [];
 
@@ -82,6 +102,39 @@ AnthropicResponseParts parseAnthropicResponseBody(String body) {
     signedThinking: signedThinking,
     usageData: rawUsage is Map ? Map<String, dynamic>.from(rawUsage) : null,
     stopReason: data['stop_reason'],
+  );
+}
+
+/// Mirrors the streaming path: an error object on an HTTP 200 reply is an
+/// HTTP failure for the runtime classifier, never an empty answer.
+void _throwIfErrorObject(
+  Map<String, dynamic> data, {
+  required int statusCode,
+  required Map<String, String> headers,
+}) {
+  final type = data['type'] == 'error' ? 'error' : null;
+  final rawError = data['error'];
+  if (type == null && rawError is! Map) return;
+  final errMap = rawError is Map
+      ? Map<String, dynamic>.from(rawError)
+      : <String, dynamic>{};
+  final code = errMap['code'];
+  final effectiveStatus = type == 'error'
+      ? statusCode
+      : (code is int
+            ? code
+            : int.tryParse(code?.toString() ?? '') ?? statusCode);
+  throw LlmHttpException(
+    statusCode: effectiveStatus,
+    body: jsonEncode({
+      'error': {
+        if (errMap['type'] != null) 'type': errMap['type'],
+        if (errMap['code'] != null) 'code': errMap['code'],
+        if (errMap['message'] != null) 'message': errMap['message'],
+      },
+    }),
+    headers: headers,
+    operation: 'generateResponse',
   );
 }
 

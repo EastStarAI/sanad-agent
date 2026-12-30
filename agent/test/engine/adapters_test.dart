@@ -2723,6 +2723,83 @@ void main() {
       expect(response.finishReason, equals(LLMFinishReason.length));
     });
 
+    test('throws LlmHttpException for an HTTP 200 error object', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'type': 'error',
+            'error': {'type': 'overloaded_error', 'message': 'Overloaded'},
+          }),
+          200,
+        );
+      });
+
+      final adapter = BaseAnthropicAdapter(config, profile, client: mockClient);
+
+      await expectLater(
+        adapter.generateResponse([
+          Message(role: MessageRole.user, content: 'Hi'),
+        ]),
+        throwsA(
+          isA<LlmHttpException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            200,
+          ),
+        ),
+      );
+    });
+
+    test('throws a typed decode error for a non-object body', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(jsonEncode(['not', 'an', 'object']), 200);
+      });
+
+      final adapter = BaseAnthropicAdapter(config, profile, client: mockClient);
+
+      await expectLater(
+        adapter.generateResponse([
+          Message(role: MessageRole.user, content: 'Hi'),
+        ]),
+        throwsA(isA<ProviderPayloadDecodeException>()),
+      );
+    });
+
+    test('throws a typed decode error when content is missing', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({'id': 'msg_1', 'stop_reason': 'end_turn'}),
+          200,
+        );
+      });
+
+      final adapter = BaseAnthropicAdapter(config, profile, client: mockClient);
+
+      await expectLater(
+        adapter.generateResponse([
+          Message(role: MessageRole.user, content: 'Hi'),
+        ]),
+        throwsA(isA<ProviderPayloadDecodeException>()),
+      );
+    });
+
+    test('returns empty only for a real empty answer', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({'content': [], 'stop_reason': 'end_turn'}),
+          200,
+        );
+      });
+
+      final adapter = BaseAnthropicAdapter(config, profile, client: mockClient);
+
+      final response = await adapter.generateResponse([
+        Message(role: MessageRole.user, content: 'Hi'),
+      ]);
+
+      expect(response.message.content, equals(''));
+    });
+
     test('parses a plain-text content reply without a type error', () async {
       final mockClient = MockClient((request) async {
         return http.Response(

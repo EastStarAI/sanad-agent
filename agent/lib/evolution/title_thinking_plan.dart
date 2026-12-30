@@ -25,6 +25,17 @@ typedef TitleThinkingPlan = ({
   NativeThinkingDirective? thinkingDirective,
   RouteCapabilityProfile? routeCapabilityProfile,
   int maxOutputTokens,
+
+  /// Whether thinking is provably off under this plan. A starved-reply retry
+  /// is pointless then: the second request would differ only in its bound.
+  bool thinkingOff,
+
+  /// The off directive for the one starved-reply retry — the catalogue's own
+  /// off option when the route declares one, else the off form in the same
+  /// directive family the first request already used (the codec that carried
+  /// the first directive carries its off sibling). Null when thinking is
+  /// already off, so no second request is ever sent unchanged.
+  NativeThinkingDirective? starvedRetryDirective,
 });
 
 /// The cheapest thinking plan the route's own catalogue admits: the off
@@ -34,19 +45,23 @@ typedef TitleThinkingPlan = ({
 /// room, since a default-on model would otherwise spend a small bound
 /// entirely on reasoning and return no text.
 TitleThinkingPlan lowestTitleThinkingPlan(RouteSignature signature) {
-  ({
-    String? thinkingMode,
-    NativeThinkingDirective? thinkingDirective,
-    RouteCapabilityProfile? routeCapabilityProfile,
-    int maxOutputTokens,
-  })
-  roomy(RouteCapabilityProfile? profile, NativeThinkingDirective? directive) =>
-      (
-        thinkingMode: null,
-        thinkingDirective: directive,
-        routeCapabilityProfile: profile,
-        maxOutputTokens: titleRoomyOutputTokens,
-      );
+  TitleThinkingPlan roomy(
+    RouteCapabilityProfile? profile,
+    NativeThinkingDirective? directive,
+  ) {
+    final off = _isThinkingOff(directive);
+    return (
+      thinkingMode: null,
+      thinkingDirective: directive,
+      routeCapabilityProfile: profile,
+      maxOutputTokens: titleRoomyOutputTokens,
+      thinkingOff: off,
+      starvedRetryDirective: off
+          ? null
+          : _familyOffDirective(directive, signature.protocol),
+    );
+  }
+
   if (!getIt.isRegistered<RouteCapabilityResolver>()) {
     return roomy(null, null);
   }
@@ -76,11 +91,17 @@ TitleThinkingPlan lowestTitleThinkingPlan(RouteSignature signature) {
       thinkingMode: pick.id,
     );
     final directive = resolved.thinkingDirective;
+    final off = pick.isOff || _isThinkingOff(directive);
     return (
       thinkingMode: resolved.thinkingSelectionId ?? pick.id,
       thinkingDirective: directive,
       routeCapabilityProfile: resolved,
       maxOutputTokens: _boundForThinking(directive, off: pick.isOff),
+      thinkingOff: off,
+      starvedRetryDirective: off
+          ? null
+          : (_catalogueOffDirective(resolver, signature, descriptor.options) ??
+                _familyOffDirective(directive, signature.protocol)),
     );
   } catch (error) {
     _logger.info(
@@ -135,6 +156,66 @@ int _boundForThinking(NativeThinkingDirective? directive, {required bool off}) {
     return math.max(titleRoomyOutputTokens, budget + 1024);
   }
   return titleRoomyOutputTokens;
+}
+
+/// The route catalogue's own off directive, resolved through the same
+/// resolver the first request used, so the retry speaks a wire the route is
+/// known to understand. Null when the route declares no off option or its
+/// resolution does not actually switch thinking off.
+NativeThinkingDirective? _catalogueOffDirective(
+  RouteCapabilityResolver resolver,
+  RouteSignature signature,
+  List<ThinkingControlOption> options,
+) {
+  ThinkingControlOption? offOption;
+  for (final option in options) {
+    if (option.isOff) {
+      offOption = option;
+      break;
+    }
+  }
+  if (offOption == null) return null;
+  try {
+    final directive = resolver
+        .resolveSync(
+          providerInstanceId: signature.providerInstanceId,
+          modelId: signature.modelId,
+          thinkingMode: offOption.id,
+        )
+        .thinkingDirective;
+    return _isThinkingOff(directive) ? directive : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The off form in the same directive family as the directive the first
+/// request already sent: each wire codec that carried that family carries
+/// its off sibling (effort `none`, a disabled toggle, or a zero budget), so
+/// the retry differs in a way the route understands. Without a first
+/// directive the protocol family decides.
+NativeThinkingDirective _familyOffDirective(
+  NativeThinkingDirective? directive,
+  String protocol,
+) {
+  return switch (directive) {
+    GoogleLevelDirective() ||
+    GoogleBudgetDirective() => const GoogleBudgetDirective(0),
+    AnthropicAdaptiveDirective() ||
+    AnthropicBudgetDirective() ||
+    NativeThinkingEffortDirective() => const ThinkingToggleDirective(
+      enabled: false,
+    ),
+    OpenAiEffortDirective() => const OpenAiEffortDirective('none'),
+    ResponsesReasoningDirective() => const ResponsesReasoningDirective(
+      effort: 'none',
+    ),
+    ThinkingToggleDirective() => const ThinkingToggleDirective(enabled: false),
+    _ =>
+      protocol.contains('anthropic')
+          ? const ThinkingToggleDirective(enabled: false)
+          : const OpenAiEffortDirective('none'),
+  };
 }
 
 bool _isThinkingOff(NativeThinkingDirective? directive) {
