@@ -273,6 +273,10 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     if (_inputCubit.state.draftAttachments.any(
       (attachment) => attachment.status != DraftAttachmentStatus.ready,
     )) {
+      if (_inputCubit.state.draftAttachments.any((attachment) => attachment.isUnavailable)) {
+        final message = AppLocalizations.of(context)?.composerSendBlockedUnavailableAttachments;
+        if (message != null) _showValidationError(message);
+      }
       return;
     }
     if (!_validateSelections(agentSlice, inputSlice)) return;
