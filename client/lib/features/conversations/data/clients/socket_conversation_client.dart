@@ -84,7 +84,7 @@ class SocketConversationClient
        ) {
     _pulseReconciler = SessionPulseReconciler(
       store: _store,
-      gateway: () => _gateway,
+      gateway: () => _config.isOnline || _gateway?.isLocalTransport == true ? _gateway : null,
       supportsBackgroundTasks: () =>
           _capabilitiesStore.getForAgent(_config.id).supportsBackgroundTaskSource,
     );
@@ -682,6 +682,7 @@ class SocketConversationClient
           );
     final aliasesChanged = updatedConfig.cloudDeviceId != _config.cloudDeviceId;
     _config = updatedConfig;
+    _pulseReconciler?.syncTimer();
     final socketService = _socketService;
     if (aliasesChanged && socketService != null) {
       _bindSocketService(socketService);
@@ -710,11 +711,7 @@ class SocketConversationClient
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
-      onSessionHydrated: (sessionId) {
-        _resyncCoordinator.markSessionResolved(sessionId);
-        // An opened conversation takes the Agent's authoritative count.
-        unawaited(_pulseReconciler?.reconcileBackground(sessionId));
-      },
+      onSessionHydrated: _resyncCoordinator.markSessionResolved,
       supportsWorkspaceFileRead: () => _capabilitiesStore.getForAgent(_config.id).supportsWorkspaceFileRead,
     );
     _eventHandler = ConversationEventHandler(
@@ -722,6 +719,7 @@ class SocketConversationClient
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
+      ignoreReadError: (id) => _pulseReconciler?.ownsRequest(id) == true,
       onReplayTailHydrationRequired: (sessionId) async {
         await _commands?.loadSessionHistory(sessionId);
       },
@@ -739,7 +737,9 @@ class SocketConversationClient
       supported: _capabilitiesStore.getForAgent(_config.id).supportsStreamSequence,
     );
     _sessionEventsSubscription = gateway.events.listen(_forwardSessionEvent);
+    _pulseReconciler?.syncTimer();
     _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((state) {
+      _pulseReconciler?.syncTimer();
       if (state != SocketLifecycleState.ready) {
         _sessionsOwner.markHydrationPending();
         _eventHandler?.resetPermissionResolutionObservation();

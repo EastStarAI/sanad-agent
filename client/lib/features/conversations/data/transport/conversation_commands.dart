@@ -628,6 +628,7 @@ class ConversationCommands {
   Future<SessionQueryResult> getSessions({SessionQueryRequest? query}) async {
     final requestId = generateConversationRequestId();
     final pendingStateSeq = _conversationStore.pendingRequestSeq;
+    final backgroundVersion = _conversationStore.backgroundTaskSummaries.version;
     final result = await _gateway.request(
       command: 'get_sessions',
       payload: {'request_id': requestId, ...?query?.toJson()},
@@ -646,7 +647,9 @@ class ConversationCommands {
         }
         final sessionId = (sessionMap['session_id'] ?? sessionMap['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _conversationStore.applyBackgroundTaskSummary(sessionId, sessionMap['background_tasks']);
+          if (_conversationStore.backgroundSummaryVersionFor(sessionId) <= backgroundVersion) {
+            _conversationStore.applyBackgroundTaskSummary(sessionId, sessionMap['background_tasks']);
+          }
           _conversationStore.hydrateSessionState(
             sessionMap,
             sessionId: sessionId,

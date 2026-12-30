@@ -203,8 +203,16 @@ void main() {
           final firstCheck = socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks').single;
           expect((firstCheck['payload'] as Map)['session_id'], 'session-2');
           expect((firstCheck['payload'] as Map)['limit'], 1);
-          replyError(requestIdOf(firstCheck));
+          reconciled.activateSession('session-2');
+          socket.eventRouter.routeEvent({
+            'device_id': 'agent-1',
+            'event': 'error',
+            'session_id': 'session-2',
+            'request_id': requestIdOf(firstCheck),
+            'payload': {'code': 'device_offline', 'message': 'Agent is offline'},
+          });
           async.flushMicrotasks();
+          expect(reconciled.currentMessages, isEmpty);
           expect(reconciled.currentAttentionStates['session-2']?.showsBackgroundPulse, isTrue);
 
           // The next authoritative read clears it and stops the check.
@@ -237,7 +245,21 @@ void main() {
         expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse, isTrue);
 
         async.elapse(SessionPulseReconciler.interval);
-        final check = socket.capturedCommands.where((c) => c['command'] == 'get_session_status').single;
+        final first = socket.capturedCommands.where((c) => c['command'] == 'get_session_status').single;
+        routeExecutionState(socket, 'session-2', 'running', 3);
+        async.flushMicrotasks();
+        socket.eventRouter.routeEvent({
+          'device_id': 'agent-1',
+          'event': 'session_status',
+          'request_id': requestIdOf(first),
+          'payload': {
+            'execution_snapshot': {'session_id': 'session-2', 'state': 'idle', 'revision': 2},
+          },
+        });
+        async.flushMicrotasks();
+        expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse, isTrue);
+        async.elapse(SessionPulseReconciler.interval);
+        final check = socket.capturedCommands.where((c) => c['command'] == 'get_session_status').last;
         final requestId = requestIdOf(check);
         expect((check['payload'] as Map)['session_id'], 'session-2');
         socket.eventRouter.routeEvent({
@@ -247,7 +269,7 @@ void main() {
           'payload': {
             'request_id': requestId,
             'session_id': 'session-2',
-            'execution_snapshot': {'session_id': 'session-2', 'state': 'idle', 'revision': 2},
+            'execution_snapshot': {'session_id': 'session-2', 'state': 'idle', 'revision': 4},
           },
         });
         async.flushMicrotasks();
@@ -343,7 +365,74 @@ void main() {
     });
   });
 
-  test('opening a conversation applies its authoritative background count and execution state', () {
+  test('pulse checks are serial and pause while the remote Agent is offline', () {
+    fakeAsync((async) {
+      final setup = createReconciledClient();
+      final socket = setup.socket;
+      final reconciled = setup.client;
+      async.flushMicrotasks();
+      socket.clearCaptured();
+      routeBackgroundCounts(socket, 'session-2', 1);
+      routeBackgroundCounts(socket, 'session-3', 1);
+      async.flushMicrotasks();
+
+      reconciled.updateConfig(reconciled.config.copyWith(isOnline: false));
+      async.elapse(SessionPulseReconciler.interval * 3);
+      expect(socket.capturedCommands, isEmpty);
+      expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse, isTrue);
+
+      reconciled.updateConfig(reconciled.config.copyWith(isOnline: true));
+      async.elapse(SessionPulseReconciler.interval);
+      final first = socket.capturedCommands.single;
+      expect((first['payload'] as Map)['session_id'], 'session-2');
+      replyBackgroundList(socket, first, const []);
+      async.flushMicrotasks();
+      final second = socket.capturedCommands[1];
+      expect((second['payload'] as Map)['session_id'], 'session-3');
+      replyBackgroundList(socket, second, const []);
+      async.flushMicrotasks();
+      async.elapse(SessionPulseReconciler.interval * 3);
+      expect(socket.capturedCommands, hasLength(2));
+
+      reconciled.dispose();
+      setup.capabilities.dispose();
+      socket.dispose();
+    });
+  });
+
+  test('an older sessions list does not restore a pulse cleared by a live event', () {
+    fakeAsync((async) {
+      final setup = createReconciledClient();
+      final socket = setup.socket;
+      final reconciled = setup.client;
+      async.flushMicrotasks();
+      socket.clearCaptured();
+      routeBackgroundCounts(socket, 'session-2', 1);
+      async.flushMicrotasks();
+      unawaited(reconciled.getSessions());
+      final request = socket.capturedCommands.single;
+      routeBackgroundCounts(socket, 'session-2', 0);
+      async.flushMicrotasks();
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'sessions_list',
+        'payload': {
+          'request_id': requestIdOf(request),
+          'sessions': [
+            {'id': 'session-2', 'title': 'Stopped', 'background_tasks': {'running': 1}},
+          ],
+        },
+      });
+      async.flushMicrotasks();
+      expect(reconciled.currentAttentionStates['session-2']?.showsWorkingPulse ?? false, isFalse);
+
+      reconciled.dispose();
+      setup.capabilities.dispose();
+      socket.dispose();
+    });
+  });
+
+  test('opening a conversation hydrates execution and its remaining pulse is checked', () {
     fakeAsync((async) {
       final setup = createReconciledClient();
       async.flushMicrotasks();
@@ -376,6 +465,9 @@ void main() {
         },
       });
       async.flushMicrotasks();
+      expect(reconciled.currentAttentionStates['session-1']?.showsBackgroundPulse, isTrue);
+      expect(socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks'), isEmpty);
+      async.elapse(SessionPulseReconciler.interval);
       final background = socket.capturedCommands.where((c) => c['command'] == 'get_background_tasks').single;
       expect((background['payload'] as Map)['session_id'], 'session-1');
       replyBackgroundList(socket, background, const []);

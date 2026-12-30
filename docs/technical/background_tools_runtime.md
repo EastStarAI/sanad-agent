@@ -407,11 +407,10 @@ pulse and the list stay in step. Both the correlated `get_sessions` reply
 apply the row's summary, including an omitted summary as zero, so a reconnect
 or cold start clears a count whose live zero event was missed.
 
-Opening a conversation applies its authoritative background count through the
-existing `get_background_tasks` read and its execution state through the
-history `execution_snapshot`. While at least one sidebar row still shows the
-working pulse, one bounded low-rate check (`SessionPulseReconciler`, every 20 s)
-reconciles only those pulsing rows against the Agent's own state:
+Opening a conversation hydrates execution state through the history
+`execution_snapshot`. While a reachable Agent has at least one row showing the
+working pulse, `SessionPulseReconciler` checks only those pulsing rows every
+20 s, without overlapping reads on that Agent:
 `get_session_status` while a turn is running and `get_background_tasks`
 (limit 1) while a background count is running, for both local and remote
 devices. The check stops as soon as no row pulses; a failed read, an omitted

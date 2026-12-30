@@ -48,6 +48,7 @@ class ConversationEventHandler {
   final DeviceConversationStore _conversationStore;
   final DeviceEventMapper _mapper;
   final ConversationLatencyTrace _latencyTrace;
+  final bool Function(String?)? _ignoreReadError;
   final Future<void> Function(String sessionId)? _onReplayTailHydrationRequired;
   final Future<void> Function(String sessionId)? _onPendingPermissionsRefreshRequired;
   final Set<String> _pendingPermissionRefreshesInFlight = {};
@@ -63,11 +64,13 @@ class ConversationEventHandler {
     Future<void> Function(String sessionId)? onReplayTailHydrationRequired,
     Future<void> Function(String sessionId)? onPendingPermissionsRefreshRequired,
     ConversationLatencyTrace? latencyTrace,
+    bool Function(String?)? ignoreReadError,
   }) : _device = device,
        _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
        _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
+       _ignoreReadError = ignoreReadError,
        _onReplayTailHydrationRequired = onReplayTailHydrationRequired,
        _onPendingPermissionsRefreshRequired = onPendingPermissionsRefreshRequired {
     _eventSubscription = _gateway.events.listen(handleIncomingEvent);
@@ -87,6 +90,7 @@ class ConversationEventHandler {
     final eventType = event['event'] as String? ?? payload['type'] as String?;
     final eventSessionId = event['session_id'] as String? ?? payload['session_id'] as String?;
     final runtimeStatus = payload['status'] as String?;
+    if (eventType == 'error' && _ignoreReadError?.call(requestId) == true) return;
 
     if (_latencyTrace.enabled) {
       if (eventType == 'user_message') {

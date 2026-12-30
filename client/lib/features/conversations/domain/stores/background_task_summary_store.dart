@@ -11,6 +11,9 @@ import 'package:sanad_client/features/conversations/domain/models/background_tas
 class BackgroundTaskSummaryStore {
   final Map<String, BackgroundTaskSummary> _bySession = {};
   final Map<String, int> _versions = {};
+  int _version = 0;
+
+  int get version => _version;
   final StreamController<String> _changedController = StreamController<String>.broadcast();
 
   /// The session ids that carry non-zero counts.
@@ -28,7 +31,7 @@ class BackgroundTaskSummaryStore {
   bool apply(String sessionId, dynamic raw) {
     final next = BackgroundTaskSummary.fromWire(raw);
     final previous = _bySession[sessionId] ?? BackgroundTaskSummary.zero;
-    _versions[sessionId] = versionFor(sessionId) + 1;
+    _versions[sessionId] = ++_version;
     if (previous == next) return false;
     if (next.isEmpty) {
       _bySession.remove(sessionId);
