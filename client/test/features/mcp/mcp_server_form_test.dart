@@ -13,6 +13,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_screen.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_form_fields.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../mocks/mock_socket_service.dart';
@@ -953,6 +954,131 @@ void main() {
     }
     },
   );
+
+  testWidgets('machine-text fields stay LTR in Arabic; name/description automatic', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final name = TextEditingController();
+    final description = TextEditingController();
+    final url = TextEditingController();
+    final command = TextEditingController(text: '/tmp/tools/server.py');
+    final bearer = TextEditingController();
+    final oauthId = TextEditingController();
+    final oauthSecret = TextEditingController();
+    final args = [TextEditingController(text: '--port')];
+    final env = [McpKeyValueRowState(key: 'API_TOKEN', value: 'x')];
+    final headers = [McpKeyValueRowState(key: 'X-Key', value: 'y')];
+    addTearDown(() {
+      for (final c in [
+        name, description, url, command, bearer, oauthId, oauthSecret,
+        ...args,
+      ]) {
+        c.dispose();
+      }
+      for (final r in [...env, ...headers]) {
+        r.dispose();
+      }
+    });
+
+    Future<void> pumpFields(
+      McpServerFormType type, {
+      McpAuthType auth = McpAuthType.none,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: McpServerFormFields(
+                name: name,
+                description: description,
+                url: url,
+                command: command,
+                bearer: bearer,
+                oauthClientId: oauthId,
+                oauthClientSecret: oauthSecret,
+                args: args,
+                env: env,
+                headers: headers,
+                serverType: type,
+                authType: auth,
+                transport: McpTransportType.auto,
+                isEditing: false,
+                bearerConfigured: false,
+                oauthConfigured: false,
+                removeBearer: false,
+                obscureBearer: false,
+                obscureOAuthSecret: false,
+                onServerTypeChanged: (_) {},
+                onTransportChanged: (_) {},
+                onAuthTypeChanged: (_) {},
+                onRemoveBearer: () {},
+                onToggleObscureBearer: () {},
+                onToggleObscureOAuthSecret: () {},
+                onPasteArguments: () {},
+                onAddArgument: () {},
+                onRemoveArgument: (_) {},
+                onAddEnvRow: () {},
+                onAddHeaderRow: () {},
+                onRowSecretToggled: (_) {},
+                onRowRemoved: (_) {},
+                onFieldChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    List<TextDirection?> fieldDirections() => tester
+        .widgetList<TextFormField>(find.byType(TextFormField))
+        .map(
+          (f) => tester
+              .widget<EditableText>(
+                find
+                    .descendant(
+                      of: find.byWidget(f),
+                      matching: find.byType(EditableText),
+                    )
+                    .first,
+              )
+              .textDirection,
+        )
+        .toList();
+
+    // Remote: name, description, URL, header key, header value.
+    await pumpFields(
+      McpServerFormType.remote,
+      auth: McpAuthType.customHeaders,
+    );
+    var dirs = fieldDirections();
+    expect(dirs[0], isNull, reason: 'name keeps automatic direction');
+    expect(dirs[1], isNull, reason: 'description keeps automatic direction');
+    expect(
+      dirs.sublist(2),
+      everyElement(TextDirection.ltr),
+      reason: 'URL/header fields are LTR: $dirs',
+    );
+
+    // Local: name, description, command, argument, env key, env value.
+    await pumpFields(McpServerFormType.stdio);
+    dirs = fieldDirections();
+    expect(dirs[0], isNull, reason: 'name keeps automatic direction');
+    expect(dirs[1], isNull, reason: 'description keeps automatic direction');
+    expect(
+      dirs.sublist(2),
+      everyElement(TextDirection.ltr),
+      reason: 'command/argument/env fields are LTR: $dirs',
+    );
+  });
 }
 
 /// Answers a successful test and records the save the form sends.
