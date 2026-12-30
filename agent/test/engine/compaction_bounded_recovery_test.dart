@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
@@ -168,6 +169,66 @@ int _effectiveBudget(CompactionEngineRequest request) =>
     ContextCompactionEngine().measurePressure(request).effectiveInputBudget;
 
 void main() {
+  test(
+    'PreCompact text that passes the cap is dropped in chunked recovery '
+    'including a repair after malformed JSON, with one warning',
+    () async {
+      final warnings = <LogRecord>[];
+      final subscription = Logger('CompactionSummaryPrompt').onRecord.listen(
+        warnings.add,
+      );
+      addTearDown(subscription.cancel);
+      // ~1,200 chars: inside the coordinator cap (10,000 chars and 5% of the
+      // effective budget), yet enough to push this source one chunk over a
+      // 5-chunk recovery limit (5 chunks without the text, 6 with it).
+      final hookText = 'HOOK-NOTES ${'h' * 1200}';
+      final request = _request(
+        _timeline(windows: 2),
+      ).withPreCompactInstructions(hookText);
+      final budget = _effectiveBudget(request);
+      expect(
+        CompactionSummaryPrompt.additionalInstructionsFit(hookText, budget),
+        isTrue,
+        reason: 'the hook text passes the PreCompact cap',
+      );
+      var responses = 0;
+      final provider = _WindowedProvider(
+        budget,
+        respond: (_) => responses++ == 0 ? '{invalid JSON' : _summaryJson(),
+      );
+      final engine = ContextCompactionEngine(
+        summarizer: provider,
+        recoveryPolicy: const CompactionRecoveryPolicy(
+          passBudgetSafetyRatio: 0.80,
+          maxChunks: 5,
+          minPassBudgetTokens: 512,
+        ),
+      );
+
+      final candidate = await engine.buildCandidate(request);
+
+      expect(candidate, isNotNull);
+      final decision = candidate!.diagnostics!.decisionSnapshot!;
+      expect(decision['recovery_chunk_count'], lessThanOrEqualTo(5));
+      expect(provider.requests[1].options.requestId, contains('repair'));
+      for (final sent in provider.requests) {
+        expect(
+          sent.instruction,
+          isNot(contains('HOOK-NOTES')),
+          reason: 'recovery works with the fixed prompt alone',
+        );
+      }
+      expect(
+        warnings.where(
+          (record) =>
+              record.level >= Level.WARNING &&
+              record.message.contains('PreCompact'),
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
   test('T9 a source of six windows recovers with every request in budget and '
       'a bounded call count', () async {
     final request = _request(_timeline(windows: 6));

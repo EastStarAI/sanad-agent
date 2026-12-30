@@ -4003,6 +4003,9 @@ Use the review skill.''',
           message: 'stale false notice',
         );
 
+        when(
+          mockSessionManager.listSuspendedCheckpoints(status: null),
+        ).thenReturn(const <SuspendedCheckpoint>[]);
         final orchestrator = SessionRunOrchestrator();
         await orchestrator.restorePersistedState();
 
@@ -4455,7 +4458,7 @@ Use the review skill.''',
         await orchestrator.restorePersistedState();
         verify(
           mockSessionManager.listSuspendedCheckpoints(status: null),
-        ).called(2);
+        ).called(3);
         expect(
           repo.findWorkItem('work-startup-decision')?.state,
           SessionWorkState.waiting,
