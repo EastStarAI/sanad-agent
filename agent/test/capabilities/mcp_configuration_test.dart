@@ -358,70 +358,97 @@ void main() {
     expect(stored().oauthRefreshTokenRef, isNull);
   });
 
-  test(
-    'changing the program inside the arguments drops stored secrets, '
-    'an ordinary argument change keeps them',
-    () async {
-      final runtime = LocalWorkspaceRuntimeService(
-        sanadHomePath: home.path,
-        mcpRuntimeManager: _CapturingMcpRuntimeManager(),
-      );
-      McpServerConfig stored() => McpServerConfig.fromJson(
-        ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
-                    as Map)['mcpServers']
-                as Map)['cli']
-            as Map<String, dynamic>,
-      );
+  test('changing the program inside the arguments drops stored secrets, '
+      'ordinary arguments and package version changes keep them', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    McpServerConfig stored() => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)['cli']
+          as Map<String, dynamic>,
+    );
 
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: {
-          'name': 'cli',
-          'transport': 'stdio',
-          'authType': 'none',
-          'command': 'npx',
-          'args': ['-y', 'pkg-a'],
-          '_secretMutations': {
-            'secret_env': {'API_TOKEN': 'value-1'},
-          },
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: {
+        'name': 'cli',
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': 'npx',
+        'args': ['-y', '@scope/pkg-a@1'],
+        '_secretMutations': {
+          'secret_env': {'API_TOKEN': 'value-1'},
         },
-      );
-      expect(stored().secretEnv, contains('API_TOKEN'));
+      },
+    );
+    final ref = stored().secretEnv['API_TOKEN'];
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    expect(secrets.resolve(ref), 'value-1');
 
-      // An ordinary argument after the package: the same program runs, so
-      // the stored secret stays.
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: {
-          'name': 'cli',
-          'transport': 'stdio',
-          'authType': 'none',
-          'command': 'npx',
-          'args': ['-y', 'pkg-a', '--port', '8080'],
-        },
-      );
-      expect(stored().secretEnv, contains('API_TOKEN'));
+    // An ordinary argument after the package: the same program runs, so
+    // the stored secret stays.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: {
+        'name': 'cli',
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': 'npx',
+        'args': ['-y', '@scope/pkg-a@1', '--port', '8080'],
+      },
+    );
+    expect(stored().secretEnv['API_TOKEN'], ref);
 
-      // The arguments now choose another program: the stored secret must
-      // not follow it, exactly as a changed command drops it today.
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: {
-          'name': 'cli',
-          'transport': 'stdio',
-          'authType': 'none',
-          'command': 'npx',
-          'args': ['-y', 'pkg-b', '--port', '8080'],
-        },
-      );
-      expect(stored().args, ['-y', 'pkg-b', '--port', '8080']);
-      expect(
-        stored().secretEnv,
-        isEmpty,
-        reason: 'a changed program must not inherit the stored secret',
-      );
-    },
-  );
+    final updated = {
+      'name': 'cli',
+      'transport': 'stdio',
+      'authType': 'none',
+      'command': 'npx',
+      'args': ['-y', '@scope/pkg-a@2', '--port', '8080'],
+    };
+    await runtime.saveMcpServer(scope: 'global', config: updated);
+    expect(stored().secretEnv['API_TOKEN'], ref);
+    expect(secrets.resolve(ref), 'value-1');
+
+    // The arguments now choose another program: the stored secret must
+    // not follow it, exactly as a changed command drops it today.
+    final changed = {
+      ...updated,
+      'args': ['-y', 'pkg-b', '--port', '8080'],
+    };
+    await runtime.inspectMcpDraft(
+      scope: 'global',
+      serverName: 'cli',
+      draftConfig: {
+        ...updated,
+        'args': ['-y', '@scope/pkg-a@npm:pkg-b@2'],
+      },
+    );
+    expect(
+      manager.environment,
+      isEmpty,
+      reason: 'an alias can select another package',
+    );
+    await runtime.inspectMcpDraft(
+      scope: 'global',
+      serverName: 'cli',
+      draftConfig: changed,
+    );
+    expect(manager.environment, isEmpty);
+    expect(secrets.resolve(ref), 'value-1');
+    await runtime.saveMcpServer(scope: 'global', config: changed);
+    expect(secrets.resolve(ref), isNull);
+    expect(stored().args, ['-y', 'pkg-b', '--port', '8080']);
+    expect(
+      stored().secretEnv,
+      isEmpty,
+      reason: 'a changed program must not inherit the stored secret',
+    );
+  });
 
   test('draft inspection keeps entered credentials transient', () async {
     final manager = _CapturingMcpRuntimeManager();

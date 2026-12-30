@@ -34,6 +34,15 @@ Future<T> raceMcpCancellation<T>(
   ]);
 }
 
+// A registry name with a version, range or tag, not an alias, URL or path.
+final _npmRegistrySelection = RegExp(
+  r'^((?:@[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*/)?[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)@(?:[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*|[vV0-9*~^<>=][a-zA-Z0-9.*+~^<>=| -]*)$',
+);
+
+String? _npmPackageIdentity(String? target) => target == null
+    ? null
+    : _npmRegistrySelection.firstMatch(target)?.group(1) ?? target;
+
 /// The program a stdio connector actually runs.
 ///
 /// For the package runners (`npx`, `uvx`, ...) and the script interpreters
@@ -83,19 +92,22 @@ String? executedMcpProgram(McpServerConfig config) {
 
   switch (executable) {
     case 'npx':
-    case 'uvx':
     case 'bunx':
+      return _npmPackageIdentity(firstTarget(0));
+    case 'uvx':
       return firstTarget(0);
     case 'pipx':
       return firstTarget(args.first == 'run' ? 1 : 0);
     case 'pnpm':
     case 'yarn':
-      return (args.first == 'dlx' || args.first == 'exec')
-          ? firstTarget(1)
-          : null;
+      return switch (args.first) {
+        'dlx' => _npmPackageIdentity(firstTarget(1)),
+        'exec' => firstTarget(1),
+        _ => null,
+      };
     case 'npm':
       return (args.first == 'exec' || args.first == 'x')
-          ? firstTarget(1)
+          ? _npmPackageIdentity(firstTarget(1))
           : null;
     case 'bun':
       return args.first == 'run' ? firstTarget(1) : firstTarget(0);
