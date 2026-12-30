@@ -128,6 +128,8 @@ class _CaptureSubRunner extends Fake implements AgentRunner {
   _CaptureSubRunner(this.sessionId, this.onSend);
 
   @override
+  bool isSubAgentRunner = false;
+  @override
   final String sessionId;
   @override
   final ToolsRegistry registry = ToolsRegistry();
