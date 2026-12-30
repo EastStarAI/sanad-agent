@@ -25,25 +25,6 @@ enum WorkNotificationOutcome {
   failed,
 }
 
-/// The recorded state of one scheduled run's background tasks, read from
-/// their durable records by exact schedule run id.
-enum ScheduledRunTaskState {
-  /// The run moved no background task.
-  none,
-
-  /// A task of this run is still unfinished: the run has not ended yet.
-  active,
-
-  /// Every task of this run settled without an error.
-  completed,
-
-  /// A task of this run settled by an error, timeout, or interruption.
-  failed,
-
-  /// The user stopped this run's task(s): the run decides nothing.
-  stopped,
-}
-
 /// Terminalizes one scheduled run row and reports whether that call was the
 /// one that moved it. A `false` means the run was already terminal, so no
 /// notification may follow.
@@ -55,33 +36,20 @@ typedef ScheduledRunTerminalSink =
       required bool succeeded,
     });
 
-/// The recorded state of one scheduled run's background tasks, read from
-/// their durable records by exact schedule run id.
-ScheduledRunTaskState scheduledRunTaskStateFor(
+/// Whether work of one scheduled run may still be open: a stored task of
+/// the exact run that has not been delivered yet (still running, awaiting
+/// its wake, or awaiting delivery into a turn). A task's status never
+/// decides the notification kind — only this openness defers the decision
+/// to the next turn carrying the run id.
+bool hasOpenRunWorkFor(
   BackgroundToolTaskRepository tasks,
   String sessionId,
   String runId,
-) {
-  var state = ScheduledRunTaskState.none;
-  for (final task in tasks.findTasksForSession(sessionId)) {
-    if (task.attribution?.scheduleRunId != runId) continue;
-    if (!task.status.isTerminal) return ScheduledRunTaskState.active;
-    if (task.status == BackgroundToolTaskStatus.error ||
-        task.status == BackgroundToolTaskStatus.timedOut ||
-        task.status == BackgroundToolTaskStatus.interrupted) {
-      return ScheduledRunTaskState.failed;
-    }
-    if (task.status == BackgroundToolTaskStatus.done ||
-        task.status == BackgroundToolTaskStatus.delivered) {
-      state = ScheduledRunTaskState.completed;
-    } else if (task.status == BackgroundToolTaskStatus.cancelled &&
-        task.stoppedByUser &&
-        state == ScheduledRunTaskState.none) {
-      state = ScheduledRunTaskState.stopped;
-    }
-  }
-  return state;
-}
+) => tasks.findTasksForSession(sessionId).any(
+  (task) =>
+      task.attribution?.scheduleRunId == runId &&
+      task.status != BackgroundToolTaskStatus.delivered,
+);
 
 /// Terminalizes one decided scheduled run row (with its failure notice when
 /// it failed). Shared by the producer's decision callback and by the
@@ -114,6 +82,9 @@ bool terminalizeScheduledRunRow({
         (notice.requestId == runId || notice.runId == runId)) {
       error = notice.message;
     }
+    // A turn that could not start (e.g. its workspace is gone) may leave no
+    // notice; the row still records why it failed, not an interruption.
+    error ??= 'The scheduled run failed before it could finish.';
   }
   return terminalizeScheduledRun(
     recorder,
@@ -135,8 +106,7 @@ class WorkNotificationProducer {
     required bool Function(String sessionId) hasRunningBackgroundTasks,
     required bool Function(String sessionId) hasPendingBackgroundDelivery,
     OriginContext? Function(String sessionId)? sessionOrigin,
-    ScheduledRunTaskState Function(String sessionId, String runId)?
-    scheduledRunTaskState,
+    bool Function(String sessionId, String runId)? hasOpenRunWork,
     ScheduledRunTerminalSink? onScheduledRunTerminal,
   }) : _dispatcher = dispatcher,
        _hasQueuedEvents = hasQueuedEvents,
@@ -144,7 +114,7 @@ class WorkNotificationProducer {
        _hasRunningBackgroundTasks = hasRunningBackgroundTasks,
        _hasPendingBackgroundDelivery = hasPendingBackgroundDelivery,
        _sessionOrigin = sessionOrigin ?? _noOrigin,
-       _scheduledRunTaskState = scheduledRunTaskState ?? _noRunTasks,
+       _hasOpenRunWork = hasOpenRunWork ?? _noOpenRunWork,
        _onScheduledRunTerminal = onScheduledRunTerminal;
 
   final NotificationDispatcher _dispatcher;
@@ -153,16 +123,14 @@ class WorkNotificationProducer {
   final bool Function(String sessionId) _hasRunningBackgroundTasks;
   final bool Function(String sessionId) _hasPendingBackgroundDelivery;
   final OriginContext? Function(String sessionId) _sessionOrigin;
-  final ScheduledRunTaskState Function(String sessionId, String runId)
-  _scheduledRunTaskState;
+  final bool Function(String sessionId, String runId) _hasOpenRunWork;
   final ScheduledRunTerminalSink? _onScheduledRunTerminal;
 
   /// Runs whose end has been decided in this process: exactly one decision
   /// per run, whatever turns come afterwards.
   final Set<String> _decidedScheduleRuns = {};
 
-  static ScheduledRunTaskState _noRunTasks(String sessionId, String runId) =>
-      ScheduledRunTaskState.none;
+  static bool _noOpenRunWork(String sessionId, String runId) => false;
 
   static OriginContext? _noOrigin(String sessionId) => null;
 
@@ -231,9 +199,11 @@ class WorkNotificationProducer {
     );
   }
 
-  /// The one scheduled-run decision, taken at the end of any turn carrying
-  /// the run id. Tasks are scoped by that exact id, so another run's still-
-  /// running task in the same conversation never defers or decides this one.
+  /// The one scheduled-run decision, taken at the end of the LAST turn
+  /// carrying the run id: that turn answered -> `scheduled_result`, that
+  /// turn ended by an error -> `failed`. While work of this exact run is
+  /// still open the decision waits for the next carrying turn; a task's own
+  /// status never decides the kind.
   void _decideScheduledRun({
     required String sessionId,
     required WorkNotificationAttribution attribution,
@@ -242,13 +212,9 @@ class WorkNotificationProducer {
     final runId = attribution.scheduleRunId;
     if (runId == null || runId.isEmpty) return;
     if (_decidedScheduleRuns.contains(runId)) return;
-    final taskState = _scheduledRunTaskState(sessionId, runId);
-    if (taskState == ScheduledRunTaskState.active) return;
+    if (_hasOpenRunWork(sessionId, runId)) return;
     _decidedScheduleRuns.add(runId);
-    if (taskState == ScheduledRunTaskState.stopped) return;
-    final succeeded =
-        outcome != WorkNotificationOutcome.failed &&
-        taskState != ScheduledRunTaskState.failed;
+    final succeeded = outcome != WorkNotificationOutcome.failed;
     final applied =
         _onScheduledRunTerminal?.call(
           sessionId: sessionId,

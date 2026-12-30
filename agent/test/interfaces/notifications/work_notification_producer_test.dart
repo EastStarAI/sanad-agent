@@ -1,6 +1,11 @@
 import 'dart:async';
 
 import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/scheduling/schedule_run_recorder.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
@@ -61,8 +66,7 @@ final class _Harness {
       hasRunningBackgroundTasks: (_) => runningBackgroundTasks,
       hasPendingBackgroundDelivery: (_) => pendingDelivery,
       sessionOrigin: (_) => originForBackground ? origin : null,
-      scheduledRunTaskState: (sessionId, runId) =>
-          scheduledTaskStates[runId] ?? ScheduledRunTaskState.none,
+      hasOpenRunWork: (sessionId, runId) => openRuns.contains(runId),
       onScheduledRunTerminal:
           ({
             required String sessionId,
@@ -82,7 +86,7 @@ final class _Harness {
   final ClientInstanceProfiles profiles = ClientInstanceProfiles();
   final Map<String, String> sessionTitles = {'session-1': 'Fix the build'};
 
-  final Map<String, ScheduledRunTaskState> scheduledTaskStates = {};
+  final Set<String> openRuns = {};
   final List<({String runId, bool succeeded})> terminalizedRuns = [];
   bool terminalizeApplies = true;
 
@@ -278,84 +282,191 @@ void main() {
       expect(harness.dispatches, isEmpty);
     });
 
-    group('scheduled decision at turn end (run-scoped)', () {
-      WorkNotificationAttribution scheduledFor(String runId) =>
-          WorkNotificationAttribution.scheduled(
-            scheduleId: 'sched-1',
-            scheduleRunId: runId,
-          );
+    group('scheduled decision at turn end (real store)', () {
+      late AgentStateDatabase state;
+      late PersistedRuntimeStateRepository persisted;
+      late ScheduleRunRecorder recorder;
+      late _Harness harness;
+      late WorkNotificationProducer producer;
+
+      setUp(() {
+        state = AgentStateDatabase.inMemory();
+        persisted = PersistedRuntimeStateRepository.fromState(state);
+        state.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('session-1', 'gpt-4o', '2026-01-01', '2026-01-01')",
+        );
+        recorder = ScheduleRunRecorder(db: SessionDB.fromState(state));
+        harness = _Harness();
+        producer = WorkNotificationProducer(
+          dispatcher: harness.dispatcher,
+          hasQueuedEvents: (_) => false,
+          isSessionBusy: (_) => false,
+          hasRunningBackgroundTasks: (_) => false,
+          hasPendingBackgroundDelivery: (_) => false,
+          hasOpenRunWork: (sessionId, runId) =>
+              hasOpenRunWorkFor(persisted.backgroundTasks, sessionId, runId),
+          onScheduledRunTerminal:
+              ({
+                required String sessionId,
+                required String scheduleId,
+                required String runId,
+                required bool succeeded,
+              }) => terminalizeScheduledRunRow(
+                persisted: persisted,
+                recorder: recorder,
+                sessionId: sessionId,
+                scheduleId: scheduleId,
+                runId: runId,
+                succeeded: succeeded,
+              ),
+        );
+      });
+
+      tearDown(() => state.dispose());
+
+      String startRun(String runId) {
+        recorder.startRun(
+          id: runId,
+          scheduleId: 'sched-1',
+          // Inside the 90-day retention window, or the row is pruned with
+          // the write and no decision can ever apply to it.
+          runAt: DateTime.now().toUtc().subtract(const Duration(minutes: 1)),
+          trigger: ScheduledTaskRunTrigger.scheduled,
+        );
+        return runId;
+      }
+
+      void insertTask(
+        String taskId,
+        String runId,
+        BackgroundToolTaskStatus status,
+      ) {
+        persisted.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: 'session-1',
+            toolCallId: 'call-$taskId',
+            toolName: 'shell',
+            runId: 'turn-run',
+            generation: 1,
+            status: status,
+            attribution: WorkNotificationAttribution.scheduled(
+              scheduleId: 'sched-1',
+              scheduleRunId: runId,
+            ),
+            movedAt: DateTime.utc(2026, 1, 2),
+            createdAt: DateTime.utc(2026, 1, 2),
+            updatedAt: DateTime.utc(2026, 1, 2),
+          ),
+        );
+      }
+
+      void markDelivered(String taskId) {
+        persisted.backgroundTasks.transition(
+          taskId: taskId,
+          to: BackgroundToolTaskStatus.delivered,
+          resultMessageId: 'background:$taskId',
+        );
+      }
 
       void endTurn(
-        _Harness harness,
         String runId, {
         WorkNotificationOutcome outcome = WorkNotificationOutcome.completed,
+        WorkNotificationProducer? producerOverride,
       }) {
-        harness.producer.onTurnEnded(
+        (producerOverride ?? producer).onTurnEnded(
           sessionId: 'session-1',
           requestId: runId,
           outcome: outcome,
-          attribution: scheduledFor(runId),
+          attribution: WorkNotificationAttribution.scheduled(
+            scheduleId: 'sched-1',
+            scheduleRunId: runId,
+          ),
           origin: _Harness.origin,
         );
       }
 
-      test('completed turn with no run tasks decides scheduled_result once', () {
-        final harness = _Harness();
-        endTurn(harness, 'run-1');
-        endTurn(harness, 'run-1');
+      test('failed command, normal wake reply: one scheduled_result', () {
+        startRun('run-1');
+        insertTask('task-1', 'run-1', BackgroundToolTaskStatus.error);
+        // The wake turn is the last turn carrying the run; delivery already
+        // marked the task delivered, so no work of the run is open.
+        markDelivered('task-1');
+        endTurn('run-1');
         expect(harness.dispatchedKinds, <String>['scheduled_result']);
-        expect(harness.terminalizedRuns, [(runId: 'run-1', succeeded: true)]);
+        expect(
+          recorder.scheduleIdOfRun('run-1'),
+          'sched-1',
+          reason: 'the run row terminalized over the real store',
+        );
+        endTurn('run-1');
+        expect(harness.dispatchedKinds, hasLength(1));
       });
 
-      test('still-active task of the same run defers; another run decides', () {
-        final harness = _Harness();
-        harness.scheduledTaskStates['run-1'] = ScheduledRunTaskState.active;
-        endTurn(harness, 'run-1');
+      test('two runs in one conversation decide independently', () {
+        startRun('run-1');
+        startRun('run-2');
+        insertTask('task-1', 'run-1', BackgroundToolTaskStatus.done);
+        // Run 1 still has open (undelivered) work: its turn end decides
+        // nothing yet, even though the task itself finished.
+        endTurn('run-1');
         expect(harness.dispatches, isEmpty);
-        expect(harness.terminalizedRuns, isEmpty);
-
-        // An older run's still-running task must not block this run.
-        endTurn(harness, 'run-2');
+        // Run 2 has no open work and decides now.
+        endTurn('run-2');
         expect(harness.dispatchedKinds, <String>['scheduled_result']);
-
-        // The wake turn of run-1 decides once the task settles.
-        harness.scheduledTaskStates['run-1'] =
-            ScheduledRunTaskState.completed;
-        endTurn(harness, 'run-1');
+        // Run 1's task settles; its wake turn decides.
+        markDelivered('task-1');
+        endTurn('run-1');
         expect(harness.dispatchedKinds, <String>[
           'scheduled_result',
           'scheduled_result',
         ]);
       });
 
-      test('failed turn and errored task decide failed', () {
-        final harness = _Harness();
-        harness.scheduledTaskStates['run-1'] = ScheduledRunTaskState.failed;
-        endTurn(harness, 'run-1');
-        endTurn(
-          harness,
-          'run-2',
-          outcome: WorkNotificationOutcome.failed,
+      test('restart between task end and wake: exactly one, then none', () {
+        startRun('run-1');
+        insertTask('task-1', 'run-1', BackgroundToolTaskStatus.error);
+        markDelivered('task-1');
+        endTurn('run-1');
+        expect(harness.dispatchedKinds, <String>['scheduled_result']);
+
+        // A fresh producer (restarted daemon) over the same store must not
+        // announce the already-decided run again.
+        final restarted = _Harness();
+        final restartedProducer = WorkNotificationProducer(
+          dispatcher: restarted.dispatcher,
+          hasQueuedEvents: (_) => false,
+          isSessionBusy: (_) => false,
+          hasRunningBackgroundTasks: (_) => false,
+          hasPendingBackgroundDelivery: (_) => false,
+          hasOpenRunWork: (sessionId, runId) =>
+              hasOpenRunWorkFor(persisted.backgroundTasks, sessionId, runId),
+          onScheduledRunTerminal:
+              ({
+                required String sessionId,
+                required String scheduleId,
+                required String runId,
+                required bool succeeded,
+              }) => terminalizeScheduledRunRow(
+                persisted: persisted,
+                recorder: recorder,
+                sessionId: sessionId,
+                scheduleId: scheduleId,
+                runId: runId,
+                succeeded: succeeded,
+              ),
         );
-        expect(harness.dispatchedKinds, <String>['failed', 'failed']);
-        expect(harness.terminalizedRuns, [
-          (runId: 'run-1', succeeded: false),
-          (runId: 'run-2', succeeded: false),
-        ]);
+        endTurn('run-1', producerOverride: restartedProducer);
+        expect(restarted.dispatches, isEmpty);
       });
 
-      test('a user-stopped task decides nothing', () {
-        final harness = _Harness();
-        harness.scheduledTaskStates['run-1'] = ScheduledRunTaskState.stopped;
-        endTurn(harness, 'run-1');
-        expect(harness.dispatches, isEmpty);
-        expect(harness.terminalizedRuns, isEmpty);
-      });
-
-      test('an already-terminalized run never announces again', () {
-        final harness = _Harness()..terminalizeApplies = false;
-        endTurn(harness, 'run-1');
-        expect(harness.dispatches, isEmpty);
+      test('a failed last turn decides failed', () {
+        startRun('run-1');
+        insertTask('task-1', 'run-1', BackgroundToolTaskStatus.done);
+        markDelivered('task-1');
+        endTurn('run-1', outcome: WorkNotificationOutcome.failed);
+        expect(harness.dispatchedKinds, <String>['failed']);
       });
     });
 

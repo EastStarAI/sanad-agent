@@ -272,6 +272,19 @@ void setupDI() {
               attribution: attribution,
             );
           },
+      onScheduledRunCovered:
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+          }) => terminalizeScheduledRunRow(
+            persisted: getIt<PersistedRuntimeStateRepository>(),
+            recorder: getIt<CronScheduler>().runRecorder,
+            sessionId: sessionId,
+            scheduleId: scheduleId,
+            runId: runId,
+            succeeded: true,
+          ),
     ),
   );
   // Configured SessionStart hooks: one process-wide owner keeps the
@@ -349,6 +362,19 @@ void setupDI() {
           getIt<SessionRunOrchestrator>().isSessionBusy(sessionId),
       hasQueuedEvents: (sessionId) =>
           getIt<SessionRunOrchestrator>().hasQueuedEvents(sessionId),
+      onScheduledRunCovered:
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+          }) => terminalizeScheduledRunRow(
+            persisted: getIt<PersistedRuntimeStateRepository>(),
+            recorder: getIt<CronScheduler>().runRecorder,
+            sessionId: sessionId,
+            scheduleId: scheduleId,
+            runId: runId,
+            succeeded: true,
+          ),
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(
@@ -805,7 +831,7 @@ void setupDI() {
       sessionOrigin: (sessionId) => getIt.isRegistered<PlatformRuntimeBridge>()
           ? getIt<PlatformRuntimeBridge>().sessionOrigin(sessionId)
           : null,
-      scheduledRunTaskState: (sessionId, runId) => scheduledRunTaskStateFor(
+      hasOpenRunWork: (sessionId, runId) => hasOpenRunWorkFor(
         getIt<PersistedRuntimeStateRepository>().backgroundTasks,
         sessionId,
         runId,

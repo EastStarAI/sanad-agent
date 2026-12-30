@@ -55,13 +55,7 @@ void notifyWorkTurnEnded({
     return;
   }
   final persisted = getIt<PersistedRuntimeStateRepository>();
-  final taskState = scheduledRunTaskStateFor(
-    persisted.backgroundTasks,
-    event.sessionId,
-    runId,
-  );
-  if (taskState == ScheduledRunTaskState.active ||
-      taskState == ScheduledRunTaskState.stopped) {
+  if (hasOpenRunWorkFor(persisted.backgroundTasks, event.sessionId, runId)) {
     return;
   }
   terminalizeScheduledRunRow(
@@ -70,8 +64,6 @@ void notifyWorkTurnEnded({
     sessionId: event.sessionId,
     scheduleId: attribution.scheduleId ?? '',
     runId: runId,
-    succeeded:
-        outcome != WorkNotificationOutcome.failed &&
-        taskState != ScheduledRunTaskState.failed,
+    succeeded: outcome != WorkNotificationOutcome.failed,
   );
 }

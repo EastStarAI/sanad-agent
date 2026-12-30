@@ -59,6 +59,12 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required WorkNotificationAttribution attribution,
   })?
   _onTaskSettledNotification;
+  final void Function({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+  })?
+  _onScheduledRunCovered;
   final Logger _logger = Logger('BackgroundResultDelivery');
 
   final Map<String, List<_PendingResult>> _pending = {};
@@ -90,6 +96,12 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       required WorkNotificationAttribution attribution,
     })?
     onTaskSettledNotification,
+    void Function({
+      required String sessionId,
+      required String scheduleId,
+      required String runId,
+    })?
+    onScheduledRunCovered,
   }) : _repository = repository,
        _serialize = serializeOperation,
        _runnerFor = runnerFor,
@@ -101,7 +113,8 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
        _startWake = startWake,
        _retryAfterCompaction = retryAfterCompaction,
        _publishFamilyEvent = publishFamilyEvent,
-       _onTaskSettledNotification = onTaskSettledNotification;
+       _onTaskSettledNotification = onTaskSettledNotification,
+       _onScheduledRunCovered = onScheduledRunCovered;
 
   @override
   void onTaskSettled(
@@ -212,6 +225,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       while (true) {
         String? wakeId;
         var wakeAttribution = WorkNotificationAttribution.user;
+        final scheduledDelivered = <WorkNotificationAttribution>[];
         var deliveredIdle = false;
         while (true) {
           final wake = await _serialize(
@@ -219,6 +233,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
             () => _deliverInChain(sessionId),
           );
           if (wake != null) deliveredIdle = true;
+          scheduledDelivered.addAll(wake?.scheduledAttributions ?? const []);
           if (wakeId == null && wake?.wakeId != null) {
             wakeAttribution = wake!.attribution;
           }
@@ -229,7 +244,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           if (wake == null) break;
           if (_pending[sessionId]?.isEmpty ?? true) break;
         }
-        if (deliveredIdle) await _wake(sessionId, wakeId, wakeAttribution);
+        if (deliveredIdle) {
+          await _wake(sessionId, wakeId, wakeAttribution, scheduledDelivered);
+        }
         if (!_followUp.remove(sessionId)) break;
       }
     } finally {
@@ -248,18 +265,37 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     String sessionId,
     String? wakeId,
     WorkNotificationAttribution attribution,
+    List<WorkNotificationAttribution> scheduledDelivered,
   ) async {
+    // A scheduled run whose result this round delivered inside another turn
+    // (busy, queued, or a wake carrying a different run) is covered by that
+    // turn's own outcome: close it silently instead of leaving it running.
+    void coverExcept(String? carriedRunId) {
+      for (final scheduled in scheduledDelivered) {
+        final runId = scheduled.scheduleRunId;
+        if (runId == null || runId.isEmpty || runId == carriedRunId) continue;
+        _onScheduledRunCovered?.call(
+          sessionId: sessionId,
+          scheduleId: scheduled.scheduleId ?? '',
+          runId: runId,
+        );
+      }
+    }
+
     if (_isSessionBusy(sessionId)) {
       // A turn already started while the entries were written; its next
       // request reads them from history, so no second wake is started.
+      coverExcept(null);
       _drainQueue(sessionId);
       return;
     }
     if (_hasQueued(sessionId)) {
+      coverExcept(null);
       _drainQueue(sessionId);
       return;
     }
     if (wakeId == null) return;
+    coverExcept(attribution.scheduleRunId);
     await _startWake(sessionId, wakeId, attribution);
   }
 
@@ -298,6 +334,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final idleRunner = active == null ? _runnerFor(sessionId) : null;
     String? wakeId;
     var wakeAttribution = WorkNotificationAttribution.user;
+    final scheduledAttributions = <WorkNotificationAttribution>[];
     var deliveredIdle = false;
     for (final item in deliverable) {
       final message = _secondEntry(item);
@@ -309,6 +346,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
               _markDelivered(item.record.taskId, message);
               _removePending(sessionId, item.pending);
               _publishEntry(sessionId, message);
+              // Delivered inside the active turn: no wake will carry this
+              // run, so its row closes covered by that turn's outcome.
+              _coverScheduled(sessionId, _itemAttribution(item));
             },
           );
           continue;
@@ -322,14 +362,17 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         // the cause is known in memory from the settlement and, after a
         // restart, from the record's cancel reason. A model stop, a self
         // finish, a failure and a timeout all keep their wake.
+        final itemAttribution = _itemAttribution(item);
         if (!item.pending.stoppedByUser && !item.record.stoppedByUser) {
-          if (wakeId == null) {
-            wakeAttribution = item.pending.task.attribution.isDefaultUser
-                ? (item.record.attribution ??
-                      item.pending.task.attribution)
-                : item.pending.task.attribution;
-          }
+          if (wakeId == null) wakeAttribution = itemAttribution;
           wakeId ??= _wakeId(item);
+          if (itemAttribution.isScheduled) {
+            scheduledAttributions.add(itemAttribution);
+          }
+        } else {
+          // A user stop earns no wake; a scheduled run it belonged to
+          // closes silently here instead of staying running.
+          _coverScheduled(sessionId, itemAttribution);
         }
       } catch (error) {
         _logger.warning(
@@ -337,7 +380,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         );
       }
     }
-    return deliveredIdle ? _WakeRequest(wakeId, wakeAttribution) : null;
+    return deliveredIdle
+        ? _WakeRequest(wakeId, wakeAttribution, scheduledAttributions)
+        : null;
   }
 
   void _removePending(String sessionId, _PendingResult pending) {
@@ -561,6 +606,23 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final flat = value.replaceAll(RegExp(r'\s+'), ' ').trim();
     return InteractiveRequestAnswer.boundedRequestText(flat, limit: 200);
   }
+
+  /// The attribution of one delivered item: the live task's own when it
+  /// knows more than the default, else the stored record's.
+  WorkNotificationAttribution _itemAttribution(_Deliverable item) =>
+      item.pending.task.attribution.isDefaultUser
+      ? (item.record.attribution ?? item.pending.task.attribution)
+      : item.pending.task.attribution;
+
+  void _coverScheduled(String sessionId, WorkNotificationAttribution attribution) {
+    final runId = attribution.scheduleRunId;
+    if (!attribution.isScheduled || runId == null || runId.isEmpty) return;
+    _onScheduledRunCovered?.call(
+      sessionId: sessionId,
+      scheduleId: attribution.scheduleId ?? '',
+      runId: runId,
+    );
+  }
 }
 
 class _PendingResult {
@@ -590,7 +652,7 @@ class _Deliverable {
 }
 
 class _WakeRequest {
-  const _WakeRequest(this.wakeId, this.attribution);
+  const _WakeRequest(this.wakeId, this.attribution, this.scheduledAttributions);
 
   /// Null when the round delivered idle entries but every one was a user
   /// stop: history is written, and only a waiting queue still drains.
@@ -599,4 +661,8 @@ class _WakeRequest {
   /// The origin of the work whose task this wake continues, so the wake
   /// turn decides notifications from the same value as the settlement.
   final WorkNotificationAttribution attribution;
+
+  /// Scheduled runs this round delivered idle: if the wake is discarded or
+  /// carries another run, these close covered by the turn that reads them.
+  final List<WorkNotificationAttribution> scheduledAttributions;
 }

@@ -52,6 +52,12 @@ class BackgroundTaskRestartReconciler {
   final BackgroundWakeStarter _startWake;
   final bool Function(String sessionId) _isSessionBusy;
   final bool Function(String sessionId) _hasQueuedEvents;
+  final void Function({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+  })?
+  _onScheduledRunCovered;
 
   final List<_SettledRecord> _settled = [];
   final List<BackgroundToolTaskRecord> _wakeNeeded = [];
@@ -68,8 +74,15 @@ class BackgroundTaskRestartReconciler {
     required BackgroundWakeStarter startWake,
     required bool Function(String sessionId) isSessionBusy,
     required bool Function(String sessionId) hasQueuedEvents,
+    void Function({
+      required String sessionId,
+      required String scheduleId,
+      required String runId,
+    })?
+    onScheduledRunCovered,
     ProcessTreeTerminator terminate = ProcessTreeController.terminatePersisted,
-  }) : _repository = repository,
+  }) : _onScheduledRunCovered = onScheduledRunCovered,
+       _repository = repository,
        _delivery = delivery,
        _activeWorkItemFor = activeWorkItemFor,
        _listSuspendedCheckpoints = listSuspendedCheckpoints,
@@ -264,8 +277,24 @@ class BackgroundTaskRestartReconciler {
 
   Future<void> _wakeIfIdle(BackgroundToolTaskRecord record) async {
     try {
-      if (_isSessionBusy(record.sessionId)) return;
-      if (_hasQueuedEvents(record.sessionId)) return;
+      if (_isSessionBusy(record.sessionId) ||
+          _hasQueuedEvents(record.sessionId)) {
+        // Another turn will read this entry instead of a wake carrying the
+        // run: close a scheduled run covered, never leave it running.
+        final attribution = record.attribution;
+        final runId = attribution?.scheduleRunId;
+        if (attribution != null &&
+            attribution.isScheduled &&
+            runId != null &&
+            runId.isNotEmpty) {
+          _onScheduledRunCovered?.call(
+            sessionId: record.sessionId,
+            scheduleId: attribution.scheduleId ?? '',
+            runId: runId,
+          );
+        }
+        return;
+      }
       await _startWake(
         record.sessionId,
         'background-wake:${record.taskId}',

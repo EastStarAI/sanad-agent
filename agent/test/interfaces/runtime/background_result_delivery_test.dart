@@ -12,9 +12,12 @@ import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/scheduling/schedule_run_recorder.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/blocked_request_replacement_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_command_outcome_publisher.dart';
@@ -108,6 +111,19 @@ void main() {
             settledNotifications.add('$sessionId:$taskId');
             settledAttributions.add(attribution);
           },
+      onScheduledRunCovered:
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+          }) => terminalizeScheduledRunRow(
+            persisted: persisted,
+            recorder: ScheduleRunRecorder(db: SessionDB.fromState(state)),
+            sessionId: sessionId,
+            scheduleId: scheduleId,
+            runId: runId,
+            succeeded: true,
+          ),
     );
   });
 
@@ -142,6 +158,7 @@ void main() {
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.done,
     String toolName = 'shell',
     String? cancelReason,
+    WorkNotificationAttribution? attribution,
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
@@ -153,6 +170,7 @@ void main() {
         generation: 1,
         status: status,
         cancelReason: cancelReason,
+        attribution: attribution,
         movedAt: DateTime.utc(2026, 12, 23),
         createdAt: DateTime.utc(2026, 12, 23),
         updatedAt: DateTime.utc(2026, 12, 23),
@@ -848,6 +866,79 @@ void main() {
     expect(wakes, ['background-wake:task-cli']);
     expect(wakeAttributions, hasLength(1));
     expect(wakeAttributions.single.isCli, isTrue);
+  });
+
+  group('scheduled run covered by another turn', () {
+    final scheduledRun = WorkNotificationAttribution.scheduled(
+      scheduleId: 'sched-1',
+      scheduleRunId: 'run-x',
+    );
+
+    void startScheduledRun() {
+      ScheduleRunRecorder(db: SessionDB.fromState(state)).startRun(
+        id: 'run-x',
+        scheduleId: 'sched-1',
+        runAt: DateTime.utc(2026, 12, 23),
+        trigger: ScheduledTaskRunTrigger.scheduled,
+      );
+    }
+
+    ScheduledTaskRunStatus runStatus() =>
+        SessionDB.fromState(state).scheduledTaskRuns.getRun('run-x')!.status;
+
+    test('result inside a queued turn closes the run silently', () async {
+      startScheduledRun();
+      insertTask('task-x', attribution: scheduledRun);
+      queued = true;
+      delivery.onTaskSettled(
+        task('task-x', attribution: scheduledRun),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await delivery.retry(sessionId);
+
+      expect(wakes, isEmpty);
+      expect(drains, [sessionId]);
+      expect(runStatus(), ScheduledTaskRunStatus.succeeded);
+    });
+
+    test('a user-stopped task without a wake closes the run silently', () async {
+      startScheduledRun();
+      insertTask(
+        'task-x',
+        status: BackgroundToolTaskStatus.cancelled,
+        cancelReason: 'userStop',
+        attribution: scheduledRun,
+      );
+      final stopped = task('task-x', attribution: scheduledRun);
+      await stopped.cancellationScope.cancel(
+        reason: RunCancellationReason.userStop,
+      );
+      delivery.onTaskSettled(
+        stopped,
+        ToolExecutionResult.text('cancelled', isError: true),
+        BackgroundToolTaskStatus.cancelled,
+      );
+      await delivery.retry(sessionId);
+
+      expect(wakes, isEmpty);
+      expect(runStatus(), ScheduledTaskRunStatus.succeeded);
+    });
+
+    test('a wake carrying the run leaves it for the turn-end decision', () async {
+      startScheduledRun();
+      insertTask('task-x', attribution: scheduledRun);
+      delivery.onTaskSettled(
+        task('task-x', attribution: scheduledRun),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await delivery.retry(sessionId);
+
+      expect(wakes, ['background-wake:task-x']);
+      expect(wakeAttributions.single.scheduleRunId, 'run-x');
+      expect(runStatus(), ScheduledTaskRunStatus.running);
+    });
   });
 
   test('a background task stopped by the user requests no done notification', () async {
