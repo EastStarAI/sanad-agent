@@ -114,7 +114,7 @@ SanadDevCliInvocation? parseSanadDevInvocation(List<String> args) {
   bool internalBackgroundMode = false;
   bool forceRestart = false;
   bool fix = false;
-  int restartTimeoutSeconds = 60;
+  int restartTimeoutSeconds = 120;
   String device = _defaultDesktopDevice();
   String configPath = defaultSanadDevClientConfig;
   String? clientInstanceSlot;

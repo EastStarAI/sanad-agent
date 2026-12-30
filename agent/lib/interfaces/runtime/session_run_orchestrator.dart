@@ -28,6 +28,7 @@ import 'session_send_admission_coordinator.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 import 'session_recovery_send_router.dart';
+import 'resume_suspended_result.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
 import 'session_restart_checkpoint_manager.dart';
@@ -59,8 +60,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   // cleanup timeout is owned by SessionStopCoordinator (a test may shorten it).
   static const controlledRestartCheckpointTimeout =
       SessionRestartCheckpointManager.controlledRestartCheckpointTimeout;
-  static const providerRestartCancellationTimeout =
-      SessionRestartCheckpointManager.providerRestartCancellationTimeout;
   static const controlledRestartCheckpointPollInterval =
       SessionRestartCheckpointManager.controlledRestartCheckpointPollInterval;
   final Duration runStopCleanupTimeout;
@@ -631,6 +630,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   Future<void> interruptProviderRequestsForRestart(
     Iterable<ControlledRestartBlocker> blockers,
   ) => _restartManager.interruptProviderRequestsForRestart(blockers);
+
+  /// Stops tools a restart deadline found running; held starts report not run.
+  Future<void> quiesceToolsForRestart({
+    Iterable<ControlledRestartBlocker> stopBlockers = const [],
+    String? requesterSessionId,
+  }) => _restartManager.quiesceToolsForRestart(
+    stopBlockers: stopBlockers,
+    requesterSessionId: requesterSessionId,
+  );
 
   /// Stops all daemon-owned work before a controlled restart. Each session is
   /// stopped through [requestStop], so a subclass override still applies.
@@ -1263,12 +1271,4 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _turnExecutor.activeRuns.clear();
     _responseController.close();
   }
-}
-
-enum ResumeSuspendedResult {
-  claimed,
-  alreadyResuming,
-  missing,
-  restartDraining,
-  unsafeCheckpoint,
 }

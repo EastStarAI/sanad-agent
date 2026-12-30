@@ -9,6 +9,7 @@ import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordina
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/resume_suspended_result.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 
