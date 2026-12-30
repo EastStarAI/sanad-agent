@@ -640,6 +640,75 @@ void main() {
     });
   });
 
+  group('Android plugin fallback', () {
+    const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(pluginChannel, null);
+    });
+
+    test('shows no approval buttons', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(pluginChannel, (call) async {
+        calls.add(call);
+        return call.method == 'initialize' ? true : null;
+      });
+
+      final adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
+      await adapter.initialize();
+      await adapter.show(
+        _request(
+          actions: <NotificationPresentationAction>[
+            _action(NotificationAction.approvalActions[0]),
+            _action(NotificationAction.approvalActions[2]),
+          ],
+        ),
+      );
+
+      final show = calls.singleWhere((call) => call.method == 'show');
+      final specifics = Map<String, Object?>.from((show.arguments as Map)['platformSpecifics'] as Map);
+      expect(
+        specifics['actions'] ?? const <Object?>[],
+        isEmpty,
+        reason: 'the unverified plugin fallback must not offer a decision',
+      );
+    });
+
+    test('an action only opens the conversation, never answers an approval', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(pluginChannel, (call) async {
+        return call.method == 'initialize' ? true : null;
+      });
+      final delivered = <NotificationPlatformResponse>[];
+      final adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
+      await adapter.initialize(onResponse: delivered.add);
+
+      final encoded = pluginChannel.codec.encodeMethodCall(
+        MethodCall('didReceiveNotificationResponse', <String, Object?>{
+          'notificationResponseType': 1,
+          'notificationId': 7,
+          'actionId': NotificationAction.allowOnceId,
+          'payload': '{"session_id":"s1","request_id":"r1"}',
+        }),
+      );
+      await messenger.handlePlatformMessage(pluginChannel.name, encoded, (_) {});
+      await Future<void>.delayed(Duration.zero);
+
+      expect(delivered, hasLength(1));
+      expect(
+        delivered.single.actionId,
+        isNull,
+        reason: 'a fallback action has no proof of source, so it only opens the conversation',
+      );
+      expect(delivered.single.data, isEmpty);
+    });
+  });
+
   group('Android shared ask identity', () {
     const pushChannel = MethodChannel('com.eaststarai.sanad/mobilePush');
     const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');

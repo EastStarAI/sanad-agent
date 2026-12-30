@@ -303,7 +303,12 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
   }
 
   void _handleResponse(NotificationResponse response) {
-    _onResponse?.call(responseFrom(response));
+    final mapped = responseFrom(response);
+    // The Android plugin fallback carries no proof of source, so its action
+    // only opens the conversation; approval buttons are never offered there.
+    _onResponse?.call(
+      _isAndroid ? NotificationPlatformResponse(payload: mapped.payload) : mapped,
+    );
   }
 
   @override
@@ -629,15 +634,6 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
       category: AndroidNotificationCategory.message,
       groupKey: request.threadId,
       tag: request.tag,
-      actions: <AndroidNotificationAction>[
-        for (final action in request.actions)
-          AndroidNotificationAction(
-            action.id,
-            action.label,
-            showsUserInterface: true,
-            cancelNotification: true,
-          ),
-      ],
     );
   }
 

@@ -480,10 +480,12 @@ command; no new authorization path exists for mobile.
   ask-copy `PendingIntent`s, compared in constant time and never logged); a
   missing or wrong secret takes no action and at most reaches the push path's
   plain `open`, while an Allow/Deny press with the right secret cancels its own
-  `(tag, 0)` entry at once. Plugin fallback intents (`SELECT_NOTIFICATION` with
-  `payload`/`actionId` and no `sanad_envelope`) still reach the plugin
-  untouched because its `PendingIntent`s cannot carry this secret; moving
-  plugin fallback decisions off the exported activity remains tracked.
+  `(tag, 0)` entry at once. Plugin fallback intents without `sanad_envelope`
+  still reach the plugin unchanged. The fallback offers no approval buttons.
+  In a running Client, Dart ignores the action and can only request navigation;
+  a cold fallback tap launches the app but does not open the conversation.
+  Legacy foreground-action intents can still dismiss a tray entry in the
+  plugin before Dart sees them; they cannot answer an ask.
 - **Early token & sign-out status:** An `onNewToken` callback fired before the
   first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
   SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal
