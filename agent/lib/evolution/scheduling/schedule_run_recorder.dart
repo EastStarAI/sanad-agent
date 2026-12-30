@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import '../../core/secrets_redactor.dart';
 import '../db/message_history_identity.dart';
 import '../db/persisted_runtime_state_repository.dart';
+import '../db/runtime/background_tool_task_repository.dart';
 import '../db/session_db.dart';
 import '../models/session_execution_snapshot.dart';
 
@@ -299,6 +300,10 @@ enum ScheduleRunTurnOutcome {
   /// The turn was cancelled, stopped, or failed.
   failed,
 
+  /// The user stopped the run: no notification and no failure accounting.
+  /// A cancelled work item with no failure notice is a stop, never an error.
+  stopped,
+
   /// Nothing durable is known about the turn any more.
   unknown,
 }
@@ -347,20 +352,64 @@ class ScheduleRunObserver {
   ) {
     if (persistedState == null) return ScheduleRunTurnOutcome.completed;
     final item = persistedState.workItems.findByRequestId(sessionId, runId);
+    final notice = persistedState.notices.findNotice(sessionId);
+    final failedNotice =
+        notice != null &&
+        (notice.requestId == runId || notice.runId == runId);
     if (item != null) {
       if (item.state == SessionWorkState.completed) {
-        return ScheduleRunTurnOutcome.completed;
+        return _scheduledContinuationOutcome(
+              persistedState,
+              sessionId,
+              since: item.createdAt,
+            ) ??
+            ScheduleRunTurnOutcome.completed;
       }
       if (item.state == SessionWorkState.cancelled) {
-        return ScheduleRunTurnOutcome.failed;
+        // A user stop cancels the work item without a failure notice; an
+        // exhausted error leaves one. Stop is distinct from failure.
+        return failedNotice
+            ? ScheduleRunTurnOutcome.failed
+            : ScheduleRunTurnOutcome.stopped;
       }
       return ScheduleRunTurnOutcome.active;
     }
-    final notice = persistedState.notices.findNotice(sessionId);
-    if (notice != null && (notice.requestId == runId || notice.runId == runId)) {
-      return ScheduleRunTurnOutcome.failed;
+    if (failedNotice) return ScheduleRunTurnOutcome.failed;
+    return _scheduledContinuationOutcome(persistedState, sessionId) ??
+        ScheduleRunTurnOutcome.completed;
+  }
+
+  /// The still-unfinished or errored background work this run's turn left
+  /// behind, read from the tasks' own durable attribution. A running task
+  /// keeps the run active (its wake is the real end); an errored one makes
+  /// the run's final outcome a failure. Null when no scheduled task of this
+  /// session is unfinished or errored.
+  static ScheduleRunTurnOutcome? _scheduledContinuationOutcome(
+    PersistedRuntimeStateRepository persistedState,
+    String sessionId, {
+    DateTime? since,
+  }) {
+    final tasks = persistedState.backgroundTasks;
+    final scheduled = tasks
+        .findTasksForSession(sessionId)
+        .where(
+          (task) =>
+              (task.attribution?.isScheduled ?? false) &&
+              (since == null || !task.createdAt.isBefore(since)),
+        );
+    for (final task in scheduled) {
+      if (!task.status.isTerminal) {
+        return ScheduleRunTurnOutcome.active;
+      }
     }
-    return ScheduleRunTurnOutcome.completed;
+    for (final task in scheduled) {
+      if (task.status == BackgroundToolTaskStatus.error ||
+          task.status == BackgroundToolTaskStatus.timedOut ||
+          task.status == BackgroundToolTaskStatus.interrupted) {
+        return ScheduleRunTurnOutcome.failed;
+      }
+    }
+    return null;
   }
 
   /// Runs started and not yet resolved.
@@ -499,6 +548,12 @@ class ScheduleRunObserver {
             succeeded: false,
           );
         }
+      case ScheduleRunTurnOutcome.stopped:
+        // The user stopped the run: no notification, and no failure row
+        // (no run status counts a stop, and recording one would poison the
+        // consecutive-failure accounting). The pending entry is already
+        // removed above; the row is left as the stop left it.
+        break;
       case ScheduleRunTurnOutcome.active:
         _pending[runId] = pending;
     }

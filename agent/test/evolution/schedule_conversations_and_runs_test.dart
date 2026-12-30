@@ -6,6 +6,10 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_run_repository.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
@@ -524,6 +528,92 @@ void main() {
       expect(secondRun.status, ScheduledTaskRunStatus.succeeded);
       expect(secondRun.durationMs, duration);
       expect(secondRun.error, isNull);
+    });
+
+    group('durable outcome lookup (stop and continuation)', () {
+      late AgentStateDatabase state;
+      late PersistedRuntimeStateRepository persisted;
+      const sessionId = 'sched-outcome-session';
+
+      setUp(() {
+        state = AgentStateDatabase.inMemory();
+        persisted = PersistedRuntimeStateRepository.fromState(state);
+        state.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', '2026-01-01', '2026-01-01')",
+        );
+      });
+
+      tearDown(() => state.dispose());
+
+      void insertItem(String runId, SessionWorkState itemState) {
+        persisted.workItems.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-$runId',
+            sessionId: sessionId,
+            requestId: runId,
+            sequence: 1,
+            attempt: 0,
+            state: itemState,
+            createdAt: DateTime.utc(2026, 1, 1),
+            updatedAt: DateTime.utc(2026, 1, 1),
+          ),
+        );
+      }
+
+      void insertScheduledTask(
+        String taskId,
+        BackgroundToolTaskStatus status,
+      ) {
+        persisted.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: 'call-$taskId',
+            toolName: 'shell',
+            runId: 'turn-run',
+            generation: 1,
+            status: status,
+            attribution: WorkNotificationAttribution.scheduled(
+              scheduleId: 'sch-1',
+              scheduleRunId: 'run-1',
+            ),
+            movedAt: DateTime.utc(2026, 1, 2),
+            createdAt: DateTime.utc(2026, 1, 2),
+            updatedAt: DateTime.utc(2026, 1, 2),
+          ),
+        );
+      }
+
+      ScheduleRunTurnOutcome outcome(String runId) =>
+          ScheduleRunObserver.defaultLookupOutcome(
+            persisted,
+            sessionId,
+            runId,
+          );
+
+      test('a cancelled item with no failure notice is a stop, not a failure', () {
+        insertItem('run-1', SessionWorkState.cancelled);
+        expect(outcome('run-1'), ScheduleRunTurnOutcome.stopped);
+      });
+
+      test('a still-running scheduled task keeps the run active', () {
+        insertItem('run-1', SessionWorkState.completed);
+        insertScheduledTask('task-1', BackgroundToolTaskStatus.running);
+        expect(outcome('run-1'), ScheduleRunTurnOutcome.active);
+      });
+
+      test('an errored scheduled task makes the final outcome a failure', () {
+        insertItem('run-1', SessionWorkState.completed);
+        insertScheduledTask('task-1', BackgroundToolTaskStatus.error);
+        expect(outcome('run-1'), ScheduleRunTurnOutcome.failed);
+      });
+
+      test('a finished scheduled task leaves the run completed', () {
+        insertItem('run-1', SessionWorkState.completed);
+        insertScheduledTask('task-1', BackgroundToolTaskStatus.delivered);
+        expect(outcome('run-1'), ScheduleRunTurnOutcome.completed);
+      });
     });
 
     test('observer dispose cancels subscription and clears pending tracking', () async {
