@@ -1,4 +1,7 @@
 import 'package:meta/meta.dart';
+import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
+import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
@@ -56,6 +59,8 @@ class CompactionLifecycleEvent {
 
 /// Session-scoped compaction orchestration (Plan 53d).
 class CompactionCoordinator {
+  static final Logger _logger = Logger('CompactionCoordinator');
+
   final ContextCompactionEngine _engine;
   final CompactionBoundaryRepository _boundaries;
   final CompactionActivationService _activation;
@@ -250,6 +255,7 @@ class CompactionCoordinator {
       projectionRevision: request.projectionRevision,
       previousSummary: request.previousSummary,
       previousSourceRange: request.previousSourceRange,
+      preCompactInstructions: request.preCompactInstructions,
       targetRequestTokens: request.targetRequestTokens,
       thresholdRatio: request.thresholdRatio,
       targetRatio: request.targetRatio,
@@ -317,8 +323,50 @@ class CompactionCoordinator {
       // Inside the protected region: a throwing projection must still settle
       // the claimed row instead of stranding it as `started`.
       onClaimed?.call();
+      // PreCompact hooks run once for this claimed compaction, before the
+      // summary pass. Their output only augments that pass as additional
+      // instructions; it can never block the compaction (the hook service
+      // turns failures, timeouts, empty output, and Stop into no output),
+      // and a Stop that closed the scope here cancels the compaction.
+      var hookedRequest = engineRequest;
+      if (getIt.isRegistered<SessionStartHookService>()) {
+        final instructions = await getIt<SessionStartHookService>()
+            .runForPreCompact(
+              sessionId: engineRequest.sessionId,
+              trigger: PreCompactTrigger.fromCompaction(engineRequest.trigger),
+              compactionId: compactionId,
+              cancellationScope:
+                  engineRequest.providerRequestOptions.cancellationScope,
+            );
+        if (!_scopeOpen(engineRequest)) {
+          return _finalizeCancelled(
+            compactionId: compactionId,
+            trigger: request.trigger,
+          );
+        }
+        if (instructions != null && instructions.isNotEmpty) {
+          // Bound hook text to a small share of this summary request's
+          // token budget (and a character cap): oversized instructions are
+          // dropped with one warning and the fixed prompt alone carries the
+          // compaction, so hook output can never make recovery fail.
+          if (CompactionSummaryPrompt.additionalInstructionsFit(
+            instructions,
+            _engine.measurePressure(engineRequest).effectiveInputBudget,
+          )) {
+            hookedRequest = engineRequest.withPreCompactInstructions(
+              instructions,
+            );
+          } else {
+            _logger.warning(
+              'PreCompact instructions exceeded the summary budget for '
+              'this window and were dropped; compaction continues with '
+              'the fixed prompt alone.',
+            );
+          }
+        }
+      }
       final built = await _engine.buildCandidate(
-        engineRequest,
+        hookedRequest,
         force: force,
         preparedSelection: selection,
       );

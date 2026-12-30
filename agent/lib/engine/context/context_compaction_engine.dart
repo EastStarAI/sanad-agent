@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/llm_usage_snapshot.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
-import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
@@ -15,6 +13,7 @@ import 'package:sanad_agent/engine/llm_request_dumper.dart';
 import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.dart';
 
 import 'compaction_continuity_validator.dart';
+import 'compaction_engine_request.dart';
 import 'compaction_request_budget.dart';
 import 'compaction_summary_prompt.dart';
 import 'compaction_full_pass_fit.dart';
@@ -26,78 +25,8 @@ import 'confirmed_usage_receipt.dart';
 import 'request_pressure_evaluator.dart';
 import 'request_pressure_snapshot.dart';
 
-/// Engine input for one compaction attempt (Plan 53c).
-class CompactionEngineRequest {
-  final String compactionId;
-  final String sessionId;
-  final CompactionTrigger trigger;
-  final CompactionHistoryRevision sourceRevision;
-  final RouteSignature routeSignature;
-  final int contextWindowTokens;
-  final int? inputLimitTokens;
-  final ConfirmedInputUsageBaseline? confirmedInputUsage;
-  final RequestPressureSnapshot? preflightPressure;
-  final List<IndexedConversationMessage> timeline;
-  final String systemPrompt;
-  final String runtimeContext;
-  final List<Map<String, dynamic>> toolSchemas;
-  final List<Message>? providerProjection;
-  final List<ToolSchema> providerTools;
-  final LLMRequestOptions providerRequestOptions;
-  final int projectionRevision;
-  final CompactionInternalSummary? previousSummary;
-  final CompactionMessageRange? previousSourceRange;
-  /// Complete post-compaction request target over the full window `W`
-  /// (Task 118 Stage3A): `targetRatio × W`.
-  final int targetRequestTokens;
-  final double thresholdRatio;
-  final double? targetRatio;
+export 'compaction_engine_request.dart';
 
-  /// The active route's wire measurement of a provider projection, when the
-  /// route exposes one.
-  final CompactionWireMeter? wireMeter;
-
-  /// Shapes a projection for provider-receipt proof comparison the way the
-  /// persisted proof was produced, without dropping the volatile tail from the
-  /// complete-request measurement (card 814).
-  final CompactionProjectionNormalizer? normalizeProjection;
-
-  /// The model's output reservation from route capability (provider
-  /// metadata or models.dev) and where it came from, for the pre-send fit
-  /// check of the full summary pass. Settings win through
-  /// [LLMRequestOptions.maxOutputTokens].
-  final int? outputReservationTokens;
-  final String? outputReservationSource;
-
-  const CompactionEngineRequest({
-    required this.compactionId,
-    required this.sessionId,
-    required this.trigger,
-    required this.sourceRevision,
-    required this.routeSignature,
-    required this.contextWindowTokens,
-    this.inputLimitTokens,
-    this.confirmedInputUsage,
-    this.preflightPressure,
-    required this.timeline,
-    required this.systemPrompt,
-    required this.runtimeContext,
-    required this.toolSchemas,
-    this.providerProjection,
-    this.providerTools = const [],
-    this.providerRequestOptions = const LLMRequestOptions(),
-    this.projectionRevision = 0,
-    this.previousSummary,
-    this.previousSourceRange,
-    required this.targetRequestTokens,
-    this.thresholdRatio = 0.90,
-    this.targetRatio,
-    this.wireMeter,
-    this.normalizeProjection,
-    this.outputReservationTokens,
-    this.outputReservationSource,
-  });
-}
 
 /// Provider-neutral compaction engine (Plan 53c).
 class ContextCompactionEngine {
@@ -791,7 +720,9 @@ class ContextCompactionEngine {
         );
       }
       final immutableBase = summaryPassBase(base, request.previousSummary);
-      var instruction = CompactionSummaryPrompt.buildJsonInstruction();
+      var instruction = CompactionSummaryPrompt.buildJsonInstruction(
+        additionalInstructions: request.preCompactInstructions,
+      );
       final presend = await CompactionFullPassFit(
         fallbackOutputReservationTokens:
             _recoveryPolicy.fallbackOutputReservationTokens,
@@ -806,7 +737,7 @@ class ContextCompactionEngine {
         // provider reserves; it would be rejected or truncated, so go
         // straight to the bounded chunk/reduce recovery (Task 118b).
         return _generateRecoverySummary(
-          request: request,
+          originalRequest: request,
           provider: provider,
           source: prunedSource,
           anchors: anchors,
@@ -878,7 +809,7 @@ class ContextCompactionEngine {
           ));
           if (attempts == 0) {
             return _generateRecoverySummary(
-              request: request,
+              originalRequest: request,
               provider: provider,
               source: prunedSource,
               anchors: anchors,
@@ -916,6 +847,7 @@ class ContextCompactionEngine {
           ));
           if (attempts == 0) {
             instruction = CompactionSummaryPrompt.buildJsonInstruction(
+        additionalInstructions: request.preCompactInstructions,
               missingFields: ['valid JSON only; ${error.reason}'],
             );
             continue;
@@ -1049,6 +981,7 @@ class ContextCompactionEngine {
             ),
           ));
           instruction = CompactionSummaryPrompt.buildJsonInstruction(
+        additionalInstructions: request.preCompactInstructions,
             missingFields: continuity.missingAnchors,
           );
         } on FormatException catch (error) {
@@ -1075,6 +1008,7 @@ class ContextCompactionEngine {
             ),
           ));
           instruction = CompactionSummaryPrompt.buildJsonInstruction(
+        additionalInstructions: request.preCompactInstructions,
             missingFields: CompactionInternalSummary.requiredSectionKeys,
             typeMismatches: mismatch?.fields ?? const [],
           );
@@ -1104,6 +1038,7 @@ class ContextCompactionEngine {
     final promptPasses = CompactionSummaryPrompt.buildPasses(
       sourceMessages: prunedSource,
       previousSummary: request.previousSummary,
+      additionalInstructions: request.preCompactInstructions,
     );
     final rawParts = <String>[];
     for (final prompt in promptPasses) {
@@ -1188,7 +1123,7 @@ class ContextCompactionEngine {
   /// summary) are reduced in budget-packed batches until one summary remains.
   /// An overflowing chunk is split at most once.
   Future<_GeneratedSummary> _generateRecoverySummary({
-    required CompactionEngineRequest request,
+    required CompactionEngineRequest originalRequest,
     required ProviderProjectionCompactionSummarizer provider,
     required List<IndexedConversationMessage> source,
     required List<CompactionContinuityAnchor> anchors,
@@ -1196,6 +1131,10 @@ class ContextCompactionEngine {
     required RequestPressureSnapshot pressure,
     Map<String, dynamic> presend = const {},
   }) async {
+    CompactionSummaryPrompt.warnAdditionalDroppedForRecovery(
+      originalRequest.preCompactInstructions,
+    );
+    final request = originalRequest.withPreCompactInstructions(null);
     final policy = _recoveryPolicy;
     final ledger = List<CompactionSummarizationAttemptRecord>.from(initialLedger);
     final decision = <String, dynamic>{

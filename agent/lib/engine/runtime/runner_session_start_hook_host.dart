@@ -2,6 +2,7 @@ import '../../capabilities/hooks/hook_settings.dart';
 import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
+import '../../evolution/db/compaction_boundary_repository.dart';
 import '../../evolution/db/message_history_identity.dart';
 import 'run_cancellation_scope.dart';
 
@@ -29,7 +30,8 @@ bool hasPriorHistoryForRoot(List<Message> history, Message durableRoot) {
 
 /// Runs configured SessionStart hooks for one agent runner through the
 /// runner's own machine-entry append path.
-mixin RunnerSessionStartHookHost implements SessionStartHookHost {
+mixin RunnerSessionStartHookHost
+    implements SessionStartHookHost, ContextThresholdHookHost {
   String get sessionId;
   List<Message> get history;
   bool get rootFreshlyAdmitted;
@@ -48,6 +50,34 @@ mixin RunnerSessionStartHookHost implements SessionStartHookHost {
     await getIt<SessionStartHookService>().runForTurn(
       sessionId: sessionId,
       source: hasPriorHistory ? HookSource.resume : HookSource.startup,
+      appendEntry: appendMachineEntry,
+      cancellationScope: cancellationScope,
+    );
+  }
+
+  @override
+  Future<void> runContextThresholdHooks({required double usedPercent}) async {
+    if (!getIt.isRegistered<SessionStartHookService>()) return;
+    // Lazy boundary lookup: the service resolves it only after the cached
+    // settings show a reached threshold, so a model step with no
+    // ContextThreshold hook configured performs no database read at all.
+    // When resolved, only the latest completed compaction row is read.
+    DateTime? lastCompactionCompletedAt() {
+      if (!getIt.isRegistered<CompactionBoundaryRepository>()) return null;
+      try {
+        return getIt<CompactionBoundaryRepository>()
+            .findLatestCompletedAtForSession(sessionId);
+      } catch (_) {
+        // The in-history derivation without a boundary time still applies.
+        return null;
+      }
+    }
+
+    await getIt<SessionStartHookService>().runForContextThreshold(
+      sessionId: sessionId,
+      usedPercent: usedPercent,
+      history: history,
+      lastCompactionCompletedAt: lastCompactionCompletedAt,
       appendEntry: appendMachineEntry,
       cancellationScope: cancellationScope,
     );

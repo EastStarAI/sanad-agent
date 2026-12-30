@@ -114,6 +114,7 @@ class RunnerContextProjector {
       buildWatch?.finish(),
     );
     final preflightWatch = trace?.begin();
+    final historyLengthBeforePreflight = host.history.length;
     try {
       if (await host.maybeRunPreflightCompaction(
         runtimeSystemPrompt: runtimeSystemPrompt,
@@ -145,6 +146,17 @@ class RunnerContextProjector {
           'preflight_compaction',
           preflightWatch?.finish(),
         );
+        if (host.history.length != historyLengthBeforePreflight) {
+          // A hook appended a machine entry at the declined-compaction
+          // boundary (ContextThreshold): rebuild so the entry reaches
+          // this request instead of only the following one.
+          effectiveHistory = buildEffectiveHistory(
+            runtimeSystemPrompt: runtimeSystemPrompt,
+          );
+          effectiveHistory = await host.pluginManager.runPreExecution(
+            effectiveHistory,
+          );
+        }
       }
     } on LocalAttachmentFailure catch (error) {
       final routing = host.turnRoute.resolveTurnRouting();
@@ -289,9 +301,9 @@ class RunnerContextProjector {
   }
 
   List<Message> _requestConversation(List<Message> messages) {
-    final withoutPending = _withoutPendingPrecommittedRoots(messages)
-        .map(wrapMachineOriginForModel)
-        .toList(growable: false);
+    final withoutPending = _withoutPendingPrecommittedRoots(
+      messages,
+    ).map(wrapMachineOriginForModel).toList(growable: false);
     if (!withoutPending.any(MessageHistoryIdentity.isDisplayOnlyFailedTurn)) {
       return withoutPending;
     }
