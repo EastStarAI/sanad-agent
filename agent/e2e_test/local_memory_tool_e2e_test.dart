@@ -10,7 +10,6 @@ void main() {
   test(
     'local daemon persists memory tool writes across restart through the real think path',
     () async {
-      final port = _pickPort();
       final sanadagentLocalDir = Directory.current;
       final sanadHome = await Directory.systemTemp.createTemp(
         'sanad-agent-memory-e2e-home',
@@ -34,15 +33,14 @@ void main() {
         '${workspaceDir.path}/AGENTS.md',
       ).writeAsString('Workspace owned by the memory tool e2e test.');
 
-      final firstDaemon = await _startDaemon(
+      final firstStarted = await startLocalGatewayDaemonOnReservedPort(
         sanadagentLocalDir: sanadagentLocalDir,
         sanadHome: sanadHome,
         sanadStateHome: sanadStateHome,
-        port: port,
       );
       await _runAddMemoryScenario(
-        daemon: firstDaemon,
-        port: port,
+        daemon: firstStarted.process,
+        port: firstStarted.port,
         sanadHomePath: sanadHome.path,
         workspacePath: workspaceDir.path,
       );
@@ -52,15 +50,14 @@ void main() {
       final persistedMemory = await userMemoryFile.readAsString();
       expect(persistedMemory, contains('User name is Ahmed Memory E2E'));
 
-      final secondDaemon = await _startDaemon(
+      final secondStarted = await startLocalGatewayDaemonOnReservedPort(
         sanadagentLocalDir: sanadagentLocalDir,
         sanadHome: sanadHome,
         sanadStateHome: sanadStateHome,
-        port: port,
       );
       await _runReadMemoryScenario(
-        daemon: secondDaemon,
-        port: port,
+        daemon: secondStarted.process,
+        port: secondStarted.port,
         sanadHomePath: sanadHome.path,
         workspacePath: workspaceDir.path,
       );
@@ -77,7 +74,11 @@ Future<void> _runAddMemoryScenario({
 }) async {
   final teardown = _daemonTearDown(daemon);
   try {
-    await _waitForHealth(port, sanadHomePath);
+    await waitForLocalGatewayHealth(
+      port: port,
+      sanadHomePath: sanadHomePath,
+      process: daemon,
+    );
 
     final socket = await connectAuthenticatedLocalGateway(
       port: port,
@@ -158,7 +159,11 @@ Future<void> _runReadMemoryScenario({
 }) async {
   final teardown = _daemonTearDown(daemon);
   try {
-    await _waitForHealth(port, sanadHomePath);
+    await waitForLocalGatewayHealth(
+      port: port,
+      sanadHomePath: sanadHomePath,
+      process: daemon,
+    );
 
     final socket = await connectAuthenticatedLocalGateway(
       port: port,
@@ -274,89 +279,5 @@ Future<Map<String, dynamic>> _awaitEvent({
 
   throw StateError(
     'Timed out waiting for event $eventType on session $sessionId',
-  );
-}
-
-int _pickPort() {
-  const basePort = 59120;
-  return basePort + (DateTime.now().millisecondsSinceEpoch % 200);
-}
-
-Future<Process> _startDaemon({
-  required Directory sanadagentLocalDir,
-  required Directory sanadHome,
-  required Directory sanadStateHome,
-  required int port,
-}) async {
-  final environment = <String, String>{
-    ...Platform.environment,
-    'SANAD_HOME': sanadHome.path,
-    'SANAD_STATE_HOME': sanadStateHome.path,
-    'SANAD_E2E_TEST_MODE': 'true',
-    'ENABLE_GATEWAY': 'false',
-    'ENABLE_LOCAL_GATEWAY': 'true',
-    'LOCAL_GATEWAY_PORT': '$port',
-    'LLM_BASE_URL': 'http://127.0.0.1/e2e',
-    'LLM_MODEL': 'e2e-model',
-  };
-
-  final process = await Process.start(
-    Platform.resolvedExecutable,
-    ['bin/daemon.dart'],
-    workingDirectory: sanadagentLocalDir.path,
-    environment: environment,
-  );
-
-  unawaited(
-    process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) => stdout.writeln('[daemon] $line'))
-        .asFuture<void>(),
-  );
-  unawaited(
-    process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) => stderr.writeln('[daemon] $line'))
-        .asFuture<void>(),
-  );
-
-  return process;
-}
-
-Future<void> _waitForHealth(int port, String sanadHomePath) async {
-  final client = HttpClient();
-  final deadline = DateTime.now().add(const Duration(seconds: 20));
-  Object? lastError;
-
-  try {
-    while (DateTime.now().isBefore(deadline)) {
-      try {
-        final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:$port/health'),
-        );
-        authorizeLocalGatewayTestRequest(request, sanadHomePath);
-        final response = await request.close();
-        final body = await response.transform(utf8.decoder).join();
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(body) as Map<String, dynamic>;
-          if (decoded['status'] == 'ok') {
-            return;
-          }
-        }
-        lastError = StateError('Unexpected health response: $body');
-      } catch (error) {
-        lastError = error;
-      }
-
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-    }
-  } finally {
-    client.close(force: true);
-  }
-
-  throw StateError(
-    'Local daemon health endpoint did not become ready: $lastError',
   );
 }

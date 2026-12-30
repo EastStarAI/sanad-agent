@@ -513,6 +513,7 @@ void main() {
         (l) => l.runtimeTitleLocalRuntime,
       ),
       'storage_full': ('Storage full', (l) => l.runtimeTitleStorageFull),
+      'empty_reply': ('Empty reply', (l) => l.runtimeTitleEmptyReply),
     };
     for (final entry in cases.entries) {
       for (final locale in const [Locale('en'), Locale('ar')]) {

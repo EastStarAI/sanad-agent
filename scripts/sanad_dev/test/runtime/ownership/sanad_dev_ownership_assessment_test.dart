@@ -299,7 +299,7 @@ void main() {
       )
     >
     prepareRuntime({
-      required int agentPort,
+      int? agentPort,
       String ownerLauncherId = 'launcher-busy',
       String ownerNonce = 'nonce-busy',
       int ownerPid = 4242,
@@ -307,6 +307,7 @@ void main() {
       final home = await Directory.systemTemp.createTemp('sanad-busy-status-');
       addTearDown(() => home.delete(recursive: true));
       final runtime = await resolveHandlerRuntime(sanadHomeOverride: home.path);
+      final selectedPort = agentPort ?? runtime.agentPort;
       final record = runtime_ownership.RuntimeLauncherRecord(
         launcherId: 'launcher-busy',
         runtimeNonce: 'nonce-busy',
@@ -314,7 +315,7 @@ void main() {
         launcherProcessIdentity: 'sanad-dev-launcher',
         workspaceHash: runtime.worktreeId.split('-').last,
         sourceRoot: runtime.repositoryRoot,
-        agentPort: agentPort,
+        agentPort: selectedPort,
         sanadHome: home.path,
         preferencesPrefix: runtime_context.deriveSanadDevPreferencesPrefix(
           home.path,
@@ -403,6 +404,35 @@ void main() {
       expect(output, isNot(contains('Runtime class: stopped')));
       expect(output, isNot(contains('(stopped)')));
       expect(output, isNot(contains('ownership conflict')));
+    });
+
+    test('status keeps the managed Client right after an Agent restart', () async {
+      final (home, runtime, record) = await prepareRuntime();
+      final client = ownedClient(
+        runtime: runtime,
+        sanadHome: home.path,
+        agentPort: record.agentPort,
+      );
+      final output = await captureStatusOutput(
+        () => sanad_dev.handleRuntimeStatus(
+          sanadHomePath: home.path,
+          discoverAgents: ({
+            String? sanadHomeOverride,
+            runtime_context.SanadDevRuntime? runtime,
+            Set<int>? timedOutPorts,
+          }) async => const [],
+          discoverClients: ({runtime_context.SanadDevRuntime? runtime}) async =>
+              [client],
+          processRunning: (pid) async => pid == 9991,
+          processIdentity: (pid) async =>
+              pid == 9991 ? 'sanad-dev-launcher' : null,
+        ),
+      );
+      expect(output, contains('Status: running (client only)'));
+      expect(output, contains('Runtime class: managed'));
+      expect(output, contains('Agent PID: - (stopped)'));
+      expect(output, contains('Clients: 1'));
+      expect(output, contains('pid=101'));
     });
 
     test('status still reports stopped for gone, reused, or foreign PID', () async {
