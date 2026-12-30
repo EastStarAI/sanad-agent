@@ -8,6 +8,7 @@ import 'package:sanad_client/core/presentation/app/app_auth_listener.dart';
 import 'package:sanad_client/core/presentation/app/app_providers.dart';
 import 'package:sanad_client/core/presentation/app/app_shell.dart';
 import 'package:sanad_client/core/presentation/state/app_state.dart';
+import 'package:sanad_client/core/presentation/state/background_resume_gate.dart';
 import 'package:sanad_client/core/presentation/utils/external_paste_manager.dart';
 import 'package:sanad_client/features/conversations/data/persistence/conversation_cache_persistor.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
@@ -38,7 +39,7 @@ class SanadAgentApp extends StatefulWidget {
 
 class _SanadAgentAppState extends State<SanadAgentApp> with WidgetsBindingObserver {
   late final ConversationCachePersistor _conversationCachePersistor;
-  bool _wasBackgrounded = false;
+  final _backgroundResumeGate = BackgroundResumeGate();
   static const _pasteEventChannel = MethodChannel('com.eaststarai.sanad/pasteEvents');
 
   @override
@@ -76,16 +77,22 @@ class _SanadAgentAppState extends State<SanadAgentApp> with WidgetsBindingObserv
     // from this line.
     Logger('app.lifecycle').info('app.lifecycle state=${state.name}');
     if (state == AppLifecycleState.resumed) {
-      if (_wasBackgrounded) {
-        _wasBackgrounded = false;
-        if (AppPlatform.isMobile || AppPlatform.isWeb) {
-          appCtrl.onAppResumed();
-        }
+      final backgroundedFor = _backgroundResumeGate.onLifecycleState(
+        state,
+        isMobile: AppPlatform.isMobile,
+        isWeb: AppPlatform.isWeb,
+      );
+      if (backgroundedFor != null) {
+        appCtrl.onAppResumed(backgroundedFor: backgroundedFor);
       }
       return;
     }
+    _backgroundResumeGate.onLifecycleState(
+      state,
+      isMobile: AppPlatform.isMobile,
+      isWeb: AppPlatform.isWeb,
+    );
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached || state == AppLifecycleState.hidden) {
-      _wasBackgrounded = true;
       unawaited(_conversationCachePersistor.flush());
     }
   }

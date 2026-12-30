@@ -82,6 +82,24 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     );
   }
 
+  @override
+  Future<bool> resynchronizeAfterResume({required Duration listTimeout}) async {
+    final clients = <SocketConversationClient>[];
+    for (final client in _clientsByAgentId.values) {
+      if (!_connectionCoordinator.isTransportReadyForAgent(client.config) || !client.isConnected) continue;
+      clients.add(client);
+    }
+    if (clients.isEmpty) return true;
+    final results = await Future.wait(
+      clients.map((client) {
+        client.forgetConnectionScopedState();
+        _notifyResynchronized(client);
+        return client.synchronizeAfterResume(listTimeout: listTimeout);
+      }),
+    );
+    return results.every((answered) => answered);
+  }
+
   void _notifyResynchronized(SocketConversationClient client) {
     if (!_resynchronizationsController.isClosed) {
       _resynchronizationsController.add(client.config);

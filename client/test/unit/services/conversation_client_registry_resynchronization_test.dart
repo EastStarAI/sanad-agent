@@ -353,6 +353,35 @@ void main() {
     h.dispose();
   });
 
+  test('a sessions list reply issued before a connection reset cannot restore a forgotten count', () async {
+    final h = _Harness.create();
+    await h.flush();
+    _routeBackgroundCounts(h.cloud, 'session-1', 1);
+    await h.flush();
+    final staleList = h.client.getSessions();
+    await h.flush();
+    final staleId = _requestIdOf(h.commandsNamed('get_sessions').last);
+
+    h.cloud.setConnected(false);
+    await h.flush();
+    h.cloud.clearCaptured();
+    h.cloud.setConnected(true);
+    await h.flush();
+    final freshId = _requestIdOf(h.commandsNamed('get_sessions').single);
+    _replySessions(h.cloud, freshId, [
+      {'id': 'session-1', 'device_id': 'agent-1', 'title': 'Stopped'},
+    ]);
+    await h.flush();
+    _replySessions(h.cloud, staleId, [
+      {'id': 'session-1', 'device_id': 'agent-1', 'title': 'Stopped', 'background_tasks': {'running': 1}},
+    ]);
+    await staleList;
+    await h.flush();
+    expect(h.client.currentAttentionStates['session-1']?.backgroundSummary.running ?? 0, 0);
+    expect(h.client.currentAttentionStates['session-1']?.showsBackgroundPulse ?? false, isFalse);
+    h.dispose();
+  });
+
   test('an Agent restart that marked a task interrupted clears its pulse after reconnect', () async {
     final h = _Harness.create();
     await h.flush();

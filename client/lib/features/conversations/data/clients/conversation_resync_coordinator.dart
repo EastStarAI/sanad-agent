@@ -52,7 +52,7 @@ class ConversationResyncCoordinator {
   /// Invalidates the list first (the caller owns that statement), then starts
   /// the session-list refresh and the open conversation's history refresh
   /// concurrently with independent error isolation.
-  Future<void> synchronize() {
+  Future<void> synchronize({void Function()? onListAnswered}) {
     final generation = ++_generation;
     _completeCurrentRun();
     final activeSessionId = _activeSessionId();
@@ -78,7 +78,7 @@ class ConversationResyncCoordinator {
     );
     final run = _ResyncRun(generation, canRefreshOpen ? activeSessionId : null);
     _currentRun = canRefreshOpen ? run : null;
-    final listTask = _issueList(generation);
+    final listTask = _issueList(generation, onListAnswered);
     if (!canRefreshOpen) return listTask;
 
     final Future<void> historyTask;
@@ -126,15 +126,17 @@ class ConversationResyncCoordinator {
     _resolvedSessionIds.clear();
   }
 
-  Future<void> _issueList(int generation) async {
+  Future<void> _issueList(int generation, void Function()? onListAnswered) async {
     try {
       final result = await _listSessions();
+      onListAnswered?.call();
       if (generation != _generation) return;
       final activeSessionId = _activeSessionId();
       if (activeSessionId == null || activeSessionId.isEmpty) return;
       if (result.sessions.any((session) => session.id == activeSessionId)) return;
       await _onActiveSessionMissingFromList?.call(activeSessionId);
     } catch (error) {
+      onListAnswered?.call();
       if (generation == _generation) {
         _logger.fine('Session-list re-sync failed: ${error.runtimeType}');
       }

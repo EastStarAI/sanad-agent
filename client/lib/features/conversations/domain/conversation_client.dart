@@ -294,6 +294,7 @@ abstract class ConversationClientRegistry {
 abstract class ManagedConversationClientRegistry
     implements ConversationClientRegistry, ConversationResynchronizationSource {
   void retainClientsFor(List<DeviceConfig> agents);
+  Future<bool> resynchronizeAfterResume({required Duration listTimeout});
   void clear();
   void dispose();
 }

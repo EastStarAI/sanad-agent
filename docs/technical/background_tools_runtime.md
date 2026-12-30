@@ -442,7 +442,8 @@ pulse and the list stay in step. Both the correlated `get_sessions` reply
 apply the row's summary, including an omitted summary as zero, so a reconnect
 or cold start clears a count whose live zero event was missed. An answer older
 than a live summary received meanwhile is discarded through the store's
-version guard.
+version guard, and an answer issued before a connection-boundary reset is
+discarded through the store's epoch guard.
 
 A count or running execution state learned over a lost connection is no longer
 known to be true. The connection handling in
@@ -456,6 +457,21 @@ reads its live tasks into the summary store, and no request is issued for any
 other conversation. A task that still runs shows its pulse again from its row
 or its next live event; there is no timer, polling, or request on opening a
 conversation.
+
+On mobile and web, a return from real background (`paused`, `detached`, or
+`hidden` via `BackgroundResumeGate`) after at least 30 seconds
+(`SocketAuthRecoveryCoordinator.backgroundResumeThreshold`) checks the socket
+as usual through `reconnect()`. When that reuses the live connection, the
+Client runs the conversation registry's existing re-sync once - the session
+list and the open conversation's tail, nothing else - after forgetting
+connection-scoped state. If the session-list request is not answered within
+`ConversationCommands.defaultStreamStateTimeout` (5 seconds), the connection
+is treated as dead: the coordinator disconnects and connects, and the usual
+reconnect re-sync runs once. A reconnect that opens a new connection itself
+does not also run the resume re-sync, so only that connection's two requests
+are issued. Desktop does not call `AppState.onAppResumed` from its lifecycle
+observer and keeps its existing behavior; there is no repeating timer or
+polling.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An

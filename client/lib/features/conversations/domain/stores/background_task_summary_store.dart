@@ -12,8 +12,13 @@ class BackgroundTaskSummaryStore {
   final Map<String, BackgroundTaskSummary> _bySession = {};
   final Map<String, int> _versions = {};
   int _version = 0;
+  int _epoch = 0;
 
   int get version => _version;
+
+  /// Advanced whenever a connection-boundary reset forgets counts; a reply
+  /// from an earlier epoch may not apply its stale answer.
+  int get epoch => _epoch;
   final StreamController<String> _changedController = StreamController<String>.broadcast();
 
   /// The session ids that carry non-zero counts.
@@ -30,6 +35,7 @@ class BackgroundTaskSummaryStore {
   /// Forgets every count learned over a connection that was lost. The bumped
   /// versions stop an older in-flight list reply from restoring them.
   bool forgetAll() {
+    _epoch++;
     if (_bySession.isEmpty) return false;
     _version++;
     for (final sessionId in _versions.keys.toList()) {

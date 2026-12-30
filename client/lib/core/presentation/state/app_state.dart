@@ -18,6 +18,7 @@ class AppState {
   final LocalToolExecutionCoordinator toolExecutionCoordinator;
   final AutoUpdateService autoUpdateService;
   final AppLogStore logStore;
+  final Future<bool> Function()? resynchronizeAfterResume;
   final String _hardwareId;
   late final SocketAuthRecoveryCoordinator _socketAuthRecoveryCoordinator;
   late final Future<void> ready;
@@ -33,6 +34,7 @@ class AppState {
     required this.autoUpdateService,
     required String hardwareId,
     AppLogStore? logStore,
+    this.resynchronizeAfterResume,
   }) : _hardwareId = hardwareId,
        logStore = logStore ?? AppLogStore() {
     _authSubscription = authService.accessTokenStream.listen(
@@ -41,6 +43,7 @@ class AppState {
     _socketAuthRecoveryCoordinator = SocketAuthRecoveryCoordinator(
       authService: authService,
       socketService: brainSocketController,
+      resynchronizeOnReusedConnection: resynchronizeAfterResume,
     )..start();
     ready = _initServices();
   }
@@ -55,8 +58,8 @@ class AppState {
     brainSocketController.setAccessToken(authService.accessToken);
   }
 
-  void onAppResumed() {
-    _socketAuthRecoveryCoordinator.onAppResumed();
+  void onAppResumed({Duration backgroundedFor = Duration.zero}) {
+    _socketAuthRecoveryCoordinator.onAppResumed(backgroundedFor: backgroundedFor);
   }
 
   void dispose() {

@@ -631,10 +631,31 @@ class SocketConversationClient
   String? get historyNextNewerCursor => _store.historyNextNewerCursor;
 
   /// Re-syncs the session list and the open conversation concurrently.
-  Future<void> synchronizeAfterReconnect() {
+  Future<void> synchronizeAfterReconnect({void Function()? onListAnswered}) {
     _eventHandler?.resetPermissionResolutionObservation();
     _sessionsOwner.invalidate();
-    return _resyncCoordinator.synchronize();
+    return _resyncCoordinator.synchronize(onListAnswered: onListAnswered);
+  }
+
+  /// Runs the reconnect re-sync on a reused connection and reports whether the
+  /// session-list request was answered before [listTimeout]. A timeout leaves
+  /// the re-sync in flight; the caller replaces the dead transport and its
+  /// reconnect re-sync supersedes this generation.
+  Future<bool> synchronizeAfterResume({required Duration listTimeout}) async {
+    final listAnswered = Completer<void>();
+    void markListAnswered() {
+      if (!listAnswered.isCompleted) listAnswered.complete();
+    }
+
+    unawaited(
+      synchronizeAfterReconnect(onListAnswered: markListAnswered).catchError((Object _) {}),
+    );
+    try {
+      await listAnswered.future.timeout(listTimeout);
+      return true;
+    } on TimeoutException {
+      return false;
+    }
   }
 
   /// Fills the summary store for the open conversation when the reconnected
@@ -643,8 +664,13 @@ class SocketConversationClient
   Future<void> _refreshOpenConversationBackgroundSummary(String sessionId) async {
     if (!_capabilitiesStore.getForAgent(_config.id).supportsBackgroundTaskSource) return;
     final backgroundVersion = _store.backgroundTaskSummaries.version;
+    final backgroundEpoch = _store.backgroundTaskSummaries.epoch;
     final list = await _backgroundCommands?.readList(sessionId: sessionId, limit: 1);
-    if (list == null || _store.backgroundSummaryVersionFor(sessionId) > backgroundVersion) return;
+    if (list == null ||
+        _store.backgroundTaskSummaries.epoch != backgroundEpoch ||
+        _store.backgroundSummaryVersionFor(sessionId) > backgroundVersion) {
+      return;
+    }
     final running = list.live.where((task) => task.state == BackgroundTaskState.running).length;
     final awaiting = list.live.where((task) => task.state == BackgroundTaskState.awaitingUser).length;
     _store.applyBackgroundTaskSummary(sessionId, {'running': running, 'awaiting': awaiting});

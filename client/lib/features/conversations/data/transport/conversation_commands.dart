@@ -629,6 +629,7 @@ class ConversationCommands {
     final requestId = generateConversationRequestId();
     final pendingStateSeq = _conversationStore.pendingRequestSeq;
     final backgroundVersion = _conversationStore.backgroundTaskSummaries.version;
+    final backgroundEpoch = _conversationStore.backgroundTaskSummaries.epoch;
     final result = await _gateway.request(
       command: 'get_sessions',
       payload: {'request_id': requestId, ...?query?.toJson()},
@@ -647,7 +648,8 @@ class ConversationCommands {
         }
         final sessionId = (sessionMap['session_id'] ?? sessionMap['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          if (_conversationStore.backgroundSummaryVersionFor(sessionId) <= backgroundVersion) {
+          if (_conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch &&
+              _conversationStore.backgroundSummaryVersionFor(sessionId) <= backgroundVersion) {
             _conversationStore.applyBackgroundTaskSummary(sessionId, sessionMap['background_tasks']);
           }
           _conversationStore.hydrateSessionState(
