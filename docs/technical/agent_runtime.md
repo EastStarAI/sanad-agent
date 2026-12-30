@@ -756,6 +756,16 @@ winning response. Draft flush precedes acknowledgement; acknowledgement clears
 the durable text while retaining an idempotent timestamped outcome, and is
 accepted only with the winning claimant id.
 
+Stops without a Client owner token — CLI stop, `session.turn_replay`
+Retry/Edit, and `session.runtime_stop` — capture their pre-barrier pending
+steers and queued work under the same `daemon_restart` outcome with
+`claim_required = true`, keyed by their stop request id (the replay command
+request id for Retry/Edit); a first-writer claim applies the ordinary claim
+flow, and a stop that captured no item writes no outcome. Retry/Edit still
+replaces the targeted turn with the replay message alone, and recovered items
+return to the composer rather than that replacement. A Client Stop with
+`recovery_owner_token` stays `user_stop`.
+
 Checkpoint metadata currently supports two explicit resume anchors:
 
 - `initial_model_request`: resume from the persisted user message before any assistant/tool output is replayed.

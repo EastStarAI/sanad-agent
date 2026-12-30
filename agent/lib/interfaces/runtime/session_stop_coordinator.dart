@@ -499,10 +499,10 @@ class SessionStopCoordinator {
         expectedWorkItemId: activeRun?.workItemId,
       );
     }
-    final recoveryOutcome =
-        stopRequestId == null ||
-            recoveryOwnerToken == null ||
-            recoveryOwnerToken.isEmpty
+    // Any stop with a request id captures its waiting drafts: an owner token
+    // keeps the private `user_stop` outcome, and an outside stop stores the
+    // same items as a claim-required recovery for the first Client.
+    final recoveryOutcome = stopRequestId == null
         ? null
         : persistedState?.executionState.captureStopRecovery(
             sessionId: sessionId,

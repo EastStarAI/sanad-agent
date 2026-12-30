@@ -637,7 +637,10 @@ class RunnerRecoveryCoordinator {
               }
               host.compactionOrchestrator.noteCompactionCompleted();
               host.refreshCanonicalHistoryAfterCompaction();
-              host.deliverPendingSteersAtCompactionBoundary();
+              final delivered = host.deliverPendingSteersAtCompactionBoundary();
+              if (host case final TurnHookHost hookHost when delivered > 0) {
+                await hookHost.runPendingUserPromptSubmitHooks();
+              }
               return true;
             }
             if (outcome?.status == CompactionStatus.cancelled) {

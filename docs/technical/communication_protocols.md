@@ -1304,6 +1304,18 @@ unacknowledged `pending_delete` or `user_stop` outcome returned by history
 carries its item text and never the owner token; only the Client whose
 persisted marker matches the request id and token applies and acknowledges it.
 
+An outside stop — CLI stop, `session.turn_replay` Retry/Edit, or
+`session.runtime_stop` — has no initiating Client owner token. It captures the
+same pre-barrier pending steers and queued work keyed by its stop command
+request id as a `daemon_restart` outcome with `claim_required = true`, and the
+claim flow above applies unchanged: an open Client claims it at once, a closed
+Client claims it after the next history hydration, and a stop with nothing to
+return writes no outcome or event. Mixed queued messages and pending steers
+are returned in receipt order. A Retry/Edit replay still replaces its targeted
+turn as before; recovered items return to the composer draft and never join
+the replacement. A Client Stop carrying `recovery_owner_token` remains
+`user_stop`.
+
 ### 4.6. Refused and blocked sends
 
 A turn can reach a terminal state without ever accepting the message it was
@@ -1993,7 +2005,11 @@ notifies only through its own run decision (below), never as ordinary
 `completed`. `completed` is emitted only when no queued
 work, active turn, running background task, or pending background delivery
 remains; a `background_task_done` is emitted only while work continues and is
-not emitted when the user stopped the task. A conversation muted by its
+not emitted when the user stopped the task. A command started in the
+background or moved there still counts as running background work for
+`completed` even though it holds no queue, so while a never-ending command (a
+development server) runs, replies of that conversation raise no "work
+finished" notification. A conversation muted by its
 per-conversation switch (§7.13) produces no instruction and no timer. A visible
 conversation suppresses the banner locally on the device showing it, but never
 affects another device or the escalation.

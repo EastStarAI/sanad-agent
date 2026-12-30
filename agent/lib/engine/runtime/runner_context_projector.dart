@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
+import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
 import '../../core/di.dart';
@@ -127,7 +128,10 @@ class RunnerContextProjector {
         );
         // A steer sent during the compaction belongs to the first request
         // after it, not to an extra request after the answer.
-        host.deliverPendingSteersAtCompactionBoundary();
+        final delivered = host.deliverPendingSteersAtCompactionBoundary();
+        if (host case final TurnHookHost hookHost when delivered > 0) {
+          await hookHost.runPendingUserPromptSubmitHooks();
+        }
         final rebuildWatch = trace?.begin();
         effectiveHistory = buildEffectiveHistory(
           runtimeSystemPrompt: runtimeSystemPrompt,

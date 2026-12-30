@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -236,6 +238,25 @@ class PermissionManager {
       );
     }
     _onApprovalWaitStarted?.call(context.sessionId, toolCallId);
+    // Beside-the-conversation hooks: fired, never awaited, so they cannot
+    // delay or answer this request; their output is ignored.
+    if (getIt.isRegistered<LifecycleHookService>()) {
+      final lifecycleHooks = getIt<LifecycleHookService>();
+      unawaited(
+        lifecycleHooks.runPermissionRequest(
+          sessionId: context.sessionId,
+          toolName: tool.name,
+          toolInput: arguments,
+        ),
+      );
+      unawaited(
+        lifecycleHooks.runNotification(
+          sessionId: context.sessionId,
+          kind: LifecycleHookService.kindPermission,
+          message: 'Waiting for permission to run ${tool.name}.',
+        ),
+      );
+    }
     try {
       decision = await _platformRuntimeBridge.requestToolPermission(
         sessionId: context.sessionId,

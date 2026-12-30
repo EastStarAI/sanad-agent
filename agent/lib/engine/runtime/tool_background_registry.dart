@@ -420,8 +420,9 @@ class ToolBackgroundRegistry {
     return true;
   }
 
-  bool hasRunningTasksFor(String sessionId) =>
-      _busySessions.hasTaskHold(sessionId);
+  bool hasRunningTasksFor(String sessionId) => tasksFor(
+    sessionId,
+  ).any((t) => t.status == BackgroundToolTaskStatus.running);
 
   /// The task started waiting for the user: it stops holding the queue (an
   /// interactive card never blocks the next message) without being cancelled.

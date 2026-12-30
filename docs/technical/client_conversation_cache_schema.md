@@ -327,6 +327,11 @@ matches either its live claim map or the draft's persisted
 The winning client clears its claim metadata only after draft persistence and
 recovery acknowledgement succeed.
 
+The same claim-required `daemon_restart` payload is produced by a stop
+initiated outside the Client (CLI stop, Retry, Edit, runtime stop); an open
+Client claims it immediately and a closed Client on its next history
+hydration, through the same apply/acknowledge path.
+
 ## 11. Compaction lifecycle projection (Plan 53)
 
 Compaction lifecycle is a typed per-session timeline projection rather than a
