@@ -13,6 +13,7 @@ import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/precommitted_root_dispatch.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -157,9 +158,11 @@ class SessionTurnExecutor {
   Future<void> runTurn({
     required GatewayEvent event,
     required AgentTurnRequest turnRequest,
-    required AgentRunner agentRunner,
+    AgentRunner? agentRunner,
     String? workItemId,
     bool isResume = false,
+    String? turnRunId,
+    Message? precommittedRoot,
     required void Function(
       GatewayEvent event,
       AgentTurnRequest request,
@@ -172,7 +175,9 @@ class SessionTurnExecutor {
   }) async {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
-    final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
+    final rootPrecommitted =
+        precommittedRoot != null ||
+        turnRequest.metadata['root_precommitted'] == true;
     // A machine wake continues from the entry already in history: no root.
     final machineContinuation =
         turnRequest.metadata['machine_continuation'] == true;
@@ -186,19 +191,26 @@ class SessionTurnExecutor {
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
     _sessionGenerations[event.sessionId] = generation;
     final runId =
+        turnRunId ??
         event.runId ??
         'run_${DateTime.now().microsecondsSinceEpoch}_$generation';
-    final existingRoot = _findDurableMessage(
-      sessionId: event.sessionId,
-      role: MessageRole.user,
-      requestId: turnRequest.requestId,
-    );
-    final existingTurnId = existingRoot == null
-        ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
-        : MessageHistoryIdentity.read(existingRoot).turnId;
+    final incomingRunner = agentRunner;
+    AgentRunner? resolvedRunner;
     ActiveRun? activeRun;
 
     try {
+      final AgentRunner agentRunner = resolvedRunner =
+          incomingRunner ?? getIt<AgentRunner>(param1: event.sessionId);
+      final existingRoot =
+          _findDurableMessage(
+            sessionId: event.sessionId,
+            role: MessageRole.user,
+            requestId: turnRequest.requestId,
+          ) ??
+          precommittedRoot;
+      final existingTurnId = existingRoot == null
+          ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
+          : MessageHistoryIdentity.read(existingRoot).turnId;
       activeRun = ActiveRun(
         sessionId: event.sessionId,
         generation: generation,
@@ -240,6 +252,19 @@ class SessionTurnExecutor {
         generation: generation,
       );
       if (!isResume) {
+        final committedWithAdmission =
+            precommittedRoot ??
+            (rootPrecommitted &&
+                    existingRoot != null &&
+                    existingRoot.metadata?['root_precommitted'] != true
+                ? existingRoot
+                : null);
+        if (committedWithAdmission != null) {
+          agentRunner.configurePrecommittedRoot(
+            committedWithAdmission,
+            freshlyAdmitted: precommittedRoot != null,
+          );
+        }
         agentRunner.configureRootMessageCommitted((message) {
           final echoWatch = trace?.begin();
           committedRoot = message;
@@ -374,6 +399,21 @@ class SessionTurnExecutor {
         startTitleOnce();
       }
 
+      bool beforeModelRequest() {
+        final activeWork = persistedState?.findActiveWorkItem(event.sessionId);
+        final owned =
+            ownsRun(owner) &&
+            sessionManager.getSessionRecord(event.sessionId) != null &&
+            (persistedState == null ||
+                owner.workItemId == null ||
+                (activeWork != null &&
+                    activeWork.workItemId == owner.workItemId &&
+                    (activeWork.state == SessionWorkState.running ||
+                        activeWork.state == SessionWorkState.resuming)));
+        if (!owned) stoppedCleanly = true;
+        return owned;
+      }
+
       final stream = isResume && !machineContinuation
           ? runtimeOrchestrator.resumeTurn(
               agentRunner: agentRunner,
@@ -382,6 +422,7 @@ class SessionTurnExecutor {
               onSteerContinuation: onSteerContinuation,
               onThoughtDelta: onThoughtDelta,
               onReasoningDelta: onReasoningDelta,
+              beforeModelRequest: beforeModelRequest,
             )
           : runtimeOrchestrator.streamTurn(
               agentRunner: agentRunner,
@@ -390,6 +431,7 @@ class SessionTurnExecutor {
               onSteerContinuation: onSteerContinuation,
               onThoughtDelta: onThoughtDelta,
               onReasoningDelta: onReasoningDelta,
+              beforeModelRequest: beforeModelRequest,
             );
 
       late StreamSubscription<String> runSubscription;
@@ -568,6 +610,7 @@ class SessionTurnExecutor {
         );
       }
     } on RuntimeRecoveryRequired {
+      final agentRunner = resolvedRunner!;
       if (activeRun != null && ownsRun(activeRun)) {
         _persistPartialAnswer(event.sessionId, activeRun);
         onRecoveryRequired(
@@ -591,6 +634,7 @@ class SessionTurnExecutor {
       if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
         return;
       }
+      final agentRunner = resolvedRunner!;
       final target = activeRun;
       await _pendingCloseCoordinator.closeTurn(
         sessionId: event.sessionId,
@@ -621,6 +665,7 @@ class SessionTurnExecutor {
       if (activeRun == null || !ownsRun(activeRun)) {
         return;
       }
+      final agentRunner = resolvedRunner!;
       // Terminal delivery requires the exact owner's durable terminal commit.
       // The rejection terminalizes only the durable work item this run owns, and
       // durable ownership (not the in-memory projection) decides whether this
@@ -669,13 +714,23 @@ class SessionTurnExecutor {
         ),
       );
     } catch (e, stack) {
-      if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
+      final agentRunner = resolvedRunner;
+      if (activeRun == null && agentRunner != null) return;
+      if (activeRun != null &&
+          (activeRun.stopRequested || !ownsRun(activeRun))) {
         return;
       }
       final repo = getPersistedState();
       final redactedError = _secretsRedactor.redact(e.toString());
-      _logger.severe('Error handling event: $redactedError', e, stack);
-      if (isResume) {
+      _logger.severe(
+        agentRunner == null
+            ? 'Turn preparation failed for session ${event.sessionId}: '
+                  '$redactedError'
+            : 'Error handling event: $redactedError',
+        e,
+        stack,
+      );
+      if (isResume && activeRun != null && agentRunner != null) {
         // A failed resume keeps its durable checkpoint: it stays blocked and
         // controllable, and the orchestrator records the suspended state so
         // Retry, Change Provider and a new message can claim it (Task 125).
@@ -720,41 +775,47 @@ class SessionTurnExecutor {
       // item as `cancelled` and answer once with a typed outcome; the
       // completion callback then releases the queue (Task 125). A stale loser
       // whose ownership already moved stays silent.
-      if (repo != null && activeRun.workItemId != null) {
+      final failedWorkItemId = activeRun?.workItemId ?? workItemId;
+      if (repo != null && failedWorkItemId != null) {
         final terminalized = repo.transitionOwnedWorkItem(
           sessionId: event.sessionId,
-          workItemId: activeRun.workItemId!,
+          workItemId: failedWorkItemId,
           toState: SessionWorkState.cancelled,
         );
-        if (!terminalized) {
+        if (!terminalized && activeRun != null) {
           activeRun.invalidated = true;
           return;
         }
       }
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
         final recovery = getIt<RuntimeRecoveryService>();
-        if (recovery.activeNotice(event.sessionId)?.runId == activeRun.runId) {
-          recovery.clear(event.sessionId, runId: activeRun.runId);
+        final failedRunId = activeRun?.runId ?? runId;
+        if (recovery.activeNotice(event.sessionId)?.runId == failedRunId) {
+          recovery.clear(event.sessionId, runId: failedRunId);
         }
       }
-      final contextUsageOnError = await _captureContextUsage(
-        sessionId: event.sessionId,
-        agentRunner: agentRunner,
-      );
-      final contextTokensOnError = await agentRunner.getContextTokens();
-      if (!ownsRun(activeRun)) return;
-      final errorMetadata = <String, dynamic>{
-        ...?sessionManager.getSessionMetadata(event.sessionId),
-        if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
-        if (agentRunner.activeModelDisplay != null)
-          'model_display': agentRunner.activeModelDisplay,
-        if (agentRunner.activeProvider != null)
-          'provider': agentRunner.activeProvider,
-        'context_tokens': contextTokensOnError,
-        'usage': agentRunner.lastUsage,
-        'context_usage': ?contextUsageOnError,
-      };
-      agentRunner.attachMetadataToLastAssistantMessage(errorMetadata);
+      Map<String, dynamic>? contextUsageOnError;
+      int? contextTokensOnError;
+      if (agentRunner != null) {
+        contextUsageOnError = await _captureContextUsage(
+          sessionId: event.sessionId,
+          agentRunner: agentRunner,
+        );
+        contextTokensOnError = await agentRunner.getContextTokens();
+        if (!ownsRun(activeRun!)) return;
+        final errorMetadata = <String, dynamic>{
+          ...?sessionManager.getSessionMetadata(event.sessionId),
+          if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
+          if (agentRunner.activeModelDisplay != null)
+            'model_display': agentRunner.activeModelDisplay,
+          if (agentRunner.activeProvider != null)
+            'provider': agentRunner.activeProvider,
+          'context_tokens': contextTokensOnError,
+          'usage': agentRunner.lastUsage,
+          'context_usage': ?contextUsageOnError,
+        };
+        agentRunner.attachMetadataToLastAssistantMessage(errorMetadata);
+      }
       sessionManager.clearInFlightSnapshot(event.sessionId);
       emitResponse(
         GatewayResponse(
@@ -766,21 +827,26 @@ class SessionTurnExecutor {
             metadata: const {'error_code': turnFailedErrorCode},
           ),
           isComplete: true,
-          runId: activeRun.runId,
-          turnId: activeRun.turnId,
+          runId: activeRun?.runId ?? runId,
+          turnId:
+              activeRun?.turnId ??
+              (precommittedRoot == null
+                  ? null
+                  : MessageHistoryIdentity.read(precommittedRoot).turnId),
           requestId: turnRequest.requestId,
-          modelStepId: agentRunner.currentModelStepId,
-          usage: agentRunner.lastUsage,
+          modelStepId: agentRunner?.currentModelStepId,
+          usage: agentRunner?.lastUsage,
           contextUsage: contextUsageOnError,
-          runtimeMs: agentRunner.runtimeMs,
-          model: agentRunner.activeModel,
-          modelDisplay: agentRunner.activeModelDisplay,
-          provider: agentRunner.activeProvider,
+          runtimeMs: agentRunner?.runtimeMs,
+          model: agentRunner?.activeModel,
+          modelDisplay: agentRunner?.activeModelDisplay,
+          provider: agentRunner?.activeProvider,
           contextTokens: contextTokensOnError,
         ),
       );
     } finally {
       if (activeRun != null) {
+        final agentRunner = resolvedRunner!;
         final wasOwner = ownsRun(activeRun);
         if (identical(activeRuns[event.sessionId], activeRun)) {
           activeRuns.remove(event.sessionId);
@@ -799,6 +865,8 @@ class SessionTurnExecutor {
         if (wasOwner) {
           await onTurnComplete();
         }
+      } else if (resolvedRunner == null) {
+        await onTurnComplete();
       }
     }
   }

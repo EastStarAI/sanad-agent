@@ -78,6 +78,12 @@ class SessionQueueCoordinator {
 
   Iterable<String> get sessionIds => _pendingEvents.keys;
 
+  /// Resolves the request identity this Send uses for its stored root and work.
+  String effectiveRequestId(GatewayEvent event, AgentTurnRequest request) =>
+      request.requestId ??
+      event.runId ??
+      'run_${DateTime.now().millisecondsSinceEpoch}';
+
   /// Inserts one durable work item and, for the ordinary path, installs its
   /// in-memory FIFO entry.
   ///
@@ -92,6 +98,8 @@ class SessionQueueCoordinator {
     TurnStageTrace? trace,
     AgentStateTransaction? transaction,
     bool aheadOfQueue = false,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     final item = aheadOfQueue &&
             state == SessionWorkState.queued &&
@@ -106,6 +114,7 @@ class SessionQueueCoordinator {
             request,
             state,
             transaction: transaction,
+            onAdmittedRunning: onAdmittedRunning,
           );
     final admittedState = item?.state ?? state;
     if (transaction == null && admittedState == SessionWorkState.queued) {
@@ -310,6 +319,8 @@ class SessionQueueCoordinator {
     AgentTurnRequest request,
     SessionWorkState state, {
     AgentStateTransaction? transaction,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     final repo = _getPersistedState();
     if (repo == null) return null;
@@ -325,6 +336,7 @@ class SessionQueueCoordinator {
         workspaceId: arguments.workspaceId,
         payload: arguments.payload,
         attempt: arguments.attempt,
+        onAdmittedRunning: onAdmittedRunning,
       );
     }
     return repo.workItems.enqueueWorkItem(
@@ -354,10 +366,7 @@ class SessionQueueCoordinator {
     return (
       workItemId:
           'work_${DateTime.now().millisecondsSinceEpoch}_${javaRandInt()}',
-      requestId:
-          request.requestId ??
-          event.runId ??
-          'run_${DateTime.now().millisecondsSinceEpoch}',
+      requestId: effectiveRequestId(event, request),
       providerInstanceId: request.effectiveProviderInstanceId,
       modelId: request.model,
       workspaceId: request.effectiveWorkspaceId,

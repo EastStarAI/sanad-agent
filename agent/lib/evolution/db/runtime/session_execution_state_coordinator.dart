@@ -217,6 +217,8 @@ class SessionExecutionStateCoordinator {
     String? workspaceId,
     Map<String, dynamic> payload = const {},
     int attempt = 0,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     SessionExecutionMutation<SessionWorkItem> admit({
       required bool forceQueued,
@@ -248,6 +250,9 @@ class SessionExecutionStateCoordinator {
             );
           }
           item = claimed;
+          // Runs on the admission transaction so an idle Send stores the
+          // running owner and its root message as one commit.
+          onAdmittedRunning?.call(tx, item);
         }
         return SessionExecutionMutation(
           value: item,

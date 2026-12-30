@@ -381,6 +381,8 @@ class PersistedRuntimeStateRepository {
     String? workspaceId,
     Map<String, dynamic> payload = const {},
     int attempt = 0,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) => _executionState
       .admitWorkItem(
         workItemId: workItemId,
@@ -391,6 +393,7 @@ class PersistedRuntimeStateRepository {
         workspaceId: workspaceId,
         payload: payload,
         attempt: attempt,
+        onAdmittedRunning: onAdmittedRunning,
       )
       .value;
 

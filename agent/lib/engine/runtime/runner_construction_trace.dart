@@ -43,7 +43,7 @@ void recordRunnerCtorTrace(
       'heal_rewrote': heal?.rewroteHistory ?? false,
     },
   );
-  trace.noteSummaryPart('root_commit', 'ctor', watch?.finish());
+  trace.notePreparationPart('ctor', watch?.finish());
 }
 
 /// Emits the capability-resolution marker and adds its root-commit part.
@@ -54,7 +54,7 @@ void recordRootCapabilityTrace(
 ) {
   if (trace == null || watch == null) return;
   trace.stage('capability', watch: watch, fields: {'resolved': resolved});
-  trace.noteSummaryPart('root_commit', 'capability', watch.finish());
+  trace.notePreparationPart('capability', watch.finish());
 }
 
 /// Reads persisted history while attributing the `reload_history` stage.
@@ -104,7 +104,7 @@ void recordAppendRootTrace(
       if (attachments > 0) 'attachments': attachments,
     },
   );
-  trace.noteSummaryPart('root_commit', 'append', watch.finish());
+  trace.notePreparationPart('append', watch.finish());
 }
 
 /// Emits the slow-preparation summary at the durable root and opens the

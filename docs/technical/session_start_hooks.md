@@ -68,8 +68,11 @@ Parsing rules:
 
 - **startup / resume:** `RunnerStreamCoordinator` computes
   `hasPriorHistory` from the runner's loaded history before committing an
-  ordinary root message (ignoring `root_precommitted` placeholders), then calls
-  `runSessionStartTurnHooks`. The host selects `startup` when no prior history
+  ordinary root message (ignoring `root_precommitted` placeholders). When this
+  live idle admission precommitted that root, it instead excludes only the
+  current root through `hasPriorHistoryForRoot`, so a brand-new conversation
+  still runs `startup` while recovered or replayed stored roots and ordinary
+  follow-ups run `resume`. The host selects `startup` when no prior history
   exists and `resume` otherwise. Only `streamMessage`-style turns reach this
   seat; the `sendMessage` sub-agent path is not hooked.
 - The service admits at most one startup or resume run per conversation id per
