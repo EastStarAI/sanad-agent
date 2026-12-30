@@ -242,8 +242,9 @@ String? executedMcpProgram(McpServerConfig config) {
   // target this table cannot see (`npx pkg node <script>`): the real
   // program is not certain, so the whole argument list is the identity.
   if (isPython || _launcherExecutables.contains(executable)) {
-    for (var i = 1; i < args.length; i++) {
-      var token = args[i].split(RegExp(r'[/\\]')).last.toLowerCase();
+    for (final arg in args) {
+      var token = arg.split(RegExp(r'[/\\]')).last.toLowerCase();
+      token = _npmPackageIdentity(token)!;
       if (token.endsWith('.exe')) {
         token = token.substring(0, token.length - 4);
       }
@@ -441,6 +442,14 @@ const mcpSecretArgumentFlags = {
   );
 }
 
+/// A token which owns a credential slot cannot also be the previous slot's value.
+bool ownsMcpArgumentValue(String argument) {
+  final parsed = mcpArgumentFlag(argument);
+  return parsed != null &&
+      (parsed.inlineValue != null ||
+          mcpSecretArgumentFlags.contains(parsed.flag.toLowerCase()));
+}
+
 final _knownFlagForm = RegExp(r'^(--[A-Za-z][A-Za-z0-9_-]*|-[A-Za-z])$');
 
 Never _requireSecretArgument(String label) {
@@ -583,7 +592,7 @@ List<String> redactMcpSecretArgumentValues(List<String> args) {
     }
     if (i + 1 >= args.length) continue;
     final next = args[i + 1];
-    if (hidden(next) || mcpArgumentFlag(next)?.inlineValue != null) continue;
+    if (hidden(next) || ownsMcpArgumentValue(next)) continue;
     redacted[i + 1] = mcpSecretArgumentPlaceholder;
   }
   return redacted;

@@ -357,9 +357,9 @@ whether each value was named by an option or stood alone. When the program
 cannot be determined with certainty — an unknown option before the target or
 subcommand, an unknown launcher form, or inline evaluation — the
 identity is the whole argument list, so any change to the arguments drops
-the secrets rather than keeping them. A launcher token later in the
-arguments — a second program behind the first, such as `node <script>`
-after an npx package — likewise makes the real program uncertain, so the
+the secrets rather than keeping them. A known launcher token in the
+arguments, such as `node <script>` after `npx` or `npx -p node`,
+likewise makes the real program uncertain, so the
 whole argument list is the identity and any change asks for the secret
 again. Commands that only start another
 program (`docker`, `podman`, `sh`, `bash`, `zsh`, `env`, `cmd`,
@@ -395,7 +395,8 @@ no flag keeps its reference only at an unchanged index. A changed program, a
 removed flag, a newly typed value in either form, or an empty value drops
 the old reference, and a save cleans it once no document names it; a newly
 typed `--flag=value` under a recognized credential flag is vaulted by the
-same owner-respecting function that redacts `--flag value` on read — and
+same owner-respecting function that redacts `--flag value` on read. A
+recognized credential flag is not consumed as the previous flag's value, and
 that function now runs before the first write of a save, so a recognised
 secret value never reaches the file, a temporary file, or a copy of it
 (flags the daemon does not recognize stay as typed; marking an arbitrary

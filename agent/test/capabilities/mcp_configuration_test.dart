@@ -1799,6 +1799,58 @@ void main() {
     expect(raw, isNot(contains('api-value')));
   });
 
+  test(
+    'adjacent credential flags never leave the second value in settings',
+    () async {
+      final args = [
+        'server.js',
+        '--token',
+        '--api-key',
+        'adjacent-canary-value',
+      ];
+      final draft = McpServerConfig(
+        name: 'cli',
+        command: 'node',
+        transport: McpTransportType.stdio,
+        args: args,
+      );
+      expect(redactMcpSecretArgumentValues(args), [
+        'server.js',
+        '--token',
+        '--api-key',
+        '<secret>',
+      ]);
+      await settings.saveUserMcpConfigDocument(
+        settings.encodeMcpServersDocument([draft]),
+      );
+      final raw = await File('${home.path}/mcp_config.json').readAsString();
+      expect(raw, isNot(contains('adjacent-canary-value')));
+      final server = (await settings.readUserMcpServers()).single;
+      expect(server.secretArgs.keys, [3]);
+      expect(settings.resolveArguments(server), args);
+    },
+  );
+
+  test(
+    'npx direct and versioned Node targets bind the complete invocation',
+    () {
+      for (final target in ['node', 'node@22']) {
+        String? identity(String script) => executedMcpProgram(
+          McpServerConfig(
+            name: 'cli',
+            command: 'npx',
+            args: [target, script, '--api-key', '<secret>'],
+          ),
+        );
+        expect(
+          identity('first.js'),
+          isNot(identity('second.js')),
+          reason: target,
+        );
+      }
+    },
+  );
+
   test('a nested launcher behind a launcher makes the whole list the '
       'identity', () async {
     final manager = _CapturingMcpRuntimeManager();
