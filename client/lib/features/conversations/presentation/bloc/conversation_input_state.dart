@@ -10,7 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
-enum DraftAttachmentSource { picker, paste, drop }
+enum DraftAttachmentSource { picker, paste, drop, recovered }
 
 enum DraftAttachmentStatus { validating, uploading, ready, failed }
 
@@ -115,6 +115,10 @@ class DraftAttachment extends Equatable {
 
   int get sizeBytes => bytes.length;
   bool get isImage => RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(name);
+
+  /// A failed file with no bytes cannot be sent or retried: the rail names it
+  /// unavailable and Send/Enter explain that the user must remove it.
+  bool get isUnavailable => status == DraftAttachmentStatus.failed && bytes.isEmpty;
 
   DraftAttachment copyWith({
     DraftAttachmentStatus? status,

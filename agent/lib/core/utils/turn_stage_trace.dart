@@ -31,6 +31,12 @@ class TurnStageTrace {
   static const int maxMcpServerLines = 16;
   static const int maxRepeatedStageLines = 8;
   static const int maxDiscoveryLines = 4;
+  static const int maxSummaryParts = 16;
+  static const int maxSummaryPhases = 4;
+
+  /// Summary stages are emitted only above this total, so ordinary sends pay
+  /// nothing extra beyond their existing bounded stage lines.
+  static const Duration summaryThreshold = Duration(milliseconds: 500);
   static int _nextTraceId = 0;
 
   /// Test seam for deterministic durations. Production uses a monotonic
@@ -88,6 +94,14 @@ class TurnStageTrace {
   int _nonMilestoneLines = 0;
   bool _truncationLogged = false;
   final Map<String, int> _stageCounts = <String, int>{};
+  final Map<String, Duration> _phaseStarts = <String, Duration>{};
+  final Map<String, Map<String, Duration>> _summaryParts =
+      <String, Map<String, Duration>>{};
+  final Map<String, Duration> _fileAccess = <String, Duration>{};
+  int _fileAccessDepth = 0;
+  Duration? _fileAccessStartedAt;
+  String? _fileAccessPhase;
+  final Set<String> _summaryEmitted = <String>{};
 
   TurnStageTrace._({
     required this.traceId,
@@ -98,7 +112,9 @@ class TurnStageTrace {
   }) : _sessionDigest = sessionDigest,
        _requestDigest = requestDigest,
        _clock = clock,
-       _startedAt = startedAt;
+       _startedAt = startedAt {
+    _phaseStarts['root_commit'] = Duration.zero;
+  }
 
   /// Starts one trace when [enabled] is true; returns null otherwise so the
   /// default path allocates no trace object, clock, zone, or formatted work.
@@ -174,6 +190,15 @@ class TurnStageTrace {
   static R runIfActive<R>(TurnStageTrace? trace, R Function() body) =>
       trace == null ? body() : trace.runZoned(body);
 
+  /// Attributes wall time awaited inside [body] to the latest marked summary
+  /// phase. Concurrent tracked waits share one union interval so parallel
+  /// file operations are not double-counted.
+  static Future<T> trackFileAccess<T>(Future<T> Function() body) {
+    final trace = current;
+    if (trace == null) return body();
+    return trace._trackFileAccess(body);
+  }
+
   /// Runs [body] in a fresh trace zone that never inherits a caller's trace.
   ///
   /// Used for queued handoff work even when tracing is disabled so an older
@@ -189,6 +214,98 @@ class TurnStageTrace {
 
   /// Starts measuring one stage.
   TurnStageWatch begin() => TurnStageWatch._(this, _clock());
+
+  Duration _elapsedNow() {
+    final elapsed = _clock() - _startedAt;
+    return elapsed.isNegative ? Duration.zero : elapsed;
+  }
+
+  /// Marks the trace clock position for a later phase summary.
+  void markPhase(String name) {
+    if (_phaseStarts.length >= maxSummaryPhases &&
+        !_phaseStarts.containsKey(name)) {
+      return;
+    }
+    _phaseStarts.putIfAbsent(name, _elapsedNow);
+  }
+
+  /// Adds one measured part to a later summary line for [phase].
+  void noteSummaryPart(String phase, String part, Duration? elapsed) {
+    if (elapsed == null) return;
+    if (_summaryParts.length >= maxSummaryPhases &&
+        !_summaryParts.containsKey(phase)) {
+      return;
+    }
+    final parts = _summaryParts.putIfAbsent(phase, () => <String, Duration>{});
+    if (parts.length >= maxSummaryParts && !parts.containsKey(part)) return;
+    parts[part] = (parts[part] ?? Duration.zero) + elapsed;
+  }
+
+  /// Emits one summary line for [name] with its noted parts only when
+  /// [elapsed] is above [threshold]; at most once per trace and name.
+  void emitSummary(
+    String name,
+    Duration elapsed, {
+    Duration threshold = summaryThreshold,
+  }) {
+    if (elapsed <= threshold) return;
+    if (_summaryEmitted.length >= maxSummaryPhases &&
+        !_summaryEmitted.contains(name)) {
+      return;
+    }
+    if (!_summaryEmitted.add(name)) return;
+    stage(
+      name,
+      duration: elapsed,
+      fields: {
+        ...?_summaryParts[name],
+        'file_ms': _fileAccess[name] ?? Duration.zero,
+        'isolate_ms': _nonNegative(elapsed - (_fileAccess[name] ?? Duration.zero)),
+      },
+    );
+  }
+
+  /// Emits the summary for a marked [phase] from its mark until now.
+  void finishPhase(String phase, {Duration threshold = summaryThreshold}) {
+    final start = _phaseStarts.remove(phase);
+    if (start == null) return;
+    emitSummary(phase, _nonNegative(_elapsedNow() - start), threshold: threshold);
+  }
+
+  Duration _nonNegative(Duration value) =>
+      value.isNegative ? Duration.zero : value;
+
+  Future<T> _trackFileAccess<T>(Future<T> Function() body) async {
+    _beginFileAccess();
+    try {
+      return await body();
+    } finally {
+      _endFileAccess();
+    }
+  }
+
+  void _beginFileAccess() {
+    if (_fileAccessDepth++ > 0) return;
+    _fileAccessStartedAt = _clock();
+    _fileAccessPhase = _phaseStarts.isEmpty ? null : _phaseStarts.keys.last;
+  }
+
+  void _endFileAccess() {
+    if (_fileAccessDepth <= 0) return;
+    _fileAccessDepth--;
+    if (_fileAccessDepth > 0) return;
+    final start = _fileAccessStartedAt;
+    final phase = _fileAccessPhase;
+    _fileAccessStartedAt = null;
+    _fileAccessPhase = null;
+    if (start == null || phase == null) return;
+    final elapsed = _nonNegative(_clock() - start);
+    if (_fileAccess.length >= maxSummaryPhases &&
+        !_fileAccess.containsKey(phase)) {
+      return;
+    }
+    _fileAccess[phase] = (_fileAccess[phase] ?? Duration.zero) + elapsed;
+  }
 
   /// Whether [name] has remaining budget and per-stage capacity.
   bool canRecord(String name) {

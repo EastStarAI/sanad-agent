@@ -9,6 +9,7 @@ This contract applies to `agent/lib/engine/adapters/`.
 - Wrappers forward the exact request-options object and must not drop session, request, provider, model, or thinking context.
 - Keep provider-specific endpoint, header, request, stream, and normalization behavior inside the adapter/codec/policy owner.
 - Provider-neutral runner code must not branch on endpoint quirks.
+- Streaming adapters measure request preparation up to the transport send boundary through the shared `AdapterSendCheckpoint` in `llm_adapter.dart` (begin at `generateStream` entry, `finishBeforeSend` after body encoding immediately before `transport.send`). Only a slow `first_model_send` phase emits one summary line with its `build_encode` duration, `file_ms`, and `isolate_ms`; no message text, paths, or headers enter it, and tracing never alters request bytes or flow.
 
 ## Reasoning and Provider State
 - Visible reasoning deltas use the reasoning callback and never contaminate final-content chunks.

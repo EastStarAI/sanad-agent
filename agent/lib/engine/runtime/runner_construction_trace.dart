@@ -43,6 +43,18 @@ void recordRunnerCtorTrace(
       'heal_rewrote': heal?.rewroteHistory ?? false,
     },
   );
+  trace.noteSummaryPart('root_commit', 'ctor', watch?.finish());
+}
+
+/// Emits the capability-resolution marker and adds its root-commit part.
+void recordRootCapabilityTrace(
+  TurnStageTrace? trace,
+  TurnStageWatch? watch,
+  bool resolved,
+) {
+  if (trace == null || watch == null) return;
+  trace.stage('capability', watch: watch, fields: {'resolved': resolved});
+  trace.noteSummaryPart('root_commit', 'capability', watch.finish());
 }
 
 /// Reads persisted history while attributing the `reload_history` stage.
@@ -92,6 +104,15 @@ void recordAppendRootTrace(
       if (attachments > 0) 'attachments': attachments,
     },
   );
+  trace.noteSummaryPart('root_commit', 'append', watch.finish());
+}
+
+/// Emits the slow-preparation summary at the durable root and opens the
+/// commit-to-first-model-send phase on the same trace.
+void recordRootCommitTrace(TurnStageTrace? trace) {
+  if (trace == null) return;
+  trace.finishPhase('root_commit');
+  trace.markPhase('first_model_send');
 }
 
 /// Emits the marker around the awaited plugin message notification.
@@ -105,4 +126,5 @@ void recordNotifyMessageTrace(
     return;
   }
   trace.stage('notify_message', watch: watch);
+  trace.noteSummaryPart('first_model_send', 'notify_hooks', watch.finish());
 }

@@ -640,6 +640,7 @@ class BaseOpenAIAdapter
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    final sendCheckpoint = AdapterSendCheckpoint.begin();
     final url = Uri.parse('$_baseUrl/chat/completions');
     final resolvedModel = _resolveModel(modelOverride);
     final stopwatch = Stopwatch()..start();
@@ -678,6 +679,7 @@ class BaseOpenAIAdapter
     }
 
     request.body = jsonEncode(body);
+    sendCheckpoint.finishBeforeSend();
     late http.StreamedResponse response;
     try {
       response = await transport.send(request, operation: 'generateStream');

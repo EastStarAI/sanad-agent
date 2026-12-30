@@ -1,3 +1,4 @@
+import '../../attachments/attachment_store.dart';
 import '../../attachments/recovery_attachments.dart';
 import '../../models/pending_steer_record.dart';
 import '../../models/session_execution_snapshot.dart';
@@ -34,6 +35,7 @@ class StopDraftRecoveryCapture {
   final AgentStateDatabase _state;
   final SessionWorkItemRepository _workItems;
   final PendingInputRepository? _pendingInputs;
+  final AttachmentStore? _attachmentStore;
   final SessionExecutionSnapshotChange Function(
     String sessionId,
     AgentStateTransaction transaction,
@@ -44,6 +46,7 @@ class StopDraftRecoveryCapture {
     required AgentStateDatabase state,
     required SessionWorkItemRepository workItems,
     required PendingInputRepository? pendingInputs,
+    AttachmentStore? attachmentStore,
     required SessionExecutionSnapshotChange Function(
       String sessionId,
       AgentStateTransaction transaction,
@@ -52,6 +55,7 @@ class StopDraftRecoveryCapture {
   }) : _state = state,
        _workItems = workItems,
        _pendingInputs = pendingInputs,
+       _attachmentStore = attachmentStore,
        _recomputeExecution = recomputeExecution;
 
   StopRecoveryOutcome capture({
@@ -85,6 +89,7 @@ class StopDraftRecoveryCapture {
               tx.db,
               sessionId: sessionId,
               admissionId: record.requestId,
+              attachmentStore: _attachmentStore,
             ),
           ),
         ),
@@ -168,6 +173,7 @@ class StopDraftRecoveryCapture {
                     tx.db,
                     sessionId: sessionId,
                     admissionId: record.requestId,
+                    attachmentStore: _attachmentStore,
                   ),
                 ),
               ],
@@ -188,7 +194,7 @@ class StopDraftRecoveryCapture {
     return eventMetadata is Map && eventMetadata['root_precommitted'] == true;
   }
 
-  static StopRecoveryItem _queuedDraftItem(
+  StopRecoveryItem _queuedDraftItem(
     SessionWorkItem item, {
     required AgentStateTransaction transaction,
     required String sessionId,
@@ -208,6 +214,7 @@ class StopDraftRecoveryCapture {
         transaction.db,
         sessionId: sessionId,
         admissionId: item.requestId!,
+        attachmentStore: _attachmentStore,
       ),
     );
   }

@@ -16,6 +16,7 @@ import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../core/provider_thinking/ollama_thinking_probe.dart';
 import '../../core/provider_thinking/ollama_thinking_wire_codec.dart';
 import 'base_openai_adapter.dart';
+import 'llm_adapter.dart';
 import 'llm_request_options.dart';
 import 'llm_http_exception.dart';
 import 'provider_request_transport.dart';
@@ -550,6 +551,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    final sendCheckpoint = AdapterSendCheckpoint.begin();
     final url = Uri.parse('${super.baseUrl}/api/chat');
     final resolvedModel = super.resolveModel(modelOverride);
     final messages = await _prepareMessages(
@@ -577,6 +579,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
     );
 
     request.body = jsonEncode(body);
+    sendCheckpoint.finishBeforeSend();
     late http.StreamedResponse response;
     try {
       response = await transport.send(request, operation: 'generateStream');

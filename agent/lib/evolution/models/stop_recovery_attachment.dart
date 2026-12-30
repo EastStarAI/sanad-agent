@@ -10,12 +10,21 @@ class StopRecoveryAttachment {
   final String kind;
   final int byteSize;
 
+  /// Public media identity and digest of the staged payload, so the Client can
+  /// fetch the same bytes through the existing attachment media route and
+  /// re-admit them with the next message. Outcomes stored before these fields
+  /// existed restore their file as unavailable instead of silently.
+  final String mediaId;
+  final String sha256;
+
   const StopRecoveryAttachment({
     required this.id,
     required this.safeName,
     required this.mimeType,
     required this.kind,
     required this.byteSize,
+    this.mediaId = '',
+    this.sha256 = '',
   });
 
   factory StopRecoveryAttachment.fromJson(Map<String, dynamic> json) {
@@ -25,6 +34,8 @@ class StopRecoveryAttachment {
       mimeType: json['mime_type']?.toString() ?? '',
       kind: json['kind']?.toString() ?? '',
       byteSize: (json['byte_size'] as num?)?.toInt() ?? 0,
+      mediaId: json['media_id']?.toString() ?? '',
+      sha256: json['sha256']?.toString() ?? '',
     );
   }
 
@@ -34,5 +45,7 @@ class StopRecoveryAttachment {
     'mime_type': mimeType,
     'kind': kind,
     'byte_size': byteSize,
+    if (mediaId.isNotEmpty) 'media_id': mediaId,
+    if (sha256.isNotEmpty) 'sha256': sha256,
   };
 }

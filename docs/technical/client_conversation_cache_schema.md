@@ -286,9 +286,13 @@ reconciles that projection, and delivery deduplicates into the durable root
 row's own attachment grid. Lifecycle-first `delivery_mode: user_row` delivery
 keeps the existing transient row, delivered metadata, and attachment grid visible
 until the canonical root row replaces it by raw request identity, with no
-blank frame and no duplicate after canonical arrival. Those descriptors never
-enter an editable draft, and Delete/Stop recovery restores text only; returning
-recovered files to the composer is out of scope for Plan 622.
+blank frame and no duplicate after canonical arrival. Those pending-steer
+descriptors never enter an editable draft. Delete/Stop/claimed-restart recovery
+restores the recovered text to the persisted draft and returns its staged files
+to the composer draft scope from the Agent's existing attachment media route as
+transient bytes (not cached in the draft snapshot, like any other draft
+attachment): they append after attached files, content-deduplicate, and a file
+whose bytes can no longer be read stays named in the rail as unavailable.
 
 History hydration is authoritative for the session's pending set: every
 hydration replaces the session's local pending-steer records, dropping any

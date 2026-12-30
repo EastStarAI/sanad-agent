@@ -40,6 +40,7 @@ void recordTurnMetadataTrace(
       'execution_root': metadata['execution_root'] != null,
     },
   );
+  trace.noteSummaryPart('root_commit', 'metadata', watch.finish());
 }
 
 void recordTurnEchoTrace(
