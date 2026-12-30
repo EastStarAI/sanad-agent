@@ -455,95 +455,103 @@ class ComposerContainer extends StatelessWidget {
       ],
     );
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: borderColor),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+    // Compactness follows the pane, not the window: a wide window with the
+    // right panel docked leaves a narrow conversation pane, and the bottom
+    // row must take the Wrap branch there instead of overflowing.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final rowCompact = isCompact || (sessionId != null && constraints.maxWidth < 600);
+        return Container(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: borderColor),
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Semantics(
-                label: AppLocalizations.of(context)!.attachmentAdd,
-                button: true,
-                child: IconButton(
-                  key: const Key('composer_add_attachment'),
-                  tooltip: AppLocalizations.of(context)!.attachmentAdd,
-                  icon: Icon(Symbols.add, size: 20, color: dimTextColor),
-                  onPressed: () => _handleAddAttachment(context),
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                  padding: EdgeInsets.zero,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Semantics(
+                    label: AppLocalizations.of(context)!.attachmentAdd,
+                    button: true,
+                    child: IconButton(
+                      key: const Key('composer_add_attachment'),
+                      tooltip: AppLocalizations.of(context)!.attachmentAdd,
+                      icon: Icon(Symbols.add, size: 20, color: dimTextColor),
+                      onPressed: () => _handleAddAttachment(context),
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: EdgeInsets.zero,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // The permission picker steps aside while dictation is active: the
+                  // row shows the live meter instead, and the value is unchanged.
+                  if (!dictationActive &&
+                      ComposerPermissionGate.shouldShow(
+                        hasPendingRequest: hasPendingRequest,
+                        capabilities: capabilities,
+                        inputSlice: inputSlice,
+                      )) ...[
+                    ComposerPermissionModeChip(
+                      permissionMode: inputSlice.permissionMode,
+                      isLoadingPermissionMode: inputSlice.isLoadingPermissionMode,
+                      dimTextColor: dimTextColor,
+                      chipBgColor: chipBgColor,
+                      borderColor: borderColor,
+                      onConfirmFullAccess: onConfirmFullAccess,
+                      workspacePath: inputSlice.selectedWorkspace?.path,
+                    ),
+                  ],
+                ],
               ),
-              const SizedBox(width: 8),
-              // The permission picker steps aside while dictation is active: the
-              // row shows the live meter instead, and the value is unchanged.
-              if (!dictationActive &&
-                  ComposerPermissionGate.shouldShow(
-                    hasPendingRequest: hasPendingRequest,
-                    capabilities: capabilities,
-                    inputSlice: inputSlice,
-                  )) ...[
-                ComposerPermissionModeChip(
-                  permissionMode: inputSlice.permissionMode,
-                  isLoadingPermissionMode: inputSlice.isLoadingPermissionMode,
-                  dimTextColor: dimTextColor,
-                  chipBgColor: chipBgColor,
-                  borderColor: borderColor,
-                  onConfirmFullAccess: onConfirmFullAccess,
-                  workspacePath: inputSlice.selectedWorkspace?.path,
-                ),
-              ],
+              // The middle slot is the only one that swaps. While listening, the
+              // model and thinking selectors give it to the meter, which fills the
+              // space they had; nothing about their state changes, so they return
+              // exactly as they were when the session ends.
+              Expanded(
+                child: dictationActive
+                    ? const Padding(
+                        padding: EdgeInsetsDirectional.only(start: 8),
+                        child: DictationComposerBackdrop(),
+                      )
+                    : rowCompact
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.max,
+                        children: [
+                          Flexible(
+                            child: Wrap(
+                              direction: Axis.horizontal,
+                              alignment: WrapAlignment.center,
+                              spacing: 4,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                modelChip,
+                                thinkingModeChip,
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.max,
+                        children: [
+                          modelChip,
+                          const SizedBox(width: 8),
+                          thinkingModeChip,
+                        ],
+                      ),
+              ),
+              trailingControls,
             ],
           ),
-          // The middle slot is the only one that swaps. While listening, the
-          // model and thinking selectors give it to the meter, which fills the
-          // space they had; nothing about their state changes, so they return
-          // exactly as they were when the session ends.
-          Expanded(
-            child: dictationActive
-                ? const Padding(
-                    padding: EdgeInsetsDirectional.only(start: 8),
-                    child: DictationComposerBackdrop(),
-                  )
-                : isCompact
-                ? Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.max,
-                    children: [
-                      Flexible(
-                        child: Wrap(
-                          direction: Axis.horizontal,
-                          alignment: WrapAlignment.center,
-                          spacing: 4,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            modelChip,
-                            thinkingModeChip,
-                          ],
-                        ),
-                      ),
-                    ],
-                  )
-                : Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.max,
-                    children: [
-                      modelChip,
-                      const SizedBox(width: 8),
-                      thinkingModeChip,
-                    ],
-                  ),
-          ),
-          trailingControls,
-        ],
-      ),
+        );
+      },
     );
   }
 

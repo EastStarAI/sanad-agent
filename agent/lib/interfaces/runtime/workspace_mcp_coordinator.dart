@@ -5,6 +5,7 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_session_usage.dart';
@@ -821,11 +822,15 @@ class WorkspaceMcpCoordinator {
     }
   }
 
-  /// Whether [draft] still names the connector stored as [stored].  ///
+  /// Whether [draft] still names the connector stored as [stored].
+  ///
   /// Identity is the resource address, a stated token address, the transport,
-  /// and the kind of sign-in. Credentials and daemon-owned OAuth state belong
-  /// to that identity, so any difference means a different connector. An
-  /// omitted token address is inherited; an explicitly null one is a change.
+  /// the kind of sign-in, and the executed program: the command plus, for the
+  /// runners and interpreters that choose it inside the arguments, that
+  /// target ([executedMcpProgram]). Ordinary arguments after the target are
+  /// not identity. Credentials and daemon-owned OAuth state belong to that
+  /// identity, so any difference means a different connector. An omitted
+  /// token address is inherited; an explicitly null one is a change.
   bool _sameConnectorIdentity(
     McpServerConfig stored,
     McpServerConfig draft,
@@ -836,6 +841,7 @@ class WorkspaceMcpCoordinator {
         (oauth is Map && oauth.containsKey('tokenUrl'));
     return stored.serverUrl == draft.serverUrl &&
         stored.command == draft.command &&
+        executedMcpProgram(stored) == executedMcpProgram(draft) &&
         (!statesTokenUrl || stored.oauthTokenUrl == draft.oauthTokenUrl) &&
         stored.transport == draft.transport &&
         stored.authType == draft.authType;

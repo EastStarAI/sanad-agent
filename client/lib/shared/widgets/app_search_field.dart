@@ -16,6 +16,7 @@ class AppSearchField extends StatelessWidget {
     required this.onClear,
     this.textFieldKey,
     this.clearButtonKey,
+    this.hintFontSize,
   });
 
   final TextEditingController controller;
@@ -25,6 +26,8 @@ class AppSearchField extends StatelessWidget {
   final VoidCallback onClear;
   final Key? textFieldKey;
   final Key? clearButtonKey;
+
+  final double? hintFontSize;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +45,7 @@ class AppSearchField extends StatelessWidget {
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: hintText,
+        hintStyle: hintFontSize == null ? null : TextStyle(fontSize: hintFontSize),
         isDense: true,
         prefixIcon: const Icon(Icons.search, size: 18),
         prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
