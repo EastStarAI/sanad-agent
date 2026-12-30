@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
@@ -18,6 +20,8 @@ import 'package:sanad_client/features/right_panel/presentation/widgets/right_pan
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_toggle_button.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/code_content_view.dart';
+import 'package:sanad_client/shared/widgets/markdown_view_switch.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 
 import '../../helpers/fake_conversation_repository.dart';
@@ -215,7 +219,12 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     oldAnswer.complete(
       snapshot('/repo', [
-        const WorkspaceTreeEntry(name: 'old.dart', path: '/repo/old.dart', relativePath: 'old.dart', isDirectory: false),
+        const WorkspaceTreeEntry(
+          name: 'old.dart',
+          path: '/repo/old.dart',
+          relativePath: 'old.dart',
+          isDirectory: false,
+        ),
       ]),
     );
     await Future<void>.delayed(Duration.zero);
@@ -240,7 +249,12 @@ void main() {
 
     pending.complete(
       snapshot('/repo/dir', [
-        const WorkspaceTreeEntry(name: 'child.dart', path: '/repo/dir/child.dart', relativePath: 'dir/child.dart', isDirectory: false),
+        const WorkspaceTreeEntry(
+          name: 'child.dart',
+          path: '/repo/dir/child.dart',
+          relativePath: 'dir/child.dart',
+          isDirectory: false,
+        ),
       ]),
     );
     await tester.pumpAndSettle();
@@ -370,7 +384,11 @@ void main() {
     expect(treeRect.right, lessThanOrEqualTo(fileRect.left), reason: 'RTL tree is at the logical end (left)');
     expect(find.text(l10n.rightPanelFilesSearchHint), findsOneWidget);
     expect(find.text(l10n.rightPanelFilesSelectFileHint), findsOneWidget);
-    expect(find.text(l10n.rightPanelFilesTabTitle), findsNothing, reason: 'the tab is tree-only with a hint, not a body title');
+    expect(
+      find.text(l10n.rightPanelFilesTabTitle),
+      findsNothing,
+      reason: 'the tab is tree-only with a hint, not a body title',
+    );
   });
 
   testWidgets('tapping a tree file opens it in the same tab, titles the tab by name with its icon, and keep one tab', (
@@ -413,14 +431,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.descendant(of: find.byKey(const Key('right_panel_tab_files')), matching: find.text('Files')), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const Key('right_panel_tab_files')), matching: find.text('Files')),
+      findsOneWidget,
+    );
     await tester.tap(find.text('a.dart'));
     await tester.pumpAndSettle();
 
     expect(panel.tabs, [RightPanelTab.file('a.dart')], reason: 'the same tab now holds the file');
     expect(panel.activeTab, RightPanelTab.file('a.dart'));
     expect(find.byKey(const Key('right_panel_tab_a.dart')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('right_panel_tab_a.dart')), matching: find.text('a.dart')), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const Key('right_panel_tab_a.dart')), matching: find.text('a.dart')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: find.byKey(const Key('right_panel_tab_a.dart')), matching: find.byType(FileExtensionIcon)),
       findsOneWidget,
@@ -439,7 +463,9 @@ void main() {
     expect(find.byKey(const Key('right_panel_tree_pane')), findsOneWidget);
   });
 
-  testWidgets('an empty Files tab always shows the tree, and a direct file open keeps the hidden choice', (tester) async {
+  testWidgets('an empty Files tab always shows the tree, and a direct file open keeps the hidden choice', (
+    tester,
+  ) async {
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
       const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
     ]);
@@ -753,5 +779,141 @@ void main() {
       1,
       reason: 'the chevron is mirrored once by its own Icon, never flipped back',
     );
+  });
+
+  testWidgets('Markdown header switch changes the view, keeps the choice per tab, selects in both views', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final clipboard = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    const content = '# File title\n\nFirst paragraph beta words here.\n\nSecond paragraph gamma words here.\n';
+    transport.workspaceFileReadResult = WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'docs/note.md',
+      content: content,
+      size: content.length,
+      revision: 'r1',
+    );
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(
+        name: 'note.md',
+        path: '/repo/docs/note.md',
+        relativePath: 'docs/note.md',
+        isDirectory: false,
+      ),
+    ]);
+    await pumpTab(tester, tab: RightPanelTab.file('docs/note.md'));
+
+    expect(find.byType(MarkdownViewSwitch), findsOneWidget);
+    expect(tester.getSize(find.byType(MarkdownViewSwitch)), const Size(52, 24));
+    expect(tester.widget<IconButton>(find.byKey(const Key('view_mode_rendered_btn'))).tooltip, 'Rendered view');
+    expect(tester.widget<IconButton>(find.byKey(const Key('view_mode_code_btn'))).tooltip, 'Code view');
+    final switchRect = tester.getRect(find.byType(MarkdownViewSwitch));
+    final copyRect = tester.getRect(find.byKey(const Key('right_panel_files_copy_path_btn')));
+    expect(switchRect.right, closeTo(copyRect.left - 8, 0.5), reason: 'the switch sits right beside copy path');
+    expect(find.byKey(const Key('right_panel_file_markdown')), findsOneWidget, reason: 'rendered is the default');
+
+    // Rendered view: select-all copies text across paragraphs.
+    final area = find.ancestor(of: find.byType(AppMarkdownRenderer), matching: find.byType(SelectionArea));
+    tester.state<SelectionAreaState>(area).selectableRegion.selectAll();
+    await tester.pump();
+    final copy = tester
+        .state<SelectionAreaState>(area)
+        .selectableRegion
+        .contextMenuButtonItems
+        .firstWhere((item) => item.type == ContextMenuButtonType.copy);
+    copy.onPressed!();
+    await tester.pump();
+    await tester.pump();
+    expect(clipboard.single, 'File titleFirst paragraph beta words here.Second paragraph gamma words here.');
+
+    await tester.tap(find.byKey(const Key('view_mode_code_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_markdown')), findsNothing);
+    expect(find.byKey(const Key('right_panel_file_code')), findsOneWidget);
+
+    // Code view: the same selectable source view other text files use.
+    final editable = find.descendant(of: find.byType(CodeContentView), matching: find.byType(EditableText));
+    final editableState = tester.state<EditableTextState>(editable);
+    editableState.selectAll(SelectionChangedCause.keyboard);
+    editableState.copySelection(SelectionChangedCause.keyboard);
+    await tester.pump();
+    expect(clipboard.last, content, reason: 'exact source text, line breaks kept, gutter numbers absent');
+
+    // The choice survives leaving and returning to the still-open tab.
+    panel.activate(const RightPanelTab.files());
+    await tester.pumpAndSettle();
+    panel.activate(RightPanelTab.file('docs/note.md'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_code')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('view_mode_rendered_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_markdown')), findsOneWidget);
+
+    // Non-Markdown files get no switch.
+    panel.open(RightPanelTab.file('lib/a.dart'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MarkdownViewSwitch), findsNothing);
+    expect(find.byKey(const Key('right_panel_file_code')), findsOneWidget);
+  });
+
+  testWidgets('Markdown switch fits a 309 px Arabic panel, mirrors segments, never mirrors code icon', (tester) async {
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'docs/note.md',
+      content: '# Title\n\nBody text here.\n',
+      size: 24,
+      revision: 'r1',
+    );
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(
+        name: 'note.md',
+        path: '/repo/docs/note.md',
+        relativePath: 'docs/note.md',
+        isDirectory: false,
+      ),
+    ]);
+    await pumpTab(
+      tester,
+      locale: const Locale('ar'),
+      size: const Size(309, 600),
+      tab: RightPanelTab.file('docs/note.md'),
+    );
+
+    expect(tester.takeException(), isNull, reason: 'no overflow at 309 px');
+    expect(find.byType(MarkdownViewSwitch), findsOneWidget);
+    expect(tester.getSize(find.byType(MarkdownViewSwitch)), const Size(52, 24));
+    expect(find.byKey(const Key('right_panel_file_markdown')), findsOneWidget);
+    expect(tester.widget<IconButton>(find.byKey(const Key('view_mode_rendered_btn'))).tooltip, 'العرض المنسق');
+    expect(tester.widget<IconButton>(find.byKey(const Key('view_mode_code_btn'))).tooltip, 'عرض الكود');
+
+    // RTL mirrors the segment order (eye first at the start/right) ...
+    final renderedCenter = tester.getCenter(find.byKey(const Key('view_mode_rendered_btn')));
+    final codeCenter = tester.getCenter(find.byKey(const Key('view_mode_code_btn')));
+    expect(renderedCenter.dx, greaterThan(codeCenter.dx));
+    // ... but the code glyph itself is forced LTR, never mirrored.
+    final codeIcon = tester.widget<Icon>(
+      find.descendant(of: find.byKey(const Key('view_mode_code_btn')), matching: find.byType(Icon)),
+    );
+    expect(codeIcon.textDirection, TextDirection.ltr);
+
+    // Keyboard focus activates the switch.
+    Focus.of(
+      tester.element(
+        find.descendant(of: find.byKey(const Key('view_mode_code_btn')), matching: find.byType(Icon)),
+      ),
+    ).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_code')), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: 'no overflow after switching at 309 px');
   });
 }

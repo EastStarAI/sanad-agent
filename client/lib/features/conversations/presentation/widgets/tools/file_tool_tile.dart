@@ -6,6 +6,7 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/shared/widgets/code_content_view.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
+import 'package:sanad_client/shared/widgets/markdown_view_switch.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -401,54 +402,9 @@ class _FileToolTileState extends State<FileToolTile> {
   }
 
   Widget _buildReadViewSwitch(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return SegmentedButton<bool>(
-      segments: [
-        ButtonSegment<bool>(
-          value: false,
-          label: Text(
-            AppLocalizations.of(context)!.rawViewMode,
-            key: const Key('file_read_raw_toggle'),
-          ),
-        ),
-        ButtonSegment<bool>(
-          value: true,
-          label: Text(
-            AppLocalizations.of(context)!.markdownViewMode,
-            key: const Key('file_read_md_toggle'),
-          ),
-        ),
-      ],
-      selected: {_showMarkdown},
-      showSelectedIcon: false,
-      onSelectionChanged: (selection) {
-        setState(() {
-          _showMarkdown = selection.first;
-        });
-      },
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-        backgroundColor: WidgetStateProperty.resolveWith((states) {
-          return states.contains(WidgetState.selected) ? colors.primary.withValues(alpha: 0.2) : Colors.transparent;
-        }),
-        foregroundColor: WidgetStateProperty.resolveWith((states) {
-          return states.contains(WidgetState.selected) ? colors.primary : colors.onSurfaceVariant;
-        }),
-        side: WidgetStatePropertyAll(
-          BorderSide(color: colors.onSurface.withValues(alpha: 0.05)),
-        ),
-        padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        ),
-        textStyle: WidgetStatePropertyAll(
-          AppTypography.text(context, fontSize: 11, fontWeight: FontWeight.w600),
-        ),
-      ),
+    return MarkdownViewSwitch(
+      showMarkdown: _showMarkdown,
+      onChanged: (value) => setState(() => _showMarkdown = value),
     );
   }
 
