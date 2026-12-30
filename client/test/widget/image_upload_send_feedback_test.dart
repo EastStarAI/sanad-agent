@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
@@ -17,6 +20,7 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -50,9 +54,11 @@ void main() {
   late ConversationInputCubit inputCubit;
   late DeviceConfig agent;
   late List<MessageDeliveryIntent> sentIntents;
+  late _FakeAttachmentMediaLoader attachmentLoader;
 
   setUp(() async {
     sentIntents = [];
+    attachmentLoader = _FakeAttachmentMediaLoader();
     socket = FakeSanadSocketService();
     socket.autoCapabilitiesPayload = const {
       'supports_workspaces': false,
@@ -104,7 +110,10 @@ void main() {
   });
 
   Future<void> pumpPanel(WidgetTester tester, {String? sessionId}) async {
-    inputCubit = ConversationInputCubit(messagesCubit: sessionMessagesCubit);
+    inputCubit = ConversationInputCubit(
+      messagesCubit: sessionMessagesCubit,
+      attachmentMediaLoaderFor: (_) => attachmentLoader,
+    );
     sessionMessagesCubit.setNextMessagePreferences(
       providerId: 'provider-1',
       model: 'model-1',
@@ -333,4 +342,79 @@ void main() {
     );
     expect(inputCubit.state.draftAttachments, isEmpty);
   });
+
+  testWidgets('a recovered file whose bytes are gone is named in the rail, has no Retry, and is removable', (
+    tester,
+  ) async {
+    await pumpPanel(tester, sessionId: 'session-1');
+    unawaited(
+      inputCubit.adoptRecoveredAttachments(
+        RecoveredDraftAttachments(
+          agentId: agent.id,
+          sessionId: 'session-1',
+          capability: _capability,
+          attachments: const [
+            RecoveredAttachment(
+              id: 'gone-1',
+              safeName: 'photo.png',
+              mimeType: 'image/png',
+              kind: 'image',
+              byteSize: 68,
+              mediaId: 'media-gone',
+              sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final tile = inputCubit.state.draftAttachments.single;
+    expect(find.byKey(ValueKey('draft_attachment_${tile.id}')), findsOneWidget);
+    expect(find.text('photo.png'), findsOneWidget);
+    expect(find.textContaining('Attachment unavailable'), findsOneWidget);
+    expect(find.byKey(ValueKey('retry_attachment_${tile.id}')), findsNothing);
+
+    final hint = tester
+        .widget<Tooltip>(
+          find.ancestor(
+            of: find.byKey(const Key('send_message_btn')),
+            matching: find.byType(Tooltip),
+          ),
+        )
+        .message!;
+    expect(hint, endsWith('\nRemove unavailable files to send'));
+    final errors = <String>[];
+    ToastUtils.debugOnShowError = errors.add;
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+    await tester.enterText(find.byKey(const Key('chat_input')), 'recovered text');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(errors, ['Remove unavailable files to send']);
+    expect(conversationRepository.sentMessages, isEmpty);
+    await tester.pump(ToastUtils.defaultDuration);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.tap(find.byKey(ValueKey('remove_attachment_${tile.id}')));
+    await tester.pump();
+    expect(inputCubit.state.draftAttachments, isEmpty);
+  });
+}
+
+class _FakeAttachmentMediaLoader implements UserAttachmentMediaLoader {
+  final Map<String, Uint8List> bytesByMediaId = {};
+
+  @override
+  ViewImageMediaLoad loadAttachment({
+    required UserMessageAttachment attachment,
+    required String sessionId,
+  }) {
+    final bytes = bytesByMediaId[attachment.mediaId];
+    return ViewImageMediaLoad(
+      bytes: bytes == null ? Future<Uint8List>.error(const FormatException('gone')) : Future.value(bytes),
+      cancel: () {},
+    );
+  }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
@@ -15,6 +16,7 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
@@ -60,6 +62,11 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   StreamSubscription? _messageSubscription;
   StreamSubscription? _queuedMessagesSubscription;
   StreamSubscription? _attentionSubscription;
+
+  /// Files of the draft recoveries this Client applied, for the composer
+  /// owner to restore beside the recovered text.
+  final StreamController<RecoveredDraftAttachments> _recoveredDraftAttachments = StreamController<RecoveredDraftAttachments>.broadcast();
+  Stream<RecoveredDraftAttachments> get recoveredDraftAttachments => _recoveredDraftAttachments.stream;
   DeviceConfig? _currentAgent;
   String? _selectedSessionId;
   final Map<String, String> _nextMessageModelByAgentId = {};
@@ -126,6 +133,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       selectedWorkspaceForAgent: _workspaceCoordinator.selectedWorkspaceForAgent,
       getSupportsPendingSteerSendNow: () => capabilitiesStore?.getForAgent(_currentAgent?.id ?? '').supportsPendingSteerSendNow ?? false,
       getSupportsBackgroundTools: () => capabilitiesStore?.getForAgent(_currentAgent?.id ?? '').backgroundCapableTools.isNotEmpty ?? false,
+      getCapability: (agentId) => capabilitiesStore?.getForAgent(agentId) ?? const Capability(),
+      publishRecoveredDraftAttachments: (recovered) {
+        if (!_recoveredDraftAttachments.isClosed) _recoveredDraftAttachments.add(recovered);
+      },
     );
     _resumeRefreshCoordinator = SessionResumeRefreshCoordinator(conversationRepository: conversationRepository,
       getAgent: () => _currentAgent, getState: () => state, emit: emit, getIsClosed: () => isClosed,
@@ -1234,6 +1245,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     await _messageSubscription?.cancel();
     await _queuedMessagesSubscription?.cancel();
     await _interventionCoordinator.disposeStopRecoveryStreams();
+    await _recoveredDraftAttachments.close();
     await _attentionSubscription?.cancel();
     await _workspaceCoordinator.dispose();
     return super.close();

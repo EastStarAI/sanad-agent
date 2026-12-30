@@ -1,22 +1,72 @@
 import 'package:equatable/equatable.dart';
 
+/// One still-staged file the Agent offers back with a recovered input.
+///
+/// Additive: an older Agent omits `media_id` and `sha256`, and [mediaId] and
+/// [sha256] then stay empty so the file is still named as unavailable instead
+/// of dropped.
+class RecoveredAttachment extends Equatable {
+  final String id;
+  final String safeName;
+  final String mimeType;
+  final String kind;
+  final int byteSize;
+  final String mediaId;
+  final String sha256;
+
+  const RecoveredAttachment({
+    required this.id,
+    required this.safeName,
+    required this.mimeType,
+    required this.kind,
+    required this.byteSize,
+    this.mediaId = '',
+    this.sha256 = '',
+  });
+
+  factory RecoveredAttachment.fromJson(Map<String, dynamic> json) => RecoveredAttachment(
+    id: json['attachment_id']?.toString() ?? '',
+    safeName: json['safe_name']?.toString() ?? '',
+    mimeType: json['mime_type']?.toString() ?? '',
+    kind: json['kind']?.toString() ?? '',
+    byteSize: (json['byte_size'] as num?)?.toInt() ?? 0,
+    mediaId: json['media_id']?.toString() ?? '',
+    sha256: json['sha256']?.toString() ?? '',
+  );
+
+  @override
+  List<Object?> get props => [id, safeName, mimeType, kind, byteSize, mediaId, sha256];
+}
+
 class RecoveredInput extends Equatable {
   final String requestId;
   final String source;
   final String text;
   final DateTime? receivedAt;
+  final List<RecoveredAttachment> attachments;
 
-  const RecoveredInput({required this.requestId, required this.source, required this.text, required this.receivedAt});
+  const RecoveredInput({
+    required this.requestId,
+    required this.source,
+    required this.text,
+    required this.receivedAt,
+    this.attachments = const [],
+  });
 
   factory RecoveredInput.fromJson(Map<String, dynamic> json) => RecoveredInput(
     requestId: json['request_id']?.toString() ?? '',
     source: json['source']?.toString() ?? '',
     text: json['text']?.toString() ?? '',
     receivedAt: DateTime.tryParse(json['received_at']?.toString() ?? ''),
+    attachments: (json['attachments'] as List? ?? const [])
+        .whereType<Map>()
+        .map((row) => RecoveredAttachment.fromJson(Map<String, dynamic>.from(row)))
+        .where((attachment) => attachment.id.isNotEmpty)
+        .toList(growable: false),
   );
 
   @override
-  List<Object?> get props => [requestId, source, text, receivedAt];
+  List<Object?> get props => [requestId, source, text, receivedAt, attachments];
 }
 
 /// Daemon-authoritative stop-recovery presence observed on a session history
