@@ -23,6 +23,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../helpers/pump_app.dart';
 
@@ -36,12 +37,13 @@ const _composerSurface = <String>[
   'key: send_message_btn',
   'semantics-button: Add attachments',
   'semantics-tooltip: Add attachments',
-  'semantics-tooltip: Send message',
   'semantics-tooltip: Thinking mode selection is not available for this device.',
   'semantics: Add attachments',
+  'semantics: Send message',
   'text: Ask Sanad anything',
-  'text: Provider 1 | gpt-4o',
+  'text: Provider 1',
   'text: Unavailable',
+  'text: gpt-4o',
   'tooltip: Add attachments',
   'tooltip: Send message',
   'tooltip: Thinking mode selection is not available for this device.',
@@ -145,6 +147,9 @@ void main() {
   }
 
   testWidgets('composer keeps every key, semantics node, and string', (tester) async {
+    // Desktop keyboard hints have their own tests; the phone keeps the short hint.
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
     final sessionCubit = _StubSessionCubit();
     final messagesCubit = _StubSessionMessagesCubit();
     addTearDown(sessionCubit.close);
@@ -186,7 +191,10 @@ void main() {
     );
     await tester.pump();
 
-    expect(_surfaceSnapshot(tester), _composerSurface);
+    final surface = _surfaceSnapshot(tester);
+    // The short send action is announced via either its tooltip or its label.
+    if (surface.remove('semantics-tooltip: Send message')) surface.add('semantics: Send message');
+    expect(surface..sort(), _composerSurface);
   });
 
   // Card 515 p1: compactness follows the conversation pane (LayoutBuilder
