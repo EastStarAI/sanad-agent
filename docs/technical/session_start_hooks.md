@@ -60,7 +60,12 @@ Hooks are loaded on demand for each event from the two Home-owned documents:
 that migration strips `hooks` before writing the Home copy. A hooks-only legacy
 document produces no Home document. No hook path reads project settings, so
 project-folder hooks never run. Existing settings writers keep unknown
-top-level keys such as `hooks` through their read-modify-write updates.
+top-level keys such as `hooks` through their read-modify-write updates. The
+loader resolves the workspace document through that same owner, so on an
+unmigrated workspace its one-time migration may read the project file before
+stripping `hooks`; that migration stays with its existing owner and hook
+loading deliberately does not bypass it (a hooks-only legacy document still
+produces no executable hooks).
 
 Parsing rules:
 
@@ -147,23 +152,39 @@ file and starts no process.
   (full, repair, chunked recovery) and the legacy fixture prompt receive it.
   It is not a conversation entry. The service caches the result by compaction
   id (bounded to the last 64), so a retry of the same compaction never runs
-  the commands again. Failure, timeout, empty output, or Stop yield no
-  instructions and never block the compaction; a scope closed by Stop during
+  the commands again. Failure, timeout, or empty output yield no
+  instructions and never block the compaction. A scope closed by Stop during
   the hook finalizes the claimed compaction as cancelled before any summary
-  pass. When selection declines or the claim is refused, no hook runs.
+  pass: by design (user decision), Stop during a PreCompact command cancels
+  the compaction itself, not only the hook. Before attaching, the coordinator
+  bounds the text against the summary request: at most 10,000 characters and
+  at most 5% of the measured effective input budget
+  (`CompactionSummaryPrompt.additionalInstructionsFit`). Text over either
+  bound is dropped whole with one warning and the compaction runs with the
+  fixed prompt alone, so hook output can never make recovery fail on a small
+  window. When selection declines or the claim is refused, no hook runs.
 - **ContextThreshold:** `RunnerCompactionOrchestrator.maybeRunPreflightCompaction`
   is the seat, at the two branches where measured pressure declines automatic
   compaction (`below_threshold` and the post-compaction cooldown). The
   measured share is `estimatedRequestTokens / windowTokens` from the same
   `RequestPressureSnapshot` that decided against compacting. The runner host
   (`RunnerSessionStartHookHost.runContextThresholdHooks`) passes the loaded
-  history and the latest completed boundary's `completedAt` (from
-  `CompactionBoundaryRepository`, a production singleton). A threshold is
+  history and a lazy latest-boundary resolver: the service checks the cached
+  settings first and resolves the boundary at most once, only after a
+  threshold is reached, so a model step with no ContextThreshold hook
+  configured (or none reached) performs no database read at all. When
+  resolved, `CompactionBoundaryRepository.findLatestCompletedAtForSession`
+  reads only the latest completed row's `completed_at` (`LIMIT 1`), never
+  every completed compaction. A threshold is
   already fired when the stored history holds a `ContextThreshold` hook
   entry for it whose `received_at` is not before that completion time —
   derived from stored history, no schema change — or when the process-local
   claim set already holds `session|threshold|lastCompaction`, which also
-  stops a failing or empty hook from re-running every step. Matching
+  stops a failing or empty hook from re-running every step. That in-process
+  claim is the only record for a hook that produced no entry, so by design
+  (user decision) a silent or failing threshold command may run once more
+  after an Agent restart before compacting; nonempty output persists its
+  claim in history and never re-runs. Matching
   thresholds run ascending, one entry each. Because the entry is appended
   while the prospective request is already built,
   `RunnerContextProjector.prepareProviderHistory` rebuilds the effective
