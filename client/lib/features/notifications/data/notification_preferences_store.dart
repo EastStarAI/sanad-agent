@@ -12,9 +12,10 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 /// signing in on another device does not carry it over.
 ///
 /// Only deliberate choices are stored: a missing global key means enabled, only
-/// kinds the user turned off appear in the disabled list, and only lowered
-/// urgencies appear in the urgency list. A newly added Agent kind is therefore
-/// enabled the first time it is seen instead of arriving silent.
+/// kinds whose choice differs from the product default appear in the disabled
+/// or enabled list, and only lowered urgencies appear in the urgency list. A
+/// legacy stored off for `blocked`, `provider_quota`, or `failed` keeps `failed`
+/// off; a retired `connection_lost` or `auth_required` entry is ignored.
 class NotificationPreferencesStore {
   NotificationPreferencesStore(this._preferences);
 
@@ -22,6 +23,7 @@ class NotificationPreferencesStore {
 
   static const String enabledKey = 'notifications_enabled';
   static const String disabledKindsKey = 'notifications_kinds_disabled';
+  static const String enabledKindsKey = 'notifications_kinds_enabled';
   static const String kindUrgencyKey = 'notifications_kinds_urgency';
   static const String permissionRequestedKey = 'notifications_permission_requested';
 
@@ -30,9 +32,15 @@ class NotificationPreferencesStore {
 
   NotificationPreferences read() {
     final disabled = _preferences.getStringList(disabledKindsKey) ?? const <String>[];
+    final enabled = _preferences.getStringList(enabledKindsKey) ?? const <String>[];
     return NotificationPreferences.fromStored(
       enabled: _preferences.getBool(enabledKey) ?? true,
-      kindTokens: <String, bool>{for (final token in disabled) token: false},
+      kindTokens: <String, bool>{
+        for (final token in disabled) token: false,
+        // A default-off kind stores its explicit enable here; legacy `blocked`
+        // and `provider_quota` tokens fold into `failed` inside fromStored.
+        for (final token in enabled) token: true,
+      },
       urgencyTokens: _readUrgencyTokens(),
     );
   }
@@ -44,6 +52,13 @@ class NotificationPreferencesStore {
       [
         for (final entry in preferences.kindOverrides.entries)
           if (!entry.value) entry.key.wire,
+      ],
+    );
+    await _preferences.setStringList(
+      enabledKindsKey,
+      [
+        for (final entry in preferences.kindOverrides.entries)
+          if (entry.value) entry.key.wire,
       ],
     );
     await _preferences.setStringList(

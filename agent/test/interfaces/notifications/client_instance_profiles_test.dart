@@ -221,7 +221,15 @@ void main() {
       final profiles = ClientInstanceProfiles();
 
       expect(profiles.allows(null, NotificationKind.completed), isTrue);
-      expect(profiles.allows('33333333-3333-4333-8333-333333333333', NotificationKind.blocked), isTrue);
+      expect(profiles.allows('33333333-3333-4333-8333-333333333333', NotificationKind.failed), isTrue);
+      expect(
+        profiles.allows(
+          '33333333-3333-4333-8333-333333333333',
+          NotificationKind.backgroundTaskDone,
+        ),
+        isFalse,
+        reason: 'an older Client that never declared cannot receive the opt-in kind',
+      );
       expect(
         profiles.urgencyFor(null, NotificationKind.completed, NotificationUrgency.high),
         NotificationUrgency.high,
@@ -254,7 +262,11 @@ void main() {
         },
       });
 
-      expect(profiles.allows(_instance, NotificationKind.blocked), isFalse);
+      expect(
+        profiles.allows(_instance, NotificationKind.failed),
+        isFalse,
+        reason: 'a legacy blocked off choice still mutes its replacement failed',
+      );
     });
 
     test('a muted kind is read as muted and never as a quietened one', () {

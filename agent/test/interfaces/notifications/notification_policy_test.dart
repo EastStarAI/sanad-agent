@@ -39,23 +39,29 @@ void main() {
       }
     });
 
-    test('the plan kinds are Agent-owned and Client kinds are not', () {
+    test('the six kinds are Agent-owned with background task done off by default', () {
       expect(
-        NotificationKind.agentKinds.map((kind) => kind.value),
-        containsAll(<String>[
+        NotificationKind.agentKinds.map((kind) => kind.value).toList(),
+        <String>[
           'permission_request',
           'user_question',
-          'blocked',
-          'failed',
           'completed',
-          'background_task_done',
+          'failed',
           'scheduled_result',
-          'provider_quota',
-        ]),
+          'background_task_done',
+        ],
       );
-      expect(NotificationKind.agentKinds, hasLength(8));
-      expect(NotificationKind.connectionLost.isAgentOwned, isFalse);
-      expect(NotificationKind.authRequired.isAgentOwned, isFalse);
+      for (final kind in NotificationKind.agentKinds) {
+        expect(kind.isAgentOwned, isTrue);
+      }
+      expect(
+        NotificationKind.backgroundTaskDone.isEnabledByDefault,
+        isFalse,
+      );
+      expect(
+        NotificationKind.completed.isEnabledByDefault,
+        isTrue,
+      );
     });
 
     test('a custom kind is a typed token and defaults to high', () {

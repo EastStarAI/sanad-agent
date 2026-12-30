@@ -121,6 +121,11 @@ class PlatformRuntimeBridge {
     _sessionOrigins[sessionId] = origin;
   }
 
+  /// The last origin that addressed [sessionId], used by work notifications
+  /// raised outside the turn's own call stack (a background task finishing).
+  OriginContext? sessionOrigin(String sessionId) =>
+      _sessionOrigins[sessionId];
+
   void registerSessionHandlers(
     String sessionId, {
     PermissionRequestHandler? permissionHandler,

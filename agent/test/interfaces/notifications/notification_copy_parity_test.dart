@@ -33,15 +33,8 @@ const Set<String> _expectedMissingClientKeys = <String>{
 
 /// Notification copy keys the Client owns for kinds the Agent never copies.
 ///
-/// `authRequired` and `connectionLost` are decided by the Client alone, so the
-/// Agent carries no template for them and the parity check must not demand one.
-/// Every other Client key that starts with `notification` is shared vocabulary.
-const Set<String> _clientOnlyKeys = <String>{
-  'notificationAuthRequiredTitle',
-  'notificationAuthRequiredBody',
-  'notificationConnectionLostTitle',
-  'notificationConnectionLostBody',
-};
+/// Every notification kind is Agent-owned, so this set is intentionally empty.
+const Set<String> _clientOnlyKeys = <String>{};
 
 final RegExp _placeholderPattern = RegExp(r'\{([a-zA-Z][a-zA-Z0-9]*)\}');
 
@@ -146,13 +139,13 @@ void main() {
       }
     });
 
-    test('Client-owned kinds carry no Agent copy', () {
+    test('removed Client-owned kinds carry no Agent copy', () {
       expect(
-        NotificationCopy.templateFor(NotificationKind.connectionLost),
+        NotificationCopy.templateFor(NotificationKind('connection_lost')),
         isNull,
       );
       expect(
-        NotificationCopy.templateFor(NotificationKind.authRequired),
+        NotificationCopy.templateFor(NotificationKind('auth_required')),
         isNull,
       );
     });

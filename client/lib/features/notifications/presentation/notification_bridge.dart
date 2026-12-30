@@ -84,7 +84,9 @@ class NotificationBridge extends StatefulWidget {
 class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBindingObserver {
   static final Logger _logger = Logger('notifications.bridge');
 
-  static const String _seenAskEventIdsKey = 'notifications_seen_ask_event_ids';
+  static const String _seenEventIdsKey = 'notifications_seen_event_ids';
+  static const String _legacySeenAskEventIdsKey =
+      'notifications_seen_ask_event_ids';
 
   late final NotificationPresenceStore _presence;
   late final NotificationPlatformAdapter _adapter;
@@ -110,6 +112,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
   StreamSubscription<DeviceState>? _attentionDeviceSubscription;
+  String? _lastVisibleSessionId;
+  bool _windowWasVisible = false;
   StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
   String? _attentionAgentId;
   String _attentionPendingFingerprint = '';
@@ -164,6 +168,20 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     // The durable ask history belongs to every platform: a desktop restarted
     // inside the escalation window must stay as silent as a phone.
     final prefs = getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
+    final storedSeenEventIds =
+        prefs?.getStringList(_seenEventIdsKey) ??
+        prefs?.getStringList(_legacySeenAskEventIdsKey) ??
+        const <String>[];
+    if (prefs != null &&
+        prefs.getStringList(_seenEventIdsKey) == null &&
+        storedSeenEventIds.isNotEmpty) {
+      unawaited(
+        prefs.setStringList(
+          _seenEventIdsKey,
+          List<String>.from(storedSeenEventIds),
+        ),
+      );
+    }
     _service = NotificationService(
       adapter: _adapter,
       // The Agent addresses the origin step to one instance; without this the
@@ -187,10 +205,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       actionRouter: _actionRouter,
       readDeliveredAsks: isMobilePush ? mobileTransport.deliveredAsks : null,
       onWithdrawAsk: isMobilePush ? _withdrawMobileAsk : null,
-      initialSeenAskEventIds: prefs?.getStringList(_seenAskEventIdsKey)?.toSet() ?? const <String>{},
-      onSeenAskEventIdsChanged: prefs == null
+      initialSeenEventIds: storedSeenEventIds.toSet(),
+      onSeenEventIdsChanged: prefs == null
           ? null
-          : (ids) => unawaited(prefs.setStringList(_seenAskEventIdsKey, ids.toList(growable: false))),
+          : (ids) => unawaited(prefs.setStringList(_seenEventIdsKey, ids.toList(growable: false))),
     );
     // Settings owns the button; the pipeline owns the action. Attaching the
     // probe here keeps one path to the platform and lets the test result honour
@@ -445,6 +463,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   /// Mirrors the exact session on screen to the native foreground hook.
   void _publishVisibleSession(NotificationPresence presence) {
+    unawaited(_notifyConversationOpenedFallback(presence));
     final transport = _mobileTransport;
     if (transport == null || !transport.isSupported) return;
     final sessionId = MobileForegroundPolicy.visibleSessionForNative(
@@ -452,6 +471,63 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       appInForeground: presence.windowVisible,
     );
     unawaited(transport.reportVisibleSession(sessionId));
+  }
+
+  /// Handles a focus/restore with no history read.
+  ///
+  /// Explicit navigation marks its normal history read, so this path only
+  /// runs when the same conversation becomes visible again and this Client
+  /// already holds a pending result for it. Without a pending result it sends
+  /// nothing; it never opens a connection for the marker.
+  Future<void> _notifyConversationOpenedFallback(
+    NotificationPresence presence,
+  ) async {
+    final visible = presence.windowVisible ? presence.sessionId : null;
+    if (visible == null || visible.isEmpty) {
+      _windowWasVisible = false;
+      return;
+    }
+    final sameSession = visible == _lastVisibleSessionId;
+    final becameVisible = !_windowWasVisible;
+    _lastVisibleSessionId = visible;
+    _windowWasVisible = true;
+    if (!sameSession || !becameVisible) return;
+    final service = _service;
+    if (service == null || !service.hasPendingResult(visible)) return;
+    final agent = _agentForSession(visible);
+    if (agent == null) return;
+    if (!getIt<DeviceConnectionCoordinator>().isTransportReadyForAgent(agent)) {
+      return;
+    }
+    if (!mounted ||
+        !_presence.presence.windowVisible ||
+        _presence.presence.sessionId != visible) {
+      return;
+    }
+    try {
+      await _conversations.reportConversationOpened(agent, visible);
+      if (mounted &&
+          _presence.presence.windowVisible &&
+          _presence.presence.sessionId == visible) {
+        service.clearPendingResult(visible);
+      }
+    } catch (error) {
+      _logger.fine('could not report opened conversation: $error');
+    }
+  }
+
+  DeviceConfig? _agentForSession(String sessionId) {
+    final devices = _readDevices();
+    final activeId = _cache.activeDeviceId;
+    for (final device in devices) {
+      if (device.id == activeId) return device;
+    }
+    for (final device in devices) {
+      if (_cache.sessionsForDevice(device.id).any((s) => s.id == sessionId)) {
+        return device;
+      }
+    }
+    return null;
   }
 
   bool _isAuthPending() {
@@ -691,7 +767,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       if (!_authenticated || _lastAuthUserId != state.userId) {
         if (_lastAuthUserId != null && _lastAuthUserId != state.userId) {
           _askRegistry.clear();
-          _service?.clearSeenAskEventIds();
+          _service?.clearSeenEventIds();
         }
         _authGeneration++;
       }
@@ -710,7 +786,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     _authGeneration++;
     _lastAuthUserId = null;
     _askRegistry.clear();
-    _service?.clearSeenAskEventIds();
+    _service?.clearSeenEventIds();
     final accessToken = _lastAccessToken;
     _lastAccessToken = null;
     unawaited(_webPush?.revokeForLogout(accessToken: accessToken));

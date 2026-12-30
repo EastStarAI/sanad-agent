@@ -826,13 +826,21 @@ class ConversationCommands {
     String sessionId, {
     String? anchorEventId,
     HistoryHydrationIntent intent = HistoryHydrationIntent.navigate,
+    bool markConversationOpened = false,
   }) => _history.loadSessionHistory(
     sessionId,
     anchorEventId: anchorEventId,
     intent: intent,
+    markConversationOpened: markConversationOpened,
   );
 
-  Future<void> querySessionHistory(String sessionId) => _history.querySessionHistory(sessionId);
+  Future<void> querySessionHistory(
+    String sessionId, {
+    bool conversationOpened = false,
+  }) => _history.querySessionHistory(
+    sessionId,
+    conversationOpened: conversationOpened,
+  );
 
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(
     String sessionId,

@@ -228,7 +228,7 @@ void main() {
     WidgetTester tester, {
     String? clientInstanceId,
     Duration quietWindowDuration = Duration.zero,
-    Set<String> seenAskEventIds = const <String>{},
+    Set<String> seenEventIds = const <String>{},
   }) async {
     now = DateTime.utc(2026, 1, 1, 12);
     presence = NotificationPresence.none;
@@ -256,7 +256,7 @@ void main() {
             duration: quietWindowDuration,
             clock: () => now,
           ),
-          initialSeenAskEventIds: seenAskEventIds,
+          initialSeenEventIds: seenEventIds,
           clock: () => now,
         ),
         onService: (value) => service = value,
@@ -913,7 +913,7 @@ void main() {
     });
 
     testWidgets('an ask shown before a restart stays silent', (tester) async {
-      await mount(tester, clientInstanceId: _mine, seenAskEventIds: {'ask-1'});
+      await mount(tester, clientInstanceId: _mine, seenEventIds: {'ask-1'});
 
       final decision = await service.handleEvent(
         _ask(eventId: 'ask-1', target: _toAccount, step: 'escalation'),
@@ -921,6 +921,40 @@ void main() {
 
       expect(decision!.outcome, NotificationDisplayOutcome.dropDuplicate);
       expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('a result that was shown is never shown twice by its escalation', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      final origin = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
+      );
+      expect(origin!.outcome, NotificationDisplayOutcome.display);
+      expect(service.hasPendingResult('s1'), isTrue);
+
+      final escalation = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toAccount, step: 'escalation'),
+      );
+
+      expect(escalation!.outcome, NotificationDisplayOutcome.dropDuplicate);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('a result shown before a restart stays silent and the seen memory is bounded', (tester) async {
+      final seen = <String>{'evt-0', for (var i = 1; i < 128; i++) 'evt-$i', 'result-1'};
+      await mount(tester, clientInstanceId: _mine, seenEventIds: seen);
+
+      final replay = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toAccount, step: 'escalation'),
+      );
+      expect(replay!.outcome, NotificationDisplayOutcome.dropDuplicate);
+      expect(adapter.shown, isEmpty);
+
+      // The oldest id was trimmed when the 129th was remembered, so its late
+      // copy is eligible again; the newest still dedupes.
+      final trimmed = await service.handleEvent(
+        _ask(eventId: 'evt-0', kind: 'completed', target: _toAccount, step: 'escalation'),
+      );
+      expect(trimmed!.outcome, NotificationDisplayOutcome.display);
     });
 
     testWidgets('an answer retires the exact ask even if it was never shown', (tester) async {

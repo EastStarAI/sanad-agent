@@ -1337,7 +1337,7 @@ class _RecoveryHarness {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (sessionId, wakeId) async {},
+      startWake: (sessionId, wakeId, _) async {},
       retryAfterCompaction: (_, _) {},
     );
 
@@ -1457,7 +1457,7 @@ class _RecoveryHarness {
       activeWorkItemFor: persisted.findActiveWorkItem,
       listSuspendedCheckpoints: checkpoints.listRecoverable,
       historyFor: (sessionId) => sessionManager.getMessages(sessionId),
-      startWake: (sessionId, wakeId) async => wakes.add(wakeId),
+      startWake: (sessionId, wakeId, _) async => wakes.add(wakeId),
       isSessionBusy: (_) => false,
       hasQueuedEvents: (_) => false,
       terminate: (fingerprint) async {
