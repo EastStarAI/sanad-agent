@@ -362,6 +362,70 @@ class BackgroundToolTaskRepository {
     };
   }
 
+  /// Live counts and awaiting tool-call identities of one session, read from
+  /// the same unfinished rows the live counts summarize.
+  ({
+    int running,
+    int awaiting,
+    List<String> awaitingToolCallIds,
+  }) unfinishedSummaryForSession(String sessionId) {
+    var running = 0;
+    var awaiting = 0;
+    final awaitingToolCallIds = <String>[];
+    final runningStatus = BackgroundToolTaskStatus.running.storageName;
+    final awaitingStatus = BackgroundToolTaskStatus.awaitingUser.storageName;
+    final rows = _db.select(
+      'SELECT status, tool_call_id FROM $tableName '
+      'WHERE session_id = ? AND status IN (?, ?) '
+      'ORDER BY created_at ASC, task_id ASC',
+      [sessionId, runningStatus, awaitingStatus],
+    );
+    for (final row in rows) {
+      if (row['status'] == runningStatus) {
+        running++;
+      } else {
+        awaiting++;
+        final toolCallId = (row['tool_call_id'] as String).trim();
+        if (toolCallId.isNotEmpty) awaitingToolCallIds.add(toolCallId);
+      }
+    }
+    return (
+      running: running,
+      awaiting: awaiting,
+      awaitingToolCallIds: awaitingToolCallIds,
+    );
+  }
+
+  /// Awaiting tool-call identities for every named session in one grouped
+  /// query, so a session-list page never reads rows per session.
+  Map<String, List<String>> unfinishedAwaitingToolCallIdsBySession(
+    Iterable<String> sessionIds,
+  ) {
+    final ids = sessionIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    final rows = _db.select(
+      '''
+      SELECT session_id, tool_call_id
+      FROM $tableName
+      WHERE session_id IN ($placeholders) AND status = ? AND tool_call_id <> ''
+      ORDER BY created_at ASC, task_id ASC
+      ''',
+      [
+        ...ids,
+        BackgroundToolTaskStatus.awaitingUser.storageName,
+      ],
+    );
+    final identities = <String, List<String>>{};
+    for (final row in rows) {
+      final sessionId = row['session_id'] as String;
+      final toolCallId = (row['tool_call_id'] as String).trim();
+      if (toolCallId.isEmpty) continue;
+      identities.putIfAbsent(sessionId, () => <String>[]).add(toolCallId);
+    }
+    return identities;
+  }
+
   /// Live counts of one session: the same reading
   /// [unfinishedCountsBySession] makes for a page.
   ({int running, int awaiting}) unfinishedCountsForSession(String sessionId) =>

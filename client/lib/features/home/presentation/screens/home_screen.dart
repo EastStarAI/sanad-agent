@@ -760,7 +760,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                         onOpenFile: _openFileInRightPanel,
                         pendingCardReveal: _pendingCardReveal,
                         backgroundTasksProjection: _backgroundTasksProjection,
-                        backgroundTaskSource: _backgroundTaskSource,
                       ),
                 );
                 return SchedulesChromeScope(

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/state/socket_auth_recovery_coordinator.dart';
 import 'package:sanad_client/features/auth/domain/auth_refresh_result.dart';
@@ -63,10 +64,19 @@ class FakeAuthService extends AuthService {
 class TrackingSocketService extends FakeSanadSocketService {
   int connectCalls = 0;
   int disconnectCalls = 0;
+  int reconnectCalls = 0;
   int authFailuresRemaining = 0;
   final List<String?> seenTokens = [];
 
   TrackingSocketService() : super();
+
+  @override
+  Future<bool> reconnect() async {
+    reconnectCalls += 1;
+    if (isConnected && authFailuresRemaining == 0) return true;
+    await connect();
+    return false;
+  }
 
   @override
   void setAccessToken(String? token) {
@@ -291,5 +301,93 @@ void main() {
         expect(socketService.connectCalls, 1);
       },
     );
+
+    test('lifecycle gate reports only mobile/web real background elapsed time', () async {
+      var now = DateTime.utc(2026, 12, 30, 10);
+      var resyncCalls = 0;
+      final localAuth = FakeAuthService();
+      final localSocket = TrackingSocketService()..setConnected(true);
+      final localCoordinator = SocketAuthRecoveryCoordinator(
+        authService: localAuth,
+        socketService: localSocket,
+        now: () => now,
+        resynchronizeOnReusedConnection: () async => resyncCalls++,
+      )..start();
+      addTearDown(() {
+        localCoordinator.dispose();
+        localAuth.dispose();
+        localSocket.dispose();
+      });
+
+      localCoordinator.onLifecycleState(
+        AppLifecycleState.inactive,
+        isMobile: true,
+        isWeb: false,
+      );
+      localCoordinator.onLifecycleState(
+        AppLifecycleState.resumed,
+        isMobile: true,
+        isWeb: false,
+      );
+      await Future<void>.delayed(SocketAuthRecoveryCoordinator.resumeDebounce);
+      await Future<void>.delayed(Duration.zero);
+      expect(localSocket.reconnectCalls, 0);
+
+      localCoordinator.onLifecycleState(
+        AppLifecycleState.hidden,
+        isMobile: true,
+        isWeb: false,
+      );
+      now = now.add(const Duration(seconds: 40));
+      localCoordinator.onLifecycleState(
+        AppLifecycleState.paused,
+        isMobile: true,
+        isWeb: false,
+      );
+      now = now.add(const Duration(seconds: 5));
+      localCoordinator.onLifecycleState(
+        AppLifecycleState.resumed,
+        isMobile: true,
+        isWeb: false,
+      );
+      await Future<void>.delayed(SocketAuthRecoveryCoordinator.resumeDebounce);
+      await Future<void>.delayed(Duration.zero);
+      expect(localSocket.reconnectCalls, 1);
+      expect(resyncCalls, 1, reason: 'elapsed 45s reused the connection and resynced once');
+    });
+
+    test('desktop hidden return reports no background interval and sends nothing', () async {
+      var now = DateTime.utc(2026, 12, 30, 10);
+      var resyncCalls = 0;
+      final localAuth = FakeAuthService();
+      final localSocket = TrackingSocketService()..setConnected(true);
+      final localCoordinator = SocketAuthRecoveryCoordinator(
+        authService: localAuth,
+        socketService: localSocket,
+        now: () => now,
+        resynchronizeOnReusedConnection: () async => resyncCalls++,
+      )..start();
+      addTearDown(() {
+        localCoordinator.dispose();
+        localAuth.dispose();
+        localSocket.dispose();
+      });
+
+      localCoordinator.onLifecycleState(
+        AppLifecycleState.hidden,
+        isMobile: false,
+        isWeb: false,
+      );
+      now = now.add(const Duration(seconds: 40));
+      localCoordinator.onLifecycleState(
+        AppLifecycleState.resumed,
+        isMobile: false,
+        isWeb: false,
+      );
+      await Future<void>.delayed(SocketAuthRecoveryCoordinator.resumeDebounce);
+      await Future<void>.delayed(Duration.zero);
+      expect(localSocket.reconnectCalls, 0);
+      expect(resyncCalls, 0);
+    });
   });
 }

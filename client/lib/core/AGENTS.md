@@ -11,6 +11,7 @@ This contract applies strictly to the `sanad-client/lib/core/` directory.
   - App-level layout shell (`app_shell.dart`).
   - App-level global state holders such as `AppState`.
 * **DO NOT** place feature-specific business logic or screens inside `core/`.
+* App lifecycle is observed once in `app.dart` and forwarded through `AppState.onAppLifecycleState` to `SocketAuthRecoveryCoordinator.onLifecycleState`; do not add a second resume gate. Mobile/web real background returns of at least 30 seconds trigger only the shown device's socket check and reused-connection two-request sync; desktop hidden returns report no background interval.
 
 ## App Composition Entry Points
 The canonical app composition flow must only go through:

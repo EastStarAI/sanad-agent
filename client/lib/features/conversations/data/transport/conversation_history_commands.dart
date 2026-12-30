@@ -91,6 +91,8 @@ class ConversationHistoryCommands {
     };
 
     final pendingStateSeq = _conversationStore.pendingRequestSeq;
+    final backgroundVersion = _conversationStore.backgroundTaskSummaries.version;
+    final backgroundEpoch = _conversationStore.backgroundTaskSummaries.epoch;
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
       command: 'get_session_history',
@@ -112,6 +114,16 @@ class ConversationHistoryCommands {
         result['payload'] as Map? ?? {},
       );
       _throwHistoryError(result);
+      final backgroundSummaries = _conversationStore.backgroundTaskSummaries;
+      if (payload.containsKey('background_tasks') &&
+          backgroundSummaries.epoch == backgroundEpoch &&
+          backgroundSummaries.versionFor(sessionId) <= backgroundVersion) {
+        _conversationStore.applyBackgroundTaskSummary(
+          sessionId,
+          payload['background_tasks'],
+          notify: false,
+        );
+      }
       final messagesData = payload['messages'] as List? ?? [];
       final queuedMessagesData = payload['queued_messages'] as List? ?? [];
       final pendingSteersData = payload['pending_steers'] as List? ?? [];

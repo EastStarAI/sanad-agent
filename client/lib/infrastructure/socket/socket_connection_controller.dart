@@ -636,8 +636,9 @@ class SocketConnectionController {
     return null;
   }
 
-  Future<void> reconnect() async {
-    if (_isDisposed) return;
+  /// Returns true when the live connection was reused without a new handshake.
+  Future<bool> reconnect() async {
+    if (_isDisposed) return false;
     // A resume-driven reconnect can race the post-authentication connect. Tearing
     // down a connection that is still being established leaves the first caller
     // waiting for a socket that no longer exists (a 10s timeout on the device),
@@ -646,11 +647,12 @@ class SocketConnectionController {
     if (isReady) {
       if (_connectedRevision == _accessTokenRevision) {
         _logger.info('[${hashCode}]: reconnect skipped: connection is current');
-        return;
+        return true;
       }
       disconnect();
     }
     await connect();
+    return false;
   }
 
   void disconnect() {

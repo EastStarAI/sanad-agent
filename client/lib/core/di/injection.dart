@@ -490,6 +490,12 @@ Future<void> configureDependencies({
         toolExecutionCoordinator: getIt<LocalToolExecutionCoordinator>(),
         autoUpdateService: getIt<AutoUpdateService>(),
         hardwareId: getIt<String>(instanceName: 'hardwareId'),
+        resynchronizeAfterResume: () {
+          if (!getIt.isRegistered<ConversationCacheRepository>()) return Future<void>.value();
+          final deviceId = getIt<ConversationCacheRepository>().activeDeviceId;
+          if (deviceId == null || deviceId.isEmpty) return Future<void>.value();
+          return getIt<ManagedConversationClientRegistry>().resynchronizeAfterResume(agentId: deviceId);
+        },
       ),
       dispose: (state) => state.dispose(),
     );
