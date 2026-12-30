@@ -668,6 +668,37 @@ void main() {
     );
   });
 
+  test(
+    'a command that ended by itself keeps its result when Stop lands as '
+    'its output drains',
+    () async {
+      final task = register();
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      // The process already exited on its own (the backend decided the
+      // natural exit and stamped `exit_code`); Stop only lands while the
+      // output still drains, before the backend future completes.
+      await task.cancellationScope.cancel(
+        reason: RunCancellationReason.userStop,
+      );
+      result.complete(
+        ToolExecutionResult.text(
+          '{"output":"finished","duration_ms":3,"exit_code":0}',
+        ),
+      );
+      await task.settled.future;
+
+      final record = records.findTask(task.taskId)!;
+      expect(
+        record.status,
+        BackgroundToolTaskStatus.done,
+        reason: 'the natural exit is the winner, not the late scope reason',
+      );
+      expect(record.cancelReason, isNull);
+    },
+  );
+
   test('releasing the cleanup handle skips it on cancel', () async {
     final task = register();
     var cleaned = 0;
