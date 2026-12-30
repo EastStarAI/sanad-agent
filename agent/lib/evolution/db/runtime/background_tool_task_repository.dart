@@ -317,6 +317,24 @@ class BackgroundToolTaskRepository {
     ];
   }
 
+  /// Every task whose stored attribution names this exact schedule run, in
+  /// any session. The attribution JSON is the only place the run id is
+  /// recorded, so the narrow candidate scan is verified after parsing.
+  List<BackgroundToolTaskRecord> findTasksByScheduleRunId(String runId) {
+    // Candidate scan only: run ids are system-generated, and any LIKE
+    // over-match is rejected by the exact post-parse check below.
+    final rows = _db.select(
+      "SELECT * FROM $tableName WHERE work_attribution LIKE ? "
+      'ORDER BY created_at ASC, task_id ASC',
+      ['%"schedule_run_id":"$runId"%'],
+    );
+    return [
+      for (final row in rows)
+        if (row['work_attribution'] != null)
+          BackgroundToolTaskRecord.fromRow(row),
+    ].where((task) => task.attribution?.scheduleRunId == runId).toList();
+  }
+
   /// Every task of one session, oldest first.
   List<BackgroundToolTaskRecord> findTasksForSession(String sessionId) {
     final rows = _db.select(

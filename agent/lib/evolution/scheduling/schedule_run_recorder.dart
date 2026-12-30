@@ -230,7 +230,7 @@ class ScheduleRunRecorder {
   /// resumes them and the observer finishes them normally. Idempotent — a
   /// second pass over the same rows writes nothing.
   int recoverInterruptedRuns({
-    required bool Function(String sessionId, String runId) isRunActive,
+    required bool Function(String? sessionId, String runId) isRunActive,
   }) {
     final now = _clock();
     var recovered = 0;
@@ -242,8 +242,10 @@ class ScheduleRunRecorder {
       );
       for (final run in page.runs) {
         if (run.status.isTerminal) continue;
-        final sessionId = run.sessionId;
-        if (sessionId != null && isRunActive(sessionId, run.id)) continue;
+        // Openness is by run id alone: a run whose row was never anchored
+        // (session_id still null) may still own a stored task or a pending
+        // wake, and must not be closed as interrupted.
+        if (isRunActive(run.sessionId, run.id)) continue;
         final elapsed = now.toUtc().difference(run.createdAt.toUtc());
         final durationMs = elapsed.isNegative ? 0 : elapsed.inMilliseconds;
         final applied = _runs.completeRun(

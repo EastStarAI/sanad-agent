@@ -704,6 +704,19 @@ class CronScheduler extends BasePlatform {
     );
   }
 
+  /// Whether the model already saw a delivered task's entry: a later
+  /// assistant message means a request was built after the append.
+  bool _entryProcessed(String sessionId, String taskId) {
+    final history = _sessionManager.getMessages(sessionId);
+    final index = history.indexWhere(
+      (message) => message.metadata?['message_id'] == 'background:$taskId',
+    );
+    if (index == -1) return false;
+    return history
+        .skip(index + 1)
+        .any((message) => message.role == MessageRole.assistant);
+  }
+
   @override
   Future<void> initialize({DateTime? now}) async {
     final effectiveNow = (now ?? DateTime.now()).toUtc();
@@ -711,8 +724,20 @@ class CronScheduler extends BasePlatform {
 
     _runRecorder.recoverInterruptedRuns(
       isRunActive: (sessionId, runId) {
-        final item = _persistedState?.workItems.findActiveWorkItem(sessionId);
-        return item != null && item.requestId == runId;
+        if (sessionId != null) {
+          final item = _persistedState?.workItems.findActiveWorkItem(sessionId);
+          if (item != null && item.requestId == runId) return true;
+        }
+        // A run stays open while a stored task of it is undelivered, or its
+        // delivered entry was never processed by a wake/turn yet.
+        final tasks =
+            _persistedState?.backgroundTasks.findTasksByScheduleRunId(runId) ??
+            const [];
+        for (final task in tasks) {
+          if (task.status.storageName != 'delivered') return true;
+          if (!_entryProcessed(task.sessionId, task.taskId)) return true;
+        }
+        return false;
       },
     );
 
