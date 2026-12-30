@@ -821,24 +821,26 @@ void main() {
       expect(rollback.existsSync(), isTrue);
     });
 
-    test('Windows leaves an intact executable offline at the deadline without a rollback file', () async {
+    test('Windows restarts the intact old executable within the deadline without a rollback file', () async {
       final binary = windowsBinary('agent 1.0.15');
       final cli = FakeAgentCli('1.0.15');
       final health = oldHealthThenGone();
       final windowsController = windowsRecovery(
         cli,
         health,
-        deadline: const Duration(milliseconds: 30),
+        deadline: const Duration(milliseconds: 150),
       );
 
       final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
 
       expect(result.status, AgentLifecycleStatus.healthFailed);
-      expect(cli.started, isFalse, reason: 'no start past the elapsed deadline.');
+      expect(cli.started, isTrue);
       expect(
         cli.calls.where((call) => call.length == 2 && call[0] == 'service' && call[1] == 'start'),
-        isEmpty,
+        hasLength(1),
       );
+      expect(await cli.health(), containsPair('version', '1.0.15'));
+      expect(File('${binary.path}.rollback').existsSync(), isFalse);
       expect(binary.readAsStringSync(), 'agent 1.0.15');
     });
   });

@@ -299,8 +299,8 @@ class StandaloneDaemonController implements LocalDaemonController {
     final stdout = process.stdout.transform(systemEncoding.decoder).join();
     final stderr = process.stderr.transform(systemEncoding.decoder).join();
     try {
-      final exitCode = await process.exitCode.timeout(timeout);
-      return ProcessResult(process.pid, exitCode, await stdout, await stderr);
+      return await process.exitCode.then((exitCode) async =>
+          ProcessResult(process.pid, exitCode, await stdout, await stderr)).timeout(timeout);
     } on TimeoutException {
       process.kill(ProcessSignal.sigkill);
       unawaited(stdout.then((_) {}, onError: (_) {}));
@@ -313,16 +313,19 @@ class StandaloneDaemonController implements LocalDaemonController {
   Future<bool> startDaemon() => _startDaemon();
 
   Future<bool> _startDaemon({DateTime? deadline}) async {
-    final left = _timeLeft(deadline);
-    if (left != null && left <= Duration.zero) return false;
     try {
       final execPath = getExecutablePath();
       if (await _replacementLockHeld(execPath)) {
         _logger.info('Update replacement is still running; keeping installed files.');
         return false;
       }
-      final start = _runAgent(execPath, ['service', 'start']);
-      final result = await (left == null ? start : start.timeout(left));
+      final left = _timeLeft(deadline);
+      if (left == Duration.zero) return false;
+      final arguments = ['service', 'start'];
+      final result = await (left == null
+          ? _runAgent(execPath, arguments)
+          : processRunner?.call(execPath, arguments).timeout(left) ??
+              _runBoundedProcess(execPath, arguments, environment: managedAgentEnvironment, timeout: left));
       _logger.info('Started daemon service: exitCode=${result.exitCode}');
       return result.exitCode == 0;
     } on TimeoutException {
@@ -444,7 +447,8 @@ class StandaloneDaemonController implements LocalDaemonController {
       _logger.info('Update replacement is still running; keeping installed files.');
       return finalState;
     }
-    var installedTarget = await _installedVersionIs(targetVersion, deadline: deadline);
+    bool isTarget(String? version) => version != null && _compareVersions(version, targetVersion) == 0;
+    var installedTarget = isTarget(await getInstalledExecutableVersion(deadline: deadline));
     var startAttempted = false;
     Future<bool> startTarget() async {
       startAttempted = true;
@@ -475,8 +479,14 @@ class StandaloneDaemonController implements LocalDaemonController {
         if (current == _ReplacementActivity.active) return finalState;
         if (current == _ReplacementActivity.finished) break;
         if (!installedTarget) {
-          installedTarget = await _installedVersionIs(targetVersion, deadline: deadline);
+          final installed = await getInstalledExecutableVersion(deadline: deadline);
+          installedTarget = isTarget(installed);
           if (installedTarget && await startTarget()) return finalState;
+          // A legacy worker killed before the first rename leaves only the old binary.
+          if (health == null && !startAttempted && installed != null && installed == currentVersion &&
+              !File('${getExecutablePath()}.rollback').existsSync()) {
+            startAttempted = await _startDaemon(deadline: deadline);
+          }
           if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
             return finalState;
           }
@@ -497,11 +507,6 @@ class StandaloneDaemonController implements LocalDaemonController {
       return const AgentLifecycleResult(AgentLifecycleStatus.rollbackCompleted);
     }
     return _startIntactExecutable(finalState, updateStartedAt, startAttempted, deadline: deadline);
-  }
-
-  Future<bool> _installedVersionIs(String targetVersion, {DateTime? deadline}) async {
-    final installed = await getInstalledExecutableVersion(deadline: deadline);
-    return installed != null && _compareVersions(installed, targetVersion) == 0;
   }
 
   Future<AgentLifecycleResult> _startIntactExecutable(
@@ -730,7 +735,7 @@ class StandaloneDaemonController implements LocalDaemonController {
     final target = File(getExecutablePath());
     if (await _replacementLockHeld(target.path)) return false;
     final backup = File('${target.path}.rollback');
-    if (!backup.existsSync()) return false;
+    if (!backup.existsSync() || _timeLeft(deadline) == Duration.zero) return false;
     try {
       if (!restart) await stopDaemon();
       if (target.existsSync()) await target.delete();

@@ -309,9 +309,10 @@ Old scripts from Agents 1.0.28-1.0.30 may still be in their 120 s swap loop
 without a lock: Windows therefore uses one elapsed deadline just past that loop,
 measured from the start of the whole recovery including version-command time.
 When that deadline passes without proof the old worker ended (a result file for
-this update), recovery stops without deleting, renaming, or restoring anything:
-the target and rollback stay intact, and the user keeps whichever Agent runs, else the present offline
-view. With completion proof, a failed update restores the rollback or starts an intact executable. Restoring the
+this update), recovery stops without deleting, renaming, or restoring anything.
+If health disappears and only the intact old executable remains, the Client
+tries to start it within that same deadline, without touching the files. With
+completion proof and time remaining, a failed update can restore the rollback. Restoring the
 previous dictation runtime together with the executable after a late health
 answer and the short console flash before the hidden window applies remain out
 of scope.
