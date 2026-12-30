@@ -342,10 +342,12 @@ class WorkspacePolicyStore {
   ///
   /// The caller is the permission owner after the user explicitly approved or
   /// denied this exact action; the decision never changes any mode axis.
+  /// [preserveDenial] keeps asks from overwriting an existing denial.
   Future<void> recordDecision(
     String workspaceId, {
     required String approvalKey,
     required bool allowed,
+    bool preserveDenial = false,
   }) async {
     final (binding, repository) = await _requireStorage(workspaceId);
     var previousRevision = 0;
@@ -353,6 +355,11 @@ class WorkspacePolicyStore {
       binding,
       mutate: (current) {
         previousRevision = current.revision;
+        if (preserveDenial &&
+            allowed &&
+            current.permissions.deny.contains(approvalKey)) {
+          return current;
+        }
         final allow = [...current.permissions.allow]..remove(approvalKey);
         final deny = [...current.permissions.deny]..remove(approvalKey);
         (allowed ? allow : deny).add(approvalKey);

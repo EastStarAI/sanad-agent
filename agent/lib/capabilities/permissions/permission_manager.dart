@@ -459,16 +459,11 @@ class PermissionManager {
     if (scope == 'workspace') {
       if (workspaceId != null) {
         try {
-          if (allowed &&
-              (await _policyStore.readPolicy(
-                workspaceId,
-              )).permissions.deny.contains(approvalKey)) {
-            return;
-          }
           await _policyStore.recordDecision(
             workspaceId,
             approvalKey: approvalKey,
             allowed: allowed,
+            preserveDenial: true,
           );
           return;
         } on StateError {
