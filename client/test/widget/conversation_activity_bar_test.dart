@@ -2,12 +2,16 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_status_bar.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/background_tasks_status_indicator.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class _FakeRandom implements Random {
   final int fixedValue;
@@ -219,7 +223,8 @@ void main() {
       expect(barRect.contains(indicatorRect.topLeft), isTrue);
       expect(barRect.contains(indicatorRect.bottomRight), isTrue);
       expect(indicatorRect.height, greaterThanOrEqualTo(20));
-      expect(barRect.bottom, lessThanOrEqualTo(composerRect.top + 0.01));
+      // The bar touches the composer: no gap, and nothing hidden behind it.
+      expect(barRect.bottom, closeTo(composerRect.top, 0.01));
       for (final key in const [
         Key('background_tasks_status_indicator_running_count'),
         Key('background_tasks_status_indicator_waiting_count'),
@@ -319,4 +324,191 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  // The bar must read as the composer's own surface grown upward: the shared
+  // fill, outline, blur and top radius, square bottom corners, no bottom
+  // edge of its own, and its bottom flush with the composer's top.
+  for (final (name, theme) in [
+    ('light', AppThemes.light),
+    ('dark', AppThemes.dark),
+    ('midnight', AppThemes.midnight),
+    ('sepia', AppThemes.sepia),
+  ]) {
+    for (final (stateName, bar) in <(String, Widget)>[
+      ('working', const ConversationActivityBar(key: Key('bar_under_test'), random: _FakeRandom(0))),
+      (
+        'waiting',
+        const ConversationActivityBar(
+          key: Key('bar_under_test'),
+          showActivity: false,
+          waitingIndicator: Text('pill', key: Key('pill_under_test')),
+        ),
+      ),
+      (
+        'background only',
+        const ConversationActivityBar(
+          key: Key('bar_under_test'),
+          showActivity: false,
+          waitingCount: 0,
+          waitingIndicator: Text('pill', key: Key('pill_under_test')),
+        ),
+      ),
+    ]) {
+      testWidgets('bar shares the composer surface in $name while $stateName', (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  bar,
+                  const ComposerSurface(key: Key('composer_under_test'), child: SizedBox(height: 40)),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        BoxDecoration surfaceOf(Finder finder) => tester.widget<Container>(finder).decoration! as BoxDecoration;
+        final barSurface = surfaceOf(find.byKey(const Key('conversation_activity_bar_surface')));
+        final composerSurface = surfaceOf(
+          find.descendant(of: find.byKey(const Key('composer_under_test')), matching: find.byType(Container)).first,
+        );
+        final scheme = theme.colorScheme;
+
+        // One owner of the fill: the bar paints exactly the composer's fill.
+        expect(barSurface.color, composerSurface.color);
+        expect(barSurface.color, ComposerSurface.fill(scheme));
+
+        // Top corners take the composer's radius; the bottom stays square.
+        final topRadius = BorderRadius.only(
+          topLeft: ComposerSurface.radius.topLeft,
+          topRight: ComposerSurface.radius.topRight,
+        );
+        expect(barSurface.borderRadius, topRadius);
+        expect(
+          tester
+              .widget<ClipRRect>(
+                find.descendant(of: find.byKey(const Key('bar_under_test')), matching: find.byType(ClipRRect)).first,
+              )
+              .borderRadius,
+          topRadius,
+        );
+
+        // The composer's top edge is the seam: no bottom edge of its own.
+        final border = barSurface.border! as Border;
+        expect(border.bottom.width, 0);
+        for (final side in [border.top, border.left, border.right]) {
+          expect(side.color, scheme.outline.withValues(alpha: ComposerSurface.outlineAlpha));
+          expect(side.width, 1.0);
+        }
+
+        // Flush against the composer: touching, nothing behind it.
+        final barRect = tester.getRect(find.byKey(const Key('bar_under_test')));
+        final composerRect = tester.getRect(find.byKey(const Key('composer_under_test')));
+        expect(barRect.bottom, closeTo(composerRect.top, 0.01));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('bar is solid without blur exactly like the composer', (tester) async {
+    final scheme = AppThemes.dark.colorScheme;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(
+          body: Column(
+            children: [
+              ConversationActivityBar(
+                key: Key('bar_under_test'),
+                random: _FakeRandom(0),
+                showComposerBlur: false,
+              ),
+              ComposerSurface(
+                blur: false,
+                translucent: false,
+                child: SizedBox(height: 40),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final barSurface =
+        tester.widget<Container>(find.byKey(const Key('conversation_activity_bar_surface'))).decoration!
+            as BoxDecoration;
+    expect(barSurface.color, scheme.surface);
+    expect(barSurface.color, ComposerSurface.fill(scheme, translucent: false));
+    expect(find.byType(GlassBackdropFilter), findsNothing);
+  });
+
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    testWidgets('bar height follows its content at double text size in ${locale.languageCode}', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 700);
+      addTearDown(tester.view.reset);
+      final snapshot = SessionExecutionSnapshot(
+        sessionId: 's1',
+        state: SessionExecutionState.running,
+        workItemId: 'w1',
+        requestId: null,
+        revision: 1,
+        updatedAt: null,
+        elapsedMs: 98000,
+        baselineReceivedAt: DateTime.utc(2026, 1, 1, 12),
+      );
+      Future<Rect> pumpBar(double scale) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            theme: AppThemes.dark,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topCenter,
+                child: ConversationActivityBar(
+                  key: const Key('bar_under_test'),
+                  random: const _FakeRandom(0),
+                  executionSnapshot: snapshot,
+                  now: () => DateTime.utc(2026, 1, 1, 12),
+                  waitingIndicator: const BackgroundTasksStatusIndicator(runningCount: 2, waitingCount: 3),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        return tester.getRect(find.byKey(const Key('bar_under_test')));
+      }
+
+      final normalRect = await pumpBar(1);
+      final doubledRect = await pumpBar(2);
+
+      // The bar grows with its content instead of clipping it.
+      expect(doubledRect.height, greaterThan(normalRect.height));
+      for (final key in const [
+        Key('conversation_activity_text'),
+        Key('conversation_activity_elapsed'),
+        Key('background_tasks_status_indicator'),
+      ]) {
+        final rect = tester.getRect(find.byKey(key));
+        expect(doubledRect.contains(rect.topLeft), isTrue, reason: '$key top inside the bar');
+        expect(doubledRect.contains(rect.bottomRight), isTrue, reason: '$key bottom inside the bar');
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
