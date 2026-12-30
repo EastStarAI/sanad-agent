@@ -173,7 +173,11 @@ class AgentRuntimeBundle {
 
     final tag = '${artifact.platform}-${artifact.architecture}';
     final stagedArchive = File('${nativeRoot.path}/.$tag.${manifest.version}.tar.gz');
-    final stagedDir = Directory('${nativeRoot.path}/.$tag.staged');
+    final stagedName = _stagedDirectoryName(
+      tag,
+      forRetry: operatingSystem == 'windows' && forRetry,
+    );
+    final stagedDir = Directory('${nativeRoot.path}/.$stagedName');
     try {
       await nativeRoot.create(recursive: true);
       if (stagedArchive.existsSync()) await stagedArchive.delete();
@@ -232,9 +236,7 @@ class AgentRuntimeBundle {
         // overwrite here. The normal update publishes `<tag>.staged` beside the
         // live directory for the replacement script; the retry publishes
         // `<tag>.retry.staged` so a pending update keeps its files.
-        final published = Directory(
-          '${nativeRoot.path}/${_stagedDirectoryName(tag, forRetry: forRetry)}',
-        );
+        final published = Directory('${nativeRoot.path}/$stagedName');
         if (published.existsSync()) await published.delete(recursive: true);
         await extracted.rename(published.path);
         return AgentRuntimeBundleResult(
@@ -294,14 +296,14 @@ class AgentRuntimeBundle {
     );
   }
 
+  static String _stagedDirectoryName(String tag, {bool forRetry = false}) =>
+      forRetry ? '$tag.retry.staged' : '$tag.staged';
+
   /// Restores the previous Windows runtime when a crash interrupted a swap.
   ///
   /// Runs before any native library is loaded. It only renames a rollback
   /// directory back when the live runtime is missing; a staged directory is
   /// never installed or deleted here because a normal update may own it.
-  static String _stagedDirectoryName(String tag, {bool forRetry = false}) =>
-      forRetry ? '$tag.retry.staged' : '$tag.staged';
-
   static Future<bool> recoverStagedRuntime({
     required String executablePath,
     String? operatingSystem,

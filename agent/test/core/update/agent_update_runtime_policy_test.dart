@@ -440,7 +440,7 @@ void main() {
     expect(NativeRuntimeInstall.readDetail(nativeRoot()), isNull);
   });
 
-  test('a Windows retry leaves a pending update staging directory alone',
+  test('a Windows retry leaves normal update staging alone',
       () async {
     final runtime = runtimeArchive(
       tag: 'windows-x64',
@@ -453,6 +453,10 @@ void main() {
       ..createSync(recursive: true);
     File('${pending.path}/sanad_whisper.dll')
         .writeAsStringSync('pending-update');
+    final extracting = Directory('${nativeRoot().path}/.windows-x64.staged')
+      ..createSync(recursive: true);
+    final extractingFile = File('${extracting.path}/sanad_whisper.dll')
+      ..writeAsStringSync('update-in-progress');
     await NativeRuntimeInstall.record(
       nativeRoot(),
       NativeRuntimeInstall.layoutRejected,
@@ -476,6 +480,7 @@ void main() {
       File('${pending.path}/sanad_whisper.dll').readAsStringSync(),
       'pending-update',
     );
+    expect(extractingFile.readAsStringSync(), 'update-in-progress');
     expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'shim');
     expect(
       Directory('${live.path}.retry.staged').existsSync(),
