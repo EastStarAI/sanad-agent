@@ -272,9 +272,10 @@ file and starts no process. One file stat per tool call is accepted.
   the turn runs enter a runner-local queue at the steer callbacks'
   `addUserMessage` (the single delivery funnel for tool-boundary, pre-API
   drain, and compaction-boundary steers; rolled-back deliveries leave the
-  queue again), drained at the safe points before each model projection
-  in both response loops, so each delivered message gets its entry after
-  all tool results and before the projection, exactly once. A continued
+  queue again). Promoted batch dispatch queues the joined messages after
+  saving their rows; the root seat handles the anchor. The queue drains
+  before projection and discards deliveries from an old run, so each
+  delivered message gets its entry once after all tool results. A continued
   conversation after a restart or runner rebuild therefore runs the hook
   only for its new message, and `root_precommitted` rows are taken only
   when their own turn drains them. Output

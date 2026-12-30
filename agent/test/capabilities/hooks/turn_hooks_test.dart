@@ -571,6 +571,30 @@ void main() {
         expect(runner.calls, 1);
       });
 
+      test('a stopped turn cannot send a queued prompt to the next turn',
+          () async {
+        final stopped = RunCancellationScope(
+          sessionId: 's1',
+          runId: 'stopped',
+          workItemId: null,
+          generation: 1,
+        );
+        host.cancellationScope = stopped;
+        host.noteUserPromptSubmitDelivery(user('old turn steer'));
+        await stopped.cancel();
+        host.cancellationScope = RunCancellationScope(
+          sessionId: 's1',
+          runId: 'next',
+          workItemId: null,
+          generation: 2,
+        );
+        host.noteUserPromptSubmitDelivery(user('new turn steer'));
+        await host.runPendingUserPromptSubmitHooks();
+        expect(runner.payloads.map((payload) => payload['prompt']), [
+          'new turn steer',
+        ]);
+      });
+
       test('a rolled-back delivery never fires', () async {
         host.noteUserPromptSubmitDelivery(user('rolled back'));
         host.noteUserPromptSubmitRollback(1);
@@ -680,7 +704,7 @@ class _FakeHookHost with RunnerSessionStartHookHost {
   bool get rootFreshlyAdmitted => false;
 
   @override
-  RunCancellationScope? get cancellationScope => null;
+  RunCancellationScope? cancellationScope;
 
   @override
   bool get isSubAgentRunner => false;

@@ -50,7 +50,8 @@ mixin RunnerSessionStartHookHost
   /// real deliveries (the root seat and steer callbacks), never by
   /// scanning stored history, so a rebuilt runner or a restart never
   /// re-fires earlier prompts.
-  final List<Message> _pendingUserPromptSubmit = [];
+  final List<({Message message, RunCancellationScope? scope})>
+  _pendingUserPromptSubmit = [];
 
   /// Notes one user message delivered to this runner during its turn (a
   /// steer row appended by the steer callbacks). Rolled-back deliveries
@@ -58,7 +59,7 @@ mixin RunnerSessionStartHookHost
   void noteUserPromptSubmitDelivery(Message message) {
     if (isSubAgentRunner) return;
     if (MessageHistoryIdentity.isMachineOrigin(message)) return;
-    _pendingUserPromptSubmit.add(message);
+    _pendingUserPromptSubmit.add((message: message, scope: cancellationScope));
   }
 
   /// Drops the last [count] noted deliveries (their rows were rolled back).
@@ -92,12 +93,19 @@ mixin RunnerSessionStartHookHost
   Future<void> runPendingUserPromptSubmitHooks() async {
     if (isSubAgentRunner || _pendingUserPromptSubmit.isEmpty) return;
     // Claim before running: a failing hook must not re-run every step.
-    final pending = List<Message>.of(_pendingUserPromptSubmit);
+    final scope = cancellationScope;
+    final pending = _pendingUserPromptSubmit
+        .where((delivery) => identical(delivery.scope, scope))
+        .map((delivery) => delivery.message)
+        .toList();
     _pendingUserPromptSubmit.clear();
+    bool stillOwnsDelivery() =>
+        identical(scope, cancellationScope) && (scope?.isPublicationOpen ?? true);
     for (final message in pending) {
+      if (!stillOwnsDelivery()) return;
       await _runUserPromptSubmit(message.content ?? '');
     }
-    if (hasPendingMachineEntries) {
+    if (stillOwnsDelivery() && hasPendingMachineEntries) {
       await flushPendingMachineEntries();
     }
   }

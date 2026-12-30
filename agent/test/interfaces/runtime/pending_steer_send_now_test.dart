@@ -165,7 +165,7 @@ class _ScriptedAdapter implements LLMAdapter {
     ]);
     final lastUser = history.reversed
         .firstWhere(
-          (message) => message.role == MessageRole.user,
+          MessageHistoryIdentity.isRootUser,
           orElse: () => Message(role: MessageRole.user, content: ''),
         )
         .content ??
@@ -823,6 +823,25 @@ model_capabilities:
     'send-now atomically interrupts the active tool, promotes pending steers '
     'ahead of older queued work, and serializes duplicate intents',
     () async {
+      final settings = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+      await settings.saveAgentSettingsDocument({
+        'hooks': {
+          'UserPromptSubmit': [
+            {
+              'hooks': [
+                {
+                  'type': 'command',
+                  'command':
+                      r'''case "$(cat)" in *'First steer text'*) printf 'first hook';; *'Second steer text'*) printf 'second hook';; esac''',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      getIt.registerSingleton<TurnHookService>(
+        TurnHookService(settingsStore: settings, userHomeDirectory: tempDir.path),
+      );
       final rootTurn = orchestrator.handleEvent(
         think('req-root', message: 'Use gate tool'),
       );
@@ -1009,20 +1028,26 @@ model_capabilities:
 
       // The promoted batch ran as one turn ahead of the older FIFO queued
       // message, with both promoted user rows in receipt order.
+      const firstHook = '[UserPromptSubmit hook output]\nfirst hook';
+      const secondHook = '[UserPromptSubmit hook output]\nsecond hook';
+      expect(adapter.userMessagesByCall[1], [
+        'Use gate tool',
+        'First steer text',
+        'Second steer text',
+        firstHook,
+        secondHook,
+      ]);
       expect(adapter.lastUserByCall, [
         'Use gate tool',
         'Second steer text',
         'Queued old text',
       ]);
-      expect(adapter.userMessagesByCall[1], [
-        'Use gate tool',
-        'First steer text',
-        'Second steer text',
-      ]);
       expect(adapter.userMessagesByCall[2], [
         'Use gate tool',
         'First steer text',
         'Second steer text',
+        firstHook,
+        secondHook,
         'Queued old text',
       ]);
       int answerIndex(String content) => responses.indexWhere(
