@@ -22,8 +22,10 @@ import 'client_instance_profiles.dart';
 import 'notification_ask.dart';
 import 'notification_copy.dart';
 import 'notification_kind.dart';
+import '../platforms/sanad_gateway/delivery_presence_controller.dart';
 import 'notification_payload.dart';
 import 'notification_policy.dart';
+import 'notification_policy_constants.dart';
 import 'notification_presence.dart';
 
 /// One canonical instruction the transport must publish.
@@ -75,41 +77,60 @@ class NotificationDispatcher {
     NotificationTimerFactory timerFactory = SystemNotificationTimer.new,
     DateTime Function() now = DateTime.now,
     String? Function(String sessionId)? sessionTitle,
+    bool Function(String sessionId)? titlePending,
     bool Function(String sessionId)? notificationsEnabled,
     bool Function(String sessionId, String requestId)? isRequestOpen,
-    this.escalationDelay = defaultEscalationDelay,
+    Stream<void>? presenceChanges,
+    this.escalationDelay = NotificationPolicyConstants.escalationStep,
+    this.titleWaitDelay = NotificationPolicyConstants.titleWait,
     this.retiredAskCapacity = 256,
   }) : _sink = sink,
+       _presence = presence,
        _policy = NotificationDispatchPolicy(presence),
        _profiles = profiles,
        _composer = composer,
        _timerFactory = timerFactory,
        _now = now,
        _sessionTitle = sessionTitle,
+       _titlePending = titlePending ?? _neverPending,
        _notificationsEnabled = notificationsEnabled ?? _alwaysEnabled,
-       _isRequestOpen = isRequestOpen ?? _neverOpen;
+       _isRequestOpen = isRequestOpen ?? _neverOpen {
+    _presenceSubscription = presenceChanges?.listen((_) => onPresenceChanged());
+  }
 
   /// The escalation window. An unresolved ask nobody acted on reaches every
   /// push-capable device of the account after this delay.
-  static const defaultEscalationDelay = Duration(seconds: 90);
+  static const defaultEscalationDelay = NotificationPolicyConstants.escalationStep;
 
   static final Logger _logger = Logger('NotificationDispatcher');
 
   final NotificationInstructionSink _sink;
+  final NotificationTargetPresence _presence;
   final NotificationDispatchPolicy _policy;
   final ClientInstanceProfiles _profiles;
   final NotificationPayloadComposer _composer;
   final NotificationTimerFactory _timerFactory;
   final DateTime Function() _now;
   final String? Function(String sessionId)? _sessionTitle;
+  final bool Function(String sessionId) _titlePending;
   final bool Function(String sessionId) _notificationsEnabled;
   final bool Function(String sessionId, String requestId) _isRequestOpen;
+  StreamSubscription<void>? _presenceSubscription;
 
   static bool _alwaysEnabled(String sessionId) => true;
 
   static bool _neverOpen(String sessionId, String requestId) => false;
 
+  static bool _neverPending(String sessionId) => false;
+
   final Duration escalationDelay;
+  final Duration titleWaitDelay;
+
+  /// The device on which the user last used Sanad, normalized, when reported.
+  String? _lastUsedDeviceId;
+
+  @visibleForTesting
+  String? get lastUsedDeviceId => _lastUsedDeviceId;
 
   /// How many resolved asks are remembered so a late creation cannot re-notify.
   final int retiredAskCapacity;
@@ -149,6 +170,109 @@ class NotificationDispatcher {
     OriginContext? origin,
   }) => _register(ask: result, origin: origin, isAsk: false);
 
+  /// Records that [clientInstanceId] used Sanad (sent, opened, or returned
+  /// after being away). Returns false when the identity is malformed.
+  bool onDeviceUsed(String? clientInstanceId) {
+    final normalized = clientInstanceId?.trim().toLowerCase() ?? '';
+    if (!isValidClientInstanceId(normalized)) return false;
+    _lastUsedDeviceId = normalized;
+    _profiles.markNotificationPolicyCapable(normalized);
+    return true;
+  }
+
+  /// Applies one Client report for one item: `seen: true` marks it seen, and
+  /// `seen: false` means the user left it. Reports are per item, never raw
+  /// activity. A result ends at seen; a seen ask holds until it is no longer
+  /// seen, answered, cancelled, or expired.
+  void onItemSeen({
+    required String sessionId,
+    required String requestId,
+    required bool seen,
+    String? clientInstanceId,
+  }) {
+    final key = _key(sessionId, requestId);
+    final pending = _pending[key];
+    if (pending == null) return;
+    final normalized = clientInstanceId?.trim().toLowerCase() ?? '';
+    if (isValidClientInstanceId(normalized)) {
+      _profiles.markNotificationPolicyCapable(normalized);
+    }
+    if (seen) {
+      pending.seen = true;
+      pending.seenBy =
+          isValidClientInstanceId(normalized) ? normalized : null;
+      if (!pending.isAsk) {
+        _pending.remove(key);
+        _retire(key);
+        _cancelTimers(pending);
+        _publishWithdraw(pending, NotificationWithdrawReason.seen);
+        return;
+      }
+      _cancelTimers(pending);
+      if (!pending.withdrawnForSeen) {
+        pending.withdrawnForSeen = true;
+        _publishWithdraw(pending, NotificationWithdrawReason.seen);
+      }
+      return;
+    }
+    if (!pending.isAsk || !pending.seen) return;
+    _resumeHeldAsk(pending, key);
+  }
+
+  /// Re-evaluates every pending item when delivery presence changed: a first
+  /// device that disconnected fans out immediately, and a seen-device
+  /// disconnect means the user left, so the normal ask path starts again.
+  void onPresenceChanged() {
+    for (final key in _pending.keys.toList(growable: false)) {
+      final pending = _pending[key];
+      if (pending == null) continue;
+      if (pending.seen) {
+        final seenBy = pending.seenBy;
+        if (seenBy != null && !_presence.isInstanceAttached(seenBy)) {
+          _resumeHeldAsk(pending, key);
+        }
+        continue;
+      }
+      final first = pending.firstDeviceId;
+      if (first == null || _presence.isInstanceAttached(first)) continue;
+      if (!pending.firstStepSent) {
+        pending.firstDeviceId = null;
+        pending.plan = _policy.planForLastUsed(null);
+        continue;
+      }
+      if (pending.accountWide) continue;
+      _cancelTimers(pending);
+      pending.accountWide = true;
+      pending.firstDeviceId = null;
+      if (pending.ask.kind.requiresExplicitDeviceOptIn) {
+        _publishExplicitOptIn(pending, NotificationDispatchStep.immediate);
+        continue;
+      }
+      _publishDispatch(
+        pending,
+        NotificationDispatchStep.immediate,
+        NotificationTarget.account,
+      );
+    }
+  }
+
+  /// Wakes a title wait as soon as the conversation title is finalized.
+  void onSessionTitleUpdated(String sessionId) {
+    for (final key in _pending.keys.toList(growable: false)) {
+      final pending = _pending[key];
+      if (pending == null ||
+          pending.ask.sessionId != sessionId ||
+          pending.titleTimer == null) {
+        continue;
+      }
+      pending.titleTimer?.cancel();
+      pending.titleTimer = null;
+      if (pending.seen) continue;
+      _updateTitle(pending);
+      _dispatchFirst(pending, key, _planFor(pending.origin));
+    }
+  }
+
   void _register({
     required NotificationAsk ask,
     required OriginContext? origin,
@@ -176,27 +300,30 @@ class NotificationDispatcher {
           ? ask.withSessionTitle(_sessionTitle?.call(ask.sessionId))
           : ask;
       final resolvedOrigin = _originFor(origin);
-      final plan = _policy.plan(resolvedOrigin);
       final locale = _profiles.localeFor(resolvedOrigin?.clientInstanceId);
       final pending = _PendingAsk(
         ask: titledAsk,
         locale: locale,
-        accountWide: !plan.armEscalation,
+        accountWide: false,
         isAsk: isAsk,
+        origin: resolvedOrigin,
       );
       _pending[key] = pending;
-      if (pending.ask.kind.requiresExplicitDeviceOptIn) {
-        _dispatchExplicitOptInOrOrigin(
-          pending,
-          key,
-          resolvedOrigin,
-          plan,
-        );
+      if (_titlePending(ask.sessionId)) {
+        pending.titleTimer = _timerFactory(titleWaitDelay, () {
+          pending.titleTimer = null;
+          if (pending.seen) return;
+          if (!_pending.containsKey(key)) return;
+          _updateTitle(pending);
+          final plan = _planFor(pending.origin);
+          pending.plan = plan;
+          _dispatchFirst(pending, key, plan);
+        });
         return;
       }
-      _publishDispatch(pending, plan.step, plan.target);
-      if (!plan.armEscalation) return;
-      pending.timer = _timerFactory(escalationDelay, () => _escalate(key));
+      final plan = _planFor(resolvedOrigin);
+      pending.plan = plan;
+      _dispatchFirst(pending, key, plan);
     } on Object catch (error) {
       // A notification never fails the ask it describes.
       _pending.remove(key);
@@ -237,8 +364,8 @@ class NotificationDispatcher {
       );
       return;
     }
-    pending.timer?.cancel();
-    pending.timer = null;
+    _cancelTimers(pending);
+    if (pending.withdrawnForSeen) return;
     _publishWithdraw(pending, reason);
   }
 
@@ -315,8 +442,7 @@ class NotificationDispatcher {
     for (final key in keys) {
       final pending = _pending.remove(key)!;
       _retire(key);
-      pending.timer?.cancel();
-      pending.timer = null;
+      _cancelTimers(pending);
       _publishWithdraw(pending, reason);
     }
     for (final ask in unresolvedAsks) {
@@ -358,13 +484,96 @@ class NotificationDispatcher {
 
   /// Cancels every timer and withdraws everything still tracked.
   Future<void> dispose() async {
+    await _presenceSubscription?.cancel();
+    _presenceSubscription = null;
     final pending = _pending.values.toList(growable: false);
     _pending.clear();
     for (final entry in pending) {
-      entry.timer?.cancel();
-      entry.timer = null;
+      _cancelTimers(entry);
+      if (entry.withdrawnForSeen) continue;
       _publishWithdraw(entry, NotificationWithdrawReason.disposed);
     }
+  }
+
+  void _cancelTimers(_PendingAsk pending) {
+    pending.timer?.cancel();
+    pending.timer = null;
+    pending.titleTimer?.cancel();
+    pending.titleTimer = null;
+  }
+
+  void _updateTitle(_PendingAsk pending) {
+    final fresh = _sessionTitle?.call(pending.ask.sessionId);
+    if (fresh != null && fresh.trim().isNotEmpty) {
+      pending.ask = pending.ask.withSessionTitle(fresh);
+    }
+  }
+
+  void _resumeHeldAsk(_PendingAsk pending, String key) {
+    pending.seen = false;
+    pending.seenBy = null;
+    pending.withdrawnForSeen = false;
+    pending.accountWide = false;
+    pending.firstStepSent = false;
+    pending.firstDeviceId = null;
+    _cancelTimers(pending);
+    _updateTitle(pending);
+    final plan = _planFor(pending.origin);
+    pending.plan = plan;
+    _dispatchFirst(pending, key, plan);
+  }
+
+  NotificationDeliveryPlan _planFor(NotificationOrigin? origin) {
+    final lastUsed = _lastUsedDeviceId;
+    if (lastUsed != null) return _policy.planForLastUsed(lastUsed);
+    if (_profiles.supportsNotificationPolicy(origin?.clientInstanceId)) {
+      return _policy.planWithoutLastUsed();
+    }
+    return _policy.plan(origin);
+  }
+
+  void _dispatchFirst(
+    _PendingAsk pending,
+    String key,
+    NotificationDeliveryPlan plan,
+  ) {
+    if (pending.seen) return;
+    pending.firstStepSent = true;
+    if (pending.ask.kind.requiresExplicitDeviceOptIn) {
+      _dispatchExplicitOptInOrFirst(pending, key, plan);
+      return;
+    }
+    pending.accountWide = !plan.armEscalation;
+    pending.firstDeviceId = plan.target.clientInstanceId;
+    _publishDispatch(pending, plan.step, plan.target);
+    if (!plan.armEscalation) return;
+    pending.timer = _timerFactory(escalationDelay, () => _escalate(key));
+  }
+
+  void _dispatchExplicitOptInOrFirst(
+    _PendingAsk pending,
+    String key,
+    NotificationDeliveryPlan plan,
+  ) {
+    final firstId = plan.target.clientInstanceId;
+    final canUseFirst =
+        plan.step == NotificationDispatchStep.origin &&
+        firstId != null &&
+        _profiles.explicitlyOptedIn(firstId, pending.ask.kind);
+    if (!canUseFirst) {
+      pending.accountWide = true;
+      pending.firstDeviceId = null;
+      _publishExplicitOptIn(pending, NotificationDispatchStep.immediate);
+      return;
+    }
+    pending.accountWide = false;
+    pending.firstDeviceId = firstId;
+    _publishDispatch(
+      pending,
+      NotificationDispatchStep.origin,
+      NotificationTarget.clientInstance(firstId),
+    );
+    pending.timer = _timerFactory(escalationDelay, () => _escalate(key));
   }
 
   /// Rebuilds the policy origin from the delivery envelope the run captured.
@@ -379,37 +588,6 @@ class NotificationDispatcher {
       clientInstanceId: origin.clientInstanceId,
       canNotify: _profiles.canNotify(origin.clientInstanceId),
     );
-  }
-
-  /// Dispatches a default-off kind without ever using an account-wide step.
-  ///
-  /// A reachable origin that explicitly opted in gets the origin step and the
-  /// normal timer; otherwise the first step is an immediate dispatch to every
-  /// explicitly opted-in registered instance. The timer's escalation repeats
-  /// that same explicit recipient set.
-  void _dispatchExplicitOptInOrOrigin(
-    _PendingAsk pending,
-    String key,
-    NotificationOrigin? origin,
-    NotificationDeliveryPlan plan,
-  ) {
-    final originId = origin?.clientInstanceId;
-    final canUseOrigin =
-        plan.step == NotificationDispatchStep.origin &&
-        originId != null &&
-        _profiles.explicitlyOptedIn(originId, pending.ask.kind);
-    if (!canUseOrigin) {
-      pending.accountWide = true;
-      _publishExplicitOptIn(pending, NotificationDispatchStep.immediate);
-      return;
-    }
-    pending.accountWide = false;
-    _publishDispatch(
-      pending,
-      NotificationDispatchStep.origin,
-      NotificationTarget.clientInstance(originId),
-    );
-    pending.timer = _timerFactory(escalationDelay, () => _escalate(key));
   }
 
   void _publishExplicitOptIn(
@@ -432,8 +610,9 @@ class NotificationDispatcher {
     final pending = _pending[key];
     if (pending == null) return;
     pending.timer = null;
-    if (pending.accountWide) return;
+    if (pending.seen || pending.accountWide) return;
     pending.accountWide = true;
+    _updateTitle(pending);
     if (pending.ask.kind.requiresExplicitDeviceOptIn) {
       _publishExplicitOptIn(pending, NotificationDispatchStep.escalation);
       return;
@@ -533,15 +712,25 @@ final class _PendingAsk {
     required this.locale,
     required this.accountWide,
     this.isAsk = true,
+    this.origin,
   });
 
-  final NotificationAsk ask;
+  NotificationAsk ask;
   final NotificationLocale locale;
   final bool isAsk;
+  final NotificationOrigin? origin;
 
   /// Whether the ask has already reached the whole account, so the timer must
   /// never dispatch a second time.
   bool accountWide;
 
+  bool seen = false;
+  String? seenBy;
+  bool withdrawnForSeen = false;
+  bool firstStepSent = false;
+  String? firstDeviceId;
+  NotificationDeliveryPlan? plan;
+
   NotificationTimer? timer;
+  NotificationTimer? titleTimer;
 }

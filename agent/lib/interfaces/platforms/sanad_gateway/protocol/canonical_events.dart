@@ -315,6 +315,10 @@ class CanonicalEventTypes {
   /// Withdrawal of a notification the account may already show.
   static const String notificationWithdraw = 'notification.withdraw';
 
+  /// Client -> Agent additive reports driving `notification_policy.md`.
+  static const String notificationDeviceUsed = 'notification.device_used';
+  static const String notificationItemSeen = 'notification.item_seen';
+
   /// A visible conversation tells the Agent to cancel its result escalation
   /// timer and withdraw its result notification.
 

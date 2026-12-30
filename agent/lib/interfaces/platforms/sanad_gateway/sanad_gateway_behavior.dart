@@ -3,8 +3,10 @@ import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'sanad_protocol_bridge.dart';
+import 'delivery_presence_controller.dart';
 import 'protocol/authenticated_command_origin.dart';
 import 'protocol/canonical_events.dart';
+import '../../notifications/notification_policy_constants.dart';
 
 /// A mixin that provides shared behavior for Sanad Gateway platforms
 /// (both local daemon server and cloud gateway).
@@ -110,6 +112,27 @@ mixin SanadGatewayBehavior {
           : <String, dynamic>{},
     );
     envelope['payload'] = payload;
+    if (NotificationReport.isReportCommand(commandName)) {
+      // The authenticated origin is the only trusted source of the reporting
+      // instance; a client-supplied id is discarded before the dispatcher sees
+      // the report. Unknown peers receive no error: the command is fire-and-
+      // forget and an older Agent simply never advertises or accepts it.
+      final reportPayload = Map<String, dynamic>.from(payload)
+        ..remove('client_instance_id');
+      final clientInstanceId = origin.clientInstanceId;
+      if (clientInstanceId != null &&
+          isValidClientInstanceId(clientInstanceId)) {
+        reportPayload['client_instance_id'] =
+            clientInstanceId.toLowerCase();
+      }
+      return runtimeBridge.handleProtocolEvent(
+        CanonicalEvent(
+          type: commandName,
+          sessionId: reportPayload['session_id'] as String?,
+          payload: reportPayload,
+        ),
+      );
+    }
     if (commandName == CanonicalEventTypes.toolPermissionResponse) {
       final result = await runtimeBridge.handlePermissionResponse(
         CanonicalEvent(

@@ -8,6 +8,7 @@ import '../models/delivery/models.dart';
 import '../notifications/notification_ask.dart';
 import '../notifications/notification_dispatcher.dart';
 import '../notifications/notification_kind.dart';
+import '../platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'elicitation_notification_identity.dart';
 import 'pending_permission_entry.dart';
 import 'suspended_checkpoint_store.dart';
@@ -58,6 +59,39 @@ class PermissionNotificationBridge {
   /// Ends the durable identity of an ask that is over.
   Future<void> askEnded(PendingPermissionEntry pending) =>
       _elicitationIdentity.delete(pending);
+
+  /// Applies an additive notification policy report from a Client.
+  ///
+  /// Reports are routing facts only: no response is emitted and malformed
+  /// reports are ignored. Returns whether the event belonged to this owner.
+  bool handleReport(CanonicalEvent event) {
+    final notifications = _notifications;
+    final clientInstanceId = event.payload['client_instance_id']?.toString();
+    switch (event.type) {
+      case CanonicalEventTypes.notificationDeviceUsed:
+        notifications?.onDeviceUsed(clientInstanceId);
+        return true;
+      case CanonicalEventTypes.notificationItemSeen:
+        final sessionId =
+            event.sessionId ?? event.payload['session_id']?.toString();
+        final requestId = event.payload['request_id']?.toString();
+        if (sessionId == null ||
+            sessionId.isEmpty ||
+            requestId == null ||
+            requestId.isEmpty) {
+          return true;
+        }
+        notifications?.onItemSeen(
+          sessionId: sessionId,
+          requestId: requestId,
+          seen: event.payload['seen'] == true,
+          clientInstanceId: clientInstanceId,
+        );
+        return true;
+      default:
+        return false;
+    }
+  }
 
   /// Withdraws the ask of a resolution with the kind the request notified as.
   ///

@@ -18,6 +18,7 @@ final class ClientInstanceProfile {
     required this.clientInstanceId,
     required this.locale,
     required this.canNotify,
+    this.notificationPolicy = false,
     this.preferences = ClientNotificationPreferences.productDefault,
   });
 
@@ -33,6 +34,10 @@ final class ClientInstanceProfile {
   /// explicit `notification_capable: false` (a headless driver client, a build
   /// without notification support) makes the Agent skip the origin step.
   final bool canNotify;
+
+  /// Whether this instance speaks the notification policy reports
+  /// (`notification_policy_v1`): per-item seen changes and last-used device.
+  final bool notificationPolicy;
 
   /// The choices this device declared for itself.
   ///
@@ -98,6 +103,9 @@ class ClientInstanceProfiles {
       notifications:
           hello['notifications'] ??
           (metadata is Map ? metadata['notifications'] : null),
+      capabilities:
+          hello['capabilities'] ??
+          (metadata is Map ? metadata['capabilities'] : null),
       connectionKey: connectionKey,
     );
   }
@@ -120,6 +128,7 @@ class ClientInstanceProfiles {
     Object? locale,
     Object? canNotify,
     Object? notifications,
+    Object? capabilities,
     Object? connectionKey,
   }) {
     final normalizedId = _normalize(clientInstanceId);
@@ -127,10 +136,13 @@ class ClientInstanceProfiles {
     final previous = _profiles[normalizedId];
     final parsedLocale = NotificationLocale.tryParse(locale);
     final parsedCapability = _parseBool(canNotify);
+    final parsedPolicy = _declaresNotificationPolicy(capabilities);
     final profile = ClientInstanceProfile(
       clientInstanceId: normalizedId,
       locale: parsedLocale ?? previous?.locale ?? NotificationLocale.fallback,
       canNotify: parsedCapability ?? previous?.canNotify ?? true,
+      notificationPolicy:
+          parsedPolicy ?? previous?.notificationPolicy ?? false,
       preferences: ClientNotificationPreferences.tryParse(notifications) ??
           previous?.preferences ??
           ClientNotificationPreferences.productDefault,
@@ -171,6 +183,44 @@ class ClientInstanceProfiles {
   /// ask into an immediate account-wide fan-out.
   bool canNotify(String? clientInstanceId) =>
       profileFor(clientInstanceId)?.canNotify ?? true;
+
+  /// Whether [clientInstanceId] declared the notification policy reports.
+  bool supportsNotificationPolicy(String? clientInstanceId) =>
+      profileFor(clientInstanceId)?.notificationPolicy ?? false;
+
+  /// Records that [clientInstanceId] sent a policy report or capability, so
+  /// the Agent knows it speaks the report path even when the registration
+  /// envelope did not carry a capabilities list.
+  bool markNotificationPolicyCapable(String? clientInstanceId) {
+    final id = _normalize(clientInstanceId);
+    if (id == null) return false;
+    final previous = _profiles[id];
+    if (previous == null) return false;
+    if (previous.notificationPolicy) return true;
+    _profiles[id] = ClientInstanceProfile(
+      clientInstanceId: previous.clientInstanceId,
+      locale: previous.locale,
+      canNotify: previous.canNotify,
+      notificationPolicy: true,
+      preferences: previous.preferences,
+    );
+    return true;
+  }
+
+  static bool? _declaresNotificationPolicy(Object? capabilities) {
+    if (capabilities == null) return null;
+    if (capabilities is List) {
+      return capabilities.any(
+        (value) => value?.toString().trim() == 'notification_policy_v1',
+      );
+    }
+    if (capabilities is Map) {
+      final value = capabilities['notification_policy_v1'];
+      if (value is bool) return value;
+      if (value != null) return true;
+    }
+    return null;
+  }
 
   /// Whether [clientInstanceId] wants a notification of [kind].
   ///
