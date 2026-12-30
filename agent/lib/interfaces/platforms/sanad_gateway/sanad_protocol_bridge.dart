@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/appearance/appearance_store.dart';
@@ -170,6 +171,9 @@ class SanadProtocolBridge {
             : null,
         compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
             ? getIt<CompactionBoundaryRepository>()
+            : null,
+        sessionEndHooks: getIt.isRegistered<LifecycleHookService>()
+            ? getIt<LifecycleHookService>()
             : null,
         searchExecutor: getIt.isRegistered<SessionSearchExecutor>()
             ? getIt<SessionSearchExecutor>()

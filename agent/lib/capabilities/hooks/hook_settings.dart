@@ -16,7 +16,13 @@ enum HookEvent {
   contextThreshold('ContextThreshold'),
   preToolUse('PreToolUse'),
   postToolUse('PostToolUse'),
-  postToolUseFailure('PostToolUseFailure');
+  postToolUseFailure('PostToolUseFailure'),
+  userPromptSubmit('UserPromptSubmit'),
+  stop('Stop'),
+  subagentStop('SubagentStop'),
+  permissionRequest('PermissionRequest'),
+  notification('Notification'),
+  sessionEnd('SessionEnd');
 
   const HookEvent(this.wireName);
   final String wireName;
@@ -86,6 +92,7 @@ class HookGroup {
     this.triggerMatchers,
     this.thresholdPercent,
     this.toolMatchers,
+    this.kindMatchers,
   });
 
   final HookEvent event;
@@ -96,6 +103,12 @@ class HookGroup {
   /// Raw matcher tokens for the tool events (a trailing `*` is a prefix),
   /// or null to match every tool.
   final List<String>? toolMatchers;
+
+  /// Raw matcher tokens for the kind events (`Notification`, `SessionEnd`):
+  /// exact kinds (`permission`, `archive`, ...) or a trailing-`*` prefix,
+  /// or null to match every kind. Ignored-matchers events
+  /// (UserPromptSubmit, Stop, SubagentStop) leave this null.
+  final List<String>? kindMatchers;
   final List<HookCommand> commands;
 
   bool matches(HookSource source) =>
@@ -119,6 +132,21 @@ class HookGroup {
       if (toolName == pattern ||
           toolName == aliased ||
           (isPrefix && toolName.startsWith(prefix))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether a kind-event matcher token matches [kind]: exact, or a
+  /// trailing-`*` prefix. A null matcher matches every kind.
+  bool matchesKind(String kind) {
+    final patterns = kindMatchers;
+    if (patterns == null) return true;
+    for (final pattern in patterns) {
+      if (pattern == kind) return true;
+      if (pattern.endsWith('*') &&
+          kind.startsWith(pattern.substring(0, pattern.length - 1))) {
         return true;
       }
     }
@@ -261,6 +289,7 @@ class HookSettingsLoader {
     Set<PreCompactTrigger>? triggerMatchers;
     int? thresholdPercent;
     List<String>? toolMatchers;
+    List<String>? kindMatchers;
     switch (event) {
       case HookEvent.sessionStart:
         matchers = _parseSourceMatcher(rawGroup, log);
@@ -278,13 +307,26 @@ class HookSettingsLoader {
         if (thresholdPercent == null) return null;
       case HookEvent.preToolUse ||
           HookEvent.postToolUse ||
-          HookEvent.postToolUseFailure:
+          HookEvent.postToolUseFailure ||
+          HookEvent.permissionRequest:
         toolMatchers = _parseToolMatcher(rawGroup, log, event);
         if (rawGroup.containsKey('matcher') &&
             toolMatchers != null &&
             toolMatchers.isEmpty) {
           return null;
         }
+      case HookEvent.notification || HookEvent.sessionEnd:
+        kindMatchers = _parseKindMatcher(rawGroup, log, event);
+        if (rawGroup.containsKey('matcher') &&
+            kindMatchers != null &&
+            kindMatchers.isEmpty) {
+          return null;
+        }
+      case HookEvent.userPromptSubmit ||
+          HookEvent.stop ||
+          HookEvent.subagentStop:
+        // The matcher is ignored for these events: every group runs.
+        break;
     }
     final rawHooks = rawGroup['hooks'];
     if (rawHooks is! List || rawHooks.isEmpty) {
@@ -305,6 +347,7 @@ class HookSettingsLoader {
       triggerMatchers: triggerMatchers,
       thresholdPercent: thresholdPercent,
       toolMatchers: toolMatchers,
+      kindMatchers: kindMatchers,
       commands: commands,
     );
   }
@@ -384,6 +427,29 @@ class HookSettingsLoader {
   /// aliases, MCP full names, trailing-`*` prefixes). A non-string matcher
   /// skips the group.
   static List<String>? _parseToolMatcher(
+    Map rawGroup,
+    Logger log,
+    HookEvent event,
+  ) {
+    if (!rawGroup.containsKey('matcher')) return null;
+    final rawMatcher = rawGroup['matcher'];
+    if (rawMatcher is! String) {
+      log.warning(
+        'Hook settings skipped a ${event.wireName} group with a malformed '
+        'matcher.',
+      );
+      return const [];
+    }
+    final tokens = _matcherTokens(rawMatcher);
+    if (tokens.isEmpty || tokens.contains('*')) return null;
+    return tokens;
+  }
+
+  /// Kind-event matcher: omitted/empty/`*` matches every kind; otherwise
+  /// the `|`-joined tokens are kept verbatim (`permission`, `question`,
+  /// `secret`, `archive`, `delete`, trailing-`*` prefixes). A non-string
+  /// matcher skips the group with one warning (empty list sentinel).
+  static List<String>? _parseKindMatcher(
     Map rawGroup,
     Logger log,
     HookEvent event,

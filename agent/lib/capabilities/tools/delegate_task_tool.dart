@@ -64,6 +64,9 @@ class DelegateTaskTool extends BaseTool {
     // Create a new AgentRunner with a fresh session
     // Using null for existingSessionId creates a new session in AgentRunner constructor
     final subAgent = getIt<AgentRunner>(param1: null);
+    // The sub-agent's final-answer seat runs SubagentStop (not Stop), and
+    // its task is not a user prompt, so UserPromptSubmit never fires here.
+    subAgent.isSubAgentRunner = true;
     // Delegate runs return on the sub-runner's first final message, so tools
     // must stay in the foreground there.
     subAgent.registry.applyBackgroundToolsAllowed(false);

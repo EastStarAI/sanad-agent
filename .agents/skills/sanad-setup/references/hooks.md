@@ -4,9 +4,12 @@ Use this reference when the user wants a command to run automatically when a
 conversation starts, resumes, or compacts, before a compaction
 (`PreCompact`), when context use reaches a chosen percentage
 (`ContextThreshold`), around a tool call (`PreToolUse`, `PostToolUse`,
-`PostToolUseFailure`), or when they ask to change, test, or
-remove such a hook. Hooks are configured in JSON; there is no settings screen
-for them.
+`PostToolUseFailure`), when a user message arrives (`UserPromptSubmit`),
+when the Agent finishes (`Stop`/`SubagentStop`), when a permission,
+question, or secret wait starts (`PermissionRequest`/`Notification`), or
+when a conversation ends (`SessionEnd`), or when they ask to change, test,
+or remove such a hook. Hooks are configured in JSON; there is no settings
+screen for them.
 
 ## What the hook does
 
@@ -63,6 +66,28 @@ Two more events use the same group shape:
   sees them. With no tool hook configured, a tool call reads no settings
   file and starts no process.
 
+- `UserPromptSubmit` runs when a user message starts a turn or joins one
+  as a steer (never a machine entry or a sub-agent's task). Its stdout
+  becomes one collapsed `hook_output` entry read with that message, like
+  `SessionStart`. It cannot refuse the message: exit `2` is one warning.
+  Stdin carries `prompt`.
+- `Stop` runs when the Agent finishes its answer normally (not after the
+  user's Stop, an error, a provider limit, or while waiting for the user).
+  Exit `2` (stderr is the reason) or JSON `{"decision":"block","reason":...}`
+  keeps the Agent going in the same turn with the reason as a `hook_output`
+  entry; plain successful text does nothing. At most 3 continuations per
+  turn, then it ends with one warning, and the work-finished notification
+  comes only at the real end. Stdin carries `stop_hook_active`.
+  `SubagentStop` is the same event for a sub-agent, which goes on itself.
+- `PermissionRequest` runs beside a tool permission question (matcher
+  names tools like the tool events; stdin `tool_name`/`tool_input`).
+  `Notification` runs beside any wait for the user (matcher `permission`,
+  `question`, or `secret`; stdin `kind` and a generic `message` with no
+  secret content). `SessionEnd` runs beside an archive or deletion
+  (matcher `archive|delete`; stdin `reason`), never blocks the ending, and
+  never runs on an Agent restart or shutdown. All three ignore output and
+  never delay or answer anything.
+
 ## Find the settings file
 
 Hooks live in Agent Home, not in the project folder:
@@ -118,12 +143,16 @@ not asked to change.
   pipe-separated combinations such as `"startup|resume"`. Only known
   condition names match; an unknown token matches nothing. For `PreCompact`
   use `manual`/`auto` the same way; for `ContextThreshold` use one whole
-  percentage string as described above. For the tool events, `matcher`
+  percentage string as described above. For the tool events and
+  `PermissionRequest`, `matcher`
   names tools: Sanad names (`shell_execute`, `file_read`, …), Claude Code
   aliases of the same tools (`Bash`, `Read`, `Write`, `Edit`, `Glob`,
   `Grep`, `WebFetch`, `WebSearch`, `Task`), MCP full names, a trailing `*`
   prefix, or pipe-separated combinations; omitted/`""`/`"*"` matches every
-  tool.
+  tool. For `Notification` the matcher is a kind (`permission`, `question`,
+  `secret`) and for `SessionEnd` a reason (`archive`, `delete`), joined
+  with `|` the same way. For `UserPromptSubmit`, `Stop`, and
+  `SubagentStop` the matcher is ignored: every group runs.
 - Each group needs `hooks`: a non-empty list of entries.
 - Each entry accepts only `type` (`"command"`), `command` (non-empty string),
   and optional `timeout` (positive number of seconds, default `60`).
@@ -166,16 +195,20 @@ from its environment.
   conversation has no workspace.
 - Standard input: one JSON object with `session_id`, `cwd`, and
   `hook_event_name`, plus `source` for `SessionStart`, `trigger` for
-  `PreCompact`, `threshold`/`used_percent` for `ContextThreshold`, or
+  `PreCompact`, `threshold`/`used_percent` for `ContextThreshold`,
   `tool_name`/`tool_input` (plus bounded `tool_response` after the tool)
-  for the tool events.
+  for the tool events and `PermissionRequest`, `prompt` for
+  `UserPromptSubmit`, `stop_hook_active` for `Stop`/`SubagentStop`,
+  `kind`/`message` for `Notification`, or `reason` for `SessionEnd`.
 - Environment: the user's shell environment minus Sanad's own credentials; no
   Sanad user secrets. Stdin is closed after the JSON.
 - Output: stdout after trimming. If it is a JSON object, only
   `hookSpecificOutput.additionalContext` (a string) is used; other fields are
   ignored (except `permissionDecision`/`permissionDecisionReason` for
-  `PreToolUse`). Otherwise stdout is plain text. Stderr is ignored, except
-  as the `PreToolUse` exit-`2` refusal reason.
+  `PreToolUse`, and top-level `decision`/`reason` for `Stop`/`SubagentStop`).
+  Otherwise stdout is plain text. Stderr is ignored, except as the
+  `PreToolUse` and `Stop`/`SubagentStop` exit-`2` reason. Output of
+  `PermissionRequest`, `Notification`, and `SessionEnd` is always ignored.
 - Failures: a nonzero exit, timeout, cancellation, or start failure adds no
   output and logs one warning without the command's output. Exit `0` with empty
   stdout adds nothing.

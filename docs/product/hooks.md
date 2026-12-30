@@ -5,10 +5,11 @@ description: "Run user-configured commands when a conversation starts, resumes, 
 
 # Hooks
 
-Hooks let you run a command automatically at several moments. Two of the
-events add their output to the conversation as context for the Agent;
+Hooks let you run a command automatically at several moments. Some events
+add their output to the conversation as context for the Agent;
 `PreCompact` instead feeds its output to the model that writes the compaction
-summary; the three tool events run around individual tool calls:
+summary; the three tool events run around individual tool calls; and
+`PermissionRequest`, `Notification`, and `SessionEnd` only observe:
 
 - **`SessionStart`** at three conditions:
   - **`startup`:** the first user turn of a new conversation.
@@ -34,6 +35,29 @@ summary; the three tool events run around individual tool calls:
 - **`PostToolUseFailure`:** after a tool fails on its own — not when you or
   a hook refused it, and not on Stop. Its output is added to that tool's
   own result.
+- **`UserPromptSubmit`:** when your message starts a turn or joins one as a
+  steer (app, phone, or CLI; never a machine entry or a sub-agent's task).
+  Its output reaches the Agent with that message as one collapsed
+  `hook_output` entry, like `SessionStart`. It cannot refuse the message:
+  exit code `2` is one warning and no entry.
+- **`Stop`:** when the Agent has finished its answer normally — not after
+  your Stop, an error, a provider limit, or while it waits for you. Exit
+  code `2` (stderr is the reason) or a JSON `decision` of `"block"` (with
+  `reason`) keeps the Agent going in the same turn with the reason as a
+  `hook_output` entry. At most 3 continuations per turn, then the turn ends
+  with one warning. The "work finished" notification comes only at the
+  real end.
+- **`SubagentStop`:** the same for a sub-agent, which then goes on itself.
+- **`PermissionRequest`:** when a tool permission question is about to be
+  shown. It runs beside the conversation, never delays or answers the
+  request, and its output is ignored.
+- **`Notification`:** when the Agent waits for you — a permission,
+  question, or secret request. It runs beside the conversation and its
+  output is ignored; the message it receives carries no secret content.
+- **`SessionEnd`:** when a conversation is deleted (archiving does not
+  trigger it yet). It runs beside the ending, its output is ignored, and
+  it never blocks the deletion. It does not run on an Agent restart or
+  shutdown.
 
 A hook is a command you configure yourself. Its output is not a user message.
 
@@ -53,7 +77,9 @@ Hooks are never read from a project folder's `.sanad/settings.json`. A hook
 found in a legacy project settings file during migration is discarded.
 
 The `hooks.SessionStart`, `hooks.PreCompact`, `hooks.PreToolUse`,
-`hooks.PostToolUse`, and `hooks.PostToolUseFailure` shapes are compatible
+`hooks.PostToolUse`, `hooks.PostToolUseFailure`, `hooks.UserPromptSubmit`,
+`hooks.Stop`, `hooks.SubagentStop`, `hooks.PermissionRequest`,
+`hooks.Notification`, and `hooks.SessionEnd` shapes are compatible
 with Claude Code settings for the same command hooks. `ContextThreshold` is
 Sanad's own event and uses the same group shape.
 
@@ -95,6 +121,15 @@ Add a `hooks` object with a `SessionStart` list of groups. Each group may have a
   and `Task` for `delegate_task`) match too, so a copied Claude Code hook
   works. MCP tools match by their full name; a trailing `*` is a prefix
   (for example `mcp__server__*`).
+- `matcher` for `PermissionRequest` names tools, exactly like the tool
+  events above.
+- `matcher` for `Notification` selects the wait: `permission`, `question`,
+  or `secret`, several joined with `|`; omitted / empty / `*` matches every
+  wait.
+- `matcher` for `SessionEnd` selects the ending: `archive` or `delete`,
+  joined with `|`; omitted / empty / `*` matches both.
+- `matcher` is ignored for `UserPromptSubmit`, `Stop`, and `SubagentStop`:
+  every group runs.
 - `matcher` for `ContextThreshold` is one whole percentage from `1` to `99`,
   written as a plain string such as `"70"`. Anything else — an omitted
   matcher, `"*"`, `"70%"`, `"70.5"`, `"70|80"`, `0`, `100`, or a non-string —
@@ -105,7 +140,9 @@ Add a `hooks` object with a `SessionStart` list of groups. Each group may have a
   `60`.
 
 Only `SessionStart`, `PreCompact`, `ContextThreshold`, `PreToolUse`,
-`PostToolUse`, `PostToolUseFailure`, and `command` entries are supported.
+`PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop`,
+`SubagentStop`, `PermissionRequest`, `Notification`, `SessionEnd`, and
+`command` entries are supported.
 Unknown events, other hook types, unknown fields, and malformed entries are
 skipped with a warning, while valid entries in the same file still run.
 
@@ -216,6 +253,34 @@ the local path behind `view_image` — are redacted before they reach the
 command, and Sanad's own credentials stay out of its environment as with
 every hook.
 
+The turn-boundary events carry their own fields — `UserPromptSubmit`
+carries `prompt` (your message text), and `Stop` / `SubagentStop` carry
+`stop_hook_active` (true when this turn already continued because of a
+hook):
+
+```json
+{
+  "session_id": "...",
+  "cwd": "/path/to/workspace",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "..."
+}
+```
+
+```json
+{
+  "session_id": "...",
+  "cwd": "/path/to/workspace",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false
+}
+```
+
+`PermissionRequest` carries `tool_name` and sanitized `tool_input` like the
+tool events. `Notification` carries `kind` (`permission`, `question`, or
+`secret`) and a generic `message` with no secret content. `SessionEnd`
+carries `reason` (`archive` or `delete`).
+
 `ContextThreshold` carries the matched `threshold` and the measured
 `used_percent` (both whole percentages):
 
@@ -252,11 +317,22 @@ Output is read from standard output after trimming:
 - A JSON `hookSpecificOutput.additionalContext` is added to the tool's own
   result under the label `[PreToolUse hook output]`.
 
+`Stop` and `SubagentStop` read their output differently, because they can
+keep the Agent going: exit code `2` continues the turn with the command's
+standard error as the reason, and a JSON `decision` of `"block"` continues
+with its `reason`. Plain successful text does not continue the turn. At
+most 3 continuations happen per turn; the next block ends the turn with one
+warning. `UserPromptSubmit` reads output like `SessionStart` (plain text
+or JSON `additionalContext` becomes the entry; exit code `2` is only a
+warning). `PermissionRequest`, `Notification`, and `SessionEnd` ignore all
+output.
+
 Commands run one after another, with their own process tree. For the other
 events, a command that exits nonzero, times out, is cancelled by Stop, or
 fails to start adds nothing and contributes no output; the Agent logs one
 warning that does not include the command's output. Standard error is
-ignored, except as the `PreToolUse` exit-`2` reason above.
+ignored, except as the `PreToolUse` and `Stop`/`SubagentStop` exit-`2`
+reason above.
 
 `PostToolUse` and `PostToolUseFailure` output is appended to that tool's own
 result under `[PostToolUse hook output]` or `[PostToolUseFailure hook
@@ -315,10 +391,12 @@ hooks run with `cmd.exe`, which does not accept this shell syntax.
 
 ## Viewing the result
 
-When a `SessionStart` or `ContextThreshold` hook produces output, the
+When a `SessionStart`, `ContextThreshold`, `UserPromptSubmit`, `Stop`, or
+`SubagentStop` hook produces output, the
 conversation shows one collapsed row with the ordinary finished tool-row look:
 the hook icon, the localized title `Hook: SessionStart` or
-`Hook: ContextThreshold`, and its condition (`startup`, `resume`, or
+`Hook: ContextThreshold` (and likewise `Hook: UserPromptSubmit`,
+`Hook: Stop`, `Hook: SubagentStop`), and its condition (`startup`, `resume`, or
 `compact`) — or, for `ContextThreshold`, the threshold percentage — as muted
 detail. `PreCompact` output never appears as a row. Expand the row to read the output as plain selectable
 text in the shared tool expanded box. It is not a tool call, takes its own row
@@ -336,14 +414,20 @@ never blocks the compaction. `ContextThreshold` hooks run at most once per
 threshold until the next completed compaction — including after an Agent
 restart, which is derived from the stored conversation history. Tool hooks
 run for sub-agent tools too; the other events do not run for sub-agent
-tasks. With no tool hook configured, a tool call costs no settings read
-and starts no process.
+tasks, except `SubagentStop`, which is the sub-agent's own end-of-answer
+event. `Stop` continuations are capped at 3 per turn. With nothing
+configured for an event, that event costs no settings read and starts no
+process.
 
 ## Limits
 
 - Only the `SessionStart`, `PreCompact`, `ContextThreshold`, `PreToolUse`,
-  `PostToolUse`, and `PostToolUseFailure` events and command hooks are
-  supported. A tool hook can refuse a call but never grant one.
+  `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop`,
+  `SubagentStop`, `PermissionRequest`, `Notification`, and `SessionEnd`
+  events and command hooks are supported. A tool hook can refuse a call
+  but never grant one. `PermissionRequest`, `Notification`, and
+  `SessionEnd` hooks only observe: they cannot delay, answer, or block
+  anything.
 - `PreCompact` hooks cannot block or cancel a compaction in this phase; Stop
   during one cancels the compaction like any other Stop in that window.
 - Project-folder settings are never a hook source.

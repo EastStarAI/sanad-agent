@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/models/llm_finish_reason.dart';
 import '../../core/models/message.dart';
 import '../../engine/runtime/run_cancellation_scope.dart';
 import '../../evolution/db/message_history_identity.dart';
@@ -28,6 +29,39 @@ abstract interface class SessionStartHookHost {
 /// SessionStart-only hosts are untouched.
 abstract interface class ContextThresholdHookHost {
   Future<void> runContextThresholdHooks({required double usedPercent});
+}
+
+/// Runner surface for the turn-boundary seats (UserPromptSubmit, Stop,
+/// SubagentStop), kept separate so existing hosts are untouched. The runner
+/// appends through its own machine-entry path and owns the per-turn Stop
+/// continuation counter via the turn hook service.
+abstract interface class TurnHookHost {
+  /// True only for a sub-agent runner (delegate_task), whose final-answer
+  /// seat runs SubagentStop instead of Stop and whose task never runs
+  /// UserPromptSubmit.
+  bool get isSubAgentRunner;
+
+  /// Runs UserPromptSubmit hooks for the turn's root message (marking it
+  /// done so the pending scan never repeats it).
+  Future<void> runUserPromptSubmitHooksForMessage(Message message);
+
+  /// Drains the UserPromptSubmit queue fed by actual deliveries during
+  /// this turn (steers at tool and compaction boundaries), after all tool
+  /// results and before the next model projection, once per message.
+  /// Stored history is never scanned, so an earlier prompt in a continued
+  /// conversation never re-fires.
+  Future<void> runPendingUserPromptSubmitHooks();
+
+  /// Runs the Stop/SubagentStop seat at a normal final answer. Returns the
+  /// continuation reason (already appended as a hook entry) when the turn
+  /// must go on in the same turn, else null. Only a normally completed
+  /// answer (`stop`/`unknown` finish) may continue.
+  Future<String?> claimStopContinuationHooks({
+    required LLMFinishReason finishReason,
+  });
+
+  /// Re-arms the per-turn Stop continuation limit at a turn start.
+  void resetStopHookContinuations();
 }
 
 /// Runs configured hooks and delivers non-empty output as machine-origin

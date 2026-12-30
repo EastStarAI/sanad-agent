@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/hooks/turn_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -164,7 +165,7 @@ class _ScriptedAdapter implements LLMAdapter {
     ]);
     final lastUser = history.reversed
         .firstWhere(
-          (message) => message.role == MessageRole.user,
+          MessageHistoryIdentity.isRootUser,
           orElse: () => Message(role: MessageRole.user, content: ''),
         )
         .content ??
@@ -822,6 +823,25 @@ model_capabilities:
     'send-now atomically interrupts the active tool, promotes pending steers '
     'ahead of older queued work, and serializes duplicate intents',
     () async {
+      final settings = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+      await settings.saveAgentSettingsDocument({
+        'hooks': {
+          'UserPromptSubmit': [
+            {
+              'hooks': [
+                {
+                  'type': 'command',
+                  'command':
+                      r'''case "$(cat)" in *'First steer text'*) printf 'first hook';; *'Second steer text'*) printf 'second hook';; esac''',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      getIt.registerSingleton<TurnHookService>(
+        TurnHookService(settingsStore: settings, userHomeDirectory: tempDir.path),
+      );
       final rootTurn = orchestrator.handleEvent(
         think('req-root', message: 'Use gate tool'),
       );
@@ -1008,20 +1028,26 @@ model_capabilities:
 
       // The promoted batch ran as one turn ahead of the older FIFO queued
       // message, with both promoted user rows in receipt order.
+      const firstHook = '[UserPromptSubmit hook output]\nfirst hook';
+      const secondHook = '[UserPromptSubmit hook output]\nsecond hook';
+      expect(adapter.userMessagesByCall[1], [
+        'Use gate tool',
+        'First steer text',
+        'Second steer text',
+        firstHook,
+        secondHook,
+      ]);
       expect(adapter.lastUserByCall, [
         'Use gate tool',
         'Second steer text',
         'Queued old text',
       ]);
-      expect(adapter.userMessagesByCall[1], [
-        'Use gate tool',
-        'First steer text',
-        'Second steer text',
-      ]);
       expect(adapter.userMessagesByCall[2], [
         'Use gate tool',
         'First steer text',
         'Second steer text',
+        firstHook,
+        secondHook,
         'Queued old text',
       ]);
       int answerIndex(String content) => responses.indexWhere(
@@ -4413,8 +4439,27 @@ model_capabilities:
   );
 
   test(
-    'a steer sent during a normal preflight compaction enters the next request once',
+    'a steer and its hook output enter the first request after preflight compaction',
     () async {
+      final settings = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+      await settings.saveAgentSettingsDocument({
+        'hooks': {
+          'UserPromptSubmit': [
+            {
+              'hooks': [
+                {
+                  'type': 'command',
+                  'command':
+                      r'''case "$(cat)" in *'Normal preflight steer'*) printf 'preflight steer hook context';; esac''',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      getIt.registerSingleton<TurnHookService>(
+        TurnHookService(settingsStore: settings, userHomeDirectory: tempDir.path),
+      );
       final harness = installGatedCompaction(
         legacySummary:
             'Goal: answer the preflight request\n'
@@ -4470,6 +4515,11 @@ model_capabilities:
             .where((text) => text == 'Normal preflight steer'),
         hasLength(1),
         reason: 'the steer is delivered exactly once',
+      );
+      expect(
+        adapter.userMessagesByCall.single.last,
+        contains('preflight steer hook context'),
+        reason: 'the steer hook output follows its user row on that request',
       );
       expect(
         harness.summaryPrompts.any(
