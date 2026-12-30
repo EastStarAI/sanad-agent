@@ -105,7 +105,7 @@ Parsing rules:
 only when a document changes. No configured hook therefore costs file stats,
 never a read and parse, per model step. The tool-event seats use the same
 cached load per tool call, so with nothing configured a tool call reads no
-file and starts no process.
+file and starts no process. One file stat per tool call is accepted.
 
 ## 3. Conditions and runner seats
 
@@ -196,7 +196,12 @@ file and starts no process.
   sub-agent `sendMessage` loop, which shares the runner), so sub-agent
   tools run the same hooks. After a call resolves to a real tool and
   before `executeResult` — where the permission question lives — the
-  PreToolUse seat runs the matching commands in order. Exit code 2 (reason:
+  PreToolUse seat runs the matching commands in order. A call routed
+  through the `tool_call` bridge — explicitly or as a directly emitted
+  deferred name — is matched and described to all three events with its
+  real target name and target input, once per call under the original call
+  id; a matcher naming `tool_call` itself matches nothing on that path.
+  Exit code 2 (reason:
   bounded stderr) or a JSON `permissionDecision` of `deny` (reason:
   `permissionDecisionReason`) replaces the result with a failed
   `permissionDenied` tool result naming the hook and the reason; the tool
