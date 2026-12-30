@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'mcp_runtime_support.dart';
 import 'mcp_server_config.dart';
 
 class McpConfigPreview {
@@ -161,8 +162,16 @@ class McpConfigCodec {
       );
     }
     final candidate = preview.servers.single;
-    final before = current.toSnapshotJson();
-    final after = candidate.toSnapshotJson();
+    // The preview is a redacted projection only: recognised secret-flag
+    // values never appear in its config or diff. The commit re-parses the
+    // input itself, so redaction here cannot change what is saved.
+    final redactedCandidate = candidate.copyWith(
+      args: redactMcpSecretArgumentValues(candidate.args),
+    );
+    final before = current
+        .copyWith(args: redactMcpSecretArgumentValues(current.args))
+        .toSnapshotJson();
+    final after = redactedCandidate.toSnapshotJson();
     final keys = {...before.keys, ...after.keys}.toList()..sort();
     final diff = <Map<String, dynamic>>[];
     for (final key in keys) {
@@ -171,7 +180,7 @@ class McpConfigCodec {
       }
     }
     return McpConfigPreview(
-      servers: preview.servers,
+      servers: [redactedCandidate],
       warnings: preview.warnings,
       unsupportedFields: preview.unsupportedFields,
       revision: preview.revision,
@@ -253,7 +262,14 @@ class McpConfigCodec {
     final json = server.toSnapshotJson()
       ..remove('bearerConfigured')
       ..remove('secretEnv')
-      ..remove('secretHeaders');
+      ..remove('secretHeaders')
+      ..remove('secretArgs');
+    final args = json['args'];
+    if (args is List) {
+      json['args'] = redactMcpSecretArgumentValues([
+        for (final arg in args) arg.toString(),
+      ]);
+    }
     final oauth = json['oauth'];
     if (oauth is Map) {
       oauth.remove('configured');
