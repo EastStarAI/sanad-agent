@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
+import 'package:sanad_agent/core/provider_runtime/terminal_failure_record.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
@@ -188,12 +189,6 @@ class SessionTurnExecutor {
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
         rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
-    // Nothing to send is a failed turn, never a silent exit: throwing inside
-    // the try closes the owned work item, answers with the typed error and
-    // releases the session so FIFO drains instead of stranding on `resuming`.
-    final nothingToSend =
-        content.isEmpty && !hasAttachments && !machineContinuation;
-
     final trace = TurnStageTrace.current;
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
     _sessionGenerations[event.sessionId] = generation;
@@ -335,10 +330,16 @@ class SessionTurnExecutor {
         }
       }
 
-      if (nothingToSend) {
-        throw StateError(
-          'Turn has nothing to send: empty message without attachments or '
-          'machine continuation.',
+      // Nothing to send closes as a durable failed turn, never silently.
+      if (content.isEmpty && !hasAttachments && !machineContinuation) {
+        throw RuntimeTurnFailed(
+          event.sessionId,
+          TerminalFailureRecord.nothingToSend(
+            sessionId: event.sessionId,
+            requestId: turnRequest.requestId ?? '',
+            runId: runId,
+            workItemId: activeRun.workItemId,
+          ),
         );
       }
 
@@ -776,10 +777,7 @@ class SessionTurnExecutor {
         e,
         stack,
       );
-      if (isResume &&
-          !nothingToSend &&
-          activeRun != null &&
-          agentRunner != null) {
+      if (isResume && activeRun != null && agentRunner != null) {
         // A failed resume keeps its durable checkpoint: it stays blocked and
         // controllable, and the orchestrator records the suspended state so
         // Retry, Change Provider and a new message can claim it (Task 125).

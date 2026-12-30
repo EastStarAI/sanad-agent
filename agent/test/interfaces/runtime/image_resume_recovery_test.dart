@@ -21,6 +21,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
@@ -65,7 +66,8 @@ class _RecordingAdapter implements LLMAdapter {
       history
           .map(
             (m) => m is Message
-                ? '${m.role.name}:${m.content}:${m.toolCallId}'
+                ? '${m.role.name}:${m.content}:${m.toolCallId}:'
+                      '${m.attachments.map((a) => a.id).join(',')}'
                 : '$m',
           )
           .join('\n'),
@@ -340,14 +342,24 @@ void main() {
     required String requestId,
     required String attachmentId,
   }) {
+    final pngBytes = Uint8List.fromList(base64Decode(_png1x1Base64));
     sessions.saveSessionHistory(sessionId, [
       Message(
         role: MessageRole.user,
         content: '',
-        metadata: {
-          'request_id': requestId,
-          'attachment_ids': [attachmentId],
-        },
+        attachments: [
+          UserAttachment(
+            id: attachmentId,
+            safeName: 'image.png',
+            mimeType: 'image/png',
+            sizeBytes: pngBytes.length,
+            sha256: sha256.convert(pngBytes).toString(),
+            kind: UserAttachmentKind.image,
+            agentLocalReference: '$attachmentId/payload',
+            mediaId: 'media-$attachmentId',
+          ),
+        ],
+        metadata: {'request_id': requestId},
       ),
       Message(
         role: MessageRole.assistant,
@@ -443,11 +455,17 @@ void main() {
         requestId: requestId,
         attachmentId: attachmentId,
       );
+      final rootRow = state.db.select(
+        'SELECT message_id FROM messages WHERE session_id = ? '
+        'AND request_id = ? ORDER BY id ASC LIMIT 1',
+        [sessionId, requestId],
+      );
       seedStagedImage(
         sessionId: sessionId,
         requestId: requestId,
         attachmentId: attachmentId,
         status: 'attached',
+        messageId: rootRow.single['message_id'] as String,
       );
       seedWorkItem(
         workItemId: 'work-image-1099',
@@ -515,6 +533,11 @@ void main() {
         adapter.historyTexts.first,
         contains('tool-result-1099'),
         reason: 'the interrupted turn continues after its last tool result',
+      );
+      expect(
+        adapter.historyTexts.first,
+        contains(attachmentId),
+        reason: 'the image itself rides in the request sent to the model',
       );
       expect(terminalRunOrder(), [
         runId,
@@ -605,9 +628,30 @@ void main() {
       () => terminalFor(runId) != null && terminalFor('req-after-1099') != null,
       reason: 'the empty turn must fail visibly and release the queue',
     );
-    final failed = terminalFor(runId)!;
-    expect(failed.message.metadata?['error_code'], 'turn_failed');
-    expect(failed.message.content, startsWith('Error:'));
+      final failed = terminalFor(runId)!;
+      expect(failed.message.metadata?['display_kind'], 'failed_turn');
+      expect(failed.message.content, contains('could not run'));
+      expect(
+        failed.message.metadata?['actions'],
+        contains('retry'),
+        reason: 'the failed card carries Retry like any failed turn',
+      );
+      // The same durable row a later Client connection reads from history.
+      final durableFailed = sessions
+          .getMessages(sessionId)
+          .where(
+            (m) =>
+                m.role == MessageRole.assistant &&
+                m.metadata?['display_kind'] == 'failed_turn' &&
+                m.metadata?['request_id'] == requestId,
+          )
+          .toList();
+      expect(
+        durableFailed,
+        hasLength(1),
+        reason: 'a durable failed_turn row survives reconnect',
+      );
+      expect(durableFailed.single.metadata?['actions'], contains('retry'));
     expect(
       runtime.workItems.findByRequestId(sessionId, requestId)?.state,
       SessionWorkState.cancelled,
@@ -729,6 +773,90 @@ void main() {
         );
         expect(terminalFor(run)!.message.content, contains('ok-'));
       }
+    },
+  );
+
+  test(
+    'a restored scheduled wake that stopped mid-tool repairs the unpaired '
+    'tool call instead of executing it again',
+    () async {
+      const sessionId = 's-1099-wake-midtool';
+      const turnRequestId = 'req-wake-midtool';
+      const wakeRequestId = 'background-wake:task-wake-midtool';
+      const runId = 'run-wake-midtool';
+      await createSession(sessionId);
+      sessions.saveSessionHistory(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'summarize the file',
+          metadata: const {'request_id': turnRequestId},
+        ),
+        Message(
+          role: MessageRole.user,
+          content: 'background result ready',
+          metadata: const {'message_id': 'background:task-wake-midtool'},
+        ),
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(
+              id: 'call-wake-midtool',
+              name: 'shell_execute',
+              arguments: const {'command': 'echo should-not-run-twice'},
+            ),
+          ],
+        ),
+      ]);
+      seedWorkItem(
+        workItemId: 'work-wake-midtool',
+        sessionId: sessionId,
+        requestId: wakeRequestId,
+        sequence: 0,
+        workState: SessionWorkState.resuming,
+        payload: {
+          'message': '',
+          'eventMetadata': const <String, dynamic>{
+            'command': 'think',
+            'payload': <String, dynamic>{},
+          },
+          'runId': runId,
+          'machine_continuation': true,
+          workNotificationAttributionMetadataKey: const {
+            'origin': 'scheduled',
+            'schedule_id': 'sched-midtool',
+            'schedule_run_id': 'sched-run-midtool',
+          },
+        },
+        continuationMetadata: {
+          'owner_run_id': runId,
+          'owner_generation': 1,
+          'checkpoint_kind': AgentRunner.checkpointKindInitialModelRequest,
+          'resume_history_length': 2,
+          'currentTurnStartIndex': 1,
+          'currently_executing_tools': const ['call-wake-midtool'],
+          'tool_replay_safety': const {'call-wake-midtool': false},
+        },
+      );
+
+      await orchestrator.restorePersistedState();
+
+      await waitUntil(
+        () => terminalFor(runId) != null,
+        reason: 'the restored wake must finish',
+      );
+      expect(adapter.calls, 1);
+      expect(terminalFor(runId)!.message.metadata?['error_code'], isNull);
+      expect(
+        adapter.historyTexts.first,
+        contains('interrupted before completion'),
+        reason:
+            'the unpaired tool call gets the same unknown-outcome repair as '
+            'a normal resumed turn, so nothing runs twice',
+      );
+      expect(
+        runtime.workItems.findByRequestId(sessionId, wakeRequestId)?.state,
+        SessionWorkState.completed,
+      );
     },
   );
 
