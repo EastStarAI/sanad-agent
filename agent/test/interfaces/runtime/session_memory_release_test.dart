@@ -16,6 +16,10 @@ import 'dart:io';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/core/config.dart';
@@ -65,6 +69,13 @@ class _RecordingAdapter implements LLMAdapter {
   /// The provider history of the most recent request.
   List<dynamic> lastStreamHistory = const [];
 
+  /// A tool call the adapter streams instead of answer text.
+  ToolCall? toolCall;
+
+  /// Model requests made since the test reset it; a runaway repeat fails loudly
+  /// instead of spinning on one core.
+  int requests = 0;
+
   String get expectedAnswer => 'A' * answerChars;
 
   @override
@@ -85,6 +96,10 @@ class _RecordingAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
     calls++;
+    requests++;
+    if (requests > 20) {
+      throw StateError('model request loop: $requests requests in one turn');
+    }
     deltasEmitted = 0;
     lastStreamHistory = List<dynamic>.of(history);
     if (gate != null && gateAfterDeltas == 0) {
@@ -119,6 +134,14 @@ class _RecordingAdapter implements LLMAdapter {
         await gate!.future;
       }
     }
+    if (toolCall != null) {
+      final call = toolCall!;
+      // One tool call per turn: a later model step must not ask for it again.
+      toolCall = null;
+      yield AgentResponse(
+        message: Message(role: MessageRole.assistant, toolCalls: [call]),
+      );
+    }
   }
 
   @override
@@ -137,6 +160,42 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
       const [];
 }
 
+/// A tool that stays running until its run is cancelled, the way a command
+/// blocked on an external step does when the user presses Stop.
+class _GatedTool extends BaseTool {
+  _GatedTool(this._name);
+
+  final String _name;
+  final Completer<void> started = Completer<void>();
+
+  @override
+  ToolSchema get schema =>
+      ToolSchema(name: _name, description: 'slow tool', parameters: const {});
+
+  @override
+  Future<ToolExecutionResult> executeResult(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    if (!started.isCompleted) started.complete();
+    final scope = context?.cancellationScope;
+    if (scope == null) {
+      return ToolExecutionResult.text('ran without a cancellable owner');
+    }
+    await scope.whenCancelled;
+    return ToolExecutionResult.text(
+      'Command cancelled by user.',
+      isError: true,
+    );
+  }
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => (await executeResult(args, context: context)).displayText;
+}
+
 void main() {
   const providerId = 'inst-memory-release';
   const modelId = 'memory-release-model';
@@ -146,6 +205,8 @@ void main() {
   late PersistedRuntimeStateRepository runtime;
   late SessionManager sessions;
   late _RecordingAdapter adapter;
+  late ToolsRegistry registry;
+  late _GatedTool gatedTool;
   late SessionRunOrchestrator orchestrator;
   late StreamSubscription<GatewayResponse> responseSub;
 
@@ -201,10 +262,13 @@ void main() {
     );
 
     adapter = _RecordingAdapter();
+    registry = ToolsRegistry();
+    gatedTool = _GatedTool('slow_tool');
+    registry.registerTool(gatedTool);
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
       (runnerSessionId, _) => AgentRunner(
         adapter,
-        ToolsRegistry(),
+        registry,
         sessions,
         existingSessionId: runnerSessionId,
       ),
@@ -488,5 +552,79 @@ void main() {
           .where((message) => message.role == MessageRole.assistant),
       isEmpty,
     );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'stop during a running tool keeps its cancelled result and stores no '
+      'stopped reply', () async {
+    const callId = 'call-slow-1';
+    adapter
+      ..answerChars = 0
+      ..deltaChars = 0
+      ..toolCall = ToolCall(
+        id: callId,
+        name: 'slow_tool',
+        arguments: const {},
+      );
+    const sessionId = 's-stop-running-tool';
+    final responses = <GatewayResponse>[];
+    final subscription = orchestrator.responses.listen(responses.add);
+    addTearDown(subscription.cancel);
+
+    unawaited(runTurn(sessionId, 'req-tool', 'run the slow tool'));
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!gatedTool.started.isCompleted &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(
+      gatedTool.started.isCompleted,
+      isTrue,
+      reason: 'the tool must run before Stop is requested',
+    );
+
+    await orchestrator.requestStop(sessionId);
+    await waitForIdle(sessionId);
+
+    final stored = sessions.getMessages(sessionId);
+    // The provider history stays valid: the committed tool call keeps exactly
+    // one matching result, and no stopped reply is added beside it.
+    final call = stored.firstWhere(
+      (message) =>
+          message.role == MessageRole.assistant &&
+          (message.toolCalls?.any((tool) => tool.id == callId) ?? false),
+    );
+    expect(call.metadata?['stopped'], isNot(true));
+    final result = stored.where(
+      (message) =>
+          message.role == MessageRole.tool &&
+          message.toolCallId == callId,
+    );
+    expect(result, hasLength(1));
+    expect(result.single.metadata?['status'], 'cancelled');
+    expect(
+      stored.where((message) => message.metadata?['stopped'] == true),
+      isEmpty,
+    );
+    final stoppedPayload = Map<String, dynamic>.from(
+      responses
+              .lastWhere(
+                (response) =>
+                    response.message.metadata?['canonical_event_type'] ==
+                    'stopped',
+              )
+              .message
+              .metadata!['canonical_payload']
+          as Map,
+    );
+    expect(stoppedPayload.containsKey('stopped_reply'), isFalse);
+
+    // A later turn answers a short text and leaves the tool turn untouched.
+    adapter.answerChars = 4;
+    await runTurn(sessionId, 'req-after-tool', 'continue');
+    final last = sessions.getMessages(sessionId).last;
+    expect(last.role, MessageRole.assistant);
+    expect(last.content, adapter.expectedAnswer);
+    expect(last.metadata?['stopped'], isNot(true));
   }, timeout: const Timeout(Duration(minutes: 2)));
 }

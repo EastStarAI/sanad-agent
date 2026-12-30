@@ -104,7 +104,7 @@ Message? persistStoppedPartialAnswer(String sessionId, ActiveRun activeRun) {
         MessageHistoryIdentity.stoppedKey: true,
         'run_id': activeRun.runId,
         'turn_id': ?activeRun.turnId,
-        if (modelStepId != null) 'model_step_id': modelStepId,
+        'model_step_id': ?modelStepId,
       },
     ),
   ]);

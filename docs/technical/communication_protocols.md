@@ -1733,6 +1733,8 @@ A model step begins before each LLM invocation. Deltas merge only within that st
 
 `tool_use` also carries the `model_step_id` that produced the call and closes that thought projection as completed. An active-run `stopped` event carries `run_id + model_step_id`, plus `kept_request_ids` when it keeps the cards of background-owned calls; the client removes only that unfinished projection. Recovery-only Stop may omit `model_step_id` and must preserve every stored thought because it has no active model projection to cancel.
 
+A user's Stop also keeps the part of the answer already shown: the Agent stores it as one assistant message marked `stopped: true` and names that row in the same `stopped` payload as `stopped_reply` (its `content` plus the row's `message_id`, `turn_id`, `run_id`, `model_step_id`, and `timestamp`). The Client renders those fields as a stopped `final_answer` row, and `get_session_history` projects the same stored row as `final_answer` carrying `metadata: {stopped: true}`. An older Client ignores the additive field and shows the text as an ordinary reply, and an older Agent sends no field so the row keeps its previous shape.
+
 A terminal `tool_result` is published only after its durable owner transaction
 commits. In addition to `completed`, `failed`, and explicit user `cancelled`, a
 shell may end as `timed_out` or `interrupted`. Live delivery and

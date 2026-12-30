@@ -1112,3 +1112,23 @@ time, revision, reason, and cleanup outcome. Late tool completions are consumed
 behind the synchronously closed publication gate and cannot reach checkpoint or
 history writes. Live translation and history hydration expose the same durable
 terminal identity fields.
+
+## Stopped Reply
+
+A user's Stop keeps the part of the answer already shown. Before the
+memory-only in-flight projection is released, `SessionStopCoordinator` stores
+that `thought_stream` text as one assistant message whose metadata carries the
+typed `stopped: true` mark plus `run_id`, `turn_id`, and `model_step_id`
+(`persistStoppedPartialAnswer` in `turn_history_projection.dart`). Nothing is
+stored when no answer text was shown yet, reasoning text is never the answer,
+and a model step that already committed the same answer is stored once. The
+next provider request reads that row from history with one request-only
+sentence appended, `MessageHistoryIdentity.stoppedReplyModelNote`.
+
+Two interruptions keep their previous behavior and store nothing: a restart
+(`requestStopAll(preserveInteractiveWaits: true)`) and a send-now
+(`interruptActiveTurn`) only release the in-flight projection. The stored row
+stays the terminal answer of its turn, so history hydration projects it as a
+`final_answer` row carrying `metadata: {stopped: true}`, and the reused
+`stopped` acknowledgement names it as `stopped_reply` for every connected
+Client.
