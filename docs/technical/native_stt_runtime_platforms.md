@@ -706,35 +706,44 @@ stay truthful until the replacement script moves the runtime and its service
 installation succeeds; a rollback leaves the marker in place. That remains the
 normal update path. Staging also writes a bounded verification record,
 `native/.<tag>.staged.verified`, only after the archive passed size, SHA-256,
-trust, and layout validation and was extracted; it names the tag, the verified
-archive SHA-256, and every staged library's relative path and SHA-256.
+trust, and layout validation and was extracted; it names the tag, the release
+version the runtime belongs to, the verified archive SHA-256, and every staged
+library's relative path and SHA-256.
 
 **Windows retry and start recovery share one swap/rollback path.**
 `AgentUpdateService.refreshRuntime()` still downloads and verifies the runtime,
 but on Windows it then swaps the verified `<tag>.staged` directory into place at
 once through the same `<tag>.rollback` swap/restore helper used on POSIX. The
-live directory moves to `<tag>.rollback`, the staged directory moves to
-`<tag>`, and any failure restores the live directory and keeps the staged
-directory. Success deletes the rollback and verification record and clears the
-failure marker and detail, so dictation becomes ready without a restart. A
-refused swap (for example a loaded DLL) keeps `<tag>.staged` and records this
-attempt's own `runtime_replace_failed` cause and bounded detail, never the
-stale prior cause.
+helper first restores a missing live directory from `<tag>.rollback` when a
+previous crash left only the rollback copy. The live directory then moves to
+`<tag>.rollback`, the staged directory moves to `<tag>`, and a failed second
+rename puts the old directory back; the rollback is deleted only after the
+staged directory is in place. Any failure keeps the staged directory, and
+success deletes the verification record and clears the failure marker and
+detail, so dictation becomes ready without a restart. A refused swap (for
+example a loaded DLL) keeps `<tag>.staged` and records this attempt's own
+`runtime_replace_failed` cause and bounded detail, never the stale prior cause.
 
 At Agent start, before any native library loads, the daemon calls
-`AgentRuntimeBundle.recoverStagedRuntime()`. On Windows it acts only when a
-known failure marker is present and `.<tag>.staged.verified` proves the staged
-directory's exact file set matches the verification record, every file passes
-the layout allowlist and hashes to its recorded SHA-256, and no extra file,
-directory, or link is present; it then swaps through the same helper and clears
-the marker and detail. Without a matching record (missing, partial, tampered,
-or staged by an older release) it does not swap and leaves the staging and
-marker untouched for the retry path or the replacement script. The record proves
-completeness and unchanged bytes relative to the verified extraction; the
-release manifest, archive signature, and SHA-256 cannot be re-checked at start
-because neither is retained, so no record means no swap. A staged directory
-without a failure marker belongs to the normal update path and is left for the
-replacement script.
+`AgentRuntimeBundle.recoverStagedRuntime()`. On Windows it first restores a
+missing live directory from `<tag>.rollback` when one exists, whatever the
+marker or proof says, so a crash between the two renames never leaves the
+device without a runtime. It then swaps only when a known failure marker is
+present and `.<tag>.staged.verified` proves the staged directory's exact file
+set matches the verification record, every file passes the layout allowlist and
+hashes to its recorded SHA-256, no extra file, directory, or link is present,
+and the recorded release version is the running Agent's own version; it then
+swaps through the same helper and clears the marker and detail. A proven record
+from another release version leaves the live runtime and marker alone and
+removes the stale staged directory and proof. Missing, partial, tampered, or
+extra-file staging (including 1.0.30 staging with no versioned proof) does not
+swap and leaves the staging and marker untouched for the retry path or the
+replacement script. The record proves completeness, version, and unchanged
+bytes relative to the verified extraction; the release manifest, archive
+signature, and SHA-256 cannot be re-checked at start because neither is
+retained, so no record means no swap. A staged directory without a failure
+marker belongs to the normal update path and is left for the replacement
+script.
 
 **Retry path.** `prepareRuntime` is the one action: a source checkout starts
 `tool/ensure_native_stt.dart`, and a released Agent re-fetches the verified
@@ -888,8 +897,8 @@ live acceptance run on Intel hardware.
 | `agent/test/stt/stt_native_platform_test.dart` | ABI matrix, Intel platform scope, Metal per architecture, required files, legacy alias bounds, candidate order, Mach-O/ELF/PE inspection, ELF `$ORIGIN` search-path parsing |
 | `agent/test/stt/native_runtime_readiness_test.dart` | missing/preparing readiness, the native-root marker, foreign-architecture rejection, the recorded install-failure reason, a complete stale runtime blocked by the recorded failure, the packaged retry path, and the Windows retry clearing the reason through the real updater |
 | `agent/test/guards/installer_runtime_rollback_test.dart` | real `scripts/install.sh`: a runtime failure, checksum mismatch, or download error still installs the Agent, restores the predecessor runtime, and records the reason; transaction rollback; verified install clears the record |
-| `agent/test/core/update/agent_update_runtime_policy_test.dart` | Agent self-update completes with `restart_required` on a runtime download error or checksum mismatch and records the cause; a verified runtime installs and clears it; a Windows update with a nested sherpa runtime stages it, preserves the marker until replacement, and schedules the script; a Windows retry swaps the staged runtime and clears the marker, keeps the staged copy with a fresh `runtime_replace_failed` cause when refused, and restores the old runtime on a failed swap |
-| `agent/test/core/update/agent_runtime_bundle_test.dart` | verification order, layout allowlist, Windows staging (including the nested sherpa subtree), host separator normalization, extract-vs-layout cause mapping, bounded failure detail, staged-runtime marker preservation, and start recovery only for a proven staged runtime |
+| `agent/test/core/update/agent_update_runtime_policy_test.dart` | Agent self-update completes with `restart_required` on a runtime download error or checksum mismatch and records the cause; a verified runtime installs and clears it; a Windows update with a nested sherpa runtime stages it, preserves the marker until replacement, and schedules the script; a Windows retry swaps the staged runtime and clears the marker, keeps the staged copy with a fresh `runtime_replace_failed` cause when refused, restores the old runtime on a failed swap, and keeps a rollback-only runtime |
+| `agent/test/core/update/agent_runtime_bundle_test.dart` | verification order, layout allowlist, Windows staging (including the nested sherpa subtree), host separator normalization, extract-vs-layout cause mapping, bounded failure detail, staged-runtime marker preservation, start recovery only for a matching-version proven staged runtime, missing/partial/extra proof refusal, and rollback-only restoration |
 | `agent/test/core/update/release_manifest_test.dart` | Windows replacement script moves the staged runtime and clears the marker and detail only on the success path after service installation |
 | `client/test/unit/services/verified_agent_bootstrap_installer_test.dart` | Client bootstrap: a runtime download/checksum/layout/extraction failure never fails the install and records the cause and detail; a verified runtime installs |
 | `scripts/sanad_dev/test/runtime/lifecycle/native_runtime_probe_test.dart` | architecture-qualified probe, one bounded legacy alias, unknown host pair, ready means no attempt, one attempt per checkout, an in-flight marker that is never repeated, stale-marker expiry, bounded log rotation, and a typed failure that never throws into `run` |

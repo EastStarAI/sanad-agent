@@ -240,6 +240,7 @@ class AgentRuntimeBundle {
           await _writeStagedVerification(
             nativeRoot,
             tag,
+            manifest.version.toString(),
             published,
             artifact.sha256,
           );
@@ -312,21 +313,43 @@ class AgentRuntimeBundle {
   /// untouched for the retry or restart path.
   static Future<bool> recoverStagedRuntime({
     required String executablePath,
+    required String version,
     String? operatingSystem,
     String? architecture,
   }) async {
     final platform = operatingSystem ?? Platform.operatingSystem;
     if (platform != 'windows') return false;
     final nativeRoot = Directory('${File(executablePath).parent.path}/native');
-    if (NativeRuntimeInstall.read(nativeRoot) == null) return false;
     final tag = '$platform-${architecture ?? _detectArchitecture()}';
-    if (!await _stagedRuntimeIsProven(nativeRoot, tag)) return false;
+    final restored = await _restoreRollbackIfMissing(nativeRoot, tag);
+    if (NativeRuntimeInstall.read(nativeRoot) == null) return restored;
+    final stagedVersion = await _provenStagedVersion(nativeRoot, tag);
+    if (stagedVersion == null) return restored;
+    if (stagedVersion != version) {
+      await _deleteStaleStagedRuntime(nativeRoot, tag);
+      return restored;
+    }
     final result = await _applyStagedRuntimeAt(
       nativeRoot: nativeRoot,
       tag: tag,
       rename: _defaultDirectoryRename,
     );
-    return result.status == AgentRuntimeBundleStatus.installed;
+    return result.status == AgentRuntimeBundleStatus.installed || restored;
+  }
+
+  static Future<bool> _restoreRollbackIfMissing(
+    Directory nativeRoot,
+    String tag,
+  ) async {
+    final target = Directory('${nativeRoot.path}/$tag');
+    final rollback = Directory('${nativeRoot.path}/$tag.rollback');
+    if (target.existsSync() || !rollback.existsSync()) return false;
+    try {
+      await rollback.rename(target.path);
+      return true;
+    } on Object {
+      return false;
+    }
   }
 
   /// One shared swap/rollback path for the retry and start-recovery entries.
@@ -369,14 +392,21 @@ class AgentRuntimeBundle {
     required Directory rollback,
     required Future<void> Function(Directory, Directory) rename,
   }) async {
-    if (rollback.existsSync()) await rollback.delete(recursive: true);
+    // A crash between the two renames leaves the previous runtime in rollback;
+    // restore it before touching anything, never delete the only copy.
+    if (!target.existsSync() && rollback.existsSync()) {
+      await rename(rollback, target);
+    }
     final hadPrevious = target.existsSync();
-    if (hadPrevious) await rename(target, rollback);
+    if (hadPrevious) {
+      if (rollback.existsSync()) await rollback.delete(recursive: true);
+      await rename(target, rollback);
+    }
     try {
       await rename(staged, target);
     } on Object catch (error) {
       if (target.existsSync()) await target.delete(recursive: true);
-      if (hadPrevious && rollback.existsSync()) {
+      if (rollback.existsSync()) {
         await rename(rollback, target);
       }
       return error;
@@ -410,6 +440,7 @@ class AgentRuntimeBundle {
   static Future<void> _writeStagedVerification(
     Directory nativeRoot,
     String tag,
+    String version,
     Directory staged,
     String archiveSha256,
   ) async {
@@ -435,11 +466,25 @@ class AgentRuntimeBundle {
     await _stagedVerificationFile(nativeRoot, tag).writeAsString(
       jsonEncode({
         'tag': tag,
+        'version': version,
         'archive_sha256': archiveSha256,
         'files': files,
       }),
       flush: true,
     );
+  }
+
+  static Future<void> _deleteStaleStagedRuntime(
+    Directory nativeRoot,
+    String tag,
+  ) async {
+    await _deleteStagedVerification(nativeRoot, tag);
+    try {
+      final staged = Directory('${nativeRoot.path}/$tag.staged');
+      if (staged.existsSync()) await staged.delete(recursive: true);
+    } on Object {
+      // Proof deletion already prevents a later start from swapping these.
+    }
   }
 
   static bool _isStagedRuntimeMember(String name) {
@@ -450,32 +495,36 @@ class AgentRuntimeBundle {
     return _isLibraryName(relative.split('/').last);
   }
 
-  static Future<bool> _stagedRuntimeIsProven(
+  static Future<String?> _provenStagedVersion(
     Directory nativeRoot,
     String tag,
   ) async {
     final staged = Directory('${nativeRoot.path}/$tag.staged');
     final witness = _stagedVerificationFile(nativeRoot, tag);
-    if (!staged.existsSync() || !witness.existsSync()) return false;
+    if (!staged.existsSync() || !witness.existsSync()) return null;
     try {
-      if (witness.lengthSync() > maxStagedVerificationBytes) return false;
+      if (witness.lengthSync() > maxStagedVerificationBytes) return null;
       final decoded = jsonDecode(await witness.readAsString());
-      if (decoded is! Map<String, dynamic>) return false;
-      if (decoded['tag'] != tag) return false;
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['tag'] != tag) return null;
+      final version = decoded['version'];
+      if (version is! String || version.isEmpty || version.length > 64) {
+        return null;
+      }
       final archiveSha = decoded['archive_sha256'];
       if (archiveSha is! String || !_sha256Digest.hasMatch(archiveSha)) {
-        return false;
+        return null;
       }
       final rawFiles = decoded['files'];
-      if (rawFiles is! Map<String, dynamic>) return false;
-      if (rawFiles.isEmpty || rawFiles.length > maxMembers) return false;
+      if (rawFiles is! Map<String, dynamic>) return null;
+      if (rawFiles.isEmpty || rawFiles.length > maxMembers) return null;
       final expected = <String, String>{};
       for (final entry in rawFiles.entries) {
         final value = entry.value;
         if (!_isStagedRuntimeMember(entry.key) ||
             value is! String ||
             !_sha256Digest.hasMatch(value)) {
-          return false;
+          return null;
         }
         expected[entry.key] = value;
       }
@@ -492,20 +541,20 @@ class AgentRuntimeBundle {
           directories.add(relative);
           continue;
         }
-        if (entity is! File) return false;
+        if (entity is! File) return null;
         final digest = expected[relative];
-        if (digest == null || !seen.add(relative)) return false;
-        if (await sha256OfFile(entity) != digest) return false;
+        if (digest == null || !seen.add(relative)) return null;
+        if (await sha256OfFile(entity) != digest) return null;
       }
-      if (seen.length != expected.length) return false;
+      if (seen.length != expected.length) return null;
       for (final directory in directories) {
         if (!expected.keys.any((file) => file.startsWith('$directory/'))) {
-          return false;
+          return null;
         }
       }
-      return true;
+      return version;
     } on Object {
-      return false;
+      return null;
     }
   }
 

@@ -74,6 +74,7 @@ Future<void> main(List<String> args) async {
   try {
     await AgentRuntimeBundle.recoverStagedRuntime(
       executablePath: Platform.resolvedExecutable,
+      version: config.version,
     );
   } on Object catch (error) {
     Logger('DaemonStartup').warning(

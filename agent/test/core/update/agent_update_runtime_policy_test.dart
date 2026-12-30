@@ -460,4 +460,42 @@ void main() {
       NativeRuntimeInstall.replaceFailed,
     );
   });
+
+  test('a failed Windows retry swap keeps the rollback-only runtime', () async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'shim'},
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64');
+    final rollback = Directory('${live.path}.rollback')
+      ..createSync(recursive: true);
+    File('${rollback.path}/sanad_whisper.dll').writeAsStringSync('old');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+    );
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      operatingSystem: 'windows',
+      architecture: 'x64',
+      directoryRenamer: (from, to) async {
+        if (from.path.endsWith('.staged') && to.path == live.path) {
+          throw const FileSystemException('runtime library is in use');
+        }
+        await from.rename(to.path);
+      },
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.replaceFailed);
+    expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
+    expect(rollback.existsSync(), isFalse);
+    expect(Directory('${live.path}.staged').existsSync(), isTrue);
+  });
 }
