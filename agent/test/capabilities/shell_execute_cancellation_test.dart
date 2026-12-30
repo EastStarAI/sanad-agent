@@ -101,6 +101,51 @@ void main() {
     );
 
     test(
+      'restart freeze deadline interruption reports an unknown outcome',
+      () async {
+        final scope = RunCancellationScope(
+          sessionId: 'session-restart-stop',
+          runId: 'run-restart-stop',
+          workItemId: 'work-restart-stop',
+          generation: 1,
+        );
+        final tool = ShellExecuteTool(workspacePath: workspaceDir.path);
+        final command = Platform.isWindows
+            ? 'ping -n 60 127.0.0.1 > nul'
+            : 'tail -f /dev/null';
+
+        final executeFuture = tool.execute(
+          {'command': command, 'timeout_ms': 60000},
+          context: ToolContext(
+            sessionId: scope.sessionId,
+            cancellationScope: scope,
+            runId: scope.runId,
+            generation: scope.generation,
+          ),
+        );
+
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        await scope.cancel(reason: RunCancellationReason.restart);
+
+        final resultString = await executeFuture;
+        final result = jsonDecode(resultString) as Map<String, dynamic>;
+
+        expect(result['isError'], isTrue);
+        expect(
+          result['output'],
+          contains('interrupted when the restart freeze expired'),
+        );
+        expect(
+          result['output'],
+          contains('Check whether the command took effect'),
+        );
+        expect(result['output'], contains('before running it again'));
+        expect(result['terminal_reason'], 'agent_interrupted');
+      },
+      skip: Platform.isWindows,
+    );
+
+    test(
       'timeout and user cancellation do not publish duplicate terminals',
       () async {
         final scope = RunCancellationScope(

@@ -101,7 +101,8 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   @override
   late final String sessionId;
 
-  late final RunnerAdmissionGate _admissionGate = RunnerAdmissionGate();
+  @override
+  late final RunnerAdmissionGate admissionGate = RunnerAdmissionGate();
   late final RunnerRecoveryCoordinator _recoveryCoordinator =
       RunnerRecoveryCoordinator(this, logger: _logger);
   late final RunnerCompactionOrchestrator _compactionOrchestrator =
@@ -120,18 +121,18 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   int _currentTurnStartIndex = 0;
   bool _allowManualAmbiguousToolRecovery = false;
 
-  bool get stopRequested => _admissionGate.stopRequested;
-  bool get providerRequestInFlight => _admissionGate.providerRequestInFlight;
+  bool get stopRequested => admissionGate.stopRequested;
+  bool get providerRequestInFlight => admissionGate.providerRequestInFlight;
 
   void markProviderResponseTerminalCommitted() {
-    _admissionGate.markProviderResponseTerminalCommitted(
+    admissionGate.markProviderResponseTerminalCommitted(
       checkpointCoordinator: _checkpointCoordinator,
       checkpointCtx: _checkpointCtx,
     );
   }
 
   void _settleProviderRequest() {
-    _admissionGate.settleProviderRequest(
+    admissionGate.settleProviderRequest(
       checkpointCoordinator: _checkpointCoordinator,
       checkpointCtx: _checkpointCtx,
     );
@@ -145,15 +146,15 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }
 
   void beginControlledRestartDrain() =>
-      _admissionGate.beginControlledRestartDrain();
+      admissionGate.beginControlledRestartDrain();
 
   void cancelControlledRestartDrain() =>
-      _admissionGate.cancelControlledRestartDrain();
+      admissionGate.cancelControlledRestartDrain();
 
   /// Atomically claims permission to invoke the provider after any restart
   /// drain has been released.
   Future<bool> _claimProviderRequestAfterRestartDrain() =>
-      _admissionGate.claimProviderRequestAfterRestartDrain(
+      admissionGate.claimProviderRequestAfterRestartDrain(
         persistInFlightCheckpoint: () => _checkpointCoordinator.saveCheckpoint(
           ctx: _checkpointCtx,
           checkpointKind: ContinuationCheckpointCoordinator
@@ -167,19 +168,19 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   static const checkpointKindAfterToolResult =
       ContinuationCheckpointCoordinator.checkpointKindAfterToolResult;
 
-  void requestStop() => _admissionGate.requestStop();
+  void requestStop() => admissionGate.requestStop();
 
   void attachCancellationScope(RunCancellationScope scope) =>
-      _admissionGate.attachCancellationScope(scope);
+      admissionGate.attachCancellationScope(scope);
 
   void detachCancellationScope(RunCancellationScope scope) =>
-      _admissionGate.detachCancellationScope(scope);
+      admissionGate.detachCancellationScope(scope);
 
-  bool get canPublishRunEvents => _admissionGate.canPublishRunEvents;
+  bool get canPublishRunEvents => admissionGate.canPublishRunEvents;
 
   @override
   RunCancellationScope? get cancellationScope =>
-      _admissionGate.cancellationScope;
+      admissionGate.cancellationScope;
 
   /// Three-tier context assembler responsible for building the single system
   /// message sent to the LLM on every turn.
@@ -350,7 +351,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     _authoritativeRunId = null;
     _authoritativeWorkItemId = null;
     _authoritativeGeneration = null;
-    _admissionGate.clearCancellationScope();
+    admissionGate.clearCancellationScope();
     _pendingSteerBridge.clear();
     _onRootMessageCommitted = null;
     _activeProviderInstanceId = null;
@@ -538,6 +539,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       pluginManager: pluginManager,
       checkpointCoordinator: _checkpointCoordinator,
       deferredToolResultResolver: _deferredToolResultResolver,
+      toolStartFreeze: admissionGate.toolStartFreeze,
     );
     _steerCoordinator = steer_lib.SteerCoordinator(sessionId: sessionId);
   }
@@ -761,7 +763,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     DateTime? receivedAt,
   }) async {
     _turnRoute.failedProviderIds.clear();
-    _admissionGate.resetStopRequested();
+    admissionGate.resetStopRequested();
     memoryStore.resetConsolidationFailures();
     _metricsTracker = MetricsTracker(startTime: receivedAt);
     final effectiveRequestId = requestId ?? _turnRoute.turnRequestId;
@@ -1167,8 +1169,8 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
             ),
           );
         } finally {
-          if (_admissionGate.stopRequested) {
-            _admissionGate.providerRequestInFlight = false;
+          if (admissionGate.stopRequested) {
+            admissionGate.providerRequestInFlight = false;
           }
         }
         _lastSuccessfulLlmRoute = LLMRouteSnapshot(
@@ -1693,9 +1695,6 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }
 
   // --- RunnerContextHost & RunnerStreamHost ---
-
-  @override
-  RunnerAdmissionGate get admissionGate => _admissionGate;
 
   @override
   RunnerRecoveryCoordinator get recoveryCoordinator => _recoveryCoordinator;

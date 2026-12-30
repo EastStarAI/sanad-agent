@@ -368,32 +368,56 @@ The CLI's restart transport is `POST /restart`. `force`, `permanent`, and
 `timeout_seconds` are validated before anything moves (`invalid_force`,
 `invalid_permanent`, `invalid_timeout`), `timeout_seconds` is bounded to
 1–3600, and an omitted timeout falls back to
-`SessionRunOrchestrator.controlledRestartCheckpointTimeout` — one minute, which
-is also the default of `sanad-dev restart agent --timeout`. After acceptance
-the CLI waits for the authenticated `/health` endpoint of the same port and
-workspace hash for at most that timeout, so a restart that never returns is
-reported instead of assumed. The one exception is a requester-bound request
+`SessionRunOrchestrator.controlledRestartCheckpointTimeout` — two minutes, which
+is also the default for `sanad-dev restart agent` and the supervisor's `r`.
+The CLI waits for the ordinary restart response even past the freeze, so a
+provider can finish; for explicit force, the response bound is `timeout + 5` s.
+After acceptance it waits for authenticated `/health` on the same port and
+workspace for at most `timeout`. The one exception is a requester-bound request
 whose active Home matches the requester's `SANAD_HOME`, discussed above; a
 tool-origin request targeting another Home waits on that target's probe.
 
 An accepted request crosses the same all-session admission drain as a resumable
 shutdown: `beginControlledRestartDrain()` followed by
-`waitForControlledRestartCheckpoint(...)`. The outcomes are explicit:
+`waitForControlledRestartCheckpoint(...)`. The drain freezes every new tool
+start in every session together with new provider requests and new work: work
+already started continues, but neither the next tool of a model reply already
+received nor a second tool of a running batch starts while the freeze holds it.
+A session that was already at a safe checkpoint restarts at once; the outcomes
+are explicit:
 
-- `safe` — every session reached a durable checkpoint;
-- `timeout` — runtime work was still in flight at the bound and the caller did
-  not select force. The drain is cancelled, the daemon keeps running, and the
-  CLI exits nonzero with the daemon's message and its blocker list;
-- `provider_requests_interrupted` — only provider requests remained, so the
-  restart is accepted and those requests are cancelled without automatic
-  replay;
+- `safe` — every session reached a durable checkpoint before the freeze
+  expired;
+- `tools_interrupted` — the freeze expired with commands still running. The
+  daemon stops them, records each result as interrupted by the restart with an
+  unknown outcome, and restarts; a tool the freeze held and never started is
+  reported to the model plainly as not run — never as an interrupted command,
+  and never re-run. A session still not at a safe checkpoint after the stop
+  (an unrecognized checkpoint, not a tool) stays reported as `timeout`;
+- `timeout` — blockers that no deadline can stop remained at the bound and the
+  caller did not select force. The drain is cancelled, the daemon keeps
+  running, and the CLI exits nonzero with the daemon's message and its blocker
+  list. A resumable pause, a permanent handoff, and the source-switch handoff
+  keep this rejection at their deadline and stop no command;
+- `provider_requests_interrupted` — an explicit force cut a restart whose only
+  remaining blockers were provider requests;
 - `already_in_progress`, `cancelled`, and `internal_error` — nothing exits.
 
 A blocker is a session whose active work item is running or resuming without a
-recognized checkpoint, with a provider request in flight, or with a tool still
-executing. A durable interactive wait is not a blocker, and the requesting
-tool call is never a blocker of its own restart, which is what lets the Agent
-restart itself mid-session. Only an explicit force requests the forced outcome;
+recognized checkpoint, with a tool still executing, or — only until the freeze
+expires — with a provider request in flight. A provider request is never cut by
+an ordinary restart: it is awaited beyond the two minutes, also when tools and
+provider requests are both open, and only an explicit force cancels it. A
+durable answer or approval wait is not a blocker and is excluded per call,
+also when it shares a parallel batch with a running command: the restart
+neither waits for it nor cancels it, and the question stays open and answerable
+once after the restart. A held tool that never started is not a blocker, and
+the requesting tool call is never a blocker of its own restart, which is what
+lets the Agent restart itself mid-session. A command approved from a restored
+permission card registers a foreground task through the active run's scope.
+The restored foreground call does not move to the background; ordinary Stop
+and the freeze deadline both reach its execution owner. Only an explicit force
+requests the forced outcome;
 the supervisor's own manual restart (`r` in the Agent terminal) leaves the child
 running when the request is rejected or unavailable. A rejected restart must
 never leave the runtime down, and an accepted one must never degrade into an

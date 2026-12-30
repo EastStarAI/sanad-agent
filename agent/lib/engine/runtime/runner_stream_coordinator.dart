@@ -939,6 +939,8 @@ class RunnerStreamCoordinator {
       await host.toolExecutionCoordinator.executeSingleToolCall(
         ToolCall(id: toolCallId, name: toolName, arguments: arguments),
         callbacks: host.toolCallbacks,
+        // Same scope as the batch path: the registry registers the call.
+        cancellationScope: host.cancellationScope,
         onToolEvent: onToolEvent,
         emitStartEvent: false,
         forcedOutput: forcedOutput,
