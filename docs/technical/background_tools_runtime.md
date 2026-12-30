@@ -442,8 +442,8 @@ pulse and the list stay in step. Both the correlated `get_sessions` reply
 apply the row's summary, including an omitted summary as zero, so a reconnect
 or cold start clears a count whose live zero event was missed. An answer older
 than a live summary received meanwhile is discarded through the store's
-version guard, and an answer issued before a connection-boundary reset is
-discarded through the store's epoch guard.
+version guard. The epoch guard also prevents a list issued before a connection
+reset from applying its old counts or hydrating stale session state.
 
 A count or running execution state learned over a lost connection is no longer
 known to be true. The connection handling in

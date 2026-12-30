@@ -647,9 +647,9 @@ class ConversationCommands {
           sessionMap['device_id'] = deviceId;
         }
         final sessionId = (sessionMap['session_id'] ?? sessionMap['id'])?.toString();
-        if (sessionId != null && sessionId.isNotEmpty) {
-          if (_conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch &&
-              _conversationStore.backgroundSummaryVersionFor(sessionId) <= backgroundVersion) {
+        if (sessionId != null && sessionId.isNotEmpty &&
+            _conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch) {
+          if (_conversationStore.backgroundSummaryVersionFor(sessionId) <= backgroundVersion) {
             _conversationStore.applyBackgroundTaskSummary(sessionId, sessionMap['background_tasks']);
           }
           _conversationStore.hydrateSessionState(

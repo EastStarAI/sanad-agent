@@ -353,7 +353,7 @@ void main() {
     h.dispose();
   });
 
-  test('a sessions list reply issued before a connection reset cannot restore a forgotten count', () async {
+  test('a pre-reset list reply cannot restore a forgotten count or running turn', () async {
     final h = _Harness.create();
     await h.flush();
     _routeBackgroundCounts(h.cloud, 'session-1', 1);
@@ -373,10 +373,17 @@ void main() {
     ]);
     await h.flush();
     _replySessions(h.cloud, staleId, [
-      {'id': 'session-1', 'device_id': 'agent-1', 'title': 'Stopped', 'background_tasks': {'running': 1}},
+      {
+        'id': 'session-1',
+        'device_id': 'agent-1',
+        'title': 'Stopped',
+        'background_tasks': {'running': 1},
+        'execution_snapshot': {'session_id': 'session-1', 'state': 'running', 'revision': 1},
+      },
     ]);
     await staleList;
     await h.flush();
+    expect(h.client.isSessionProcessing('session-1'), isFalse);
     expect(h.client.currentAttentionStates['session-1']?.backgroundSummary.running ?? 0, 0);
     expect(h.client.currentAttentionStates['session-1']?.showsBackgroundPulse ?? false, isFalse);
     h.dispose();
