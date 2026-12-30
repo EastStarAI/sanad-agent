@@ -796,6 +796,7 @@ void main() {
     client.openedHistorySessionIds.clear();
     client.loadedHistorySessionIds.clear();
 
+    agentCubit.registerClient(otherAgent.id, client);
     agentCubit.emitState(
       DeviceActive(activeAgent: otherAgent, agents: [agent, otherAgent]),
     );

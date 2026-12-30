@@ -403,17 +403,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       _resumeRefreshCoordinator.retry(agent, sessionId);
       return;
     }
-    final generation = ++_requestGeneration;
-    _scheduleDelayedLoading(sessionId);
     emit(state.copyWith(isHistoryLoading: true, showDelayedLoading: false, clearHistoryLoadError: true));
-    unawaited(
-      _loadHistoryForAtomicSwap(
-        agent,
-        sessionId,
-        generation,
-        explicitNavigation: true,
-      ),
-    );
+    _loadNavigationHistory(agent, sessionId);
   }
 
   Future<void> loadOlderHistory() => _historyPaging.loadOlderHistory();
@@ -503,6 +494,16 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         showDelayedLoading: deletingRequested ? false : state.showDelayedLoading,
         clearHistoryLoadError: deletingRequested,
       ),
+    );
+  }
+
+  /// Loads history as explicit foreground navigation: the opening intent
+  /// travels with the read that presents the conversation.
+  void _loadNavigationHistory(DeviceConfig agent, String sessionId) {
+    final generation = ++_requestGeneration;
+    _scheduleDelayedLoading(sessionId);
+    unawaited(
+      _loadHistoryForAtomicSwap(agent, sessionId, generation, explicitNavigation: true),
     );
   }
 
@@ -642,20 +643,9 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           isFreshSession = true;
         } else {
           isFreshSession = false;
-          final generation = ++_requestGeneration;
-          final sessionId = _selectedSessionId!;
-          _scheduleDelayedLoading(sessionId);
-          // The read that presents the selected conversation after an Agent
-          // switch is explicit foreground navigation: its opening intent
-          // travels with it, exactly as a tapped conversation does.
-          unawaited(
-            _loadHistoryForAtomicSwap(
-              agent,
-              sessionId,
-              generation,
-              explicitNavigation: true,
-            ),
-          );
+          // The read presenting the selected conversation after an Agent
+          // switch is explicit navigation, exactly as a tapped conversation.
+          _loadNavigationHistory(agent, _selectedSessionId!);
         }
       } else {
         isFreshSession = false;
