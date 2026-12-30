@@ -57,6 +57,31 @@ class SessionInterventionCoordinator {
   String? Function(String sessionId)? currentEditorTextForSession;
   void Function(String sessionId, String text)? applyEditorTextForSession;
 
+  /// Registers the live composer editor's text access so a stop-draft
+  /// recovery for the shown session merges with the current editor text
+  /// (including edits not yet debounce-saved) before it is acknowledged.
+  void registerStopRecoveryEditor({
+    required String? Function(String sessionId) currentText,
+    required void Function(String sessionId, String text) applyText,
+  }) {
+    currentEditorTextForSession = currentText;
+    applyEditorTextForSession = applyText;
+  }
+
+  /// Drops a registration made by [registerStopRecoveryEditor], unless a
+  /// newer editor has already replaced it.
+  void unregisterStopRecoveryEditor({
+    required String? Function(String sessionId) currentText,
+    required void Function(String sessionId, String text) applyText,
+  }) {
+    if (identical(currentEditorTextForSession, currentText)) {
+      currentEditorTextForSession = null;
+    }
+    if (identical(applyEditorTextForSession, applyText)) {
+      applyEditorTextForSession = null;
+    }
+  }
+
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
   final Set<String> _queuedDeletesFlushing = {};

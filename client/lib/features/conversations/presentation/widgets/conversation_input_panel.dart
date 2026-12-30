@@ -130,7 +130,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
       },
     );
     _chatController.addListener(_handleComposerChanged);
-    _inputCubit.messagesCubit.registerStopRecoveryEditor(
+    _inputCubit.messagesCubit.interventionCoordinator.registerStopRecoveryEditor(
       currentText: _recoveryEditorText,
       applyText: _applyRecoveryText,
     );
@@ -175,7 +175,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     if (_hasUnsavedDraftChanges) {
       _saveDraftNow();
     }
-    _inputCubit.messagesCubit.unregisterStopRecoveryEditor(
+    _inputCubit.messagesCubit.interventionCoordinator.unregisterStopRecoveryEditor(
       currentText: _recoveryEditorText,
       applyText: _applyRecoveryText,
     );

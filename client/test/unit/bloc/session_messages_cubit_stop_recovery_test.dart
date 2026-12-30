@@ -431,7 +431,7 @@ void main() {
 
       String? appliedText;
       var acksAtApply = -1;
-      messagesCubit.registerStopRecoveryEditor(
+      messagesCubit.interventionCoordinator.registerStopRecoveryEditor(
         currentText: (sessionId) => sessionId == session.id ? 'saved words typed just now' : null,
         applyText: (sessionId, text) {
           appliedText = text;
