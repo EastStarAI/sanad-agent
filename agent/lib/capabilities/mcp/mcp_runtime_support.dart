@@ -75,6 +75,13 @@ const _launcherExecutables = {
   'zsh',
 };
 
+/// Whether [draft] runs the same program as [stored]: the same command
+/// and, for a launcher or interpreter, the identical argument list. This
+/// is the one comparison secret inheritance and re-entry both follow.
+bool sameMcpProgram(McpServerConfig stored, McpServerConfig draft) =>
+    stored.command == draft.command &&
+    executedMcpProgram(stored) == executedMcpProgram(draft);
+
 /// The redacted placeholder a stored secret argument keeps in its place.
 const String mcpSecretArgumentPlaceholder = '<secret>';
 
@@ -82,11 +89,23 @@ const String mcpSecretArgumentPlaceholder = '<secret>';
 /// client, where it maps to localized copy instead of the raw message.
 const String mcpSecretArgumentRequiredCode = 'secret_argument_required';
 
+/// Bounded code for the refusal whose next token begins with `-`: the
+/// value must be written as `--flag=<value>` instead. Maps to its own
+/// localized guidance like [mcpSecretArgumentRequiredCode].
+const String mcpSecretFlagValueRequiredCode = 'secret_flag_value_required';
+
 /// A draft holds `<secret>` where no stored secret binds to it. The message
 /// names a flag only in its known form without an `=` value, otherwise the
-/// argument index; a value is never echoed.
+/// argument index; a value is never echoed. [writtenAsFlagValue] marks the
+/// dash-leading token case, whose message asks for `--flag=<value>` form
+/// (still without echoing the entered token).
 final class McpSecretArgumentRequiredException extends FormatException {
-  const McpSecretArgumentRequiredException(super.message);
+  const McpSecretArgumentRequiredException(
+    super.message, {
+    this.writtenAsFlagValue = false,
+  });
+
+  final bool writtenAsFlagValue;
 }
 
 /// Argument flags whose values are secrets: vaulted before any file write,
@@ -126,9 +145,242 @@ bool ownsMcpArgumentValue(String argument) {
 
 final _knownFlagForm = RegExp(r'^(--[A-Za-z][A-Za-z0-9_-]*|-[A-Za-z])$');
 
-Never _requireSecretArgument(String label) {
+Never _requireSecretArgument(String label, {bool asFlagValue = false}) {
   throw McpSecretArgumentRequiredException(
-    'A secret value for $label is required; enter it again.',
+    asFlagValue
+        ? 'A secret value for $label is required; '
+              'enter it again as $label=<value>.'
+        : 'A secret value for $label is required; enter it again.',
+    writtenAsFlagValue: asFlagValue,
+  );
+}
+
+/// Refuses a program change that carries no replacement for a stored
+/// secret.
+///
+/// Stored secrets belong to the program that was edited: when [draft]
+/// runs another program ([sameMcpProgram]), every stored secret
+/// environment value and secret argument must be entered again, unless
+/// the draft supplies a new value for that field (a typed argument, a
+/// [secretMutations] `secret_env` entry, or a plain environment value)
+///     or removes the field outright. A stored argument secret is matched
+/// to the draft by its owning flag's name and occurrence, never by
+/// index, so moving other arguments does not detach it; removing the
+/// flag removes its secret. An explicit inline `--flag=<value>` counts
+/// as the replacement even when the value begins with `-`; a separate
+/// dash-leading token does not, and its refusal asks for the
+/// `--flag=<value>` form. The refusal names the field — the environment
+/// key, a flag in its known form, or the argument index — and never
+/// echoes a value.
+void requireMcpSecretsForProgramChange({
+  required McpServerConfig stored,
+  required McpServerConfig draft,
+  Map<String, dynamic> secretMutations = const {},
+}) {
+  if (sameMcpProgram(stored, draft)) return;
+  // A draft that is no longer a local program carries none of the
+  // local-only fields: switching transport removes them and their
+  // secrets instead of asking for values the form no longer shows.
+  if (draft.transport != McpTransportType.stdio) return;
+  bool typed(String? value) =>
+      value != null &&
+      value.isNotEmpty &&
+      value != mcpSecretArgumentPlaceholder &&
+      !McpSecretStore.isReference(value);
+  // A flag token is never the missing value's replacement: when an
+  // empty slot is dropped, the following flag shifts into the secret
+  // position and must not be taken (or vaulted) as the typed value.
+  bool argTyped(String? value) =>
+      typed(value) && mcpArgumentFlag(value!) == null;
+  final providedEnv = <String>{
+    for (final entry in draft.env.entries)
+      if (typed(entry.value)) entry.key,
+  };
+  final mutationsEnv = secretMutations['secret_env'];
+  if (mutationsEnv is Map) {
+    for (final entry in mutationsEnv.entries) {
+      if (typed(entry.value?.toString())) {
+        providedEnv.add(entry.key.toString());
+      }
+    }
+  }
+  final removedEnv = secretMutations['remove_secret_env'];
+  if (removedEnv is List) {
+    providedEnv.addAll(removedEnv.map((name) => name.toString()));
+  }
+  for (final key in stored.secretEnv.keys) {
+    if (!providedEnv.contains(key)) _requireSecretArgument(key);
+  }
+  // Ownership mirrors bindMcpSecretArguments: each stored reference
+  // belongs to its inline flag's token, the bare flag before it, or its
+  // position. Flagged secrets match the same occurrence of the same
+  // flag in the draft, wherever other arguments moved it.
+  final storedFlagOccurrence = <int, ({String flag, int occurrence})>{};
+  final storedOccurrences = <String, int>{};
+  for (var i = 0; i < stored.args.length; i++) {
+    final parsed = mcpArgumentFlag(stored.args[i]);
+    if (parsed == null) continue;
+    storedFlagOccurrence[i] = (
+      flag: parsed.flag,
+      occurrence:
+          storedOccurrences[parsed.flag] =
+              (storedOccurrences[parsed.flag] ?? 0) + 1,
+    );
+  }
+  final draftFlagIndex = <String, int>{};
+  final draftOccurrences = <String, int>{};
+  for (var i = 0; i < draft.args.length; i++) {
+    final parsed = mcpArgumentFlag(draft.args[i]);
+    if (parsed == null) continue;
+    final occurrence =
+        draftOccurrences[parsed.flag] =
+            (draftOccurrences[parsed.flag] ?? 0) + 1;
+    draftFlagIndex['${parsed.flag}#$occurrence'] = i;
+  }
+  for (final entry in stored.secretArgs.entries) {
+    final index = entry.key;
+    if (index < 0 || index >= stored.args.length) continue;
+    final own = mcpArgumentFlag(stored.args[index]);
+    final previous = index > 0
+        ? mcpArgumentFlag(stored.args[index - 1])
+        : null;
+    final owner = own != null && own.inlineValue != null
+        ? storedFlagOccurrence[index]
+        : previous != null && previous.inlineValue == null
+        ? storedFlagOccurrence[index - 1]
+        : null;
+    if (owner == null) {
+      final draftValue = index < draft.args.length ? draft.args[index] : null;
+      if (!argTyped(draftValue)) _requireSecretArgument('argument $index');
+      continue;
+    }
+    final draftIndex = draftFlagIndex['${owner.flag}#${owner.occurrence}'];
+    if (draftIndex == null) continue;
+    final parsed = mcpArgumentFlag(draft.args[draftIndex])!;
+    if (parsed.inlineValue != null) {
+      if (!typed(parsed.inlineValue)) {
+        _requireSecretArgument('argument $draftIndex');
+      }
+      continue;
+    }
+    final next = draftIndex + 1 < draft.args.length
+        ? draft.args[draftIndex + 1]
+        : null;
+    if (argTyped(next)) continue;
+    final knownForm = _knownFlagForm.hasMatch(draft.args[draftIndex]);
+    _requireSecretArgument(
+      knownForm ? draft.args[draftIndex] : 'argument ${draftIndex + 1}',
+      asFlagValue:
+          knownForm &&
+          next != null &&
+          next.isNotEmpty &&
+          next != mcpSecretArgumentPlaceholder &&
+          mcpArgumentFlag(next) != null,
+    );
+  }
+}
+
+/// Whether [draft] still names the connector stored as [stored].
+///
+/// Identity is the resource address, a stated token address, the transport,
+/// the kind of sign-in, and the executed program: the command plus all of
+/// its arguments for known launchers ([executedMcpProgram]). Credentials
+/// and daemon-owned OAuth state belong to that identity, so any difference
+/// means a different connector. An omitted token address is inherited; an
+/// explicitly null one is a change.
+bool _sameConnectorIdentity(
+  McpServerConfig stored,
+  McpServerConfig draft,
+  Map<String, dynamic> json,
+) {
+  final oauth = json['oauth'];
+  final statesTokenUrl =
+      json.containsKey('oauthTokenUrl') ||
+      (oauth is Map && oauth.containsKey('tokenUrl'));
+  return stored.serverUrl == draft.serverUrl &&
+      sameMcpProgram(stored, draft) &&
+      (!statesTokenUrl || stored.oauthTokenUrl == draft.oauthTokenUrl) &&
+      stored.transport == draft.transport &&
+      stored.authType == draft.authType;
+}
+
+/// [draft] bound to the connector stored as [stored].
+///
+/// Stored credentials and omitted OAuth fields belong to the identity
+/// above: they are inherited only while it is unchanged. A changed
+/// identity keeps the draft's own settings and fresh completion metadata
+/// but never the stored references or omitted grant state; the caller
+/// cleans what is left unreferenced. A stored HTTPS connector is refused
+/// when the draft says HTTP.
+McpServerConfig bindMcpDraftToStored(
+  McpServerConfig stored,
+  McpServerConfig draft,
+  Map<String, dynamic> json, {
+  Map<String, dynamic> secretMutations = const {},
+}) {
+  _requireNoSchemeDowngrade(stored, draft);
+  requireMcpSecretsForProgramChange(
+    stored: stored,
+    draft: draft,
+    secretMutations: secretMutations,
+  );
+  final oauth = json['oauth'];
+  bool states(String field) =>
+      json.containsKey(
+        field == 'tokenExpiry'
+            ? field
+            : 'oauth${field[0].toUpperCase()}${field.substring(1)}',
+      ) ||
+      (oauth is Map &&
+          (oauth.containsKey(field) ||
+              (field == 'authUrl' && oauth.containsKey('authorizationUrl'))));
+  T? inherit<T>(String field, T? storedValue) =>
+      states(field) ? null : storedValue;
+  final bound = _sameConnectorIdentity(stored, draft, json)
+      ? bindMcpSecretArguments(draft, stored: stored).copyWith(
+          bearerTokenRef: stored.bearerTokenRef,
+          secretEnv: {...stored.secretEnv, ...draft.secretEnv},
+          secretHeaders: {...stored.secretHeaders, ...draft.secretHeaders},
+          oauthClientSecretRef: stored.oauthClientSecretRef,
+          oauthAccessTokenRef: stored.oauthAccessTokenRef,
+          oauthRefreshTokenRef: stored.oauthRefreshTokenRef,
+          oauthResourceUrl: inherit('resourceUrl', stored.oauthResourceUrl),
+          oauthClientId: inherit('clientId', stored.oauthClientId),
+          oauthAuthUrl: inherit('authUrl', stored.oauthAuthUrl),
+          oauthTokenUrl: inherit('tokenUrl', stored.oauthTokenUrl),
+          oauthGrantedScopes: inherit('grantedScopes', stored.oauthGrantedScopes),
+          oauthTokenEndpointAuthMethod: inherit(
+            'tokenEndpointAuthMethod',
+            stored.oauthTokenEndpointAuthMethod,
+          ),
+          oauthResourceIndicatorsSupported: inherit(
+            'resourceIndicatorsSupported',
+            stored.oauthResourceIndicatorsSupported,
+          ),
+          tokenExpiry: inherit('tokenExpiry', stored.tokenExpiry),
+        )
+      : bindMcpSecretArguments(draft);
+  return bound.copyWith(
+    // Per-server preferences follow the name, not the connector identity.
+    toolSelection: json.containsKey('toolSelection')
+        ? null
+        : stored.toolSelection,
+    protocolEra: json.containsKey('protocolEra') ? null : stored.protocolEra,
+  );
+}
+
+/// Refuses a draft that would move a stored HTTPS connector to plain HTTP.
+void _requireNoSchemeDowngrade(
+  McpServerConfig stored,
+  McpServerConfig draft,
+) {
+  if (Uri.tryParse(stored.serverUrl)?.scheme != 'https' ||
+      Uri.tryParse(draft.serverUrl)?.scheme != 'http') {
+    return;
+  }
+  throw const FormatException(
+    'An HTTPS connector cannot be changed to HTTP. Remove it and add the '
+    'plain-HTTP address as a new server.',
   );
 }
 

@@ -145,6 +145,7 @@ class McpServerConfig {
   }
 
   McpServerConfig copyWith({
+    String? id,
     String? name,
     String? description,
     DateTime? lastUsedAt,
@@ -166,7 +167,7 @@ class McpServerConfig {
     String? oauthTokenUrl,
     List<String>? oauthGrantedScopes,
   }) => McpServerConfig(
-    id: id,
+    id: id ?? this.id,
     name: name ?? this.name,
     createdAt: createdAt,
     lastUsedAt: lastUsedAt ?? this.lastUsedAt,
