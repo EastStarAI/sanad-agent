@@ -1248,6 +1248,73 @@ class FlutterVmController {
     }
   }
 
+  /// Resizes the desktop window through the driver-only window seam.
+  ///
+  /// Only macOS, Windows, and Linux implement it; a phone Client answers with a
+  /// clear refusal from the extension and that refusal is returned as failure.
+  Future<DriverActionResult> resizeWindow({
+    required double width,
+    required double height,
+    double? x,
+    double? y,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    if (!width.isFinite ||
+        !height.isFinite ||
+        width <= 0 ||
+        height <= 0 ||
+        (x != null && !x.isFinite) ||
+        (y != null && !y.isFinite)) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'resize_window',
+        message:
+            'resize_window requires positive finite width and height'
+            '${x != null || y != null ? ' and finite x/y' : ''}',
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+    try {
+      final isolateId = await _discoverIsolateId(
+        'ext.sanad_client.resize_window',
+      );
+      final response =
+          await _callRpc('ext.sanad_client.resize_window', {
+            'isolateId': isolateId,
+            'width': width.toString(),
+            'height': height.toString(),
+            if (x != null) 'x': x.toString(),
+            if (y != null) 'y': y.toString(),
+          }) as Map<String, dynamic>?;
+      if (response?['status'] != 'ok') {
+        throw const _DriverException('extension returned no result');
+      }
+      stopwatch.stop();
+      return DriverActionResult(
+        success: true,
+        action: 'resize_window',
+        message: 'Resized window to ${width}x$height',
+        data: response,
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    } catch (error) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'resize_window',
+        message: 'Window resize failed: ${_conciseError(error)}',
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+  }
+
   /// Attaches local files to the mounted composer through the driver-only hook.
   ///
   /// The Client validates every absolute path and routes it through the same
@@ -2244,6 +2311,17 @@ class FlutterVmController {
         case 'press_key':
         case 'presskey':
           final res = await pressKey(step.key ?? '', modifiers: step.modifiers);
+          results.add(res);
+          break;
+
+        case 'resize_window':
+        case 'resizewindow':
+          final res = await resizeWindow(
+            width: step.width ?? 0,
+            height: step.height ?? 0,
+            x: step.x,
+            y: step.y,
+          );
           results.add(res);
           break;
 

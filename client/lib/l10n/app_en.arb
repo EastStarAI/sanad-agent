@@ -76,7 +76,17 @@
   "retry": "Retry",
   "send": "Send",
   "composerSendTooltip": "Send message",
-  "composerSendSteerTooltip": "Press Enter to steer • Ctrl/Cmd+Enter to queue",
+  "composerSendHintIdle": "Enter: send message\nShift+Enter: new line",
+  "composerSendHintSteer": "Enter: steer the reply\n{modifier}+Enter: add to queue\nShift+Enter: new line",
+  "@composerSendHintSteer": {
+    "placeholders": {
+      "modifier": {
+        "type": "String"
+      }
+    }
+  },
+  "composerKeyModifierMac": "Cmd",
+  "composerKeyModifierCtrl": "Ctrl",
   "composerStopTooltip": "Stop response",
   "composerStoppingTooltip": "Stopping response",
   "stop": "Stop",
@@ -2814,6 +2824,7 @@
   "runtimeTitleToolRuntime": "Tool execution failed",
   "runtimeTitleLocalRuntime": "Runtime error",
   "runtimeTitleStorageFull": "Storage full",
+  "runtimeTitleEmptyReply": "Empty reply",
   "runtimeTitleWithProvider": "{provider} {title}",
   "@runtimeTitleWithProvider": {
     "placeholders": {
@@ -2841,6 +2852,7 @@
   "runtimeHintToolRuntime": "A tool failed while it was running.",
   "runtimeHintLocalRuntime": "The local runtime hit an error.",
   "runtimeHintStorageFull": "Free disk space, then retry.",
+  "runtimeHintEmptyReply": "The model returned an empty reply.",
   "changeProvider": "Change Provider",
   "changeModelOrProvider": "Change model or provider",
   "deviceSelector": "Device selector",

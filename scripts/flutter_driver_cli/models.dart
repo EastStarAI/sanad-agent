@@ -357,7 +357,7 @@ class DriverActionResult {
 
 /// Represents a single step in a declarative batch test/interaction sequence.
 class BatchStep {
-  final String action; // tap, hover, enter_text, press_key, drag, scroll, find, texts, wait_for, screenshot, sleep, snapshot, message_bodies
+  final String action; // tap, hover, enter_text, press_key, drag, resize_window, scroll, find, texts, wait_for, screenshot, sleep, snapshot, message_bodies
   final String? key;
   final String? text;
   final String? type;
@@ -368,6 +368,10 @@ class BatchStep {
   final double? y;
   final double? dx;
   final double? dy;
+
+  /// Window size for a `resize_window` step; optional `x`/`y` set its position.
+  final double? width;
+  final double? height;
   final String? to;
   final String? untilVisibleKey;
   final bool absent;
@@ -426,6 +430,8 @@ class BatchStep {
     this.y,
     this.dx,
     this.dy,
+    this.width,
+    this.height,
     this.to,
     this.untilVisibleKey,
     this.absent = false,
@@ -471,8 +477,25 @@ class BatchStep {
         'Invalid "duration_ms": expected 0..$dragMaxDurationMs.',
       );
     }
+    final action = read<String>('action') ?? 'snapshot';
+    final width = read<num>('width')?.toDouble();
+    final height = read<num>('height')?.toDouble();
+    final normalizedAction = action.toLowerCase();
+    if (normalizedAction == 'resize_window' ||
+        normalizedAction == 'resizewindow') {
+      if (width == null ||
+          height == null ||
+          !width.isFinite ||
+          !height.isFinite ||
+          width <= 0 ||
+          height <= 0) {
+        throw const FormatException(
+          'Invalid "width"/"height": resize_window requires positive numbers.',
+        );
+      }
+    }
     return BatchStep(
-      action: read<String>('action') ?? 'snapshot',
+      action: action,
       key: read<String>('key'),
       text: read<String>('text'),
       type: read<String>('type'),
@@ -483,6 +506,8 @@ class BatchStep {
       y: read<num>('y')?.toDouble(),
       dx: read<num>('dx')?.toDouble(),
       dy: read<num>('dy')?.toDouble(),
+      width: width,
+      height: height,
       to: read<String>('to'),
       untilVisibleKey:
           read<String>('until_visible_key') ?? read<String>('until_visible'),
@@ -519,6 +544,8 @@ class BatchStep {
     if (y != null) 'y': y,
     if (dx != null) 'dx': dx,
     if (dy != null) 'dy': dy,
+    if (width != null) 'width': width,
+    if (height != null) 'height': height,
     if (to != null) 'to': to,
     if (untilVisibleKey != null) 'until_visible_key': untilVisibleKey,
     if (absent) 'absent': absent,

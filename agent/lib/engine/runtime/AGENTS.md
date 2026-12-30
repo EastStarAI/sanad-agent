@@ -62,7 +62,8 @@ This contract applies to `agent/lib/engine/runtime/`.
 - Resume only through the interface runtime's claimed owner.
 
 ## Semantic Continuation
-- `ResponseContinuationCoordinator` owns turn-bounded continuation and one-shot provider-state fallback budgets.
+- `ResponseContinuationCoordinator` owns turn-bounded continuation, empty-reply repeat, and one-shot provider-state fallback budgets.
+- An assistant reply with no text, no tool call, no media answer, no tool result, and neither supplied provider state nor terminal refusal is empty: it triggers at most two additional requests in the same turn via normal context projection (retaining any one-shot leak instruction), without adding a user row or rerunning completed tools, and is never stored, while a clean no-event stream counts as empty; media and provider-state replies are always persisted; text or a tool call resets the allowance, incomplete replies and empty `length` replies share the continuation budget, and when repeats are exhausted the turn parks on the `emptyReply` failure card (or ends quietly for a system-started turn).
 - A tool round is charged to the incomplete-continuation budget only when every call in it was malformed (the round made no progress); a round with at least one readable call is free. When the budget is exhausted the turn closes as a normal failed turn (`RuntimeTurnFailed`, reason `toolRuntimeError`, Retry) instead of returning a tool-only answer, in the streaming and plain paths and through delegation.
 - Keep semantic continuation counters independent from network retry and runtime recovery counters.
 - Persist provider-state removal before retry and clear only matching namespace/issuer keys.

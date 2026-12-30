@@ -284,7 +284,11 @@ void main() {
       BackgroundToolTaskStatus.cancelled,
     )));
     expect(record.processFingerprint?['pid'], 4242);
-    expect(background.hasRunningTasksFor(sessionId), isTrue);
+    expect(
+      background.hasRunningTasksFor(sessionId),
+      isFalse,
+      reason: 'a move releases the queue hold, like a background start',
+    );
     final firstEntry = callbacks.results['call-bg']!;
     expect(firstEntry, startsWith('partial line\n'));
     expect(firstEntry, contains('Still running in the background as task '));
@@ -458,7 +462,11 @@ void main() {
       persisted.backgroundTasks.findTask(second.taskId)!.status,
       BackgroundToolTaskStatus.running,
     );
-    expect(background.hasRunningTasksFor(sessionId), isTrue);
+    expect(
+      background.hasRunningTasksFor(sessionId),
+      isFalse,
+      reason: 'neither moved task holds the queue',
+    );
     expect(secondGate.isCompleted, isFalse);
   });
 

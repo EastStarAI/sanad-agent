@@ -181,7 +181,7 @@ void main() {
       expect(result.exitCode, isNot(0));
       expect(
         result.stderr,
-        contains('Project runtime is stale. Run: sanad-dev setup'),
+        contains('Project runtime is stale for ${fixture.path}. Run: sanad-dev setup'),
       );
       expect(result.stderr, isNot(contains('auto-setup')));
       final invocations = await calls.readAsLines();

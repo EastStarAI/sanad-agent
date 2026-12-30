@@ -41,52 +41,44 @@ Future<void> _verifySupervisedRestart({
   final tempHome = await Directory.systemTemp.createTemp(
     'sanad-supervised-restart-e2e-',
   );
-  final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-  final port = probe.port;
-  await probe.close();
-
   final sanadHomePath = '${tempHome.path}${Platform.pathSeparator}home';
   final sanadStateHomePath = '${tempHome.path}${Platform.pathSeparator}state';
   final logs = <String>[];
   Process? supervisor;
+  late int port;
   var stopped = false;
   try {
-    supervisor = await Process.start(
-      executable,
-      arguments,
-      workingDirectory: Directory.current.path,
-      environment: {
-        ...Platform.environment,
-        // The runner may itself be a managed Sanad runtime; an unmanaged
-        // launch owns no launcher lease in this temporary Home, so the
-        // supervisor must not inherit its launcher identity.
-        'SANAD_DEV_LAUNCHER_ID': '',
-        'SANAD_DEV_RUNTIME_NONCE': '',
-        'SANAD_HOME': sanadHomePath,
-        'SANAD_STATE_HOME': sanadStateHomePath,
-        'ENABLE_LOCAL_GATEWAY': 'true',
-        'LOCAL_GATEWAY_HOST': '127.0.0.1',
-        'LOCAL_GATEWAY_PORT': '$port',
-        'ENABLE_GATEWAY': 'false',
-        'LOG_LEVEL': 'INFO',
+    final started = await startDaemonOnReservedLoopbackPort(
+      spawn: (port) async {
+        final process = await Process.start(
+          executable,
+          arguments,
+          workingDirectory: Directory.current.path,
+          environment: {
+            ...Platform.environment,
+            // The runner may itself be a managed Sanad runtime; an unmanaged
+            // launch owns no launcher lease in this temporary Home, so the
+            // supervisor must not inherit its launcher identity.
+            'SANAD_DEV_LAUNCHER_ID': '',
+            'SANAD_DEV_RUNTIME_NONCE': '',
+            'SANAD_HOME': sanadHomePath,
+            'SANAD_STATE_HOME': sanadStateHomePath,
+            'ENABLE_LOCAL_GATEWAY': 'true',
+            'LOCAL_GATEWAY_HOST': '127.0.0.1',
+            'LOCAL_GATEWAY_PORT': '$port',
+            'ENABLE_GATEWAY': 'false',
+            'LOG_LEVEL': 'INFO',
+          },
+        );
+        return process;
       },
+      waitForHealth: (port, process) =>
+          _waitForHealth(port, sanadHomePath, logs: logs),
+      onStdoutLine: logs.add,
+      onStderrLine: (line) => logs.add('STDERR: $line'),
     );
-    unawaited(
-      supervisor.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen(logs.add)
-          .asFuture<void>(),
-    );
-    unawaited(
-      supervisor.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) => logs.add('STDERR: $line'))
-          .asFuture<void>(),
-    );
-
-    await _waitForHealth(port, sanadHomePath, logs: logs);
+    port = started.port;
+    supervisor = started.process;
     final invalidTimeout = await _post(
       port,
       sanadHomePath,

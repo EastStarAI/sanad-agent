@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'package:sanad_dev/sanad_dev_cli.dart' show clientDeveloperActionNotice;
 import 'package:sanad_dev/src/infrastructure/runtime_component_control.dart';
 
 void main() {
@@ -37,6 +38,20 @@ void main() {
     expect(restored?.vmServicePort, 51042);
     expect(restored?.openClientTerminal, isTrue);
     expect(restored?.isTerminal, isFalse);
+  });
+
+  test('client developer action notice says it did not wait for the build', () {
+    for (final action in [
+      RuntimeComponentAction.restart,
+      RuntimeComponentAction.reload,
+    ]) {
+      final notice = clientDeveloperActionNotice(
+        action,
+        vmServicePort: 51084,
+      );
+      expect(notice, contains('did not wait'));
+      expect(notice, contains('sanad-dev logs client --port 51084'));
+    }
   });
 
   test('client developer action can retain the invoking terminal', () {

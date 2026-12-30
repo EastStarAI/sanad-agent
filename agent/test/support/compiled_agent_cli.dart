@@ -48,6 +48,15 @@ class CompiledAgentCli {
   Future<File> kernel() =>
       _compiled ??= _compileEntrypoint(artifactDirectory, entrypoint);
 
+  /// The package root is the child's working directory.
+  ///
+  /// A suite changes `Directory.current` process-wide (for example a config
+  /// test switching to a temporary work directory), and the child would inherit
+  /// that directory — a deleted temporary directory makes the Dart VM fail
+  /// before `main` with "Error determining current directory". An explicit
+  /// package root keeps the child independent of the suite's CWD mutation.
+  Future<String> _workingDirectory() async => (await _resolvePackageRoot()).path;
+
   /// Runs the compiled artifact against an isolated Sanad Home.
   ///
   /// The child inherits the suite's environment and receives both runtime roots
@@ -65,6 +74,7 @@ class CompiledAgentCli {
     return Process.run(
       Platform.resolvedExecutable,
       [compiled.path, ...arguments],
+      workingDirectory: await _workingDirectory(),
       environment: <String, String>{
         ...Platform.environment,
         ...sanadRootsEnvironment(home, stateHome),
@@ -84,6 +94,7 @@ class CompiledAgentCli {
     return Process.run(
       Platform.resolvedExecutable,
       [compiled.path, ...arguments],
+      workingDirectory: await _workingDirectory(),
       environment: environment,
       includeParentEnvironment: false,
     ).timeout(budget);
@@ -101,6 +112,7 @@ class CompiledAgentCli {
     return Process.start(
       Platform.resolvedExecutable,
       [compiled.path, ...arguments],
+      workingDirectory: await _workingDirectory(),
       environment: <String, String>{
         ...Platform.environment,
         ...sanadRootsEnvironment(home, stateHome),

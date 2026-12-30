@@ -77,7 +77,9 @@ void main() {
     expect(result.exitCode, isNot(0));
     expect(
       result.stderr,
-      contains('Project runtime is stale. Run: sanad-dev setup'),
+      contains(
+        'Project runtime is stale for ${harness.fixture.path}. Run: sanad-dev setup',
+      ),
       reason: 'a shared/ edit must never be executed through a stale CLI',
     );
     expect(await calls.readAsLines(), isEmpty);

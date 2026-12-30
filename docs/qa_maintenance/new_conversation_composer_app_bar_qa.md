@@ -88,7 +88,7 @@ This matrix validates the Plan 32d client surface without changing daemon author
 | On Android, repeat the message-list tap, scroll, Send, chip, and tail-pin checks | Scrolling never dismisses; tapping the message list dismisses through the mobile shared classifier; Send/Stop/chips never dismiss; the interactive plugin is disabled and the newest message stays above composer plus keyboard. |
 | Navigate send, stop, and voice actions by keyboard or screen reader | Each action is focusable, labeled, and has a 48-by-48 logical target. |
 | Use a device without voice-call capability | The voice action remains hidden; the disabled capability is not presented as available. |
-| Send with hardware Enter or the send button on desktop while execution is `running` or `resuming` | Both dispatch `auto`; the daemon may classify the message as pending steer and the UI shows the running-only `Press Enter to steer` tooltip. |
+| Send with hardware Enter or the send button on desktop while execution is `running` or `resuming` | Both dispatch `auto`; the daemon may classify the message as pending steer and the UI shows the running-only steer hint (`Enter: steer the reply`, `Cmd+Enter: add to queue` on macOS or `Ctrl+Enter: add to queue` elsewhere, `Shift+Enter: new line`). |
 | Press software-keyboard Enter on Android or iOS | A newline is inserted and no message is dispatched; the visible send button remains the submission action. |
 | Press Shift+Enter on desktop | A newline is inserted and no message is dispatched. |
 | Press Control+Enter or Command+Enter | The composer dispatches explicit `queue` intent without inserting an unintended newline. |

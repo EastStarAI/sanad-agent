@@ -614,13 +614,39 @@ void main() {
         final script = File(
           'test/fixtures/mcp_probe/legacy_silent_mcp_stdio.dart',
         ).absolute.path;
+        // Compile the probe script before the stopwatch starts. The product
+        // bound is the probe timeout plus legacy fallback, not the Dart VM's
+        // source compilation time, which can push slow hosts past the 4 s
+        // ceiling.
+        final kernelDir = await Directory.systemTemp.createTemp(
+          'sanad-mcp-legacy-kernel-',
+        );
+        addTearDown(() async {
+          if (await kernelDir.exists()) await kernelDir.delete(recursive: true);
+        });
+        final kernel = File('${kernelDir.path}/legacy_silent_mcp_stdio.dill');
+        final compile = await Process.run(
+          Platform.resolvedExecutable,
+          ['compile', 'kernel', script, '-o', kernel.path],
+          environment: {
+            ...Platform.environment,
+            'SANAD_HOME': '${kernelDir.path}/compile-home',
+            'SANAD_STATE_HOME': '${kernelDir.path}/compile-state',
+          },
+        );
+        if (compile.exitCode != 0) {
+          fail(
+            'compiling $script failed (exit ${compile.exitCode}): '
+            '${compile.stdout}${compile.stderr}',
+          );
+        }
         final server = McpServerConfig(
           name: 'legacy-stdio',
           enabled: true,
           authType: McpAuthType.none,
           transport: McpTransportType.stdio,
           command: Platform.resolvedExecutable,
-          args: [script],
+          args: [kernel.path],
         );
         final mc = manager(
           eraProbeTimeout: const Duration(milliseconds: 250),
