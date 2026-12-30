@@ -15,7 +15,7 @@ This contract applies to `agent/lib/capabilities/runtime/`.
 - Every sensitive MCP tool executes through `PermissionManager` before `McpRuntimeManager`; denial prevents the server call, and once/session/workspace grants use the canonical approval owner.
 - `LocalRuntimeCatalog` installs the bridge-backed elicitation presenter on its `McpRuntimeManager` and passes each MCP tool's `ToolContext` into `executeTool`, so a server-initiated elicitation is routed to the session that owns the active call. It shares the same `WorkspacePolicyStore` with `PermissionManager`, so the stored full-access zero-field exception resolves the same effective root policy.
 - Return the assembled catalog to the engine; do not execute the model loop here.
-- Catalog and runtime-context discovery emit bounded stage markers only through the active `TurnStageTrace`: `discovery_workspace`, `discovery_attachments`, `discovery_host`, `discovery_mcp`, `build_tools`, `context_instructions`, `context_skills`, and `build_runtime_context`. Fields are counts, characters, booleans, cache/result tokens, and durations only; workspace or attachment paths, instruction or skill text, and tool descriptions never enter markers, and discovery behavior is unchanged.
+- Catalog and runtime-context discovery emit bounded stage markers only through the active `TurnStageTrace`: `discovery_workspace`, `discovery_attachments`, `discovery_host`, `discovery_mcp`, `build_tools`, `context_instructions`, `context_skills`, and `build_runtime_context`. Fields are counts, characters, booleans, cache/result tokens, and durations only; workspace or attachment paths, instruction or skill text, and tool descriptions never enter markers, and discovery behavior is unchanged. `build_tools` also notes its duration as the `root_commit` summary part `tools_mcp`, and the context builders note theirs as `instructions` and `skills`.
 
 ## Runtime Context
 - `RuntimeContextBuilder` owns the engine context tier, not stable identity or volatile turn/date/provider metadata.
@@ -24,6 +24,7 @@ This contract applies to `agent/lib/capabilities/runtime/`.
 - Apply head-plus-tail truncation when instruction content exceeds budget.
 - Omit tool inventories and per-turn timestamps from workspace context.
 - Skill summaries and workspace instructions come from daemon-owned registries/files, never client discovery.
+- Instruction file text is cached only when path, size, mode, microsecond modification time, and changed time are unchanged, in a bounded entry/character cache. Instruction candidates are checked directly side by side; `TurnDirectorySnapshot` lists each confirmed skill root at most once per turn and never lists ancestor directories, `HOME`, or `SANAD_HOME`. Discovery keeps the existing prompt bytes and order and sees changes, mode changes, replacements, additions, and removals on the next message.
 - When no valid workspace is attached, emit one concise context sentence stating that file and terminal tools are unavailable and direct workspace-dependent requests to the upper-left workspace control.
 
 ## Workspace Services

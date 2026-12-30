@@ -396,6 +396,7 @@ class BaseAnthropicAdapter
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    final sendCheckpoint = AdapterSendCheckpoint.begin();
     final url = ProviderEndpointResolver.resolveChatEndpoint(
       _baseUrl,
       profile.effectiveProtocol,
@@ -436,6 +437,7 @@ class BaseAnthropicAdapter
     final request = http.Request('POST', url);
     request.headers.addAll(_anthropicHeaders(options: options));
     request.body = jsonEncode(body);
+    sendCheckpoint.finishBeforeSend();
 
     late http.StreamedResponse response;
     try {

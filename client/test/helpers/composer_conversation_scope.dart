@@ -1,4 +1,5 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -21,6 +22,9 @@ class StubSessionCubit extends Cubit<SessionState> implements SessionCubit {
 /// An empty conversation history: no messages, so no context usage is shown.
 class StubSessionMessagesCubit extends Cubit<SessionMessagesState> implements SessionMessagesCubit {
   StubSessionMessagesCubit() : super(const SessionMessagesState());
+
+  @override
+  Stream<RecoveredDraftAttachments> get recoveredDraftAttachments => const Stream.empty();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
