@@ -765,6 +765,99 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    testWidgets('letters and digits press like named keys', (tester) async {
+      var lowerA = 0;
+      var metaV = 0;
+      String? character;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyA): () => lowerA++,
+              const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
+                  () => metaV++,
+            },
+            child: Focus(
+              autofocus: true,
+              onKeyEvent: (node, event) {
+                if (event is KeyDownEvent) character = event.character;
+                return KeyEventResult.ignored;
+              },
+              child: const SizedBox(),
+            ),
+          ),
+        ),
+      );
+
+      dispatchSyntheticKeyPress('a', {});
+      expect(lowerA, 1);
+      expect(character, 'a');
+
+      dispatchSyntheticKeyPress('a', {'meta'});
+      dispatchSyntheticKeyPress('v', {'meta'});
+      expect(metaV, 1);
+      expect(character, 'v');
+    });
+
+    testWidgets(
+      'printable keys do not edit a focused read-only field',
+      (tester) async {
+        final controller = TextEditingController(text: 'read only');
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TextField(controller: controller, readOnly: true),
+            ),
+          ),
+        );
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        final field = tester.widget<EditableText>(find.byType(EditableText));
+        expect(field.focusNode.hasFocus, isTrue);
+
+        dispatchSyntheticKeyPress('7', {});
+        expect(controller.text, 'read only');
+      },
+    );
+
+    testWidgets('letters and digits type into a focused field and shortcuts still fire', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focusNode.dispose);
+      var pasteShortcut = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
+                    () => pasteShortcut++,
+              },
+              child: TextField(controller: controller, focusNode: focusNode),
+            ),
+          ),
+        ),
+      );
+      focusNode.requestFocus();
+      await tester.pump();
+      expect(focusNode.hasFocus, isTrue);
+
+      dispatchSyntheticKeyPress('a', {});
+      dispatchSyntheticKeyPress('7', {});
+      dispatchSyntheticKeyPress('z', {'shift'});
+      await tester.pump();
+      expect(controller.text, 'a7Z');
+
+      dispatchSyntheticKeyPress('v', {'meta'});
+      await tester.pump();
+      expect(pasteShortcut, 1);
+      expect(controller.text, 'a7Z');
+    });
   });
 
   group('blocker probing', () {

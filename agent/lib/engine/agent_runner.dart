@@ -1030,6 +1030,17 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     effectiveHistory,
   );
 
+  Future<Message> _continueResponse(
+    String? runtimeSystemPrompt,
+    ResponseContinuationCoordinator continuation,
+  ) {
+    _settleProviderRequest();
+    return _getNextResponse(
+      runtimeSystemPrompt: runtimeSystemPrompt,
+      continuation: continuation,
+    );
+  }
+
   Future<Message> _getNextResponse({
     String? runtimeSystemPrompt,
     bool preserveModelStepId = false,
@@ -1293,11 +1304,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       },
     );
     if (continuation.claimLeakRetryFor(responseMessage)) {
-      _settleProviderRequest();
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+      return _continueResponse(runtimeSystemPrompt, continuation);
     }
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);
@@ -1319,10 +1326,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       if (!continuation.claimMalformedToolContinuation(toolCalls)) {
         _recoveryCoordinator.throwMalformedToolCallsExhausted();
       }
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+      return _continueResponse(runtimeSystemPrompt, continuation);
     }
 
     if (_steerCoordinator.hasPendingSteers) {
@@ -1332,20 +1336,15 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         callbacks,
       );
       if (delivered > 0) {
-        return await _getNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          continuation: continuation,
-        );
+        return _continueResponse(runtimeSystemPrompt, continuation);
       }
     }
 
-    if (responseMessage.finishReason == LLMFinishReason.incomplete &&
-        continuation.claimIncompleteContinuation()) {
-      _settleProviderRequest();
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+    if (_recoveryCoordinator.continueAfterReply(
+      continuation,
+      responseMessage,
+    )) {
+      return _continueResponse(runtimeSystemPrompt, continuation);
     }
 
     if (_authoritativeRunId == null) {

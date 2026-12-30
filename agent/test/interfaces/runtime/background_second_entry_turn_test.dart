@@ -328,7 +328,10 @@ void main() {
     }
   });
 
-  void insertTask(String taskId) {
+  void insertTask(
+    String taskId, {
+    BackgroundToolTaskStatus status = BackgroundToolTaskStatus.done,
+  }) {
     runtime.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
         taskId: taskId,
@@ -337,7 +340,7 @@ void main() {
         toolName: 'shell',
         runId: 'run-1',
         generation: 1,
-        status: BackgroundToolTaskStatus.done,
+        status: status,
         movedAt: DateTime.utc(2026, 12, 23),
         createdAt: DateTime.utc(2026, 12, 23),
         updatedAt: DateTime.utc(2026, 12, 23),
@@ -511,6 +514,39 @@ void main() {
       );
     },
   );
+
+  test('the next user request reads one idle stop before its question', () async {
+    insertTask('task-1', status: BackgroundToolTaskStatus.cancelled);
+    final stopped = task('task-1');
+    await stopped.cancellationScope.cancel(
+      reason: RunCancellationReason.userStop,
+    );
+    delivery = deliveryFor(wake: true);
+    delivery!.onTaskSettled(
+      stopped,
+      ToolExecutionResult.text('Stopped on request.', isError: true),
+      BackgroundToolTaskStatus.cancelled,
+    );
+    await delivery!.retry(sessionId);
+    expect(adapter.providerRequests, isEmpty);
+    expectOneOwedRowDelivered();
+
+    await orchestrator.handleEvent(think('req-next', 'next question'));
+    await waitFor(() => adapter.providerRequests.isNotEmpty);
+    final request = adapter.providerRequests.single;
+    const stopText = 'task-1 cancelled by the user';
+    expect(
+      stopText.allMatches(request.map((message) => message.content).join('\n')),
+      hasLength(1),
+    );
+    expect(
+      request.take(request.length - 1).any(
+        (message) => message.content?.contains(stopText) ?? false,
+      ),
+      isTrue,
+    );
+    expect(request.last.content, 'next question');
+  });
 
   test(
     'a result settling during a foreground tool run waits for the tool rows',

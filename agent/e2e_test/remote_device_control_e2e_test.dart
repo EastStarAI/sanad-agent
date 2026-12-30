@@ -18,55 +18,47 @@ void main() {
       final tempHome = await Directory.systemTemp.createTemp(
         'sanad-g6-remote-control-e2e-',
       );
-      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-      final port = probe.port;
-      await probe.close();
-
       final sanadHomePath = '${tempHome.path}${Platform.pathSeparator}home';
       final sanadStateHomePath =
           '${tempHome.path}${Platform.pathSeparator}state';
       final logs = <String>[];
       Process? supervisor;
+      late int port;
       var stopped = false;
       try {
-        supervisor = await Process.start(
-          Platform.resolvedExecutable,
-          const ['run', 'bin/sanad_agent.dart', 'daemon'],
-          workingDirectory: Directory.current.path,
-          environment: {
-            ...Platform.environment,
-            'SANAD_HOME': sanadHomePath,
-            'SANAD_STATE_HOME': sanadStateHomePath,
-            // The MCP save below stores a credential. E2E mode is the switch
-            // that keeps the Agent secret store on the owner-only file store
-            // inside the temporary Home instead of the OS credential vault
-            // (agent/AGENTS.md: E2E subprocesses never reach it).
-            'SANAD_E2E_TEST_MODE': 'true',
-            'ENABLE_LOCAL_GATEWAY': 'true',
-            'LOCAL_GATEWAY_HOST': '127.0.0.1',
-            'LOCAL_GATEWAY_PORT': '$port',
-            'ENABLE_GATEWAY': 'false',
-            'LOG_LEVEL': 'FINE',
-            'SANAD_DEV_LAUNCHER_ID': 'g6-e2e',
-            'SANAD_SERVICE_INSTANCE': 'g6-e2e',
+        final started = await startDaemonOnReservedLoopbackPort(
+          spawn: (port) async {
+            final process = await Process.start(
+              Platform.resolvedExecutable,
+              const ['run', 'bin/sanad_agent.dart', 'daemon'],
+              workingDirectory: Directory.current.path,
+              environment: {
+                ...Platform.environment,
+                'SANAD_HOME': sanadHomePath,
+                'SANAD_STATE_HOME': sanadStateHomePath,
+                // The MCP save below stores a credential. E2E mode is the switch
+                // that keeps the Agent secret store on the owner-only file store
+                // inside the temporary Home instead of the OS credential vault
+                // (agent/AGENTS.md: E2E subprocesses never reach it).
+                'SANAD_E2E_TEST_MODE': 'true',
+                'ENABLE_LOCAL_GATEWAY': 'true',
+                'LOCAL_GATEWAY_HOST': '127.0.0.1',
+                'LOCAL_GATEWAY_PORT': '$port',
+                'ENABLE_GATEWAY': 'false',
+                'LOG_LEVEL': 'FINE',
+                'SANAD_DEV_LAUNCHER_ID': 'g6-e2e',
+                'SANAD_SERVICE_INSTANCE': 'g6-e2e',
+              },
+            );
+            return process;
           },
+          waitForHealth: (port, process) =>
+              _waitForHealth(port, sanadHomePath, logs: logs),
+          onStdoutLine: logs.add,
+          onStderrLine: (line) => logs.add('STDERR: $line'),
         );
-        unawaited(
-          supervisor.stdout
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen(logs.add)
-              .asFuture<void>(),
-        );
-        unawaited(
-          supervisor.stderr
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => logs.add('STDERR: $line'))
-              .asFuture<void>(),
-        );
-
-        await _waitForHealth(port, sanadHomePath, logs: logs);
+        port = started.port;
+        supervisor = started.process;
         final deviceId = await _readHardwareId(sanadHomePath);
 
         var socket = await connectAuthenticatedLocalGateway(

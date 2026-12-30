@@ -129,6 +129,44 @@ void main() {
   );
 
   test(
+    'a move releases only its own hold and a foreground sibling stays held',
+    () async {
+      final moved = register(toolCallId: 'call-moved');
+      final sibling = register(toolCallId: 'call-sibling');
+      final pending = Completer<ToolExecutionResult>();
+      registry.move(moved, future: pending.future);
+
+      expect(
+        busySessions,
+        contains(sessionId),
+        reason: 'the sibling still runs in the foreground of its turn',
+      );
+
+      registry.release(sibling);
+      expect(busySessions, isNot(contains(sessionId)));
+
+      pending.complete(ToolExecutionResult.text('done'));
+      await moved.settled.future;
+    },
+  );
+
+  test('moving every command of a session leaves no queue hold behind',
+      () async {
+    final first = register(toolCallId: 'call-a');
+    final second = register(toolCallId: 'call-b');
+    final pending = Completer<ToolExecutionResult>();
+
+    registry.move(first, future: pending.future);
+    expect(busySessions, contains(sessionId));
+
+    registry.move(second, future: pending.future);
+    expect(busySessions, isNot(contains(sessionId)));
+
+    pending.complete(ToolExecutionResult.text('done'));
+    await Future.wait([first.settled.future, second.settled.future]);
+  });
+
+  test(
     'a moved task persists running then records its terminal outcome',
     () async {
       final task = register();
@@ -145,7 +183,12 @@ void main() {
         'start_identity': 'start-11',
       });
       expect(running.movedAt, isNotNull);
-      expect(busySessions, contains(sessionId));
+      expect(
+        busySessions,
+        isNot(contains(sessionId)),
+        reason: 'a move releases the hold: a moved call no longer blocks the '
+            'queue, the same as a background start',
+      );
 
       result.complete(ToolExecutionResult.text('done in background'));
       await task.settled.future;
@@ -618,7 +661,60 @@ void main() {
       records.findTask(task.taskId)!.status,
       BackgroundToolTaskStatus.cancelled,
     );
+    expect(
+      records.findTask(task.taskId)!.cancelReason,
+      'userStop',
+      reason: 'the stop cause is durable before the delivery wakes anything',
+    );
   });
+
+  test(
+    'a command that exited before Stop keeps its result, label, and wake',
+    () async {
+      final appender = _RecordingAppender();
+      final wakes = <String>[];
+      final delivery = BackgroundResultDeliveryService(
+        repository: () => records,
+        serializeOperation: <T>(String _, Future<T> Function() action) =>
+            action(),
+        runnerFor: (_) => appender,
+        activeRunnerFor: (_) => null,
+        isSessionBusy: (_) => false,
+        isCompacting: (_) => false,
+        hasQueued: (_) => false,
+        drainQueue: (_) {},
+        startWake: (_, id) async {
+          wakes.add(id);
+        },
+        retryAfterCompaction: (_, _) {},
+      );
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+        delivery: delivery,
+      );
+      final task = register();
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      // The backend observed exit before Stop, but has not returned output.
+      final stop = registry.cancelToolCall(sessionId, task.toolCallId);
+      const output = '{"output":"complete output","duration_ms":3,"exit_code":0}';
+      result.complete(ToolExecutionResult.text(output));
+      expect(await stop, isTrue);
+      await delivery.retry(sessionId);
+
+      final record = records.findTask(task.taskId)!;
+      expect(record.cancelReason, isNull);
+      final entry = appender.rows.single;
+      expect(
+        entry.content,
+        contains('Background task ${task.taskId} finished.'),
+      );
+      expect(entry.content, endsWith(output));
+      expect(wakes, ['background-wake:${task.taskId}']);
+    },
+  );
 
   test('releasing the cleanup handle skips it on cancel', () async {
     final task = register();
@@ -986,6 +1082,7 @@ class _CountingFailureRepository extends BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -1006,6 +1103,7 @@ class _FailThenRecoverRepository extends BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -1018,6 +1116,7 @@ class _FailThenRecoverRepository extends BackgroundToolTaskRepository {
       to: to,
       processFingerprint: processFingerprint,
       resultMessageId: resultMessageId,
+      cancelReason: cancelReason,
       deadlineAt: deadlineAt,
       at: at,
     );

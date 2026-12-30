@@ -1921,15 +1921,20 @@ void main() {
         );
         final runner = AgentRunner(adapter, registry, sessionManager);
 
-        final response = await runner.sendMessage('Continue');
+        Object? caught;
+        try {
+          await runner.sendMessage('Continue');
+        } catch (error) {
+          caught = error;
+        }
 
-        expect(response.finishReason, LLMFinishReason.incomplete);
+        expect(caught, isA<RuntimeRecoveryRequired>());
         expect(adapter.histories, hasLength(4));
         expect(
           runner.history.where(
             (message) => message.role == MessageRole.assistant,
           ),
-          hasLength(4),
+          isEmpty,
         );
       },
     );

@@ -14,7 +14,12 @@ contract as it is now, with the restart rules in one place.
   id. `BackgroundToolTaskRepository` is its only writer.
 - `ToolBackgroundRegistry` is the daemon-wide owner of the live tasks: each
   moved call's still-running future, its own `RunCancellationScope`, and its
-  hold on the session's busy projection. A call that stays in the foreground
+  hold on the session's busy projection. The hold belongs to a call while it
+  is still its turn's foreground work: a call started with `background: true`
+  never takes it, and a move releases it (an approval resume never retakes it
+  for a moved task), so a moved command leaves the session as free as a
+  background start and a message steers the running turn or starts one at once
+  when the session is idle. A call that stays in the foreground
   writes no record. When a moved task's process starts later (for example after
   a late permission answer or `background: true`), the registry persists the
   fingerprint to `background_tool_tasks` as soon as it arrives and skips
@@ -30,7 +35,21 @@ contract as it is now, with the restart rules in one place.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
-  round. The entry's message id is `background:<taskId>`. When an active turn
+  round. The entry's message id is `background:<taskId>`. One exception: a
+  task the user stopped (`cancel_reason = 'userStop'`, written with the
+  terminal record and known in memory from the settlement's cancellation
+  scope) is appended exactly like every other entry but earns no wake — the
+  model reads it with the next request, whatever starts that request, and a
+  message already queued is still drained. A model stop of its own task, a
+  self finish, a failure and a timeout keep their wake, and a round mixing a
+  user stop with any of those still wakes once. The winner between a natural
+  end and a stop is decided where the execution ends, not from the scope
+  reason read at settlement: a shell command that already exited on its own
+  keeps its result, its label and its wake even when Stop is pressed while
+  its output still drains (`background_terminal_status.dart`). A daemon
+  restart in the short moment between the press and the terminal record
+  still settles the row as interrupted and wakes, as before; the durable
+  cause only covers a restart after that record. When an active turn
   settles a task after the runner's last flush check, the turn's close hook
   (`SessionTurnExecutor` releases the run before the orchestrator's
   `onTurnComplete`/`onTurnClosed`) retries the kept delivery once after the

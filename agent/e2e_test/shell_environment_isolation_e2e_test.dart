@@ -46,34 +46,40 @@ void main() {
         ),
       );
 
-      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-      final port = probe.port;
-      await probe.close();
-      final daemon = await Process.start(
-        Platform.resolvedExecutable,
-        ['bin/daemon.dart'],
-        workingDirectory: Directory.current.path,
-        environment: {
-          ...Platform.environment,
-          'SANAD_HOME': home.path,
-          'SANAD_STATE_HOME': state.path,
-          'SANAD_E2E_TEST_MODE': 'true',
-          'ENABLE_GATEWAY': 'false',
-          'ENABLE_LOCAL_GATEWAY': 'true',
-          'LOCAL_GATEWAY_PORT': '$port',
-          'LLM_BASE_URL': 'http://127.0.0.1/e2e',
-          'LLM_MODEL': E2eFixtureAdapter.modelId,
-          'DUMP_REQUESTS': 'false',
-          'OPENAI_API_KEY': sentinel,
-          'SERPER_API_KEY': sentinel,
-          'SANAD_E2E_PROJECT_MARKER': 'developer-value',
+      final started = await startDaemonOnReservedLoopbackPort(
+        spawn: (port) async {
+          final process = await Process.start(
+            Platform.resolvedExecutable,
+            ['bin/daemon.dart'],
+            workingDirectory: Directory.current.path,
+            environment: {
+              ...Platform.environment,
+              'SANAD_HOME': home.path,
+              'SANAD_STATE_HOME': state.path,
+              'SANAD_E2E_TEST_MODE': 'true',
+              'ENABLE_GATEWAY': 'false',
+              'ENABLE_LOCAL_GATEWAY': 'true',
+              'LOCAL_GATEWAY_PORT': '$port',
+              'LLM_BASE_URL': 'http://127.0.0.1/e2e',
+              'LLM_MODEL': E2eFixtureAdapter.modelId,
+              'DUMP_REQUESTS': 'false',
+              'OPENAI_API_KEY': sentinel,
+              'SERPER_API_KEY': sentinel,
+              'SANAD_E2E_PROJECT_MARKER': 'developer-value',
+            },
+          );
+          return process;
         },
+        waitForHealth: (port, process) => waitForLocalGatewayHealth(
+          port: port,
+          sanadHomePath: home.path,
+          process: process,
+        ),
       );
-      unawaited(daemon.stdout.drain<void>());
-      unawaited(daemon.stderr.drain<void>());
+      final port = started.port;
+      final daemon = started.process;
       addTearDown(() => daemon.kill(ProcessSignal.sigkill));
 
-      await _waitForHealth(port, home.path);
       final socket = await connectAuthenticatedLocalGateway(
         port: port,
         sanadHomePath: home.path,
@@ -121,31 +127,4 @@ void main() {
     timeout: const Timeout(Duration(minutes: 2)),
     skip: Platform.isWindows ? 'uses the POSIX env command' : false,
   );
-}
-
-Future<void> _waitForHealth(int port, String sanadHomePath) async {
-  final client = HttpClient();
-  Object? lastError;
-  try {
-    for (var attempt = 0; attempt < 100; attempt++) {
-      try {
-        final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:$port/health'),
-        );
-        authorizeLocalGatewayTestRequest(request, sanadHomePath);
-        final response = await request.close();
-        final body = await response.transform(utf8.decoder).join();
-        if (response.statusCode == HttpStatus.ok &&
-            (jsonDecode(body) as Map<String, dynamic>)['status'] == 'ok') {
-          return;
-        }
-      } catch (error) {
-        lastError = error;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    }
-  } finally {
-    client.close(force: true);
-  }
-  throw StateError('Daemon health check failed: $lastError');
 }

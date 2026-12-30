@@ -146,10 +146,12 @@ class RunnerStreamCoordinator {
   }
 
   static bool hasPersistableAssistantState(Message message) {
+    if (ResponseContinuationCoordinator.isEmptyReply(message)) return false;
     return (message.content?.isNotEmpty ?? false) ||
         (message.toolCalls?.isNotEmpty ?? false) ||
         (message.thought?.isNotEmpty ?? false) ||
         (message.reasoning?.isNotEmpty ?? false) ||
+        ResponseContinuationCoordinator.hasMediaAnswer(message) ||
         message.providerState != null ||
         message.finishReason != LLMFinishReason.unknown;
   }
@@ -276,7 +278,6 @@ class RunnerStreamCoordinator {
     await host.admitTurnCapabilityProfile();
     host.turnRoute.applyTurnSwitchIfNeeded();
     final machineContinuation = host.machineContinuation;
-    if (machineContinuation) host.endMachineContinuation();
     if (!machineContinuation) {
       final hasPriorHistory = host.history.any(
         (message) => message.metadata?['root_precommitted'] != true,
@@ -322,6 +323,7 @@ class RunnerStreamCoordinator {
         }
       }
     } finally {
+      if (machineContinuation) host.endMachineContinuation();
       host.turnRoute.setTurnRequestId(null);
       host.endTurnCapabilityAdmission();
     }
@@ -424,6 +426,15 @@ class RunnerStreamCoordinator {
     StreamReservationHolder? streamReservationHolder,
   }) async* {
     continuation ??= ResponseContinuationCoordinator();
+    Stream<String> nextResponse() => streamNextResponse(
+      runtimeSystemPrompt: runtimeSystemPrompt,
+      onToolEvent: onToolEvent,
+      onSteerContinuation: onSteerContinuation,
+      continuation: continuation,
+      onThoughtDelta: onThoughtDelta,
+      onReasoningDelta: onReasoningDelta,
+      streamReservationHolder: streamReservationHolder,
+    );
     // Exactly one logical step continues a promoted batch, retries included.
     final promotedStep = _compaction.takePromotedBatchStep();
     if (!preserveModelStepId || host.currentModelStepId == null) {
@@ -769,6 +780,9 @@ class RunnerStreamCoordinator {
 
     if (host.admissionGate.stopRequested) return;
 
+    if (lastMessage == null && fullContent.isEmpty) {
+      lastMessage = Message(role: MessageRole.assistant);
+    }
     if (lastMessage != null) {
       if (lastMessage.metadata?[ToolCallLeak.causeMetadataKey] ==
           ToolCallLeak.causeMetadataValue) {
@@ -777,15 +791,7 @@ class RunnerStreamCoordinator {
         if (!continuation.claimLeakRetryFor(lastMessage)) {
           throw const ToolCallLeakException();
         }
-        yield* streamNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          onToolEvent: onToolEvent,
-          onSteerContinuation: onSteerContinuation,
-          continuation: continuation,
-          onThoughtDelta: onThoughtDelta,
-          onReasoningDelta: onReasoningDelta,
-          streamReservationHolder: streamReservationHolder,
-        );
+        yield* nextResponse();
         return;
       }
       if (lastMessage.toolCalls != null && lastMessage.toolCalls!.isNotEmpty) {
@@ -839,15 +845,7 @@ class RunnerStreamCoordinator {
         if (!continuation.claimMalformedToolContinuation(toolCalls)) {
           host.recoveryCoordinator.throwMalformedToolCallsExhausted();
         }
-        yield* streamNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          onToolEvent: onToolEvent,
-          onSteerContinuation: onSteerContinuation,
-          continuation: continuation,
-          onThoughtDelta: onThoughtDelta,
-          onReasoningDelta: onReasoningDelta,
-          streamReservationHolder: streamReservationHolder,
-        );
+        yield* nextResponse();
       } else {
         if (host.steerCoordinator.hasPendingSteers) {
           _settleProviderRequest();
@@ -855,47 +853,33 @@ class RunnerStreamCoordinator {
               .appendPendingSteersAsUserMessages(host.steerCallbacks);
           if (delivered > 0) {
             onSteerContinuation?.call();
-            yield* streamNextResponse(
-              runtimeSystemPrompt: runtimeSystemPrompt,
-              onToolEvent: onToolEvent,
-              onSteerContinuation: onSteerContinuation,
-              continuation: continuation,
-              onThoughtDelta: onThoughtDelta,
-              onReasoningDelta: onReasoningDelta,
-              streamReservationHolder: streamReservationHolder,
-            );
+            yield* nextResponse();
             return;
           }
         }
-        if (assistantMessage.finishReason == LLMFinishReason.incomplete &&
+        if (ResponseContinuationCoordinator.claimsContinuationBudget(
+              assistantMessage,
+            ) &&
             continuation.claimIncompleteContinuation()) {
           _settleProviderRequest();
-          yield* streamNextResponse(
-            runtimeSystemPrompt: runtimeSystemPrompt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            continuation: continuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-            streamReservationHolder: streamReservationHolder,
-          );
+          yield* nextResponse();
           return;
         }
-        // The answer is committed but a machine entry settled behind it: one
-        // more request reads the result instead of ending the turn blind.
-        if (host.hasPendingMachineEntries) {
+        final emptyDecision = continuation.claimEmptyReply(assistantMessage);
+        // An empty reply can trigger up to two more requests; a pending
+        // machine entry still takes its existing turn first.
+        if (host.hasPendingMachineEntries ||
+            emptyDecision == EmptyReplyDecision.retry) {
           _settleProviderRequest();
-          onSteerContinuation?.call();
-          yield* streamNextResponse(
-            runtimeSystemPrompt: runtimeSystemPrompt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            continuation: continuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-            streamReservationHolder: streamReservationHolder,
-          );
+          if (host.hasPendingMachineEntries) onSteerContinuation?.call();
+          yield* nextResponse();
           return;
+        }
+        if (emptyDecision == EmptyReplyDecision.exhausted) {
+          _settleProviderRequest();
+          host.recoveryCoordinator.failEmptyReply(
+            systemTurn: host.machineContinuation,
+          );
         }
         if (host.authoritativeRunId == null) {
           _settleProviderRequest();
@@ -927,28 +911,14 @@ class RunnerStreamCoordinator {
             .appendPendingSteersAsUserMessages(host.steerCallbacks);
         if (delivered > 0) {
           onSteerContinuation?.call();
-          yield* streamNextResponse(
-            runtimeSystemPrompt: runtimeSystemPrompt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-            streamReservationHolder: streamReservationHolder,
-          );
+          yield* nextResponse();
           return;
         }
       }
       if (host.hasPendingMachineEntries) {
         _settleProviderRequest();
         onSteerContinuation?.call();
-        yield* streamNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          onToolEvent: onToolEvent,
-          onSteerContinuation: onSteerContinuation,
-          onThoughtDelta: onThoughtDelta,
-          onReasoningDelta: onReasoningDelta,
-          streamReservationHolder: streamReservationHolder,
-        );
+        yield* nextResponse();
       }
     }
   }

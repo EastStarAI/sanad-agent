@@ -122,6 +122,7 @@ void main() {
     String taskId, {
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.done,
     String toolName = 'shell',
+    String? cancelReason,
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
@@ -132,11 +133,20 @@ void main() {
         runId: 'run-1',
         generation: 1,
         status: status,
+        cancelReason: cancelReason,
         movedAt: DateTime.utc(2026, 12, 23),
         createdAt: DateTime.utc(2026, 12, 23),
         updatedAt: DateTime.utc(2026, 12, 23),
       ),
     );
+  }
+
+  Future<BackgroundToolTask> userStoppedTask(String taskId) async {
+    final stopped = task(taskId);
+    await stopped.cancellationScope.cancel(
+      reason: RunCancellationReason.userStop,
+    );
+    return stopped;
   }
 
   for (final release in ['Stop', 'replacement', 'restored terminal']) {
@@ -679,6 +689,130 @@ void main() {
     expect(entry.content, contains('cancelled by the assistant'));
     expect(entry.content, isNot(contains('The user cancelled')));
     expect(entry.metadata?['background_task_status'], 'cancelled');
+    expect(
+      wakes,
+      ['background-wake:permission'],
+      reason: 'a model stop is not a user stop: it still wakes the Agent',
+    );
+  });
+
+  test('a user stop while idle writes the entry and wakes nothing', () async {
+    insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+    delivery.onTaskSettled(
+      await userStoppedTask('task-stopped'),
+      ToolExecutionResult.text('Command cancelled by user.', isError: true),
+      BackgroundToolTaskStatus.cancelled,
+    );
+    await delivery.retry(sessionId);
+
+    expect(fresh.rows, hasLength(1));
+    expect(fresh.rows.single.content, contains('cancelled by the user'));
+    expect(wakes, isEmpty, reason: 'the user stop starts no turn');
+    expect(drains, isEmpty);
+    expect(
+      persisted.backgroundTasks.unfinishedCountsForSession(sessionId),
+      (running: 0, awaiting: 0),
+      reason: 'no background pulse stays after the delivery',
+    );
+    expect(
+      persisted.backgroundTasks.findTask('task-stopped')?.status,
+      BackgroundToolTaskStatus.delivered,
+    );
+  });
+
+  test('one wake for a round with a user stop and a self finish', () async {
+    insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+    insertTask('task-done');
+    delivery.onTaskSettled(
+      await userStoppedTask('task-stopped'),
+      ToolExecutionResult.text('Command cancelled by user.', isError: true),
+      BackgroundToolTaskStatus.cancelled,
+    );
+    delivery.onTaskSettled(
+      task('task-done'),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await delivery.retry(sessionId);
+
+    expect(fresh.rows.map((row) => row.metadata?['message_id']), [
+      'background:task-stopped',
+      'background:task-done',
+    ]);
+    expect(
+      wakes,
+      ['background-wake:task-done'],
+      reason: 'the self finish still wakes once; the user stop adds none',
+    );
+  });
+
+  test(
+    'a user stop with a queued message drains the queue without a wake',
+    () async {
+      insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+      queued = true;
+      delivery.onTaskSettled(
+        await userStoppedTask('task-stopped'),
+        ToolExecutionResult.text('Command cancelled by user.', isError: true),
+        BackgroundToolTaskStatus.cancelled,
+      );
+      await delivery.retry(sessionId);
+
+      expect(fresh.rows, hasLength(1));
+      expect(drains, [sessionId], reason: 'the waiting message is sent');
+      expect(wakes, isEmpty);
+    },
+  );
+
+  test(
+    'a user stop recorded before a restart wakes nothing after it',
+    () async {
+      insertTask(
+        'task-stopped',
+        status: BackgroundToolTaskStatus.cancelled,
+        cancelReason: 'userStop',
+      );
+      final record = persisted.backgroundTasks.findTask('task-stopped')!;
+      expect(record.stoppedByUser, isTrue);
+      // The record-only carrier a restart delivery uses: no live scope
+      // reason, so only the durable record knows who stopped the task.
+      delivery.onTaskSettled(
+        BackgroundToolTask.fromRecord(record),
+        ToolExecutionResult.text('Command cancelled by user.', isError: true),
+        BackgroundToolTaskStatus.cancelled,
+      );
+      await delivery.retry(sessionId);
+
+      expect(fresh.rows, hasLength(1));
+      expect(fresh.rows.single.content, contains('cancelled by the user'));
+      expect(wakes, isEmpty);
+      expect(drains, isEmpty);
+    },
+  );
+
+  test('the next wake carries an earlier user-stop entry', () async {
+    insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+    insertTask('task-done');
+    delivery.onTaskSettled(
+      await userStoppedTask('task-stopped'),
+      ToolExecutionResult.text('Command cancelled by user.', isError: true),
+      BackgroundToolTaskStatus.cancelled,
+    );
+    await delivery.retry(sessionId);
+    expect(wakes, isEmpty);
+
+    delivery.onTaskSettled(
+      task('task-done'),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await delivery.retry(sessionId);
+
+    expect(fresh.rows.map((row) => row.metadata?['message_id']), [
+      'background:task-stopped',
+      'background:task-done',
+    ]);
+    expect(wakes, ['background-wake:task-done']);
   });
 
   for (final reason in [

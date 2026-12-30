@@ -2282,6 +2282,37 @@ void main() {
       }
     });
 
+    test('batch resize_window step reaches its extension', () async {
+      final fake = await _FakeDriverVm.start();
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {
+              'action': 'resize_window',
+              'width': 1200,
+              'height': 800,
+              'x': 40,
+              'y': 60,
+            },
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final call = fake.resizeWindowCalls.single;
+        expect(call['width'], '1200.0');
+        expect(call['height'], '800.0');
+        expect(call['x'], '40.0');
+        expect(call['y'], '60.0');
+      } finally {
+        await fake.close();
+      }
+    });
+
     test('batch find, drag, and texts steps reach their extensions', () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -3650,6 +3681,34 @@ void main() {
       );
     });
 
+    test('batch resize_window fields round-trip and reject bad sizes', () {
+      final resize = BatchStep.fromJson(const {
+        'action': 'resize_window',
+        'width': 1200,
+        'height': 800,
+        'x': 40,
+        'y': 60,
+      });
+      expect(resize.width, 1200.0);
+      expect(resize.height, 800.0);
+      expect(resize.x, 40.0);
+      expect(resize.y, 60.0);
+      expect(resize.toJson()['width'], 1200.0);
+      expect(resize.toJson()['height'], 800.0);
+
+      for (final bad in [
+        {'action': 'resize_window', 'width': 0, 'height': 800},
+        {'action': 'resize_window', 'width': 800, 'height': -1},
+        {'action': 'resize_window', 'width': 800},
+      ]) {
+        expect(
+          () => BatchStep.fromJson(bad),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
+    });
+
     test('batch find, drag, and texts fields round-trip within bounds', () {
       final drag = BatchStep.fromJson(const {
         'action': 'drag',
@@ -3764,6 +3823,9 @@ class _FakeDriverVm {
 
   /// Parameters of every `ext.sanad_client.drag` call, in order.
   final List<Map<String, dynamic>> dragCalls = [];
+
+  /// Parameters of every `ext.sanad_client.resize_window` call, in order.
+  final List<Map<String, dynamic>> resizeWindowCalls = [];
 
   /// Parameters of every `ext.sanad_client.scroll` call, in order.
   final List<Map<String, dynamic>> scrollRequests = [];
@@ -3940,6 +4002,7 @@ class _FakeDriverVm {
                     'ext.sanad_client.hover',
                     'ext.sanad_client.press_key',
                     'ext.sanad_client.drag',
+                    'ext.sanad_client.resize_window',
                   ]
                 : const ['ext.unrelated'],
           };
@@ -4078,6 +4141,15 @@ class _FakeDriverVm {
             'dy': dy,
             'duration_ms':
                 int.tryParse(params['duration_ms'] as String? ?? '') ?? 300,
+          };
+        case 'ext.sanad_client.resize_window':
+          resizeWindowCalls.add(Map<String, dynamic>.from(params));
+          response['result'] = {
+            'status': 'ok',
+            'x': double.tryParse(params['x'] ?? '') ?? 0,
+            'y': double.tryParse(params['y'] ?? '') ?? 0,
+            'width': double.tryParse(params['width'] ?? '') ?? 0,
+            'height': double.tryParse(params['height'] ?? '') ?? 0,
           };
         case 'ext.sanad_client.hover':
           rpcOrder.add('hover');

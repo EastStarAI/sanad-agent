@@ -754,8 +754,10 @@ running Agent still held the pre-rename build.
 `status` performs discovery, reads the lease, and prints the projection. It never
 starts, stops, restarts, repairs, or prepares anything. Before this contract, a
 stale prepared runtime CLI triggered a hidden `auto-setup` during `status`; the
-wrappers now fail with `Project runtime is stale. Run: sanad-dev setup` and leave
-the environment untouched. Only `setup`, `run`, and `switch` prepare the runtime.
+wrappers now fail with `Project runtime is stale for <project directory>. Run:
+sanad-dev setup` and leave the environment untouched; the message names the
+project folder the wrapper resolved so a command run from the wrong checkout or
+worktree is visible in the error itself. Only `setup`, `run`, and `switch` prepare the runtime.
 
 `status`, `stop`, and `logs` are read-only observation commands, so they are the
 exception: when the prepared runtime CLI is stale they still run the last prepared
@@ -1098,6 +1100,15 @@ verification commands (`git -C <repo> rev-parse HEAD`, `sanad-dev status`, bound
 Agent/Client logs).
 
 ### Restart build guard
+
+A managed Client `restart client` or `reload client` only writes `R` or `r` to the
+owning Flutter process and returns as soon as the launcher flushes it; the build
+or hot reload continues inside Flutter. The command therefore prints plainly that
+it did not wait for the rebuild to finish and points at
+`sanad-dev logs client --port <selected VM service port>`, so a caller never
+mistakes acceptance for a live new build, sees the exact Client that accepted the
+key even when an explicit `--port` selected a non-default Client, and does not
+edit source while a rebuild is in flight.
 
 `restart client`, `reload client`, `restart agent`, and the restart actions of
 `apply` first check for a foreign build or test in the same worktree: one `ps`

@@ -47,6 +47,8 @@ class RecoveryNoticeCopy {
         return 'Runtime error';
       case RuntimeFailureReason.storageFull:
         return 'Storage full';
+      case RuntimeFailureReason.emptyReply:
+        return 'Empty reply';
       case RuntimeFailureReason.unknown:
         return '${p}Error';
     }
@@ -91,6 +93,8 @@ class RecoveryNoticeCopy {
       case RuntimeFailureReason.storageFull:
         return 'The local disk is full, so this turn could not be saved. '
             'Free disk space, then retry.';
+      case RuntimeFailureReason.emptyReply:
+        return 'The model returned an empty reply. Retry to continue.';
       case RuntimeFailureReason.unknown:
         return 'An unexpected error occurred.';
     }
