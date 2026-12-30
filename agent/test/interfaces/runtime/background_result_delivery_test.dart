@@ -1161,6 +1161,56 @@ void main() {
       expect(status(), ScheduledTaskRunStatus.succeeded);
     });
 
+    for (final finishedFirst in [true, false]) {
+      test(
+        'idle batch finished + user-stopped, ${finishedFirst ? 'finished' : 'stopped'} first: one notification at wake end',
+        () async {
+          insertTask('task-f', attribution: scheduled);
+          insertTask(
+            'task-s',
+            status: BackgroundToolTaskStatus.cancelled,
+            cancelReason: 'userStop',
+            attribution: scheduled,
+          );
+          final stopped = task('task-s', attribution: scheduled);
+          await stopped.cancellationScope.cancel(
+            reason: RunCancellationReason.userStop,
+          );
+          void settleFinished() => realDelivery.onTaskSettled(
+            task('task-f', attribution: scheduled),
+            ToolExecutionResult.text('done'),
+            BackgroundToolTaskStatus.done,
+          );
+          void settleStopped() => realDelivery.onTaskSettled(
+            stopped,
+            ToolExecutionResult.text('cancelled', isError: true),
+            BackgroundToolTaskStatus.cancelled,
+          );
+          if (finishedFirst) {
+            settleFinished();
+            settleStopped();
+          } else {
+            settleStopped();
+            settleFinished();
+          }
+          await realDelivery.retry(sessionId);
+
+          expect(wakes, ['background-wake:task-f']);
+          expect(
+            kinds(),
+            isEmpty,
+            reason: 'the wake-carried run must survive the batch',
+          );
+          expect(status(), ScheduledTaskRunStatus.running);
+
+          startTurn(scheduled);
+          endTurn(scheduled, WorkNotificationOutcome.completed);
+          expect(kinds(), ['scheduled_result']);
+          expect(status(), ScheduledTaskRunStatus.succeeded);
+        },
+      );
+    }
+
     test('Stop on the wake turn closes the run, no notification', () async {
       insertTask('task-x', attribution: scheduled);
       realDelivery.onTaskSettled(
