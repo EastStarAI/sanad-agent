@@ -1,7 +1,7 @@
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
-import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 
@@ -23,10 +23,11 @@ void notifyWorkTurnEnded({
             ? event.runId!.trim()
             : 'turn:${DateTime.now().microsecondsSinceEpoch}')
       : requestId;
-  final runCommand =
-      turnRequest.metadata[runCommandTurnMetadataKey] == true ||
-      runCommandMarkerInEventMetadata(event.metadata) ||
-      runCommandMarkerInEventMetadata(turnRequest.metadata);
+  final attribution = WorkNotificationAttribution.resolve(
+    eventMetadata: event.metadata,
+    requestMetadata: turnRequest.metadata,
+    cronPlatform: event.platformId == 'cron',
+  );
   final origin =
       event.origin ??
       (getIt.isRegistered<PlatformRuntimeBridge>()
@@ -36,8 +37,7 @@ void notifyWorkTurnEnded({
     sessionId: event.sessionId,
     requestId: effectiveRequestId,
     outcome: outcome,
-    isScheduled: event.platformId == 'cron',
-    runCommand: runCommand,
+    attribution: attribution,
     origin: origin,
   );
 }

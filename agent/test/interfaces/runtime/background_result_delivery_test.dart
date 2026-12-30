@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
@@ -53,6 +54,8 @@ void main() {
   late Map<String, void Function()> compactionRetries;
   late List<CanonicalEvent> published;
   late List<String> settledNotifications;
+  late List<WorkNotificationAttribution> settledAttributions;
+  late List<WorkNotificationAttribution> wakeAttributions;
   late BackgroundResultDeliveryService delivery;
   late int serializationRuns;
   void Function()? onWake;
@@ -74,6 +77,8 @@ void main() {
     compactionRetries = {};
     published = [];
     settledNotifications = [];
+    settledAttributions = [];
+    wakeAttributions = [];
     onWake = null;
     delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
@@ -87,16 +92,23 @@ void main() {
       isCompacting: (_) => compacting,
       hasQueued: (_) => queued,
       drainQueue: drains.add,
-      startWake: (session, wakeId) async {
+      startWake: (session, wakeId, attribution) async {
         onWake?.call();
         wakes.add(wakeId);
+        wakeAttributions.add(attribution);
       },
       retryAfterCompaction: (session, retry) =>
           compactionRetries[session] = retry,
       publishFamilyEvent: published.add,
       onTaskSettledNotification:
-          ({required String sessionId, required String taskId}) =>
-              settledNotifications.add('$sessionId:$taskId'),
+          ({
+            required String sessionId,
+            required String taskId,
+            required WorkNotificationAttribution attribution,
+          }) {
+            settledNotifications.add('$sessionId:$taskId');
+            settledAttributions.add(attribution);
+          },
     );
   });
 
@@ -106,6 +118,7 @@ void main() {
     String taskId, {
     String toolName = 'shell',
     Map<String, dynamic> arguments = const {'command': 'echo hi'},
+    WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
   }) => BackgroundToolTask(
     taskId: taskId,
     sessionId: sessionId,
@@ -118,7 +131,9 @@ void main() {
       runId: 'run-1',
       workItemId: 'work-1',
       generation: 1,
+      attribution: attribution,
     ),
+    attribution: attribution,
     startedAt: DateTime.utc(2026, 12, 23),
     arguments: arguments,
   );
@@ -534,7 +549,7 @@ void main() {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, wakeId) async => restartedWakes.add(wakeId),
+      startWake: (_, wakeId, _) async => restartedWakes.add(wakeId),
       retryAfterCompaction: (_, _) {},
     );
     restarted.onTaskSettled(
@@ -818,6 +833,22 @@ void main() {
       'background:task-done',
     ]);
     expect(wakes, ['background-wake:task-done']);
+  });
+
+  test('settlement and wake carry the originating work attribution', () async {
+    insertTask('task-cli');
+    delivery.onTaskSettled(
+      task('task-cli', attribution: WorkNotificationAttribution.cli),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await delivery.retry(sessionId);
+
+    expect(settledAttributions, hasLength(1));
+    expect(settledAttributions.single.isCli, isTrue);
+    expect(wakes, ['background-wake:task-cli']);
+    expect(wakeAttributions, hasLength(1));
+    expect(wakeAttributions.single.isCli, isTrue);
   });
 
   test('a background task stopped by the user requests no done notification', () async {

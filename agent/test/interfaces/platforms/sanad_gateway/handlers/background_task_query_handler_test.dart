@@ -179,7 +179,7 @@ void main() {
       isCompacting: (_) => true,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, _) async {},
+      startWake: (_, _, _) async {},
       retryAfterCompaction: (_, _) {},
     );
     final query = BackgroundTaskQueryHandler(

@@ -9,6 +9,7 @@ import 'package:sanad_agent/capabilities/tools/tool_execution_outcome.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
@@ -48,6 +49,7 @@ void main() {
   late Set<int> alreadyExitedPids;
   late Set<int> unverifiedPids;
   late List<String> wakes;
+  late List<WorkNotificationAttribution> settledAttributions;
   late bool wakeError;
   late bool sessionBusy;
   late bool queuedEvents;
@@ -70,6 +72,7 @@ void main() {
     alreadyExitedPids = {};
     unverifiedPids = {};
     wakes = [];
+    settledAttributions = [];
     wakeError = false;
     sessionBusy = false;
     queuedEvents = false;
@@ -85,10 +88,16 @@ void main() {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, _) async {
+      startWake: (_, _, _) async {
         if (wakeError) throw StateError('wake failed');
       },
       retryAfterCompaction: (_, _) {},
+      onTaskSettledNotification:
+          ({
+            required String sessionId,
+            required String taskId,
+            required WorkNotificationAttribution attribution,
+          }) => settledAttributions.add(attribution),
     );
     reconciler = BackgroundTaskRestartReconciler(
       repository: () => persisted.backgroundTasks,
@@ -96,7 +105,7 @@ void main() {
       activeWorkItemFor: (session) => persisted.findActiveWorkItem(session),
       listSuspendedCheckpoints: () async => checkpoints,
       historyFor: (session) => histories[session] ?? const [],
-      startWake: (session, wakeId) async {
+      startWake: (session, wakeId, _) async {
         if (wakeError) throw StateError('wake failed');
         wakes.add('$session:$wakeId');
       },
@@ -194,6 +203,22 @@ void main() {
     final record = persisted.backgroundTasks.findTask('task-1')!;
     expect(record.status, BackgroundToolTaskStatus.delivered);
     expect(record.resultMessageId, 'background:task-1');
+  });
+
+  test('replay settlement is silenced so a restart never re-announces', () async {
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
+    );
+
+    await reconcile();
+
+    // The entry is still delivered; only the announcement is silenced.
+    expect(appender.rows, hasLength(1));
+    expect(settledAttributions, hasLength(1));
+    expect(settledAttributions.single.notifyEnabled, isFalse);
+    expect(settledAttributions.single.suppressesNotifications, isTrue);
   });
 
   test('an unconfirmed cleanup is not reported as a termination', () async {

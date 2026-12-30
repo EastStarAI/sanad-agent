@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
@@ -214,20 +215,37 @@ void main() {
     });
 
     test('CLI runs and scheduled turns never notify from the shared turn path', () {
-      for (final caseArgs in <({bool runCommand, bool isScheduled})>[
-        (runCommand: true, isScheduled: false),
-        (runCommand: false, isScheduled: true),
+      for (final attribution in <WorkNotificationAttribution>[
+        WorkNotificationAttribution.cli,
+        WorkNotificationAttribution.scheduled(scheduleId: 'sched-1'),
+        WorkNotificationAttribution.user.silenced(),
       ]) {
         final harness = _Harness();
         harness.producer.onTurnEnded(
           sessionId: 'session-1',
           requestId: 'turn-1',
           outcome: WorkNotificationOutcome.completed,
-          runCommand: caseArgs.runCommand,
-          isScheduled: caseArgs.isScheduled,
+          attribution: attribution,
           origin: _Harness.origin,
         );
-        expect(harness.dispatches, isEmpty);
+        expect(harness.dispatches, isEmpty, reason: '$attribution');
+      }
+    });
+
+    test('a CLI or scheduled origin never announces its settled background task', () {
+      for (final attribution in <WorkNotificationAttribution>[
+        WorkNotificationAttribution.cli,
+        WorkNotificationAttribution.scheduled(scheduleId: 'sched-1'),
+        WorkNotificationAttribution.user.silenced(),
+      ]) {
+        final harness = _Harness()..enableBackgroundTaskDone(_desktopInstance);
+        harness.busy = true;
+        harness.producer.onBackgroundTaskSettled(
+          sessionId: 'session-1',
+          taskId: 'task-1',
+          attribution: attribution,
+        );
+        expect(harness.dispatches, isEmpty, reason: '$attribution');
       }
     });
 

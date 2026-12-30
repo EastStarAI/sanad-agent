@@ -16,6 +16,7 @@ import 'background_terminal_status.dart';
 import 'background_tool_task.dart';
 import 'run_cancellation_scope.dart';
 import 'session_busy_projection.dart';
+import 'work_notification_attribution.dart';
 
 export 'background_tool_task.dart';
 
@@ -81,6 +82,7 @@ class ToolBackgroundRegistry {
     bool startedInBackground = false,
     bool allowMove = true,
     List<String> notes = const [],
+    WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
   }) {
     final task = BackgroundToolTask(
       taskId: _uuid.v4(),
@@ -94,7 +96,9 @@ class ToolBackgroundRegistry {
         runId: runId,
         workItemId: workItemId,
         generation: generation,
+        attribution: attribution,
       ),
+      attribution: attribution,
       startedAt: startedAt ?? _clock(),
       arguments: toolCall.arguments,
       startedInBackground: startedInBackground,
@@ -137,7 +141,12 @@ class ToolBackgroundRegistry {
         runId: record.runId,
         workItemId: null,
         generation: record.generation,
+        attribution: record.attribution ?? WorkNotificationAttribution.user,
+        restoredReason: RunCancellationReason.values
+            .where((reason) => reason.name == record.cancelReason)
+            .firstOrNull,
       ),
+      attribution: record.attribution ?? WorkNotificationAttribution.user,
       startedAt: record.createdAt,
       arguments: arguments,
       // Restored background approvals run detached from any turn work item.
@@ -523,6 +532,7 @@ class ToolBackgroundRegistry {
       startedInBackground: allowMove && effectiveOptions.startsInBackground,
       allowMove: allowMove,
       notes: effectiveOptions.notes,
+      attribution: runScope.attribution,
     );
     final runHandle = runScope.register(
       'background_task:${task.taskId}',
@@ -744,6 +754,9 @@ class ToolBackgroundRegistry {
         movedAt: movedAt,
         deadlineAt: deadlineAt,
         processFingerprint: fingerprint,
+        attribution: task.attribution.isDefaultUser
+            ? null
+            : task.attribution,
         createdAt: movedAt,
         updatedAt: movedAt,
       ),

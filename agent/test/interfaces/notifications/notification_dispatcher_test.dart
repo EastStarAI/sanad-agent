@@ -829,4 +829,75 @@ void main() {
       expect(harness.dispatches.single.sessionId, 'session-2');
     });
   });
+
+  group('default-off kinds reach only explicitly opted-in devices', () {
+    void optIn(_Harness harness, String instanceId) {
+      harness.profiles.register(
+        clientInstanceId: instanceId,
+        notifications: const {
+          'kinds': {'background_task_done': 'on'},
+        },
+      );
+    }
+
+    String? targetOf(_Harness harness, int index) =>
+        (harness.notificationOf(harness.dispatches[index])['target']
+            as Map)['client_instance_id'] as String?;
+
+    test('origin step and escalation never leave the opted-in origin', () {
+      final harness = _Harness(
+        attached: {_desktopInstance, _phoneInstance},
+      );
+      optIn(harness, _desktopInstance);
+      // The phone is registered but never chose this kind.
+      harness.profiles.register(clientInstanceId: _phoneInstance);
+
+      harness.dispatcher.onAskCreated(
+        ask: _ask(kind: NotificationKind.backgroundTaskDone),
+        origin: _Harness.origin,
+      );
+
+      expect(harness.dispatches, hasLength(1));
+      expect(targetOf(harness, 0), _desktopInstance);
+
+      harness.timers.fireAll();
+
+      expect(harness.dispatches, hasLength(2));
+      expect(targetOf(harness, 1), _desktopInstance);
+    });
+
+    test('non-opted-in origin falls to the opted-in set at the first step', () {
+      final harness = _Harness(
+        attached: {_desktopInstance, _phoneInstance},
+      );
+      harness.profiles.register(clientInstanceId: _desktopInstance);
+      optIn(harness, _phoneInstance);
+
+      harness.dispatcher.onAskCreated(
+        ask: _ask(kind: NotificationKind.backgroundTaskDone),
+        origin: _Harness.origin,
+      );
+
+      expect(harness.dispatches, hasLength(1));
+      expect(targetOf(harness, 0), _phoneInstance);
+      // No account-wide timer may follow either.
+      harness.timers.fireAll();
+      expect(harness.dispatches, hasLength(1));
+    });
+
+    test('without an origin only opted-in instances are addressed', () {
+      final harness = _Harness(
+        attached: {_desktopInstance, _phoneInstance},
+      );
+      harness.profiles.register(clientInstanceId: _desktopInstance);
+      optIn(harness, _phoneInstance);
+
+      harness.dispatcher.onAskCreated(
+        ask: _ask(kind: NotificationKind.backgroundTaskDone),
+      );
+
+      expect(harness.dispatches, hasLength(1));
+      expect(targetOf(harness, 0), _phoneInstance);
+    });
+  });
 }

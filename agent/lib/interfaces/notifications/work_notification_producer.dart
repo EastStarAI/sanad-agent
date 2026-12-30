@@ -7,11 +7,11 @@
 /// stopped turns) live in one place instead of in each producer.
 library;
 
+import '../../engine/runtime/work_notification_attribution.dart';
 import '../models/delivery/models.dart';
 import 'notification_ask.dart';
 import 'notification_dispatcher.dart';
 import 'notification_kind.dart';
-import 'session_notification_switch.dart';
 
 /// How one normal turn ended.
 enum WorkNotificationOutcome {
@@ -49,19 +49,18 @@ class WorkNotificationProducer {
 
   /// Decides the one notification for a finished turn.
   ///
-  /// [isScheduled] is true for a cron turn, whose dedicated observer decides
-  /// `scheduled_result` or `failed` instead. [runCommand] is true when the turn
-  /// came from `sanad run`, which never notifies. A muted conversation is
-  /// filtered by the dispatcher; a stopped turn never reaches this method.
+  /// [attribution] carries the work's origin: a CLI turn and a cron turn never
+  /// notify here (the schedule observer owns its dedicated copy). A muted
+  /// conversation is filtered by the dispatcher; a stopped turn never reaches
+  /// this method.
   void onTurnEnded({
     required String sessionId,
     required String requestId,
     required WorkNotificationOutcome outcome,
-    bool isScheduled = false,
-    bool runCommand = false,
+    WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
     OriginContext? origin,
   }) {
-    if (isScheduled || runCommand) return;
+    if (attribution.suppressesNotifications) return;
     if (outcome == WorkNotificationOutcome.completed && _workContinues(sessionId)) {
       return;
     }
@@ -80,11 +79,15 @@ class WorkNotificationProducer {
   ///
   /// It is raised only while the work continues; when the task was the last
   /// unit of work, the turn/wake that finishes the conversation owns the
-  /// `completed` notification instead.
+  /// `completed` notification instead. [attribution] is the origin of the
+  /// work that started the task, so a delegated or scheduled task never
+  /// announces as an ordinary background task.
   void onBackgroundTaskSettled({
     required String sessionId,
     required String taskId,
+    WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
   }) {
+    if (attribution.suppressesNotifications) return;
     final continues = _isSessionBusy(sessionId) ||
         _hasQueuedEvents(sessionId) ||
         _hasRunningBackgroundTasks(sessionId);
@@ -138,6 +141,3 @@ class WorkNotificationProducer {
   }
 }
 
-/// Whether turn metadata marks a delegated `sanad run` turn.
-bool isRunCommandTurnMetadata(Map<String, dynamic>? metadata) =>
-    metadata?[runCommandTurnMetadataKey] == true;

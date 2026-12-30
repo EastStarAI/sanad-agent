@@ -7,6 +7,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -19,7 +20,11 @@ typedef ProcessTreeTerminator =
 
 /// Starts the machine continuation turn of an already delivered entry.
 typedef BackgroundWakeStarter =
-    Future<void> Function(String sessionId, String wakeId);
+    Future<void> Function(
+      String sessionId,
+      String wakeId,
+      WorkNotificationAttribution attribution,
+    );
 
 /// Settles the durable background records left by a daemon that exited.
 ///
@@ -265,6 +270,8 @@ class BackgroundTaskRestartReconciler {
       await _startWake(
         record.sessionId,
         'background-wake:${record.taskId}',
+        // A restart replay never announces again, whatever the origin was.
+        (record.attribution ?? WorkNotificationAttribution.user).silenced(),
       );
     } catch (error) {
       _logger.warning(
@@ -354,23 +361,34 @@ class BackgroundTaskRestartReconciler {
 
   /// The live-task shape the delivery owner reads: identity and arguments.
   /// Nothing here owns a process or a cancellation; the task is already dead.
-  BackgroundToolTask _carrier(BackgroundToolTaskRecord record) =>
-      BackgroundToolTask(
-        taskId: record.taskId,
+  BackgroundToolTask _carrier(BackgroundToolTaskRecord record) {
+    // Replay carrier: silenced so settlement never re-announces after a
+    // restart, and carrying the durable cancel reason so a user stop
+    // recovered here is still a stop, never a fresh completed task.
+    final attribution =
+        (record.attribution ?? WorkNotificationAttribution.user).silenced();
+    return BackgroundToolTask(
+      taskId: record.taskId,
+      sessionId: record.sessionId,
+      toolCallId: record.toolCallId,
+      toolName: record.toolName,
+      runId: record.runId,
+      generation: record.generation,
+      cancellationScope: RunCancellationScope(
         sessionId: record.sessionId,
-        toolCallId: record.toolCallId,
-        toolName: record.toolName,
         runId: record.runId,
+        workItemId: null,
         generation: record.generation,
-        cancellationScope: RunCancellationScope(
-          sessionId: record.sessionId,
-          runId: record.runId,
-          workItemId: null,
-          generation: record.generation,
-        ),
-        startedAt: record.createdAt,
-        arguments: _argumentsFor(record),
-      );
+        attribution: attribution,
+        restoredReason: RunCancellationReason.values
+            .where((reason) => reason.name == record.cancelReason)
+            .firstOrNull,
+      ),
+      attribution: attribution,
+      startedAt: record.createdAt,
+      arguments: _argumentsFor(record),
+    );
+  }
 
   /// The call's input arguments from the durable conversation, so the entry
   /// keeps its command line. The record stores no arguments of its own.

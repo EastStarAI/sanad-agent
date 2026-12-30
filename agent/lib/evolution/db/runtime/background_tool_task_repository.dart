@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../../engine/runtime/work_notification_attribution.dart';
 import '../agent_state_database.dart';
 import '../suspended_checkpoint_repository.dart';
 
@@ -68,6 +69,11 @@ class BackgroundToolTaskRecord {
   /// Who stopped a `cancelled` task, as the engine cancellation-reason name;
   /// null for every other outcome and for rows written before the column.
   final String? cancelReason;
+
+  /// The originating work's attribution at move time, so settlement, wake, and
+  /// a restored task keep the CLI or schedule eligibility. Null is ordinary
+  /// user work.
+  final WorkNotificationAttribution? attribution;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -84,6 +90,7 @@ class BackgroundToolTaskRecord {
     this.processFingerprint,
     this.resultMessageId,
     this.cancelReason,
+    this.attribution,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -121,6 +128,11 @@ class BackgroundToolTaskRecord {
           : _decodeMap(fingerprint),
       resultMessageId: row['result_message_id'] as String?,
       cancelReason: row['cancel_reason'] as String?,
+      attribution: WorkNotificationAttribution.fromMetadata({
+        workNotificationAttributionMetadataKey: row['work_attribution'] == null
+            ? null
+            : _decodeMap(row['work_attribution'] as String),
+      }),
       createdAt: DateTime.parse(row['created_at'] as String),
       updatedAt: DateTime.parse(row['updated_at'] as String),
     );
@@ -133,6 +145,7 @@ class BackgroundToolTaskRecord {
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
     String? cancelReason,
+    WorkNotificationAttribution? attribution,
     DateTime? updatedAt,
   }) => BackgroundToolTaskRecord(
     taskId: taskId,
@@ -147,6 +160,7 @@ class BackgroundToolTaskRecord {
     processFingerprint: processFingerprint ?? this.processFingerprint,
     resultMessageId: resultMessageId ?? this.resultMessageId,
     cancelReason: cancelReason ?? this.cancelReason,
+    attribution: attribution ?? this.attribution,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -241,8 +255,8 @@ class BackgroundToolTaskRepository {
       INSERT INTO $tableName (
         task_id, session_id, tool_call_id, tool_name, run_id, generation,
         status, moved_at, deadline_at, process_fingerprint, result_message_id,
-        cancel_reason, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cancel_reason, work_attribution, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
       [
         record.taskId,
@@ -259,6 +273,9 @@ class BackgroundToolTaskRepository {
             : jsonEncode(record.processFingerprint),
         record.resultMessageId,
         record.cancelReason,
+        record.attribution == null
+            ? null
+            : jsonEncode(record.attribution!.toJson()),
         record.createdAt.toUtc().toIso8601String(),
         record.updatedAt.toUtc().toIso8601String(),
       ],

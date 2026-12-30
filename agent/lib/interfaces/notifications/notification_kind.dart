@@ -113,6 +113,13 @@ final class NotificationKind {
   /// Whether this kind is enabled for a device that never chose otherwise.
   bool get isEnabledByDefault => !defaultDisabledKinds.contains(value);
 
+  /// Whether this kind may reach only devices that explicitly opted in.
+  ///
+  /// Unlike ordinary kinds, a default-off kind must never use an account-wide
+  /// delivery step: an unregistered, older, or defaulted device has not made
+  /// that choice.
+  bool get requiresExplicitDeviceOptIn => defaultDisabledKinds.contains(value);
+
   /// Whether the run is blocked on the user, so the notification represents an
   /// ask that a resolution or an answer ends.
   bool get isAsk => this == permissionRequest || this == userQuestion;

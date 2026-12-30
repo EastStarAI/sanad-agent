@@ -5,6 +5,7 @@
 library;
 
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
@@ -43,6 +44,7 @@ void main() {
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running,
     Map<String, dynamic>? fingerprint,
     String? forSession,
+    WorkNotificationAttribution? attribution,
   }) {
     final now = DateTime.utc(2026, 12, 23, 10, sequence++);
     return BackgroundToolTaskRecord(
@@ -55,6 +57,7 @@ void main() {
       status: status,
       movedAt: now,
       processFingerprint: fingerprint,
+      attribution: attribution,
       createdAt: now,
       updatedAt: now,
     );
@@ -86,6 +89,79 @@ void main() {
     expect(read.resultMessageId, isNull);
     expect(read.createdAt, written.createdAt);
     expect(read.updatedAt, written.updatedAt);
+  });
+
+  test('the originating work attribution round-trips', () {
+    tasks.insertTask(
+      record(
+        taskId: 'task-attributed',
+        attribution: WorkNotificationAttribution.scheduled(
+          scheduleId: 'sch-9',
+          scheduleRunId: 'run-9',
+        ),
+      ),
+    );
+
+    final read = tasks.findTask('task-attributed')!;
+    expect(read.attribution?.isScheduled, isTrue);
+    expect(read.attribution?.scheduleId, 'sch-9');
+    expect(read.attribution?.scheduleRunId, 'run-9');
+    expect(read.attribution?.suppressesNotifications, isTrue);
+
+    tasks.insertTask(record(taskId: 'task-ordinary', toolCallId: 'call-2'));
+    expect(tasks.findTask('task-ordinary')!.attribution, isNull);
+  });
+
+  test('a legacy table without work_attribution migrates and reads null', () {
+    state.db.execute('DROP TABLE IF EXISTS background_tool_tasks');
+    state.db.execute('''
+      CREATE TABLE background_tool_tasks (
+        task_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        tool_call_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        moved_at TEXT,
+        deadline_at TEXT,
+        process_fingerprint TEXT,
+        result_message_id TEXT,
+        cancel_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
+      )
+    ''');
+    state.db.execute(
+      '''
+      INSERT INTO background_tool_tasks (
+        task_id, session_id, tool_call_id, tool_name, run_id, generation,
+        status, moved_at, created_at, updated_at
+      ) VALUES ('task-legacy', ?, 'call-legacy', 'shell_execute', 'run-0', 1,
+        'running', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:00.000Z')
+      ''',
+      [sessionId],
+    );
+
+    final migrated = PersistedRuntimeStateRepository.fromState(
+      AgentStateDatabase.fromConnection(state.db),
+    ).backgroundTasks;
+
+    final legacy = migrated.findTask('task-legacy')!;
+    expect(legacy.attribution, isNull);
+    migrated.insertTask(
+      record(
+        taskId: 'task-after-migration',
+        toolCallId: 'call-2',
+        attribution: WorkNotificationAttribution.cli,
+      ),
+    );
+    expect(
+      migrated.findTask('task-after-migration')!.attribution?.isCli,
+      isTrue,
+    );
   });
 
   test('a cancelled transition records who stopped the task', () {

@@ -184,6 +184,24 @@ class ClientInstanceProfiles {
       profileFor(clientInstanceId)?.preferences.allowsKind(kind) ??
       kind.isEnabledByDefault;
 
+  /// Whether [clientInstanceId] explicitly opted into a default-off [kind].
+  ///
+  /// Only a registered, notifiable device whose own declaration turns this
+  /// kind on qualifies. An unregistered, older, or defaulted device never does.
+  bool explicitlyOptedIn(String? clientInstanceId, NotificationKind kind) {
+    final profile = profileFor(clientInstanceId);
+    if (profile == null || !profile.canNotify) return false;
+    return profile.preferences.enabled &&
+        profile.preferences.enabledKinds.contains(kind.value) &&
+        !profile.preferences.mutedKinds.contains(kind.value);
+  }
+
+  /// Every registered, notifiable instance that explicitly opted into [kind].
+  List<String> explicitlyOptedInInstances(NotificationKind kind) => [
+    for (final entry in _profiles.entries)
+      if (explicitlyOptedIn(entry.key, kind)) entry.key,
+  ]..sort();
+
   /// The urgency to dispatch [kind] to [clientInstanceId] with.
   ///
   /// The Agent's own decision is the ceiling for a device with no declaration,

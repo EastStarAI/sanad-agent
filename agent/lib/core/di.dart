@@ -50,6 +50,7 @@ import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
@@ -260,11 +261,16 @@ void setupDI() {
         getIt<GatewayManager>().publishFamilyEvent(event);
       },
       onTaskSettledNotification:
-          ({required String sessionId, required String taskId}) {
+          ({
+            required String sessionId,
+            required String taskId,
+            required WorkNotificationAttribution attribution,
+          }) {
             if (!getIt.isRegistered<WorkNotificationProducer>()) return;
             getIt<WorkNotificationProducer>().onBackgroundTaskSettled(
               sessionId: sessionId,
               taskId: taskId,
+              attribution: attribution,
             );
           },
     ),
@@ -334,8 +340,12 @@ void setupDI() {
           ? getIt<SuspendedCheckpointStore>().listRecoverable()
           : Future<List<SuspendedCheckpoint>>.value(const []),
       historyFor: (sessionId) => getIt<SessionManager>().getMessages(sessionId),
-      startWake: (sessionId, wakeId) =>
-          getIt<SessionRunOrchestrator>().startBackgroundWake(sessionId, wakeId),
+      startWake: (sessionId, wakeId, attribution) =>
+          getIt<SessionRunOrchestrator>().startBackgroundWake(
+            sessionId,
+            wakeId,
+            attribution,
+          ),
       isSessionBusy: (sessionId) =>
           getIt<SessionRunOrchestrator>().isSessionBusy(sessionId),
       hasQueuedEvents: (sessionId) =>

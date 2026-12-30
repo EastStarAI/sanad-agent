@@ -185,6 +185,15 @@ class NotificationDispatcher {
         isAsk: isAsk,
       );
       _pending[key] = pending;
+      if (pending.ask.kind.requiresExplicitDeviceOptIn) {
+        _dispatchExplicitOptInOrOrigin(
+          pending,
+          key,
+          resolvedOrigin,
+          plan,
+        );
+        return;
+      }
       _publishDispatch(pending, plan.step, plan.target);
       if (!plan.armEscalation) return;
       pending.timer = _timerFactory(escalationDelay, () => _escalate(key));
@@ -372,12 +381,63 @@ class NotificationDispatcher {
     );
   }
 
+  /// Dispatches a default-off kind without ever using an account-wide step.
+  ///
+  /// A reachable origin that explicitly opted in gets the origin step and the
+  /// normal timer; otherwise the first step is an immediate dispatch to every
+  /// explicitly opted-in registered instance. The timer's escalation repeats
+  /// that same explicit recipient set.
+  void _dispatchExplicitOptInOrOrigin(
+    _PendingAsk pending,
+    String key,
+    NotificationOrigin? origin,
+    NotificationDeliveryPlan plan,
+  ) {
+    final originId = origin?.clientInstanceId;
+    final canUseOrigin =
+        plan.step == NotificationDispatchStep.origin &&
+        originId != null &&
+        _profiles.explicitlyOptedIn(originId, pending.ask.kind);
+    if (!canUseOrigin) {
+      pending.accountWide = true;
+      _publishExplicitOptIn(pending, NotificationDispatchStep.immediate);
+      return;
+    }
+    pending.accountWide = false;
+    _publishDispatch(
+      pending,
+      NotificationDispatchStep.origin,
+      NotificationTarget.clientInstance(originId),
+    );
+    pending.timer = _timerFactory(escalationDelay, () => _escalate(key));
+  }
+
+  void _publishExplicitOptIn(
+    _PendingAsk pending,
+    NotificationDispatchStep step,
+  ) {
+    for (final instanceId in _profiles.explicitlyOptedInInstances(
+      pending.ask.kind,
+    )) {
+      _publishDispatch(
+        pending,
+        step,
+        NotificationTarget.clientInstance(instanceId),
+        locale: _profiles.localeFor(instanceId),
+      );
+    }
+  }
+
   void _escalate(String key) {
     final pending = _pending[key];
     if (pending == null) return;
     pending.timer = null;
     if (pending.accountWide) return;
     pending.accountWide = true;
+    if (pending.ask.kind.requiresExplicitDeviceOptIn) {
+      _publishExplicitOptIn(pending, NotificationDispatchStep.escalation);
+      return;
+    }
     _publishDispatch(
       pending,
       NotificationDispatchStep.escalation,
@@ -388,8 +448,9 @@ class NotificationDispatcher {
   void _publishDispatch(
     _PendingAsk pending,
     NotificationDispatchStep step,
-    NotificationTarget target,
-  ) {
+    NotificationTarget target, {
+    NotificationLocale? locale,
+  }) {
     final targetInstanceId = target.clientInstanceId;
     // A named target carries its own declaration, so a device that turned this
     // kind off is not sent a notification at all. An account-wide step names no
@@ -407,7 +468,7 @@ class NotificationDispatcher {
     final dispatchedAt = _now();
     final payload = _composer.composeDispatch(
       ask: pending.ask,
-      locale: pending.locale,
+      locale: locale ?? pending.locale,
       target: target,
       step: step,
       dispatchedAt: dispatchedAt,

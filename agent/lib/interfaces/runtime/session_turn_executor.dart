@@ -27,6 +27,7 @@ import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
@@ -210,6 +211,13 @@ class SessionTurnExecutor {
         completer: Completer<void>(),
         agentRunner: agentRunner,
         turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
+        // The one origin resolution for this work: it rides the run scope
+        // into every background task the turn starts, wake included.
+        attribution: WorkNotificationAttribution.resolve(
+          eventMetadata: event.metadata,
+          requestMetadata: turnRequest.metadata,
+          cronPlatform: event.platformId == 'cron',
+        ),
       );
       final owner = activeRun;
       Message? committedRoot;
