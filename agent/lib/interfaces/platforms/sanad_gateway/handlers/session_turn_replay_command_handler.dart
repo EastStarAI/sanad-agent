@@ -209,7 +209,10 @@ class SessionTurnReplayCommandHandler {
         return;
       }
 
-      await _orchestrator.requestStop(sessionId);
+      await _orchestrator.requestStop(
+        sessionId,
+        stopRequestId: commandRequestId,
+      );
       final reachedIdle = await _waitForAuthoritativeIdle(sessionId);
       if (!reachedIdle) {
         await _emitResult(

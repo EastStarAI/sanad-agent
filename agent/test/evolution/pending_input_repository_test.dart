@@ -456,7 +456,7 @@ void main() {
         sessionId: 'session-stop',
         stopRequestId: 'stop-1',
         recoveryOwnerToken: 'owner-stop-1',
-      );
+      )!;
       expect(outcome.items.map((item) => item.text), ['A', 'C', 'D']);
       expect(outcome.items.map((item) => item.source), [
         'pending_steer',
@@ -526,7 +526,7 @@ void main() {
         sessionId: 'session-stop-order',
         stopRequestId: 'stop-order',
         recoveryOwnerToken: 'owner-stop-order',
-      );
+      )!;
       expect(outcome.items.map((item) => item.text).toList(), [
         'Earlier receipt',
         'Later receipt',
@@ -594,7 +594,7 @@ void main() {
         sessionId: 'session-stop-files',
         stopRequestId: 'stop-files',
         recoveryOwnerToken: 'owner-files',
-      );
+      )!;
 
       expect(outcome.items.map((item) => item.text), ['A', 'C']);
       final pendingItem = outcome.items.first;
