@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
+import 'package:sanad_agent/capabilities/mcp/strict_stdio_client_transport.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
@@ -1697,6 +1698,196 @@ void main() {
     expect(secrets.resolve(positionalRef), 'positional-value');
   });
 
+  test('a recognised secret argument is vaulted before the document reaches '
+      'the file', () async {
+    await settings.saveUserMcpConfigDocument({
+      'mcpServers': {
+        'cli': {
+          'command': 'node',
+          'args': [
+            'server.js',
+            '--api-key',
+            'file-canary-value',
+            '--token=inline-canary-value',
+          ],
+        },
+      },
+    });
+    final raw = await File('${home.path}/mcp_config.json').readAsString();
+    expect(raw, isNot(contains('file-canary-value')));
+    expect(raw, isNot(contains('inline-canary-value')));
+    expect(raw, contains('<secret>'));
+    final document = await settings.readUserMcpConfigDocument();
+    final cli = settings
+        .parseMcpServersDocument(document)
+        .singleWhere((server) => server.name == 'cli');
+    expect(settings.resolveArguments(cli), [
+      'server.js',
+      '--api-key',
+      'file-canary-value',
+      '--token=inline-canary-value',
+    ]);
+  });
+
+  test('migration honours inline ownership when a bare flag is inserted '
+      'before an inline secret', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final ref = await secrets.put('api-value');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'cli': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key=<secret>'],
+            'secretArgs': {'1': ref},
+          },
+        },
+      }),
+    );
+    McpServerConfig stored() => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)['cli']
+          as Map<String, dynamic>,
+    );
+    final edited = [
+      'server.js',
+      '--token',
+      '--api-key=<secret>',
+    ];
+    await runtime.inspectMcpDraft(
+      serverName: 'cli',
+      scope: 'global',
+      draftConfig: {
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': 'node',
+        'args': edited,
+      },
+    );
+    expect(settings.resolveArguments(manager.capturedConfig!), [
+      'server.js',
+      '--token',
+      '--api-key=api-value',
+    ]);
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: {
+        'name': 'cli',
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': 'node',
+        'args': edited,
+      },
+    );
+    expect(stored().args, edited);
+    expect(stored().secretArgs, {2: ref});
+    expect(secrets.resolve(ref), 'api-value');
+    expect(settings.resolveArguments(stored()), [
+      'server.js',
+      '--token',
+      '--api-key=api-value',
+    ]);
+    final raw = await File('${home.path}/mcp_config.json').readAsString();
+    expect(raw, isNot(contains('api-value')));
+  });
+
+  test('a nested launcher behind a launcher makes the whole list the '
+      'identity', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final ref = await secrets.put('nested-value');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'nested': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'npx',
+            'args': ['-y', 'pkg-a', 'node', 'script-a.js', '--api-key', '<secret>'],
+            'secretArgs': {'5': ref},
+          },
+        },
+      }),
+    );
+    McpServerConfig stored() => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)['nested']
+          as Map<String, dynamic>,
+    );
+    Map<String, dynamic> draft(String script) => {
+      'name': 'nested',
+      'transport': 'stdio',
+      'authType': 'none',
+      'command': 'npx',
+      'args': ['-y', 'pkg-a', 'node', script, '--api-key', '<secret>'],
+    };
+    await runtime.inspectMcpDraft(
+      serverName: 'nested',
+      scope: 'global',
+      draftConfig: draft('script-a.js'),
+    );
+    expect(settings.resolveArguments(manager.capturedConfig!), [
+      '-y',
+      'pkg-a',
+      'node',
+      'script-a.js',
+      '--api-key',
+      'nested-value',
+    ]);
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'nested',
+        scope: 'global',
+        draftConfig: draft('script-b.js'),
+      ),
+      throwsFormatException,
+    );
+    expect(manager.capturedConfig, isNull);
+    await expectLater(
+      runtime.saveMcpServer(scope: 'global', config: draft('script-b.js')),
+      throwsFormatException,
+    );
+    expect(stored().secretArgs, {5: ref});
+    expect(secrets.resolve(ref), 'nested-value');
+  });
+
+  test('error sanitizing and launch failures never carry argument values',
+      () async {
+    final cleaned = sanitizeMcpError(
+      'ProcessException: --api-key canary-one --token=canary-two end',
+    );
+    expect(cleaned, isNot(contains('canary-one')));
+    expect(cleaned, isNot(contains('canary-two')));
+    expect(cleaned, contains('--api-key'));
+    Object? error;
+    try {
+      await StrictStdioClientTransport.start(
+        command: 'sanad-definitely-missing-binary',
+        arguments: const ['--api-key', 'launch-canary-value'],
+        environment: const {},
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error, isA<ProcessException>());
+    expect(error.toString(), isNot(contains('launch-canary-value')));
+    expect(error.toString(), isNot(contains('--api-key')));
+  });
+
   test('draft inspection keeps entered credentials transient', () async {
     final manager = _CapturingMcpRuntimeManager();
     final runtime = LocalWorkspaceRuntimeService(
@@ -2007,6 +2198,45 @@ void main() {
     );
   });
 
+  test('advanced preview redacts secret argument values in config and diff',
+      () {
+    const codec = McpConfigCodec();
+    final current = McpServerConfig(
+      name: 'demo',
+      transport: McpTransportType.stdio,
+      command: 'node',
+      args: const ['server.js', '--api-key', '<secret>'],
+      secretArgs: const {2: 'mcp-secret://argument'},
+    );
+    final input = jsonEncode({
+      'mcpServers': {
+        'demo': {
+          'command': 'node',
+          'args': [
+            'server.js',
+            '--api-key',
+            'preview-canary-value',
+            '--token=inline-canary-value',
+          ],
+        },
+      },
+    });
+    final preview = codec.previewAdvanced(
+      serverName: 'demo',
+      current: current,
+      input: input,
+    );
+    final whole = jsonEncode(preview.toJson());
+    expect(whole, isNot(contains('preview-canary-value')));
+    expect(whole, isNot(contains('inline-canary-value')));
+    expect(whole, contains('<secret>'));
+    // The raw input still parses for the commit path inside the daemon.
+    expect(
+      codec.previewImport(input).servers.single.args,
+      contains('preview-canary-value'),
+    );
+  });
+
   test('codec enforces header policy and bounded redacted export', () {
     const codec = McpConfigCodec();
     expect(
@@ -2016,12 +2246,17 @@ void main() {
     expect(() => codec.validateHeaderName('X-Tenant'), returnsNormally);
     final config = McpServerConfig(
       name: 'secure',
-      serverUrl: 'https://example.test/mcp',
+      transport: McpTransportType.stdio,
+      command: 'node',
+      args: const ['server.js', '--api-key', '<secret>'],
+      secretArgs: const {2: 'mcp-secret://argument'},
       authType: McpAuthType.customHeaders,
       secretHeaders: const {'X-Key': 'mcp-secret://header'},
     );
     final exported = codec.exportServers([config]);
     expect(exported, isNot(contains('mcp-secret://')));
     expect(exported, isNot(contains('X-Key')));
+    expect(exported, isNot(contains('secretArgs')));
+    expect(codec.previewImport(exported).unsupportedFields, isEmpty);
   });
 }

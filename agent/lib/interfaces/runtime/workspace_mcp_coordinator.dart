@@ -516,7 +516,9 @@ class WorkspaceMcpCoordinator {
     if (preview.revision != previewRevision) {
       throw StateError('Advanced JSON no longer matches the reviewed preview.');
     }
-    final candidate = preview.servers.single;
+    // The commit parses the input itself; the preview it was reviewed
+    // against is a redacted projection and never supplies saved values.
+    final candidate = codec.previewImport(input).servers.single;
     return saveMcpServer(
       scope: scope,
       workspaceId: workspaceId,

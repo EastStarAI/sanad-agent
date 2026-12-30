@@ -45,13 +45,26 @@ class StrictStdioClientTransport implements ClientTransport {
     required Map<String, String> environment,
     String? workingDirectory,
   }) async {
-    final process = await Process.start(
-      command,
-      arguments,
-      workingDirectory: workingDirectory,
-      environment: environment,
-      includeParentEnvironment: false,
-    );
+    final Process process;
+    try {
+      process = await Process.start(
+        command,
+        arguments,
+        workingDirectory: workingDirectory,
+        environment: environment,
+        includeParentEnvironment: false,
+      );
+    } on ProcessException catch (error) {
+      // A launch failure becomes a bounded message before it can be
+      // retried, logged, or answered: Dart's ProcessException stringifies
+      // the whole argv, secrets included.
+      throw ProcessException(
+        error.executable,
+        const [],
+        'Failed to start the connector program.',
+        error.errorCode,
+      );
+    }
     return StrictStdioClientTransport._(process);
   }
 

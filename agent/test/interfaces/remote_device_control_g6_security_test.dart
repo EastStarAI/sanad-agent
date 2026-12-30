@@ -184,6 +184,86 @@ void main() {
     },
   );
 
+  test('confirmation answers are opaque and still bind the reviewed intent',
+      () async {
+    const canary = 'confirmation-canary-value';
+    final preview = await handler.buildSaveMcpServerEnvelope(
+      cloudMcp(CanonicalEventTypes.saveMcpServer, {
+        'request_id': 'req-confirm-preview',
+        'scope': 'global',
+        'config': {
+          'name': 'cli',
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['server.js', '--api-key', canary],
+        },
+      }),
+    );
+    expect('$preview', isNot(contains(canary)));
+    expect('$preview', isNot(contains('--api-key')));
+    final payload = Map<String, dynamic>.from(preview['payload'] as Map);
+    final token = payload['confirmation_token'] as String;
+    final fingerprint = payload['confirmation_fingerprint'] as String;
+    expect(fingerprint, isNot(contains(canary)));
+
+    // A changed value under the same ticket is refused.
+    final tampered = await handler.buildSaveMcpServerEnvelope(
+      cloudMcp(CanonicalEventTypes.saveMcpServer, {
+        'request_id': 'req-confirm-tampered',
+        'scope': 'global',
+        'confirmation_token': token,
+        'confirmation_fingerprint': fingerprint,
+        'config': {
+          'name': 'cli',
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['server.js', '--api-key', 'tampered-value'],
+        },
+      }),
+    );
+    expect(tampered['event'], 'error');
+    expect('$tampered', isNot(contains('tampered-value')));
+
+    // The reviewed intent itself still confirms and saves.
+    final preview2 = await handler.buildSaveMcpServerEnvelope(
+      cloudMcp(CanonicalEventTypes.saveMcpServer, {
+        'request_id': 'req-confirm-preview2',
+        'scope': 'global',
+        'config': {
+          'name': 'cli',
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['server.js', '--api-key', canary],
+        },
+      }),
+    );
+    final payload2 = Map<String, dynamic>.from(preview2['payload'] as Map);
+    final saved = await handler.buildSaveMcpServerEnvelope(
+      cloudMcp(CanonicalEventTypes.saveMcpServer, {
+        'request_id': 'req-confirm-save',
+        'scope': 'global',
+        'confirmation_token': payload2['confirmation_token'],
+        'confirmation_fingerprint': payload2['confirmation_fingerprint'],
+        'config': {
+          'name': 'cli',
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['server.js', '--api-key', canary],
+        },
+      }),
+    );
+    expect(saved['event'], CanonicalEventTypes.mcpServerSaved);
+    expect('$saved', isNot(contains(canary)));
+    expect(logLines.join('\n'), isNot(contains(canary)));
+    final raw =
+        await File('${tempDir.path}/mcp_config.json').readAsString();
+    expect(raw, isNot(contains(canary)));
+  });
+
   test('an unmatched secret argument is a typed code on Save and Test', () async {
     final saved = await handler.buildSaveMcpServerEnvelope(
       localMcp(CanonicalEventTypes.saveMcpServer, {

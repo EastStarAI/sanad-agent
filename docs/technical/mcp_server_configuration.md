@@ -357,7 +357,11 @@ whether each value was named by an option or stood alone. When the program
 cannot be determined with certainty — an unknown option before the target or
 subcommand, an unknown launcher form, or inline evaluation — the
 identity is the whole argument list, so any change to the arguments drops
-the secrets rather than keeping them. Commands that only start another
+the secrets rather than keeping them. A launcher token later in the
+arguments — a second program behind the first, such as `node <script>`
+after an npx package — likewise makes the real program uncertain, so the
+whole argument list is the identity and any change asks for the secret
+again. Commands that only start another
 program (`docker`, `podman`, `sh`, `bash`, `zsh`, `env`, `cmd`,
 `powershell`, `pwsh`) are never parsed: their whole argument list is the identity,
 so editing the image or script behind them drops the stored secrets, while
@@ -391,8 +395,17 @@ no flag keeps its reference only at an unchanged index. A changed program, a
 removed flag, a newly typed value in either form, or an empty value drops
 the old reference, and a save cleans it once no document names it; a newly
 typed `--flag=value` under a recognized credential flag is vaulted by the
-same migration that redacts `--flag value`, so no secret value stays in the
-document. A placeholder with no stored secret is never saved or sent as a
+same owner-respecting function that redacts `--flag value` on read — and
+that function now runs before the first write of a save, so a recognised
+secret value never reaches the file, a temporary file, or a copy of it
+(flags the daemon does not recognize stay as typed; marking an arbitrary
+argument secret is a separate feature). One redaction hides recognised
+values everywhere they could leave: Advanced JSON preview answers carry
+only placeholders in `config.args` and `diff` while the commit re-parses
+the input itself, export strips the `secretArgs` metadata and redacts
+values, launch failures become bounded messages before any retry, log, or
+answer, and the error sanitizer hides space-separated and inline flag
+values alike. A placeholder with no stored secret is never saved or sent as a
 value: Save and Test refuse it asking for the value again, naming the flag
 only in its known form without an `=` value and otherwise the argument
 index, and never echoing a value. The refusal carries the bounded code
@@ -687,7 +700,7 @@ The primary flow is:
 4. Review detected transport, authentication state, discovered tools, and selected tools.
 5. Save through one daemon mutation authority.
 
-Edit uses the same draft and review flow. Stored secrets are represented as `configured`; their values are never returned. Replacement and removal are explicit secret mutations. Remote confirmation fingerprints bind secret mutations through a process-salted digest, so changing a secret after preview invalidates the ticket without exposing the secret or a reusable unsalted hash.
+Edit uses the same draft and review flow. Stored secrets are represented as `configured`; their values are never returned. Replacement and removal are explicit secret mutations. Remote confirmation fingerprints are opaque: the whole reviewed intent (configuration including argument values, scope, and secret mutations) is hashed with a process-salted digest kept on the Agent, and only that hash leaves it, so changing anything after preview invalidates the ticket without exposing a value or a reusable unsalted hash.
 
 The management page is card-first. Enabled state, connection health, authentication state, tool count, and scope are separate fields. Raw JSON is not a permanent pane.
 

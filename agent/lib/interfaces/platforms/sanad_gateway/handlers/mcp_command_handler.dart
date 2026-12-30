@@ -75,12 +75,18 @@ class McpCommandHandler {
               : null),
       intent: _mcpIntent(event),
     );
+    // Only an opaque binding leaves the Agent: the fingerprint is hashed
+    // with the handler's salt, so no argument value travels in a
+    // confirmation answer while the ticket still binds the reviewed intent.
+    final wireFingerprint = sha256
+        .convert(utf8.encode('$_mcpFingerprintSalt:$fingerprint'))
+        .toString();
     final token = event.payload['confirmation_token']?.toString().trim() ?? '';
     if (token.isEmpty) {
       final ticket = _admission.issueConfirmation(
         deviceId: _admission.envelopeDeviceId(event) ?? '',
         operation: operation,
-        fingerprint: fingerprint,
+        fingerprint: wireFingerprint,
       );
       _admission.admitCorrelation(
         envelopeDeviceId: _admission.envelopeDeviceId(event),
@@ -103,7 +109,7 @@ class McpCommandHandler {
     final consumed = _admission.consumeConfirmation(
       token: token,
       operation: operation,
-      fingerprint: fingerprint,
+      fingerprint: wireFingerprint,
     );
     if (!consumed.allowed) {
       return _mcpAdmissionError(

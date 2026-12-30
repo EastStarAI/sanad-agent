@@ -5,6 +5,7 @@ import 'package:mcp_client/mcp_client.dart';
 
 import '../../engine/runtime/run_cancellation_scope.dart';
 import '../models/local_tool_spec.dart';
+import 'mcp_secret_store.dart';
 import 'mcp_server_config.dart';
 
 /// Raised when a run-scoped cancellation ends a managed MCP operation.
@@ -237,6 +238,23 @@ String? executedMcpProgram(McpServerConfig config) {
   final isPython =
       executable == 'py' ||
       RegExp(r'^python\d*(\.\d+)*$').hasMatch(executable);
+  // A launcher token later in the arguments starts a second program whose
+  // target this table cannot see (`npx pkg node <script>`): the real
+  // program is not certain, so the whole argument list is the identity.
+  if (isPython || _launcherExecutables.contains(executable)) {
+    for (var i = 1; i < args.length; i++) {
+      var token = args[i].split(RegExp(r'[/\\]')).last.toLowerCase();
+      if (token.endsWith('.exe')) {
+        token = token.substring(0, token.length - 4);
+      }
+      if (token == 'py' ||
+          RegExp(r'^python\d*(\.\d+)*$').hasMatch(token) ||
+          _launcherExecutables.contains(token) ||
+          _programStartingExecutables.contains(token)) {
+        return wholeArgsIdentity();
+      }
+    }
+  }
   if (isPython) {
     return identity(
       scan(
@@ -348,17 +366,7 @@ String? executedMcpProgram(McpServerConfig config) {
         subcommand: args.sublist(0, start).join(' '),
       );
     default:
-      return const {
-        'docker',
-        'podman',
-        'sh',
-        'bash',
-        'zsh',
-        'env',
-        'cmd',
-        'powershell',
-        'pwsh',
-      }.contains(executable)
+      return _programStartingExecutables.contains(executable)
           ? wholeArgsIdentity()
           : null;
   }
@@ -378,10 +386,53 @@ final class McpSecretArgumentRequiredException extends FormatException {
   const McpSecretArgumentRequiredException(super.message);
 }
 
+/// Executables that only start another program; never parsed for a target.
+const _programStartingExecutables = {
+  'docker',
+  'podman',
+  'sh',
+  'bash',
+  'zsh',
+  'env',
+  'cmd',
+  'powershell',
+  'pwsh',
+};
+
+/// Launchers whose executed target the scan below can name.
+const _launcherExecutables = {
+  'npx',
+  'npm',
+  'pnpm',
+  'yarn',
+  'bunx',
+  'bun',
+  'uvx',
+  'uv',
+  'pipx',
+  'node',
+  'deno',
+};
+
+/// Argument flags whose values are secrets: vaulted before any file write,
+/// redacted from every answer, preview, export, and error. One list, used
+/// by binding, migration, and redaction alike.
+const mcpSecretArgumentFlags = {
+  '--api-key',
+  '--apikey',
+  '--api_key',
+  '--token',
+  '--access-token',
+  '--access_token',
+  '--client-secret',
+  '--client_secret',
+  '--password',
+};
+
 /// The flag [argument] names and its inline `=value`, if any. `--flag=value`
 /// and `--flag value` are the same flag; a value in either form is a newly
 /// typed value, only the placeholder binds a stored secret.
-({String flag, String? inlineValue})? _argumentFlag(String argument) {
+({String flag, String? inlineValue})? mcpArgumentFlag(String argument) {
   if (argument.length < 2 || !argument.startsWith('-')) return null;
   final eq = argument.indexOf('=');
   return (
@@ -425,7 +476,7 @@ McpServerConfig bindMcpSecretArguments(
     final flagOccurrence = <int, ({String flag, int occurrence})>{};
     final occurrences = <String, int>{};
     for (var i = 0; i < stored.args.length; i++) {
-      final parsed = _argumentFlag(stored.args[i]);
+      final parsed = mcpArgumentFlag(stored.args[i]);
       if (parsed == null) continue;
       flagOccurrence[i] = (
         flag: parsed.flag,
@@ -436,9 +487,9 @@ McpServerConfig bindMcpSecretArguments(
     for (final entry in stored.secretArgs.entries) {
       final index = entry.key;
       if (index < 0 || index >= stored.args.length) continue;
-      final own = _argumentFlag(stored.args[index]);
+      final own = mcpArgumentFlag(stored.args[index]);
       final previousFlag =
-          index > 0 ? _argumentFlag(stored.args[index - 1]) : null;
+          index > 0 ? mcpArgumentFlag(stored.args[index - 1]) : null;
       final owner = own != null && own.inlineValue != null
           ? flagOccurrence[index]
           : previousFlag != null && previousFlag.inlineValue == null
@@ -466,7 +517,7 @@ McpServerConfig bindMcpSecretArguments(
   final occurrences = <String, int>{};
   for (var i = 0; i < draft.args.length; i++) {
     final argument = draft.args[i];
-    final parsed = _argumentFlag(argument);
+    final parsed = mcpArgumentFlag(argument);
     if (parsed != null) {
       final occurrence = occurrences[parsed.flag] =
           (occurrences[parsed.flag] ?? 0) + 1;
@@ -495,7 +546,7 @@ McpServerConfig bindMcpSecretArguments(
     if (argument != mcpSecretArgumentPlaceholder) continue;
     // A placeholder after a bare flag belongs to that flag, handled above.
     if (i > 0) {
-      final previous = _argumentFlag(draft.args[i - 1]);
+      final previous = mcpArgumentFlag(draft.args[i - 1]);
       if (previous != null && previous.inlineValue == null) continue;
     }
     final ref = storedUnflagged[i];
@@ -503,6 +554,39 @@ McpServerConfig bindMcpSecretArguments(
     bound[i] = ref;
   }
   return draft.copyWith(secretArgs: bound);
+}
+
+/// [args] with every recognised secret-flag value replaced by the
+/// placeholder, in `--flag value` and `--flag=value` alike. The one
+/// redaction every projection (preview, export, answers) passes through:
+/// a token owned by its own inline flag is never consumed as another
+/// flag's value, and placeholders, references, and empty values stay.
+List<String> redactMcpSecretArgumentValues(List<String> args) {
+  bool hidden(String value) =>
+      value.isEmpty ||
+      value == mcpSecretArgumentPlaceholder ||
+      McpSecretStore.isReference(value);
+  final redacted = List<String>.of(args);
+  for (var i = 0; i < args.length; i++) {
+    final parsed = mcpArgumentFlag(args[i]);
+    if (parsed == null ||
+        !mcpSecretArgumentFlags.contains(parsed.flag.toLowerCase())) {
+      continue;
+    }
+    if (parsed.inlineValue != null) {
+      if (!hidden(parsed.inlineValue!)) {
+        final eq = args[i].indexOf('=');
+        redacted[i] =
+            '${args[i].substring(0, eq + 1)}$mcpSecretArgumentPlaceholder';
+      }
+      continue;
+    }
+    if (i + 1 >= args.length) continue;
+    final next = args[i + 1];
+    if (hidden(next) || mcpArgumentFlag(next)?.inlineValue != null) continue;
+    redacted[i + 1] = mcpSecretArgumentPlaceholder;
+  }
+  return redacted;
 }
 
 /// Returns true when two connector configs cannot share a live connection.
@@ -633,10 +717,22 @@ final RegExp _credentialPattern = RegExp(
   caseSensitive: false,
 );
 
-/// Replaces credential-looking substrings in [error] with `[REDACTED]`.
+final _flagCredentialPattern = RegExp(
+  r'(--[\w-]*(?:api[-_]?key|token|secret|password|passwd|credential)[\w-]*)(=|\s+)\S+',
+  caseSensitive: false,
+);
+
+/// Replaces credential-looking substrings in [error] with `[REDACTED]`,
+/// including space-separated and inline flag values (`--api-key <value>`,
+/// `--token=<value>`), keeping the flag itself.
 String sanitizeMcpError(dynamic error) {
   final text = error.toString();
-  return text.replaceAll(_credentialPattern, '[REDACTED]');
+  return text
+      .replaceAllMapped(
+        _flagCredentialPattern,
+        (match) => '${match[1]}${match[2]}[REDACTED]',
+      )
+      .replaceAll(_credentialPattern, '[REDACTED]');
 }
 
 /// Bounded, credential-sanitized description of an underlying failure.
