@@ -230,7 +230,14 @@ Future<ProcessResult> _sharedTestRunnerGit(
   List<String> arguments,
 ) async {
   try {
-    return await Process.run('git', ['-C', directory, ...arguments]);
+    final count = _sharedTestRunnerGitConfigCount(
+      Platform.environment['GIT_CONFIG_COUNT'],
+    );
+    return await Process.run(
+      'git',
+      ['-C', directory, ...arguments],
+      environment: {'GIT_CONFIG_COUNT': '$count'},
+    );
   } on ProcessException {
     throw const SharedTestRunnerException(
       'Git is not installed or could not be found in your PATH.',

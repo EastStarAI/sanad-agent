@@ -661,7 +661,60 @@ void main() {
       records.findTask(task.taskId)!.status,
       BackgroundToolTaskStatus.cancelled,
     );
+    expect(
+      records.findTask(task.taskId)!.cancelReason,
+      'userStop',
+      reason: 'the stop cause is durable before the delivery wakes anything',
+    );
   });
+
+  test(
+    'a command that exited before Stop keeps its result, label, and wake',
+    () async {
+      final appender = _RecordingAppender();
+      final wakes = <String>[];
+      final delivery = BackgroundResultDeliveryService(
+        repository: () => records,
+        serializeOperation: <T>(String _, Future<T> Function() action) =>
+            action(),
+        runnerFor: (_) => appender,
+        activeRunnerFor: (_) => null,
+        isSessionBusy: (_) => false,
+        isCompacting: (_) => false,
+        hasQueued: (_) => false,
+        drainQueue: (_) {},
+        startWake: (_, id) async {
+          wakes.add(id);
+        },
+        retryAfterCompaction: (_, _) {},
+      );
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+        delivery: delivery,
+      );
+      final task = register();
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      // The backend observed exit before Stop, but has not returned output.
+      final stop = registry.cancelToolCall(sessionId, task.toolCallId);
+      const output = '{"output":"complete output","duration_ms":3,"exit_code":0}';
+      result.complete(ToolExecutionResult.text(output));
+      expect(await stop, isTrue);
+      await delivery.retry(sessionId);
+
+      final record = records.findTask(task.taskId)!;
+      expect(record.cancelReason, isNull);
+      final entry = appender.rows.single;
+      expect(
+        entry.content,
+        contains('Background task ${task.taskId} finished.'),
+      );
+      expect(entry.content, endsWith(output));
+      expect(wakes, ['background-wake:${task.taskId}']);
+    },
+  );
 
   test('releasing the cleanup handle skips it on cancel', () async {
     final task = register();
@@ -1029,6 +1082,7 @@ class _CountingFailureRepository extends BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -1049,6 +1103,7 @@ class _FailThenRecoverRepository extends BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    String? cancelReason,
     DateTime? deadlineAt,
     DateTime? at,
   }) {
@@ -1061,6 +1116,7 @@ class _FailThenRecoverRepository extends BackgroundToolTaskRepository {
       to: to,
       processFingerprint: processFingerprint,
       resultMessageId: resultMessageId,
+      cancelReason: cancelReason,
       deadlineAt: deadlineAt,
       at: at,
     );

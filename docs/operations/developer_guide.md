@@ -757,15 +757,21 @@ compiled execution. During a foreground source run:
 For the default manual endpoint:
 
 ```bash
-curl -X POST 'http://127.0.0.1:58085/restart?timeout_seconds=60&force=false'
+curl -X POST 'http://127.0.0.1:58085/restart?timeout_seconds=120&force=false'
 ```
 
-The daemon enters a global restart drain, queues new work, and waits for every
-active session to reach a restart-safe checkpoint. The default timeout is 60
-seconds. A normal timeout returns a failure with the blocking session/tool
-identities and leaves the daemon running. `force=true` deliberately exits after
-the timeout even when unsafe tools remain, but only after the single HTTP
-response has been flushed.
+The daemon enters a global restart drain, queues new work, freezes new tool
+starts and provider requests, and waits for every active session to reach a
+restart-safe checkpoint. The default timeout is 120 seconds (two minutes), and
+`sanad-dev restart agent` waits long enough for it. An earlier safe checkpoint
+restarts at once. When commands are still running at that bound they are
+stopped, each reports an interrupted unknown outcome to the model, and the
+daemon restarts; a tool the freeze held and never started reports plainly that
+it did not run. A provider request in flight is awaited beyond the freeze. A
+blocker that cannot be stopped (an unrecognized checkpoint) returns a failure
+with the blocking session/tool identities and leaves the daemon running.
+`force=true` deliberately exits after the timeout even when unsafe tools remain,
+but only after the single HTTP response has been flushed.
 
 The supervisor replaces a child only after an accepted restart exits. It never
 turns a rejected safe restart into an implicit process kill. Unexpected process

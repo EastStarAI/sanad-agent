@@ -13,6 +13,11 @@ done
 SCRIPT_DIR="$(cd -P "$(dirname "$TARGET_FILE")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORKSPACE_ROOT="$(git -C "$CALLER_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$WORKSPACE_ROOT" ] && [ "${1:-}" = test ] && [ -n "${GIT_CONFIG_COUNT:-}" ]; then
+  # Invalid Git config must not break checkout discovery or FVM's Git calls.
+  WORKSPACE_ROOT="$(GIT_CONFIG_COUNT=0 git -C "$CALLER_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$WORKSPACE_ROOT" ]; then export GIT_CONFIG_COUNT=0; fi
+fi
 if [ -n "$WORKSPACE_ROOT" ] && [ -f "$WORKSPACE_ROOT/sanad-agent/scripts/sanad_dev.dart" ]; then
   PROJECT_DIR="$WORKSPACE_ROOT/sanad-agent"
 elif [ -n "$WORKSPACE_ROOT" ] && [ -f "$WORKSPACE_ROOT/scripts/sanad_dev.dart" ]; then
