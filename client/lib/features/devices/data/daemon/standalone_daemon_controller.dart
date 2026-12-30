@@ -156,24 +156,41 @@ class StandaloneDaemonController implements LocalDaemonController {
   }
 
   @override
-  Future<Map<String, dynamic>?> getDaemonHealth() async {
+  Future<Map<String, dynamic>?> getDaemonHealth() => _getDaemonHealth();
+
+  Future<Map<String, dynamic>?> _getDaemonHealth({DateTime? deadline}) async {
+    final left = _timeLeft(deadline);
+    if (left != null && left <= Duration.zero) return null;
     final provider = healthProvider;
-    if (provider != null) return provider();
-    if (Platform.environment.containsKey('FLUTTER_TEST')) {
-      return null;
+    if (provider != null) {
+      try {
+        return await provider().timeout(_capped(const Duration(milliseconds: 800), deadline));
+      } on TimeoutException {
+        return null;
+      }
     }
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return null;
     try {
       final response = await _gatewayClient
           .get(Uri.parse('${LocalDaemonController.defaultUrl}/health'))
-          .timeout(const Duration(milliseconds: 800));
+          .timeout(_capped(const Duration(milliseconds: 800), deadline));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        if (data is Map<String, dynamic>) {
-          return data;
-        }
+        if (data is Map<String, dynamic>) return data;
       }
     } catch (_) {}
     return null;
+  }
+
+  Duration? _timeLeft(DateTime? deadline) {
+    if (deadline == null) return null;
+    final left = deadline.difference(DateTime.now().toUtc());
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  Duration _capped(Duration fallback, DateTime? deadline) {
+    final left = _timeLeft(deadline);
+    return left == null || fallback <= left ? fallback : left;
   }
 
   /// Environment for every agent child process this controller runs.
@@ -200,10 +217,10 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// The version reported by the installed executable's `--version` output,
   /// including any prerelease suffix, or null when it is absent, unparseable,
   /// fails, or exceeds [executableProbeTimeout].
-  Future<String?> getInstalledExecutableVersion() async {
+  Future<String?> getInstalledExecutableVersion({DateTime? deadline}) async {
     final execPath = getExecutablePath();
     if (!File(execPath).existsSync()) return null;
-    final result = await _probeExecutable(execPath, const ['--version']);
+    final result = await _probeExecutable(execPath, const ['--version'], deadline: deadline);
     if (result == null || result.exitCode != 0) return null;
     return parseAgentVersionOutput(result.stdout.toString());
   }
@@ -250,17 +267,19 @@ class StandaloneDaemonController implements LocalDaemonController {
     return true;
   }
 
-  Future<ProcessResult?> _probeExecutable(String execPath, List<String> arguments) async {
+  Future<ProcessResult?> _probeExecutable(String execPath, List<String> arguments, {DateTime? deadline}) async {
+    final timeout = _capped(executableProbeTimeout, deadline);
+    if (timeout <= Duration.zero) return null;
     try {
       final runner = processRunner;
       if (runner != null) {
-        return await runner(execPath, arguments).timeout(executableProbeTimeout);
+        return await runner(execPath, arguments).timeout(timeout);
       }
       return await _runBoundedProcess(
         execPath,
         arguments,
         environment: managedAgentEnvironment,
-        timeout: executableProbeTimeout,
+        timeout: timeout,
       );
     } catch (error) {
       _logger.info('Installed agent probe failed (${error.runtimeType}).');
@@ -291,16 +310,23 @@ class StandaloneDaemonController implements LocalDaemonController {
   }
 
   @override
-  Future<bool> startDaemon() async {
+  Future<bool> startDaemon() => _startDaemon();
+
+  Future<bool> _startDaemon({DateTime? deadline}) async {
+    final left = _timeLeft(deadline);
+    if (left != null && left <= Duration.zero) return false;
     try {
       final execPath = getExecutablePath();
       if (await _replacementLockHeld(execPath)) {
         _logger.info('Update replacement is still running; keeping installed files.');
         return false;
       }
-      final result = await _runAgent(execPath, ['service', 'start']);
+      final start = _runAgent(execPath, ['service', 'start']);
+      final result = await (left == null ? start : start.timeout(left));
       _logger.info('Started daemon service: exitCode=${result.exitCode}');
       return result.exitCode == 0;
+    } on TimeoutException {
+      return false;
     } catch (e) {
       _logger.severe('Failed to start daemon service: $e');
     }
@@ -410,19 +436,20 @@ class StandaloneDaemonController implements LocalDaemonController {
     }
 
     final recoveryStartedAt = DateTime.now().toUtc();
-    var finalState = await _waitForTargetVersion(targetVersion);
+    final deadline = _isWindows ? recoveryStartedAt.add(legacyWindowsSwapDeadline) : null;
+    var finalState = await _waitForTargetVersion(targetVersion, deadline: deadline);
     if (finalState.isSuccess) return finalState;
     final activity = await _replacementActivity(updateStartedAt);
     if (activity == _ReplacementActivity.active) {
       _logger.info('Update replacement is still running; keeping installed files.');
       return finalState;
     }
-    var installedTarget = await _installedVersionIs(targetVersion);
+    var installedTarget = await _installedVersionIs(targetVersion, deadline: deadline);
     var startAttempted = false;
     Future<bool> startTarget() async {
       startAttempted = true;
-      if (!await startDaemon()) return false;
-      finalState = await _waitForTargetVersion(targetVersion);
+      if (!await _startDaemon(deadline: deadline)) return false;
+      finalState = await _waitForTargetVersion(targetVersion, deadline: deadline);
       return finalState.isSuccess;
     }
     // A killed old replacement script can leave the target executable in
@@ -432,11 +459,11 @@ class StandaloneDaemonController implements LocalDaemonController {
     if (afterStart == _ReplacementActivity.active) return finalState;
     if (_isWindows && activity != _ReplacementActivity.finished) {
       // Old scripts (1.0.28-1.0.30) hold no lock and may still be in their
-      // 120 s swap loop: wait out one elapsed deadline over the whole recovery
-      // before any delete or rename.
-      final deadline = recoveryStartedAt.add(legacyWindowsSwapDeadline);
-      while (DateTime.now().toUtc().isBefore(deadline)) {
-        final health = await getDaemonHealth();
+      // 120 s swap loop and later service install: wait out one elapsed
+      // deadline over the whole recovery, leaving files untouched unless the
+      // worker proves it finished.
+      while (DateTime.now().toUtc().isBefore(deadline!)) {
+        final health = await _getDaemonHealth(deadline: deadline);
         final version = health?['version']?.toString();
         if (version == targetVersion) {
           return const AgentLifecycleResult(AgentLifecycleStatus.ready);
@@ -448,7 +475,7 @@ class StandaloneDaemonController implements LocalDaemonController {
         if (current == _ReplacementActivity.active) return finalState;
         if (current == _ReplacementActivity.finished) break;
         if (!installedTarget) {
-          installedTarget = await _installedVersionIs(targetVersion);
+          installedTarget = await _installedVersionIs(targetVersion, deadline: deadline);
           if (installedTarget && await startTarget()) return finalState;
           if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
             return finalState;
@@ -462,31 +489,32 @@ class StandaloneDaemonController implements LocalDaemonController {
               : legacyWindowsSwapPollInterval,
         );
       }
-      if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
+      if (await _replacementActivity(updateStartedAt) != _ReplacementActivity.finished) {
         return finalState;
       }
     }
-    if (await _restoreRollback(restart: true)) {
+    if (await _restoreRollback(restart: true, deadline: deadline)) {
       return const AgentLifecycleResult(AgentLifecycleStatus.rollbackCompleted);
     }
-    return _startIntactExecutable(finalState, updateStartedAt, startAttempted);
+    return _startIntactExecutable(finalState, updateStartedAt, startAttempted, deadline: deadline);
   }
 
-  Future<bool> _installedVersionIs(String targetVersion) async {
-    final installed = await getInstalledExecutableVersion();
+  Future<bool> _installedVersionIs(String targetVersion, {DateTime? deadline}) async {
+    final installed = await getInstalledExecutableVersion(deadline: deadline);
     return installed != null && _compareVersions(installed, targetVersion) == 0;
   }
 
   Future<AgentLifecycleResult> _startIntactExecutable(
     AgentLifecycleResult state,
     DateTime updateStartedAt,
-    bool startAttempted,
-  ) async {
+    bool startAttempted, {
+    DateTime? deadline,
+  }) async {
     final executable = File(getExecutablePath());
     if (startAttempted || !executable.existsSync()) return state;
     if (File('${executable.path}.rollback').existsSync()) return state;
     if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) return state;
-    await startDaemon();
+    await _startDaemon(deadline: deadline);
     return state;
   }
 
@@ -698,7 +726,7 @@ class StandaloneDaemonController implements LocalDaemonController {
   ///
   /// With [restart] false the agent was stopped before the update, so the
   /// failed candidate is stopped and the previous copy is left stopped.
-  Future<bool> _restoreRollback({required bool restart}) async {
+  Future<bool> _restoreRollback({required bool restart, DateTime? deadline}) async {
     final target = File(getExecutablePath());
     if (await _replacementLockHeld(target.path)) return false;
     final backup = File('${target.path}.rollback');
@@ -711,7 +739,7 @@ class StandaloneDaemonController implements LocalDaemonController {
         final chmod = await Process.run('chmod', ['700', target.path]);
         if (chmod.exitCode != 0) return false;
       }
-      return restart ? await startDaemon() : true;
+      return restart ? await _startDaemon(deadline: deadline) : true;
     } catch (error) {
       _logger.severe(
         'Could not restore the previous agent after a failed update (${error.runtimeType}).',
@@ -721,14 +749,18 @@ class StandaloneDaemonController implements LocalDaemonController {
   }
 
   Future<AgentLifecycleResult> _waitForTargetVersion(
-    String targetVersion,
-  ) async {
+    String targetVersion, {
+    DateTime? deadline,
+  }) async {
     var sawHealth = false;
     for (var attempt = 0; attempt <= targetVersionProbeDelays.length; attempt++) {
       if (attempt > 0) {
-        await Future<void>.delayed(targetVersionProbeDelays[attempt - 1]);
+        final left = _timeLeft(deadline);
+        if (left != null && left <= Duration.zero) break;
+        final delay = targetVersionProbeDelays[attempt - 1];
+        await Future<void>.delayed(left != null && left < delay ? left : delay);
       }
-      final health = await getDaemonHealth();
+      final health = await _getDaemonHealth(deadline: deadline);
       if (health == null) continue;
       sawHealth = true;
       final version = health['version']?.toString();

@@ -303,14 +303,15 @@ target-version healthy within the bounded wait, one shared held-lock guard
 applies to every path that starts, bootstraps, renames or deletes, including a
 stopped Agent and a retry, and a held update lock always wins. A result file
 written for this update proves the replacement finished; a stale result file is
-ignored. If the installed executable already reports the target version, the
-Client starts it at once and waits once more. Old scripts from Agents
-1.0.28-1.0.30 may still be in their 120 s swap loop without a lock: Windows
-therefore waits out one elapsed deadline just past that loop, measured from the
-start of the whole recovery including version-command time, before any delete
-or rename or rollback restore. When no rollback file exists and the installed
-executable is intact, the Client starts it so the user is never left without an
-Agent. Restoring the
+ignored. Each probe, version command, start, and health wait is capped by the
+time left to the one deadline; no start or restore runs once it has passed.
+Old scripts from Agents 1.0.28-1.0.30 may still be in their 120 s swap loop
+without a lock: Windows therefore uses one elapsed deadline just past that loop,
+measured from the start of the whole recovery including version-command time.
+When that deadline passes without proof the old worker ended (a result file for
+this update), recovery stops without deleting, renaming, or restoring anything:
+the target and rollback stay intact, and the user keeps whichever Agent runs, else the present offline
+view. With completion proof, a failed update restores the rollback or starts an intact executable. Restoring the
 previous dictation runtime together with the executable after a late health
 answer and the short console flash before the hidden window applies remain out
 of scope.
