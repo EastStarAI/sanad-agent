@@ -553,7 +553,8 @@ void main() {
     transport.onRead = (path, offset) async {
       if (path == 'long.txt') {
         if (offset == 0) {
-          final content = List.generate(200, (i) => 'line ${i + 1}').join('\n');
+          // Over the selectable-text cap, so the viewer keeps the lazy plain rows.
+          final content = List.generate(2000, (i) => 'line ${i + 1} of the long file').join('\n');
           return WorkspaceFileContent(
             state: WorkspaceFileReadState.content,
             path: path,
@@ -564,7 +565,7 @@ void main() {
             revision: 'r1',
           );
         }
-        final content = List.generate(50, (i) => 'line ${i + 201}').join('\n');
+        final content = List.generate(50, (i) => 'line ${i + 2001} of the long file').join('\n');
         return WorkspaceFileContent(
           state: WorkspaceFileReadState.content,
           path: path,
@@ -781,7 +782,7 @@ void main() {
         if (spec.$6) {
           await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
           await tester.pumpAndSettle();
-          expect(ctx.fileStore.entryFor('long.txt').lines, hasLength(250));
+          expect(ctx.fileStore.entryFor('long.txt').lines, hasLength(2050));
           expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
         }
 
