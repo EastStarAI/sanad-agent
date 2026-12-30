@@ -1,4 +1,6 @@
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
+import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
@@ -8,6 +10,7 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 
+import 'platform_runtime_bridge.dart';
 import 'session_queue_coordinator.dart';
 import 'session_recovery_restorer.dart';
 import 'session_run_orchestrator.dart' show SuspendedRun;
@@ -107,6 +110,7 @@ class SessionStartupRecoveryCoordinator {
     await backgroundReconciler?.settleAfterRestart();
     final restorer = _createRecoveryRestorer();
     await restorer.restorePersistedState();
+    await _settleExpiredWaits();
     final decisionResumer = _resumePersistedSuspendedDecision;
     final backgroundDecisionResumer = _resumePersistedBackgroundDecision;
     if (decisionResumer != null || backgroundDecisionResumer != null) {
@@ -150,13 +154,72 @@ class SessionStartupRecoveryCoordinator {
     }
   }
 
+  /// Settles question/secret waits whose durable task deadline passed while
+  /// the Agent was off, with the same status-checked write the live timeout
+  /// uses. The reclaim loop below then delivers the timed-out outcome once;
+  /// a wait whose deadline has not passed is untouched and stays open.
+  Future<void> _settleExpiredWaits() async {
+    final persisted = _getPersistedState();
+    if (persisted == null) return;
+    final now = DateTime.now();
+    for (final checkpoint in await listRecoverableSuspensions()) {
+      if (checkpoint.status != 'awaiting_permission' ||
+          checkpoint.resolvedDecision != null) {
+        continue;
+      }
+      if (checkpoint.toolName != InteractiveRequestAnswer.askUserToolName &&
+          checkpoint.toolName != SecretToolNames.request) {
+        continue;
+      }
+      DateTime? deadline;
+      for (final task in persisted.backgroundTasks.findTasksForSession(
+        checkpoint.sessionId,
+      )) {
+        if (task.toolCallId == checkpoint.toolCallId && !task.status.isTerminal) {
+          deadline = task.deadlineAt;
+          break;
+        }
+      }
+      if (deadline == null || deadline.isAfter(now)) continue;
+      persisted.claimSuspendedCheckpointDecision(
+        requestId: checkpoint.requestId,
+        status: 'decision_ready',
+        resolvedDecision: InteractiveRequestAnswer.timedOutDecision(
+          checkpoint.toolName,
+        ),
+      );
+    }
+  }
+
+  /// Per-conversation reclaim chains: one conversation's persisted decisions
+  /// resume one after the other (the next starts when the last ended, in
+  /// success or failure), while different conversations stay parallel. Two
+  /// concurrent resumes of one conversation would rewrite the same history.
+  final Map<String, Future<void>> _reclaimChains = {};
+
   void _scheduleReclaim(
     PersistedSuspendedDecisionResumer resumer,
     SuspendedCheckpoint checkpoint,
     String label,
   ) {
-    Future.microtask(() async {
+    final previous =
+        _reclaimChains[checkpoint.sessionId] ?? Future<void>.value();
+    late final Future<void> chained;
+    chained = previous.then((_) async {
       try {
+        final decision = checkpoint.resolvedDecision;
+        if (decision != null &&
+            InteractiveRequestAnswer.kindOf(checkpoint.toolName) !=
+                InteractiveRequestKind.permission &&
+            InteractiveRequestAnswer.decisionTimedOut(decision) &&
+            getIt.isRegistered<PlatformRuntimeBridge>()) {
+          await getIt<PlatformRuntimeBridge>().publishRestoredTimeout(
+            requestId: checkpoint.requestId,
+            sessionId: checkpoint.sessionId,
+            toolName: checkpoint.toolName,
+            decision: decision,
+          );
+        }
         await resumer(
           checkpoint: checkpoint,
           emitResponse: (response) async => _emitResponse(response),
@@ -168,7 +231,12 @@ class SessionStartupRecoveryCoordinator {
           stackTrace,
         );
       }
+    }).whenComplete(() {
+      if (identical(_reclaimChains[checkpoint.sessionId], chained)) {
+        _reclaimChains.remove(checkpoint.sessionId);
+      }
     });
+    _reclaimChains[checkpoint.sessionId] = chained;
   }
 
   /// Gate F.1 fallback: when startup restore fails partway, do not leave

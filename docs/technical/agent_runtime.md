@@ -455,6 +455,9 @@ response. The released provider request bytes
 remain pinned to the pre-change main baseline in
 `agent/test/interfaces/runtime/fixtures/idle_send_request_main_baseline.json`
 by `agent/test/interfaces/runtime/idle_send_root_before_preparation_test.dart`.
+That test pins skill discovery to its harness temp home (only the seeded
+workspace skill), so the pinned bytes never depend on skills installed under
+the developer's real home.
 An unexpected platform command Future is contained by `GatewayManager`, which
 returns one controlled command error while keeping the daemon event loop live.
 During Stop, an expected recovery transition surfaced by stream cancellation is
