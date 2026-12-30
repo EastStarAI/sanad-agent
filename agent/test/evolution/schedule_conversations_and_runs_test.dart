@@ -7,7 +7,6 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_run_repository.dart';
-import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/scheduling/schedule_model.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -262,7 +261,7 @@ void main() {
   });
 
   group('Execution State Observer & Turn Completion (Q1, D9)', () {
-    test('observer completes run as succeeded when conversation transitions to idle with completed outcome', () {
+    test('terminalize completes run as succeeded and reports finished once', () {
       final session = sessionManager.createSession('test-model');
       final schedule = scheduler.createSchedule(
         task: 'Turn success',
@@ -274,54 +273,58 @@ void main() {
         ),
       );
 
-      final observer = ScheduleRunObserver(
-        recorder: scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.completed,
-      );
-
+      ({String runId, String sessionId, bool succeeded})? finished;
       final runId = scheduler.runRecorder.startRun(
         scheduleId: schedule.id,
         runAt: DateTime.now().toUtc(),
         trigger: ScheduledTaskRunTrigger.manual,
       );
-
-      observer.track(
-        runId: runId,
-        sessionId: session.sessionId,
-        scheduleId: schedule.id,
+      expect(
+        sessionManager.db.scheduledTaskRuns.getRun(runId)!.status,
+        ScheduledTaskRunStatus.running,
       );
 
-      // Running snapshot
-      observer.observe(SessionExecutionSnapshot(
+      final applied = terminalizeScheduledRun(
+        scheduler.runRecorder,
+        scheduleId: schedule.id,
+        runId: runId,
         sessionId: session.sessionId,
-        state: SessionExecutionState.running,
-        workItemId: 'work_1',
-        requestId: runId,
-        revision: 1,
-        updatedAt: DateTime.now().toUtc(),
-      ));
+        succeeded: true,
+        onRunFinished: ({
+          required runId,
+          required scheduleId,
+          required sessionId,
+          required succeeded,
+        }) {
+          finished = (runId: runId, sessionId: sessionId, succeeded: succeeded);
+        },
+      );
 
-      var run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
-      expect(run.status, ScheduledTaskRunStatus.running);
-
-      // Idle snapshot (turn finished)
-      observer.observe(SessionExecutionSnapshot(
-        sessionId: session.sessionId,
-        state: SessionExecutionState.idle,
-        workItemId: null,
-        requestId: null,
-        revision: 2,
-        updatedAt: DateTime.now().toUtc(),
-      ));
-
-      run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
+      expect(applied, isTrue);
+      final run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
       expect(run.status, ScheduledTaskRunStatus.succeeded);
       expect(run.durationMs, isNotNull);
       expect(run.durationMs!, greaterThanOrEqualTo(0));
       expect(run.error, isNull);
+      expect(finished, (
+        runId: runId,
+        sessionId: session.sessionId,
+        succeeded: true,
+      ));
+      // A repeated decision changes nothing and reports nothing again.
+      expect(
+        terminalizeScheduledRun(
+          scheduler.runRecorder,
+          scheduleId: schedule.id,
+          runId: runId,
+          sessionId: session.sessionId,
+          succeeded: true,
+        ),
+        isFalse,
+      );
     });
 
-    test('observer completes run as failed with bounded redacted error when outcome is failed', () {
+    test('terminalize completes run as failed with bounded redacted error', () {
       final session = sessionManager.createSession('test-model');
       final schedule = scheduler.createSchedule(
         task: 'Turn failure',
@@ -334,10 +337,20 @@ void main() {
       );
 
       var failedNotified = false;
-      final observer = ScheduleRunObserver(
-        recorder: scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.failed,
-        lookupError: (sid, rid) => 'API key sk-ant-secret123 failed: Rate limit exceeded',
+      var finishedAsFailed = false;
+      final runId = scheduler.runRecorder.startRun(
+        scheduleId: schedule.id,
+        runAt: DateTime.now().toUtc(),
+        trigger: ScheduledTaskRunTrigger.manual,
+      );
+
+      final applied = terminalizeScheduledRun(
+        scheduler.runRecorder,
+        scheduleId: schedule.id,
+        runId: runId,
+        sessionId: session.sessionId,
+        succeeded: false,
+        error: 'API key sk-ant-secret123 failed: Rate limit exceeded',
         onRunFailed: ({
           required consecutiveFailures,
           String? error,
@@ -350,44 +363,24 @@ void main() {
           expect(error, contains('sk-***'));
           expect(error, isNot(contains('secret123')));
         },
+        onRunFinished: ({
+          required runId,
+          required scheduleId,
+          required sessionId,
+          required succeeded,
+        }) {
+          finishedAsFailed = !succeeded;
+        },
       );
 
-      final runId = scheduler.runRecorder.startRun(
-        scheduleId: schedule.id,
-        runAt: DateTime.now().toUtc(),
-        trigger: ScheduledTaskRunTrigger.manual,
-      );
-
-      observer.track(
-        runId: runId,
-        sessionId: session.sessionId,
-        scheduleId: schedule.id,
-      );
-
-      observer.observe(SessionExecutionSnapshot(
-        sessionId: session.sessionId,
-        state: SessionExecutionState.running,
-        workItemId: 'work_fail',
-        requestId: runId,
-        revision: 1,
-        updatedAt: DateTime.now().toUtc(),
-      ));
-
-      observer.observe(SessionExecutionSnapshot(
-        sessionId: session.sessionId,
-        state: SessionExecutionState.idle,
-        workItemId: null,
-        requestId: null,
-        revision: 2,
-        updatedAt: DateTime.now().toUtc(),
-      ));
-
+      expect(applied, isTrue);
       final run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
       expect(run.status, ScheduledTaskRunStatus.failed);
       expect(run.error, isNotNull);
       expect(run.error, isNot(contains('sk-ant-secret123')));
       expect(run.error, contains('sk-***'));
       expect(failedNotified, isTrue);
+      expect(finishedAsFailed, isTrue);
     });
 
     test('startup reconcile marks stale running run as failed interrupted when not active', () {
@@ -502,25 +495,6 @@ void main() {
       expect(secondRun.error, isNull);
     });
 
-    test('observer dispose cancels subscription and clears pending tracking', () async {
-      final observer = ScheduleRunObserver(
-        recorder: scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.completed,
-      );
-
-      final controller = StreamController<SessionExecutionSnapshot>.broadcast();
-      observer.listen(controller.stream);
-      expect(observer.isListening, isTrue);
-
-      observer.track(runId: 'r1', sessionId: 's1', scheduleId: 'sch1');
-      expect(observer.pendingRunIds, contains('r1'));
-
-      await observer.dispose();
-      expect(observer.isListening, isFalse);
-      expect(observer.pendingRunIds, isEmpty);
-
-      await controller.close();
-    });
   });
 
   group('Consecutive Failures and Pause Suggestion (S16, S22)', () {

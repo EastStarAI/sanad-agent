@@ -48,6 +48,8 @@ void main() {
   late Set<int> alreadyExitedPids;
   late Set<int> unverifiedPids;
   late List<String> wakes;
+  late List<WorkNotificationAttribution> settledAttributions;
+  late List<WorkNotificationAttribution> wakeAttributions;
   late bool wakeError;
   late bool sessionBusy;
   late bool queuedEvents;
@@ -70,6 +72,8 @@ void main() {
     alreadyExitedPids = {};
     unverifiedPids = {};
     wakes = [];
+    settledAttributions = [];
+    wakeAttributions = [];
     wakeError = false;
     sessionBusy = false;
     queuedEvents = false;
@@ -85,10 +89,17 @@ void main() {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, _) async {
+      startWake: (_, _, attribution) async {
+        wakeAttributions.add(attribution);
         if (wakeError) throw StateError('wake failed');
       },
       retryAfterCompaction: (_, _) {},
+      onTaskSettledNotification:
+          ({
+            required String sessionId,
+            required String taskId,
+            required WorkNotificationAttribution attribution,
+          }) => settledAttributions.add(attribution),
     );
     reconciler = BackgroundTaskRestartReconciler(
       repository: () => persisted.backgroundTasks,
@@ -96,7 +107,7 @@ void main() {
       activeWorkItemFor: (session) => persisted.findActiveWorkItem(session),
       listSuspendedCheckpoints: () async => checkpoints,
       historyFor: (session) => histories[session] ?? const [],
-      startWake: (session, wakeId) async {
+      startWake: (session, wakeId, _) async {
         if (wakeError) throw StateError('wake failed');
         wakes.add('$session:$wakeId');
       },
@@ -141,6 +152,7 @@ void main() {
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running,
     Map<String, dynamic>? processFingerprint,
     String? cancelReason,
+    WorkNotificationAttribution? attribution,
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
@@ -152,6 +164,7 @@ void main() {
         generation: 1,
         status: status,
         cancelReason: cancelReason,
+        attribution: attribution,
         movedAt: DateTime.utc(2026, 12, 23),
         processFingerprint: processFingerprint,
         createdAt: DateTime.utc(2026, 12, 23),
@@ -194,6 +207,44 @@ void main() {
     final record = persisted.backgroundTasks.findTask('task-1')!;
     expect(record.status, BackgroundToolTaskStatus.delivered);
     expect(record.resultMessageId, 'background:task-1');
+  });
+
+  test('replay settlement is silenced so a restart never re-announces', () async {
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
+    );
+
+    await reconcile();
+
+    // The entry is still delivered; only the announcement is silenced.
+    expect(appender.rows, hasLength(1));
+    expect(settledAttributions, hasLength(1));
+    expect(settledAttributions.single.notifyEnabled, isFalse);
+    expect(settledAttributions.single.suppressesNotifications, isTrue);
+  });
+
+  test('a restored scheduled task wakes with its stored run attribution', () async {
+    insertTask(
+      'task-sched',
+      toolCallId: 'call-sched',
+      status: BackgroundToolTaskStatus.done,
+      attribution: WorkNotificationAttribution.scheduled(
+        scheduleId: 'sch-1',
+        scheduleRunId: 'run-7',
+      ),
+    );
+
+    await reconcile();
+
+    // The origin is known from the stored record, so the wake carries the
+    // exact run and its turn end can decide exactly once.
+    expect(wakeAttributions, hasLength(1));
+    expect(wakeAttributions.single.isScheduled, isTrue);
+    expect(wakeAttributions.single.scheduleRunId, 'run-7');
+    expect(wakeAttributions.single.notifyEnabled, isTrue);
+    expect(settledAttributions.single.scheduleRunId, 'run-7');
   });
 
   test('an unconfirmed cleanup is not reported as a termination', () async {

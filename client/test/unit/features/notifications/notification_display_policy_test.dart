@@ -115,6 +115,35 @@ void main() {
       );
     });
 
+    test('suppresses a result notification while its conversation is visible', () {
+      expect(
+        _decide(
+          payload: _payload(
+            kind: NotificationKind.completed,
+            requestId: null,
+          ),
+          presence: const NotificationPresence(
+            windowVisible: true,
+            deviceId: 'd1',
+            sessionId: 's1',
+          ),
+        ),
+        NotificationDisplayOutcome.suppressedOnScreen,
+      );
+    });
+
+    test('background task done is suppressed by default preferences', () {
+      expect(
+        _decide(
+          payload: _payload(
+            kind: NotificationKind.backgroundTaskDone,
+            requestId: null,
+          ),
+        ),
+        NotificationDisplayOutcome.suppressedDisabled,
+      );
+    });
+
     test('raises when the same session shows a different pending ask', () {
       expect(
         _decide(

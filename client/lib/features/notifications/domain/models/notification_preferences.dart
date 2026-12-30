@@ -15,10 +15,9 @@ import 'notification_urgency.dart';
 ///
 /// Two levels exist because they answer different questions: the global switch
 /// answers "does Sanad interrupt me at all", and a per-kind choice answers
-/// "which asks matter, and how loudly". Every kind starts enabled at the product
-/// default — the product never ships a silent kind — and a stored value only
-/// ever records a deliberate change, so a newly added Agent kind starts enabled
-/// instead of silently off.
+/// "which asks matter, and how loudly". A kind starts at its product default —
+/// all on except `background_task_done`, which is opt-in — and a stored value
+/// only ever records a deliberate change.
 ///
 /// A kind can only be **lowered**. The product default is
 /// [NotificationUrgency.defaultUrgency] (banner and sound); a stored ceiling is
@@ -60,13 +59,14 @@ class NotificationPreferences extends Equatable {
           ? kindUrgencyOverrides[kind] ?? NotificationUrgency.defaultUrgency
           : NotificationUrgency.defaultUrgency;
 
-  bool isKindEnabled(NotificationKind kind) => kindOverrides[kind] ?? true;
+  bool isKindEnabled(NotificationKind kind) =>
+      kindOverrides[kind] ?? kind.isEnabledByDefault;
 
-  /// The kinds the user deliberately muted. Mirrored to the web service worker
-  /// so a closed tab honours the same choices the page made.
+  /// The kinds currently off. Mirrored to the web service worker so a closed
+  /// tab honours the same choices the page made.
   Set<NotificationKind> get mutedKinds => <NotificationKind>{
-        for (final entry in kindOverrides.entries)
-          if (!entry.value) entry.key,
+        for (final kind in NotificationKind.values)
+          if (!isKindEnabled(kind)) kind,
       };
 
   /// Whether a notification of [kind] may be raised at all.
@@ -94,10 +94,10 @@ class NotificationPreferences extends Equatable {
 
   NotificationPreferences withKind(NotificationKind kind, bool value) {
     final next = Map<NotificationKind, bool>.from(kindOverrides);
-    if (value) {
+    if (value == kind.isEnabledByDefault) {
       next.remove(kind);
     } else {
-      next[kind] = false;
+      next[kind] = value;
     }
     return NotificationPreferences(
       enabled: enabled,
@@ -144,15 +144,30 @@ class NotificationPreferences extends Equatable {
         'enabled': enabled,
         'kinds': <String, String>{
           for (final kind in NotificationKind.values)
-            if (!isKindEnabled(kind))
-              kind.wire: _offToken
-            else if (kindUrgencyOverrides[kind] case final urgency?)
-              kind.wire: urgency.wire,
+            if (_declarationTokenFor(kind) case final token?)
+              kind.wire: token,
         },
       };
 
+  /// One declaration token for [kind], or `null` to mean the product default.
+  ///
+  /// An absent default-off kind already means off; only a default-on kind needs
+  /// an explicit `off`, and only an enabled default-off kind needs `on`.
+  String? _declarationTokenFor(NotificationKind kind) {
+    if (!isKindEnabled(kind)) {
+      return kind.isEnabledByDefault ? _offToken : null;
+    }
+    if (kindUrgencyOverrides[kind] case final urgency?) {
+      return urgency.wire;
+    }
+    return kind.isEnabledByDefault ? null : _onToken;
+  }
+
   /// The token a declaration uses for a kind the user turned off.
   static const String _offToken = 'off';
+
+  /// The token a declaration uses to enable a default-off kind explicitly.
+  static const String _onToken = 'on';
 
   /// Serializes only deliberate choices, so the store holds the smallest state
   /// that can reconstruct these preferences.
@@ -172,8 +187,8 @@ class NotificationPreferences extends Equatable {
     for (final entry in kindTokens.entries) {
       final kind = NotificationKind.fromWire(entry.key);
       if (kind == null) continue;
-      if (entry.value) continue;
-      overrides[kind] = false;
+      if (entry.value == kind.isEnabledByDefault) continue;
+      overrides[kind] = entry.value;
     }
     final urgencies = <NotificationKind, NotificationUrgency>{};
     for (final entry in urgencyTokens.entries) {

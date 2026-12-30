@@ -64,7 +64,7 @@
   table agent_maintenance_state (on agent_maintenance_state)
     CREATE TABLE agent_maintenance_state ( key TEXT PRIMARY KEY, value TEXT NOT NULL)
   table background_tool_tasks (on background_tool_tasks)
-    CREATE TABLE background_tool_tasks ( task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, tool_name TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, status TEXT NOT NULL, moved_at TEXT, deadline_at TEXT, process_fingerprint TEXT, result_message_id TEXT, cancel_reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE)
+    CREATE TABLE background_tool_tasks ( task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, tool_name TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, status TEXT NOT NULL, moved_at TEXT, deadline_at TEXT, process_fingerprint TEXT, result_message_id TEXT, cancel_reason TEXT, work_attribution TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE)
   table messages (on messages)
     CREATE TABLE messages ( id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, data TEXT NOT NULL, message_id TEXT, turn_id TEXT, history_status TEXT NOT NULL DEFAULT 'active', superseded_by_turn_id TEXT, input_kind TEXT, request_id TEXT, run_id TEXT, origin_message_id TEXT, FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE)
   table provider_dispatch_holds (on provider_dispatch_holds)
@@ -135,6 +135,7 @@
   process_fingerprint|type=TEXT|notnull=0|default=<none>|pk=0
   result_message_id|type=TEXT|notnull=0|default=<none>|pk=0
   cancel_reason|type=TEXT|notnull=0|default=<none>|pk=0
+  work_attribution|type=TEXT|notnull=0|default=<none>|pk=0
   created_at|type=TEXT|notnull=1|default=<none>|pk=0
   updated_at|type=TEXT|notnull=1|default=<none>|pk=0
 [index_list] background_tool_tasks

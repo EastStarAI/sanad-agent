@@ -779,6 +779,7 @@ class SessionRecoveryRestorer {
     String? thinkingMode,
     String eventType = 'message',
   }) {
+    final existingPayload = metadata['payload'];
     return GatewayEvent(
       sessionId: sessionId,
       platformId: '',
@@ -787,7 +788,11 @@ class SessionRecoveryRestorer {
       runId: runId,
       metadata: {
         ...metadata,
+        // Keep the stored payload's own keys (attribution, authority, …):
+        // only the routing fields below are reconstructed here.
         'payload': {
+          if (existingPayload is Map)
+            ...Map<String, dynamic>.from(existingPayload),
           'provider_instance_id': providerInstanceId,
           'model': model,
           'thinking_mode': thinkingMode,

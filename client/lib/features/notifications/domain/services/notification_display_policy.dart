@@ -117,7 +117,10 @@ class NotificationDisplayPolicy {
     if (!permission.canDisplay) {
       return outcome(NotificationDisplayOutcome.suppressedPermission);
     }
-    if (presence.showsAsk(sessionId: payload.sessionId, requestId: payload.requestId)) {
+    final visibleOnScreen = payload.kind.isAsk
+        ? presence.showsAsk(sessionId: payload.sessionId, requestId: payload.requestId)
+        : presence.showsConversation(payload.sessionId);
+    if (visibleOnScreen) {
       return outcome(NotificationDisplayOutcome.suppressedOnScreen);
     }
     return outcome(NotificationDisplayOutcome.display);

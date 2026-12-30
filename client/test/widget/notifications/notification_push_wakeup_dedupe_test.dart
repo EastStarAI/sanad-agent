@@ -190,8 +190,8 @@ void main() {
         bool allowWholeSession,
       })? onWithdrawAsk,
       Duration deliveredReadTimeout = const Duration(milliseconds: 400),
-      Set<String> initialSeenAskEventIds = const <String>{},
-      void Function(Set<String> ids)? onSeenAskEventIdsChanged,
+      Set<String> initialSeenEventIds = const <String>{},
+      void Function(Set<String> ids)? onSeenEventIdsChanged,
       NotificationPresence Function()? readPresence,
     }) async {
       final phoneService = NotificationService(
@@ -206,8 +206,8 @@ void main() {
         readDeliveredAsks: readDeliveredAsks,
         deliveredReadTimeout: deliveredReadTimeout,
         onWithdrawAsk: onWithdrawAsk,
-        initialSeenAskEventIds: initialSeenAskEventIds,
-        onSeenAskEventIdsChanged: onSeenAskEventIdsChanged,
+        initialSeenEventIds: initialSeenEventIds,
+        onSeenEventIdsChanged: onSeenEventIdsChanged,
         clock: () => now,
       );
       await phoneService.start();
@@ -390,7 +390,7 @@ void main() {
       Set<String> stored = <String>{};
       final firstRun = await mountPhone(
         readDeliveredAsks: () async => const <DeliveredPushAsk>[],
-        onSeenAskEventIdsChanged: (ids) => stored = ids,
+        onSeenEventIdsChanged: (ids) => stored = ids,
       );
       await firstRun.handleEvent(_ask(eventId: 'evt-persist', sessionId: 's1', requestId: 'r1'));
       expect(stored, contains('evt-persist'));
@@ -399,7 +399,7 @@ void main() {
       final secondRun = await mountPhone(
         customAdapter: secondAdapter,
         readDeliveredAsks: () async => const <DeliveredPushAsk>[],
-        initialSeenAskEventIds: stored,
+        initialSeenEventIds: stored,
       );
       final replay = await secondRun.handleEvent(_ask(eventId: 'evt-persist', sessionId: 's1', requestId: 'r1'));
       expect(replay!.outcome.name, 'dropDuplicate');

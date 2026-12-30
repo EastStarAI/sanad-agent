@@ -319,9 +319,11 @@ data-only message. It carries only matching identity (`sanad_instruction`,
 - Local ask presentation never gates on "push is active". Before showing a
   local ask on mobile, `NotificationService` reads delivered asks (bounded to
   ~400 ms); a match via `DeliveredPushAsk.matches` skips the post, while a read
-  error or timeout shows anyway. Durable bounded ask event-id dedupe
-  (`notifications_seen_ask_event_ids`, cleared on logout/account switch)
-  prevents dismissed asks from re-notifying after restart. On iOS, locally
+  error or timeout shows anyway. Durable bounded event-id dedupe
+  (`notifications_seen_event_ids`, cleared on logout/account switch; the
+  legacy ask-only key is read once and migrated) prevents dismissed asks and
+  already-shown results from re-notifying after restart, so a result alerts
+  once per device and the origin does not alert again at escalation. On iOS, locally
   posted ask copies carry `sanad_local_ask = "1"` so `willPresent` presents
   once across resume without re-emitting a consumed event id, and plugin
   fallback ask taps convert `userInfo["payload"]` into a canonical
@@ -546,8 +548,9 @@ reason it was not executed, and the platform owner.
 
 - Cross-device notification is a hosted capability. A local-only Agent reaches
   only the Clients attached to its machine.
-- No kind ships silent. A user lowers an individual kind in Settings or in the
-  system settings; the product default is banner and sound.
+- Every enabled kind defaults to banner and sound. The five normal kinds start
+  enabled; `background_task_done` is off by default and must be opted in. A user
+  lowers an individual kind in Settings or in the system settings.
 - iOS Focus, Notification Summary, and per-app settings can silence a delivery.
   The Client documents what it cannot bypass instead of working around it.
 - **Withdraw on iOS:** the Client cancels the entries it presented itself
@@ -556,7 +559,10 @@ reason it was not executed, and the platform owner.
   system painted while the app was not running is removed by the silent
   withdrawal push above, and authoritative reconciliation removes resolved asks
   on open/resume (its own replay proof or the device's own loaded open-ask
-  snapshot). Opening an unanswered conversation never removes its ask.
+  snapshot). Opening a conversation never removes an unanswered ask; explicit
+  navigation marks its history request with `conversation_opened`
+  (communication_protocols.md §7.1) so the Agent withdraws completed, failed,
+  scheduled-result, and background-task-done notifications.
   Apple does not guarantee silent-push delivery (throttling, Low Power Mode, or
   a force-quit app), so authoritative reconciliation on open/resume is the
   fallback, not the push alone.

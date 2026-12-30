@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../../engine/runtime/run_cancellation_scope.dart';
+import '../../../engine/runtime/work_notification_attribution.dart';
 import '../agent_state_database.dart';
 import '../suspended_checkpoint_repository.dart';
 
@@ -25,16 +27,13 @@ enum BackgroundToolTaskStatus {
   delivered;
 
   /// The stored spelling: the enum name, except the two-word state.
-  String get storageName =>
-      this == awaitingUser ? 'awaiting_user' : name;
+  String get storageName => this == awaitingUser ? 'awaiting_user' : name;
 
-  static BackgroundToolTaskStatus fromStorage(String raw) =>
-      values.firstWhere(
-        (value) => value.storageName == raw,
-        orElse: () => throw FormatException(
-          'Unknown background tool task status: $raw',
-        ),
-      );
+  static BackgroundToolTaskStatus fromStorage(String raw) => values.firstWhere(
+    (value) => value.storageName == raw,
+    orElse: () =>
+        throw FormatException('Unknown background tool task status: $raw'),
+  );
 
   /// Whether no further outcome can arrive. `delivered` is terminal too: the
   /// second entry is in history.
@@ -68,6 +67,11 @@ class BackgroundToolTaskRecord {
   /// Who stopped a `cancelled` task, as the engine cancellation-reason name;
   /// null for every other outcome and for rows written before the column.
   final String? cancelReason;
+
+  /// The originating work's attribution at move time, so settlement, wake, and
+  /// a restored task keep the CLI or schedule eligibility. Null is ordinary
+  /// user work.
+  final WorkNotificationAttribution? attribution;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -84,6 +88,7 @@ class BackgroundToolTaskRecord {
     this.processFingerprint,
     this.resultMessageId,
     this.cancelReason,
+    this.attribution,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -94,6 +99,13 @@ class BackgroundToolTaskRecord {
   bool get stoppedByUser =>
       status == BackgroundToolTaskStatus.cancelled &&
       cancelReason == 'userStop';
+
+  /// The durable cancel cause as a typed reason, for a carrier restored
+  /// after a restart. Null when the row records no (known) cause.
+  RunCancellationReason? get restoredCancelReason => RunCancellationReason
+      .values
+      .where((reason) => reason.name == cancelReason)
+      .firstOrNull;
 
   /// The additive `background` wire block for this durable task record.
   Map<String, dynamic> toEventBlock() => {
@@ -121,6 +133,11 @@ class BackgroundToolTaskRecord {
           : _decodeMap(fingerprint),
       resultMessageId: row['result_message_id'] as String?,
       cancelReason: row['cancel_reason'] as String?,
+      attribution: WorkNotificationAttribution.fromMetadata({
+        workNotificationAttributionMetadataKey: row['work_attribution'] == null
+            ? null
+            : _decodeMap(row['work_attribution'] as String),
+      }),
       createdAt: DateTime.parse(row['created_at'] as String),
       updatedAt: DateTime.parse(row['updated_at'] as String),
     );
@@ -133,6 +150,7 @@ class BackgroundToolTaskRecord {
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
     String? cancelReason,
+    WorkNotificationAttribution? attribution,
     DateTime? updatedAt,
   }) => BackgroundToolTaskRecord(
     taskId: taskId,
@@ -147,6 +165,7 @@ class BackgroundToolTaskRecord {
     processFingerprint: processFingerprint ?? this.processFingerprint,
     resultMessageId: resultMessageId ?? this.resultMessageId,
     cancelReason: cancelReason ?? this.cancelReason,
+    attribution: attribution ?? this.attribution,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -241,8 +260,8 @@ class BackgroundToolTaskRepository {
       INSERT INTO $tableName (
         task_id, session_id, tool_call_id, tool_name, run_id, generation,
         status, moved_at, deadline_at, process_fingerprint, result_message_id,
-        cancel_reason, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cancel_reason, work_attribution, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
       [
         record.taskId,
@@ -259,6 +278,9 @@ class BackgroundToolTaskRepository {
             : jsonEncode(record.processFingerprint),
         record.resultMessageId,
         record.cancelReason,
+        record.attribution == null
+            ? null
+            : jsonEncode(record.attribution!.toJson()),
         record.createdAt.toUtc().toIso8601String(),
         record.updatedAt.toUtc().toIso8601String(),
       ],
@@ -271,10 +293,9 @@ class BackgroundToolTaskRepository {
     AgentStateTransaction? transaction,
   }) {
     final db = transaction?.db ?? _db;
-    final rows = db.select(
-      'SELECT * FROM $tableName WHERE task_id = ?',
-      [taskId],
-    );
+    final rows = db.select('SELECT * FROM $tableName WHERE task_id = ?', [
+      taskId,
+    ]);
     if (rows.isEmpty) return null;
     return BackgroundToolTaskRecord.fromRow(
       Map<String, dynamic>.from(rows.first),
@@ -294,6 +315,24 @@ class BackgroundToolTaskRepository {
       for (final row in rows)
         BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
     ];
+  }
+
+  /// Every task whose stored attribution names this exact schedule run, in
+  /// any session. The attribution JSON is the only place the run id is
+  /// recorded, so the narrow candidate scan is verified after parsing.
+  List<BackgroundToolTaskRecord> findTasksByScheduleRunId(String runId) {
+    // Candidate scan only: run ids are system-generated, and any LIKE
+    // over-match is rejected by the exact post-parse check below.
+    final rows = _db.select(
+      "SELECT * FROM $tableName WHERE work_attribution LIKE ? "
+      'ORDER BY created_at ASC, task_id ASC',
+      ['%"schedule_run_id":"$runId"%'],
+    );
+    return [
+      for (final row in rows)
+        if (row['work_attribution'] != null)
+          BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
+    ].where((task) => task.attribution?.scheduleRunId == runId).toList();
   }
 
   /// Every task of one session, oldest first.
@@ -479,26 +518,28 @@ class BackgroundToolTaskRepository {
   /// It is one reading of the same rows [findUnfinishedTasksForSession] and
   /// [findFinishedPage] return, so the list view and the paged source never
   /// disagree about which tasks are live, finished or newer.
-  ({List<BackgroundToolTaskRecord> live,
+  ({
+    List<BackgroundToolTaskRecord> live,
     List<BackgroundToolTaskRecord> recentFinished,
-    int olderFinishedCount}) findListForSession(
-    String sessionId, {
-    int recentFinishedLimit = 5,
-  }) {
+    int olderFinishedCount,
+  })
+  findListForSession(String sessionId, {int recentFinishedLimit = 5}) {
     final live = findUnfinishedTasksForSession(sessionId);
     final recentFinished = findFinishedPage(
       sessionId,
       limit: recentFinishedLimit,
     ).records.reversed.toList(growable: false);
-    final finished = _db.select(
-      'SELECT COUNT(*) AS total FROM $tableName WHERE session_id = ? '
-      'AND status NOT IN (?, ?)',
-      [
-        sessionId,
-        BackgroundToolTaskStatus.running.storageName,
-        BackgroundToolTaskStatus.awaitingUser.storageName,
-      ],
-    ).first['total'] as int;
+    final finished =
+        _db.select(
+              'SELECT COUNT(*) AS total FROM $tableName WHERE session_id = ? '
+              'AND status NOT IN (?, ?)',
+              [
+                sessionId,
+                BackgroundToolTaskStatus.running.storageName,
+                BackgroundToolTaskStatus.awaitingUser.storageName,
+              ],
+            ).first['total']
+            as int;
     return (
       live: live,
       recentFinished: recentFinished,
@@ -650,8 +691,12 @@ class BackgroundToolTaskRepository {
         transaction: tx,
       );
       if (task == null) return null;
-      final wait = SuspendedCheckpointRepository
-          .cancelUnresolvedForSessionAndToolCall(tx.db, sessionId, toolCallId);
+      final wait =
+          SuspendedCheckpointRepository.cancelUnresolvedForSessionAndToolCall(
+            tx.db,
+            sessionId,
+            toolCallId,
+          );
       if (wait.outcome != WaitCancellationOutcome.cancelled) return null;
       final record = _transitionIn(
         tx,

@@ -97,6 +97,8 @@ class FakeConversationRepository
 
   final List<String> activatedSessionIds = [];
   final List<String> loadedHistorySessionIds = [];
+  final List<String> openedHistorySessionIds = [];
+  final List<String> reportedOpenedSessionIds = [];
   final List<String> loadedOlderHistorySessionIds = [];
   final List<String> loadedNewerHistorySessionIds = [];
   final List<(String sessionId, String eventId)> loadedAnchorRequests = [];
@@ -1025,6 +1027,37 @@ class FakeConversationRepository
     loadedHistorySessionIds.add(sessionId);
     await onLoadSessionHistory?.call(agent, sessionId);
     return const [];
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+  ) async {
+    openedHistorySessionIds.add(sessionId);
+    await onLoadSessionHistory?.call(agent, sessionId);
+    return const [];
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+    String anchorEventId,
+  ) async {
+    openedHistorySessionIds.add(sessionId);
+    loadedAnchorRequests.add((sessionId, anchorEventId));
+    final handler = loadAnchoredHistoryHandler;
+    if (handler != null) return handler(agent, sessionId, anchorEventId);
+    return currentMessages(agent);
+  }
+
+  @override
+  Future<void> reportConversationOpened(
+    DeviceConfig agent,
+    String sessionId,
+  ) async {
+    reportedOpenedSessionIds.add(sessionId);
   }
 
   @override

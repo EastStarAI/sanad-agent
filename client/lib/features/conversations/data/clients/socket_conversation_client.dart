@@ -606,6 +606,34 @@ class SocketConversationClient
   }
 
   @override
+  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) {
+    return _commands!.loadSessionHistory(
+      sessionId,
+      markConversationOpened: true,
+    );
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    String sessionId,
+    String anchorEventId,
+  ) {
+    return _commands!.loadSessionHistory(
+      sessionId,
+      anchorEventId: anchorEventId,
+      markConversationOpened: true,
+    );
+  }
+
+  @override
+  Future<void> reportConversationOpened(String sessionId) {
+    return _commands!.querySessionHistory(
+      sessionId,
+      conversationOpened: true,
+    );
+  }
+
+  @override
   Future<void> querySessionHistory(String sessionId) {
     return _commands!.querySessionHistory(sessionId);
   }

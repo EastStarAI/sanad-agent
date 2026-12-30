@@ -422,20 +422,24 @@ all keep the instruction, so an older Agent never loses a notification.
    one sighting.
 4. **Quiet window** — see 7.5.
 5. **Preferences** — the global switch, the per-kind switch, and the per-kind
-   urgency ceiling. Every kind is enabled by default at banner-and-sound; a
-   stored value only records a deliberate change, and a ceiling can only lower
-   what the Agent decided. See §8.1 and
+   urgency ceiling. The five normal kinds are enabled by default at
+   banner-and-sound; `background_task_done` is off by default and must be
+   opted in. A stored value only records a deliberate change, and a ceiling can
+   only lower what the Agent decided. See §8.1 and
    [communication_protocols.md](communication_protocols.md) §7.10.
 6. **OS permission** — nothing is shown while the OS has not granted it. The
    permission the policy reads is the one the platform answered, not a startup
    placeholder: the read is released only after initialization has returned, so a
    working notification service is never reported as unavailable at cold start.
-7. **Presence** — the ask is suppressed only while the window is visible *and*
-   the routed conversation surface is that exact session. A session on screen
-   with no projected ask yet still counts, because the in-app prompt for the
-   arriving ask is what the user is about to see. A session showing a *different*
-   pending ask does not count, and a hidden window never counts even when its
-   selected session is the one asking.
+7. **Presence** — a notification is suppressed while the window is visible and
+   the routed conversation surface matches. An ask additionally requires its
+   pending request: a session on screen with no projected ask yet still counts,
+   because the in-app prompt for the arriving ask is what the user is about to
+   see, while a session showing a *different* pending ask does not count. A
+   finished-work notification (`completed`, `failed`, `scheduled_result`, or
+   `background_task_done`) needs only the visibly mounted matching conversation.
+   A hidden window never counts even when its selected session is the one
+   asking.
 
 The `event_id` is claimed by a presented step, and a withdrawal retires it even
 when nothing was shown: an answer that arrives first consumes the exact ask so a
@@ -558,15 +562,16 @@ owns what the surface states.
   the OS refuses or revokes it while the in-app switch is on, the page says so and
   offers the system notification pane; the switch is not silently forced off, and
   no second prompt is offered where the platform has none (macOS).
-- **The global switch**, then one row per kind with its current urgency. A kind
-  offers exactly two loudness choices — the product default (banner and sound)
-  and banner only (no sound) — because those are what the adapters actually
-  implement; a third state, off, is the row switch itself. A row states what this
-  device can actually do: while the OS refuses permission, or while no
+- **The global switch**, then one row per kind with its current urgency. The
+  six rows are `permission_request`, `user_question`, `completed`, `failed`,
+  `scheduled_result`, and `background_task_done`, with
+  `background_task_done` off by default and the other five on. A kind offers
+  exactly two loudness choices — the product default (banner and sound) and
+  banner only (no sound) — because those are what the adapters actually
+  implement; a third state, off, is the row switch itself. A row states what
+  this device can actually do: while the OS refuses permission, or while no
   notification service is reachable, the row says so instead of describing an
-  alert style that would not appear. The listed kinds
-  include the two Client-owned kinds (`connection_lost`, `auth_required`) so the
-  taxonomy is one model on every platform, even though `174b` does not raise them.
+  alert style that would not appear.
 - **A test notification action** that runs the real pipeline. Its answer is one of
   shown, suppressed by a kind setting, suppressed by the OS permission,
   unsupported on this system, or failed to present; a probe that always claims

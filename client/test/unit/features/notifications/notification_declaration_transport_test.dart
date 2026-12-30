@@ -142,11 +142,11 @@ void main() {
       'kinds': <String, String>{},
     });
 
-    preferences = preferences.withKind(NotificationKind.blocked, false);
+    preferences = preferences.withKind(NotificationKind.failed, false);
 
     expect(controller.localHelloEnvelope()!['notifications'], <String, dynamic>{
       'enabled': true,
-      'kinds': <String, String>{'blocked': 'off'},
+      'kinds': <String, String>{'failed': 'off'},
     });
   });
 
