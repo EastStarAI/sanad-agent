@@ -171,7 +171,7 @@ int _effectiveBudget(CompactionEngineRequest request) =>
 void main() {
   test(
     'PreCompact text that passes the cap is dropped in chunked recovery '
-    'with one warning and compaction completes',
+    'including a repair after malformed JSON, with one warning',
     () async {
       final warnings = <LogRecord>[];
       final subscription = Logger('CompactionSummaryPrompt').onRecord.listen(
@@ -191,7 +191,11 @@ void main() {
         isTrue,
         reason: 'the hook text passes the PreCompact cap',
       );
-      final provider = _WindowedProvider(budget);
+      var responses = 0;
+      final provider = _WindowedProvider(
+        budget,
+        respond: (_) => responses++ == 0 ? '{invalid JSON' : _summaryJson(),
+      );
       final engine = ContextCompactionEngine(
         summarizer: provider,
         recoveryPolicy: const CompactionRecoveryPolicy(
@@ -206,6 +210,7 @@ void main() {
       expect(candidate, isNotNull);
       final decision = candidate!.diagnostics!.decisionSnapshot!;
       expect(decision['recovery_chunk_count'], lessThanOrEqualTo(5));
+      expect(provider.requests[1].options.requestId, contains('repair'));
       for (final sent in provider.requests) {
         expect(
           sent.instruction,
