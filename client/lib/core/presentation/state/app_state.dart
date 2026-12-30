@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/devices/presentation/state/device_command_handler.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
@@ -18,7 +19,7 @@ class AppState {
   final LocalToolExecutionCoordinator toolExecutionCoordinator;
   final AutoUpdateService autoUpdateService;
   final AppLogStore logStore;
-  final Future<bool> Function()? resynchronizeAfterResume;
+  final Future<void> Function()? resynchronizeAfterResume;
   final String _hardwareId;
   late final SocketAuthRecoveryCoordinator _socketAuthRecoveryCoordinator;
   late final Future<void> ready;
@@ -56,6 +57,10 @@ class AppState {
 
   void syncAuthContext() {
     brainSocketController.setAccessToken(authService.accessToken);
+  }
+
+  void onAppLifecycleState(AppLifecycleState state, {required bool isMobile, required bool isWeb}) {
+    _socketAuthRecoveryCoordinator.onLifecycleState(state, isMobile: isMobile, isWeb: isWeb);
   }
 
   void onAppResumed({Duration backgroundedFor = Duration.zero}) {

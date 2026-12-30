@@ -641,26 +641,41 @@ class ConversationCommands {
       final payload = result['payload'] as Map<String, dynamic>? ?? result;
       final sessions = payload['sessions'] as List? ?? [];
       final deviceId = result['device_id'] as String?;
+      final isFullList =
+          query == null ||
+          (((query.workspaceId?.trim().isEmpty) ?? true) && !query.unscopedOnly && query.cursor == null);
+      final openSessionId = _conversationStore.currentSessionId;
+      final listedSessionIds = <String>{};
       final mappedSessions = sessions.map((session) {
         final sessionMap = Map<String, dynamic>.from(session as Map);
         if (deviceId != null && sessionMap['device_id'] == null) {
           sessionMap['device_id'] = deviceId;
         }
         final sessionId = (sessionMap['session_id'] ?? sessionMap['id'])?.toString();
-        if (sessionId != null && sessionId.isNotEmpty &&
-            _conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch) {
-          if (_conversationStore.backgroundSummaryVersionFor(sessionId) <= backgroundVersion) {
-            _conversationStore.applyBackgroundTaskSummary(sessionId, sessionMap['background_tasks']);
+        if (sessionId != null && sessionId.isNotEmpty) {
+          listedSessionIds.add(sessionId);
+          if (_conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch) {
+            if (_conversationStore.backgroundTaskSummaries.versionFor(sessionId) <= backgroundVersion) {
+              _conversationStore.applyBackgroundTaskSummary(
+                sessionId,
+                sessionMap['background_tasks'],
+                notify: false,
+              );
+            }
+            _conversationStore.hydrateSessionState(
+              sessionMap,
+              sessionId: sessionId,
+              source: ExecutionApplySource.reconciliation,
+              pendingStateSeq: pendingStateSeq,
+              applyExecution: sessionId != openSessionId,
+            );
           }
-          _conversationStore.hydrateSessionState(
-            sessionMap,
-            sessionId: sessionId,
-            source: ExecutionApplySource.reconciliation,
-            pendingStateSeq: pendingStateSeq,
-          );
         }
         return Session.fromJson(sessionMap);
       }).toList();
+      if (isFullList && _conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch) {
+        _conversationStore.clearStaleSessionStateNotIn(listedSessionIds);
+      }
 
       return SessionQueryResult(
         sessions: mappedSessions,

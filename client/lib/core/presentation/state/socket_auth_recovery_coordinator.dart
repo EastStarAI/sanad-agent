@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/auth/domain/auth_refresh_result.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -35,10 +36,11 @@ class SocketAuthRecoveryCoordinator {
   final SanadSocketService socketService;
 
   /// Runs the conversation registry's existing list + open-tail re-sync once
-  /// when [socketService.reconnect] reuses a live connection. Returns whether
-  /// the list request was answered within its short bound.
-  final Future<bool> Function()? resynchronizeOnReusedConnection;
+  /// for the shown device when [socketService.reconnect] reuses a live
+  /// connection. It never treats an unanswered list as a dead transport.
+  final Future<void> Function()? resynchronizeOnReusedConnection;
 
+  final DateTime Function() _now;
   final _stateController = StreamController<SessionRecoveryState>.broadcast();
   Stream<SessionRecoveryState> get states => _stateController.stream;
 
@@ -46,6 +48,7 @@ class SocketAuthRecoveryCoordinator {
   StreamSubscription<SocketLifecycleState>? _lifecycleSubscription;
   Future<void>? _recoveryFuture;
   Timer? _resumeDebounceTimer;
+  DateTime? _backgroundedAt;
   DateTime? _lastAuthRecoveryAt;
   int _recoverableRejections = 0;
   bool _terminating = false;
@@ -57,7 +60,8 @@ class SocketAuthRecoveryCoordinator {
     this.resynchronizeOnReusedConnection,
     this.recoveryCooldown = authFailureCooldown,
     this.recoverableRejectionLimit = maxRecoverableRejections,
-  });
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   /// Minimum spacing between recoverable recovery attempts.
   final Duration recoveryCooldown;
@@ -79,6 +83,28 @@ class SocketAuthRecoveryCoordinator {
         _emit(SessionRecoveryState.idle);
       }
     });
+  }
+
+  /// Tracks real mobile/web background intervals and reports the elapsed
+  /// absence on return. Desktop hidden returns report nothing; its local
+  /// connection does not die while the window is hidden.
+  void onLifecycleState(
+    AppLifecycleState state, {
+    required bool isMobile,
+    required bool isWeb,
+  }) {
+    if (state == AppLifecycleState.resumed) {
+      final backgroundedAt = _backgroundedAt;
+      _backgroundedAt = null;
+      if (backgroundedAt == null || (!isMobile && !isWeb)) return;
+      onAppResumed(backgroundedFor: _now().difference(backgroundedAt));
+      return;
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      _backgroundedAt ??= _now();
+    }
   }
 
   /// Called when the app becomes active. Re-authenticating the socket also
@@ -122,17 +148,8 @@ class SocketAuthRecoveryCoordinator {
     if (!reused || backgroundedFor < backgroundResumeThreshold) return;
     final resynchronize = resynchronizeOnReusedConnection;
     if (resynchronize == null) return;
-    bool answered;
     try {
-      answered = await resynchronize();
-    } catch (_) {
-      _emit(SessionRecoveryState.stale);
-      return;
-    }
-    if (answered || _disposed || _terminating || !authService.isAuthenticated) return;
-    socketService.disconnect();
-    try {
-      await socketService.connect();
+      await resynchronize();
     } catch (_) {
       _emit(SessionRecoveryState.stale);
     }

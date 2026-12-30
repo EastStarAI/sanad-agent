@@ -211,10 +211,8 @@ class HomeMainContent extends StatelessWidget {
     final counts = supportsSummary
         ? backgroundTaskCountsFromSummary(
             summary,
-            waitingRequests: backgroundTasks.waitingRequests.length,
-            heldAwaitingBackgroundCards: backgroundTasks.tasks
-                .where((task) => task.state == BackgroundTaskState.awaitingUser && task.hasPendingCard)
-                .length,
+            waitingRequests: backgroundTasks.waitingRequests,
+            backgroundTasks: backgroundTasks.tasks,
           )
         : (running: backgroundTasks.runningCount, waiting: backgroundTasks.waitingCount);
     final runningCount = counts.running;

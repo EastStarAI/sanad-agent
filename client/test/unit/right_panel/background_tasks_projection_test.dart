@@ -298,20 +298,48 @@ void main() {
     );
   });
 
-  test('summary counts keep cards and awaiting tasks counted once', () {
-    final held = backgroundTaskCountsFromSummary(
-      const BackgroundTaskSummary(running: 2, awaiting: 1),
-      waitingRequests: 1,
-      heldAwaitingBackgroundCards: 1,
+  test('summary counts match held cards by Agent task identity and fall back without it', () {
+    final heldWithIdentity = backgroundTaskCountsFromSummary(
+      const BackgroundTaskSummary(
+        running: 2,
+        awaiting: 1,
+        awaitingToolCallIds: ['call-1'],
+      ),
+      waitingRequests: [waitingRequest(id: 'req-1', toolCallId: 'call-1')],
+      backgroundTasks: const [],
     );
-    expect(held.running, 2);
-    expect(held.waiting, 1);
+    expect(heldWithIdentity.running, 2);
+    expect(heldWithIdentity.waiting, 1, reason: 'the held card row is outside the loaded history');
 
-    final unheld = backgroundTaskCountsFromSummary(
+    final heldWithoutIdentity = backgroundTaskCountsFromSummary(
       const BackgroundTaskSummary(running: 0, awaiting: 1),
-      waitingRequests: 1,
-      heldAwaitingBackgroundCards: 0,
+      waitingRequests: [waitingRequest(id: 'req-foreground')],
+      backgroundTasks: const [],
     );
-    expect(unheld.waiting, 2, reason: 'a held card plus an awaiting task without a card');
+    expect(heldWithoutIdentity.waiting, 2, reason: 'a foreground card plus an awaiting task without a card');
+
+    final loadedBackgroundCard = backgroundTaskCountsFromSummary(
+      const BackgroundTaskSummary(running: 0, awaiting: 1),
+      waitingRequests: [waitingRequest(id: 'req-1', toolCallId: 'call-1')],
+      backgroundTasks: [
+        BackgroundTaskEntry(
+          taskId: 'task-1',
+          toolName: 'shell_execute',
+          toolCallId: 'call-1',
+          sessionId: 'session-1',
+          pendingRequestId: 'req-1',
+          state: BackgroundTaskState.awaitingUser,
+          movedAt: DateTime.utc(2026, 1, 1, 12),
+          deadlineAt: null,
+          finishedAt: null,
+          resultText: null,
+          partialOutput: null,
+          hasPendingCard: true,
+          toolDetail: 'sleep',
+          startedAt: DateTime.utc(2026, 1, 1, 12),
+        ),
+      ],
+    );
+    expect(loadedBackgroundCard.waiting, 1, reason: 'loaded history names the held background task once');
   });
 }

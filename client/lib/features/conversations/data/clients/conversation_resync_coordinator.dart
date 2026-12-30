@@ -21,7 +21,6 @@ class ConversationResyncCoordinator {
   final String? Function() _activeSessionId;
   final bool Function() _isConnected;
   final ConversationCommands? Function() _commands;
-  final Future<void> Function(String sessionId)? _onActiveSessionMissingFromList;
 
   final Set<String> _resolvedSessionIds = {};
   int _generation = 0;
@@ -32,12 +31,10 @@ class ConversationResyncCoordinator {
     required String? Function() activeSessionId,
     required bool Function() isConnected,
     required ConversationCommands? Function() commands,
-    Future<void> Function(String sessionId)? onActiveSessionMissingFromList,
   }) : _listSessions = listSessions,
        _activeSessionId = activeSessionId,
        _isConnected = isConnected,
-       _commands = commands,
-       _onActiveSessionMissingFromList = onActiveSessionMissingFromList;
+       _commands = commands;
 
   void markSessionResolved(String sessionId) {
     if (sessionId.isNotEmpty) _resolvedSessionIds.add(sessionId);
@@ -52,7 +49,7 @@ class ConversationResyncCoordinator {
   /// Invalidates the list first (the caller owns that statement), then starts
   /// the session-list refresh and the open conversation's history refresh
   /// concurrently with independent error isolation.
-  Future<void> synchronize({void Function()? onListAnswered}) {
+  Future<void> synchronize() {
     final generation = ++_generation;
     _completeCurrentRun();
     final activeSessionId = _activeSessionId();
@@ -78,7 +75,7 @@ class ConversationResyncCoordinator {
     );
     final run = _ResyncRun(generation, canRefreshOpen ? activeSessionId : null);
     _currentRun = canRefreshOpen ? run : null;
-    final listTask = _issueList(generation, onListAnswered);
+    final listTask = _issueList(generation);
     if (!canRefreshOpen) return listTask;
 
     final Future<void> historyTask;
@@ -126,17 +123,10 @@ class ConversationResyncCoordinator {
     _resolvedSessionIds.clear();
   }
 
-  Future<void> _issueList(int generation, void Function()? onListAnswered) async {
+  Future<void> _issueList(int generation) async {
     try {
-      final result = await _listSessions();
-      onListAnswered?.call();
-      if (generation != _generation) return;
-      final activeSessionId = _activeSessionId();
-      if (activeSessionId == null || activeSessionId.isEmpty) return;
-      if (result.sessions.any((session) => session.id == activeSessionId)) return;
-      await _onActiveSessionMissingFromList?.call(activeSessionId);
+      await _listSessions();
     } catch (error) {
-      onListAnswered?.call();
       if (generation == _generation) {
         _logger.fine('Session-list re-sync failed: ${error.runtimeType}');
       }

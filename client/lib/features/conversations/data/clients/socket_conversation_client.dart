@@ -20,7 +20,6 @@ import 'package:sanad_client/features/conversations/data/clients/conversation_se
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
-import 'package:sanad_client/features/conversations/domain/models/background_task_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
@@ -62,7 +61,6 @@ class SocketConversationClient
   late final _resyncCoordinator = ConversationResyncCoordinator(
     listSessions: getSessions, activeSessionId: () => _store.currentSessionId,
     isConnected: () => isConnected, commands: () => _commands,
-    onActiveSessionMissingFromList: _refreshOpenConversationBackgroundSummary,
   );
   late final _sessionsOwner = ConversationSessionsOwner(
     isConnected: () => isConnected,
@@ -150,9 +148,12 @@ class SocketConversationClient
   @override
   void invalidatePendingSnapshots() => _store.invalidatePendingSnapshots();
 
-  /// Forgets the counts and running state learned over a connection that was
-  /// lost; the reconnected list rows and live events refill them.
-  void forgetConnectionScopedState() => _store.forgetConnectionScopedState();
+  /// Marks state learned over the previous connection epoch stale; the next
+  /// list row, live event, or tail reply settles it.
+  void markConnectionChanged() {
+    _store.markConnectionChanged();
+    _sessionsOwner.invalidate();
+  }
 
   @override
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => _store.currentRouteSnapshots;
@@ -631,49 +632,10 @@ class SocketConversationClient
   String? get historyNextNewerCursor => _store.historyNextNewerCursor;
 
   /// Re-syncs the session list and the open conversation concurrently.
-  Future<void> synchronizeAfterReconnect({void Function()? onListAnswered}) {
+  Future<void> synchronizeAfterReconnect() {
     _eventHandler?.resetPermissionResolutionObservation();
     _sessionsOwner.invalidate();
-    return _resyncCoordinator.synchronize(onListAnswered: onListAnswered);
-  }
-
-  /// Runs the reconnect re-sync on a reused connection and reports whether the
-  /// session-list request was answered before [listTimeout]. A timeout leaves
-  /// the re-sync in flight; the caller replaces the dead transport and its
-  /// reconnect re-sync supersedes this generation.
-  Future<bool> synchronizeAfterResume({required Duration listTimeout}) async {
-    final listAnswered = Completer<void>();
-    void markListAnswered() {
-      if (!listAnswered.isCompleted) listAnswered.complete();
-    }
-
-    unawaited(
-      synchronizeAfterReconnect(onListAnswered: markListAnswered).catchError((Object _) {}),
-    );
-    try {
-      await listAnswered.future.timeout(listTimeout);
-      return true;
-    } on TimeoutException {
-      return false;
-    }
-  }
-
-  /// Fills the summary store for the open conversation when the reconnected
-  /// session list did not name it: one smallest-page read of its live tasks,
-  /// only on a capable Agent and without overwriting a newer live event.
-  Future<void> _refreshOpenConversationBackgroundSummary(String sessionId) async {
-    if (!_capabilitiesStore.getForAgent(_config.id).supportsBackgroundTaskSource) return;
-    final backgroundVersion = _store.backgroundTaskSummaries.version;
-    final backgroundEpoch = _store.backgroundTaskSummaries.epoch;
-    final list = await _backgroundCommands?.readList(sessionId: sessionId, limit: 1);
-    if (list == null ||
-        _store.backgroundTaskSummaries.epoch != backgroundEpoch ||
-        _store.backgroundSummaryVersionFor(sessionId) > backgroundVersion) {
-      return;
-    }
-    final running = list.live.where((task) => task.state == BackgroundTaskState.running).length;
-    final awaiting = list.live.where((task) => task.state == BackgroundTaskState.awaitingUser).length;
-    _store.applyBackgroundTaskSummary(sessionId, {'running': running, 'awaiting': awaiting});
+    return _resyncCoordinator.synchronize();
   }
 
   @override
@@ -790,19 +752,24 @@ class SocketConversationClient
         return;
       }
       final sessions = payload['sessions'] as List? ?? [];
+      final openSessionId = _store.currentSessionId;
+      final listedSessionIds = <String>{};
       final mapped = sessions.map((session) {
         final sessionPayload = Map<String, dynamic>.from(session as Map);
         final sessionId = (sessionPayload['session_id'] ?? sessionPayload['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _store.applyBackgroundTaskSummary(sessionId, sessionPayload['background_tasks']);
+          listedSessionIds.add(sessionId);
+          _store.applyBackgroundTaskSummary(sessionId, sessionPayload['background_tasks'], notify: false);
           _store.hydrateSessionState(
             sessionPayload,
             sessionId: sessionId,
             source: ExecutionApplySource.reconciliation,
+            applyExecution: sessionId != openSessionId,
           );
         }
         return Session.fromJson(sessionPayload);
       }).toList();
+      _store.clearStaleSessionStateNotIn(listedSessionIds);
       _resyncCoordinator.markSessionsResolved(mapped);
       _sessionsOwner.applySessionsList(
         sessions: mapped,

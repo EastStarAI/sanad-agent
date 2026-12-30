@@ -503,6 +503,11 @@ class SessionQueryHandler {
             result.sessions.map((session) => session.sessionId),
           ) ??
           const <String, ({int running, int awaiting})>{};
+      final awaitingToolCallIds =
+          _persistedState?.backgroundTasks.unfinishedAwaitingToolCallIdsBySession(
+            result.sessions.map((session) => session.sessionId),
+          ) ??
+          const <String, List<String>>{};
 
       final serializedSessions = result.sessions.map((session) {
         final runtimeNotice = _runtimeRecovery?.activeNotice(session.sessionId);
@@ -527,7 +532,12 @@ class SessionQueryHandler {
         final counts = backgroundCounts[session.sessionId];
         final summary = counts == null
             ? null
-            : BackgroundTaskSummary.whenLive(counts.running, counts.awaiting);
+            : BackgroundTaskSummary.whenLive(
+                counts.running,
+                counts.awaiting,
+                awaitingToolCallIds:
+                    awaitingToolCallIds[session.sessionId] ?? const <String>[],
+              );
         if (summary != null) payload[BackgroundTaskSummary.key] = summary;
         return payload;
       }).toList();

@@ -1542,20 +1542,27 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
     and its delivered answer names the stored fields, never what the user typed.
 - **Live counts signal (Agent → Client, Task 927):** every committed change to a
   session's `background_tool_tasks` rows (a task moves, waits, resumes, ends, is
-  cancelled or is removed) publishes, only when the counts changed, one
+  cancelled or is removed) publishes, only when the summary changed, one
   `session.background_tasks_changed` event on the same family channel as the conversation's
   other events:
   ```json
-  {"session_id": "uuid", "background_tasks": {"running": 1, "awaiting": 0}}
+  {"session_id": "uuid", "background_tasks": {"running": 1, "awaiting": 1,
+   "awaiting_tool_call_ids": ["call-1"]}}
   ```
   It always carries both counts, so the last task ending publishes
   `{"running": 0, "awaiting": 0}` and the Client clears the count; a deadline,
-  fingerprint or `delivered` rewrite changes no count and publishes nothing.
+  fingerprint or `delivered` rewrite changes no summary and publishes nothing.
+  `awaiting_tool_call_ids` is additive and present only when an awaiting task
+  has a non-empty `tool_call_id`; it carries the Agent's task identity so the
+  Client can match a held waiting card whose history row is outside the loaded
+  window. The publisher records a summary for deduplication only after the
+  family event hand-over succeeds; a failed hand-over propagates and the next
+  session change republishes it, with no timer.
   An older Client ignores the event rather than treating it as conversation activity.
 - **`sessions_list` rows (Task 927):** each session row carries the same
-  `background_tasks` summary, read in one query for the whole page, and omits
-  the field when both counts are zero, so a session with no background task
-  answers exactly as before.
+  `background_tasks` summary (including `awaiting_tool_call_ids`), read in one
+  query for the whole page, and omits the field when both counts are zero, so a
+  session with no background task answers exactly as before.
 
 ## 5. Runtime-Owned Suspension Flow (Permissions & Ask User)
 

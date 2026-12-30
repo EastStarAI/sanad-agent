@@ -131,12 +131,16 @@ the wire shapes live in §4.7 of
   and `background_runtime_ms`. A restored terminal record with no pending
   delivery answers from the record and claims no runtime.
 - `BackgroundTaskSummaryPublisher` (`interfaces/runtime/`) publishes a
-  session's new counts (`{running, awaiting}`) on the family channel as `session.background_tasks_changed`
-  whenever a committed `background_tool_tasks` write changes them;
-  the repository reports each committed write, and an unchanged count (a
-  deadline or fingerprint rewrite, the `delivered` transition) publishes
-  nothing. Ending the last task publishes zeros, so the Client can clear its
-  indicator.
+  session's current summary
+  (`{running, awaiting, awaiting_tool_call_ids?}`) on the family channel as
+  `session.background_tasks_changed` whenever a committed
+  `background_tool_tasks` write changes its counts or awaiting identities; the
+  repository reports each committed write, and an unchanged summary (a deadline
+  or fingerprint rewrite, the `delivered` transition) publishes nothing. Ending
+  the last task publishes zeros, so the Client can clear its indicator. A
+  successful count is remembered for deduplication only after the family event
+  hand-over returns; a failed hand-over propagates instead of being swallowed
+  and the next session change publishes again, with no timer or polling.
 - `sessions_list` rows carry the same summary, read by one grouped query for
   the whole page, and omit it when both counts are zero.
 
@@ -412,9 +416,13 @@ The same `BackgroundTasksView` feeds the tab and its summary. The status
 indicator the activity bar shows beside the elapsed timer does not read the
 tab's list: it takes its running and awaiting counts from the one summary
 store (`sessions_list` rows and `session.background_tasks_changed`), and joins
-them with the waiting cards the Client holds, counting an awaiting task with
-its held card once (a held card plus an awaiting task without a card counts
-two). It renders one compact pill of
+them with the waiting cards the Client holds. A held card matches an awaiting
+task by the Agent's `awaiting_tool_call_ids` tool-call identity, so a card whose
+background row is outside the loaded history still counts once; a loaded
+background task also matches its held card by request id or tool-call id. A
+card without an Agent identity falls back to counting held cards that do not
+belong to a loaded background task plus the summary's awaiting count. The
+indicator renders one compact pill of
 non-zero icon-plus-count pairs (layers icon + running count, raised-hand icon +
 waiting count), carries the full localized sentence ("N running in the
 background", "M waiting for you") in semantics and tooltip instead of visible
@@ -440,38 +448,39 @@ session summary is stored per session beside the execution snapshot so the
 pulse and the list stay in step. Both the correlated `get_sessions` reply
 (`ConversationCommands.getSessions`) and an uncorrelated `sessions_list` event
 apply the row's summary, including an omitted summary as zero, so a reconnect
-or cold start clears a count whose live zero event was missed. An answer older
-than a live summary received meanwhile is discarded through the store's
-version guard. The epoch guard also prevents a list issued before a connection
-reset from applying its old counts or hydrating stale session state.
+or cold start clears a count whose live zero event was missed. Within one
+connection epoch, an answer older than a live summary received meanwhile is
+discarded through the store's version guard; changing epoch clears the version
+map and the epoch guard rejects every earlier-epoch answer.
 
-A count or running execution state learned over a lost connection is no longer
-known to be true. The connection handling in
-`ConversationClientRegistryImpl` forgets the device's background summaries and
-running/resuming execution snapshots when the transport is lost, replaced, or
-comes back, and when a remote device's inventory edge returns it online (its
-re-announce while the Client's cloud connection stays up). The reconnected
-session list then refills the first-page rows; when the open conversation is
-missing from that page, one smallest-page `get_background_tasks` (limit 1)
-reads its live tasks into the summary store, and no request is issued for any
-other conversation. A task that still runs shows its pulse again from its row
-or its next live event; there is no timer, polling, or request on opening a
+A count or running execution state learned over a lost connection stays visible
+marked stale for its old connection epoch instead of being reset or emitting an
+idle frame. Connection loss, replacement, transport-scope change, Agent
+re-announcement, and resume advance the device's connection epoch. Current-epoch
+`get_sessions` rows and uncorrelated `sessions_list` rows settle non-open
+sessions, even at a lower revision than the old-epoch snapshot; the open
+conversation keeps its running line and Stop and is settled by its own tail
+reply rather than a list row. After a full unfiltered list reply (no workspace
+filter, unscoped flag, or cursor), old-epoch state for sessions that are
+neither listed nor open is cleared with no extra request. An old-epoch live
+bool, list reply, or tail can never overwrite current-epoch state, and there is
+no `get_background_tasks` fallback or timer/polling on reconnect or on opening a
 conversation.
 
 On mobile and web, a return from real background (`paused`, `detached`, or
-`hidden` via `BackgroundResumeGate`) after at least 30 seconds
+`hidden` observed once by `SocketAuthRecoveryCoordinator.onLifecycleState`,
+which absorbs the former resume gate) after at least 30 seconds
 (`SocketAuthRecoveryCoordinator.backgroundResumeThreshold`) checks the socket
 as usual through `reconnect()`. When that reuses the live connection, the
-Client runs the conversation registry's existing re-sync once - the session
-list and the open conversation's tail, nothing else - after forgetting
-connection-scoped state. If the session-list request is not answered within
-`ConversationCommands.defaultStreamStateTimeout` (5 seconds), the connection
-is treated as dead: the coordinator disconnects and connects, and the usual
-reconnect re-sync runs once. A reconnect that opens a new connection itself
-does not also run the resume re-sync, so only that connection's two requests
-are issued. Desktop does not call `AppState.onAppResumed` from its lifecycle
-observer and keeps its existing behavior; there is no repeating timer or
-polling.
+registry resolves the shown device and runs only that conversation client's
+existing two-request re-sync - the session list and the open conversation's
+tail, nothing else - after marking its epoch stale; an admitted sidebar section
+and a visible tasks tab add no request. An unanswered list never treats the
+transport as dead and never disconnects or connects: the socket ping timeout
+owns a dead transport. A reconnect that opens a new connection itself does not
+also run the resume re-sync, so only that connection's two requests are issued.
+Desktop lifecycle returns report no background interval and keep their existing
+behavior; there is no repeating timer or polling.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An

@@ -1389,7 +1389,11 @@ void main() {
         final quiet = rows.singleWhere(
           (row) => row['session_id'] == 'session-bg-quiet',
         );
-        expect(busy['background_tasks'], {'running': 1, 'awaiting': 1});
+        expect(busy['background_tasks'], {
+          'running': 1,
+          'awaiting': 1,
+          'awaiting_tool_call_ids': ['call-task-b'],
+        });
         expect(quiet.containsKey('background_tasks'), isFalse);
       },
     );

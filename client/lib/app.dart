@@ -8,7 +8,6 @@ import 'package:sanad_client/core/presentation/app/app_auth_listener.dart';
 import 'package:sanad_client/core/presentation/app/app_providers.dart';
 import 'package:sanad_client/core/presentation/app/app_shell.dart';
 import 'package:sanad_client/core/presentation/state/app_state.dart';
-import 'package:sanad_client/core/presentation/state/background_resume_gate.dart';
 import 'package:sanad_client/core/presentation/utils/external_paste_manager.dart';
 import 'package:sanad_client/features/conversations/data/persistence/conversation_cache_persistor.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
@@ -39,7 +38,6 @@ class SanadAgentApp extends StatefulWidget {
 
 class _SanadAgentAppState extends State<SanadAgentApp> with WidgetsBindingObserver {
   late final ConversationCachePersistor _conversationCachePersistor;
-  final _backgroundResumeGate = BackgroundResumeGate();
   static const _pasteEventChannel = MethodChannel('com.eaststarai.sanad/pasteEvents');
 
   @override
@@ -76,18 +74,7 @@ class _SanadAgentAppState extends State<SanadAgentApp> with WidgetsBindingObserv
     // while its transport is already dead, so lifecycle ordering is diagnosed
     // from this line.
     Logger('app.lifecycle').info('app.lifecycle state=${state.name}');
-    if (state == AppLifecycleState.resumed) {
-      final backgroundedFor = _backgroundResumeGate.onLifecycleState(
-        state,
-        isMobile: AppPlatform.isMobile,
-        isWeb: AppPlatform.isWeb,
-      );
-      if (backgroundedFor != null) {
-        appCtrl.onAppResumed(backgroundedFor: backgroundedFor);
-      }
-      return;
-    }
-    _backgroundResumeGate.onLifecycleState(
+    appCtrl.onAppLifecycleState(
       state,
       isMobile: AppPlatform.isMobile,
       isWeb: AppPlatform.isWeb,

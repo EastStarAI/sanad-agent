@@ -41,7 +41,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
 
       if (!_connectionCoordinator.isTransportReadyForAgent(config)) {
         client.invalidatePendingSnapshots();
-        client.forgetConnectionScopedState();
+        client.markConnectionChanged();
         _lastConnectedState[config.id] = false;
         continue;
       }
@@ -53,7 +53,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       final scopeChanged = currentScope != null && currentScope != endpoint.scope;
       if (scopeChanged) {
         client.invalidatePendingSnapshots();
-        client.forgetConnectionScopedState();
+        client.markConnectionChanged();
       }
       final becameConnected = !wasConnected && isNowConnected;
 
@@ -63,7 +63,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
         _lastConnectedState[config.id] = isNowConnected;
 
         if (isNowConnected) {
-          client.forgetConnectionScopedState();
+          client.markConnectionChanged();
           _synchronize(client);
         }
       } else {
@@ -83,21 +83,18 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   }
 
   @override
-  Future<bool> resynchronizeAfterResume({required Duration listTimeout}) async {
-    final clients = <SocketConversationClient>[];
-    for (final client in _clientsByAgentId.values) {
-      if (!_connectionCoordinator.isTransportReadyForAgent(client.config) || !client.isConnected) continue;
-      clients.add(client);
+  Future<void> resynchronizeAfterResume({required String agentId}) async {
+    final client = _clientsByAgentId[agentId];
+    if (client == null || !_connectionCoordinator.isTransportReadyForAgent(client.config) || !client.isConnected) {
+      return;
     }
-    if (clients.isEmpty) return true;
-    final results = await Future.wait(
-      clients.map((client) {
-        client.forgetConnectionScopedState();
-        _notifyResynchronized(client);
-        return client.synchronizeAfterResume(listTimeout: listTimeout);
+    client.markConnectionChanged();
+    unawaited(
+      client.synchronizeAfterReconnect().catchError((Object error) {
+        // Resume reconciliation is best-effort; the ping timeout and the usual
+        // reconnect re-sync remain the dead-transport path.
       }),
     );
-    return results.every((answered) => answered);
   }
 
   void _notifyResynchronized(SocketConversationClient client) {
@@ -116,7 +113,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     if (wasOnline != false || !agent.isOnline) return;
     final client = _clientsByAgentId[agent.id];
     if (client == null || !_connectionCoordinator.isTransportReadyForAgent(agent)) return;
-    client.forgetConnectionScopedState();
+    client.markConnectionChanged();
     _synchronize(client);
   }
 

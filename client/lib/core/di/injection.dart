@@ -44,7 +44,6 @@ import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/data/repositories/socket_conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
-import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/conversation_client_registry_impl.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/data/persistence/conversation_cache_persistor.dart';
@@ -491,9 +490,12 @@ Future<void> configureDependencies({
         toolExecutionCoordinator: getIt<LocalToolExecutionCoordinator>(),
         autoUpdateService: getIt<AutoUpdateService>(),
         hardwareId: getIt<String>(instanceName: 'hardwareId'),
-        resynchronizeAfterResume: () => getIt<ManagedConversationClientRegistry>().resynchronizeAfterResume(
-          listTimeout: ConversationCommands.defaultStreamStateTimeout,
-        ),
+        resynchronizeAfterResume: () {
+          if (!getIt.isRegistered<ConversationCacheRepository>()) return Future<void>.value();
+          final deviceId = getIt<ConversationCacheRepository>().activeDeviceId;
+          if (deviceId == null || deviceId.isEmpty) return Future<void>.value();
+          return getIt<ManagedConversationClientRegistry>().resynchronizeAfterResume(agentId: deviceId);
+        },
       ),
       dispose: (state) => state.dispose(),
     );

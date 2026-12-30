@@ -367,17 +367,35 @@ class BackgroundTasksView {
 
 /// The compact indicator counts from the one summary store: the Agent's
 /// summary carries running and awaiting background tasks, and waiting joins
-/// the cards the Client holds with the awaiting tasks that have no held card,
-/// each waiting item counted once.
+/// the waiting cards the Client holds with the awaiting tasks. A held card
+/// whose tool-call identity matches an awaiting Agent task is counted by the
+/// summary once, even when its history row is outside the loaded window. A
+/// card without a matching identity is counted as a foreground waiting card
+/// unless loaded history already names it as one of those background tasks.
 ({int running, int waiting}) backgroundTaskCountsFromSummary(
   BackgroundTaskSummary summary, {
-  required int waitingRequests,
-  required int heldAwaitingBackgroundCards,
+  required List<DeviceSuspendedRequest> waitingRequests,
+  required List<BackgroundTaskEntry> backgroundTasks,
 }) {
-  final unheldAwaiting = summary.awaiting > heldAwaitingBackgroundCards
-      ? summary.awaiting - heldAwaitingBackgroundCards
-      : 0;
-  return (running: summary.running, waiting: waitingRequests + unheldAwaiting);
+  final summaryIds = summary.awaiting > 0 ? summary.awaitingToolCallIds.toSet() : const <String>{};
+  final knownBackgroundRequestIds = {
+    for (final task in backgroundTasks)
+      if (task.state == BackgroundTaskState.awaitingUser && task.hasPendingCard && task.pendingRequestId != null)
+        task.pendingRequestId!,
+  };
+  final knownBackgroundToolCallIds = {
+    for (final task in backgroundTasks)
+      if (task.state == BackgroundTaskState.awaitingUser && task.toolCallId != null) task.toolCallId!,
+  };
+  var foregroundWaiting = 0;
+  for (final request in waitingRequests) {
+    final toolCallId = request.toolCallId?.trim();
+    if (toolCallId != null && toolCallId.isNotEmpty && summaryIds.contains(toolCallId)) continue;
+    if (knownBackgroundRequestIds.contains(request.requestId)) continue;
+    if (toolCallId != null && knownBackgroundToolCallIds.contains(toolCallId)) continue;
+    foregroundWaiting++;
+  }
+  return (running: summary.running, waiting: summary.awaiting + foregroundWaiting);
 }
 
 BackgroundTaskEntry _agentTaskEntry(
