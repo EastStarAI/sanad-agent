@@ -10,6 +10,9 @@ import 'package:sanad_agent/engine/runtime/background_tool_task.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
+
+export 'package:sanad_agent/engine/runtime/work_notification_attribution.dart'
+    show WorkNotificationAttribution;
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
