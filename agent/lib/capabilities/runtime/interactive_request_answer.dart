@@ -100,6 +100,21 @@ final class InteractiveRequestAnswer {
         outcome == 'timeout';
   }
 
+  /// The stored decision that settles a request whose time limit elapsed.
+  ///
+  /// One shape for every path that records a timeout: the live wait claims it
+  /// into the checkpoint when its deadline fires, and startup recovery claims
+  /// it for a card whose deadline passed while the Agent was off. A secret
+  /// settlement also carries the secret outcome key the resume validation
+  /// requires; it holds no value.
+  static Map<String, dynamic> timedOutDecision(String toolName) => {
+    'cancelled': true,
+    'allowed': false,
+    'outcome': 'timed_out',
+    if (kindOf(toolName) == InteractiveRequestKind.secret)
+      secretOutcomeKey: 'timed_out',
+  };
+
   /// Whether a decision says what happened without free answer text: a skip.
   static bool isSkipDecision(Map<String, dynamic> decision) =>
       _isSkip(decision);

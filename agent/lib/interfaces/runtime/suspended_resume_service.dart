@@ -195,11 +195,17 @@ class SuspendedResumeService {
       return false;
     }
     if (isSecretRequest) {
-      if (!decision.containsKey(SecretAcquisition.outcomeKey)) return false;
+      if (!decision.containsKey(SecretAcquisition.outcomeKey) &&
+          !InteractiveRequestAnswer.decisionTimedOut(decision)) {
+        return false;
+      }
     } else if (isAskUser) {
       final answer = decision['answer']?.toString().trim();
+      // A stored timeout settlement carries no answer text; it is delivered
+      // like a skip, as the typed timed-out result.
       if ((answer == null || answer.isEmpty) &&
-          !InteractiveRequestAnswer.isSkipDecision(decision)) {
+          !InteractiveRequestAnswer.isSkipDecision(decision) &&
+          !InteractiveRequestAnswer.decisionTimedOut(decision)) {
         return false;
       }
     } else {
@@ -395,9 +401,11 @@ class SuspendedResumeService {
         runtimeSystemPrompt: runtimeSystemPrompt,
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
-        // A user denial never ran the tool: record the typed refusal.
-        forcedErrorCode:
-            !isAskUser && !isSecretRequest && decision['allowed'] != true
+        // A user denial never ran the tool: record the typed refusal. A
+        // stored timeout records timedOut, like the live timeout.
+        forcedErrorCode: answer.outcome == InteractiveRequestOutcome.timedOut
+            ? ToolResultErrorCode.timedOut
+            : !isAskUser && !isSecretRequest && decision['allowed'] != true
             ? ToolResultErrorCode.permissionDenied
             : null,
         onToolEvent:

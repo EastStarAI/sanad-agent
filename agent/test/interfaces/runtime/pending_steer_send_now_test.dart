@@ -779,6 +779,30 @@ model_capabilities:
     );
   }
 
+  Future<void> deleteQueuedMessageViaHandler({
+    required String targetRequestId,
+    required String commandRequestId,
+    String? recoveryOwnerToken,
+  }) {
+    final handler = SessionControlCommandHandler(
+      orchestrator: orchestrator,
+      persistedState: runtime,
+    );
+    return handler.handle(
+      CanonicalEvent(
+        type: CanonicalEventTypes.sessionQueuedMessageDelete,
+        sessionId: sessionId,
+        payload: {
+          'session_id': sessionId,
+          'request_id': targetRequestId,
+          'command_request_id': commandRequestId,
+          'recovery_owner_token': ?recoveryOwnerToken,
+        },
+      ),
+      (_) async {},
+    );
+  }
+
   Map<String, dynamic> historyPayload() {
     final envelope = SessionQueryHandler(
       sessionManager: sessions,
@@ -3786,6 +3810,160 @@ model_capabilities:
       await waitFor(
         () => !orchestrator.isSessionBusy(sessionId),
         reason: 'session idle after pending delete',
+      );
+    },
+  );
+
+  test(
+    'queued delete with owner token captures draft recovery with its staged file, once, and never sends it',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-queued-delete', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final staged = await stageAttachment(
+        admissionId: 'req-queued-delete',
+        fileName: 'queued-delete.pdf',
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-queued-delete',
+          message: 'Queued delete text',
+          queue: true,
+          attachmentIds: [staged.id],
+        ),
+      );
+      await waitFor(
+        () => runtime
+            .findAllWorkItems(sessionId)
+            .any(
+              (item) =>
+                  item.requestId == 'req-queued-delete' &&
+                  item.state == SessionWorkState.queued,
+            ),
+        reason: 'queued work persisted',
+      );
+
+      await deleteQueuedMessageViaHandler(
+        targetRequestId: 'req-queued-delete',
+        commandRequestId: 'cmd-queued-delete',
+        recoveryOwnerToken: 'owner-queued-delete',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        canonical(
+          'session.queued_message_delete_result',
+        ).map((r) => r['outcome']).toList(),
+        ['deleted'],
+      );
+      final outcome = runtime.pendingInputs.findStopOutcome(
+        'cmd-queued-delete',
+      );
+      expect(outcome, isNotNull);
+      expect(outcome!.recoveryReason, 'pending_delete');
+      expect(outcome.items, hasLength(1));
+      expect(outcome.items.single.requestId, 'req-queued-delete');
+      expect(outcome.items.single.source, 'queued');
+      expect(outcome.items.single.text, 'Queued delete text');
+      expect(outcome.items.single.attachments.single.safeName, 'queued-delete.pdf');
+      final liveEvents = canonical('session.stop_draft_recovery');
+      expect(liveEvents, hasLength(1));
+      expect(liveEvents.single, outcome.toPayload());
+      expect(historyPayload()['stop_draft_recovery'], outcome.toPayload());
+
+      // A second delete answers already_removed and captures nothing again.
+      await deleteQueuedMessageViaHandler(
+        targetRequestId: 'req-queued-delete',
+        commandRequestId: 'cmd-queued-delete-again',
+        recoveryOwnerToken: 'owner-queued-delete-again',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        canonical(
+          'session.queued_message_delete_result',
+        ).map((r) => r['outcome']).toList(),
+        ['deleted', 'already_removed'],
+      );
+      expect(canonical('session.stop_draft_recovery'), hasLength(1));
+      expect(
+        runtime.pendingInputs.findStopOutcome('cmd-queued-delete-again'),
+        isNull,
+      );
+
+      // A token-less delete (older Client) deletes as before, with no outcome.
+      await orchestrator.handleEvent(
+        think('req-queued-no-token', message: 'No token queued text', queue: true),
+      );
+      await waitFor(
+        () => runtime
+            .findAllWorkItems(sessionId)
+            .any(
+              (item) =>
+                  item.requestId == 'req-queued-no-token' &&
+                  item.state == SessionWorkState.queued,
+            ),
+        reason: 'token-less queued work persisted',
+      );
+      await deleteQueuedMessageViaHandler(
+        targetRequestId: 'req-queued-no-token',
+        commandRequestId: 'cmd-queued-no-token',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        runtime.pendingInputs.findStopOutcome('cmd-queued-no-token'),
+        isNull,
+      );
+      expect(canonical('session.stop_draft_recovery'), hasLength(1));
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'session idle after queued delete',
+      );
+      final sentTexts = adapter.userMessagesByCall.expand((call) => call).toList();
+      expect(sentTexts, isNot(contains('Queued delete text')));
+      expect(sentTexts, isNot(contains('No token queued text')));
+    },
+  );
+
+  test(
+    'queued delete of a message that began running restores no draft',
+    () async {
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'work-running-delete',
+        sessionId: sessionId,
+        requestId: 'req-running-delete',
+        payload: const {'message': 'Running text'},
+      );
+      runtime.executionState.claimNext(sessionId);
+      expect(
+        runtime.findWorkItem('work-running-delete')!.state,
+        SessionWorkState.running,
+      );
+
+      await deleteQueuedMessageViaHandler(
+        targetRequestId: 'req-running-delete',
+        commandRequestId: 'cmd-running-delete',
+        recoveryOwnerToken: 'owner-running-delete',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        canonical(
+          'session.queued_message_delete_result',
+        ).map((r) => r['outcome']).toList(),
+        ['already_processed'],
+      );
+      expect(canonical('session.stop_draft_recovery'), isEmpty);
+      expect(
+        runtime.pendingInputs.findStopOutcome('cmd-running-delete'),
+        isNull,
+      );
+      expect(
+        runtime.findWorkItem('work-running-delete')!.state,
+        SessionWorkState.running,
       );
     },
   );

@@ -269,11 +269,13 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
+    String? recoveryOwnerToken,
   }) {
     _pendingSteerCommands.deleteQueuedMessage(
       sessionId: sessionId,
       targetRequestId: targetRequestId,
       commandRequestId: commandRequestId,
+      recoveryOwnerToken: recoveryOwnerToken,
     );
   }
 

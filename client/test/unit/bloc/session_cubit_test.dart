@@ -2076,6 +2076,101 @@ void main() {
     await cubit.close();
   });
 
+  test('session_updated named by the cloud device id updates the local list row', () async {
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    final aliasAgent = DeviceConfig(
+      id: agent.id,
+      name: 'SanadAgent',
+      isOnline: true,
+      metadata: const {'cloud_device_id': 'cloud-1'},
+    );
+    agentCubit.emitState(DeviceActive(activeAgent: aliasAgent, agents: [aliasAgent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(cubit.state.agentSessions[agent.id]?.single.title, 'First session');
+
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': 'cloud-1',
+      'payload': {
+        'session_id': session.id,
+        'title': 'Cloud Named Title',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.agentSessions[agent.id]?.single.title, 'Cloud Named Title');
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
+  test('session_updated by cloud id updates the selected header absent from the list', () async {
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    final aliasAgent = DeviceConfig(
+      id: agent.id,
+      name: 'SanadAgent',
+      isOnline: true,
+      metadata: const {'cloud_device_id': 'cloud-1'},
+    );
+    agentCubit.emitState(DeviceActive(activeAgent: aliasAgent, agents: [aliasAgent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final placeholder = Session(
+      id: 'delegated-absent',
+      deviceId: agent.id,
+      title: 'first words of the opener',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    cubit.markSessionSelectedSync(placeholder);
+
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': 'cloud-1',
+      'payload': {
+        'session_id': placeholder.id,
+        'title': 'Generated Title',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.selectedSession?.title, 'Generated Title');
+    // Not shown in the loaded pages: no phantom row is inserted.
+    expect(
+      cubit.state.agentSessions[agent.id]?.any((s) => s.id == placeholder.id),
+      isNot(isTrue),
+    );
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
   test('session_updated updates a selected placeholder session even when absent from the list', () async {
     socket.setConnected(true);
     localSocket.setConnected(true);
@@ -3525,7 +3620,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }) async {}
 
   @override
-  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) async => null;
+  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId, String? commandRequestId, String? recoveryOwnerToken}) async => null;
 
   @override
   Future<String?> cancelPendingSteer({

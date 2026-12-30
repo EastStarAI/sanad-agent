@@ -362,7 +362,447 @@ void main() {
     expect(stored().oauthRefreshTokenRef, isNull);
   });
 
-  test('a launcher argument edit drops stored environment credentials', () async {
+  test('changing the program refuses stored env and argument secrets until '
+      're-entered', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    Matcher refusal(String label) =>
+        throwsA(isA<McpSecretArgumentRequiredException>().having(
+          (error) => error.message,
+          're-entry message',
+          'A secret value for $label is required; enter it again.',
+        ));
+    Future<McpServerConfig> stored(String name) async =>
+        (await settings.readUserMcpServers())
+            .singleWhere((server) => server.name == name);
+
+    // Environment secret: a description-only edit keeps it, a program
+    // change refuses Test and Save until a new value is entered.
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'envcli',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['serve'],
+      '_secretMutations': {'secret_env': {'API_TOKEN': 'env-value-1'}},
+    });
+    final envRef = (await stored('envcli')).secretEnv['API_TOKEN'];
+    expect(secrets.resolve(envRef), 'env-value-1');
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'envcli',
+      'description': 'Updated',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['serve'],
+    });
+    expect((await stored('envcli')).secretEnv['API_TOKEN'], envRef);
+
+    final changedEnv = {
+      'name': 'envcli',
+      'transport': 'stdio',
+      'command': 'otherserver',
+      'args': ['serve'],
+    };
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'envcli',
+        scope: 'global',
+        draftConfig: changedEnv,
+      ),
+      refusal('API_TOKEN'),
+    );
+    expect(manager.capturedConfig, isNull);
+    await expectLater(
+      runtime.saveMcpServer(scope: 'global', config: changedEnv),
+      refusal('API_TOKEN'),
+    );
+    expect((await stored('envcli')).command, 'myserver');
+    expect(secrets.resolve(envRef), 'env-value-1');
+
+    await runtime.inspectMcpDraft(
+      serverName: 'envcli',
+      scope: 'global',
+      draftConfig: changedEnv,
+      secretMutations: {'secret_env': {'API_TOKEN': 'env-value-2'}},
+    );
+    expect(manager.environment?['API_TOKEN'], 'env-value-2');
+    await runtime.saveMcpServer(scope: 'global', config: {
+      ...changedEnv,
+      '_secretMutations': {'secret_env': {'API_TOKEN': 'env-value-2'}},
+    });
+    expect(
+      secrets.resolve((await stored('envcli')).secretEnv['API_TOKEN']),
+      'env-value-2',
+    );
+
+    // Argument secret: same refusal for a cleared value and for the
+    // placeholder, naming the flag; a typed fresh value saves.
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'argcli',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['serve', '--api-key', 'arg-value-1'],
+    });
+    final argRef = (await stored('argcli')).secretArgs[2];
+    expect(secrets.resolve(argRef), 'arg-value-1');
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'argcli',
+      'description': 'Updated',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['serve', '--api-key', '<secret>'],
+    });
+    expect((await stored('argcli')).secretArgs[2], argRef);
+
+    for (final changedArgs in [
+      ['serve', '--api-key'],
+      ['serve', '--api-key', '<secret>'],
+    ]) {
+      final changed = {
+        'name': 'argcli',
+        'transport': 'stdio',
+        'command': 'otherserver',
+        'args': changedArgs,
+      };
+      manager.capturedConfig = null;
+      await expectLater(
+        runtime.inspectMcpDraft(
+          serverName: 'argcli',
+          scope: 'global',
+          draftConfig: changed,
+        ),
+        refusal('--api-key'),
+      );
+      expect(manager.capturedConfig, isNull);
+      await expectLater(
+        runtime.saveMcpServer(scope: 'global', config: changed),
+        refusal('--api-key'),
+      );
+      expect((await stored('argcli')).command, 'myserver');
+      expect(secrets.resolve(argRef), 'arg-value-1');
+    }
+
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'argcli',
+      'transport': 'stdio',
+      'command': 'otherserver',
+      'args': ['serve', '--api-key', 'arg-value-2'],
+    });
+    final changedArg = await stored('argcli');
+    expect(secrets.resolve(argRef), isNull);
+    expect(secrets.resolve(changedArg.secretArgs[2]), 'arg-value-2');
+  });
+
+  test('a removed stored env secret and a flag shifted into a cleared '
+      'argument slot', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    Matcher refusal(String label) =>
+        throwsA(isA<McpSecretArgumentRequiredException>().having(
+          (error) => error.message,
+          're-entry message',
+          'A secret value for $label is required; enter it again.',
+        ));
+    Future<McpServerConfig> stored(String name) async =>
+        (await settings.readUserMcpServers())
+            .singleWhere((server) => server.name == name);
+
+    // Deleting the stored env row after a program change is an explicit
+    // removal: Test and Save go on without the secret. An empty plain
+    // env value is not a replacement and still refuses.
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'envcli',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['serve'],
+      '_secretMutations': {'secret_env': {'API_TOKEN': 'env-value-1'}},
+    });
+    final envRef = (await stored('envcli')).secretEnv['API_TOKEN'];
+    final changedEnv = {
+      'name': 'envcli',
+      'transport': 'stdio',
+      'command': 'otherserver',
+      'args': ['serve'],
+    };
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'envcli',
+        scope: 'global',
+        draftConfig: {...changedEnv, 'env': {'API_TOKEN': ''}},
+      ),
+      refusal('API_TOKEN'),
+    );
+    await runtime.inspectMcpDraft(
+      serverName: 'envcli',
+      scope: 'global',
+      draftConfig: changedEnv,
+      secretMutations: {'remove_secret_env': ['API_TOKEN']},
+    );
+    expect(manager.capturedConfig, isNotNull);
+    expect(manager.environment, isEmpty);
+    await runtime.saveMcpServer(scope: 'global', config: {
+      ...changedEnv,
+      '_secretMutations': {'remove_secret_env': ['API_TOKEN']},
+    });
+    expect((await stored('envcli')).secretEnv, isEmpty);
+    expect(secrets.resolve(envRef), isNull);
+
+    // A cleared argument secret keeps its slot: an empty slot, a
+    // following ordinary flag, or a following secret flag shifted into
+    // the slot is never taken as the value; each refuses naming the flag
+    // and writes nothing.
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'argcli',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['serve', '--api-key', 'arg-value-1', '--verbose'],
+    });
+    final argRef = (await stored('argcli')).secretArgs[2];
+    expect(secrets.resolve(argRef), 'arg-value-1');
+    for (final (changedArgs, expectedMessage) in [
+      (
+        ['serve', '--api-key', '', '--verbose'],
+        'A secret value for --api-key is required; enter it again.',
+      ),
+      (
+        ['serve', '--api-key', '--verbose'],
+        'A secret value for --api-key is required; '
+            'enter it again as --api-key=<value>.',
+      ),
+    ]) {
+      final changed = {
+        'name': 'argcli',
+        'transport': 'stdio',
+        'command': 'otherserver',
+        'args': changedArgs,
+      };
+      final expected = throwsA(
+        isA<McpSecretArgumentRequiredException>().having(
+          (error) => error.message,
+          're-entry message',
+          expectedMessage,
+        ),
+      );
+      manager.capturedConfig = null;
+      await expectLater(
+        runtime.inspectMcpDraft(
+          serverName: 'argcli',
+          scope: 'global',
+          draftConfig: changed,
+        ),
+        expected,
+      );
+      expect(manager.capturedConfig, isNull);
+      await expectLater(
+        runtime.saveMcpServer(scope: 'global', config: changed),
+        expected,
+      );
+      expect((await stored('argcli')).command, 'myserver');
+      expect(secrets.resolve(argRef), 'arg-value-1');
+      expect(
+        settings.resolveArguments(await stored('argcli')),
+        ['serve', '--api-key', 'arg-value-1', '--verbose'],
+      );
+    }
+
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'twoflag',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['x', '--api-key', 'key-value-1', '--token', 'token-value-1'],
+    });
+    final tokenRef = (await stored('twoflag')).secretArgs[4];
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'twoflag',
+        scope: 'global',
+        draftConfig: {
+          'name': 'twoflag',
+          'transport': 'stdio',
+          'command': 'otherserver',
+          'args': ['x', '--api-key', '--token'],
+        },
+      ),
+      throwsA(
+        isA<McpSecretArgumentRequiredException>().having(
+          (error) => error.message,
+          're-entry message',
+          'A secret value for --api-key is required; '
+              'enter it again as --api-key=<value>.',
+        ),
+      ),
+    );
+    expect(manager.capturedConfig, isNull);
+    expect(secrets.resolve(tokenRef), 'token-value-1');
+  });
+
+  test('a stored argument secret follows its flag when other arguments '
+      'move, and a dash value must be written inline', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    Future<McpServerConfig> stored(String name) async =>
+        (await settings.readUserMcpServers())
+            .singleWhere((server) => server.name == name);
+    Map<String, dynamic> draft(
+      String name,
+      String command,
+      List<String> args,
+    ) => {
+      'name': name,
+      'transport': 'stdio',
+      'command': command,
+      'args': args,
+    };
+    Matcher refusal(String message, {bool dash = false}) =>
+        throwsA(
+          isA<McpSecretArgumentRequiredException>()
+              .having((error) => error.message, 're-entry message', message)
+              .having(
+                (error) => error.writtenAsFlagValue,
+                'inline guidance',
+                dash,
+              ),
+        );
+    const generic = 'A secret value for --api-key is required; '
+        'enter it again.';
+    const dashMessage =
+        'A secret value for --api-key is required; '
+        'enter it again as --api-key=<value>.';
+
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('argcli', 'myserver', [
+        'serve',
+        '--api-key',
+        'arg-value-1',
+        '--verbose',
+      ]),
+    );
+    final argRef = (await stored('argcli')).secretArgs[2];
+    expect(secrets.resolve(argRef), 'arg-value-1');
+
+    // Removing or moving the argument before the flag does not detach
+    // the secret from its flag: still refused, naming --api-key.
+    for (final changedArgs in [
+      ['--api-key'],
+      ['--api-key', ''],
+      ['--verbose', '--api-key'],
+      ['--api-key', '<secret>', '--verbose'],
+    ]) {
+      final changed = draft('argcli', 'otherserver', changedArgs);
+      manager.capturedConfig = null;
+      await expectLater(
+        runtime.inspectMcpDraft(
+          serverName: 'argcli',
+          scope: 'global',
+          draftConfig: changed,
+        ),
+        refusal(generic),
+      );
+      expect(manager.capturedConfig, isNull);
+      await expectLater(
+        runtime.saveMcpServer(scope: 'global', config: changed),
+        refusal(generic),
+      );
+      expect((await stored('argcli')).command, 'myserver');
+      expect(secrets.resolve(argRef), 'arg-value-1');
+    }
+
+    // Removing the flag itself removes its secret.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('argcli', 'otherserver', ['--verbose']),
+    );
+    expect((await stored('argcli')).secretArgs, isEmpty);
+    expect(secrets.resolve(argRef), isNull);
+
+    // A fresh value at the moved flag saves; a dash-leading replacement
+    // written inline is explicit and saves, in either stored form.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('argcli', 'myserver', [
+        'serve',
+        '--api-key',
+        'arg-value-2',
+      ]),
+    );
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('argcli', 'otherserver', ['--api-key=-example']),
+    );
+    expect(
+      secrets.resolve((await stored('argcli')).secretArgs[0]),
+      '-example',
+    );
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('argcli', 'thirdserver', [
+          '--api-key',
+          '-example',
+        ]),
+      ),
+      refusal(dashMessage, dash: true),
+    );
+    expect((await stored('argcli')).command, 'otherserver');
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('argcli', 'thirdserver', ['--api-key', 'fresh-value']),
+    );
+    expect(
+      secrets.resolve((await stored('argcli')).secretArgs[1]),
+      'fresh-value',
+    );
+  });
+
+  test('switching a local connector to remote drops its local secrets '
+      'without asking', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    await runtime.saveMcpServer(scope: 'global', config: {
+      'name': 'switchcli',
+      'transport': 'stdio',
+      'command': 'myserver',
+      'args': ['serve', '--api-key', 'arg-value-1'],
+      '_secretMutations': {'secret_env': {'API_TOKEN': 'env-value-1'}},
+    });
+    final remote = {
+      'name': 'switchcli',
+      'transport': 'streamableHttp',
+      'authType': 'none',
+      'url': 'https://example.test/mcp',
+    };
+    await runtime.inspectMcpDraft(
+      serverName: 'switchcli',
+      scope: 'global',
+      draftConfig: remote,
+    );
+    expect(manager.capturedConfig, isNotNull);
+    await runtime.saveMcpServer(scope: 'global', config: remote);
+    final storedRemote = (await settings.readUserMcpServers()).single;
+    expect(storedRemote.transport, McpTransportType.streamableHttp);
+    expect(storedRemote.secretEnv, isEmpty);
+    expect(storedRemote.secretArgs, isEmpty);
+  });
+
+  test('a launcher argument edit refuses stored environment credentials '
+      'until re-entered', () async {
     final manager = _CapturingMcpRuntimeManager();
     final runtime = LocalWorkspaceRuntimeService(
       sanadHomePath: home.path,
@@ -386,12 +826,32 @@ void main() {
     expect(manager.environment?['API_TOKEN'], 'value-1');
 
     final changed = {...original, 'args': ['pkg@2']};
-    await runtime.inspectMcpDraft(scope: 'global', serverName: 'cli', draftConfig: changed);
-    expect(manager.environment, isEmpty);
+    final refusal = throwsA(isA<McpSecretArgumentRequiredException>().having(
+      (error) => error.message,
+      're-entry message',
+      'A secret value for API_TOKEN is required; enter it again.',
+    ));
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(scope: 'global', serverName: 'cli', draftConfig: changed),
+      refusal,
+    );
+    expect(manager.capturedConfig, isNull);
+    await expectLater(
+      runtime.saveMcpServer(scope: 'global', config: changed),
+      refusal,
+    );
+    final storedAfterRefusal = (await settings.readUserMcpServers()).single;
+    expect(storedAfterRefusal.args, ['pkg@1']);
+    expect(storedAfterRefusal.secretEnv['API_TOKEN'], ref);
     expect(secrets.resolve(ref), 'value-1');
-    await runtime.saveMcpServer(scope: 'global', config: changed);
-    expect((await settings.readUserMcpServers()).single.secretEnv, isEmpty);
-    expect(secrets.resolve(ref), isNull);
+    await runtime.saveMcpServer(scope: 'global', config: {
+      ...changed,
+      '_secretMutations': {'secret_env': {'API_TOKEN': 'value-2'}},
+    });
+    final storedAfterSave = (await settings.readUserMcpServers()).single;
+    expect(storedAfterSave.args, ['pkg@2']);
+    expect(secrets.resolve(storedAfterSave.secretEnv['API_TOKEN']), 'value-2');
   });
 
   test('Save keeps a stored secret argument through an ordinary Advanced '
@@ -1129,25 +1589,35 @@ void main() {
         'value-1',
         reason: 'identical arguments keep secrets: $reason',
       );
-      await runtime.inspectMcpDraft(
-        serverName: name,
-        scope: 'global',
-        draftConfig: draft(name, command, ['prog-a', '--port', '2']),
+      manager.capturedConfig = null;
+      final refusal = throwsA(isA<McpSecretArgumentRequiredException>().having(
+        (error) => error.message,
+        're-entry message',
+        'A secret value for API_TOKEN is required; enter it again.',
+      ));
+      await expectLater(
+        runtime.inspectMcpDraft(
+          serverName: name,
+          scope: 'global',
+          draftConfig: draft(name, command, ['prog-a', '--port', '2']),
+        ),
+        refusal,
+        reason: 'any change refuses secrets: $reason',
       );
-      expect(
-        manager.environment,
-        isEmpty,
-        reason: 'any change drops secrets: $reason',
-      );
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: draft(name, command, ['prog-a', '--port', '2']),
+      expect(manager.capturedConfig, isNull, reason: reason);
+      await expectLater(
+        runtime.saveMcpServer(
+          scope: 'global',
+          config: draft(name, command, ['prog-a', '--port', '2']),
+        ),
+        refusal,
       );
       expect(
         stored(name).secretEnv,
-        isEmpty,
-        reason: 'Save drops secrets on any change: $reason',
+        contains('API_TOKEN'),
+        reason: 'a refused Save writes nothing: $reason',
       );
+      expect(stored(name).args, ['prog-a', '--port', '1'], reason: reason);
     }
   });
 

@@ -6,7 +6,9 @@ import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/capabilities/runtime/execution_target_resolver.dart';
 import 'package:sanad_agent/capabilities/runtime/folder_missing_reason.dart';
@@ -163,6 +165,28 @@ class LocalRuntimeOrchestrator {
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
     bool Function()? beforeModelRequest,
   }) {
+    // A restored machine wake that crashed mid-step carries the same
+    // durable checkpoint as a normal resumed turn: route it through the
+    // resume path so checkpoint repair pairs every tool call before the
+    // next model request. A live wake has no checkpoint and streams below.
+    if (request.metadata['machine_continuation'] == true &&
+        getIt.isRegistered<PersistedRuntimeStateRepository>() &&
+        ContinuationCheckpointCoordinator.hasRestorableCheckpoint(
+          getIt<PersistedRuntimeStateRepository>()
+                  .findActiveWorkItem(request.sessionId)
+                  ?.continuationMetadata ??
+              const {},
+        )) {
+      return resumeTurn(
+        agentRunner: agentRunner,
+        request: request,
+        onToolEvent: onToolEvent,
+        onSteerContinuation: onSteerContinuation,
+        onThoughtDelta: onThoughtDelta,
+        onReasoningDelta: onReasoningDelta,
+        beforeModelRequest: beforeModelRequest,
+      );
+    }
     final trace = TurnStageTrace.current;
     agentRunner.setTurnRequestId(request.requestId);
     _armPromotedContinuation(agentRunner, request);

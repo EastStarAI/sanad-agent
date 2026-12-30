@@ -25,7 +25,7 @@ import 'models_dev_service.dart';
 import 'opencode_session_affinity.dart';
 import 'provider_request_transport.dart';
 import 'tagged_reasoning_parser.dart';
-import 'provider_payload_decode_exception.dart';
+import 'anthropic_response_parser.dart';
 import 'tool_call_decoder.dart';
 import 'tool_result_wire_codec.dart';
 import 'chat_reasoning_replay_policy.dart';
@@ -313,45 +313,15 @@ class BaseAnthropicAdapter
       );
     }
 
-    final data = decodeProviderPayload(response.body);
-    final contentBlocks = data['content'] as List;
-
-    String content = '';
-    String reasoning = '';
-    List<ToolCall>? toolCalls;
-    final signedThinking = <Map<String, dynamic>>[];
-
-    for (var block in contentBlocks) {
-      final type = block['type'];
-      if (type == 'text') {
-        content += block['text'] as String? ?? '';
-      } else if (type == 'thinking') {
-        reasoning += block['thinking'] as String? ?? '';
-        _addSignedThinking(
-          signedThinking,
-          thinking: block['thinking']?.toString() ?? '',
-          signature: block['signature']?.toString(),
-        );
-      } else if (type == 'redacted_thinking') {
-        _addRedactedThinking(signedThinking, block['data']?.toString());
-      } else if (type == 'tool_use') {
-        toolCalls ??= [];
-        final name = block['name']?.toString() ?? '';
-        final decoded = ToolCallDecoder.decode(
-          block['input'],
-          toolName: name,
-          allowText: false,
-        );
-        toolCalls.add(
-          ToolCall(
-            id: ToolCallDecoder.idOrFallback(block['id']),
-            name: name,
-            arguments: decoded.arguments,
-            argumentParseError: decoded.parseError,
-          ),
-        );
-      }
-    }
+    final parsed = parseAnthropicResponseBody(
+      response.body,
+      statusCode: response.statusCode,
+      headers: response.headers,
+    );
+    var content = parsed.content;
+    var reasoning = parsed.reasoning;
+    final toolCalls = parsed.toolCalls;
+    final signedThinking = parsed.signedThinking;
 
     final tagged = splitTaggedReasoning(content);
     content = tagged.content ?? '';
@@ -359,13 +329,13 @@ class BaseAnthropicAdapter
       reasoning = tagged.reasoning!;
     }
 
-    final usageData = data['usage'] as Map<String, dynamic>?;
+    final usageData = parsed.usageData;
     final usage = usageData == null
         ? null
         : _normalizeAnthropicUsage(usageData);
 
     final finishReason = _normalizeFinishReason(
-      data['stop_reason'],
+      parsed.stopReason,
       hasToolCalls: toolCalls != null && toolCalls.isNotEmpty,
     );
 

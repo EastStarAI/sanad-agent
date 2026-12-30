@@ -51,6 +51,8 @@ class SessionControlCommandHandler {
         final targetRequestId = event.payload['request_id']?.toString();
         final commandRequestId = event.payload['command_request_id']
             ?.toString();
+        final recoveryOwnerToken = event.payload['recovery_owner_token']
+            ?.toString();
         if (sessionId != null &&
             targetRequestId != null &&
             commandRequestId != null) {
@@ -58,6 +60,7 @@ class SessionControlCommandHandler {
             sessionId: sessionId,
             targetRequestId: targetRequestId,
             commandRequestId: commandRequestId,
+            recoveryOwnerToken: recoveryOwnerToken,
           );
         }
         return;

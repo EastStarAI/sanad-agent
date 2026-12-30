@@ -10,7 +10,6 @@ import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
-import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/processing_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
@@ -28,6 +27,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/utils/wire_instant.dart';
 
 import 'session_state.dart';
+import 'session_update_payload.dart';
 
 typedef DeletedSessionIdentity = ({String deviceId, String sessionId});
 
@@ -815,22 +815,37 @@ class SessionCubit extends Cubit<SessionState> {
     emit(state.copyWith(agentSessions: nextSessions, selectedSession: shouldSelect ? session : null));
   }
 
-  void _onSessionUpdated(String deviceId, String sessionId, Map<String, dynamic> payload) {
+  /// The known device an event's raw device id belongs to. A cloud-routed
+  /// event names the account device while the lists are keyed by the local
+  /// row's id, so the raw id must be resolved through the same alias helper
+  /// (`DeviceConfig.representsDeviceId`) before any list lookup.
+  String _canonicalDeviceId(String deviceId) {
+    for (final agent in _agentsFrom(agentCubit.state)) {
+      if (agent.representsDeviceId(deviceId)) return agent.id;
+    }
+    return deviceId;
+  }
+
+  void _onSessionUpdated(String rawDeviceId, String sessionId, Map<String, dynamic> payload) {
+    final deviceId = _canonicalDeviceId(rawDeviceId);
     final list = conversationCacheRepository?.sessionsForDevice(deviceId) ?? state.agentSessions[deviceId];
     final index = list?.indexWhere((session) => session.id == sessionId) ?? -1;
     if (list == null || index == -1) {
+      // Not in the loaded pages (delegated, scheduled, another client's
+      // session): nothing shown needs the new name except the header, so
+      // only the selected session is updated and no phantom row inserted.
       final selected = state.selectedSession;
       if (selected != null &&
           selected.id == sessionId &&
           (selected.deviceId == null || selected.deviceId == deviceId)) {
-        emit(state.copyWith(selectedSession: _applySessionUpdatePayload(selected, payload)));
+        emit(state.copyWith(selectedSession: applySessionUpdatePayload(selected, payload, notificationSwitches)));
       }
       return;
     }
 
     final nextSessions = Map<String, List<Session>>.from(state.agentSessions);
     final nextList = List<Session>.from(list);
-    final updated = _applySessionUpdatePayload(nextList[index], payload);
+    final updated = applySessionUpdatePayload(nextList[index], payload, notificationSwitches);
     if (conversationCacheRepository != null) {
       conversationCacheRepository!.applySessionUpdated(deviceId, updated);
       if (state.selectedSession?.id == sessionId) {
@@ -847,43 +862,6 @@ class SessionCubit extends Cubit<SessionState> {
         selectedSession: state.selectedSession?.id == sessionId ? updated : null,
       ),
     );
-  }
-
-  Session _applySessionUpdatePayload(Session existing, Map<String, dynamic> payload) {
-    final metadata = payload['metadata'];
-    if (metadata is Map && metadata.containsKey('notifications_enabled')) {
-      notificationSwitches[existing.id]?..confirmed = metadata['notifications_enabled']..hasConfirmed = true;
-    }
-    final title = payload['title'] as String?;
-    final model = payload['model'] as String?;
-    final modelProvider =
-        payload['model_provider'] as String? ??
-        payload['provider_id'] as String? ??
-        payload['provider_instance_id'] as String?;
-    final routeRevision = payload['route_revision'];
-    final correctionRaw = payload['thinking_correction'];
-    final hasCorrection = correctionRaw is Map;
-    final hasThinkingModeKey = payload.containsKey('thinking_mode');
-    final thinkingMode = hasThinkingModeKey ? payload['thinking_mode'] as String? : existing.thinkingMode;
-    final thinkingControlRaw = payload['thinking_control'];
-
-    return existing.copyWith(
-      title: title ?? existing.title,
-      model: model ?? existing.model,
-      modelProvider: modelProvider ?? existing.modelProvider,
-      routeRevision: routeRevision is num ? routeRevision.toInt() : existing.routeRevision,
-      thinkingMode: hasCorrection && !hasThinkingModeKey
-          ? null
-          : (hasThinkingModeKey ? thinkingMode : existing.thinkingMode),
-      clearThinkingMode: hasCorrection && !hasThinkingModeKey,
-      thinkingControl: thinkingControlRaw is Map
-          ? ThinkingControlDescriptorDto.fromJson(
-              Map<String, dynamic>.from(thinkingControlRaw),
-            )
-          : (hasCorrection ? null : existing.thinkingControl),
-      clearThinkingControl: hasCorrection && thinkingControlRaw == null,
-      updatedAt: DateTime.now(),
-    ).withOwnedSessionUpdate(payload);
   }
 
   void _onSessionDeleted(String deviceId, String sessionId) {

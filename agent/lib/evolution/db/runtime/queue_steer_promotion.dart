@@ -1,5 +1,6 @@
 import '../../models/pending_steer_record.dart';
 import '../../models/session_execution_snapshot.dart';
+import '../../models/stop_recovery_outcome.dart';
 import '../agent_state_database.dart';
 import '../persisted_runtime_state_repository.dart';
 import 'pending_input_repository.dart';
@@ -20,7 +21,16 @@ class QueueMutationResult {
   final PendingSteerRecord? pendingSteer;
   final SessionExecutionSnapshotChange? execution;
 
-  const QueueMutationResult(this.outcome, {this.pendingSteer, this.execution});
+  /// The durable draft-recovery outcome captured by a token-owned queued
+  /// delete, when it deleted a still-queued ordinary message.
+  final StopRecoveryOutcome? recoveryOutcome;
+
+  const QueueMutationResult(
+    this.outcome, {
+    this.pendingSteer,
+    this.execution,
+    this.recoveryOutcome,
+  });
 }
 
 /// Promotes one queued work item into a pending steer in one transaction.

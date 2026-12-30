@@ -167,9 +167,30 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
   void _applySnapshot(McpRuntimeSnapshot snapshot) {
     _snapshot = snapshot;
     _workspaceId = snapshot.workspaceId ?? _workspaceId;
-    _globalServers = snapshot.global.servers.map((entry) => entry.config).toList(growable: false);
-    _workspaceServers = snapshot.workspace.servers.map((entry) => entry.config).toList(growable: false);
-    _effectiveServers = snapshot.effective.servers.map((entry) => entry.config).toList(growable: false);
+    // A daemon snapshot carries no server id, so each parse mints a new
+    // one. Keep the previous id for a server the same section still names:
+    // expansion and inspection state key on it, and losing it would leave
+    // an expanded card showing no inspection after a reload.
+    List<McpServerConfig> preserved(
+      List<McpRuntimeServerEntry> entries,
+      List<McpServerConfig> previous,
+    ) {
+      final previousIds = <String, String>{
+        for (final server in previous)
+          server.name.trim().toLowerCase(): server.id,
+      };
+      return entries.map((entry) {
+        final config = entry.config;
+        final previousId = previousIds[config.name.trim().toLowerCase()];
+        return previousId == null || previousId == config.id
+            ? config
+            : config.copyWith(id: previousId);
+      }).toList(growable: false);
+    }
+
+    _globalServers = preserved(snapshot.global.servers, _globalServers);
+    _workspaceServers = preserved(snapshot.workspace.servers, _workspaceServers);
+    _effectiveServers = preserved(snapshot.effective.servers, _effectiveServers);
     _rebuildEffectiveOrigins();
   }
 

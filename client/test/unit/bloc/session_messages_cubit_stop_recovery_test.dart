@@ -42,6 +42,7 @@ void main() {
   late SessionMessagesCubit messagesCubit;
   var cacheFlushCalls = 0;
   var failCacheFlush = false;
+  Completer<void>? cacheFlushGate;
 
   Future<void> waitFor(bool Function() condition, {String? reason}) async {
     for (var i = 0; i < 500; i++) {
@@ -65,11 +66,13 @@ void main() {
     conversationCacheStore = ConversationCacheStore();
     cacheFlushCalls = 0;
     failCacheFlush = false;
+    cacheFlushGate = null;
     conversationCacheRepository = ConversationCacheRepository(
       cache: conversationCacheStore,
       transport: conversationRepository,
       flushPersistence: () async {
         cacheFlushCalls++;
+        await cacheFlushGate?.future;
         if (failCacheFlush) {
           throw StateError('Simulated cache flush failure');
         }
@@ -347,6 +350,130 @@ void main() {
       expect(draft?.pendingStopRecoveryIds ?? const <String>{}, isEmpty);
       expect(draft?.stopRecoveryOwnerTokens ?? const <String, String>{}, isEmpty);
       expect(messagesCubit.state.pendingSteerCancellationRequestIds, isNot(contains('steer-disconnected')));
+    });
+
+    test('deleteQueuedMessage persists its recovery marker before sending and ignores a second click', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+
+      final gate = Completer<void>();
+      Map<String, String?>? sentRequest;
+      var markerAtSend = false;
+      conversationRepository.beforeDeleteQueuedMessage = (request) async {
+        sentRequest = request;
+        final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+        final commandId = request['command_request_id'];
+        final ownerToken = request['recovery_owner_token'];
+        markerAtSend =
+            commandId != null &&
+            ownerToken != null &&
+            draft?.pendingStopRecoveryIds.contains(commandId) == true &&
+            draft?.stopRecoveryOwnerTokens[commandId] == ownerToken;
+        await gate.future;
+      };
+
+      final flush = cacheFlushGate = Completer<void>();
+      final first = messagesCubit.deleteQueuedMessage(requestId: 'queued-1');
+      final second = messagesCubit.deleteQueuedMessage(requestId: 'queued-1');
+      expect(conversationRepository.deleteQueuedMessageRequests, isEmpty);
+      flush.complete();
+      await waitFor(() => sentRequest != null, reason: 'queued delete sent');
+      gate.complete();
+      await Future.wait([first, second]);
+      expect(conversationRepository.deleteQueuedMessageRequests, hasLength(1));
+
+      expect(sentRequest, isNotNull);
+      final request = sentRequest!;
+      expect(request['request_id'], 'queued-1');
+      expect(request['session_id'], session.id);
+      expect(request['command_request_id'], isNotNull);
+      expect(request['command_request_id'], isNotEmpty);
+      expect(request['recovery_owner_token'], isNotNull);
+      expect(request['recovery_owner_token'], isNotEmpty);
+      expect(request['command_request_id'], isNot(request['recovery_owner_token']));
+      expect(markerAtSend, isTrue);
+      expect(messagesCubit.state.queuedMutationRequestIds, contains('queued-1'));
+    });
+
+    test('disconnected queued delete clears the persisted owner marker and intent', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationRepository.deleteQueuedMessageDisconnected = true;
+
+      await messagesCubit.deleteQueuedMessage(requestId: 'queued-disconnected');
+
+      expect(
+        conversationRepository.deleteQueuedMessageRequests.single['recovery_owner_token'],
+        isNotNull,
+      );
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+      expect(draft?.pendingStopRecoveryIds ?? const <String>{}, isEmpty);
+      expect(draft?.stopRecoveryOwnerTokens ?? const <String, String>{}, isEmpty);
+      expect(messagesCubit.state.queuedMutationRequestIds, isNot(contains('queued-disconnected')));
+    });
+
+    test('recovery merges with the current editor text before acknowledging', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'saved words'),
+      );
+      const stopRequestId = 'editor-merge-cmd';
+      const ownerToken = 'editor-merge-owner';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+
+      String? appliedText;
+      var acksAtApply = -1;
+      messagesCubit.interventionCoordinator.registerStopRecoveryEditor(
+        currentText: (sessionId) => sessionId == session.id ? 'saved words typed just now' : null,
+        applyText: (sessionId, text) {
+          appliedText = text;
+          acksAtApply = conversationRepository.acknowledgeStopRecoveryCalls;
+        },
+      );
+      final recovery = StopDraftRecovery(
+        sessionId: session.id,
+        stopRequestId: stopRequestId,
+        recoveryReason: 'pending_delete',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'req-queued-merge',
+            source: 'queued',
+            text: 'recovered queued words',
+            receivedAt: null,
+          ),
+        ],
+      );
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'editor-merged recovery acknowledged',
+      );
+
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(draft.text, 'recovered queued words\nsaved words typed just now');
+      expect(appliedText, draft.text);
+      expect(acksAtApply, 0, reason: 'the merge reached the editor before any acknowledgment');
+      expect(draft.stopRecoveryOwnerTokens[stopRequestId], ownerToken);
+      expect(draft.appliedStopRecoveryIds, contains(stopRequestId));
+
+      // A redelivery while retained re-acknowledges but prepends nothing again.
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 2,
+        reason: 'redelivered editor-merged recovery re-acknowledged',
+      );
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'recovered queued words\nsaved words typed just now',
+      );
     });
 
     test('pending_delete recovery prepends deleted text once, acknowledges by token, and re-acks redelivery', () async {

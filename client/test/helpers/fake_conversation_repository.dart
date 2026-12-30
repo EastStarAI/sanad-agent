@@ -128,6 +128,9 @@ class FakeConversationRepository
   final List<Map<String, String?>> cancelPendingSteerRequests = [];
   bool cancelPendingSteerDisconnected = false;
   Future<void> Function(Map<String, String?> request)? beforeCancelPendingSteer;
+  final List<Map<String, String?>> deleteQueuedMessageRequests = [];
+  bool deleteQueuedMessageDisconnected = false;
+  Future<void> Function(Map<String, String?> request)? beforeDeleteQueuedMessage;
   Future<void> Function(DeviceConfig agent, String sessionId)? onLoadSessionHistory;
   final List<Map<String, String>> sendPendingSteerNowRequests = [];
   bool sendPendingSteerNowDisconnected = false;
@@ -457,7 +460,21 @@ class FakeConversationRepository
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
-  }) async => 'delete-$requestId';
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) async {
+    final request = <String, String?>{
+      'device_id': agent.id,
+      'request_id': requestId,
+      'session_id': sessionId,
+      'command_request_id': commandRequestId,
+      'recovery_owner_token': recoveryOwnerToken,
+    };
+    deleteQueuedMessageRequests.add(request);
+    await beforeDeleteQueuedMessage?.call(request);
+    if (deleteQueuedMessageDisconnected) return null;
+    return commandRequestId ?? 'delete-$requestId';
+  }
 
   @override
   Future<String?> cancelPendingSteer(

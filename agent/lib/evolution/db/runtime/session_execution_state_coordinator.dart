@@ -109,32 +109,22 @@ class SessionExecutionStateCoordinator {
   QueueMutationResult deleteQueuedMessage({
     required String sessionId,
     required String requestId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   }) {
-    final result = _state.transaction((tx) {
-      final target = _workItems.findByRequestId(
-        sessionId,
-        requestId,
-        transaction: tx,
-      );
-      if (target == null) {
-        return const QueueMutationResult(QueueMutationOutcome.notFound);
-      }
-      if (target.state == SessionWorkState.cancelled) {
-        return const QueueMutationResult(QueueMutationOutcome.alreadyRemoved);
-      }
-      if (target.state != SessionWorkState.queued) {
-        return const QueueMutationResult(QueueMutationOutcome.alreadyProcessed);
-      }
-      _workItems.cancelQueuedWorkItem(sessionId, requestId, transaction: tx);
-      final execution = _recomputeInTransaction(sessionId, tx);
-      return QueueMutationResult(
-        QueueMutationOutcome.deleted,
-        execution: execution,
-      );
-    });
-    final execution = result.execution;
+    final capture = _stopDraftRecovery.captureQueuedMessageDelete(
+      sessionId: sessionId,
+      targetRequestId: requestId,
+      commandRequestId: commandRequestId ?? requestId,
+      recoveryOwnerToken: recoveryOwnerToken,
+    );
+    final execution = capture.execution;
     if (execution != null) _publish(execution);
-    return result;
+    return QueueMutationResult(
+      capture.outcome,
+      execution: execution,
+      recoveryOutcome: capture.recoveryOutcome,
+    );
   }
 
   /// Exposes the extracted atomic Stop/pending-delete recovery capture owner.
