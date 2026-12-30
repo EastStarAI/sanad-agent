@@ -152,11 +152,6 @@ class PermissionManager {
       return;
     }
 
-    if (_sessionAllow[context.sessionId]?.contains(approvalKey) ?? false) {
-      _dropAnsweredAsk(callKey);
-      return;
-    }
-
     if (_sessionDeny[context.sessionId]?.contains(approvalKey) ?? false) {
       _dropAnsweredAsk(callKey);
       throw ToolPermissionDeniedException(
@@ -164,14 +159,25 @@ class PermissionManager {
       );
     }
 
-    if (await _spendAnsweredAsk(
-      callKey: callKey,
+    if (_sessionAllow[context.sessionId]?.contains(approvalKey) ?? false) {
+      _dropAnsweredAsk(callKey);
+      return;
+    }
+
+    final identity = await _computeCallIdentity(
+      toolName: tool.name,
       sessionId: context.sessionId,
       toolCallId: context.toolCallId,
-      toolName: tool.name,
       arguments: arguments,
-      approvalKey: approvalKey,
       metadata: sessionMetadata,
+    );
+    if (await _useAnsweredAsk(
+      callKey: callKey,
+      identity: identity,
+      approvalKey: approvalKey,
+      toolName: tool.name,
+      sessionId: context.sessionId,
+      workspaceId: policyKey,
     )) {
       return;
     }
@@ -179,9 +185,6 @@ class PermissionManager {
     final defaultScope =
         tool.approval['scope']?.toString() ??
         (policyKey != null ? 'workspace' : 'once');
-    final canonicalRoot = await _realDirectory(
-      WorkspacePolicyScope.toolRoot(sessionMetadata),
-    );
     final requestId = _nextPermissionRequestId();
     final toolCallId = context.toolCallId ?? 'toolcall-$requestId';
     final permissionPayload = <String, dynamic>{
@@ -197,8 +200,7 @@ class PermissionManager {
       'session_id': context.sessionId,
       'tool_input': permissionDisplayArguments ?? arguments,
       'approval_key': approvalKey,
-      'canonical_execution_root': canonicalRoot,
-      'arguments_hash': _argumentsHash(arguments),
+      'call_identity': identity?.toJson(),
       'tool': tool.toJson(),
     };
 
@@ -297,86 +299,83 @@ class PermissionManager {
     required Map<String, dynamic> permissionPayload,
     required Map<String, dynamic> decision,
   }) async {
-    final toolPayload = permissionPayload['tool'];
-    if (toolPayload is! Map) {
+    final identity = _CallIdentity.fromJson(
+      permissionPayload['call_identity'],
+    );
+    // An old request or an unknown identity authorizes nothing.
+    if (identity == null) {
       return;
     }
-
-    final tool = _toolFromJson(Map<String, dynamic>.from(toolPayload));
-    final arguments = Map<String, dynamic>.from(
-      permissionPayload['tool_input'] as Map? ?? const {},
-    );
-    final sessionId = permissionPayload['session_id']?.toString().trim() ?? '';
-    final toolCallId =
-        permissionPayload['tool_call_id']?.toString().trim() ?? '';
-    final approvalKey =
-        permissionPayload['approval_key']?.toString() ??
-        _approvalKey(tool, arguments);
-    final callKey = _callKeyFor(sessionId, toolCallId);
-
+    final callKey = _callKeyFor(identity.sessionId, identity.toolCallId);
     if (decision['allowed'] != true) {
       _answeredAsk.remove(callKey);
       return;
     }
-    final scope = decision['scope']?.toString() ?? 'once';
-    // The user's broader choice is stored by the same owner as the live path.
-    if (sessionId.isNotEmpty) {
-      final rawWorkspaceId =
-          (permissionPayload['policy_key'] ??
-                  permissionPayload['workspace_id'])
-              ?.toString()
-              .trim();
-      await _persistDecision(
-        allowed: true,
-        scope: scope,
-        approvalKey: approvalKey,
-        sessionId: sessionId,
-        workspaceId: rawWorkspaceId == null || rawWorkspaceId.isEmpty
-            ? null
-            : rawWorkspaceId,
-      );
-    }
-    // The one-shot is for the waiting call only, bound to the root and
-    // arguments captured at the ask; an older stored request has neither.
-    final storedRoot =
-        permissionPayload['canonical_execution_root']?.toString().trim() ?? '';
-    final storedHash =
-        permissionPayload['arguments_hash']?.toString().trim() ?? '';
-    if (sessionId.isEmpty ||
-        toolCallId.isEmpty ||
-        storedRoot.isEmpty ||
-        !p.isAbsolute(storedRoot) ||
-        storedHash.isEmpty) {
-      return;
-    }
+    // The choice stays pending and unstored until the waiting call matches.
     _answeredAsk[callKey] = _AnsweredAsk(
-      sessionId: sessionId,
-      toolCallId: toolCallId,
-      toolName: tool.name,
-      argumentsHash: storedHash,
-      executionRoot: storedRoot,
+      identity: identity,
+      scope: decision['scope']?.toString() ?? 'once',
     );
   }
 
-  /// Spends the answered ask only for the exact waiting call; the stored
-  /// denial is read last, in the same synchronous boundary as the spend.
-  Future<bool> _spendAnsweredAsk({
-    required String callKey,
+  /// The identity of the waiting call, with a tool's working directory
+  /// resolved; null when it cannot be known.
+  Future<_CallIdentity?> _computeCallIdentity({
+    required String toolName,
     required String sessionId,
     required String? toolCallId,
-    required String toolName,
     required Map<String, dynamic> arguments,
-    required String approvalKey,
     required Map<String, dynamic> metadata,
   }) async {
+    final call = toolCallId?.trim() ?? '';
+    if (sessionId.isEmpty || call.isEmpty) {
+      return null;
+    }
+    final rawRoot = WorkspacePolicyScope.toolRoot(metadata);
+    final root = await _realDirectory(rawRoot);
+    if (root == null) {
+      return null;
+    }
+    String? workingDirectory;
+    if (toolName == 'shell_execute') {
+      final rawCwd = arguments['cwd']?.toString().trim() ?? '';
+      final candidate = rawCwd.isEmpty
+          ? root
+          : (p.isAbsolute(rawCwd) ? rawCwd : p.join(rawRoot!, rawCwd));
+      workingDirectory = await _realDirectory(candidate);
+      if (workingDirectory == null ||
+          (workingDirectory != root && !p.isWithin(root, workingDirectory))) {
+        return null;
+      }
+    }
+    return _CallIdentity(
+      sessionId: sessionId,
+      toolCallId: call,
+      toolName: toolName,
+      argumentsHash: _argumentsHash(arguments),
+      executionRoot: root,
+      workingDirectory: workingDirectory,
+    );
+  }
+
+  /// The first rule: the answer is used only for the same identity; all
+  /// resolution is awaited first, then the denial check, the one spend and
+  /// the broader choice share one synchronous boundary.
+  Future<bool> _useAnsweredAsk({
+    required String callKey,
+    required _CallIdentity? identity,
+    required String approvalKey,
+    required String toolName,
+    required String sessionId,
+    required String? workspaceId,
+  }) async {
     final answered = _answeredAsk[callKey];
-    if (answered == null) {
+    if (answered == null ||
+        identity == null ||
+        !answered.identity.sameAs(identity)) {
       return false;
     }
-    final root = await _realDirectory(WorkspacePolicyScope.toolRoot(metadata));
-    final current = await _policyStore.resolveForRoot(
-      root ?? WorkspacePolicyScope.toolRoot(metadata),
-    );
+    final current = await _policyStore.resolveForRoot(identity.executionRoot);
     if (_sessionDeny[sessionId]?.contains(approvalKey) ?? false) {
       _answeredAsk.remove(callKey);
       throw ToolPermissionDeniedException(
@@ -389,17 +388,15 @@ class PermissionManager {
         'Tool $toolName is denied by workspace policy.',
       );
     }
-    final spent = answered.spend(
+    _answeredAsk.remove(callKey);
+    await _persistDecision(
+      allowed: true,
+      scope: answered.scope,
+      approvalKey: approvalKey,
       sessionId: sessionId,
-      toolCallId: toolCallId,
-      toolName: toolName,
-      argumentsHash: _argumentsHash(arguments),
-      executionRoot: root,
+      workspaceId: workspaceId,
     );
-    if (spent) {
-      _answeredAsk.remove(callKey);
-    }
-    return spent;
+    return true;
   }
 
   void _dropAnsweredAsk(String callKey) {
@@ -451,10 +448,6 @@ class PermissionManager {
     required String sessionId,
     required String? workspaceId,
   }) async {
-    // A stored denial always wins over a later allow.
-    if (allowed && (_sessionDeny[sessionId]?.contains(approvalKey) ?? false)) {
-      return;
-    }
     var effectiveScope = scope;
     if (scope == 'workspace') {
       if (workspaceId != null) {
@@ -517,38 +510,19 @@ class PermissionManager {
     return 'permission-${DateTime.now().microsecondsSinceEpoch}';
   }
 
-  LocalToolSpec _toolFromJson(Map<String, dynamic> json) {
-    return LocalToolSpec(
-      name: json['name']?.toString() ?? 'unknown',
-      displayName: json['display_name']?.toString() ?? 'Unknown',
-      description: json['description']?.toString() ?? '',
-      inputSchema: Map<String, dynamic>.from(
-        json['input_schema'] as Map? ?? const {},
-      ),
-      source: Map<String, dynamic>.from(json['source'] as Map? ?? const {}),
-      category: json['category']?.toString() ?? 'unknown',
-      workspaceRequired: json['workspace_required'] == true,
-      approval: Map<String, dynamic>.from(json['approval'] as Map? ?? const {}),
-      execution: Map<String, dynamic>.from(
-        json['execution'] as Map? ?? const {},
-      ),
-      availability: Map<String, dynamic>.from(
-        json['availability'] as Map? ?? const {'status': 'available'},
-      ),
-      serverName: json['server_name']?.toString(),
-    );
-  }
 }
 
-/// The one permission answered for a waiting tool call, bound to its session,
-/// call, tool, full arguments and exact canonical execution root; spent once.
-class _AnsweredAsk {
-  _AnsweredAsk({
+/// The identity of the waiting tool call: session, call, tool, hash of all
+/// arguments, canonical execution root, and for a tool with a working
+/// directory its resolved directory.
+class _CallIdentity {
+  const _CallIdentity({
     required this.sessionId,
     required this.toolCallId,
     required this.toolName,
     required this.argumentsHash,
     required this.executionRoot,
+    required this.workingDirectory,
   });
 
   final String sessionId;
@@ -556,25 +530,60 @@ class _AnsweredAsk {
   final String toolName;
   final String argumentsHash;
   final String executionRoot;
+  final String? workingDirectory;
 
-  bool _spent = false;
+  bool sameAs(_CallIdentity other) =>
+      sessionId == other.sessionId &&
+      toolCallId == other.toolCallId &&
+      toolName == other.toolName &&
+      argumentsHash == other.argumentsHash &&
+      executionRoot == other.executionRoot &&
+      workingDirectory == other.workingDirectory;
 
-  bool spend({
-    required String sessionId,
-    required String? toolCallId,
-    required String toolName,
-    required String argumentsHash,
-    required String? executionRoot,
-  }) {
-    if (_spent) return false;
-    if (sessionId != this.sessionId ||
-        (toolCallId?.trim() ?? '') != this.toolCallId ||
-        toolName != this.toolName ||
-        argumentsHash != this.argumentsHash ||
-        executionRoot != this.executionRoot) {
-      return false;
+  Map<String, dynamic> toJson() => {
+    'session_id': sessionId,
+    'tool_call_id': toolCallId,
+    'tool_name': toolName,
+    'arguments_hash': argumentsHash,
+    'execution_root': executionRoot,
+    if (workingDirectory != null) 'working_directory': workingDirectory,
+  };
+
+  static _CallIdentity? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final sessionId = raw['session_id']?.toString().trim() ?? '';
+    final toolCallId = raw['tool_call_id']?.toString().trim() ?? '';
+    final toolName = raw['tool_name']?.toString().trim() ?? '';
+    final argumentsHash = raw['arguments_hash']?.toString().trim() ?? '';
+    final executionRoot = raw['execution_root']?.toString().trim() ?? '';
+    final workingDirectory = raw['working_directory']?.toString().trim();
+    if (sessionId.isEmpty ||
+        toolCallId.isEmpty ||
+        toolName.isEmpty ||
+        argumentsHash.isEmpty ||
+        !p.isAbsolute(executionRoot)) {
+      return null;
     }
-    _spent = true;
-    return true;
+    if (toolName == 'shell_execute' &&
+        (workingDirectory == null || !p.isAbsolute(workingDirectory))) {
+      return null;
+    }
+    return _CallIdentity(
+      sessionId: sessionId,
+      toolCallId: toolCallId,
+      toolName: toolName,
+      argumentsHash: argumentsHash,
+      executionRoot: executionRoot,
+      workingDirectory: toolName == 'shell_execute' ? workingDirectory : null,
+    );
   }
+}
+
+/// The answer waiting for its call: its identity and the chosen scope, which
+/// is stored only when the identity matches and the answer is spent.
+class _AnsweredAsk {
+  _AnsweredAsk({required this.identity, required this.scope});
+
+  final _CallIdentity identity;
+  final String scope;
 }

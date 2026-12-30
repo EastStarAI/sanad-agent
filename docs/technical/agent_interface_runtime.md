@@ -212,12 +212,16 @@ the exact waiting/blocked work owner to `resuming` in that transaction. The
 continuation adopts a normal `ActiveRun`, so Stop cancels execution and blocks
 late publication while concurrent message input follows Steer. If the process
 exits before consuming the decision, startup reclaims the stored unrun decision
-once. An allowed permission answer stores any broader workspace or session
-choice as the live path does and authorizes only that same tool call with the
-same tool and arguments, in the exact canonical execution root captured at the
-ask and compared at consumption, exactly once; an unknown, deleted or changed
-root, or an older stored request without it, asks again, and a stored denial
-wins in either arrival order in the boundary that spends the one-shot. A denied
+once. One identity rule governs an allowed permission answer: the waiting
+call's identity is its session, call, tool, hash of all arguments, canonical
+execution root, and for a tool with a working directory its resolved
+directory, captured at the ask and computed again when the answer is used. A
+different, unknown or older-request identity (including an unknown, deleted or
+changed root) asks again and stores no scope. Only an equal identity resolves
+everything that needs await first, then without any await in between reads the
+applicable session and workspace denials, stops on a denial, otherwise spends
+the answer once and stores any broader workspace or session choice as the live
+path does. A denied
 permission or question answer remains `decision_ready` with its stored
 decision; before an allowed permission can execute its external tool,
 `PermissionManager` marks `executing_tool`, so a later crash records unknown or
