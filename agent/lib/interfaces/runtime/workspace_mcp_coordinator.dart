@@ -282,9 +282,9 @@ class WorkspaceMcpCoordinator {
       (entry) => entry.name.trim().toLowerCase() == serverKey,
     );
     final existing = existingIndex >= 0 ? servers[existingIndex] : null;
-    if (existing != null) {
-      server = _boundToStored(existing, server, normalizedConfig);
-    }
+    server = existing != null
+        ? _boundToStored(existing, server, normalizedConfig)
+        : bindMcpSecretArguments(server);
     // Only a completed flow names a binding, and it is applied after the
     // identity binding so a fresh grant always belongs to the new address.
     if (approvedOAuthResourceUrl != null) {
@@ -516,7 +516,9 @@ class WorkspaceMcpCoordinator {
     if (preview.revision != previewRevision) {
       throw StateError('Advanced JSON no longer matches the reviewed preview.');
     }
-    final candidate = preview.servers.single;
+    // The commit parses the input itself; the preview it was reviewed
+    // against is a redacted projection and never supplies saved values.
+    final candidate = codec.previewImport(input).servers.single;
     return saveMcpServer(
       scope: scope,
       workspaceId: workspaceId,
@@ -721,12 +723,9 @@ class WorkspaceMcpCoordinator {
       _stripOAuthResourceBinding(draft);
       server = McpServerConfig.fromJson({'name': serverName, ...draft});
       _requireNoSecretRefs(server);
-      if (existing != null) {
-        server = _boundToStored(existing, server, {
-          'name': serverName,
-          ...draft,
-        });
-      }
+      server = existing != null
+          ? _boundToStored(existing, server, {'name': serverName, ...draft})
+          : bindMcpSecretArguments(server);
       final transientBearer = secretMutations['bearer_token'];
       const McpConfigCodec().validate(
         server,
@@ -825,11 +824,10 @@ class WorkspaceMcpCoordinator {
   /// Whether [draft] still names the connector stored as [stored].
   ///
   /// Identity is the resource address, a stated token address, the transport,
-  /// the kind of sign-in, and the executed program: the command plus, for the
-  /// runners and interpreters that choose it inside the arguments, that
-  /// target ([executedMcpProgram]). Ordinary arguments after the target are
-  /// not identity. Credentials and daemon-owned OAuth state belong to that
-  /// identity, so any difference means a different connector. An omitted
+  /// the kind of sign-in, and the executed program: the command plus all of
+  /// its arguments for known launchers ([executedMcpProgram]). Credentials
+  /// and daemon-owned OAuth state belong to that identity, so any difference
+  /// means a different connector. An omitted
   /// token address is inherited; an explicitly null one is a change.
   bool _sameConnectorIdentity(
     McpServerConfig stored,
@@ -871,7 +869,7 @@ class WorkspaceMcpCoordinator {
     T? inherit<T>(String field, T? storedValue) =>
         states(field) ? null : storedValue;
     final bound = _sameConnectorIdentity(stored, draft, json)
-        ? draft.copyWith(
+        ? bindMcpSecretArguments(draft, stored: stored).copyWith(
             bearerTokenRef: stored.bearerTokenRef,
             secretEnv: {...stored.secretEnv, ...draft.secretEnv},
             secretHeaders: {...stored.secretHeaders, ...draft.secretHeaders},
@@ -887,7 +885,7 @@ class WorkspaceMcpCoordinator {
             oauthResourceIndicatorsSupported: inherit('resourceIndicatorsSupported', stored.oauthResourceIndicatorsSupported),
             tokenExpiry: inherit('tokenExpiry', stored.tokenExpiry),
           )
-        : draft;
+        : bindMcpSecretArguments(draft);
     return bound.copyWith(
       // Per-server preferences follow the name, not the connector identity.
       toolSelection: json.containsKey('toolSelection') ? null : stored.toolSelection,
