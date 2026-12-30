@@ -4,6 +4,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -375,6 +376,14 @@ class SessionQueueCoordinator {
         'eventMetadata': event.metadata,
         'runId': event.runId,
         'thinkingMode': request.thinkingMode,
+        // Request-only markers the event never carried (background wake):
+        // stored here so startup recovery rebuilds the same turn instead of
+        // dropping to an empty, unattributed request.
+        if (request.metadata['machine_continuation'] == true)
+          'machine_continuation': true,
+        if (request.metadata[workNotificationAttributionMetadataKey] != null)
+          workNotificationAttributionMetadataKey:
+              request.metadata[workNotificationAttributionMetadataKey],
       }),
       attempt: 0,
     );

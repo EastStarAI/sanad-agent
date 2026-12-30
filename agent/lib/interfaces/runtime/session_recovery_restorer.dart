@@ -519,6 +519,7 @@ class SessionRecoveryRestorer {
           metadata: Map<String, dynamic>.from(
             payload['eventMetadata'] as Map? ?? const {},
           ),
+          workPayload: payload,
           // A promoted batch interrupted mid-step resumes from its claimed
           // durable row with the same single compaction bypass.
           promotedContinuation: isPromotedBatchContinuation(
@@ -568,6 +569,7 @@ class SessionRecoveryRestorer {
           metadata: Map<String, dynamic>.from(
             payload['eventMetadata'] as Map? ?? const {},
           ),
+          workPayload: payload,
         );
         queue.add(
           QueuedRun(
@@ -813,6 +815,7 @@ class SessionRecoveryRestorer {
     String? requestId,
     Map<String, dynamic>? metadata,
     bool promotedContinuation = false,
+    Map<String, dynamic>? workPayload,
   }) {
     // The durable event metadata keeps the ingress-stamped authority inside
     // its command payload; restore it so a recovered turn keeps its owner
@@ -833,6 +836,29 @@ class SessionRecoveryRestorer {
     }
     if (runCommandMarkerInEventMetadata(eventMetadata)) {
       restoredMetadata[runCommandTurnMetadataKey] = true;
+    }
+    // Attachment ids ride inside the stored command payload, not the outer
+    // event metadata copied above; restore them through the one shared
+    // queued-payload reader so an image-only root survives the restart.
+    final storedPayload = workPayload ?? const <String, dynamic>{};
+    final attachmentIds = queuedSteerAttachmentIds(storedPayload);
+    if (attachmentIds.isNotEmpty) {
+      restoredMetadata['attachment_ids'] = attachmentIds;
+    }
+    final storedAttribution =
+        storedPayload[workNotificationAttributionMetadataKey];
+    if (storedAttribution != null) {
+      restoredMetadata[workNotificationAttributionMetadataKey] =
+          storedAttribution;
+    }
+    // A legacy wake row stored neither marker; its wake request id on an
+    // otherwise empty request is the wake itself.
+    final legacyWake =
+        message.isEmpty &&
+        attachmentIds.isEmpty &&
+        isBackgroundWakeRequestId(requestId);
+    if (storedPayload['machine_continuation'] == true || legacyWake) {
+      restoredMetadata['machine_continuation'] = true;
     }
     return AgentTurnRequest(
       sessionId: sessionId,
