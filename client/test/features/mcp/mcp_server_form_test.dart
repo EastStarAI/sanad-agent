@@ -541,6 +541,73 @@ void main() {
   });
 
   testWidgets(
+    'changing the program empties stored secret fields and Test asks for '
+    'the value in both languages',
+    (tester) async {
+      client = McpRuntimeClient(
+        connectionCoordinator: coordinator,
+        defaultDevice: () => device,
+        commandClient: _SecretRequiredCommandClient(coordinator),
+      );
+      final config = McpServerConfig(
+        name: 'progcli',
+        transport: McpTransportType.stdio,
+        command: 'myserver',
+        args: const ['serve', '--api-key', '<secret>'],
+        secretEnvConfigured: const {'API_TOKEN'},
+      );
+      List<String> fieldTexts() => tester
+          .widgetList<TextFormField>(find.byType(TextFormField))
+          .map((field) => field.controller?.text ?? '')
+          .toList();
+
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        final l10n = await AppLocalizations.delegate.load(locale);
+        await pumpForm(tester, initialConfig: config, locale: locale);
+        await tester.scrollUntilVisible(
+          find.text(l10n.mcpEnvVariables),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+        expect(fieldTexts(), contains('<secret>'));
+
+        await tester.enterText(
+          find.byKey(const Key('mcp_form_command_input')),
+          'otherserver',
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text(l10n.mcpEnvVariables),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(l10n.mcpConfiguredEnterReplacement),
+          findsNothing,
+          reason: 'the env secret no longer reads as configured for $locale',
+        );
+        expect(find.text(l10n.mcpValueLabel), findsWidgets);
+        expect(fieldTexts(), isNot(contains('<secret>')));
+        expect(fieldTexts(), contains('API_TOKEN'));
+
+        final testButton = find.byKey(const Key('mcp_form_test_btn'));
+        await tester.scrollUntilVisible(
+          testButton,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(testButton);
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.mcpSecretArgumentRequired), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    },
+  );
+
+  testWidgets(
     'argument rows and required fields show ARB copy in both languages',
     (tester) async {
     for (final locale in const [Locale('en'), Locale('ar')]) {
@@ -664,6 +731,30 @@ class _OAuthAnswerCommandClient extends DeviceCommandClient {
     'error': 'provider refused',
     'authorization_url': 'javascript:alert(1)',
   };
+}
+
+/// Refuses an inspection the way the daemon does when a changed program
+/// has no secret value for a stored field.
+class _SecretRequiredCommandClient extends DeviceCommandClient {
+  _SecretRequiredCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async {
+    throw DeviceCommandException(
+      'A secret value for API_TOKEN is required; enter it again.',
+      code: 'secret_argument_required',
+      command: command,
+    );
+  }
 }
 
 /// Simulates a command timeout matching [DeviceCommandClient].

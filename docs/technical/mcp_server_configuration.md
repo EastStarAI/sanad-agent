@@ -373,9 +373,9 @@ back to `--flag=<value>` only when the command runs. Each stored reference
 has exactly one owner — its inline flag, the bare flag before it, or its
 position — so an inline secret never rebinds to a preceding bare flag or to
 a positional argument when the flag name is edited away. A secret argument with
-no flag keeps its reference only at an unchanged index. A changed program, a
-removed flag, a newly typed value in either form, or an empty value drops
-the old reference, and a save cleans it once no document names it; a newly
+no flag keeps its reference only at an unchanged index. A removed flag, a
+newly typed value in either form, or an empty value drops the old reference,
+and a save cleans it once no document names it; a newly
 typed `--flag=value` under a recognized credential flag is vaulted by the
 same owner-respecting function that redacts `--flag value` on read. A
 recognized credential flag is not consumed as the previous flag's value, and
@@ -391,11 +391,21 @@ answer, and the error sanitizer hides space-separated and inline flag
 values alike. A placeholder with no stored secret is never saved or sent as a
 value: Save and Test refuse it asking for the value again, naming the flag
 only in its known form without an `=` value and otherwise the argument
-index, and never echoing a value. The refusal carries the bounded code
+index, and never echoing a value. The same refusal covers every stored
+secret when the program changes: naming another program (a different
+command, or for a launcher or interpreter a different argument list) makes
+Save and Test refuse a stored secret environment value or secret argument
+for which the draft enters no new value and removes no field, naming the
+environment key, flag, or argument index and writing nothing; entering a
+new value saves that program with the new secret, and an ordinary edit of
+the same program (name, description, or an ordinary option) keeps the
+stored secrets as before. The client empties the stored-secret fields when
+the command changes, so the form asks for the value instead of still
+reading as configured. The refusal carries the bounded code
 `secret_argument_required`, which the client renders as its own localized
-"enter the secret argument value again" copy on Save and Test instead of
-the raw daemon message. Stale `secretArgs` keys outside the argument list
-are ignored rather than failing the bind.
+"enter the secret value again" copy on Save and Test instead of the raw
+daemon message. Stale `secretArgs` keys outside the argument list are
+ignored rather than failing the bind.
 
 A saved sign-in is attached only to the address it was given for. The OAuth
 completion records the exact resource URI approved by the flow with the grant

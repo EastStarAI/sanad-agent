@@ -571,3 +571,76 @@ class McpKeyValueRowState {
     value.dispose();
   }
 }
+
+/// The plain (non-secret) values of [rows], keyed as typed.
+Map<String, String> mcpPlainRowValues(List<McpKeyValueRowState> rows) => {
+  for (final row in rows)
+    if (!row.removed && !row.secret && row.key.text.trim().isNotEmpty)
+      row.key.text.trim(): row.value.text,
+};
+
+/// The entered secret values of [rows], keyed as typed. A configured row
+/// with no replacement text contributes nothing.
+Map<String, String> mcpSecretRowValues(List<McpKeyValueRowState> rows) => {
+  for (final row in rows)
+    if (!row.removed &&
+        row.secret &&
+        row.key.text.trim().isNotEmpty &&
+        row.value.text.isNotEmpty)
+      row.key.text.trim(): row.value.text,
+};
+
+/// The secret mutations one form draft submits: entered replacements,
+/// explicit removals of configured rows, and the bearer/OAuth secrets.
+Map<String, dynamic> mcpSecretMutations({
+  required McpAuthType authType,
+  required TextEditingController bearer,
+  required bool removeBearer,
+  required List<McpKeyValueRowState> env,
+  required List<McpKeyValueRowState> headers,
+  required TextEditingController oauthClientSecret,
+}) {
+  final secretEnv = mcpSecretRowValues(env);
+  final secretHeaders = mcpSecretRowValues(headers);
+  return {
+    if (authType == McpAuthType.bearer && bearer.text.isNotEmpty)
+      'bearer_token': bearer.text,
+    if (removeBearer) 'remove_bearer': true,
+    if (secretEnv.isNotEmpty) 'secret_env': secretEnv,
+    if (secretHeaders.isNotEmpty) 'secret_headers': secretHeaders,
+    if (env.any((row) => row.removed && row.configured))
+      'remove_secret_env': [
+        for (final row in env)
+          if (row.removed && row.configured) row.key.text.trim(),
+      ],
+    if (headers.any((row) => row.removed && row.configured))
+      'remove_secret_headers': [
+        for (final row in headers)
+          if (row.removed && row.configured) row.key.text.trim(),
+      ],
+    if (authType == McpAuthType.oauth && oauthClientSecret.text.isNotEmpty)
+      'oauth': {'client_secret': oauthClientSecret.text},
+  };
+}
+
+/// Empties every stored-secret marker: configured rows stop reading as
+/// configured and `<secret>` argument placeholders clear (an inline
+/// `--flag=<secret>` keeps its flag), so a changed program asks for each
+/// value again instead of carrying the old secret to the new program.
+void clearStoredSecretsForNewProgram({
+  required List<McpKeyValueRowState> env,
+  required List<McpKeyValueRowState> headers,
+  required List<TextEditingController> args,
+}) {
+  for (final row in [...env, ...headers]) {
+    if (row.configured) row.configured = false;
+  }
+  for (final arg in args) {
+    final value = arg.text.trim();
+    if (value == '<secret>') {
+      arg.text = '';
+    } else if (value.endsWith('=<secret>')) {
+      arg.text = value.substring(0, value.length - '<secret>'.length);
+    }
+  }
+}

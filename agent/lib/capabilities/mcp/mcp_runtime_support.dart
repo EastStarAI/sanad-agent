@@ -75,6 +75,13 @@ const _launcherExecutables = {
   'zsh',
 };
 
+/// Whether [draft] runs the same program as [stored]: the same command
+/// and, for a launcher or interpreter, the identical argument list. This
+/// is the one comparison secret inheritance and re-entry both follow.
+bool sameMcpProgram(McpServerConfig stored, McpServerConfig draft) =>
+    stored.command == draft.command &&
+    executedMcpProgram(stored) == executedMcpProgram(draft);
+
 /// The redacted placeholder a stored secret argument keeps in its place.
 const String mcpSecretArgumentPlaceholder = '<secret>';
 
@@ -129,6 +136,186 @@ final _knownFlagForm = RegExp(r'^(--[A-Za-z][A-Za-z0-9_-]*|-[A-Za-z])$');
 Never _requireSecretArgument(String label) {
   throw McpSecretArgumentRequiredException(
     'A secret value for $label is required; enter it again.',
+  );
+}
+
+/// Refuses a program change that carries no replacement for a stored
+/// secret.
+///
+/// Stored secrets belong to the program that was edited: when [draft]
+/// runs another program ([sameMcpProgram]), every stored secret
+/// environment value and secret argument must be entered again, unless
+/// the draft supplies a new value for that field (a typed argument, a
+/// [secretMutations] `secret_env` entry, or a plain environment value)
+/// or removes the field outright. The refusal names the field — the
+/// environment key, a flag in its known form, or the argument index —
+/// and never echoes a value.
+void requireMcpSecretsForProgramChange({
+  required McpServerConfig stored,
+  required McpServerConfig draft,
+  Map<String, dynamic> secretMutations = const {},
+}) {
+  if (sameMcpProgram(stored, draft)) return;
+  bool typed(String? value) =>
+      value != null &&
+      value.isNotEmpty &&
+      value != mcpSecretArgumentPlaceholder &&
+      !McpSecretStore.isReference(value);
+  final providedEnv = <String>{...draft.env.keys};
+  final mutationsEnv = secretMutations['secret_env'];
+  if (mutationsEnv is Map) {
+    for (final entry in mutationsEnv.entries) {
+      if (typed(entry.value?.toString())) {
+        providedEnv.add(entry.key.toString());
+      }
+    }
+  }
+  final removedEnv = secretMutations['remove_secret_env'];
+  if (removedEnv is List) {
+    providedEnv.addAll(removedEnv.map((name) => name.toString()));
+  }
+  for (final key in stored.secretEnv.keys) {
+    if (!providedEnv.contains(key)) _requireSecretArgument(key);
+  }
+  for (final entry in stored.secretArgs.entries) {
+    final index = entry.key;
+    if (index < 0 || index >= stored.args.length) continue;
+    final own = mcpArgumentFlag(stored.args[index]);
+    if (own != null && own.inlineValue != null) {
+      final draftToken = index < draft.args.length ? draft.args[index] : null;
+      final draftParsed = draftToken == null
+          ? null
+          : mcpArgumentFlag(draftToken);
+      if (draftParsed == null || draftParsed.flag != own.flag) continue;
+      if (!typed(draftParsed.inlineValue)) {
+        _requireSecretArgument('argument $index');
+      }
+      continue;
+    }
+    final previous = index > 0
+        ? mcpArgumentFlag(stored.args[index - 1])
+        : null;
+    if (previous != null && previous.inlineValue == null) {
+      final draftFlag = index - 1 < draft.args.length
+          ? mcpArgumentFlag(draft.args[index - 1])
+          : null;
+      if (draftFlag == null || draftFlag.flag != previous.flag) continue;
+      final draftValue = index < draft.args.length ? draft.args[index] : null;
+      if (!typed(draftValue)) {
+        _requireSecretArgument(
+          _knownFlagForm.hasMatch(stored.args[index - 1])
+              ? stored.args[index - 1]
+              : 'argument $index',
+        );
+      }
+      continue;
+    }
+    final draftValue = index < draft.args.length ? draft.args[index] : null;
+    if (!typed(draftValue)) _requireSecretArgument('argument $index');
+  }
+}
+
+/// Whether [draft] still names the connector stored as [stored].
+///
+/// Identity is the resource address, a stated token address, the transport,
+/// the kind of sign-in, and the executed program: the command plus all of
+/// its arguments for known launchers ([executedMcpProgram]). Credentials
+/// and daemon-owned OAuth state belong to that identity, so any difference
+/// means a different connector. An omitted token address is inherited; an
+/// explicitly null one is a change.
+bool _sameConnectorIdentity(
+  McpServerConfig stored,
+  McpServerConfig draft,
+  Map<String, dynamic> json,
+) {
+  final oauth = json['oauth'];
+  final statesTokenUrl =
+      json.containsKey('oauthTokenUrl') ||
+      (oauth is Map && oauth.containsKey('tokenUrl'));
+  return stored.serverUrl == draft.serverUrl &&
+      sameMcpProgram(stored, draft) &&
+      (!statesTokenUrl || stored.oauthTokenUrl == draft.oauthTokenUrl) &&
+      stored.transport == draft.transport &&
+      stored.authType == draft.authType;
+}
+
+/// [draft] bound to the connector stored as [stored].
+///
+/// Stored credentials and omitted OAuth fields belong to the identity
+/// above: they are inherited only while it is unchanged. A changed
+/// identity keeps the draft's own settings and fresh completion metadata
+/// but never the stored references or omitted grant state; the caller
+/// cleans what is left unreferenced. A stored HTTPS connector is refused
+/// when the draft says HTTP.
+McpServerConfig bindMcpDraftToStored(
+  McpServerConfig stored,
+  McpServerConfig draft,
+  Map<String, dynamic> json, {
+  Map<String, dynamic> secretMutations = const {},
+}) {
+  _requireNoSchemeDowngrade(stored, draft);
+  requireMcpSecretsForProgramChange(
+    stored: stored,
+    draft: draft,
+    secretMutations: secretMutations,
+  );
+  final oauth = json['oauth'];
+  bool states(String field) =>
+      json.containsKey(
+        field == 'tokenExpiry'
+            ? field
+            : 'oauth${field[0].toUpperCase()}${field.substring(1)}',
+      ) ||
+      (oauth is Map &&
+          (oauth.containsKey(field) ||
+              (field == 'authUrl' && oauth.containsKey('authorizationUrl'))));
+  T? inherit<T>(String field, T? storedValue) =>
+      states(field) ? null : storedValue;
+  final bound = _sameConnectorIdentity(stored, draft, json)
+      ? bindMcpSecretArguments(draft, stored: stored).copyWith(
+          bearerTokenRef: stored.bearerTokenRef,
+          secretEnv: {...stored.secretEnv, ...draft.secretEnv},
+          secretHeaders: {...stored.secretHeaders, ...draft.secretHeaders},
+          oauthClientSecretRef: stored.oauthClientSecretRef,
+          oauthAccessTokenRef: stored.oauthAccessTokenRef,
+          oauthRefreshTokenRef: stored.oauthRefreshTokenRef,
+          oauthResourceUrl: inherit('resourceUrl', stored.oauthResourceUrl),
+          oauthClientId: inherit('clientId', stored.oauthClientId),
+          oauthAuthUrl: inherit('authUrl', stored.oauthAuthUrl),
+          oauthTokenUrl: inherit('tokenUrl', stored.oauthTokenUrl),
+          oauthGrantedScopes: inherit('grantedScopes', stored.oauthGrantedScopes),
+          oauthTokenEndpointAuthMethod: inherit(
+            'tokenEndpointAuthMethod',
+            stored.oauthTokenEndpointAuthMethod,
+          ),
+          oauthResourceIndicatorsSupported: inherit(
+            'resourceIndicatorsSupported',
+            stored.oauthResourceIndicatorsSupported,
+          ),
+          tokenExpiry: inherit('tokenExpiry', stored.tokenExpiry),
+        )
+      : bindMcpSecretArguments(draft);
+  return bound.copyWith(
+    // Per-server preferences follow the name, not the connector identity.
+    toolSelection: json.containsKey('toolSelection')
+        ? null
+        : stored.toolSelection,
+    protocolEra: json.containsKey('protocolEra') ? null : stored.protocolEra,
+  );
+}
+
+/// Refuses a draft that would move a stored HTTPS connector to plain HTTP.
+void _requireNoSchemeDowngrade(
+  McpServerConfig stored,
+  McpServerConfig draft,
+) {
+  if (Uri.tryParse(stored.serverUrl)?.scheme != 'https' ||
+      Uri.tryParse(draft.serverUrl)?.scheme != 'http') {
+    return;
+  }
+  throw const FormatException(
+    'An HTTPS connector cannot be changed to HTTP. Remove it and add the '
+    'plain-HTTP address as a new server.',
   );
 }
 

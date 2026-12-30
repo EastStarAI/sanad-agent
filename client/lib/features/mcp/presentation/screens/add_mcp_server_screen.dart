@@ -84,6 +84,17 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   bool get _savedSignInMatchesAddress =>
       widget.initialConfig?.oauthConfigured == true && !_addressChanged;
 
+  /// Whether the command names another program than the saved connector's.
+  ///
+  /// Stored secrets belong to the saved program, so naming another one
+  /// empties their fields below: the daemon refuses the edit until a new
+  /// value is entered instead of saving it without the secret.
+  bool get _programChanged =>
+      widget.initialConfig != null &&
+      _command.text.trim() != (widget.initialConfig!.command ?? '').trim();
+
+  bool _programChangeClearedSecrets = false;
+
   @override
   void initState() {
     super.initState();
@@ -173,9 +184,9 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       args: remote
           ? const []
           : _args.map((item) => item.text.trim()).where((item) => item.isNotEmpty).toList(growable: false),
-      env: remote ? const {} : _plainValues(_env),
+      env: remote ? const {} : mcpPlainRowValues(_env),
       secretEnvConfigured: widget.initialConfig?.secretEnvConfigured ?? const {},
-      headers: remote && _authType == McpAuthType.customHeaders ? _plainValues(_headers) : const {},
+      headers: remote && _authType == McpAuthType.customHeaders ? mcpPlainRowValues(_headers) : const {},
       secretHeadersConfigured: widget.initialConfig?.secretHeadersConfigured ?? const {},
       bearerConfigured: widget.initialConfig?.bearerConfigured ?? false,
       oauthConfigured: widget.initialConfig?.oauthConfigured ?? false,
@@ -197,25 +208,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     return value;
   }
 
-  Map<String, dynamic> _secretMutations() {
-    final secretEnv = _secretValues(_env);
-    final secretHeaders = _secretValues(_headers);
-    return {
-      if (_authType == McpAuthType.bearer && _bearer.text.isNotEmpty) 'bearer_token': _bearer.text,
-      if (_removeBearer) 'remove_bearer': true,
-      if (secretEnv.isNotEmpty) 'secret_env': secretEnv,
-      if (secretHeaders.isNotEmpty) 'secret_headers': secretHeaders,
-      if (_env.any((row) => row.removed && row.configured))
-        'remove_secret_env': _env.where((row) => row.removed && row.configured).map((row) => row.key.text).toList(),
-      if (_headers.any((row) => row.removed && row.configured))
-        'remove_secret_headers': _headers
-            .where((row) => row.removed && row.configured)
-            .map((row) => row.key.text)
-            .toList(),
-      if (_authType == McpAuthType.oauth && _oauthClientSecret.text.isNotEmpty)
-        'oauth': {'client_secret': _oauthClientSecret.text},
-    };
-  }
+  Map<String, dynamic> _secretMutations() => mcpSecretMutations(
+    authType: _authType,
+    bearer: _bearer,
+    removeBearer: _removeBearer,
+    env: _env,
+    headers: _headers,
+    oauthClientSecret: _oauthClientSecret,
+  );
 
   Future<void> _test() async {
     if (!_validate()) return;
@@ -777,7 +777,13 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       onRowSecretToggled: (row) => setState(() => row.secret = !row.secret),
       onRowRemoved: (row) => setState(() => row.removed = true),
       // Rebuild so an address edit updates the sign-in controls at once.
-      onFieldChanged: () => setState(() => _inspection = null),
+      onFieldChanged: () => setState(() {
+        _inspection = null;
+        if (_programChanged && !_programChangeClearedSecrets) {
+          _programChangeClearedSecrets = true;
+          clearStoredSecretsForNewProgram(env: _env, headers: _headers, args: _args);
+        }
+      }),
     );
   }
 
@@ -978,17 +984,6 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     }
     return barWidget;
   }
-
-  Map<String, String> _plainValues(List<McpKeyValueRowState> rows) => {
-    for (final row in rows)
-      if (!row.removed && !row.secret && row.key.text.trim().isNotEmpty) row.key.text.trim(): row.value.text,
-  };
-
-  Map<String, String> _secretValues(List<McpKeyValueRowState> rows) => {
-    for (final row in rows)
-      if (!row.removed && row.secret && row.key.text.trim().isNotEmpty && row.value.text.isNotEmpty)
-        row.key.text.trim(): row.value.text,
-  };
 
   String? _trimOrNull(String value) => value.trim().isEmpty ? null : value.trim();
 }
