@@ -352,10 +352,10 @@ path, ...), that target. Launcher options that name a package or source
 (`npx -p <package> <command>`, `uvx --from <source> <command>`) or take a
 value before the target (`node -r <loader> <script>`, `python -W <setting>`)
 are read with a small per-launcher table, and the named values and the
-started command count as the program, each part keeping its mode (a value
-named by an option is not the same part as the same word standing alone).
-When the program cannot be determined with certainty — an unknown option
-before the target or before a subcommand, an unknown launcher form — the
+started command count as the program, including the launcher subcommand and
+whether each value was named by an option or stood alone. When the program
+cannot be determined with certainty — an unknown option before the target or
+subcommand, an unknown launcher form, or inline evaluation — the
 identity is the whole argument list, so any change to the arguments drops
 the secrets rather than keeping them. Ordinary arguments after the target
 and version changes of the same npm registry package (for example `pkg@1`

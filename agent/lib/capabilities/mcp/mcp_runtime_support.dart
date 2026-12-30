@@ -319,6 +319,7 @@ String? executedMcpProgram(McpServerConfig config) {
                   '--frozen',
                 },
               ),
+              subcommand: 'run',
             )
           : wholeArgsIdentity();
     case 'bun':
@@ -340,6 +341,7 @@ String? executedMcpProgram(McpServerConfig config) {
           wholeListFlags: const {'-e', '--eval'},
           boolFlags: const {'--bun', '--smol', '--watch', '-w', '--hot'},
         ),
+        subcommand: args.sublist(0, start).join(' '),
       );
     default:
       return null;

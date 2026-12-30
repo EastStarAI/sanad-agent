@@ -576,6 +576,12 @@ void main() {
         ordinary: ['exec', 'pkg-a', 'x', '2'],
         program: ['dlx', 'pkg-a', 'x', '2'],
       ),
+      (
+        command: 'bun',
+        base: ['run', 'cli', 'x', '1'],
+        ordinary: ['run', 'cli', 'x', '2'],
+        program: ['--bun', 'run', 'cli', 'x', '2'],
+      ),
     ];
 
     McpServerConfig stored(String name) => McpServerConfig.fromJson(
@@ -684,6 +690,12 @@ void main() {
         base: ['-e', 'code-a', 'x', '1'],
         ordinary: ['-e', 'code-a', 'x', '2'],
         program: ['-e', 'code-b', 'x', '2'],
+      ),
+      (
+        command: 'deno',
+        base: ['eval', '--ext=ts', 'code-a', 'x', '1'],
+        ordinary: ['eval', '--ext=ts', 'code-a', 'x', '2'],
+        program: ['eval', '--ext=ts', 'code-b', 'x', '2'],
       ),
     ];
     for (var i = 0; i < wholeRows.length; i++) {
