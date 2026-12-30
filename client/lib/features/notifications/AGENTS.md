@@ -218,9 +218,9 @@ This contract applies to `client/lib/features/notifications/`.
   identity `(session:kind@request_id, 0)`, with one `PendingIntent` request code
   per ask and action; `flutter_local_notifications` keys those intents by
   numeric tray id, so it remains only the fallback for a copy without a tag or
-  a refused native post. That fallback carries no proof of source, so it
-  offers no approval buttons and any action it reports on Android only opens
-  the conversation.
+  a refused native post. The fallback offers no approval buttons and cannot
+  answer an ask. A callback in a running Client can request navigation only;
+  the Client does not consume Android plugin launch responses.
 - iOS fixes a notification's buttons in the registered category, so the categories
   are registered at initialization with the payload contract's action set. Every
   iOS approval action requires the phone to be unlocked
