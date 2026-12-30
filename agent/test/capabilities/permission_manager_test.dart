@@ -7,6 +7,7 @@ import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -136,6 +137,26 @@ class FakeCheckpointStore extends SuspendedCheckpointStore {
       status: status,
       updatedAt: DateTime.now(),
     );
+  }
+}
+
+/// Runs [onSecondResolveBinding] during the second binding resolution, while
+/// the resolving call is suspended before it reads any policy row.
+class _RacingPolicyStore extends MemoryWorkspacePolicyStore {
+  _RacingPolicyStore() : super.forTest();
+
+  int resolveBindingCalls = 0;
+  Future<void> Function()? onSecondResolveBinding;
+
+  @override
+  Future<WorkspacePolicyBinding?> resolveBinding(String? workspaceId) async {
+    resolveBindingCalls++;
+    if (resolveBindingCalls == 2) {
+      final hook = onSecondResolveBinding;
+      onSecondResolveBinding = null;
+      if (hook != null) await hook();
+    }
+    return super.resolveBinding(workspaceId);
   }
 }
 
@@ -950,49 +971,76 @@ void main() {
       },
     );
 
-    test('applies resumed once-scope approvals as one-shot bypasses', () async {
+    Map<String, dynamic> workspaceMetadata(String path) => {
+      'workspace': {'id': path, 'name': 'workspace', 'path': path},
+    };
+
+    /// Asks through the real manager; the bridge records the stored request
+    /// and refuses it so the call stays waiting.
+    Future<Map<String, dynamic>> askRequest({
+      required String sessionId,
+      required String toolCallId,
+      Map<String, dynamic>? metadata,
+      Map<String, dynamic> arguments = const {'command': 'pwd'},
+      PermissionManager? using,
+    }) async {
+      final before = bridge.requestCount;
+      bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+      await expectLater(
+        (using ?? manager).ensureAuthorized(
+          tool: shellTool,
+          arguments: arguments,
+          context: ToolContext(
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            metadata: metadata ?? workspaceMetadata(workspaceDir.path),
+          ),
+        ),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      expect(bridge.requestCount, equals(before + 1));
       bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
+      return Map<String, dynamic>.from(bridge.lastPermissionPayload!);
+    }
+
+    Future<void> answer(
+      Map<String, dynamic> payload, {
+      String scope = 'once',
+      PermissionManager? using,
+    }) => (using ?? manager).applyResolvedDecision(
+      permissionPayload: payload,
+      decision: {'allowed': true, 'scope': scope},
+    );
+
+    test('applies resumed once-scope approvals as one-shot bypasses', () async {
       final context = ToolContext(
         sessionId: 'session-4',
         toolCallId: 'call-4',
-        metadata: {
-          'workspace': {
-            'id': workspaceDir.path,
-            'name': 'workspace',
-            'path': workspaceDir.path,
-          },
-        },
+        metadata: workspaceMetadata(workspaceDir.path),
       );
-
-      await manager.applyResolvedDecision(
-        permissionPayload: {
-          'session_id': 'session-4',
-          'tool_call_id': 'call-4',
-          'workspace_id': workspaceDir.path,
-          'workspace_name': 'workspace',
-          'workspace_path': workspaceDir.path,
-          'tool_input': {'command': 'pwd'},
-          'tool': shellTool.toJson(),
-        },
-        decision: const {'allowed': true, 'scope': 'once'},
+      final payload = await askRequest(
+        sessionId: 'session-4',
+        toolCallId: 'call-4',
       );
+      await answer(payload);
+      final asked = bridge.requestCount;
 
       await manager.ensureAuthorized(
         tool: shellTool,
         arguments: {'command': 'pwd'},
         context: context,
       );
-      expect(bridge.requestCount, equals(0));
+      expect(bridge.requestCount, equals(asked));
 
+      // Exactly once: a replay of the same call asks again.
       await manager.ensureAuthorized(
         tool: shellTool,
         arguments: {'command': 'pwd'},
         context: context,
       );
-      expect(bridge.requestCount, equals(1));
+      expect(bridge.requestCount, equals(asked + 1));
 
-      // The one-shot grant belongs to call-4 only: a sibling call with the
-      // same command still asks.
+      // The one-shot grant belongs to call-4 only: a sibling call asks.
       await manager.ensureAuthorized(
         tool: shellTool,
         arguments: {'command': 'pwd'},
@@ -1002,8 +1050,646 @@ void main() {
           metadata: context.metadata,
         ),
       );
+      expect(bridge.requestCount, equals(asked + 2));
+    });
+
+    test(
+      'a restored workspace-scope answer stores the workspace choice like the live path',
+      () async {
+        final payload = await askRequest(
+          sessionId: 'session-ws',
+          toolCallId: 'call-ws',
+        );
+        await answer(payload, scope: 'workspace');
+        expect(
+          (await store.readPolicy(workspaceDir.path)).permissions.allow,
+          isEmpty,
+          reason: 'the scope is stored when the answer is used',
+        );
+        final asked = bridge.requestCount;
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-ws',
+            toolCallId: 'call-ws',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked));
+        expect(
+          (await store.readPolicy(workspaceDir.path)).permissions.allow,
+          contains('shell_execute::pwd'),
+        );
+
+        // The broader choice survives a restart, as the live path does.
+        final restarted = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        await restarted.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-ws',
+            toolCallId: 'call-later',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked));
+      },
+    );
+
+    test(
+      'a restored session-scope answer keeps the session choice like the live path',
+      () async {
+        final payload = await askRequest(
+          sessionId: 'session-s',
+          toolCallId: 'call-s',
+        );
+        await answer(payload, scope: 'session');
+        final asked = bridge.requestCount;
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-s',
+            toolCallId: 'call-s',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-s',
+            toolCallId: 'call-sibling',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked));
+
+        // The session cache ends with the process, as it does on the live path.
+        final restarted = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        await restarted.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-s',
+            toolCallId: 'call-sibling',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked + 1));
+      },
+    );
+
+    test(
+      'a stored denial wins over a restored workspace-scope answer',
+      () async {
+        final payload = await askRequest(
+          sessionId: 'session-wsdeny',
+          toolCallId: 'call-wsdeny',
+        );
+        await store.seed(
+          workspaceDir.path,
+          const WorkspacePolicy(
+            permissionMode: WorkspacePermissionMode.defaultMode,
+            permissions: WorkspaceToolPermissions(
+              allow: [],
+              deny: ['shell_execute::pwd'],
+            ),
+          ),
+        );
+        await answer(payload, scope: 'workspace');
+        final stored = await store.readPolicy(workspaceDir.path);
+        expect(stored.permissions.deny, contains('shell_execute::pwd'));
+        expect(stored.permissions.allow, isNot(contains('shell_execute::pwd')));
+        await expectLater(
+          manager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'pwd'},
+            context: ToolContext(
+              sessionId: 'session-wsdeny',
+              toolCallId: 'call-wsdeny',
+              metadata: workspaceMetadata(workspaceDir.path),
+            ),
+          ),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        expect(bridge.requestCount, equals(1));
+      },
+    );
+
+    test(
+      'the exact canonical execution root is captured at the ask and compared at consumption',
+      () async {
+        final realRoot = workspaceDir.resolveSymbolicLinksSync();
+        final payload = await askRequest(
+          sessionId: 'session-root',
+          toolCallId: 'call-root',
+        );
+        final identity = payload['call_identity'] as Map;
+        expect(identity['execution_root'], equals(realRoot));
+        expect(identity['working_directory'], equals(realRoot));
+        expect(identity['arguments_hash'], isA<String>());
+        final asked = bridge.requestCount;
+        await answer(payload);
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-root',
+            toolCallId: 'call-root',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked));
+      },
+    );
+
+    test(
+      'an old stored request without a call identity asks again and stores no scope',
+      () async {
+        final legacyPayload = {
+          'session_id': 'session-legacy',
+          'tool_call_id': 'call-legacy',
+          'policy_key': workspaceDir.path,
+          'workspace_path': workspaceDir.path,
+          'approval_key': 'shell_execute::pwd',
+          'tool_input': {'command': 'pwd'},
+          'tool': shellTool.toJson(),
+        };
+        await answer(legacyPayload, scope: 'workspace');
+        expect(
+          (await store.readPolicy(workspaceDir.path)).permissions.allow,
+          isEmpty,
+          reason: 'an old request stores no scope',
+        );
+        bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-legacy',
+            toolCallId: 'call-legacy',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(1));
+        expect(
+          (await store.readPolicy(workspaceDir.path)).permissions.allow,
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'a moved root with a workspace-scope answer asks again and stores no scope',
+      () async {
+        final movedDir = Directory('${tempDir.path}/moved')..createSync();
+        store.bind(workspaceDir.path, null);
+        store.bind('ws-move', workspaceDir.path);
+        final payload = await askRequest(
+          sessionId: 'session-move',
+          toolCallId: 'call-move',
+          metadata: {
+            'workspace': {
+              'id': 'ws-move',
+              'name': 'workspace',
+              'path': workspaceDir.path,
+            },
+          },
+        );
+        store.bind('ws-move', movedDir.path);
+        await answer(payload, scope: 'workspace');
+        final asked = bridge.requestCount;
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-move',
+            toolCallId: 'call-move',
+            metadata: {
+              'workspace': {
+                'id': 'ws-move',
+                'name': 'workspace',
+                'path': movedDir.path,
+              },
+            },
+          ),
+        );
+        expect(bridge.requestCount, equals(asked + 1));
+        expect(
+          (await store.readPolicy('ws-move')).permissions.allow,
+          isEmpty,
+        );
+      },
+    );
+
+    test('a restored ask preserves whitespace in its resolved cwd', () async {
+      Directory('${workspaceDir.path}/work ').createSync();
+      final payload = await askRequest(
+        sessionId: 'session-cwd-space',
+        toolCallId: 'call-cwd-space',
+        arguments: {'command': 'pwd', 'cwd': 'work '},
+      );
+      await answer(payload);
+      final asked = bridge.requestCount;
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd', 'cwd': 'work '},
+        context: ToolContext(
+          sessionId: 'session-cwd-space',
+          toolCallId: 'call-cwd-space',
+          metadata: workspaceMetadata(workspaceDir.path),
+        ),
+      );
+      expect(bridge.requestCount, equals(asked));
+    });
+
+    test(
+      'a cwd symlink retargeted while the card is open asks again and stores no scope',
+      () async {
+        final first = Directory('${workspaceDir.path}/first')..createSync();
+        final second = Directory('${workspaceDir.path}/second')..createSync();
+        Directory('${workspaceDir.path}/work').createSync();
+        final link = Link('${workspaceDir.path}/work ')..createSync(first.path);
+        final metadata = workspaceMetadata(workspaceDir.path);
+        final payload = await askRequest(
+          sessionId: 'session-cwd',
+          toolCallId: 'call-cwd',
+          metadata: metadata,
+          arguments: {'command': 'pwd', 'cwd': 'work '},
+        );
+        final identity = payload['call_identity'] as Map;
+        expect(
+          identity['working_directory'],
+          equals(first.resolveSymbolicLinksSync()),
+        );
+        link.deleteSync();
+        link.createSync(second.path);
+        await answer(payload, scope: 'workspace');
+        final asked = bridge.requestCount;
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd', 'cwd': 'work '},
+          context: ToolContext(
+            sessionId: 'session-cwd',
+            toolCallId: 'call-cwd',
+            metadata: metadata,
+          ),
+        );
+        expect(bridge.requestCount, equals(asked + 1));
+        expect(
+          (await store.readPolicy(workspaceDir.path)).permissions.allow,
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'a call in a subdirectory does not fall back to the parent root',
+      () async {
+        final subDir = Directory('${workspaceDir.path}/sub')
+          ..createSync(recursive: true);
+        final payload = await askRequest(
+          sessionId: 'session-sub',
+          toolCallId: 'call-sub',
+        );
+        await answer(payload);
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-sub',
+            toolCallId: 'call-sub',
+            metadata: workspaceMetadata(subDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(2));
+      },
+    );
+
+    test('a deleted execution root asks again', () async {
+      final doomed = Directory('${tempDir.path}/doomed')..createSync();
+      store.bind(doomed.path, doomed.path);
+      final payload = await askRequest(
+        sessionId: 'session-deleted',
+        toolCallId: 'call-deleted',
+        metadata: workspaceMetadata(doomed.path),
+      );
+      doomed.deleteSync(recursive: true);
+      await answer(payload);
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd'},
+        context: ToolContext(
+          sessionId: 'session-deleted',
+          toolCallId: 'call-deleted',
+          metadata: workspaceMetadata(doomed.path),
+        ),
+      );
       expect(bridge.requestCount, equals(2));
     });
+
+    test(
+      'the answered ask is bound to the tool and all arguments of the waiting call',
+      () async {
+        final payload = await askRequest(
+          sessionId: 'session-args',
+          toolCallId: 'call-args',
+          arguments: {'command': 'pwd'},
+        );
+        await answer(payload);
+        final asked = bridge.requestCount;
+        // Same call id and approval key, but a changed argument asks again.
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd', 'cwd': 'sub'},
+          context: ToolContext(
+            sessionId: 'session-args',
+            toolCallId: 'call-args',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked + 1));
+
+        // Same arguments through another tool asks again too.
+        const otherTool = LocalToolSpec(
+          name: 'file_read',
+          displayName: 'Read File',
+          description: 'Read a file.',
+          inputSchema: {
+            'type': 'object',
+            'properties': {
+              'command': {'type': 'string'},
+            },
+          },
+          source: {'type': 'platform', 'owner': 'platform', 'id': 'local-ui'},
+          category: 'system',
+          workspaceRequired: true,
+          approval: {
+            'mode': 'default',
+            'sensitive': true,
+            'scope': 'workspace',
+            'permission_class': 'shell',
+          },
+          execution: {'target': 'platform'},
+        );
+        await manager.ensureAuthorized(
+          tool: otherTool,
+          arguments: {'command': 'pwd'},
+          approvalKeyOverride: 'shell_execute::pwd',
+          context: ToolContext(
+            sessionId: 'session-args',
+            toolCallId: 'call-args',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked + 2));
+
+        // The exact waiting call still spends its one-shot once.
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-args',
+            toolCallId: 'call-args',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(asked + 2));
+      },
+    );
+
+    test(
+      'a denial stored while the root resolves wins over the answered ask',
+      () async {
+        final racingStore = _RacingPolicyStore();
+        racingStore.bind(workspaceDir.path, workspaceDir.path);
+        final racingManager = PermissionManager(
+          policyStore: racingStore,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        final payload = await askRequest(
+          sessionId: 'session-race',
+          toolCallId: 'call-race',
+          using: racingManager,
+        );
+        await answer(payload, using: racingManager, scope: 'workspace');
+        racingStore.resolveBindingCalls = 0;
+        racingStore.onSecondResolveBinding = () async {
+          await racingStore.seed(
+            workspaceDir.path,
+            const WorkspacePolicy(
+              permissionMode: WorkspacePermissionMode.defaultMode,
+              permissions: WorkspaceToolPermissions(
+                allow: [],
+                deny: ['shell_execute::pwd'],
+              ),
+            ),
+          );
+        };
+        final asked = bridge.requestCount;
+        await expectLater(
+          racingManager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'pwd'},
+            context: ToolContext(
+              sessionId: 'session-race',
+              toolCallId: 'call-race',
+              metadata: workspaceMetadata(workspaceDir.path),
+            ),
+          ),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        expect(bridge.requestCount, equals(asked));
+        expect(
+          (await racingStore.readPolicy(workspaceDir.path)).permissions.allow,
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'an answered ask survives a restart between answer and execution',
+      () async {
+        // The ask was made for an unregistered execution root while the
+        // resumed call resolves a registered workspace of the same directory.
+        final askDir = Directory('${tempDir.path}/ask-root')..createSync();
+        final payload = await askRequest(
+          sessionId: 'session-restart',
+          toolCallId: 'call-restart',
+          metadata: {'execution_root': askDir.path},
+        );
+        expect(payload['policy_key'], startsWith('exec_root:'));
+        store.bind('ws-restart', askDir.path);
+        await answer(payload, scope: 'workspace');
+        final restarted = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        // Startup recovery reclaims the stored decision on the new manager.
+        await restarted.applyResolvedDecision(
+          permissionPayload: payload,
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+        await restarted.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-restart',
+            toolCallId: 'call-restart',
+            metadata: {
+              'workspace': {
+                'id': 'ws-restart',
+                'name': 'workspace',
+                'path': askDir.path,
+              },
+            },
+          ),
+        );
+        expect(bridge.requestCount, equals(1));
+      },
+    );
+
+    const noWorkspaceTool = LocalToolSpec(
+      name: 'system_secrets',
+      displayName: 'System Secrets',
+      description: 'Manage stored secrets.',
+      inputSchema: {
+        'type': 'object',
+        'properties': {'action': {'type': 'string'}},
+      },
+      source: {'type': 'platform', 'owner': 'platform', 'id': 'local-ui'},
+      category: 'system',
+      workspaceRequired: false,
+      approval: {
+        'mode': 'default',
+        'sensitive': true,
+        'scope': 'once',
+        'permission_class': 'secrets',
+      },
+      execution: {'target': 'platform'},
+    );
+
+    test(
+      'a conversation without a project folder uses the answer once after a restart and asks again for other arguments',
+      () async {
+        const metadata = <String, dynamic>{};
+        bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+        await expectLater(
+          manager.ensureAuthorized(
+            tool: noWorkspaceTool,
+            arguments: {'action': 'save', 'name': 'one'},
+            context: ToolContext(
+              sessionId: 'session-no-root',
+              toolCallId: 'call-no-root',
+              metadata: metadata,
+            ),
+          ),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        expect(bridge.requestCount, equals(1));
+        final payload = Map<String, dynamic>.from(
+          bridge.lastPermissionPayload!,
+        );
+        expect(payload['policy_key'], isNull);
+        expect((payload['call_identity'] as Map)['execution_root'], isNull);
+
+        final restarted = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        await restarted.applyResolvedDecision(
+          permissionPayload: payload,
+          decision: const {'allowed': true, 'scope': 'once'},
+        );
+        bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
+        await restarted.ensureAuthorized(
+          tool: noWorkspaceTool,
+          arguments: {'action': 'save', 'name': 'one'},
+          context: ToolContext(
+            sessionId: 'session-no-root',
+            toolCallId: 'call-no-root',
+            metadata: metadata,
+          ),
+        );
+        expect(bridge.requestCount, equals(1));
+
+        await restarted.ensureAuthorized(
+          tool: noWorkspaceTool,
+          arguments: {'action': 'save', 'name': 'two'},
+          context: ToolContext(
+            sessionId: 'session-no-root',
+            toolCallId: 'call-no-root',
+            metadata: metadata,
+          ),
+        );
+        expect(bridge.requestCount, equals(2));
+      },
+    );
+
+    test(
+      'a workspace choice without a root falls back to the session like the live path',
+      () async {
+        const metadata = <String, dynamic>{};
+        bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+        await expectLater(
+          manager.ensureAuthorized(
+            tool: noWorkspaceTool,
+            arguments: {'action': 'save', 'name': 'one'},
+            context: ToolContext(
+              sessionId: 'session-no-root-ws',
+              toolCallId: 'call-no-root-ws',
+              metadata: metadata,
+            ),
+          ),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        final payload = Map<String, dynamic>.from(
+          bridge.lastPermissionPayload!,
+        );
+        final restarted = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        await restarted.applyResolvedDecision(
+          permissionPayload: payload,
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+        bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
+        await restarted.ensureAuthorized(
+          tool: noWorkspaceTool,
+          arguments: {'action': 'save', 'name': 'one'},
+          context: ToolContext(
+            sessionId: 'session-no-root-ws',
+            toolCallId: 'call-no-root-ws',
+            metadata: metadata,
+          ),
+        );
+        await restarted.ensureAuthorized(
+          tool: noWorkspaceTool,
+          arguments: {'action': 'save', 'name': 'one'},
+          context: ToolContext(
+            sessionId: 'session-no-root-ws',
+            toolCallId: 'call-no-root-ws-sibling',
+            metadata: metadata,
+          ),
+        );
+        expect(bridge.requestCount, equals(1));
+      },
+    );
   });
 }
 

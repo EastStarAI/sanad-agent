@@ -1323,6 +1323,11 @@ void main() {
       });
       expect(pendingCheckpoint.status, equals('awaiting_permission'));
       final permissionRequestId = pendingCheckpoint.requestId;
+      final permissionFrame = await _waitForEvent(
+        firstFrames,
+        CanonicalEventTypes.toolPermissionRequest,
+      );
+      expect(permissionFrame['payload']['request_id'], permissionRequestId);
 
       await firstFrames.cancel();
       await firstSocket.close();
@@ -1340,7 +1345,20 @@ void main() {
         port: secondRuntime.port,
         sanadHomePath: tempSanadHome.path,
       );
-      final secondFrames = StreamIterator<dynamic>(secondSocket);
+      var sentPermissionAnswer = false;
+      final secondFrames = StreamIterator<dynamic>(
+        secondSocket.map((frame) {
+          if (sentPermissionAnswer) {
+            expect(
+              (jsonDecode(frame as String) as Map)['event'],
+              isNot(CanonicalEventTypes.toolPermissionRequest),
+              reason:
+                  'The restored permission answer must not open another ask.',
+            );
+          }
+          return frame;
+        }),
+      );
       await _nextFrame(secondFrames);
 
       secondSocket.add(
@@ -1368,6 +1386,7 @@ void main() {
         historyFrame['payload']['context_usage'],
         containsPair('cached_tokens', 8),
       );
+      sentPermissionAnswer = true;
       secondSocket.add(
         jsonEncode({
           'type': 'protocol_event',
@@ -1388,6 +1407,10 @@ void main() {
         CanonicalEventTypes.toolPermissionResolved,
       );
       expect(permissionResolvedFrame['payload']['outcome'], equals('resolved'));
+      expect(
+        permissionResolvedFrame['payload']['request_id'],
+        permissionRequestId,
+      );
       final toolResultFrame = await _waitForEvent(secondFrames, 'tool_result');
       expect(toolResultFrame['payload']['tool'], equals('shell_execute'));
       expect(
@@ -1420,16 +1443,5 @@ void main() {
       await secondSocket.close();
       await secondRuntime.platform.dispose();
     },
-    // Suspected product defect: after the restart-restored permission
-    // checkpoint is claimed (tool_permission_resolved), the resumed turn
-    // executes the same tool call again and emits a second
-    // tool_permission_request with a new request id, so the granted decision
-    // never reaches a tool result. Reproduce alone with:
-    //   fvm dart test e2e_test/sanad_gateway_platform_e2e_test.dart \
-    //     -N "resumes pending permission-gated" --run-skipped
-    skip:
-        'Suspected product defect: resuming a restart-restored permission '
-        'checkpoint asks for permission a second time instead of executing the '
-        'granted tool call.',
   );
 }

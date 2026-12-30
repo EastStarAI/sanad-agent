@@ -78,6 +78,7 @@
   "composerSendTooltip": "إرسال الرسالة",
   "composerSendHintIdle": "Enter: إرسال الرسالة\nShift+Enter: سطر جديد",
   "composerSendHintSteer": "Enter: توجيه الرد\n{modifier}+Enter: إضافته إلى قائمة الانتظار\nShift+Enter: سطر جديد",
+  "composerSendBlockedUnavailableAttachments": "أزل الملفات غير المتاحة للإرسال",
   "composerKeyModifierMac": "Cmd",
   "composerKeyModifierCtrl": "Ctrl",
   "composerStopTooltip": "إيقاف الرد",
