@@ -13,6 +13,8 @@ import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -116,6 +118,7 @@ class _GateRuntimeOrchestrator extends LocalRuntimeOrchestrator {
   _GateRuntimeOrchestrator(
     super.workspaceRuntimeService,
     super.runtimeCatalog, {
+    super.runtimeContextBuilder,
     this.entered,
     this.release,
   });
@@ -318,6 +321,17 @@ void main() {
           _GateRuntimeOrchestrator(
             harness.workspace,
             getIt<LocalRuntimeCatalog>(),
+            // The byte-exact baseline must not depend on skills installed
+            // under the developer's real HOME: pin discovery to the harness
+            // temp home, which holds only the seeded workspace skill.
+            runtimeContextBuilder: RuntimeContextBuilder(
+              skillRegistry: SkillRegistry(
+                environment: {
+                  'SANAD_HOME': harness.tempDir.path,
+                  'HOME': harness.tempDir.path,
+                },
+              ),
+            ),
             entered: metadataEntered,
             release: metadataRelease,
           ),
