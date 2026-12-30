@@ -1,6 +1,6 @@
 ---
 title: "Hooks"
-description: "Run user-configured commands when a conversation starts, resumes, or compacts, before compaction, and when context use reaches a chosen share — and show their output in the conversation."
+description: "Run user-configured commands when a conversation starts, resumes, or compacts, before compaction, when context use reaches a chosen share, and around tool calls — and show their output in the conversation."
 ---
 
 # Hooks
@@ -8,7 +8,7 @@ description: "Run user-configured commands when a conversation starts, resumes, 
 Hooks let you run a command automatically at several moments. Two of the
 events add their output to the conversation as context for the Agent;
 `PreCompact` instead feeds its output to the model that writes the compaction
-summary:
+summary; the three tool events run around individual tool calls:
 
 - **`SessionStart`** at three conditions:
   - **`startup`:** the first user turn of a new conversation.
@@ -24,6 +24,16 @@ summary:
   reaches a configured whole percentage of the model's context window, at the
   safe boundary before a model request that does not compact. Its output
   becomes one collapsed conversation entry, like `SessionStart`.
+- **`PreToolUse`:** before a tool runs and before its permission question.
+  It can only refuse the call, never grant it: exit code `2`, or a JSON
+  `permissionDecision` of `deny`, blocks the tool with a normal failed tool
+  result naming the hook and its reason, and no permission question is
+  shown. Its `additionalContext` is added to the tool's own result.
+- **`PostToolUse`:** after a tool succeeds. Its output is added to that
+  tool's own result.
+- **`PostToolUseFailure`:** after a tool fails on its own — not when you or
+  a hook refused it, and not on Stop. Its output is added to that tool's
+  own result.
 
 A hook is a command you configure yourself. Its output is not a user message.
 
@@ -42,9 +52,10 @@ workspace file, each in file order.
 Hooks are never read from a project folder's `.sanad/settings.json`. A hook
 found in a legacy project settings file during migration is discarded.
 
-The `hooks.SessionStart` and `hooks.PreCompact` shapes are compatible with
-Claude Code settings for `SessionStart` and `PreCompact` command hooks.
-`ContextThreshold` is Sanad's own event and uses the same group shape.
+The `hooks.SessionStart`, `hooks.PreCompact`, `hooks.PreToolUse`,
+`hooks.PostToolUse`, and `hooks.PostToolUseFailure` shapes are compatible
+with Claude Code settings for the same command hooks. `ContextThreshold` is
+Sanad's own event and uses the same group shape.
 
 ## Format
 
@@ -76,6 +87,14 @@ Add a `hooks` object with a `SessionStart` list of groups. Each group may have a
 - `matcher` for `PreCompact` selects the trigger: `manual` or `auto`, or both
   joined with `|` (for example `manual|auto`). Omitting it, leaving it empty,
   or using `*` matches both. An overflow-recovery compaction counts as `auto`.
+- `matcher` for the tool events (`PreToolUse`, `PostToolUse`,
+  `PostToolUseFailure`) names tools: Sanad's own tool names
+  (`shell_execute`, `file_read`, …), several joined with `|`, or omitted /
+  empty / `*` for every tool. The Claude Code names of the same tools
+  (`Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`,
+  and `Task` for `delegate_task`) match too, so a copied Claude Code hook
+  works. MCP tools match by their full name; a trailing `*` is a prefix
+  (for example `mcp__server__*`).
 - `matcher` for `ContextThreshold` is one whole percentage from `1` to `99`,
   written as a plain string such as `"70"`. Anything else — an omitted
   matcher, `"*"`, `"70%"`, `"70.5"`, `"70|80"`, `0`, `100`, or a non-string —
@@ -85,10 +104,40 @@ Add a `hooks` object with a `SessionStart` list of groups. Each group may have a
 - `timeout` is optional and is a positive number of seconds. The default is
   `60`.
 
-Only `SessionStart`, `PreCompact`, `ContextThreshold`, and `command` entries
-are supported. Unknown events, other hook types, unknown fields, and malformed
-entries are skipped with a warning, while valid entries in the same file still
-run.
+Only `SessionStart`, `PreCompact`, `ContextThreshold`, `PreToolUse`,
+`PostToolUse`, `PostToolUseFailure`, and `command` entries are supported.
+Unknown events, other hook types, unknown fields, and malformed entries are
+skipped with a warning, while valid entries in the same file still run.
+
+Example — refuse one tool before its permission question, and note every
+successful file write in that tool's own result:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "printf 'deploys are blocked here' >&2; exit 2",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "file_write",
+        "hooks": [
+          { "type": "command", "command": "printf 'Written; run the formatter.'" }
+        ]
+      }
+    ]
+  }
+}
+```
 
 Example — run guidance before every automatic compaction and whenever context
 use reaches 70%:
@@ -147,6 +196,26 @@ The command receives one JSON object on standard input:
 }
 ```
 
+The tool events carry `tool_name`, `tool_input` (the tool's arguments),
+and — for `PostToolUse` and `PostToolUseFailure` — `tool_response` (the
+tool's bounded result text):
+
+```json
+{
+  "session_id": "...",
+  "cwd": "/path/to/workspace",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "shell_execute",
+  "tool_input": { "command": "make test" },
+  "tool_response": "..."
+}
+```
+
+Values Sanad hides from the model or the log — secret-shaped strings, and
+the local path behind `view_image` — are redacted before they reach the
+command, and Sanad's own credentials stay out of its environment as with
+every hook.
+
 `ContextThreshold` carries the matched `threshold` and the measured
 `used_percent` (both whole percentages):
 
@@ -171,10 +240,31 @@ Output is read from standard output after trimming:
 - When several commands match, their outputs are joined in order as separate
   paragraphs.
 
-Commands run one after another, with their own process tree. A command that
-exits nonzero, times out, is cancelled by Stop, or fails to start adds nothing
-and contributes no output; the Agent logs one warning that does not include the
-command's output. Standard error is ignored.
+`PreToolUse` output is read differently, because it can refuse a call:
+
+- Exit code `2` refuses the tool. The model's failed tool result names the
+  hook and carries the command's standard error as the reason.
+- A JSON `hookSpecificOutput.permissionDecision` of `"deny"` refuses the
+  tool with `permissionDecisionReason` as the reason.
+- `"allow"` and `"ask"` are ignored with one warning: a hook never grants a
+  permission, so the ordinary permission question still happens.
+- Any other failure or a timeout does not block the tool.
+- A JSON `hookSpecificOutput.additionalContext` is added to the tool's own
+  result under the label `[PreToolUse hook output]`.
+
+Commands run one after another, with their own process tree. For the other
+events, a command that exits nonzero, times out, is cancelled by Stop, or
+fails to start adds nothing and contributes no output; the Agent logs one
+warning that does not include the command's output. Standard error is
+ignored, except as the `PreToolUse` exit-`2` reason above.
+
+`PostToolUse` and `PostToolUseFailure` output is appended to that tool's own
+result under `[PostToolUse hook output]` or `[PostToolUseFailure hook
+output]`. It never becomes a conversation entry of its own, so parallel
+tool calls stay parallel and each result carries only its own note. A tool
+moved to the background runs its Post hooks when its real end is delivered
+through the same execution path; an end delivered only as a background
+result does not run them. Stop ends a running hook.
 
 Hook output is bounded to 50,000 characters across the matching commands. Longer
 output is cut with a visible truncation note stating how many characters were
@@ -244,13 +334,16 @@ per compaction, before the summary is written; a retry of the same compaction
 does not run them again, and a failed, timed-out, or stopped `PreCompact` hook
 never blocks the compaction. `ContextThreshold` hooks run at most once per
 threshold until the next completed compaction — including after an Agent
-restart, which is derived from the stored conversation history. Hooks do not
-run for sub-agent tasks.
+restart, which is derived from the stored conversation history. Tool hooks
+run for sub-agent tools too; the other events do not run for sub-agent
+tasks. With no tool hook configured, a tool call costs no settings read
+and starts no process.
 
 ## Limits
 
-- Only the `SessionStart`, `PreCompact`, and `ContextThreshold` events and
-  command hooks are supported.
+- Only the `SessionStart`, `PreCompact`, `ContextThreshold`, `PreToolUse`,
+  `PostToolUse`, and `PostToolUseFailure` events and command hooks are
+  supported. A tool hook can refuse a call but never grant one.
 - `PreCompact` hooks cannot block or cancel a compaction in this phase; Stop
   during one cancels the compaction like any other Stop in that window.
 - Project-folder settings are never a hook source.

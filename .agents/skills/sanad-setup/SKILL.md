@@ -159,9 +159,12 @@ Home's `mcp_config.json` stores metadata and opaque secret references only.
 Hooks are user-configured commands that run when a conversation starts,
 resumes, or compacts (`SessionStart`), before a compaction (`PreCompact`,
 whose output guides the summary model and never appears in the conversation),
-or when context use reaches a chosen whole percentage (`ContextThreshold`).
-They run automatically without an approval card; `SessionStart` and
-`ContextThreshold` add nonempty output as one collapsed conversation entry.
+when context use reaches a chosen whole percentage (`ContextThreshold`),
+and around tool calls (`PreToolUse` can only refuse a call before its
+permission question; `PostToolUse`/`PostToolUseFailure` notes append to
+that tool's own result). They run automatically without an approval card;
+`SessionStart` and `ContextThreshold` add nonempty output as one collapsed
+conversation entry.
 There is no settings screen: edit `hooks.<Event>` in Agent Home's
 `settings.json` or `workspaces/<workspace-id>/settings.json`.
 

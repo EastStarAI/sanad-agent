@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../capabilities/hooks/tool_hooks.dart';
 import '../../capabilities/permissions/permission_manager.dart';
 import '../../capabilities/runtime/interactive_user_input.dart';
 import '../../capabilities/registry/tools_registry.dart';
@@ -38,6 +39,7 @@ class ToolCallRunner {
     required this.sessionManager,
     required this.checkpointCoordinator,
     required this.toolStartFreeze,
+    this.toolHooks,
   });
 
   final String sessionId;
@@ -45,6 +47,16 @@ class ToolCallRunner {
   final SessionManager sessionManager;
   final ContinuationCheckpointCoordinator checkpointCoordinator;
   final ToolStartFreeze? toolStartFreeze;
+
+  /// The tool-event hook owner (Pre/PostToolUse). Falls back to the
+  /// process-wide DI singleton, which is how the runner and every
+  /// sub-agent runner share one owner. Null disables the seat entirely:
+  /// no settings read and no process for an unconfigured tool call.
+  final ToolHookService? toolHooks;
+
+  ToolHookService? get _toolHooks =>
+      toolHooks ??
+      (getIt.isRegistered<ToolHookService>() ? getIt<ToolHookService>() : null);
 
   /// Admits one tool start through the restart freeze, when this run has one.
   /// The synchronous answer adds no tick while no freeze holds it.
@@ -59,6 +71,34 @@ class ToolCallRunner {
       ViewImageMediaMetadata.isMediaTool(toolName);
 
   late final ToolCallMoveGate moveGate = ToolCallMoveGate(registry);
+
+  /// The tool input a hook command may see: the event projection, so the
+  /// log-hidden `view_image` path is already redacted before it can reach
+  /// a hook's stdin.
+  static Map<String, dynamic> _hookToolInput(ToolCall toolCall) {
+    if (toolCall.name != 'view_image') return toolCall.arguments;
+    final decoded = jsonDecode(eventInputFor(toolCall));
+    return decoded is Map
+        ? Map<String, dynamic>.from(decoded)
+        : const <String, dynamic>{};
+  }
+
+  /// Appends one hook text block to a tool result, preserving its images,
+  /// error flag, and error code.
+  static ToolExecutionResult _appendHookText(
+    ToolExecutionResult result,
+    String hookText,
+    String label,
+  ) {
+    return ToolExecutionResult(
+      blocks: [
+        ...result.blocks,
+        ToolTextBlock(text: '$label\n$hookText'),
+      ],
+      isError: result.isError,
+      errorCode: result.errorCode,
+    );
+  }
 
   static String eventInputFor(ToolCall toolCall) {
     if (toolCall.name != 'view_image') return jsonEncode(toolCall.arguments);
@@ -216,6 +256,11 @@ class ToolCallRunner {
     ToolExecutionResult typedResult;
     BackgroundToolTask? movedTask;
     Map<String, dynamic>? terminalBackgroundBlock;
+    // Tool-hook seat state: set only when a real tool was resolved and
+    // reached execution (never for forced or rejected calls).
+    ToolPreHookOutcome? preOutcome;
+    var hookDenied = false;
+    var ranTool = false;
     // The task claimed for this resume, if any. It exists for every answer
     // kind, not only for calls that execute, so every ending can report it.
     final claimedTask = adoptClaimedBackgroundTask
@@ -238,56 +283,88 @@ class ToolCallRunner {
           argumentParseError: toolCall.argumentParseError,
         );
       } else {
-        // Only a call whose action may move gets the registry; the others
-        // run plainly, exactly as a non-background tool.
-        final backgroundRegistry =
-            resolution.tool.backgroundCapable &&
-                resolution.tool.backgroundCapableFor(resolution.arguments)
-            ? taskRegistry
-            : null;
-        ToolExecutionResult? lateResult;
-        Object? lateError;
-        try {
-          final execution = await runOrMoveWhenPossible(
-            // A restored foreground approval still belongs to its turn;
-            // register it for cancellation without letting it detach.
-            registry: adoptClaimedBackgroundTask || allowBackgroundMove
-                ? backgroundRegistry
-                : null,
+        // PreToolUse seat: before the tool runs and before its permission
+        // question (which lives inside executeResult). A refusal skips
+        // execution entirely; Stop during a hook ends the call here.
+        final hooks = _toolHooks;
+        if (hooks != null && canPublish(cancellationScope)) {
+          preOutcome = await hooks.runPreToolUse(
             sessionId: sessionId,
-            toolCall: effectiveToolCall,
-            runScope: cancellationScope,
-            options: backgroundOptions,
-            adoptClaimedTask: adoptClaimedBackgroundTask,
-            allowMove: allowBackgroundMove && registry.backgroundToolsAllowed,
-            run: (scope, onProgress) => resolution.tool.executeResult(
-              resolution.arguments,
-              context: toolContextFor(
-                toolCall,
-                callbacks: callbacks,
-                cancellationScope: scope,
-                onExecutionProgress: onProgress,
-              ),
-            ),
-            onForegroundProgress: (progress) => checkpointCoordinator
-                .saveExecutingToolProgress(toolCall.id, progress),
+            toolName: toolCall.name,
+            toolInput: _hookToolInput(effectiveToolCall),
+            cancellationScope: cancellationScope,
           );
-          lateResult = execution.result;
-          movedTask = execution.moved;
-        } catch (e) {
-          lateError = e;
+          if (!canPublish(cancellationScope)) {
+            return (
+              result: ToolExecutionResult.text(
+                'Error: Tool execution cancelled.',
+                isError: true,
+                errorCode: ToolResultErrorCode.executionFailed,
+              ),
+              moved: null,
+            );
+          }
         }
-        if (lateError != null) {
+        hookDenied = preOutcome?.denied ?? false;
+        if (hookDenied) {
           typedResult = ToolExecutionResult.text(
-            'Error executing tool: $lateError',
+            preOutcome!.denyText!,
             isError: true,
-            errorCode: errorCodeFor(lateError),
+            errorCode: ToolResultErrorCode.permissionDenied,
           );
         } else {
-          typedResult = checkpointCoordinator.isolateLateResult(
-            toolCall.id,
-            lateResult!,
-          );
+          ranTool = true;
+          // Only a call whose action may move gets the registry; the others
+          // run plainly, exactly as a non-background tool.
+          final backgroundRegistry =
+              resolution.tool.backgroundCapable &&
+                  resolution.tool.backgroundCapableFor(resolution.arguments)
+              ? taskRegistry
+              : null;
+          ToolExecutionResult? lateResult;
+          Object? lateError;
+          try {
+            final execution = await runOrMoveWhenPossible(
+              // A restored foreground approval still belongs to its turn;
+              // register it for cancellation without letting it detach.
+              registry: adoptClaimedBackgroundTask || allowBackgroundMove
+                  ? backgroundRegistry
+                  : null,
+              sessionId: sessionId,
+              toolCall: effectiveToolCall,
+              runScope: cancellationScope,
+              options: backgroundOptions,
+              adoptClaimedTask: adoptClaimedBackgroundTask,
+              allowMove: allowBackgroundMove && registry.backgroundToolsAllowed,
+              run: (scope, onProgress) => resolution.tool.executeResult(
+                resolution.arguments,
+                context: toolContextFor(
+                  toolCall,
+                  callbacks: callbacks,
+                  cancellationScope: scope,
+                  onExecutionProgress: onProgress,
+                ),
+              ),
+              onForegroundProgress: (progress) => checkpointCoordinator
+                  .saveExecutingToolProgress(toolCall.id, progress),
+            );
+            lateResult = execution.result;
+            movedTask = execution.moved;
+          } catch (e) {
+            lateError = e;
+          }
+          if (lateError != null) {
+            typedResult = ToolExecutionResult.text(
+              'Error executing tool: $lateError',
+              isError: true,
+              errorCode: errorCodeFor(lateError),
+            );
+          } else {
+            typedResult = checkpointCoordinator.isolateLateResult(
+              toolCall.id,
+              lateResult!,
+            );
+          }
         }
       }
     }
@@ -305,6 +382,55 @@ class ToolCallRunner {
       terminalBackgroundBlock = claimedTask.toEventBlock(
         state: terminalBackgroundState(claimedTask, typedResult),
       );
+    }
+    // PostToolUse/PostToolUseFailure seat: hook text is appended to this
+    // tool's own result under a neutral label, never as an entry of its
+    // own. Skipped for a hook refusal, a user/policy refusal, a
+    // Stop-closed scope, a call moved to background mid-flight (its real
+    // end runs the seat only when delivered through this same run path),
+    // and a deferred result (its resolution replaces this text downstream
+    // in the coordinator).
+    final toolHooks = _toolHooks;
+    if (toolHooks != null &&
+        ranTool &&
+        !hookDenied &&
+        canPublish(cancellationScope)) {
+      var hooked = typedResult;
+      final rawText = hooked.displayText;
+      final preText = preOutcome?.additionalContext;
+      if (preText != null) {
+        hooked = _appendHookText(hooked, preText, ToolHookService.preToolLabel);
+      }
+      final refused = hooked.errorCode == ToolResultErrorCode.permissionDenied;
+      final movedMidCall = movedTask != null && claimedTask == null;
+      final deferred =
+          DeferredToolResultDescriptor.tryParseToolResult(
+            rawText,
+            sessionId: sessionId,
+            toolCallId: toolCall.id,
+          ) !=
+          null;
+      if (!refused && !movedMidCall && !deferred) {
+        final failed = hooked.isError;
+        final postText = await toolHooks.runPostToolUse(
+          failed: failed,
+          sessionId: sessionId,
+          toolName: toolCall.name,
+          toolInput: _hookToolInput(effectiveToolCall),
+          toolResponse: rawText,
+          cancellationScope: cancellationScope,
+        );
+        if (postText != null && canPublish(cancellationScope)) {
+          hooked = _appendHookText(
+            hooked,
+            postText,
+            failed
+                ? ToolHookService.postToolFailureLabel
+                : ToolHookService.postToolLabel,
+          );
+        }
+      }
+      typedResult = hooked;
     }
     typedResult = ToolOutputGuard.guardTypedResult(typedResult);
     final result = typedResult.displayText;

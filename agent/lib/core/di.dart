@@ -31,6 +31,7 @@ import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
+import 'package:sanad_agent/capabilities/hooks/tool_hooks.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_catalog.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
@@ -228,7 +229,8 @@ void setupDI() {
     () => BackgroundTaskSummaryPublisher(
       repository: () =>
           getIt<PersistedRuntimeStateRepository>().backgroundTasks,
-      publishFamilyEvent: (event) => getIt<GatewayManager>().publishFamilyEvent(event),
+      publishFamilyEvent: (event) =>
+          getIt<GatewayManager>().publishFamilyEvent(event),
     ),
   );
   // The one scheduled-run close: delivery and the restart reconciler ask;
@@ -294,27 +296,26 @@ void setupDI() {
   );
   // Configured SessionStart hooks: one process-wide owner keeps the
   // once-per-conversation gate across rebuilt or evicted runners.
+  String? hookWorkspacePathFor(String sessionId) {
+    if (!getIt.isRegistered<SessionManager>()) return null;
+    final manager = getIt<SessionManager>();
+    final metadata = manager.getSessionMetadata(sessionId);
+    if (metadata == null) return null;
+    for (final key in const ['workspace_path', 'execution_root']) {
+      final value = metadata[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    final workspaceId = metadata['workspace_id']?.toString().trim() ?? '';
+    if (workspaceId.isEmpty) return null;
+    final path =
+        manager.db.getWorkspaceById(workspaceId)?['path']?.toString().trim() ??
+        '';
+    return path.isEmpty ? null : path;
+  }
+
   getIt.registerLazySingleton<SessionStartHookService>(
     () => SessionStartHookService(
-      workspacePathFor: (sessionId) {
-        if (!getIt.isRegistered<SessionManager>()) return null;
-        final manager = getIt<SessionManager>();
-        final metadata = manager.getSessionMetadata(sessionId);
-        if (metadata == null) return null;
-        for (final key in const ['workspace_path', 'execution_root']) {
-          final value = metadata[key]?.toString().trim() ?? '';
-          if (value.isNotEmpty) return value;
-        }
-        final workspaceId = metadata['workspace_id']?.toString().trim() ?? '';
-        if (workspaceId.isEmpty) return null;
-        final path =
-            manager.db
-                .getWorkspaceById(workspaceId)?['path']
-                ?.toString()
-                .trim() ??
-            '';
-        return path.isEmpty ? null : path;
-      },
+      workspacePathFor: hookWorkspacePathFor,
       onEntryAppended: (sessionId, message) {
         if (!getIt.isRegistered<GatewayManager>()) return;
         getIt<GatewayManager>().publishFamilyEvent(
@@ -322,6 +323,11 @@ void setupDI() {
         );
       },
     ),
+  );
+  // Tool-event hooks share the same workspace resolution; the tool runner
+  // resolves this singleton for root and sub-agent calls alike.
+  getIt.registerLazySingleton<ToolHookService>(
+    () => ToolHookService(workspacePathFor: hookWorkspacePathFor),
   );
   // One background task owner per daemon. It holds the session in the
   // orchestrator's existing busy projection while a moved tool runs, so a

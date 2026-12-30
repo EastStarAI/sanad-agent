@@ -119,7 +119,7 @@ void main() {
         'hooks': {
           'PreCompact': [_group('pre')],
           'ContextThreshold': [_group('thr', matcher: '70')],
-          'PreToolUse': [_group('unknown')],
+          'PreToolUse': [_group('tool')],
           'SessionStart': [_group('start', matcher: 'startup')],
         },
       }, logger: logger);
@@ -127,7 +127,7 @@ void main() {
       expect(groups.expand((group) => group.commands).map((c) => c.command), [
         'start',
       ]);
-      expect(warnings(), hasLength(1));
+      expect(warnings(), isEmpty);
     });
   });
 

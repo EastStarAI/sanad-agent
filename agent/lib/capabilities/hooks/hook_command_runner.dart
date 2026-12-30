@@ -11,11 +11,37 @@ import '../tools/system/process_tree_controller.dart';
 
 /// Outcome of one hook command. A failed command never carries output text.
 class HookCommandResult {
-  const HookCommandResult({this.text, this.failed = false, this.failureReason});
+  const HookCommandResult({
+    this.text,
+    this.failed = false,
+    this.failureReason,
+    this.exitCode,
+    this.stderr,
+    this.additionalContext,
+    this.permissionDecision,
+    this.permissionDecisionReason,
+  });
 
   final String? text;
   final bool failed;
   final String? failureReason;
+
+  /// The natural exit code when the command completed; null on timeout,
+  /// cancellation, or start failure.
+  final int? exitCode;
+
+  /// Bounded standard error of a completed nonzero command. Only the tool
+  /// hook deny path surfaces it (as the refusal reason); it is never logged.
+  final String? stderr;
+
+  /// `hookSpecificOutput.additionalContext` when stdout was that JSON
+  /// object; null for plain-text stdout.
+  final String? additionalContext;
+
+  /// `hookSpecificOutput.permissionDecision` (`deny`/`allow`/`ask`) when
+  /// stdout was that JSON object.
+  final String? permissionDecision;
+  final String? permissionDecisionReason;
 }
 
 /// Runs one command hook with the shell tool's process rules: own process
@@ -33,6 +59,7 @@ class HookCommandRunner {
        _logger = logger ?? Logger('SessionStartHooks');
 
   static const int _maxStdoutChars = 1000000;
+  static const int _maxStderrChars = 50000;
   static const Duration _terminationGrace = Duration(milliseconds: 500);
 
   final ProcessEnvironmentPolicy _environmentPolicy;
@@ -90,11 +117,8 @@ class HookCommandRunner {
       unawaited(process.stdin.close().catchError((_) {}));
       await launch.startGate?.writeAsString('owned');
 
-      final stdoutFuture = _collectStdout(
-        process.stdout,
-        _maxStdoutChars,
-      );
-      unawaited(process.stderr.drain<void>().catchError((_) {}));
+      final stdoutFuture = _collectStdout(process.stdout, _maxStdoutChars);
+      final stderrFuture = _collectStdout(process.stderr, _maxStderrChars);
       final outcome = await _waitForOutcome(
         process: process,
         timeoutMs: timeoutMs,
@@ -105,7 +129,17 @@ class HookCommandRunner {
           await tree.completeNaturally(gracePeriod: _terminationGrace);
           final stdout = await stdoutFuture;
           if (exitCode != 0) {
-            return _failure(warningLabel, 'exited with code $exitCode');
+            final stderr = (await stderrFuture).text.trim();
+            final failure = _failure(
+              warningLabel,
+              'exited with code $exitCode',
+            );
+            return HookCommandResult(
+              failed: true,
+              failureReason: failure.failureReason,
+              exitCode: exitCode,
+              stderr: stderr.isEmpty ? null : stderr,
+            );
           }
           if (stdout.truncated && stdout.text.trimLeft().startsWith('{')) {
             return _failure(warningLabel, 'exceeded the output limit');
@@ -142,10 +176,7 @@ class HookCommandRunner {
 
   HookCommandResult _failure(String label, String reason) {
     _logger.warning('Hook command for $label $reason.');
-    return HookCommandResult(
-      failed: true,
-      failureReason: reason,
-    );
+    return HookCommandResult(failed: true, failureReason: reason);
   }
 
   HookCommandResult _resultFromStdout(String stdout) {
@@ -156,14 +187,27 @@ class HookCommandRunner {
         final decoded = jsonDecode(trimmed);
         if (decoded is Map) {
           final hookSpecific = decoded['hookSpecificOutput'];
+          String? context;
+          String? decision;
+          String? reason;
           if (hookSpecific is Map) {
             final additional = hookSpecific['additionalContext'];
-            if (additional is String) {
-              final text = additional.trim();
-              return HookCommandResult(text: text.isEmpty ? null : text);
+            if (additional is String && additional.trim().isNotEmpty) {
+              context = additional.trim();
+            }
+            final rawDecision = hookSpecific['permissionDecision'];
+            if (rawDecision is String) decision = rawDecision;
+            final rawReason = hookSpecific['permissionDecisionReason'];
+            if (rawReason is String && rawReason.trim().isNotEmpty) {
+              reason = rawReason.trim();
             }
           }
-          return const HookCommandResult();
+          return HookCommandResult(
+            text: context,
+            additionalContext: context,
+            permissionDecision: decision,
+            permissionDecisionReason: reason,
+          );
         }
       } on FormatException {
         // Invalid JSON is ordinary stdout text.

@@ -1,12 +1,12 @@
 ---
 title: "Hooks Architecture"
-description: "Owner boundaries, settings loading, command execution, compaction seats, and durable machine-entry delivery for configured SessionStart, PreCompact, and ContextThreshold hooks."
+description: "Owner boundaries, settings loading, command execution, compaction seats, tool-event seats, and durable machine-entry delivery for configured SessionStart, PreCompact, ContextThreshold, and tool hooks."
 ---
 
 # Hooks Architecture
 
 Owner: Task 953 (SessionStart), extended by card 717 (PreCompact,
-ContextThreshold). This page records the technical contract behind the
+ContextThreshold) and card 718 (tool events). This page records the technical contract behind the
 user-facing [Hooks](../product/hooks.md) page. Runtime laws remain
 in `agent/lib/capabilities/AGENTS.md` and the local contracts under `agent/`.
 
@@ -23,6 +23,14 @@ in `agent/lib/capabilities/AGENTS.md` and the local contracts under `agent/`.
   environment policy (`ChildProcessPurpose.hook`), its own process tree, and
   the active cancellation scope. It owns the stdout capture limit (1,000,000
   characters) and the JSON/plain-text parsing rule.
+- `agent/lib/capabilities/hooks/tool_hooks.dart` owns the tool events
+  (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`): matcher selection
+  through `HookGroup.matchesTool`, the refuse-only PreToolUse decision
+  reading, stdin sanitization, and the bounded combined output. It has no
+  history writer: `ToolCallRunner` appends its text to the tool's own
+  result. One process-wide `ToolHookService` singleton is registered in
+  `agent/lib/core/di.dart` beside `SessionStartHookService`, sharing its
+  workspace resolver.
 - `agent/lib/capabilities/hooks/session_start_hooks.dart` owns the
   once-per-conversation turn gate, source/trigger matching, stdin payloads,
   command sequencing, combined-output truncation, the machine-origin
@@ -56,8 +64,9 @@ top-level keys such as `hooks` through their read-modify-write updates.
 
 Parsing rules:
 
-- Supported events are `hooks.SessionStart`, `hooks.PreCompact`, and
-  `hooks.ContextThreshold`. Parsing one event ignores the other supported
+- Supported events are `hooks.SessionStart`, `hooks.PreCompact`,
+  `hooks.ContextThreshold`, `hooks.PreToolUse`, `hooks.PostToolUse`, and
+  `hooks.PostToolUseFailure`. Parsing one event ignores the other supported
   events silently; every other event key is skipped with one warning.
 - Each group accepts only `matcher` and `hooks`; `hooks` must be a non-empty
   list. Each entry accepts only `type`, `command`, and optional `timeout`.
@@ -68,6 +77,12 @@ Parsing rules:
   match no source.
 - `PreCompact` matcher: same token rules against `manual` and `auto`; omitted,
   empty, or `*` matches both triggers.
+- Tool-event matcher: an optional string split on `|`; omitted, empty, or
+  `*` matches every tool. Tokens are Sanad tool names verbatim (MCP tools
+  by full name), Claude Code aliases (`Bash`, `Read`, `Write`, `Edit`,
+  `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Task`) resolving through
+  `hookToolAliases`, or either with a trailing `*` as a prefix. A
+  non-string matcher skips the group with one warning.
 - `ContextThreshold` matcher: required, one whole percentage from 1 to 99 as a
   string (`"70"`). Anything else — omitted, empty, `*`, joined, decimal,
   out of range, or non-string — skips the group with one warning.
@@ -81,7 +96,9 @@ Parsing rules:
 `HookSettingsLoader.loadCached`: parsed groups are reused while a cheap
 `stat` (mtime + size) of both settings documents is unchanged, and re-read
 only when a document changes. No configured hook therefore costs file stats,
-never a read and parse, per model step.
+never a read and parse, per model step. The tool-event seats use the same
+cached load per tool call, so with nothing configured a tool call reads no
+file and starts no process.
 
 ## 3. Conditions and runner seats
 
@@ -151,18 +168,55 @@ never a read and parse, per model step.
   history when the declined-compaction boundary grew `host.history`, so the
   entry reaches that very request.
 
+- **Tool events:** `ToolCallRunner.run` is the single seat for every tool
+  execution path (sequential, parallel, single-call resume, and the
+  sub-agent `sendMessage` loop, which shares the runner), so sub-agent
+  tools run the same hooks. After a call resolves to a real tool and
+  before `executeResult` — where the permission question lives — the
+  PreToolUse seat runs the matching commands in order. Exit code 2 (reason:
+  bounded stderr) or a JSON `permissionDecision` of `deny` (reason:
+  `permissionDecisionReason`) replaces the result with a failed
+  `permissionDenied` tool result naming the hook and the reason; the tool
+  never runs and no permission question is shown. `allow`/`ask` log one
+  warning (`a hook never grants a permission`) and change nothing; any
+  other failure or timeout does not block. Stop during a PreToolUse hook
+  cancels the call before execution. After execution, the Post seat runs
+  `PostToolUse` on success or `PostToolUseFailure` on failure for the same
+  call, appending bounded text to that call's own typed result under
+  `[PreToolUse hook output]`, `[PostToolUse hook output]`, or
+  `[PostToolUseFailure hook output]` (PreToolUse `additionalContext`
+  appends on either outcome). Appending a text block preserves image
+  blocks, the error flag, and the error code, and the shared output guard
+  still bounds the result before checkpoint, history, and events.
+  Parallel calls stay parallel: each call's hooks run inside its own
+  `run`, in command order, and the coordinator still commits results in
+  call order with no extra entries. Exclusions: a hook refusal, a
+  user/policy refusal (`permissionDenied`), a Stop-closed scope, rejected
+  or forced calls that never ran a tool, and unknown tools run no Post
+  seat. A call moved to the background mid-flight (`movedTask` without a
+  claimed task) runs no Post seat at the move; when its real end is
+  delivered through the same `run` path (a claimed resumed task), the seat
+  runs there. An end delivered only as a background result, and a deferred
+  result replaced by the coordinator after `run`, run no Post seat.
+
 All matching commands run in group order across the general then workspace
 documents, and in file order within a document. Every matching command still
-runs if an earlier one fails; only successful non-empty outputs are combined,
-joined with a blank line, then bounded to 50,000 characters with the visible
+runs if an earlier one fails (a PreToolUse refusal stops its seat);
+only successful non-empty outputs are combined, joined with a blank line,
+then bounded to 50,000 characters with the visible
 note `... [hook output truncated: N characters omitted] ...`.
 
 ## 4. Command execution boundary
 
 The runner receives a stdin JSON object with `session_id`, `cwd`, and
 `hook_event_name`, plus `source` for `SessionStart`, `trigger`
-(`manual`/`auto`) for `PreCompact`, and `threshold` plus rounded
-`used_percent` for `ContextThreshold`. Working directory is
+(`manual`/`auto`) for `PreCompact`, `threshold` plus rounded
+`used_percent` for `ContextThreshold`, and `tool_name` plus `tool_input`
+for the tool events, with bounded `tool_response` added for the Post
+events. `tool_input` is the runner's event projection (the log-hidden
+`view_image` path already redacted) with secret-shaped string values
+redacted by `SecretsRedactor`, and `tool_response` is redacted and bounded
+to the combined-output cap the same way. Working directory is
 the canonical workspace folder when it exists, otherwise the user's home
 folder; without either, the hook is skipped with one warning.
 
@@ -187,6 +241,12 @@ trimmed stdout starts with `{`, it is decoded as JSON: an object's string
 `hookSpecificOutput.additionalContext` (trimmed) is used, and any other parsed
 object yields no output. Invalid JSON beginning with `{` falls back to plain
 text. All other stdout is used as trimmed plain text.
+
+`HookCommandResult` also carries the natural `exitCode`, bounded stderr
+(50,000 characters, never logged), the JSON `additionalContext`
+(distinguishing it from plain text, which PreToolUse ignores), and
+`permissionDecision`/`permissionDecisionReason` when present. Only the
+PreToolUse seat reads the decision fields and the exit-2 stderr.
 
 ## 5. Machine entry, model projection, and wire protocol
 
