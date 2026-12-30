@@ -569,6 +569,13 @@ void main() {
         ordinary: ['--from=src-a'],
         program: ['src-a'],
       ),
+      // The subcommand is part of the identity: exec is not dlx.
+      (
+        command: 'pnpm',
+        base: ['exec', 'pkg-a', 'x', '1'],
+        ordinary: ['exec', 'pkg-a', 'x', '2'],
+        program: ['dlx', 'pkg-a', 'x', '2'],
+      ),
     ];
 
     McpServerConfig stored(String name) => McpServerConfig.fromJson(
@@ -670,6 +677,13 @@ void main() {
         base: ['--custom', '-y', 'pkg-a', 'x', '1'],
         ordinary: ['--custom', '-y', 'pkg-a', 'x', '2'],
         program: ['--custom', '-q', 'pkg-a', 'x', '2'],
+      ),
+      // Eval forms are undetermined: the whole argument list is identity.
+      (
+        command: 'node',
+        base: ['-e', 'code-a', 'x', '1'],
+        ordinary: ['-e', 'code-a', 'x', '2'],
+        program: ['-e', 'code-b', 'x', '2'],
       ),
     ];
     for (var i = 0; i < wholeRows.length; i++) {

@@ -73,8 +73,9 @@ String? executedMcpProgram(McpServerConfig config) {
   // Scans launcher options from [start] up to the executed target using one
   // family's table: [valueFlags] take the next token, [countFlags] are the
   // value flags whose operand names code and joins the identity,
-  // [targetFlags] name the program inline (a module or code), and
-  // [boolFlags] stand alone. `--flag=value` forms are self-contained.
+  // [targetFlags] name the program inline (a module); [wholeListFlags]
+  // (eval forms) leave the program undetermined, and [boolFlags] stand
+  // alone. `--flag=value` forms are self-contained.
   // A named part keeps the flag that named it; the positional target has
   // an empty flag, so `-m foo` and `foo` are different identities.
   ({List<({String flag, String value})> named, ({String flag, String value})? target, bool determined}) scan(
@@ -82,6 +83,7 @@ String? executedMcpProgram(McpServerConfig config) {
     required Set<String> valueFlags,
     Set<String> countFlags = const {},
     Set<String> targetFlags = const {},
+    Set<String> wholeListFlags = const {},
     Set<String> boolFlags = const {},
   }) {
     final named = <({String flag, String value})>[];
@@ -101,6 +103,9 @@ String? executedMcpProgram(McpServerConfig config) {
       final eq = arg.indexOf('=');
       final flag = eq < 0 ? arg : arg.substring(0, eq);
       if (eq >= 0) {
+        if (wholeListFlags.contains(flag)) {
+          return (named: named, target: null, determined: false);
+        }
         if (targetFlags.contains(flag)) {
           return (
             named: named,
@@ -119,7 +124,12 @@ String? executedMcpProgram(McpServerConfig config) {
         }
         return (named: named, target: null, determined: false);
       }
-      if (targetFlags.contains(flag) || valueFlags.contains(flag)) {
+      if (targetFlags.contains(flag) ||
+          valueFlags.contains(flag) ||
+          wholeListFlags.contains(flag)) {
+        if (wholeListFlags.contains(flag)) {
+          return (named: named, target: null, determined: false);
+        }
         if (i + 1 >= args.length) {
           return (named: named, target: null, determined: true);
         }
@@ -140,6 +150,9 @@ String? executedMcpProgram(McpServerConfig config) {
       if (!arg.startsWith('--') && arg.length > 2) {
         final short = arg.substring(0, 2);
         final operand = arg.substring(2);
+        if (wholeListFlags.contains(short)) {
+          return (named: named, target: null, determined: false);
+        }
         if (targetFlags.contains(short)) {
           return (
             named: named,
@@ -171,6 +184,7 @@ String? executedMcpProgram(McpServerConfig config) {
   String? identity(
     ({List<({String flag, String value})> named, ({String flag, String value})? target, bool determined}) result, {
     bool npmNames = false,
+    String subcommand = '',
   }) {
     if (!result.determined) return wholeArgsIdentity();
     String part(String value) =>
@@ -179,6 +193,7 @@ String? executedMcpProgram(McpServerConfig config) {
         '${named.flag}=${part(named.value)}';
     final target = result.target;
     final parts = [
+      if (subcommand.isNotEmpty) subcommand,
       for (final named in result.named) namedPart(named),
       if (target != null)
         target.flag.isEmpty ? part(target.value) : namedPart(target),
@@ -194,6 +209,7 @@ String? executedMcpProgram(McpServerConfig config) {
       boolFlags: const {'-y', '--yes', '-q', '--quiet'},
     ),
     npmNames: true,
+    subcommand: args.sublist(0, start).join(' '),
   );
 
   String? uvFamily(int start) => identity(
@@ -211,6 +227,7 @@ String? executedMcpProgram(McpServerConfig config) {
       countFlags: const {'--from', '--with', '-w', '--spec'},
       boolFlags: const {'-q', '--quiet', '--no-progress', '--isolated'},
     ),
+    subcommand: args.sublist(0, start).join(' '),
   );
 
   final isPython =
@@ -221,7 +238,8 @@ String? executedMcpProgram(McpServerConfig config) {
       scan(
         0,
         valueFlags: const {'-W', '-X'},
-        targetFlags: const {'-m', '-c'},
+        targetFlags: const {'-m'},
+        wholeListFlags: const {'-c'},
         boolFlags: const {
           '-u',
           '-i',
@@ -272,12 +290,12 @@ String? executedMcpProgram(McpServerConfig config) {
             '--input-type',
           },
           countFlags: const {'-r', '--require', '--import'},
-          targetFlags: const {'-e', '--eval', '-p', '--print'},
+          wholeListFlags: const {'-e', '--eval', '-p', '--print'},
         ),
       );
     case 'deno':
       if (args.first == 'eval') {
-        return args.length > 1 ? args[1] : wholeArgsIdentity();
+        return wholeArgsIdentity();
       }
       return args.first == 'run'
           ? identity(
@@ -319,7 +337,7 @@ String? executedMcpProgram(McpServerConfig config) {
             '--config',
           },
           countFlags: const {'--preload'},
-          targetFlags: const {'-e', '--eval'},
+          wholeListFlags: const {'-e', '--eval'},
           boolFlags: const {'--bun', '--smol', '--watch', '-w', '--hot'},
         ),
       );
