@@ -1950,9 +1950,9 @@ into `failed`; the retired Client-only `connection_lost` and `auth_required`
 kinds are removed from the taxonomy, Settings, and copy.
 
 **What never notifies.** A turn stopped by the user (Stop), a `sanad run` CLI
-turn, a sub-agent delegated inside a turn, and a scheduled turn on the shared
-turn path never notify. The cron observer owns `scheduled_result` on normal
-completion and `failed` on error. `completed` is emitted only when no queued
+turn, and a sub-agent delegated inside a turn never notify. A scheduled turn
+notifies only through its own run decision (below), never as ordinary
+`completed`. `completed` is emitted only when no queued
 work, active turn, running background task, or pending background delivery
 remains; a `background_task_done` is emitted only while work continues and is
 not emitted when the user stopped the task. A conversation muted by its
@@ -1976,6 +1976,20 @@ accounting; a run that leaves a background task notifies exactly once, from
 its final outcome when that task settles. Re-delivery after a daemon restart
 never announces again: replayed settlements and wakes carry the silenced
 attribution, while the durable cancel reason still marks a user stop.
+
+A scheduled run's end is decided, not observed. The attribution carries the
+exact schedule run id stamped at dispatch. At the end of any turn carrying
+that id — the run's own turn or the wake turn of its background task — tasks
+of the same run that are still active defer the decision; otherwise the run
+decides exactly once from the recorded terminal cause: a failed turn or an
+errored task decides `failed`, a user-stopped task decides nothing, and
+otherwise `scheduled_result`. Scoping by run id keeps two runs in one
+conversation independent. A dispatch that throws before any turn exists
+(including a workspace that is gone before work can start) terminalizes the
+run as `failed` through the same finish path. After a restart between a
+task's end and its wake, the wake carries the run id stored on the task
+record and the decision still fires exactly once; a run already terminal
+before the restart never announces again.
 
 ### 7.4 Locale registration and copy
 
