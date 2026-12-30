@@ -1978,18 +1978,25 @@ never announces again: replayed settlements and wakes carry the silenced
 attribution, while the durable cancel reason still marks a user stop.
 
 A scheduled run's end is decided, not observed. The attribution carries the
-exact schedule run id stamped at dispatch. At the end of any turn carrying
-that id — the run's own turn or the wake turn of its background task — tasks
-of the same run that are still active defer the decision; otherwise the run
-decides exactly once from the recorded terminal cause: a failed turn or an
-errored task decides `failed`, a user-stopped task decides nothing, and
-otherwise `scheduled_result`. Scoping by run id keeps two runs in one
-conversation independent. A dispatch that throws before any turn exists
-(including a workspace that is gone before work can start) terminalizes the
-run as `failed` through the same finish path. After a restart between a
-task's end and its wake, the wake carries the run id stored on the task
-record and the decision still fires exactly once; a run already terminal
-before the restart never announces again.
+exact schedule run id stamped at dispatch, and the run's result is the
+outcome of the LAST turn carrying that id — the run's own turn or the wake
+turn of its background task. That turn answered: `scheduled_result`, even
+when a background command failed before it (the reply itself reports it).
+That turn ended by an error, or its work could not start: `failed`. There is
+no task-state-to-kind mapping: a task's status never decides the kind, it
+only answers whether work of the run is still open — an undelivered task of
+the exact run defers the decision to the next carrying turn. Scoping by run
+id keeps two runs in one conversation independent. A dispatch that throws
+before any turn exists (including a workspace that is gone before work can
+start) terminalizes the run as `failed` through the same finish path. When a
+task's result is read inside another turn instead of its own wake — or
+inside a queued turn, or after the user stopped the task — no turn carries
+the run id again, so the run closes silently as succeeded and never stays
+running. After a restart between a task's end and its wake, the run is still
+open while a stored task or pending wake carries its id, startup recovery
+never closes such a run as interrupted, and the wake decides exactly once; a
+run with nothing open cut by the restart keeps the interrupted behaviour,
+and a run already terminal before the restart never announces again.
 
 ### 7.4 Locale registration and copy
 
