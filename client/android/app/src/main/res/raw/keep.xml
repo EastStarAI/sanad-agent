@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ic_stat_sanad is named by string (Dart, getIdentifier), which resource
+     shrinking cannot see; pin it here so release builds keep it. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_sanad" />

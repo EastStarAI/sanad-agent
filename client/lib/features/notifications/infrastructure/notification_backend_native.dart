@@ -76,8 +76,10 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
   /// Freedesktop icon used when the session has no themed icon of its own.
   static const String linuxIconName = 'dialog-information';
 
-  /// The launcher icon Android uses for a notification this Client raises.
-  static const String androidIconName = '@mipmap/ic_launcher';
+  /// The white Sanad mark Android uses as the small icon of every
+  /// notification this Client raises (never the launcher icon: Android keeps
+  /// only its alpha, leaving an empty disc).
+  static const String androidIconName = '@drawable/ic_stat_sanad';
 
   /// The runner's channel; accessibility already answers on it.
   static const MethodChannel _permissionsChannel = MethodChannel('com.eaststarai.sanad/permissions');
