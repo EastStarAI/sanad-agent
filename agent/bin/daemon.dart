@@ -69,16 +69,15 @@ Future<void> main(List<String> args) async {
   final config = getIt<Config>();
   initLogger(config);
 
-  // Repair a Windows runtime left staged behind a failure marker before any
-  // native dictation library can load in this process.
+  // Repair a Windows runtime left in rollback after an interrupted swap before
+  // any native dictation library can load in this process.
   try {
     await AgentRuntimeBundle.recoverStagedRuntime(
       executablePath: Platform.resolvedExecutable,
-      version: config.version,
     );
   } on Object catch (error) {
     Logger('DaemonStartup').warning(
-      'Staged runtime recovery failed: ${error.runtimeType}',
+      'Runtime crash recovery failed: ${error.runtimeType}',
     );
   }
 

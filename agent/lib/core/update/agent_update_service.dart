@@ -406,7 +406,39 @@ class AgentUpdateService {
             'This agent runs from source; its runtime is developer-managed.',
       );
     }
-    final manifest = await _fetchManifest();
+    final nativeRoot = Directory('${File(executablePath).parent.path}/native');
+    final ReleaseVersion running;
+    try {
+      running = ReleaseVersion.parse(currentVersion);
+    } on FormatException {
+      return _recordRuntimeRefreshUnavailable(
+        nativeRoot,
+        'The running Agent version "$currentVersion" has no release manifest.',
+      );
+    }
+    final runningManifestUri = _runningRuntimeManifestUri(running);
+    if (runningManifestUri == null) {
+      return _recordRuntimeRefreshUnavailable(
+        nativeRoot,
+        'The running Agent version "$running" has no release manifest.',
+      );
+    }
+    final ReleaseManifest manifest;
+    try {
+      manifest = await _fetchManifest(uri: runningManifestUri);
+    } on Object {
+      return _recordRuntimeRefreshUnavailable(
+        nativeRoot,
+        'Could not fetch the release manifest for Agent $running.',
+      );
+    }
+    if (manifest.version.compareTo(running) != 0) {
+      return _recordRuntimeRefreshUnavailable(
+        nativeRoot,
+        'Release manifest version ${manifest.version} does not match the '
+        'running Agent $running.',
+      );
+    }
     final result = await _runtimeBundle.refresh(
       manifest: manifest,
       executablePath: executablePath,
@@ -418,6 +450,35 @@ class AgentUpdateService {
       );
     }
     return result;
+  }
+
+  Uri? _runningRuntimeManifestUri(ReleaseVersion version) {
+    final prerelease = version.prerelease;
+    final rcNumber = prerelease.length == 2 && prerelease.first == 'rc'
+        ? int.tryParse(prerelease.last)
+        : null;
+    final isRc = rcNumber != null && rcNumber > 0;
+    if (version.isPrerelease && !isRc) return null;
+    return Uri.parse(
+      'https://github.com/$sanadReleaseRepository/releases/download/'
+      'v$version/${isRc ? 'release-manifest-rc.json' : 'release-manifest.json'}',
+    );
+  }
+
+  /// Records a fresh readiness cause without replacing any runtime files.
+  static Future<AgentRuntimeBundleResult> _recordRuntimeRefreshUnavailable(
+    Directory nativeRoot,
+    String message,
+  ) async {
+    await NativeRuntimeInstall.record(
+      nativeRoot,
+      NativeRuntimeInstall.downloadFailed,
+      detail: message,
+    );
+    return AgentRuntimeBundleResult(
+      AgentRuntimeBundleStatus.downloadFailed,
+      message: message,
+    );
   }
 
   /// Appends the dictation consequence of a runtime outcome to a success
@@ -719,9 +780,9 @@ try {
           .replaceFirst('__RUNTIME_STAGED__', runtimeStaged)
           .replaceFirst('__RUNTIME_TARGET__', runtimeTarget);
 
-  Future<ReleaseManifest> _fetchManifest() async {
+  Future<ReleaseManifest> _fetchManifest({Uri? uri}) async {
     final response = await _client.get(
-      manifestUri,
+      uri ?? manifestUri,
       headers: const {'User-Agent': 'sanad-agent'},
     );
     if (response.statusCode != HttpStatus.ok) {

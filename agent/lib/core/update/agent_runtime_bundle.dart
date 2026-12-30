@@ -7,7 +7,6 @@
 /// catalog exists here.
 library;
 
-import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
@@ -97,11 +96,6 @@ class AgentRuntimeBundle {
   final String architecture;
 
   static const int maxMembers = 512;
-
-  /// Upper bound on the staged-runtime verification record read at start.
-  static const int maxStagedVerificationBytes = 256 * 1024;
-
-  static final RegExp _sha256Digest = RegExp(r'^[0-9a-f]{64}$');
 
   /// Normalizes a path reported by the host filesystem to the archive's POSIX
   /// member form.
@@ -234,20 +228,7 @@ class AgentRuntimeBundle {
         // live directory, which is what the replacement script moves.
         final published = Directory('${nativeRoot.path}/$tag.staged');
         if (published.existsSync()) await published.delete(recursive: true);
-        await _deleteStagedVerification(nativeRoot, tag);
         await extracted.rename(published.path);
-        try {
-          await _writeStagedVerification(
-            nativeRoot,
-            tag,
-            manifest.version.toString(),
-            published,
-            artifact.sha256,
-          );
-        } on Object {
-          // A staged tree without a proof record is never swapped at start; the
-          // restart-time replacement script still owns this staging.
-        }
         return AgentRuntimeBundleResult(
           AgentRuntimeBundleStatus.stagedForRestart,
           stagedPath: published.path,
@@ -305,15 +286,13 @@ class AgentRuntimeBundle {
     );
   }
 
-  /// Swaps a proven staged Windows runtime left with a failure marker at start.
+  /// Restores the previous Windows runtime when a crash interrupted a swap.
   ///
-  /// Runs before any native library is loaded. The staged directory is swapped
-  /// only when the verification record written during a verified archive
-  /// extraction still matches its exact layout and bytes; otherwise it is left
-  /// untouched for the retry or restart path.
+  /// Runs before any native library is loaded. It only renames a rollback
+  /// directory back when the live runtime is missing; a staged directory is
+  /// never installed or deleted here because a normal update may own it.
   static Future<bool> recoverStagedRuntime({
     required String executablePath,
-    required String version,
     String? operatingSystem,
     String? architecture,
   }) async {
@@ -321,20 +300,7 @@ class AgentRuntimeBundle {
     if (platform != 'windows') return false;
     final nativeRoot = Directory('${File(executablePath).parent.path}/native');
     final tag = '$platform-${architecture ?? _detectArchitecture()}';
-    final restored = await _restoreRollbackIfMissing(nativeRoot, tag);
-    if (NativeRuntimeInstall.read(nativeRoot) == null) return restored;
-    final stagedVersion = await _provenStagedVersion(nativeRoot, tag);
-    if (stagedVersion == null) return restored;
-    if (stagedVersion != version) {
-      await _deleteStaleStagedRuntime(nativeRoot, tag);
-      return restored;
-    }
-    final result = await _applyStagedRuntimeAt(
-      nativeRoot: nativeRoot,
-      tag: tag,
-      rename: _defaultDirectoryRename,
-    );
-    return result.status == AgentRuntimeBundleStatus.installed || restored;
+    return _restoreRollbackIfMissing(nativeRoot, tag);
   }
 
   static Future<bool> _restoreRollbackIfMissing(
@@ -352,12 +318,13 @@ class AgentRuntimeBundle {
     }
   }
 
-  /// One shared swap/rollback path for the retry and start-recovery entries.
+  /// The Windows retry swap path.
   static Future<AgentRuntimeBundleResult> _applyStagedRuntimeAt({
     required Directory nativeRoot,
     required String tag,
     required Future<void> Function(Directory, Directory) rename,
   }) async {
+    await _restoreRollbackIfMissing(nativeRoot, tag);
     Object? error;
     try {
       error = await _swapDirectories(
@@ -381,7 +348,6 @@ class AgentRuntimeBundle {
         message: message,
       );
     }
-    await _deleteStagedVerification(nativeRoot, tag);
     await NativeRuntimeInstall.clear(nativeRoot);
     return const AgentRuntimeBundleResult(AgentRuntimeBundleStatus.installed);
   }
@@ -392,21 +358,14 @@ class AgentRuntimeBundle {
     required Directory rollback,
     required Future<void> Function(Directory, Directory) rename,
   }) async {
-    // A crash between the two renames leaves the previous runtime in rollback;
-    // restore it before touching anything, never delete the only copy.
-    if (!target.existsSync() && rollback.existsSync()) {
-      await rename(rollback, target);
-    }
+    if (rollback.existsSync()) await rollback.delete(recursive: true);
     final hadPrevious = target.existsSync();
-    if (hadPrevious) {
-      if (rollback.existsSync()) await rollback.delete(recursive: true);
-      await rename(target, rollback);
-    }
+    if (hadPrevious) await rename(target, rollback);
     try {
       await rename(staged, target);
     } on Object catch (error) {
       if (target.existsSync()) await target.delete(recursive: true);
-      if (rollback.existsSync()) {
+      if (hadPrevious && rollback.existsSync()) {
         await rename(rollback, target);
       }
       return error;
@@ -420,142 +379,6 @@ class AgentRuntimeBundle {
     Directory to,
   ) async {
     await from.rename(to.path);
-  }
-
-  static File _stagedVerificationFile(Directory nativeRoot, String tag) =>
-      File('${nativeRoot.path}/.$tag.staged.verified');
-
-  static Future<void> _deleteStagedVerification(
-    Directory nativeRoot,
-    String tag,
-  ) async {
-    try {
-      final file = _stagedVerificationFile(nativeRoot, tag);
-      if (file.existsSync()) await file.delete();
-    } on Object {
-      // Cleanup only.
-    }
-  }
-
-  static Future<void> _writeStagedVerification(
-    Directory nativeRoot,
-    String tag,
-    String version,
-    Directory staged,
-    String archiveSha256,
-  ) async {
-    final files = <String, String>{};
-    await for (final entity in staged.list(
-      recursive: true,
-      followLinks: false,
-    )) {
-      final relative = normalizeExtractedRelativePath(
-        entity.path.substring(staged.path.length + 1),
-      );
-      if (entity is Directory) continue;
-      if (entity is! File ||
-          !_isStagedRuntimeMember(relative) ||
-          files.length >= maxMembers) {
-        throw const FileSystemException('Unexpected runtime member.');
-      }
-      files[relative] = await sha256OfFile(entity);
-    }
-    if (files.isEmpty) {
-      throw const FileSystemException('The staged runtime is empty.');
-    }
-    await _stagedVerificationFile(nativeRoot, tag).writeAsString(
-      jsonEncode({
-        'tag': tag,
-        'version': version,
-        'archive_sha256': archiveSha256,
-        'files': files,
-      }),
-      flush: true,
-    );
-  }
-
-  static Future<void> _deleteStaleStagedRuntime(
-    Directory nativeRoot,
-    String tag,
-  ) async {
-    await _deleteStagedVerification(nativeRoot, tag);
-    try {
-      final staged = Directory('${nativeRoot.path}/$tag.staged');
-      if (staged.existsSync()) await staged.delete(recursive: true);
-    } on Object {
-      // Proof deletion already prevents a later start from swapping these.
-    }
-  }
-
-  static bool _isStagedRuntimeMember(String name) {
-    if (name.isEmpty || name.contains('\\') || name.contains(':')) return false;
-    if (name == '.' || name == '..' || name.startsWith('.')) return false;
-    final relative = _runtimeRelativePath(name);
-    if (relative == null) return false;
-    return _isLibraryName(relative.split('/').last);
-  }
-
-  static Future<String?> _provenStagedVersion(
-    Directory nativeRoot,
-    String tag,
-  ) async {
-    final staged = Directory('${nativeRoot.path}/$tag.staged');
-    final witness = _stagedVerificationFile(nativeRoot, tag);
-    if (!staged.existsSync() || !witness.existsSync()) return null;
-    try {
-      if (witness.lengthSync() > maxStagedVerificationBytes) return null;
-      final decoded = jsonDecode(await witness.readAsString());
-      if (decoded is! Map<String, dynamic>) return null;
-      if (decoded['tag'] != tag) return null;
-      final version = decoded['version'];
-      if (version is! String || version.isEmpty || version.length > 64) {
-        return null;
-      }
-      final archiveSha = decoded['archive_sha256'];
-      if (archiveSha is! String || !_sha256Digest.hasMatch(archiveSha)) {
-        return null;
-      }
-      final rawFiles = decoded['files'];
-      if (rawFiles is! Map<String, dynamic>) return null;
-      if (rawFiles.isEmpty || rawFiles.length > maxMembers) return null;
-      final expected = <String, String>{};
-      for (final entry in rawFiles.entries) {
-        final value = entry.value;
-        if (!_isStagedRuntimeMember(entry.key) ||
-            value is! String ||
-            !_sha256Digest.hasMatch(value)) {
-          return null;
-        }
-        expected[entry.key] = value;
-      }
-      final seen = <String>{};
-      final directories = <String>{};
-      await for (final entity in staged.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        final relative = normalizeExtractedRelativePath(
-          entity.path.substring(staged.path.length + 1),
-        );
-        if (entity is Directory) {
-          directories.add(relative);
-          continue;
-        }
-        if (entity is! File) return null;
-        final digest = expected[relative];
-        if (digest == null || !seen.add(relative)) return null;
-        if (await sha256OfFile(entity) != digest) return null;
-      }
-      if (seen.length != expected.length) return null;
-      for (final directory in directories) {
-        if (!expected.keys.any((file) => file.startsWith('$directory/'))) {
-          return null;
-        }
-      }
-      return version;
-    } on Object {
-      return null;
-    }
   }
 
   /// Lists, validates, and extracts [archive] into [into].

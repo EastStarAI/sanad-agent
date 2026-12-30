@@ -63,6 +63,7 @@ void main() {
   String manifestJson({
     required File runtime,
     String? runtimeDigest,
+    String version = '1.1.0',
     bool publishRuntime = true,
     String platform = 'linux',
     String architecture = 'x64',
@@ -77,10 +78,10 @@ void main() {
         'platform': platform,
         'architecture': architecture,
         'format': 'executable',
-        'filename': 'sanad-agent-1.1.0-$platform-$architecture',
+        'filename': 'sanad-agent-$version-$platform-$architecture',
         'url':
             'https://github.com/EastStarAI/sanad-agent/releases/download/'
-            'v1.1.0/sanad-agent-1.1.0-$platform-$architecture',
+            'v$version/sanad-agent-$version-$platform-$architecture',
         'sha256': digestOf(bytes),
         'size': bytes.length,
         'public': true,
@@ -93,10 +94,10 @@ void main() {
           'architecture': architecture,
           'format': 'tar.gz',
           'filename':
-              'sanad-agent-runtime-1.1.0-$platform-$architecture.tar.gz',
+              'sanad-agent-runtime-$version-$platform-$architecture.tar.gz',
           'url':
               'https://github.com/EastStarAI/sanad-agent/releases/download/'
-              'v1.1.0/sanad-agent-runtime-1.1.0-$platform-$architecture.tar.gz',
+              'v$version/sanad-agent-runtime-$version-$platform-$architecture.tar.gz',
           'sha256':
               runtimeDigest ?? digestOf(runtime.readAsBytesSync()),
           'size': runtime.lengthSync(),
@@ -107,9 +108,9 @@ void main() {
     return jsonEncode(
       ReleaseManifest(
         schemaVersion: 1,
-        version: ReleaseVersion.parse('1.1.0'),
+        version: ReleaseVersion.parse(version),
         buildNumber: 2,
-        tag: 'v1.1.0',
+        tag: 'v$version',
         commit: 'b' * 40,
         channel: ReleaseChannel.stable,
         repository: 'EastStarAI/sanad-agent',
@@ -124,22 +125,30 @@ void main() {
     required String manifest,
     required List<int> runtimeBody,
     int runtimeStatus = 200,
+    String currentVersion = '1.0.0',
     String operatingSystem = 'linux',
     String architecture = 'x64',
     Future<bool> Function(String script)? replacementScheduler,
     Future<void> Function(Directory, Directory)? directoryRenamer,
+    void Function(Uri uri)? onManifestRequest,
+    http.Response Function(Uri uri)? manifestResponse,
+    http.Response Function(Uri uri)? runtimeResponse,
   }) {
     MockClient client() => MockClient((request) async {
-      if (request.url.path.endsWith('release-manifest.json')) {
-        return http.Response(manifest, 200);
+      if (request.url.path.endsWith('release-manifest.json') ||
+          request.url.path.endsWith('release-manifest-rc.json')) {
+        onManifestRequest?.call(request.url);
+        return manifestResponse?.call(request.url) ??
+            http.Response(manifest, 200);
       }
       if (request.url.path.endsWith('.tar.gz')) {
-        return http.Response.bytes(runtimeBody, runtimeStatus);
+        return runtimeResponse?.call(request.url) ??
+            http.Response.bytes(runtimeBody, runtimeStatus);
       }
       return http.Response.bytes(agentBytes(), 200);
     });
     return AgentUpdateService(
-      currentVersion: '1.0.0',
+      currentVersion: currentVersion,
       executablePath: executable.path,
       isSourceManaged: false,
       manifestUri: Uri.parse('https://example.invalid/release-manifest.json'),
@@ -161,6 +170,59 @@ void main() {
   }
 
   Directory nativeRoot() => Directory('${workspace.path}/native');
+
+  Future<void> expectRetryRefused({
+    required String currentVersion,
+    String manifestVersion = '1.1.0',
+    http.Response Function(Uri uri)? manifestResponse,
+    List<Uri>? expectedRequests,
+  }) async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'newer'},
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+      detail: 'the previous runtime was rejected',
+    );
+    final requested = <Uri>[];
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        version: manifestVersion,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: currentVersion,
+      operatingSystem: 'windows',
+      architecture: 'x64',
+      onManifestRequest: requested.add,
+      manifestResponse: manifestResponse,
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.downloadFailed);
+    expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
+    expect(
+      Directory('${nativeRoot().path}/windows-x64.staged').existsSync(),
+      isFalse,
+    );
+    expect(
+      NativeRuntimeInstall.read(nativeRoot()),
+      NativeRuntimeInstall.downloadFailed,
+    );
+    expect(
+      NativeRuntimeInstall.readDetail(nativeRoot()),
+      isNot('the previous runtime was rejected'),
+    );
+    if (expectedRequests != null) expect(requested, expectedRequests);
+  }
 
   test('a runtime download error never blocks the Agent update', () async {
     final runtime = runtimeArchive();
@@ -339,6 +401,7 @@ void main() {
       NativeRuntimeInstall.layoutRejected,
       detail: 'the previous runtime was rejected',
     );
+    final requestedManifests = <Uri>[];
     final service = serviceFor(
       manifest: manifestJson(
         runtime: runtime,
@@ -346,13 +409,21 @@ void main() {
         architecture: 'x64',
       ),
       runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: '1.1.0',
       operatingSystem: 'windows',
       architecture: 'x64',
+      onManifestRequest: requestedManifests.add,
     );
 
     final result = await service.refreshRuntime();
 
     expect(result.status, AgentRuntimeBundleStatus.installed);
+    expect(requestedManifests, [
+      Uri.parse(
+        'https://github.com/EastStarAI/sanad-agent/releases/download/'
+        'v1.1.0/release-manifest.json',
+      ),
+    ]);
     expect(
       File('${live.path}/sherpa/onnxruntime.dll').readAsStringSync(),
       'onnx',
@@ -367,6 +438,91 @@ void main() {
     );
     expect(NativeRuntimeInstall.read(nativeRoot()), isNull);
     expect(NativeRuntimeInstall.readDetail(nativeRoot()), isNull);
+  });
+
+  test('a Windows retry installs the running release runtime over a newer one',
+      () async {
+    final newer = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'newer'},
+    );
+    final newerBytes = newer.readAsBytesSync();
+    final newerManifest = manifestJson(
+      runtime: newer,
+      version: '1.1.0',
+      platform: 'windows',
+      architecture: 'x64',
+    );
+    final running = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'running'},
+    );
+    final runningBytes = running.readAsBytesSync();
+    final runningManifest = manifestJson(
+      runtime: running,
+      version: '1.0.0',
+      platform: 'windows',
+      architecture: 'x64',
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    final requestedManifests = <Uri>[];
+    final service = serviceFor(
+      manifest: newerManifest,
+      runtimeBody: newerBytes,
+      currentVersion: '1.0.0',
+      operatingSystem: 'windows',
+      architecture: 'x64',
+      onManifestRequest: requestedManifests.add,
+      manifestResponse: (uri) => http.Response(
+        uri.path.contains('/download/v1.0.0/')
+            ? runningManifest
+            : newerManifest,
+        200,
+      ),
+      runtimeResponse: (uri) => http.Response.bytes(
+        uri.path.contains('/v1.0.0/') ? runningBytes : newerBytes,
+        200,
+      ),
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.installed);
+    expect(
+      File('${live.path}/sanad_whisper.dll').readAsStringSync(),
+      'running',
+    );
+    expect(requestedManifests, [
+      Uri.parse(
+        'https://github.com/EastStarAI/sanad-agent/releases/download/'
+        'v1.0.0/release-manifest.json',
+      ),
+    ]);
+  });
+
+  test('a Windows retry refuses a manifest for another version', () async {
+    await expectRetryRefused(currentVersion: '1.0.0');
+  });
+
+  test('a Windows retry records a fresh cause when the running manifest is '
+      'unavailable', () async {
+    await expectRetryRefused(
+      currentVersion: '1.0.0',
+      manifestResponse: (uri) => http.Response('missing', 404),
+      expectedRequests: [
+        Uri.parse(
+          'https://github.com/EastStarAI/sanad-agent/releases/download/'
+          'v1.0.0/release-manifest.json',
+        ),
+      ],
+    );
+  });
+
+  test('a Windows retry records a fresh cause for an unversioned build',
+      () async {
+    await expectRetryRefused(currentVersion: 'dev', expectedRequests: const []);
   });
 
   test('a Windows retry refused by a locked runtime keeps the staged copy '
@@ -393,6 +549,7 @@ void main() {
         architecture: 'x64',
       ),
       runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: '1.1.0',
       operatingSystem: 'windows',
       architecture: 'x64',
       directoryRenamer: (from, to) async {
@@ -439,6 +596,7 @@ void main() {
         architecture: 'x64',
       ),
       runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: '1.1.0',
       operatingSystem: 'windows',
       architecture: 'x64',
       directoryRenamer: (from, to) async {
@@ -481,6 +639,7 @@ void main() {
         architecture: 'x64',
       ),
       runtimeBody: runtime.readAsBytesSync(),
+      currentVersion: '1.1.0',
       operatingSystem: 'windows',
       architecture: 'x64',
       directoryRenamer: (from, to) async {

@@ -503,7 +503,7 @@ void main() {
       modelPath: modelDir.path,
       whisperRuntimeAvailable: () => true,
       runtimeInstaller: () => AgentUpdateService(
-        currentVersion: '1.0.0',
+        currentVersion: '1.1.0',
         executablePath: executable.path,
         isSourceManaged: false,
         manifestUri: Uri.parse('https://example.invalid/release-manifest.json'),
