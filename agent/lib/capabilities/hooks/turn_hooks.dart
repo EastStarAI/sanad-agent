@@ -1,6 +1,7 @@
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/models/llm_finish_reason.dart';
 import '../../core/models/message.dart';
 import '../../engine/runtime/run_cancellation_scope.dart';
 import '../../evolution/db/message_history_identity.dart';
@@ -28,6 +29,7 @@ class TurnHookService {
     HookCommandRunner? commandRunner,
     String? Function(String sessionId)? workspacePathFor,
     String? userHomeDirectory,
+    void Function(String sessionId, Message message)? onEntryAppended,
     Logger? logger,
   }) : _logger = logger ?? Logger('SessionStartHooks'),
        _loader =
@@ -35,7 +37,8 @@ class TurnHookService {
            HookSettingsLoader(settingsStore: settingsStore, logger: logger),
        _commandRunner = commandRunner ?? HookCommandRunner(logger: logger),
        _workspacePathFor = workspacePathFor,
-       _userHomeDirectory = userHomeDirectory;
+       _userHomeDirectory = userHomeDirectory,
+       _onEntryAppended = onEntryAppended;
 
   static const int maxStopContinuations = 3;
   static const _uuid = Uuid();
@@ -45,6 +48,10 @@ class TurnHookService {
   final HookCommandRunner _commandRunner;
   final String? Function(String sessionId)? _workspacePathFor;
   final String? _userHomeDirectory;
+
+  /// Publishes each committed entry live, exactly like SessionStart
+  /// (`hook_output` canonical event through the gateway family).
+  final void Function(String sessionId, Message message)? _onEntryAppended;
   final Map<String, int> _stopContinuations = {};
   final Set<String> _limitWarnedSessions = {};
 
@@ -65,8 +72,10 @@ class TurnHookService {
     );
     if (text == null) return;
     if (!_open(cancellationScope)) return;
+    final message = _entry(HookEvent.userPromptSubmit, text);
     try {
-      await appendEntry(_entry(HookEvent.userPromptSubmit, text));
+      await appendEntry(message);
+      _onEntryAppended?.call(sessionId, message);
     } catch (_) {
       _logger.warning(
         'UserPromptSubmit hook skipped after an unexpected error.',
@@ -132,8 +141,16 @@ class TurnHookService {
     required String sessionId,
     required HookEvent event,
     required Future<void> Function(Message message) appendEntry,
+    LLMFinishReason finishReason = LLMFinishReason.stop,
     RunCancellationScope? cancellationScope,
   }) async {
+    // Only a normally completed answer can continue: a provider limit
+    // (`length`), an exhausted incomplete reply, a failure, or a
+    // cancellation ends the turn without asking the hook.
+    if (finishReason != LLMFinishReason.stop &&
+        finishReason != LLMFinishReason.unknown) {
+      return null;
+    }
     if (!_open(cancellationScope)) return null;
     final count = _stopContinuations[sessionId] ?? 0;
     if (count >= maxStopContinuations) {
@@ -152,8 +169,10 @@ class TurnHookService {
       cancellationScope: cancellationScope,
     );
     if (reason == null || !_open(cancellationScope)) return null;
+    final message = _entry(event, reason);
     try {
-      await appendEntry(_entry(event, reason));
+      await appendEntry(message);
+      _onEntryAppended?.call(sessionId, message);
     } catch (_) {
       _logger.warning('${event.wireName} hook skipped after an unexpected error.');
       return null;
@@ -255,3 +274,31 @@ class TurnHookService {
     return '$cut\n\n... [hook output truncated: $omitted characters omitted] ...';
   }
 }
+
+/// The stable once-per-message key for UserPromptSubmit dedupe: the durable
+/// message id when present, else turn + receipt time + text. Stable across
+/// history replacements (reload, compaction refresh), unlike object
+/// identity or list position.
+String userPromptSubmitKey(Message message) {
+  final identity = MessageHistoryIdentity.read(message);
+  if (identity.messageId.isNotEmpty) return identity.messageId;
+  final receivedAt = message.metadata?['received_at']?.toString() ?? '';
+  return '${identity.turnId}|$receivedAt|${message.content ?? ''}';
+}
+
+/// Ordinary user rows in [history] whose key is not in [doneKeys], in
+/// history order: the root message and every message delivered while the
+/// turn runs (steers at tool/compaction boundaries), never machine-origin
+/// rows. Scanning at the safe point before a model request — after all
+/// tool results are in history — gives each message its hook entry exactly
+/// once, after those results and before the projection.
+List<Message> pendingUserPromptSubmitMessages(
+  List<Message> history,
+  Set<String> doneKeys,
+) => [
+  for (final message in history)
+    if (message.role == MessageRole.user &&
+        !MessageHistoryIdentity.isMachineOrigin(message) &&
+        !doneKeys.contains(userPromptSubmitKey(message)))
+      message,
+];

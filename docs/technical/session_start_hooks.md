@@ -267,21 +267,31 @@ file and starts no process. One file stat per tool call is accepted.
   the root seat, right after the SessionStart seat and inside the
   not-machine-continuation branch, so app/phone/CLI roots (and queued
   follow-ups admitted as their own roots) run it while machine entries and
-  the sub-agent `sendMessage` path never do. Steers that join a running
-  turn run it at each steer-delivery boundary in the coordinator (and the
-  non-streaming `_getNextResponse`), for the just-appended ordinary user
-  rows. Output becomes one machine `hook_output` entry through
-  `appendMachineEntry`, exactly like SessionStart; exit 2 is one runner
-  warning and no entry (this phase cannot refuse the message).
+  the sub-agent `sendMessage` path never do. Messages delivered while the
+  turn runs are caught by a pending scan (`runPendingUserPromptSubmitHooks`)
+  at the safe points before each model projection — after the pre-API
+  steer drain and at the compaction-boundary delivery, in both response
+  loops — so every ordinary user row gets its entry after all tool
+  results and before the projection, exactly once per message (dedupe by
+  stable message identity key in the runner-lifetime host mixin). Output
+  becomes one machine `hook_output` entry through `appendMachineEntry`,
+  exactly like SessionStart, and is published live through the same
+  `hook_output` family event; exit 2 is one runner warning and no entry
+  (this phase cannot refuse the message).
 - **Stop / SubagentStop:** the normal-final-answer branch of both response
   loops is the seat (streaming in `RunnerStreamCoordinator`, non-streaming
   in `AgentRunner._getNextResponse`): user Stop, errors, provider limits,
   and user waits return or throw before it, and empty-reply exhaustion
   throws above it. The host mixin picks `SubagentStop` for a delegate_task
   runner (`isSubAgentRunner`, set by `DelegateTaskTool`) and `Stop`
-  otherwise. A block appends the reason as a `hook_output` entry and the
+  otherwise. SubagentStop needs the parent turn's cancellation scope and
+  workspace carried into the child when delegate_task returns, which does
+  not happen today: the child runs unlinked and without workspace
+  metadata, and delegate_task is not currently registered. A block appends the reason as a `hook_output` entry and the
   loop continues the same turn (`yield* nextResponse()` /
-  `_continueResponse`); `TurnHookService` caps continuations at 3 per turn
+  `_continueResponse`); the seat also requires a normal finish
+  (`stop`/`unknown` only — `length`, exhausted `incomplete`, `failed`, and
+  `cancelled` never ask the hook). `TurnHookService` caps continuations at 3 per turn
   (reset at every turn start in the stream, resume, and sendMessage entry
   points), then warns once and the turn ends. Because the seat sits inside
   the turn stream, the executor's single end-of-work notification fires
@@ -302,7 +312,8 @@ file and starts no process. One file stat per tool call is accepted.
   the service resolves workspace and cwd synchronously on the call, so the
   workspace settings still load after the row is gone. No archive path
   exists in the agent today, so reason `archive` parses and matches but
-  has no seat yet. Restart and shutdown never reach this seat.
+  does not run yet. Restart and shutdown never reach this seat. The seat
+  also clears the session's turn-hook counters beside the deletion.
 
 All matching commands run in group order across the general then workspace
 documents, and in file order within a document. Every matching command still

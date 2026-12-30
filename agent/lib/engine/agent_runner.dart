@@ -1065,6 +1065,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     final tools = registry.payloadSchemas;
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
+    await runPendingUserPromptSubmitHooks();
 
     final applyLeakInstruction = continuation.takeLeakInstruction();
     var effectiveHistory = await continuation.withLeakInstructionFrom(
@@ -1344,7 +1345,6 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         callbacks,
       );
       if (delivered > 0) {
-        await runUserPromptSubmitHooksForLastUserMessages(delivered);
         return _continueResponse(runtimeSystemPrompt, continuation);
       }
     }
@@ -1356,11 +1356,11 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       return _continueResponse(runtimeSystemPrompt, continuation);
     }
 
-    // SubagentStop/Stop seat (non-streaming path): a blocking hook keeps
-    // this same turn going with its reason as a hook entry; past the
-    // continuation limit the answer ends here.
+    // Stop seat (non-streaming path): a blocking hook continues this turn.
     if (!admissionGate.stopRequested) {
-      final stopReason = await claimStopContinuationHooks();
+      final stopReason = await claimStopContinuationHooks(
+        finishReason: responseMessage.finishReason,
+      );
       if (stopReason != null) {
         _settleProviderRequest();
         return _continueResponse(runtimeSystemPrompt, continuation);

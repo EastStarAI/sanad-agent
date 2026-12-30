@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/models/llm_finish_reason.dart';
 import '../../core/models/message.dart';
 import '../../engine/runtime/run_cancellation_scope.dart';
 import '../../evolution/db/message_history_identity.dart';
@@ -40,18 +41,23 @@ abstract interface class TurnHookHost {
   /// UserPromptSubmit.
   bool get isSubAgentRunner;
 
-  /// Runs UserPromptSubmit hooks for one user message: the turn's root
-  /// message and each steer that joins the turn.
-  Future<void> runUserPromptSubmitHooks({required String prompt});
+  /// Runs UserPromptSubmit hooks for the turn's root message (marking it
+  /// done so the pending scan never repeats it).
+  Future<void> runUserPromptSubmitHooksForMessage(Message message);
 
-  /// Runs UserPromptSubmit hooks for the last [count] user messages steered
-  /// into the running turn.
-  Future<void> runUserPromptSubmitHooksForLastUserMessages(int count);
+  /// Runs UserPromptSubmit hooks for every ordinary user message delivered
+  /// while the turn runs that has not had them yet (steers at tool and
+  /// compaction boundaries), after all tool results and before the next
+  /// model projection, once per message.
+  Future<void> runPendingUserPromptSubmitHooks();
 
   /// Runs the Stop/SubagentStop seat at a normal final answer. Returns the
   /// continuation reason (already appended as a hook entry) when the turn
-  /// must go on in the same turn, else null.
-  Future<String?> claimStopContinuationHooks();
+  /// must go on in the same turn, else null. Only a normally completed
+  /// answer (`stop`/`unknown` finish) may continue.
+  Future<String?> claimStopContinuationHooks({
+    required LLMFinishReason finishReason,
+  });
 
   /// Re-arms the per-turn Stop continuation limit at a turn start.
   void resetStopHookContinuations();

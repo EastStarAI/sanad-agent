@@ -251,11 +251,11 @@ class RunnerStreamCoordinator {
       }
       // UserPromptSubmit seat: the root message reaches the model with its
       // hook output; machine continuations and sub-agent tasks never here.
+      // Messages delivered mid-turn are caught by the pending scan before
+      // each later projection.
       switch (host) {
         case final TurnHookHost hookHost:
-          await hookHost.runUserPromptSubmitHooks(
-            prompt: durableRoot.content ?? userContent ?? '',
-          );
+          await hookHost.runUserPromptSubmitHooksForMessage(durableRoot);
       }
     }
     host.beginModelStep();
@@ -424,6 +424,17 @@ class RunnerStreamCoordinator {
 
     host.steerCoordinator.drainPreApiSteer(host.steerCallbacks);
 
+    // UserPromptSubmit pending scan: every ordinary user message delivered
+    // while the turn runs (tool-boundary steers, pre-API drain included)
+    // gets its hook entry here — after all tool results, before the
+    // projection below, once per message. The scan flushes its own entries.
+    if (!host.admissionGate.stopRequested) {
+      switch (host) {
+        case final TurnHookHost hookHost:
+          await hookHost.runPendingUserPromptSubmitHooks();
+      }
+    }
+
     var effectiveHistory = await host.prepareProviderHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
     );
@@ -438,6 +449,12 @@ class RunnerStreamCoordinator {
     // boundary before the single ordinary request, then rebuild the projection
     // so it is carried exactly once instead of waiting through an answer.
     if (promotedStep && host.deliverPendingSteersAtCompactionBoundary() > 0) {
+      // Compaction-boundary steers get their UserPromptSubmit entries
+      // before the rebuilt projection (the scan flushes them itself).
+      switch (host) {
+        case final TurnHookHost hookHost:
+          await hookHost.runPendingUserPromptSubmitHooks();
+      }
       effectiveHistory = continuation.withLeakInstruction(
         await host.prepareProviderHistory(
           runtimeSystemPrompt: runtimeSystemPrompt,
@@ -839,12 +856,6 @@ class RunnerStreamCoordinator {
           final delivered = host.steerCoordinator
               .appendPendingSteersAsUserMessages(host.steerCallbacks);
           if (delivered > 0) {
-            switch (host) {
-              case final TurnHookHost hookHost:
-                await hookHost.runUserPromptSubmitHooksForLastUserMessages(
-                  delivered,
-                );
-            }
             onSteerContinuation?.call();
             yield* nextResponse();
             return;
@@ -881,7 +892,9 @@ class RunnerStreamCoordinator {
         if (!host.admissionGate.stopRequested) {
           switch (host) {
             case final TurnHookHost hookHost:
-              final stopReason = await hookHost.claimStopContinuationHooks();
+              final stopReason = await hookHost.claimStopContinuationHooks(
+                finishReason: assistantMessage.finishReason,
+              );
               if (stopReason != null) {
                 _settleProviderRequest();
                 onSteerContinuation?.call();
@@ -919,12 +932,6 @@ class RunnerStreamCoordinator {
         final delivered = host.steerCoordinator
             .appendPendingSteersAsUserMessages(host.steerCallbacks);
         if (delivered > 0) {
-          switch (host) {
-            case final TurnHookHost hookHost:
-              await hookHost.runUserPromptSubmitHooksForLastUserMessages(
-                delivered,
-              );
-          }
           onSteerContinuation?.call();
           yield* nextResponse();
           return;

@@ -2,6 +2,7 @@ import '../../capabilities/hooks/hook_settings.dart';
 import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../capabilities/hooks/turn_hooks.dart';
 import '../../core/di.dart';
+import '../../core/models/llm_finish_reason.dart';
 import '../../core/models/message.dart';
 import '../../evolution/db/compaction_boundary_repository.dart';
 import '../../evolution/db/message_history_identity.dart';
@@ -38,15 +39,47 @@ mixin RunnerSessionStartHookHost
   bool get rootFreshlyAdmitted;
   RunCancellationScope? get cancellationScope;
   Future<void> appendMachineEntry(Message message);
+  bool get hasPendingMachineEntries;
+  Future<int> flushPendingMachineEntries();
 
   @override
   bool get isSubAgentRunner;
+
+  /// Keys of user messages that already had their UserPromptSubmit seat,
+  /// for this runner's lifetime (one runner per conversation). Stable
+  /// identity keys, so history replacements never re-fire a message.
+  final Set<String> _userPromptSubmitDone = {};
 
   TurnHookService? get _turnHooks =>
       getIt.isRegistered<TurnHookService>() ? getIt<TurnHookService>() : null;
 
   @override
-  Future<void> runUserPromptSubmitHooks({required String prompt}) async {
+  Future<void> runUserPromptSubmitHooksForMessage(Message message) async {
+    _userPromptSubmitDone.add(userPromptSubmitKey(message));
+    await _runUserPromptSubmit(message.content ?? '');
+  }
+
+  @override
+  Future<void> runPendingUserPromptSubmitHooks() async {
+    if (isSubAgentRunner) return;
+    final pending = pendingUserPromptSubmitMessages(
+      history,
+      _userPromptSubmitDone,
+    );
+    if (pending.isEmpty) return;
+    // Claim before running: a failing hook must not re-run every step.
+    for (final message in pending) {
+      _userPromptSubmitDone.add(userPromptSubmitKey(message));
+    }
+    for (final message in pending) {
+      await _runUserPromptSubmit(message.content ?? '');
+    }
+    if (hasPendingMachineEntries) {
+      await flushPendingMachineEntries();
+    }
+  }
+
+  Future<void> _runUserPromptSubmit(String prompt) async {
     if (isSubAgentRunner) return;
     final hooks = _turnHooks;
     if (hooks == null) return;
@@ -59,29 +92,15 @@ mixin RunnerSessionStartHookHost
   }
 
   @override
-  Future<void> runUserPromptSubmitHooksForLastUserMessages(int count) async {
-    if (isSubAgentRunner || count <= 0) return;
-    // Steer rows were just appended at the tail; run the seat for the last
-    // [count] ordinary user rows, oldest first.
-    final prompts = <String>[];
-    for (final message in history.reversed) {
-      if (prompts.length >= count) break;
-      if (message.role != MessageRole.user) continue;
-      if (MessageHistoryIdentity.isMachineOrigin(message)) continue;
-      prompts.add(message.content ?? '');
-    }
-    for (final prompt in prompts.reversed) {
-      await runUserPromptSubmitHooks(prompt: prompt);
-    }
-  }
-
-  @override
-  Future<String?> claimStopContinuationHooks() async {
+  Future<String?> claimStopContinuationHooks({
+    required LLMFinishReason finishReason,
+  }) async {
     final hooks = _turnHooks;
     if (hooks == null) return null;
     return hooks.claimStopContinuation(
       sessionId: sessionId,
       event: isSubAgentRunner ? HookEvent.subagentStop : HookEvent.stop,
+      finishReason: finishReason,
       appendEntry: appendMachineEntry,
       cancellationScope: cancellationScope,
     );

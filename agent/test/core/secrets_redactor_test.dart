@@ -394,6 +394,29 @@ void main() {
       expect(out['payload']['config']['name'], 'docs');
     });
 
+    test('hides credential-family field names but keeps token counters', () {
+      final out = redactor.redactMap({
+        'client_secret': 'cw-secret-value',
+        'db_password': 'pw-secret-value',
+        'user_token': 'tok-secret-value',
+        'nested': {'app_secret': 'nested-secret-value'},
+        'max_tokens': 42,
+        'input_tokens': 7,
+        'token_count': 3,
+      });
+      expect(out['client_secret'], '***');
+      expect(out['db_password'], '***');
+      expect(out['user_token'], '***');
+      expect((out['nested'] as Map)['app_secret'], '***');
+      expect(out.toString(), isNot(contains('cw-secret-value')));
+      expect(out.toString(), isNot(contains('pw-secret-value')));
+      expect(out.toString(), isNot(contains('tok-secret-value')));
+      expect(out.toString(), isNot(contains('nested-secret-value')));
+      expect(out['max_tokens'], 42);
+      expect(out['input_tokens'], 7);
+      expect(out['token_count'], 3);
+    });
+
     test('redactForLog never interpolates nested secret values', () {
       const canary = 'g6-canary-bearer-9f3a7c2e1b88';
       final logged = redactor.redactForLog({

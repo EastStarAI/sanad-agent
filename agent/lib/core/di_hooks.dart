@@ -4,6 +4,7 @@ import '../capabilities/hooks/lifecycle_hooks.dart';
 import '../capabilities/hooks/session_start_hooks.dart';
 import '../capabilities/hooks/tool_hooks.dart';
 import '../capabilities/hooks/turn_hooks.dart';
+import '../core/models/message.dart';
 import '../evolution/session_manager.dart';
 import '../interfaces/gateway_manager.dart';
 
@@ -30,24 +31,33 @@ void registerHookServices(GetIt getIt) {
     return path.isEmpty ? null : path;
   }
 
+  void publishHookEntry(String sessionId, Message message) {
+    if (!getIt.isRegistered<GatewayManager>()) return;
+    getIt<GatewayManager>().publishFamilyEvent(
+      SessionStartHookService.entryEvent(sessionId, message),
+    );
+  }
+
   getIt.registerLazySingleton<SessionStartHookService>(
     () => SessionStartHookService(
       workspacePathFor: hookWorkspacePathFor,
-      onEntryAppended: (sessionId, message) {
-        if (!getIt.isRegistered<GatewayManager>()) return;
-        getIt<GatewayManager>().publishFamilyEvent(
-          SessionStartHookService.entryEvent(sessionId, message),
-        );
-      },
+      onEntryAppended: publishHookEntry,
     ),
   );
   getIt.registerLazySingleton<ToolHookService>(
     () => ToolHookService(workspacePathFor: hookWorkspacePathFor),
   );
   getIt.registerLazySingleton<TurnHookService>(
-    () => TurnHookService(workspacePathFor: hookWorkspacePathFor),
+    () => TurnHookService(
+      workspacePathFor: hookWorkspacePathFor,
+      onEntryAppended: publishHookEntry,
+    ),
   );
   getIt.registerLazySingleton<LifecycleHookService>(
-    () => LifecycleHookService(workspacePathFor: hookWorkspacePathFor),
+    () => LifecycleHookService(
+      workspacePathFor: hookWorkspacePathFor,
+      onSessionEnd: (sessionId) =>
+          getIt<TurnHookService>().resetStopContinuations(sessionId),
+    ),
   );
 }

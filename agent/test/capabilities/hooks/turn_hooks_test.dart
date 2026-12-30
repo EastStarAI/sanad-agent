@@ -8,6 +8,7 @@ import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/capabilities/hooks/turn_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/core/models/llm_finish_reason.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:test/test.dart';
@@ -424,6 +425,171 @@ void main() {
           jsonDecode(await File('${workspace.path}/end.json').readAsString())
               as Map<String, dynamic>;
       expect(captured['reason'], 'delete');
+    });
+
+    test('PermissionRequest: credential-family fields never reach stdin, '
+        'token counters survive', () async {
+      await saveHooks({
+        'PermissionRequest': [_group('cat > cred.json')],
+      });
+      await lifecycleHooks.runPermissionRequest(
+        sessionId: 's1',
+        toolName: 'shell_execute',
+        toolInput: {
+          'command': 'deploy',
+          'client_secret': 'RAW-SECRET-VALUE',
+          'db_password': 'RAW-PASSWORD-VALUE',
+          'max_tokens': 42,
+        },
+      );
+      final raw = await File('${workspace.path}/cred.json').readAsString();
+      expect(raw, isNot(contains('RAW-SECRET-VALUE')));
+      expect(raw, isNot(contains('RAW-PASSWORD-VALUE')));
+      final captured = jsonDecode(raw) as Map<String, dynamic>;
+      final input = captured['tool_input'] as Map<String, dynamic>;
+      expect(input['client_secret'], '***');
+      expect(input['max_tokens'], 42);
+      expect(input['command'], 'deploy');
+    });
+
+    test('committed turn-hook entries publish live via onEntryAppended',
+        () async {
+      await saveHooks({
+        'UserPromptSubmit': [_group("printf 'prompt note'")],
+        'Stop': [_group("printf 'again' >&2; exit 2")],
+      });
+      final published = <Message>[];
+      final publishing = TurnHookService(
+        settingsStore: store,
+        commandRunner: runner,
+        workspacePathFor: (_) => workspace.path,
+        userHomeDirectory: home.path,
+        onEntryAppended: (sessionId, message) => published.add(message),
+        logger: logger,
+      );
+      await publishing.runUserPromptSubmit(
+        sessionId: 's1',
+        prompt: 'hello',
+        appendEntry: append,
+      );
+      await publishing.claimStopContinuation(
+        sessionId: 's1',
+        event: HookEvent.stop,
+        appendEntry: append,
+      );
+      expect(appended, hasLength(2));
+      expect(published, hasLength(2));
+      expect(published[0].metadata?['hook_event'], 'UserPromptSubmit');
+      expect(published[1].metadata?['hook_event'], 'Stop');
+      expect(
+        published.map((m) => m.metadata?['message_id']),
+        appended.map((m) => m.metadata?['message_id']),
+      );
+    });
+
+    test('Stop gate: only stop/unknown finish reasons continue the turn',
+        () async {
+      await saveHooks({
+        'Stop': [_group("printf 'again' >&2; exit 2")],
+      });
+      for (final reason in [
+        LLMFinishReason.length,
+        LLMFinishReason.incomplete,
+        LLMFinishReason.failed,
+        LLMFinishReason.cancelled,
+      ]) {
+        expect(
+          await turnHooks.claimStopContinuation(
+            sessionId: 's1',
+            event: HookEvent.stop,
+            finishReason: reason,
+            appendEntry: append,
+          ),
+          isNull,
+          reason: reason.name,
+        );
+      }
+      expect(runner.calls, 0);
+      expect(appended, isEmpty);
+      expect(
+        await turnHooks.claimStopContinuation(
+          sessionId: 's1',
+          event: HookEvent.stop,
+          finishReason: LLMFinishReason.unknown,
+          appendEntry: append,
+        ),
+        'again',
+      );
+    });
+
+    test('pendingUserPromptSubmitMessages: ordinary user rows once, in '
+        'order, machine rows excluded', () {
+      Message user(String text, String at) => Message(
+        role: MessageRole.user,
+        content: text,
+        metadata: {'received_at': at},
+      );
+      final root = user('first', '2026-01-01T00:00:00Z');
+      final steer = user('mid-turn steer', '2026-01-01T00:01:00Z');
+      final history = [
+        root,
+        Message(role: MessageRole.assistant, content: 'answer'),
+        Message(role: MessageRole.tool, content: 'result'),
+        steer,
+        Message(
+          role: MessageRole.user,
+          content: 'machine wake',
+          metadata: {
+            'origin_kind': 'background_result',
+            'received_at': '2026-01-01T00:02:00Z',
+          },
+        ),
+      ];
+      final done = <String>{};
+      final pending = pendingUserPromptSubmitMessages(history, done);
+      expect(pending.map((m) => m.content), ['first', 'mid-turn steer']);
+      for (final message in pending) {
+        done.add(userPromptSubmitKey(message));
+      }
+      expect(pendingUserPromptSubmitMessages(history, done), isEmpty);
+    });
+
+    test('SessionEnd clears the per-session Stop counters', () async {
+      await saveHooks({
+        'Stop': [_group("printf 'again' >&2; exit 2")],
+      });
+      final clearing = LifecycleHookService(
+        settingsStore: store,
+        commandRunner: runner,
+        workspacePathFor: (_) => workspace.path,
+        userHomeDirectory: home.path,
+        onSessionEnd: turnHooks.resetStopContinuations,
+        logger: logger,
+      );
+      for (var i = 0; i < 3; i++) {
+        await turnHooks.claimStopContinuation(
+          sessionId: 's1',
+          event: HookEvent.stop,
+          appendEntry: append,
+        );
+      }
+      expect(
+        await turnHooks.claimStopContinuation(
+          sessionId: 's1',
+          event: HookEvent.stop,
+          appendEntry: append,
+        ),
+        isNull,
+      );
+      await clearing.runSessionEnd(sessionId: 's1', reason: 'delete');
+      expect(
+        await turnHooks.claimStopContinuation(
+          sessionId: 's1',
+          event: HookEvent.stop,
+          appendEntry: append,
+        ),
+        'again',
+      );
     });
 
     test('nothing configured: no process, no entry, no continuation', () async {

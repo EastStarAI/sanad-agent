@@ -54,9 +54,10 @@ summary; the three tool events run around individual tool calls; and
 - **`Notification`:** when the Agent waits for you — a permission,
   question, or secret request. It runs beside the conversation and its
   output is ignored; the message it receives carries no secret content.
-- **`SessionEnd`:** when a conversation is archived or deleted. It runs
-  beside the ending, its output is ignored, and it never blocks the
-  deletion. It does not run on an Agent restart or shutdown.
+- **`SessionEnd`:** when a conversation is deleted (archiving does not
+  trigger it yet). It runs beside the ending, its output is ignored, and
+  it never blocks the deletion. It does not run on an Agent restart or
+  shutdown.
 
 A hook is a command you configure yourself. Its output is not a user message.
 

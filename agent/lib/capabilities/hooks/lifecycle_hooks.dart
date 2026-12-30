@@ -21,6 +21,7 @@ class LifecycleHookService {
     HookCommandRunner? commandRunner,
     String? Function(String sessionId)? workspacePathFor,
     String? userHomeDirectory,
+    void Function(String sessionId)? onSessionEnd,
     Logger? logger,
   }) : _logger = logger ?? Logger('SessionStartHooks'),
        _loader =
@@ -28,7 +29,8 @@ class LifecycleHookService {
            HookSettingsLoader(settingsStore: settingsStore, logger: logger),
        _commandRunner = commandRunner ?? HookCommandRunner(logger: logger),
        _workspacePathFor = workspacePathFor,
-       _userHomeDirectory = userHomeDirectory;
+       _userHomeDirectory = userHomeDirectory,
+       _onSessionEnd = onSessionEnd;
 
   static const _redactor = SecretsRedactor();
 
@@ -46,6 +48,10 @@ class LifecycleHookService {
   final HookCommandRunner _commandRunner;
   final String? Function(String sessionId)? _workspacePathFor;
   final String? _userHomeDirectory;
+
+  /// Clears per-session hook state (the turn continuation counters) when a
+  /// conversation ends, so deleted sessions do not leak entries.
+  final void Function(String sessionId)? _onSessionEnd;
 
   /// Runs the PermissionRequest commands matching [toolName] beside the
   /// pending permission request. Output ignored; never throws.
@@ -118,25 +124,34 @@ class LifecycleHookService {
     required String sessionId,
     required String reason,
   }) async {
-    final workspacePath = _workspacePathFor?.call(sessionId)?.trim() ?? '';
-    final cwd = hookWorkingDirectory(workspacePath, _userHomeDirectory);
-    if (cwd == null) return;
-    await _run(
-      HookEvent.sessionEnd,
-      sessionId,
-      workspacePath,
-      cwd,
-      select: (groups) => [
-        for (final group in groups)
-          if (group.matchesKind(reason)) ...group.commands,
-      ],
-      payload: {
-        'session_id': sessionId,
-        'cwd': cwd,
-        'hook_event_name': HookEvent.sessionEnd.wireName,
-        'reason': reason,
-      },
-    );
+    // Everything stays inside the try: this runs unawaited beside a
+    // deletion, so even a filesystem error while resolving the working
+    // directory must not escape. Resolution is still synchronous before
+    // the first await, ahead of the row removal.
+    try {
+      _onSessionEnd?.call(sessionId);
+      final workspacePath = _workspacePathFor?.call(sessionId)?.trim() ?? '';
+      final cwd = hookWorkingDirectory(workspacePath, _userHomeDirectory);
+      if (cwd == null) return;
+      await _run(
+        HookEvent.sessionEnd,
+        sessionId,
+        workspacePath,
+        cwd,
+        select: (groups) => [
+          for (final group in groups)
+            if (group.matchesKind(reason)) ...group.commands,
+        ],
+        payload: {
+          'session_id': sessionId,
+          'cwd': cwd,
+          'hook_event_name': HookEvent.sessionEnd.wireName,
+          'reason': reason,
+        },
+      );
+    } catch (_) {
+      _logger.warning('SessionEnd hook skipped after an unexpected error.');
+    }
   }
 
   Future<void> _run(
