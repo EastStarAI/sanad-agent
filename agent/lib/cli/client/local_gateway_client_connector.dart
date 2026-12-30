@@ -57,6 +57,7 @@ class LocalGatewayClientConnector {
     Duration requestTimeout = const Duration(seconds: 15),
     bool autoReconnect = true,
     WebSocketConnector? connector,
+    bool forceDirectTransport = false,
   }) async {
     final client = LocalGatewayCliClient(
       gatewayUri: result.gatewayWsUri,
@@ -66,6 +67,7 @@ class LocalGatewayClientConnector {
       requestTimeout: requestTimeout,
       autoReconnect: autoReconnect,
       connector: connector,
+      forceDirectTransport: forceDirectTransport,
     );
 
     await client.connect();

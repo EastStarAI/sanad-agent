@@ -35,6 +35,7 @@ import 'session_restart_checkpoint_manager.dart';
 import 'session_stop_coordinator.dart';
 import 'session_metadata_resolver.dart';
 import 'session_creation_projector.dart';
+import 'conversation_hooks_gate.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_compact_admission.dart';
 import 'manual_compaction_reservation.dart';
@@ -772,13 +773,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           _steerAdmission.attachmentIdsFor(event, turnRequest);
       final steerActionable = steerRequestId != null &&
           (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty);
+      if (conversationHooksBlockedByCompaction(_compactingSessionOwners[event.sessionId], event.platformId, turnRequest)) {
+        _outcomePublisher.conversationHooksBusyRejected(event, requestId: steerRequestId);
+        return;
+      }
       if (_steerAdmission.admitAutoUnderManualOwner(
-        event: event,
-        turnRequest: turnRequest,
+        event: event, turnRequest: turnRequest,
         owner: _compactingSessionOwners[event.sessionId],
-        notice: activeRecoveryNotice,
-        draining: _controlledRestartDraining,
-        sessionManager: sessionManager,
+        notice: activeRecoveryNotice, draining: _controlledRestartDraining, sessionManager: sessionManager,
       )) {
         return;
       }
@@ -801,6 +803,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             _queueCoordinator.hasQueuedEvents(event.sessionId),
       );
       recordAdmissionTrace(trace, admissionWatch, disposition);
+      if (conversationHooksBlocked(disposition, event.platformId, turnRequest)) {
+        _outcomePublisher.conversationHooksBusyRejected(event, requestId: steerRequestId);
+        return;
+      }
       if (disposition == SessionInputDisposition.rejectSteerOnly) {
         _outcomePublisher.steerRejected(
           event: event,

@@ -214,6 +214,31 @@ class RemoteCliCommandHandler {
       return;
     }
 
+    // Conversation hooks are executable commands a local command line may
+    // set on this machine (Task 720); a remote relay must never carry
+    // `--settings` argv onto it, in either spelling.
+    if (request.argv.any(
+      (arg) => arg == '--settings' || arg.startsWith('--settings='),
+    )) {
+      _logger.warning(
+        'Refusing remote CLI execute carrying --settings: '
+        'request_id=${request.requestId}',
+      );
+      await emitEnvelope({
+        'type': 'error',
+        'request_id': request.requestId,
+        'device_id': request.deviceId,
+        'payload': {
+          'request_id': request.requestId,
+          'code': RemoteCliErrorCodes.invalidRequest,
+          'message':
+              '--settings conversation hooks can only be set by a local '
+              'sanad run command line.',
+        },
+      });
+      return;
+    }
+
     // Bounded metadata logging only: payloads, tokens, and prompt text NEVER enter logs
     _logger.info(
       'Admitting remote CLI execute: request_id=${request.requestId}, '

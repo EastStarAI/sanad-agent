@@ -129,8 +129,9 @@ class _GateRuntimeOrchestrator extends LocalRuntimeOrchestrator {
 
   @override
   Future<Map<String, dynamic>> buildSessionMetadata(
-    AgentTurnRequest request,
-  ) async {
+    AgentTurnRequest request, {
+    String? platformId,
+  }) async {
     final entered = this.entered;
     if (entered != null && !entered.isCompleted) {
       entered.complete();
@@ -139,7 +140,7 @@ class _GateRuntimeOrchestrator extends LocalRuntimeOrchestrator {
     }
     final error = failure;
     if (error != null) throw error;
-    return super.buildSessionMetadata(request);
+    return super.buildSessionMetadata(request, platformId: platformId);
   }
 }
 

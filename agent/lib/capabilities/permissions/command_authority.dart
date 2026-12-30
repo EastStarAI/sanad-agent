@@ -26,7 +26,14 @@ enum CommandAuthority {
 
   /// Turn metadata keys that grant or describe approval authority. Only an
   /// owner turn may carry them.
-  static const turnAuthorityKeys = {'allow_all_tools', 'permission_mode'};
+  static const turnAuthorityKeys = {
+    'allow_all_tools',
+    'permission_mode',
+    // Executable conversation hooks are owner-only by the stricter local
+    // CLI admission gate as well (Task 720); an unverified turn never
+    // carries the reserved key into its metadata.
+    'conversation_hooks',
+  };
 
   /// Raw filesystem targets are owner-only; a non-owner turn may only name a
   /// registered workspace, never a path it supplies itself. A client-supplied
