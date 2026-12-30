@@ -13,6 +13,7 @@ import 'package:test/test.dart';
 class _CapturingMcpRuntimeManager extends McpRuntimeManager {
   Map<String, String>? headers;
   Map<String, String>? environment;
+  McpServerConfig? capturedConfig;
 
   @override
   Future<
@@ -32,6 +33,7 @@ class _CapturingMcpRuntimeManager extends McpRuntimeManager {
   }) async {
     headers = resolvedHeaders;
     environment = resolvedEnvironment;
+    capturedConfig = serverConfig;
     return (
       success: true,
       error: null,
@@ -765,6 +767,374 @@ void main() {
         reason: 'Save drops secrets for changed arguments: $reason',
       );
     }
+  });
+
+  test('Save keeps a stored secret argument through an ordinary Advanced '
+      'JSON edit', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final ref = await secrets.put('argument-value');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'cli': {
+            'description': 'before',
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key', '<secret>'],
+            'secretArgs': {'2': ref},
+          },
+        },
+      }),
+    );
+    McpServerConfig stored() => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)['cli']
+          as Map<String, dynamic>,
+    );
+
+    final advanced = await runtime.readAdvancedMcpServer(
+      serverName: 'cli',
+      scope: 'global',
+    );
+    expect(advanced['json'], isNot(contains('argument-value')));
+    expect(advanced['json'], isNot(contains(ref)));
+    final document =
+        jsonDecode(advanced['json'] as String) as Map<String, dynamic>;
+    (document['mcpServers']['cli'] as Map<String, dynamic>)['description'] =
+        'after';
+    final input = jsonEncode(document);
+    final preview = await runtime.previewAdvancedMcpServer(
+      serverName: 'cli',
+      scope: 'global',
+      input: input,
+    );
+    await runtime.saveAdvancedMcpServer(
+      serverName: 'cli',
+      scope: 'global',
+      input: input,
+      baseRevision: advanced['base_revision'] as String,
+      previewRevision: preview['revision'] as String,
+    );
+
+    expect(stored().description, 'after');
+    expect(stored().secretArgs, {2: ref});
+    expect(secrets.resolve(ref), 'argument-value');
+    expect(settings.resolveArguments(stored()), [
+      'server.js',
+      '--api-key',
+      'argument-value',
+    ]);
+  });
+
+  test('a stored secret argument follows its flag through Save and refuses '
+      'a placeholder without it', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final apiRef = await secrets.put('api-value');
+    final tokenRef = await secrets.put('token-value');
+    final firstRef = await secrets.put('first-value');
+    final secondRef = await secrets.put('second-value');
+    final positionalRef = await secrets.put('positional-value');
+    final programRef = await secrets.put('program-value');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'cli': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key', '<secret>', '--token', '<secret>'],
+            'secretArgs': {'2': apiRef, '4': tokenRef},
+          },
+          'repeat': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key', '<secret>', '--api-key', '<secret>'],
+            'secretArgs': {'2': firstRef, '4': secondRef},
+          },
+          'positional': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '<secret>'],
+            'secretArgs': {'1': positionalRef},
+          },
+          'program': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key', '<secret>'],
+            'secretArgs': {'2': programRef},
+          },
+        },
+      }),
+    );
+    McpServerConfig stored(String name) => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)[name]
+          as Map<String, dynamic>,
+    );
+    Map<String, dynamic> draft(String name, List<String> args) => {
+      'name': name,
+      'transport': 'stdio',
+      'authType': 'none',
+      'command': 'node',
+      'args': args,
+    };
+
+    // Arguments before the flag are added, removed and reordered: the flag
+    // still holds the placeholder, so the stored reference follows it.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', [
+        'server.js',
+        '--verbose',
+        '--extra',
+        '1',
+        '--api-key',
+        '<secret>',
+        '--token',
+        '<secret>',
+      ]),
+    );
+    expect(stored('cli').secretArgs, {5: apiRef, 7: tokenRef});
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', [
+        'server.js',
+        '--token',
+        '<secret>',
+        '--api-key',
+        '<secret>',
+      ]),
+    );
+    expect(stored('cli').secretArgs, {2: tokenRef, 4: apiRef});
+    expect(settings.resolveArguments(stored('cli')), [
+      'server.js',
+      '--token',
+      'token-value',
+      '--api-key',
+      'api-value',
+    ]);
+
+    // Two flags with the same name keep their order.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('repeat', [
+        'server.js',
+        '--api-key',
+        '<secret>',
+        '--extra',
+        'x',
+        '--api-key',
+        '<secret>',
+      ]),
+    );
+    expect(stored('repeat').secretArgs, {2: firstRef, 6: secondRef});
+    expect(settings.resolveArguments(stored('repeat')), [
+      'server.js',
+      '--api-key',
+      'first-value',
+      '--extra',
+      'x',
+      '--api-key',
+      'second-value',
+    ]);
+
+    // An argument without a flag stays only at an unchanged position.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('positional', ['server.js', '<secret>']),
+    );
+    expect(stored('positional').secretArgs, {1: positionalRef});
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('positional', ['server.js', 'x', '<secret>']),
+      ),
+      throwsFormatException,
+    );
+    expect(stored('positional').secretArgs, {1: positionalRef});
+
+    // A newly typed value drops the stored one; the typed value is migrated
+    // into the vault and the old reference is removed.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', [
+        'server.js',
+        '--api-key',
+        'typed-value',
+        '--token',
+        '<secret>',
+      ]),
+    );
+    final afterTyped = stored('cli');
+    expect(afterTyped.secretArgs[4], tokenRef);
+    expect(afterTyped.secretArgs[2], isNot(apiRef));
+    expect(secrets.resolve(apiRef), isNull);
+    expect(secrets.resolve(afterTyped.secretArgs[2]), 'typed-value');
+
+    // Removing the flag and its placeholder drops the stored secret.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', ['server.js']),
+    );
+    expect(stored('cli').secretArgs, isEmpty);
+    expect(secrets.resolve(tokenRef), isNull);
+
+    // A changed program drops the old secret and refuses a leftover placeholder.
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('program', ['other.js', '--api-key', '<secret>']),
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          isNot(anyOf(contains('program-value'), contains('mcp-secret://'))),
+        ),
+      ),
+    );
+    expect(
+      stored('program').secretArgs,
+      {2: programRef},
+      reason: 'a refused save writes nothing',
+    );
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('program', ['other.js', '--api-key', 'fresh-value']),
+    );
+    final changed = stored('program');
+    expect(secrets.resolve(programRef), isNull);
+    expect(secrets.resolve(changed.secretArgs[2]), 'fresh-value');
+
+    // A brand-new server's placeholder finds no stored secret: it is refused
+    // instead of saved as a value.
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('fresh', ['server.js', '--api-key', '<secret>']),
+      ),
+      throwsFormatException,
+    );
+    expect(
+      ((jsonDecode(
+        File('${home.path}/mcp_config.json').readAsStringSync(),
+      ) as Map)['mcpServers'] as Map).containsKey('fresh'),
+      isFalse,
+    );
+  });
+
+  test('Test resolves a stored secret argument and never sends a placeholder '
+      'without it', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final ref = await secrets.put('stored-argument');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'cli': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key', '<secret>'],
+            'secretArgs': {'2': ref},
+          },
+        },
+      }),
+    );
+
+    await runtime.inspectMcpDraft(
+      serverName: 'cli',
+      scope: 'global',
+      draftConfig: {
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': 'node',
+        'args': ['server.js', '--api-key', '<secret>'],
+      },
+    );
+    expect(manager.capturedConfig, isNotNull);
+    expect(settings.resolveArguments(manager.capturedConfig!), [
+      'server.js',
+      '--api-key',
+      'stored-argument',
+    ]);
+
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'cli',
+        scope: 'global',
+        draftConfig: {
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['other.js', '--api-key', '<secret>'],
+        },
+      ),
+      throwsFormatException,
+    );
+    expect(
+      manager.capturedConfig,
+      isNull,
+      reason: 'a changed program sends neither the old secret nor the placeholder',
+    );
+
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'fresh',
+        scope: 'global',
+        draftConfig: {
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['server.js', '--api-key', '<secret>'],
+        },
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          isNot(anyOf(contains('stored-argument'), contains('mcp-secret://'))),
+        ),
+      ),
+    );
+    expect(manager.capturedConfig, isNull);
+
+    await runtime.inspectMcpDraft(
+      serverName: 'cli',
+      scope: 'global',
+      draftConfig: {
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': 'node',
+        'args': ['server.js', '--api-key', 'typed-value'],
+      },
+    );
+    expect(settings.resolveArguments(manager.capturedConfig!), [
+      'server.js',
+      '--api-key',
+      'typed-value',
+    ]);
   });
 
   test('draft inspection keeps entered credentials transient', () async {

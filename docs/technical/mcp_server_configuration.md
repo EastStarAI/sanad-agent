@@ -371,6 +371,17 @@ are cleaned after the write. The stored client identity and endpoints therefore
 survive an ordinary partial save and do not follow a different connector. A
 stored HTTPS connector is refused when the draft says HTTP.
 
+Stored secret arguments keep their reference across an ordinary edit under the
+same identity binding. The redacted `<secret>` placeholder follows its flag,
+not its position: the n-th occurrence of a flag keeps the n-th stored secret of
+that flag when the draft still holds the placeholder there, so ordinary
+arguments added, removed, or reordered before it change only the index. A
+secret argument with no flag keeps its reference only at an unchanged index.
+A changed program, a removed flag, or a newly typed value drops the old
+reference, and a save cleans it once no document names it. A placeholder with
+no stored secret is never saved or sent as a value: Save and Test refuse it
+with a bounded error naming the flag and asking for the value again.
+
 A saved sign-in is attached only to the address it was given for. The OAuth
 completion records the exact resource URI approved by the flow with the grant
 (`oauth.resourceUrl`), and the runtime compares it with the configured server

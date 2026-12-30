@@ -282,9 +282,9 @@ class WorkspaceMcpCoordinator {
       (entry) => entry.name.trim().toLowerCase() == serverKey,
     );
     final existing = existingIndex >= 0 ? servers[existingIndex] : null;
-    if (existing != null) {
-      server = _boundToStored(existing, server, normalizedConfig);
-    }
+    server = existing != null
+        ? _boundToStored(existing, server, normalizedConfig)
+        : bindMcpSecretArguments(server);
     // Only a completed flow names a binding, and it is applied after the
     // identity binding so a fresh grant always belongs to the new address.
     if (approvedOAuthResourceUrl != null) {
@@ -721,12 +721,9 @@ class WorkspaceMcpCoordinator {
       _stripOAuthResourceBinding(draft);
       server = McpServerConfig.fromJson({'name': serverName, ...draft});
       _requireNoSecretRefs(server);
-      if (existing != null) {
-        server = _boundToStored(existing, server, {
-          'name': serverName,
-          ...draft,
-        });
-      }
+      server = existing != null
+          ? _boundToStored(existing, server, {'name': serverName, ...draft})
+          : bindMcpSecretArguments(server);
       final transientBearer = secretMutations['bearer_token'];
       const McpConfigCodec().validate(
         server,
@@ -871,7 +868,7 @@ class WorkspaceMcpCoordinator {
     T? inherit<T>(String field, T? storedValue) =>
         states(field) ? null : storedValue;
     final bound = _sameConnectorIdentity(stored, draft, json)
-        ? draft.copyWith(
+        ? bindMcpSecretArguments(draft, stored: stored).copyWith(
             bearerTokenRef: stored.bearerTokenRef,
             secretEnv: {...stored.secretEnv, ...draft.secretEnv},
             secretHeaders: {...stored.secretHeaders, ...draft.secretHeaders},
@@ -887,7 +884,7 @@ class WorkspaceMcpCoordinator {
             oauthResourceIndicatorsSupported: inherit('resourceIndicatorsSupported', stored.oauthResourceIndicatorsSupported),
             tokenExpiry: inherit('tokenExpiry', stored.tokenExpiry),
           )
-        : draft;
+        : bindMcpSecretArguments(draft);
     return bound.copyWith(
       // Per-server preferences follow the name, not the connector identity.
       toolSelection: json.containsKey('toolSelection') ? null : stored.toolSelection,

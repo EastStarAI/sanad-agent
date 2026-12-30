@@ -348,6 +348,84 @@ String? executedMcpProgram(McpServerConfig config) {
   }
 }
 
+/// The redacted placeholder a stored secret argument keeps in its place.
+const String mcpSecretArgumentPlaceholder = '<secret>';
+
+bool _isArgumentFlag(String argument) =>
+    argument.startsWith('-') && argument.length > 1;
+
+/// Rebinds the stored secret arguments of [stored] to the placeholders of
+/// [draft] when both run the same program.
+///
+/// A stored secret follows its flag rather than its position: the n-th
+/// occurrence of a flag keeps the n-th stored secret of that flag while the
+/// draft still holds the placeholder there, so adding, removing, or reordering
+/// ordinary arguments before it only changes the index. A placeholder without
+/// a flag keeps a stored secret only at the same index. [stored] is null when
+/// the draft is another program, so no old value follows it. A placeholder
+/// with no stored secret is refused instead of being saved or sent as a value,
+/// asking the caller to enter the value again.
+McpServerConfig bindMcpSecretArguments(
+  McpServerConfig draft, {
+  McpServerConfig? stored,
+}) {
+  final storedByFlag = <String, List<String?>>{};
+  final storedUnflagged = <int, String>{};
+  if (stored != null) {
+    final occurrences = <String, int>{};
+    for (var i = 0; i < stored.args.length; i++) {
+      final argument = stored.args[i];
+      if (!_isArgumentFlag(argument)) continue;
+      final occurrence = occurrences[argument] =
+          (occurrences[argument] ?? 0) + 1;
+      final ref = i + 1 < stored.args.length ? stored.secretArgs[i + 1] : null;
+      final refs = storedByFlag[argument] ??= <String?>[];
+      while (refs.length < occurrence) {
+        refs.add(null);
+      }
+      if (ref != null) refs[occurrence - 1] = ref;
+    }
+    for (final entry in stored.secretArgs.entries) {
+      final index = entry.key;
+      if (index > 0 && _isArgumentFlag(stored.args[index - 1])) continue;
+      storedUnflagged[index] = entry.value;
+    }
+  }
+  final bound = <int, String>{};
+  final occurrences = <String, int>{};
+  for (var i = 0; i < draft.args.length; i++) {
+    final argument = draft.args[i];
+    if (_isArgumentFlag(argument)) {
+      final occurrence = occurrences[argument] =
+          (occurrences[argument] ?? 0) + 1;
+      if (i + 1 < draft.args.length &&
+          draft.args[i + 1] == mcpSecretArgumentPlaceholder) {
+        final refs = storedByFlag[argument];
+        final ref = refs != null && occurrence <= refs.length
+            ? refs[occurrence - 1]
+            : null;
+        if (ref == null) {
+          throw FormatException(
+            'A secret value for $argument is required; enter it again.',
+          );
+        }
+        bound[i + 1] = ref;
+      }
+      continue;
+    }
+    if (argument != mcpSecretArgumentPlaceholder) continue;
+    if (i > 0 && _isArgumentFlag(draft.args[i - 1])) continue;
+    final ref = storedUnflagged[i];
+    if (ref == null) {
+      throw const FormatException(
+        'A secret argument value is required; enter it again.',
+      );
+    }
+    bound[i] = ref;
+  }
+  return draft.copyWith(secretArgs: bound);
+}
+
 /// Returns true when two connector configs cannot share a live connection.
 bool isMcpConnectionConfigChanged(
   McpServerConfig oldConfig,
