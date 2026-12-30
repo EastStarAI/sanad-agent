@@ -269,8 +269,10 @@ class BackgroundTaskRestartReconciler {
       await _startWake(
         record.sessionId,
         'background-wake:${record.taskId}',
-        // A restart replay never announces again, whatever the origin was.
-        (record.attribution ?? WorkNotificationAttribution.user).silenced(),
+        // The stored origin decides: known attribution (e.g. the exact
+        // scheduled run) rides the wake so its end still decides exactly
+        // once; a task restored without attribution stays silent.
+        record.attribution ?? WorkNotificationAttribution.user.silenced(),
       );
     } catch (error) {
       _logger.warning(
@@ -361,11 +363,12 @@ class BackgroundTaskRestartReconciler {
   /// The live-task shape the delivery owner reads: identity and arguments.
   /// Nothing here owns a process or a cancellation; the task is already dead.
   BackgroundToolTask _carrier(BackgroundToolTaskRecord record) {
-    // Replay carrier: silenced so settlement never re-announces after a
-    // restart, and carrying the durable cancel reason so a user stop
-    // recovered here is still a stop, never a fresh completed task.
+    // Replay carrier: the stored attribution when the record knows the
+    // origin, otherwise silenced so a restart never re-announces what it
+    // cannot attribute. The durable cancel reason rides along so a user
+    // stop recovered here is still a stop, never a fresh completed task.
     final attribution =
-        (record.attribution ?? WorkNotificationAttribution.user).silenced();
+        record.attribution ?? WorkNotificationAttribution.user.silenced();
     return BackgroundToolTask(
       taskId: record.taskId,
       sessionId: record.sessionId,

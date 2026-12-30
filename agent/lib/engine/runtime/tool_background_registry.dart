@@ -141,12 +141,15 @@ class ToolBackgroundRegistry {
         runId: record.runId,
         workItemId: null,
         generation: record.generation,
-        attribution: record.attribution ?? WorkNotificationAttribution.user,
+        attribution:
+            record.attribution ??
+            WorkNotificationAttribution.user.silenced(),
         restoredReason: RunCancellationReason.values
             .where((reason) => reason.name == record.cancelReason)
             .firstOrNull,
       ),
-      attribution: record.attribution ?? WorkNotificationAttribution.user,
+      attribution:
+          record.attribution ?? WorkNotificationAttribution.user.silenced(),
       startedAt: record.createdAt,
       arguments: arguments,
       // Restored background approvals run detached from any turn work item.

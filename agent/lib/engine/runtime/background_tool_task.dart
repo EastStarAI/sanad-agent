@@ -106,8 +106,10 @@ class BackgroundToolTask {
     BackgroundToolTaskRecord record, {
     bool replay = false,
   }) {
+    // A restored record without attribution is silent; the stored record is
+    // the only origin a carrier may claim.
     final attribution =
-        record.attribution ?? WorkNotificationAttribution.user;
+        record.attribution ?? WorkNotificationAttribution.user.silenced();
     return BackgroundToolTask(
       taskId: record.taskId,
       sessionId: record.sessionId,
@@ -120,7 +122,7 @@ class BackgroundToolTask {
           runId: record.runId,
           workItemId: null,
           generation: record.generation,
-          attribution: record.attribution ?? WorkNotificationAttribution.user,
+          attribution: attribution,
           restoredReason: RunCancellationReason.values
               .where((reason) => reason.name == record.cancelReason)
               .firstOrNull,
