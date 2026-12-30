@@ -48,9 +48,13 @@ class SessionRecoveryCommandHandler {
 
     var forceEmitStopped = false;
     forceEmitStopped = _recovery.hasActiveNotice(sessionId);
+    final stopRequestId = event.payload['request_id']?.toString();
     await _orchestrator.requestStop(
       sessionId,
       forceEmitStopped: forceEmitStopped,
+      stopRequestId: stopRequestId == null || stopRequestId.isEmpty
+          ? null
+          : stopRequestId,
     );
   }
 

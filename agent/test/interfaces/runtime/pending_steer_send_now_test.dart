@@ -63,6 +63,7 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_control_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_turn_replay_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
@@ -70,6 +71,8 @@ import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
+
+import '../../support/in_memory_auth_manager.dart';
 
 class _GateTool extends BaseTool {
   final Completer<void> started = Completer<void>();
@@ -817,6 +820,108 @@ model_capabilities:
       ),
     );
     return Map<String, dynamic>.from(envelope['payload'] as Map);
+  }
+
+  Future<void> queueMessage({
+    required String requestId,
+    required String message,
+    UserAttachment? attachment,
+  }) async {
+    await orchestrator.handleEvent(
+      think(
+        requestId,
+        message: message,
+        queue: true,
+        attachmentIds: attachment == null ? const [] : [attachment.id],
+      ),
+    );
+    await waitFor(
+      () => runtime
+          .findAllWorkItems(sessionId)
+          .any(
+            (item) =>
+                item.requestId == requestId &&
+                item.state == SessionWorkState.queued,
+          ),
+      reason: 'queued message $requestId persisted',
+    );
+  }
+
+  Future<void> cliStop(String requestId) => orchestrator
+      .handleEvent(
+        GatewayEvent(
+          sessionId: sessionId,
+          platformId: 'cli_client',
+          type: 'stop',
+          message: Message(role: MessageRole.user, content: ''),
+          runId: requestId,
+          metadata: {
+            'command': 'stop',
+            'payload': {
+              'session_id': sessionId,
+              'request_id': requestId,
+            },
+          },
+        ),
+      )
+      .timeout(const Duration(seconds: 8));
+
+  Future<Message> completeRootTurn({
+    required String requestId,
+    required String message,
+  }) async {
+    await orchestrator.handleEvent(think(requestId, message: message));
+    await waitFor(
+      () =>
+          adapter.lastUserByCall.contains(message) &&
+          !orchestrator.isSessionBusy(sessionId),
+      reason: 'completed root turn',
+    );
+    return sessions.getMessages(sessionId).lastWhere(
+      (row) =>
+          row.role == MessageRole.user &&
+          MessageHistoryIdentity.read(row).requestId == requestId,
+    );
+  }
+
+  Future<Map<String, dynamic>> runReplayStopSource({
+    required String commandRequestId,
+    required Message target,
+    required String action,
+    String? message,
+  }) async {
+    final identity = MessageHistoryIdentity.read(target);
+    final envelopes = <Map<String, dynamic>>[];
+    final handler = SessionTurnReplayCommandHandler(
+      orchestrator: orchestrator,
+      sessionManager: sessions,
+      persistedState: runtime,
+      bridge: _EnvelopeBridge(),
+      attachmentStore: attachmentStore,
+      idleWaitTimeout: const Duration(seconds: 5),
+      idlePollInterval: const Duration(milliseconds: 10),
+    );
+    await handler.handle(
+      CanonicalEvent(
+        type: CanonicalEventTypes.sessionTurnReplay,
+        sessionId: sessionId,
+        payload: {
+          'session_id': sessionId,
+          'request_id': commandRequestId,
+          'target_request_id': identity.requestId ?? '',
+          'target_message_id': identity.messageId,
+          'target_turn_id': identity.turnId,
+          'expected_history_revision':
+              sessions.getSession(sessionId)?.historyRevision,
+          'action': action,
+          'message': ?message,
+          'confirmed_replay_unsafe': true,
+          'confirmed_drop_steers': false,
+        },
+      ),
+      (envelope) async => envelopes.add(envelope),
+    );
+    return envelopes.single['payload'] as Map<String, dynamic>;
   }
 
   test(
@@ -4989,347 +5094,679 @@ model_capabilities:
       );
     },
   );
-  // What Send now and Delete do on a session with no running turn after an
-  // outside stop (CLI stop, Retry, Edit): the owner decision keeps the
-  // waiting steer in place, so both actions must work without a live run.
-  group('outside stop keeps a pending steer actionable', () {
-    const shapes = ['text', 'both'];
 
-    String waitingText(String shape) =>
-        shape == 'text' ? 'Waiting text message' : 'Waiting both message';
-
-    Future<(Future<void>,)> startRunningTurn() async {
-      final rootTurn = orchestrator
-          .handleEvent(think('req-root-outside', message: 'Use gate tool'))
+  // Owner decision 715: a waiting message returns to the composer with its
+  // text and files on every stop without a known client owner (CLI stop,
+  // turn-replay Retry and Edit), exactly as after the app's own Stop, through
+  // the first-writer claim recovery the restart path already uses.
+  group('outside stop returns waiting messages to the composer', () {
+    Future<({Future<void> turn})> startGatedToolTurn(
+      String rootRequestId,
+    ) async {
+      final turn = orchestrator
+          .handleEvent(think(rootRequestId, message: 'Use gate tool'))
           .catchError((Object _) {});
       await gateTool.started.future.timeout(const Duration(seconds: 5));
-      return (rootTurn,);
+      return (turn: turn);
     }
 
-    Future<void> cliStop() => orchestrator
-        .handleEvent(
-          GatewayEvent(
-            sessionId: sessionId,
-            platformId: 'cli_client',
-            type: 'stop',
-            message: Message(role: MessageRole.user, content: ''),
-            runId: 'req-root-outside',
-            metadata: {
-              'command': 'stop',
-              'payload': {
-                'session_id': sessionId,
-                'request_id': 'stop-req-root-outside',
-              },
-            },
-          ),
-        )
-        .timeout(const Duration(seconds: 8));
-
-    Future<UserAttachment?> admitPending(String shape) async {
-      final requestId = 'req-wait-$shape';
-      final attachment = shape == 'text'
-          ? null
-          : await stageAttachment(
-              admissionId: requestId,
-              fileName: '$requestId.png',
-            );
-      await orchestrator.handleEvent(
-        think(
-          requestId,
-          message: waitingText(shape),
-          attachmentIds: attachment == null ? const [] : [attachment.id],
+    Future<List<Map<String, dynamic>>> sendStopRecoveryCommand({
+      required String type,
+      required Map<String, dynamic> payload,
+    }) async {
+      final envelopes = <Map<String, dynamic>>[];
+      await SessionControlCommandHandler(
+        orchestrator: orchestrator,
+        persistedState: runtime,
+      ).handle(
+        CanonicalEvent(
+          type: type,
+          sessionId: sessionId,
+          payload: {'session_id': sessionId, ...payload},
         ),
+        (envelope) async => envelopes.add(envelope),
       );
-      await waitFor(
-        () => runtime.pendingInputs.find(sessionId, requestId) != null,
-        reason: 'pending steer persisted',
-      );
-      return attachment;
+      return envelopes;
     }
 
-    Map<String, dynamic>? lastCanonical(String type) {
-      final entries = canonical(type);
-      return entries.isEmpty ? null : entries.last;
-    }
+    test(
+      'CLI stop returns one queued message with its file as a claimable recovery',
+      () async {
+        final rootTurn = (await startGatedToolTurn('req-root-cli-file')).turn;
+        final file = await stageAttachment(
+          admissionId: 'req-cli-file',
+          fileName: 'cli-file.png',
+        );
+        await queueMessage(
+          requestId: 'req-cli-file',
+          message: 'Queued with file',
+          attachment: file,
+        );
 
-    for (final shape in shapes) {
-      test('pending steer ($shape): Send now after a CLI stop runs one turn '
-          'with its files', () async {
-        final (rootTurn,) = await startRunningTurn();
-        final attachment = await admitPending(shape);
-
-        await cliStop();
+        await cliStop('stop-cli-file');
         await rootTurn.timeout(const Duration(seconds: 8));
 
-        final afterStop = runtime.pendingInputs.find(
-          sessionId,
-          'req-wait-$shape',
-        );
-        expect(afterStop, isNotNull, reason: 'the CLI stop keeps the row');
-        expect(afterStop!.state, PendingSteerState.pending);
         expect(
           adapter.lastUserByCall,
-          isNot(contains(waitingText(shape))),
+          isNot(contains('Queued with file')),
           reason: 'the stop never sends the waiting message itself',
         );
+        expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+        final recovery = canonical('session.stop_draft_recovery');
+        expect(recovery, hasLength(1));
+        expect(recovery.single['recovery_reason'], 'daemon_restart');
+        expect(recovery.single['claim_required'], isTrue);
+        expect(recovery.single['item_count'], 1);
+        expect(recovery.single['items'], isEmpty);
+        expect(recovery.single, isNot(contains('claimed_by')));
 
-        final callsBefore = adapter.calls;
-        await orchestrator
-            .sendPendingSteerNow(
-              sessionId: sessionId,
-              messageId: afterStop.messageId!,
-              requestId: 'cmd-now-$shape',
-            )
-            .timeout(const Duration(seconds: 10));
+        final outcome = runtime.pendingInputs.findUnacknowledgedForSession(
+          sessionId,
+        )!;
+        expect(outcome.stopRequestId, 'stop-cli-file');
+        expect(outcome.claimRequired, isTrue);
+        expect(outcome.items.map((item) => item.text).toList(), [
+          'Queued with file',
+        ]);
+        expect(outcome.items.single.source, 'queued');
+        final attachment = outcome.items.single.attachments.single;
+        expect(attachment.id, file.id);
+        expect(attachment.safeName, 'cli-file.png');
+        expect(attachment.mediaId, isNotEmpty);
+        expect(
+          runtime.workItems
+              .findByRequestId(sessionId, 'req-cli-file')!
+              .state,
+          SessionWorkState.cancelled,
+        );
 
-        await waitFor(
-          () =>
-              lastCanonical('session.pending_steer_send_now_result') != null &&
-              runtime.pendingInputs.find(sessionId, 'req-wait-$shape')?.state ==
-                  PendingSteerState.delivered &&
-              !orchestrator.isSessionBusy(sessionId),
-          reason: 'send now after the stop delivers',
+        final claimed = runtime.pendingInputs.claimStopOutcome(
+          sessionId: sessionId,
+          stopRequestId: 'stop-cli-file',
+          claimantId: 'claim-cli-file',
+        )!;
+        final claimedItems = (claimed.toPayload()['items'] as List)
+            .cast<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        expect(claimedItems.single['text'], 'Queued with file');
+        expect(
+          (claimedItems.single['attachments'] as List).single['attachment_id'],
+          file.id,
         );
         expect(
-          lastCanonical('session.pending_steer_send_now_result')!['outcome'],
-          'promoted',
+          runtime.pendingInputs.acknowledgeStopOutcome(
+            sessionId,
+            'stop-cli-file',
+            claimantId: 'claim-cli-file',
+          ),
+          isTrue,
         );
-        expect(adapter.calls, callsBefore + 1, reason: 'exactly one turn ran');
-        final promotedRow = adapter.providerRequests.last.lastWhere(
-          (message) => message.role == MessageRole.user,
-        );
-        expect(promotedRow.metadata?['request_id'], 'req-wait-$shape');
-        final rootRows = persistedMessages()
-            .where(
-              (message) =>
-                  message.role == MessageRole.user &&
-                  message.metadata?['request_id'] == 'req-wait-$shape',
-            )
-            .toList(growable: false);
-        expect(
-          rootRows,
-          hasLength(1),
-          reason: 'one root row for the waiting message',
-        );
-        expect(
-          rootRows.single.attachments.map((item) => item.id).toList(),
-          attachment == null ? isEmpty : [attachment.id],
-          reason: 'the promoted turn carries the staged file',
-        );
-      });
+        expect(historyPayload().containsKey('stop_draft_recovery'), isFalse);
+      },
+    );
 
-      test('pending steer ($shape): Delete after a CLI stop removes it once '
-          'and returns its content once', () async {
-        final (rootTurn,) = await startRunningTurn();
-        final attachment = await admitPending(shape);
+    test(
+      'CLI stop restores an earlier queued message before a later steer',
+      () async {
+        final rootTurn = (await startGatedToolTurn('req-root-cli-mixed')).turn;
+        await queueMessage(
+          requestId: 'req-cli-queued',
+          message: 'Queued first',
+        );
+        await orchestrator.handleEvent(
+          steer('req-cli-steer', message: 'Steered second'),
+        );
+        expect(
+          runtime.pendingInputs.find(sessionId, 'req-cli-steer')?.state,
+          PendingSteerState.pending,
+        );
 
-        await cliStop();
+        await cliStop('stop-cli-mixed');
         await rootTurn.timeout(const Duration(seconds: 8));
+        registerInMemoryAuthManager();
 
-        await orchestrator
-            .cancelPendingSteer(
-              sessionId: sessionId,
-              targetRequestId: 'req-wait-$shape',
-              commandRequestId: 'cmd-del-$shape',
-              recoveryOwnerToken: 'delete-token-$shape',
-            )
-            .timeout(const Duration(seconds: 8));
-        await waitFor(
-          () => lastCanonical('session.pending_steer_cancel_result') != null,
-          reason: 'cancel result published',
+        final reply = await sendStopRecoveryCommand(
+          type: CanonicalEventTypes.sessionStopRecoveryClaim,
+          payload: {
+            'stop_request_id': 'stop-cli-mixed',
+            'command_request_id': 'claim-cli-mixed',
+          },
         );
-        expect(
-          lastCanonical('session.pending_steer_cancel_result')!['outcome'],
-          'cancelled',
-        );
-        expect(
-          runtime.pendingInputs.find(sessionId, 'req-wait-$shape')!.state,
-          PendingSteerState.cancelled,
-        );
+        final items = reply.single['payload']['items'] as List;
+        expect(items.map((item) => item['text']), [
+          'Queued first',
+          'Steered second',
+        ]);
+      },
+    );
 
-        final recoveries = canonical('session.stop_draft_recovery');
-        expect(recoveries, hasLength(1), reason: 'the content comes back once');
-        expect(recoveries.single['recovery_reason'], 'pending_delete');
-        final items = recoveries.single['items'] as List;
-        expect(items, hasLength(1));
-        expect((items.single as Map)['text'], waitingText(shape));
-        final recoveredAttachments =
-            (items.single as Map)['attachments'] as List? ?? const [];
-        expect(
-          recoveredAttachments.map((item) => (item as Map)['attachment_id']),
-          attachment == null ? isEmpty : [attachment.id],
-        );
-
-        // A second Delete is a no-op: nothing is removed or returned again.
-        await orchestrator
-            .cancelPendingSteer(
-              sessionId: sessionId,
-              targetRequestId: 'req-wait-$shape',
-              commandRequestId: 'cmd-del2-$shape',
-              recoveryOwnerToken: 'delete-token-2-$shape',
-            )
-            .timeout(const Duration(seconds: 8));
-        await waitFor(
-          () => canonical('session.pending_steer_cancel_result').length == 2,
-          reason: 'second cancel result published',
-        );
-        expect(
-          canonical('session.pending_steer_cancel_result').last['outcome'],
-          'already_cancelled',
-        );
-        expect(canonical('session.stop_draft_recovery'), hasLength(1));
-        expect(adapter.lastUserByCall, isNot(contains(waitingText(shape))));
-      });
-    }
-
-    for (final action in ['retry', 'edit']) {
-      test(
-        'a $action stop keeps the pending steer and Delete still works',
-        () async {
-          final (rootTurn,) = await startRunningTurn();
-          await admitPending('both');
-
-          // Retry and Edit replay stop the active turn through this same call.
-          await orchestrator
-              .requestStop(sessionId)
-              .timeout(const Duration(seconds: 8));
-          await rootTurn.timeout(const Duration(seconds: 8));
-
-          final row = runtime.pendingInputs.find(sessionId, 'req-wait-both');
-          expect(row, isNotNull, reason: 'the $action stop keeps the row');
-          expect(row!.state, PendingSteerState.pending);
-          expect(adapter.lastUserByCall, isNot(contains(waitingText('both'))));
-
-          await orchestrator
-              .cancelPendingSteer(
-                sessionId: sessionId,
-                targetRequestId: 'req-wait-both',
-                commandRequestId: 'cmd-del-$action',
-              )
-              .timeout(const Duration(seconds: 8));
-          await waitFor(
-            () => lastCanonical('session.pending_steer_cancel_result') != null,
-            reason: 'cancel result published',
-          );
-          expect(
-            lastCanonical('session.pending_steer_cancel_result')!['outcome'],
-            'cancelled',
-          );
-        },
+    test('CLI stop returns two queued messages in order', () async {
+      final rootTurn = (await startGatedToolTurn('req-root-cli-two')).turn;
+      final firstFile = await stageAttachment(
+        admissionId: 'req-cli-two-1',
+        fileName: 'first.png',
       );
-    }
+      await queueMessage(
+        requestId: 'req-cli-two-1',
+        message: 'First queued',
+        attachment: firstFile,
+      );
+      await queueMessage(
+        requestId: 'req-cli-two-2',
+        message: 'Second queued',
+      );
 
-    test('Delete racing Send now has one winner', () async {
-      final (rootTurn,) = await startRunningTurn();
-      await admitPending('both');
-      await cliStop();
+      await cliStop('stop-cli-two');
       await rootTurn.timeout(const Duration(seconds: 8));
-      final pending = runtime.pendingInputs.find(sessionId, 'req-wait-both')!;
 
-      final send = orchestrator
-          .sendPendingSteerNow(
-            sessionId: sessionId,
-            messageId: pending.messageId!,
-            requestId: 'cmd-race-now',
-          )
-          .then((_) => 'send')
-          .catchError((Object _) => 'send-error');
-      final delete = orchestrator
-          .cancelPendingSteer(
-            sessionId: sessionId,
-            targetRequestId: 'req-wait-both',
-            commandRequestId: 'cmd-race-delete',
-            recoveryOwnerToken: 'race-delete-token',
-          )
-          .then((_) => 'delete')
-          .catchError((Object _) => 'delete-error');
-      await Future.wait([send, delete]).timeout(const Duration(seconds: 15));
-
-      await waitFor(
-        () =>
-            lastCanonical('session.pending_steer_send_now_result') != null &&
-            lastCanonical('session.pending_steer_cancel_result') != null,
-        reason: 'both commands answered',
-      );
-      final sendOutcome = lastCanonical(
-        'session.pending_steer_send_now_result',
-      )!['outcome'];
-      final deleteOutcome = lastCanonical(
-        'session.pending_steer_cancel_result',
-      )!['outcome'];
-      final rowState = runtime.pendingInputs
-          .find(sessionId, 'req-wait-both')!
-          .state;
-      if (rowState == PendingSteerState.delivered) {
-        expect(sendOutcome, 'promoted');
-        expect(deleteOutcome, isNot('cancelled'));
-        expect(canonical('session.stop_draft_recovery'), isEmpty);
-        // The promoted message runs a turn of its own; let it end before the
-        // teardown closes the database under it.
-        await waitFor(
-          () => !orchestrator.isSessionBusy(sessionId),
-          reason: 'the promoted turn ended',
-        );
-      } else {
-        expect(rowState, PendingSteerState.cancelled);
-        expect(deleteOutcome, 'cancelled');
-        expect(sendOutcome, isNot('promoted'));
-        expect(adapter.lastUserByCall, isNot(contains(waitingText('both'))));
-        expect(canonical('session.stop_draft_recovery'), hasLength(1));
+      for (final text in ['First queued', 'Second queued']) {
+        expect(adapter.lastUserByCall, isNot(contains(text)));
       }
+      final recovery = canonical('session.stop_draft_recovery');
+      expect(recovery, hasLength(1));
+      expect(recovery.single['claim_required'], isTrue);
+      expect(recovery.single['item_count'], 2);
+      expect(recovery.single['items'], isEmpty);
+
+      final outcome = runtime.pendingInputs.findUnacknowledgedForSession(
+        sessionId,
+      )!;
+      expect(outcome.items.map((item) => item.text).toList(), [
+        'First queued',
+        'Second queued',
+      ]);
+      expect(outcome.items.map((item) => item.source).toSet(), {'queued'});
+      expect(
+        outcome.items.first.attachments.single.id,
+        firstFile.id,
+      );
+      expect(outcome.items.last.attachments, isEmpty);
+
+      final claimed = runtime.pendingInputs.claimStopOutcome(
+        sessionId: sessionId,
+        stopRequestId: 'stop-cli-two',
+        claimantId: 'claim-cli-two',
+      )!;
+      final claimedItems = (claimed.toPayload()['items'] as List)
+          .cast<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      expect(claimedItems.map((item) => item['text']).toList(), [
+        'First queued',
+        'Second queued',
+      ]);
+      expect(
+        runtime.pendingInputs.acknowledgeStopOutcome(
+          sessionId,
+          'stop-cli-two',
+          claimantId: 'claim-cli-two',
+        ),
+        isTrue,
+      );
     });
 
-    test('Delete of an older waiting row while a newer run is active', () async {
-      final (rootTurn,) = await startRunningTurn();
-      await admitPending('both');
-      await cliStop();
-      await rootTurn.timeout(const Duration(seconds: 8));
+    test(
+      'CLI stop returns pending and queued messages in order with their files',
+      () async {
+        final rootTurn = (await startGatedToolTurn('req-root-cli-pending')).turn;
+        final pendingFile = await stageAttachment(
+          admissionId: 'req-cli-pending',
+          fileName: 'pending.png',
+        );
+        final queuedFile = await stageAttachment(
+          admissionId: 'req-cli-queued',
+          fileName: 'queued.png',
+        );
+        runtime.pendingInputs.insertPending(
+          sessionId: sessionId,
+          requestId: 'req-cli-pending',
+          runId: 'run-gated-cli',
+          generation: 1,
+          text: 'Pending first',
+          receivedAt: DateTime.utc(2026, 12, 1, 9),
+          attachmentIds: [pendingFile.id],
+        );
+        await queueMessage(
+          requestId: 'req-cli-queued',
+          message: 'Queued second',
+          attachment: queuedFile,
+        );
 
-      // A newer turn is active and still waiting on its provider response.
-      final secondGate = Completer<void>();
-      adapter.responseGates['Second running prompt'] = secondGate;
-      final secondTurn = orchestrator
-          .handleEvent(
-            think('req-root-second', message: 'Second running prompt'),
-          )
-          .catchError((Object _) {});
-      await waitFor(
-        () => adapter.responseGateEntered['Second running prompt'] != null,
-        reason: 'the newer run is active',
+        await cliStop('stop-cli-pending-queued');
+        await rootTurn.timeout(const Duration(seconds: 8));
+
+        final outcome = runtime.pendingInputs.findUnacknowledgedForSession(
+          sessionId,
+        )!;
+        expect(outcome.items.map((item) => item.text).toList(), [
+          'Pending first',
+          'Queued second',
+        ]);
+        expect(outcome.items.map((item) => item.source).toList(), [
+          'pending_steer',
+          'queued',
+        ]);
+        expect(
+          outcome.items.first.attachments.single.id,
+          pendingFile.id,
+        );
+        expect(
+          outcome.items.last.attachments.single.id,
+          queuedFile.id,
+        );
+        expect(
+          runtime.pendingInputs.find(sessionId, 'req-cli-pending')!.state,
+          PendingSteerState.recovered,
+        );
+        expect(
+          runtime
+              .findAllWorkItems(sessionId)
+              .firstWhere((item) => item.requestId == 'req-cli-queued')
+              .state,
+          SessionWorkState.cancelled,
+        );
+        expect(adapter.lastUserByCall, isNot(contains('Pending first')));
+        expect(adapter.lastUserByCall, isNot(contains('Queued second')));
+      },
+    );
+
+    test('two Clients claim an outside-stop recovery once', () async {
+      final rootTurn = (await startGatedToolTurn('req-root-two-clients')).turn;
+      final file = await stageAttachment(
+        admissionId: 'req-two-clients',
+        fileName: 'two-clients.png',
       );
-      await adapter.responseGateEntered['Second running prompt']!.future
-          .timeout(const Duration(seconds: 8));
+      await queueMessage(
+        requestId: 'req-two-clients',
+        message: 'Claimed queued text',
+        attachment: file,
+      );
+      await cliStop('stop-cli-two-clients');
+      await rootTurn.timeout(const Duration(seconds: 8));
+      registerInMemoryAuthManager();
 
+      final firstClient = await sendStopRecoveryCommand(
+        type: CanonicalEventTypes.sessionStopRecoveryClaim,
+        payload: const {
+          'stop_request_id': 'stop-cli-two-clients',
+          'command_request_id': 'client-a-claim',
+        },
+      );
+      final secondClient = await sendStopRecoveryCommand(
+        type: CanonicalEventTypes.sessionStopRecoveryClaim,
+        payload: const {
+          'stop_request_id': 'stop-cli-two-clients',
+          'command_request_id': 'client-b-claim',
+        },
+      );
+
+      expect(firstClient, hasLength(1));
+      expect(secondClient, isEmpty);
+      final payload = Map<String, dynamic>.from(
+        firstClient.single['payload'] as Map,
+      );
+      expect(payload['claim_required'], isFalse);
+      expect(payload['claimed_by'], 'client-a-claim');
+      final items = (payload['items'] as List)
+          .cast<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      expect(items.single['text'], 'Claimed queued text');
+      expect(
+        (items.single['attachments'] as List).single['attachment_id'],
+        file.id,
+      );
+
+      await sendStopRecoveryCommand(
+        type: CanonicalEventTypes.sessionStopRecoveryAck,
+        payload: const {
+          'stop_request_id': 'stop-cli-two-clients',
+          'claimant_id': 'client-b-claim',
+        },
+      );
+      expect(
+        runtime.pendingInputs
+            .findStopOutcome('stop-cli-two-clients')!
+            .isAcknowledged,
+        isFalse,
+      );
+      await sendStopRecoveryCommand(
+        type: CanonicalEventTypes.sessionStopRecoveryAck,
+        payload: const {
+          'stop_request_id': 'stop-cli-two-clients',
+          'claimant_id': 'client-a-claim',
+        },
+      );
+      expect(
+        runtime.pendingInputs
+            .findStopOutcome('stop-cli-two-clients')!
+            .isAcknowledged,
+        isTrue,
+      );
+      expect(
+        runtime.pendingInputs.findUnacknowledgedForSession(sessionId),
+        isNull,
+      );
+    });
+
+    test(
+      'a closed Client claims an outside-stop recovery after an Agent restart',
+      () async {
+        final rootTurn = (await startGatedToolTurn('req-root-restart-open')).turn;
+        final file = await stageAttachment(
+          admissionId: 'req-restart-open',
+          fileName: 'restart-open.png',
+        );
+        await queueMessage(
+          requestId: 'req-restart-open',
+          message: 'Reopened queued text',
+          attachment: file,
+        );
+        await cliStop('stop-cli-restart-open');
+        await rootTurn.timeout(const Duration(seconds: 8));
+
+        final restarted = PersistedRuntimeStateRepository.fromState(
+          state,
+          attachmentStore: attachmentStore,
+        );
+        expect(
+          restarted.pendingInputs.reconcileAfterRestart(),
+          isEmpty,
+          reason: 'restart must not lose or duplicate the outside-stop outcome',
+        );
+        final history = SessionQueryHandler(
+          sessionManager: sessions,
+          bridge: _EnvelopeBridge(),
+          persistedState: restarted,
+        ).buildHistoryEnvelope(
+          CanonicalEvent(
+            type: CanonicalEventTypes.getSessionHistory,
+            sessionId: sessionId,
+            payload: const {'request_id': 'reopen-after-restart'},
+          ),
+        );
+        final historyPayloadMap = Map<String, dynamic>.from(
+          history['payload'] as Map,
+        );
+        final marker = Map<String, dynamic>.from(
+          historyPayloadMap['stop_draft_recovery'] as Map,
+        );
+        expect(marker['stop_request_id'], 'stop-cli-restart-open');
+        expect(marker['claim_required'], isTrue);
+        expect(marker['item_count'], 1);
+        expect(marker['items'], isEmpty);
+        expect(marker, isNot(contains('claimed_by')));
+
+        final claimed = restarted.pendingInputs.claimStopOutcome(
+          sessionId: sessionId,
+          stopRequestId: 'stop-cli-restart-open',
+          claimantId: 'reopened-client-claim',
+        )!;
+        final claimedItem = Map<String, dynamic>.from(
+          (claimed.toPayload()['items'] as List).single as Map,
+        );
+        expect(claimedItem['text'], 'Reopened queued text');
+        expect(
+          (claimedItem['attachments'] as List).single['attachment_id'],
+          file.id,
+        );
+        expect(
+          restarted.pendingInputs.claimStopOutcome(
+            sessionId: sessionId,
+            stopRequestId: 'stop-cli-restart-open',
+            claimantId: 'other-client-claim',
+          ),
+          isNull,
+        );
+        expect(
+          restarted.pendingInputs.acknowledgeStopOutcome(
+            sessionId,
+            'stop-cli-restart-open',
+            claimantId: 'reopened-client-claim',
+          ),
+          isTrue,
+        );
+        final afterAck = SessionQueryHandler(
+          sessionManager: sessions,
+          bridge: _EnvelopeBridge(),
+          persistedState: restarted,
+        ).buildHistoryEnvelope(
+          CanonicalEvent(
+            type: CanonicalEventTypes.getSessionHistory,
+            sessionId: sessionId,
+            payload: const {'request_id': 'reopen-after-ack'},
+          ),
+        );
+        expect(
+          Map<String, dynamic>.from(afterAck['payload'] as Map)
+              .containsKey('stop_draft_recovery'),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      "the app's own Stop keeps its owner-token recovery and never claims",
+      () async {
+        final rootTurn = (await startGatedToolTurn('req-root-app-stop')).turn;
+        final file = await stageAttachment(
+          admissionId: 'req-app-stop',
+          fileName: 'app-stop.png',
+        );
+        await queueMessage(
+          requestId: 'req-app-stop',
+          message: 'App stop queued',
+          attachment: file,
+        );
+
+        await orchestrator
+            .handleEvent(
+              GatewayEvent(
+                sessionId: sessionId,
+                platformId: 'app_client',
+                type: 'stop',
+                message: Message(role: MessageRole.user, content: ''),
+                runId: 'stop-app-owner',
+                metadata: {
+                  'command': 'stop',
+                  'payload': {
+                    'session_id': sessionId,
+                    'request_id': 'stop-app-owner',
+                    'recovery_owner_token': 'owner-app-stop',
+                  },
+                },
+              ),
+            )
+            .timeout(const Duration(seconds: 8));
+        await rootTurn.timeout(const Duration(seconds: 8));
+
+        final recovery = canonical('session.stop_draft_recovery');
+        expect(recovery, hasLength(1));
+        expect(recovery.single['recovery_reason'], 'user_stop');
+        expect(recovery.single['claim_required'], isFalse);
+        expect(recovery.single, isNot(contains('claimed_by')));
+        expect(
+          jsonEncode(recovery.single),
+          isNot(contains('owner-app-stop')),
+          reason: 'the owner token never leaves the daemon',
+        );
+        final items = (recovery.single['items'] as List)
+            .cast<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        expect(items.single['text'], 'App stop queued');
+        expect(
+          (items.single['attachments'] as List).single['attachment_id'],
+          file.id,
+        );
+
+        expect(
+          runtime.pendingInputs.claimStopOutcome(
+            sessionId: sessionId,
+            stopRequestId: 'stop-app-owner',
+            claimantId: 'not-owner-claim',
+          ),
+          isNull,
+          reason: 'the app Stop is not a claim-required recovery',
+        );
+        expect(
+          orchestrator.acknowledgeStopRecovery(
+            sessionId,
+            'stop-app-owner',
+            recoveryOwnerToken: 'wrong-owner',
+          ),
+          isFalse,
+        );
+        expect(
+          orchestrator.acknowledgeStopRecovery(
+            sessionId,
+            'stop-app-owner',
+            recoveryOwnerToken: 'owner-app-stop',
+          ),
+          isTrue,
+        );
+        expect(historyPayload().containsKey('stop_draft_recovery'), isFalse);
+      },
+    );
+
+    for (final action in ['retry', 'edit']) {
+      for (final shape in ['one_file', 'two']) {
+        test(
+          '$action replay returns ${shape == 'one_file' ? 'one queued message with its file' : 'two queued messages'} to the composer',
+          () async {
+            final earlier = await completeRootTurn(
+              requestId: 'req-earlier-$action-$shape',
+              message: 'Earlier $action $shape',
+            );
+            final prompt = 'Gated replay $action $shape';
+            adapter.responseGates[prompt] = Completer<void>();
+            final rootTurn = orchestrator
+                .handleEvent(
+                  think('req-gated-$action-$shape', message: prompt),
+                )
+                .catchError((Object _) {});
+            await waitFor(
+              () => adapter.responseGateEntered[prompt]?.isCompleted == true,
+              reason: 'provider call gated',
+            );
+            final file = await stageAttachment(
+              admissionId: 'req-$action-$shape-q1',
+              fileName: '$action-$shape.png',
+            );
+            await queueMessage(
+              requestId: 'req-$action-$shape-q1',
+              message: 'First $action $shape',
+              attachment: file,
+            );
+            if (shape == 'two') {
+              await queueMessage(
+                requestId: 'req-$action-$shape-q2',
+                message: 'Second $action $shape',
+              );
+            }
+            final queuedTexts = shape == 'one_file'
+                ? ['First $action $shape']
+                : ['First $action $shape', 'Second $action $shape'];
+            final replacementText = action == 'edit'
+                ? 'Edited $action $shape'
+                : 'Earlier $action $shape';
+            final commandRequestId = 'cmd-$action-$shape';
+            final release = Future<void>.delayed(
+              const Duration(milliseconds: 25),
+              adapter.releaseResponseGates,
+            );
+            final result = await runReplayStopSource(
+              commandRequestId: commandRequestId,
+              target: earlier,
+              action: action,
+              message: action == 'edit' ? replacementText : null,
+            );
+            await release;
+            expect(result['outcome'], 'accepted');
+            await rootTurn.timeout(const Duration(seconds: 8));
+            await waitFor(
+              () =>
+                  adapter.lastUserByCall.last == replacementText &&
+                  !orchestrator.isSessionBusy(sessionId),
+              reason: 'replacement turn ran',
+            );
+            for (final text in queuedTexts) {
+              expect(
+                adapter.lastUserByCall,
+                isNot(contains(text)),
+                reason: 'the recovered text never joins the replacement',
+              );
+            }
+
+            final recovery = canonical('session.stop_draft_recovery');
+            expect(recovery, hasLength(1));
+            expect(recovery.single['recovery_reason'], 'daemon_restart');
+            expect(recovery.single['claim_required'], isTrue);
+            expect(recovery.single['item_count'], queuedTexts.length);
+            expect(recovery.single['items'], isEmpty);
+            final outcome = runtime.pendingInputs
+                .findUnacknowledgedForSession(sessionId)!;
+            expect(outcome.stopRequestId, commandRequestId);
+            expect(
+              outcome.items.map((item) => item.text).toList(),
+              queuedTexts,
+            );
+            expect(
+              outcome.items.map((item) => item.source).toSet(),
+              {'queued'},
+            );
+            expect(outcome.items.first.attachments.single.id, file.id);
+
+            final claimed = runtime.pendingInputs.claimStopOutcome(
+              sessionId: sessionId,
+              stopRequestId: commandRequestId,
+              claimantId: 'claim-$action-$shape',
+            );
+            expect(claimed, isNotNull);
+            expect(
+              claimed!.items.map((item) => item.text).toList(),
+              queuedTexts,
+            );
+            expect(
+              runtime.pendingInputs.acknowledgeStopOutcome(
+                sessionId,
+                commandRequestId,
+                claimantId: 'claim-$action-$shape',
+              ),
+              isTrue,
+            );
+          },
+        );
+      }
+    }
+
+    test('a waiting row without a live run can still be deleted once', () async {
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-idle-waiting',
+        runId: 'run-gone',
+        generation: 2,
+        text: 'Idle waiting text',
+        receivedAt: DateTime.utc(2026, 12, 1, 10),
+      );
       await orchestrator
           .cancelPendingSteer(
             sessionId: sessionId,
-            targetRequestId: 'req-wait-both',
-            commandRequestId: 'cmd-del-older',
-            recoveryOwnerToken: 'older-delete-token',
+            targetRequestId: 'req-idle-waiting',
+            commandRequestId: 'cmd-idle-waiting-delete',
           )
           .timeout(const Duration(seconds: 8));
       await waitFor(
-        () => lastCanonical('session.pending_steer_cancel_result') != null,
-        reason: 'cancel result published',
-      );
-
-      // Characterized, not repaired: the newer active run's identity is passed
-      // to the cancel, so the older row is rejected as stale_owner and nothing
-      // is returned. Repairing it would change outcomes pinned by other tests,
-      // so it belongs to the queued-message redesign.
-      expect(
-        lastCanonical('session.pending_steer_cancel_result')!['outcome'],
-        'stale_owner',
+        () => canonical(
+          'session.pending_steer_cancel_result',
+        ).any((result) => result['outcome'] == 'cancelled'),
+        reason: 'waiting row cancelled without a live run',
       );
       expect(
-        runtime.pendingInputs.find(sessionId, 'req-wait-both')!.state,
-        PendingSteerState.pending,
+        runtime.pendingInputs.find(sessionId, 'req-idle-waiting')!.state,
+        PendingSteerState.cancelled,
       );
-      expect(canonical('session.stop_draft_recovery'), isEmpty);
-      expect(orchestrator.isSessionBusy(sessionId), isTrue);
-
-      secondGate.complete();
-      await secondTurn.timeout(const Duration(seconds: 8));
     });
   });
 }

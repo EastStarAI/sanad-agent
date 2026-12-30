@@ -130,10 +130,10 @@ class SessionExecutionStateCoordinator {
   /// Exposes the extracted atomic Stop/pending-delete recovery capture owner.
   StopDraftRecoveryCapture get stopDraftRecovery => _stopDraftRecovery;
 
-  StopRecoveryOutcome captureStopRecovery({
+  StopRecoveryOutcome? captureStopRecovery({
     required String sessionId,
     required String stopRequestId,
-    required String recoveryOwnerToken,
+    String? recoveryOwnerToken,
   }) => _stopDraftRecovery.capture(
     sessionId: sessionId,
     stopRequestId: stopRequestId,

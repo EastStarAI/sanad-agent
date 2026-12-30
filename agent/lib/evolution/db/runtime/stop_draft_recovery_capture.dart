@@ -74,21 +74,33 @@ class StopDraftRecoveryCapture {
        _attachmentStore = attachmentStore,
        _recomputeExecution = recomputeExecution;
 
-  StopRecoveryOutcome capture({
+  StopRecoveryOutcome? capture({
     required String sessionId,
     required String stopRequestId,
-    required String recoveryOwnerToken,
+    String? recoveryOwnerToken,
   }) {
+    final token = recoveryOwnerToken;
+    final ownerOwned = token != null && token.isNotEmpty;
     final pendingInputs = _pendingInputs;
     if (pendingInputs == null) {
-      return StopRecoveryOutcome(
-        sessionId: sessionId,
-        stopRequestId: stopRequestId,
-        items: const [],
-        createdAt: DateTime.now().toUtc(),
-      );
+      return ownerOwned
+          ? StopRecoveryOutcome(
+              sessionId: sessionId,
+              stopRequestId: stopRequestId,
+              items: const [],
+              createdAt: DateTime.now().toUtc(),
+            )
+          : null;
     }
     return _state.transaction((tx) {
+      // Repeated delivery of one stop id must not capture a second time.
+      final existing = pendingInputs.findStopOutcome(
+        stopRequestId,
+        transaction: tx,
+      );
+      if (existing != null) {
+        return existing.sessionId == sessionId ? existing : null;
+      }
       final pending = pendingInputs.recoverPendingForStop(
         sessionId,
         transaction: tx,
@@ -126,11 +138,25 @@ class StopDraftRecoveryCapture {
         transaction: tx,
       );
       _recomputeExecution(sessionId, tx);
+      // An outside stop with nothing waiting writes no outcome; the app's own
+      // Stop keeps its existing empty owner outcome.
+      if (!ownerOwned) {
+        if (items.isEmpty) return null;
+        // Queued messages and pending steers can arrive interleaved.
+        if (pending.isNotEmpty && queued.isNotEmpty) {
+          items.sort((a, b) {
+            final byTime = a.receivedAt.compareTo(b.receivedAt);
+            return byTime == 0 ? a.requestId.compareTo(b.requestId) : byTime;
+          });
+        }
+      }
       return pendingInputs.saveStopOutcome(
         sessionId: sessionId,
         stopRequestId: stopRequestId,
         items: items,
-        recoveryOwnerToken: recoveryOwnerToken,
+        recoveryReason: ownerOwned ? 'user_stop' : 'daemon_restart',
+        claimRequired: !ownerOwned,
+        recoveryOwnerToken: ownerOwned ? token : null,
         transaction: tx,
       );
     });
