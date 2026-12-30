@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
+import 'package:sanad_agent/core/provider_runtime/terminal_failure_record.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
@@ -188,8 +189,6 @@ class SessionTurnExecutor {
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
         rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
-    if (content.isEmpty && !hasAttachments && !machineContinuation) return;
-
     final trace = TurnStageTrace.current;
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
     _sessionGenerations[event.sessionId] = generation;
@@ -329,6 +328,19 @@ class SessionTurnExecutor {
             agentRunner.runStartTime = persistedWork.createdAt;
           }
         }
+      }
+
+      // Nothing to send closes as a durable failed turn, never silently.
+      if (content.isEmpty && !hasAttachments && !machineContinuation) {
+        throw RuntimeTurnFailed(
+          event.sessionId,
+          TerminalFailureRecord.nothingToSend(
+            sessionId: event.sessionId,
+            requestId: turnRequest.requestId ?? '',
+            runId: runId,
+            workItemId: activeRun.workItemId,
+          ),
+        );
       }
 
       final fullContent = StringBuffer();

@@ -356,7 +356,18 @@ on every result-saving path, including while a background task row is live; an
 unresolved wait is preserved. Startup removes any checkpoint whose result is
 already in history before reconciliation or recovery, so an older crash's
 leftover answer is never resumed again. Only a cancelled unanswered wait uses
-the status-checked unresolved delete.
+the status-checked unresolved delete. A wait that ends by its time limit
+instead settles through the same status-checked claim the answer uses
+(`awaiting_permission` with no stored decision becomes `decision_ready`
+carrying the timed-out decision): the result transaction removes that row on
+the live path, a stop between the claim and the delivery leaves startup
+resume to deliver the timed-out outcome exactly once, and a question or
+secret whose durable task deadline passed while the Agent was off is settled
+the same way at startup. Whichever of answer or time limit claims the row
+first owns it; the loser changes nothing. Recovered timeouts also use the
+permission-resolution event to close the card on Clients. A Client that missed
+the startup broadcast gets `ALREADY_RESOLVED` and a resolution event when it
+tries to answer the same recently settled request.
 
 An unresolved suspended checkpoint that matches every currently executing tool
 call is authoritative evidence that the turn is waiting for user input.

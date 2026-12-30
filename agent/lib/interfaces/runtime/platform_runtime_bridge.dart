@@ -493,6 +493,35 @@ class PlatformRuntimeBridge {
     return true;
   }
 
+  /// Publishes a recovered timeout even though there is no live waiter.
+  Future<void> publishRestoredTimeout({
+    required String requestId,
+    required String sessionId,
+    required String toolName,
+    required Map<String, dynamic> decision,
+  }) async {
+    // Let a stale Client's late answer trigger the usual already-resolved
+    // event: it may have missed the timeout broadcast during startup.
+    _resolvedPermissions.remember(requestId, decision, sessionId: sessionId);
+    final origin = _sessionOrigins[sessionId];
+    try {
+      await _resolutions.emit(
+        sessionId: sessionId,
+        requestId: requestId,
+        outcome: 'timed_out',
+        delivery: _resolutions.deliveryForOrigin(origin, requestId: requestId),
+        origin: origin,
+        toolName: toolName,
+      );
+    } catch (error, stackTrace) {
+      _logger.warning(
+        'Could not publish a recovered timeout.',
+        error,
+        stackTrace,
+      );
+    }
+  }
+
   Future<String> executePlatformTool({
     required String sessionId,
     required Map<String, dynamic> payload,

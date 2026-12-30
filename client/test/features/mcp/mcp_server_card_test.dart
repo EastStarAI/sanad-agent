@@ -48,6 +48,7 @@ void main() {
   }
 
   test('a missing secret argument maps to its own localized copy', () async {
+    // The dash-leading token variant carries its own --flag=value guidance.
     final en = await AppLocalizations.delegate.load(const Locale('en'));
     final ar = await AppLocalizations.delegate.load(const Locale('ar'));
     expect(
@@ -62,6 +63,16 @@ void main() {
       en.inspectionFailureMessage('secret_argument_required'),
       isNot(en.mcpConnectionFailed),
     );
+    expect(
+      en.inspectionFailureMessage('secret_flag_value_required'),
+      en.mcpSecretFlagValueRequired,
+    );
+    expect(
+      ar.inspectionFailureMessage('secret_flag_value_required'),
+      ar.mcpSecretFlagValueRequired,
+    );
+    expect(en.mcpSecretFlagValueRequired, contains('--flag=value'));
+    expect(ar.mcpSecretFlagValueRequired, contains('--flag=value'));
     expect(
       en.inspectionFailureMessage('unknown_code'),
       en.mcpConnectionFailed,
