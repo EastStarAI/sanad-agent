@@ -358,6 +358,27 @@ The temporary ladder is seeded once on an automatic resume and dropped for
 any other class: a usage-window or rate-limit wait, a manual Retry, a new
 message or a model-not-found failure starts at zero.
 
+An empty provider reply—no text, no tool call, no media answer, no tool result,
+and neither supplied provider state nor a terminal refusal classification—
+can trigger up to two immediate provider requests in the same turn. Each uses
+normal context projection, including pre-execution plugins, and retains any
+one-shot leak corrective instruction. The projected payload may change, but
+an empty-reply repeat does not add a user message or rerun a completed tool.
+A clean stream with no events counts as empty. The empty reply is never stored;
+reasoning deltas already streamed still reach the Client, and its usage still
+counts toward the turn totals. `ResponseContinuationCoordinator` owns that bounded allowance and
+the shared media/provider-state check used by both retry and persistence. A
+reply with text or a tool call resets the next request's allowance, and Stop,
+restart drain, and provider waits still apply to repeats. When the third empty
+reply exhausts it, the turn parks on the ordinary retryable failure card
+(reason `emptyReply`, wire `empty_reply`, blocked, Retry only) with no second
+waiting ladder and no automatic failover; Retry and `sanad session retry`
+resume at the last provider step without resending the user message or
+rerunning completed tools. An empty `length` reply shares the incomplete
+continuation budget, and an empty reply after that budget also ends on the
+failure card. A system-started turn repeats the same way but ends quietly
+without a card.
+
 To achieve runtime hardening and durable state, the local agent daemon uses SQLite as a first-class state machine:
 
 ### 5.1. Session Work Items Table
@@ -803,7 +824,9 @@ Session history is projected in two owners behind the handler. `handlers/session
 | `RunnerRecoveryCoordinator` | provider error classification, retry budget, automatic failover with capability-profile re-resolve, redacted recovery notices, image, provider-history-projection and thinking rejection notices, contained overflow compaction, thinking-route revalidation on failover and retry wake | ~595 |
 | `RunnerContextProjector` | multi-tier context assembly, pre-execution plugins, effective history projection with its active compaction boundary omitting pending `root_precommitted` roots, agent-local image attachment projection for routes without image input (files are left to the adapter wire discloser) | ~271 |
 | `RunnerResumeCoordinator` | checkpoint restore on resume, ambiguous interrupted tools, automatic unknown-outcome neutralization, pending tool-batch replay | ~196 |
-| `RunnerAdmissionGate` | provider admission, in-flight state, atomic restart drain, stop state, cancellation scope lifecycle | ~96 |
+| `RunnerAdmissionGate` | provider admission, in-flight state, atomic restart drain, tool-start freeze delegation, stop state, cancellation scope lifecycle | 107 |
+| `ToolStartFreeze` | holds every new tool start of a run while a controlled restart drains, releases held starts as plain "did not run" results or lets them start when the restart is cancelled, and tracks in-flight tool batches so the restart can wait for their results | 156 |
+| `ToolCallRunner` | one tool call: start/completion events, background-task move, result shaping, tool context, and history row | 415 |
 | `RunnerCompactionOrchestrator` | preflight compaction threshold/timeline/seed, cooldown and per-run breaker, pending and confirmed input baselines with wire proof, post-boundary usage reconciliation, dispatch reservations and missing-usage finalization | ~641 |
 
 Collaborators read live state through `CheckpointContext` and mutate history via `ToolExecutionCallbacks` / `SteerCallbacks`, or through the runner's `Runner*Host` interfaces — they never hold a `history` reference or create a parallel source of truth. `ToolEventCallback` is the single tool-event contract (with optional timing fields) shared by the host and the coordinators. The per-attempt `DispatchedReservation` and turn-scoped `StreamReservationHolder` types live in `post_boundary_usage_reservation.dart` and are shared by the host's non-stream loop, the stream coordinator and the compaction orchestrator. The host keeps the non-stream dispatch loop, request options with thinking-field suppression, and compaction request options built by `CompactionRequestFactory`.
@@ -825,7 +848,7 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
 | `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication, charged-only pruned budgets, resolved-provider timeout suppression | 213 |
 | `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving an interactive user-input wait across a managed daemon stop, active-turn/suspended-recovery interruption for send-now, and the shared per-session operation serialization chain used by stop, cancel, and send-now | 657 |
-| `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, interrupted provider-request cancellation | ~291 |
+| `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, stopping commands still running at the two-minute freeze deadline and releasing held tool starts as "did not run", interrupted provider-request cancellation, per-call exclusion of durable answer/approval waits | 425 |
 | `SessionMetadataResolver` | session title, workspace association, and metadata resolution from inbound gateway events | ~128 |
 | `SessionPendingSteerCommandCoordinator` | serialized pending-steer cancel and queued-message delete side effects, runner buffer removal, and outcome publication | 97 |
 | `SessionSteerAdmissionCoordinator` | non-interrupting pending-steer admission, queue-to-steer promotion, runner lifecycle wiring, classified/pending-changed projections, and canonical normal-steer delivered root-row publication | 206 |

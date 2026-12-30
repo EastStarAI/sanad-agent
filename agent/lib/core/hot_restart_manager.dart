@@ -113,7 +113,7 @@ bool shouldDeferSanadHomeBootstrapToChild({required List<String> arguments}) {
 Future<bool> requestControlledDaemonRestart({
   required Uri baseUri,
   required String credential,
-  Duration timeout = const Duration(seconds: 60),
+  Duration timeout = const Duration(minutes: 2),
   bool force = false,
   HttpClient? httpClient,
 }) async {

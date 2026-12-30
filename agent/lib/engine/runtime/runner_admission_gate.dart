@@ -2,14 +2,19 @@ import 'dart:async';
 
 import 'continuation_checkpoint_coordinator.dart';
 import 'run_cancellation_scope.dart';
+import 'tool_start_freeze.dart';
 
 /// Manages provider request admission, in-flight state tracking,
-/// controlled restart draining, and cancellation scopes for the runner.
+/// controlled restart draining, tool-start freezing, and cancellation scopes
+/// for the runner.
 class RunnerAdmissionGate {
   bool stopRequested = false;
   bool providerRequestInFlight = false;
   Completer<void>? _restartDrainRelease;
   RunCancellationScope? _cancellationScope;
+
+  /// The gate every tool start of this run passes before it may start.
+  final ToolStartFreeze toolStartFreeze = ToolStartFreeze();
 
   RunCancellationScope? get cancellationScope => _cancellationScope;
 
@@ -35,12 +40,14 @@ class RunnerAdmissionGate {
 
   void beginControlledRestartDrain() {
     _restartDrainRelease ??= Completer<void>();
+    toolStartFreeze.freeze();
   }
 
   void cancelControlledRestartDrain() {
     final release = _restartDrainRelease;
     _restartDrainRelease = null;
     if (release != null && !release.isCompleted) release.complete();
+    toolStartFreeze.release(ToolStartAdmission.proceed);
   }
 
   /// Atomically claims permission to invoke the provider after any restart
@@ -72,12 +79,16 @@ class RunnerAdmissionGate {
   void requestStop() {
     stopRequested = true;
     providerRequestInFlight = false;
-    cancelControlledRestartDrain();
+    final release = _restartDrainRelease;
+    _restartDrainRelease = null;
+    if (release != null && !release.isCompleted) release.complete();
+    toolStartFreeze.cancel();
     _cancellationScope?.invalidate(reason: RunCancellationReason.userStop);
   }
 
   void resetStopRequested() {
     stopRequested = false;
+    toolStartFreeze.reset();
   }
 
   void attachCancellationScope(RunCancellationScope scope) {

@@ -28,6 +28,7 @@ enum RuntimeFailureReason {
   toolRuntimeError,
   localRuntimeError,
   storageFull,
+  emptyReply,
   unknown;
 
   /// Decision for this reason (Plan 30 §7.1).
@@ -211,6 +212,17 @@ enum RuntimeFailureReason {
           noticeStatus: RuntimeNoticeStatus.blocked,
           severity: RuntimeNoticeSeverity.error,
           retryable: false,
+          allowAutoFailover: false,
+          allowManualRetry: true,
+          uiActions: [RuntimeNoticeAction.retry],
+        );
+      case emptyReply:
+        // The runner already repeated the identical request twice; only a
+        // manual Retry repeats it again, and it never fails over.
+        return const FailureDecision(
+          noticeStatus: RuntimeNoticeStatus.blocked,
+          severity: RuntimeNoticeSeverity.error,
+          retryable: true,
           allowAutoFailover: false,
           allowManualRetry: true,
           uiActions: [RuntimeNoticeAction.retry],

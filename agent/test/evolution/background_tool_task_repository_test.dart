@@ -88,6 +88,28 @@ void main() {
     expect(read.updatedAt, written.updatedAt);
   });
 
+  test('a cancelled transition records who stopped the task', () {
+    tasks.insertTask(record(taskId: 'task-user-stop'));
+    tasks.transition(
+      taskId: 'task-user-stop',
+      to: BackgroundToolTaskStatus.cancelled,
+      cancelReason: 'userStop',
+    );
+    final userStop = tasks.findTask('task-user-stop')!;
+    expect(userStop.cancelReason, 'userStop');
+    expect(userStop.stoppedByUser, isTrue);
+
+    tasks.insertTask(record(taskId: 'task-model-stop', toolCallId: 'call-2'));
+    tasks.transition(
+      taskId: 'task-model-stop',
+      to: BackgroundToolTaskStatus.cancelled,
+      cancelReason: 'assistantStop',
+    );
+    final modelStop = tasks.findTask('task-model-stop')!;
+    expect(modelStop.cancelReason, 'assistantStop');
+    expect(modelStop.stoppedByUser, isFalse);
+  });
+
   test('the task id is unique: a repeated id never overwrites', () {
     final first = record(taskId: 'task-unique');
     tasks.insertTask(first);

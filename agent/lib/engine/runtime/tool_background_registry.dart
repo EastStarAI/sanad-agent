@@ -12,6 +12,7 @@ import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import '../../evolution/db/suspended_checkpoint_repository.dart';
 import 'background_entry_handoff.dart';
+import 'background_terminal_status.dart';
 import 'background_tool_task.dart';
 import 'run_cancellation_scope.dart';
 import 'session_busy_projection.dart';
@@ -273,11 +274,12 @@ class ToolBackgroundRegistry {
   }
 
   /// Ends one approval wait on the task itself: back to running, holding the
-  /// queue again, and the durable row follows.
+  /// queue again while it is still the turn's foreground call, and the durable
+  /// row follows.
   void _resumeAfterApproval(BackgroundToolTask task) {
     if (task.status != BackgroundToolTaskStatus.awaitingUser) return;
     task.status = BackgroundToolTaskStatus.running;
-    if (!task.startedInBackground && !task.holdsQueue) {
+    if (!task.startedInBackground && !task.isMoved && !task.holdsQueue) {
       task.holdsQueue = true;
       _busySessions.holdTask(task.sessionId);
     }
@@ -380,6 +382,7 @@ class ToolBackgroundRegistry {
     final cancelled = _repository.cancelWaitingTaskWithRequest(
       sessionId,
       toolCallId,
+      cancelReason: reason.name,
     );
     if (cancelled == null) return false;
     _rememberCancelledWait(cancelled.requestId, sessionId);
@@ -753,6 +756,9 @@ class ToolBackgroundRegistry {
       ..movedAt = movedAt
       ..deadlineAt = deadlineAt
       ..future = future;
+    // The call is no longer its turn's foreground call, so it must leave the
+    // session as free as a call the model started in the background.
+    _releaseHold(task);
     unawaited(
       future.then(
         (result) => _settle(task, result),
@@ -825,7 +831,7 @@ class ToolBackgroundRegistry {
   ) async {
     flushPendingTerminalWrites();
     if (task.status.isTerminal) return;
-    final status = _terminalStatus(task, result);
+    final status = backgroundTerminalStatus(task, result);
     task.status = status;
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
@@ -908,6 +914,10 @@ class ToolBackgroundRegistry {
         taskId: taskId,
         to: write.status,
         processFingerprint: write.processFingerprint,
+        // The stop's cause rides the terminal write (restart-safe).
+        cancelReason: write.status == BackgroundToolTaskStatus.cancelled
+            ? write.task.cancellationScope.reason?.name
+            : null,
       );
       return true;
     } catch (_) {
@@ -915,21 +925,6 @@ class ToolBackgroundRegistry {
     }
   }
 
-  static BackgroundToolTaskStatus _terminalStatus(
-    BackgroundToolTask task,
-    ToolExecutionResult result,
-  ) {
-    if (result.errorCode == ToolResultErrorCode.timedOut ||
-        task.cancellationScope.reason == RunCancellationReason.timeout) {
-      return BackgroundToolTaskStatus.timedOut;
-    }
-    if (task.cancellationScope.reason != null) {
-      return BackgroundToolTaskStatus.cancelled;
-    }
-    return result.isError
-        ? BackgroundToolTaskStatus.error
-        : BackgroundToolTaskStatus.done;
-  }
 }
 
 
