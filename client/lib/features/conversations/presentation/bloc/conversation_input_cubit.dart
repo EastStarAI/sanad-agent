@@ -7,6 +7,8 @@ import 'package:uuid/uuid.dart';
 
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
+import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -20,6 +22,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_fork_r
 
 import 'conversation_input_state.dart';
 import 'conversation_input_suspended_answers.dart';
+import 'recovered_draft_attachment_adoption.dart';
 import 'session_messages_cubit.dart';
 import 'session_messages_state.dart';
 
@@ -34,6 +37,8 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
   /// transient feedback and is deliberately not part of this cache.
   final Map<String, List<DraftAttachment>> _draftsByScope = {};
   String _draftScope = '';
+  final UserAttachmentMediaLoader Function(String deviceId)? _attachmentMediaLoaderFor;
+  StreamSubscription<RecoveredDraftAttachments>? _recoveredAttachmentsSubscription;
 
   /// True from the submit gesture until admission/dispatch settles. Cubit-owned
   /// so draft snapshots cannot clear the sending indicator mid-upload.
@@ -46,7 +51,12 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
 
   ConversationInputCubit({
     required this.messagesCubit,
-  }) : super(_stateFromMessages(messagesCubit.state)) {
+    UserAttachmentMediaLoader Function(String deviceId)? attachmentMediaLoaderFor,
+  }) : _attachmentMediaLoaderFor = attachmentMediaLoaderFor,
+       super(_stateFromMessages(messagesCubit.state)) {
+    _recoveredAttachmentsSubscription = messagesCubit.recoveredDraftAttachments.listen(
+      (recovered) => unawaited(adoptRecoveredAttachments(recovered)),
+    );
     _messagesSubscription = messagesCubit.stream.listen((state) {
       final movedAttachments = _moveSubmittedToCreatedSessionScope(state.activeSessionId);
       emit(
@@ -222,6 +232,42 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
             : attachment,
     ]);
     return const DraftAttachmentAdmission.added();
+  }
+
+  /// Returns the files of one applied draft recovery to their own draft
+  /// scope, appended in order after any file already there: duplicates skip
+  /// through [addDraftAttachment] and a file whose bytes are gone stays named
+  /// in the composer instead of being dropped.
+  ///
+  /// shortcut: the recovered bytes live in memory only, so a Client restart
+  /// before sending keeps the persisted recovered text but not these files.
+  Future<void> adoptRecoveredAttachments(RecoveredDraftAttachments recovered) async {
+    if (recovered.attachments.isEmpty) return;
+    final scope = draftScopeKey(deviceId: recovered.agentId, sessionId: recovered.sessionId);
+    final loader = _attachmentMediaLoaderFor?.call(recovered.agentId);
+    for (final attachment in recovered.attachments) {
+      final bytes = await loadRecoveredAttachmentBytes(
+        attachment,
+        sessionId: recovered.sessionId,
+        loader: loader,
+      );
+      if (isClosed) return;
+      if (bytes == null) {
+        _setScopeAttachments(scope, [
+          ..._scopeAttachments(scope),
+          unavailableRecoveredAttachment(attachment),
+        ]);
+        continue;
+      }
+      await addDraftAttachment(
+        name: attachment.safeName,
+        bytes: bytes,
+        source: DraftAttachmentSource.recovered,
+        capability: recovered.capability,
+        scope: scope,
+      );
+      if (isClosed) return;
+    }
   }
 
   void removeDraftAttachment(String id) {
@@ -921,6 +967,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
 
   @override
   Future<void> close() async {
+    await _recoveredAttachmentsSubscription?.cancel();
     await _messagesSubscription?.cancel();
     return super.close();
   }

@@ -1181,15 +1181,19 @@ cancels their non-terminal promoted work item and releases the batch's
 they stay visible history rather than returning to the composer.
 
 Every recovery item may carry an additive `attachments` array describing the
-still-staged files of its admission (`attachment_id`, `safe_name`, `mime_type`,
-`kind`, `byte_size`) ordered by `created_at` then `attachment_id`; text-only
-items omit the field. Stop, `pending_delete`, and `daemon_restart` outcomes
-include those descriptors for pending and queued inputs, and recovered pending
-rows keep their `attachment_ids` across `recovered`. Recovery snapshots never
-claim staged rows, never resend input, restore text only to the owning target
-draft, and never restore attachment files to the composer; older clients safely
-ignore the additive field. One-use recovery grants and composer restored-file
-previews remain a separate follow-up.
+still-staged files of its admission (`attachment_id`, `media_id`, `sha256`,
+`safe_name`, `mime_type`, `kind`, `byte_size`) ordered by `created_at` then
+`attachment_id`; text-only items omit the field. Stop, `pending_delete`, and
+`daemon_restart` outcomes include those descriptors for pending and queued
+inputs, and recovered pending rows keep their `attachment_ids` across
+`recovered`. The `media_id` and `sha256` are the staged row's public media
+identity and digest, so the owning client reads the same bytes back through the
+existing attachment media route and re-admits them with the next message; no
+new Client/Agent request is introduced. Recovery never claims staged rows and
+never resends input; the owning client restores the recovered files beside the
+recovered text (append only, content-deduplicated, original order) and keeps a
+file whose bytes can no longer be read named in the composer as unavailable
+instead of dropping it. Older clients safely ignore the additive field.
 
 The originating client prepends the recovered text to the existing draft once,
 without auto-send or extra blank lines, persists the session draft first, and

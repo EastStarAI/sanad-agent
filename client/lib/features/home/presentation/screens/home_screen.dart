@@ -25,6 +25,7 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_search_panel.dart';
@@ -212,6 +213,7 @@ class _HomeScreenState extends State<HomeScreen> {
             BlocProvider(
               create: (context) => ConversationInputCubit(
                 messagesCubit: context.read<SessionMessagesCubit>(),
+                attachmentMediaLoaderFor: (deviceId) => getIt<ConversationMediaLoaderResolver>().attachmentLoaderFor(deviceId),
               ),
             ),
             BlocProvider(

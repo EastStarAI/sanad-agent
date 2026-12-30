@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
@@ -16,6 +17,7 @@ import 'package:sanad_client/features/conversations/domain/repositories/conversa
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
 /// Encapsulates turn intervention, steer, stop/recovery, turn replay, fork,
@@ -42,6 +44,8 @@ class SessionInterventionCoordinator {
   final DeviceWorkspace? Function(DeviceConfig) selectedWorkspaceForAgent;
   final bool Function()? getSupportsPendingSteerSendNow;
   final bool Function()? getSupportsBackgroundTools;
+  final Capability Function(String agentId)? getCapability;
+  final void Function(RecoveredDraftAttachments recovered) publishRecoveredDraftAttachments;
 
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
@@ -169,6 +173,8 @@ class SessionInterventionCoordinator {
     required this.selectedWorkspaceForAgent,
     this.getSupportsPendingSteerSendNow,
     this.getSupportsBackgroundTools,
+    this.getCapability,
+    required this.publishRecoveredDraftAttachments,
   });
 
   Future<void> steerMessage(String text, {required String requestId}) async {
@@ -445,6 +451,19 @@ class SessionInterventionCoordinator {
         if (!changed) {
           _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
           return;
+        }
+        final recoveredFiles = [
+          for (final input in recovery.inputs) ...input.attachments,
+        ];
+        if (recoveredFiles.isNotEmpty) {
+          publishRecoveredDraftAttachments(
+            RecoveredDraftAttachments(
+              agentId: agent.id,
+              sessionId: recovery.sessionId,
+              capability: getCapability?.call(agent.id) ?? const Capability(),
+              attachments: recoveredFiles,
+            ),
+          );
         }
       } catch (_) {
         _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);

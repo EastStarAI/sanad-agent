@@ -15,7 +15,8 @@ List<StopRecoveryAttachment> recoveryAttachmentsForAdmission(
 }) {
   final rows = db.select(
     '''
-    SELECT attachment_id, safe_name, mime_type, kind, byte_size
+    SELECT attachment_id, safe_name, mime_type, kind, byte_size, media_id,
+           sha256
     FROM user_attachments
     WHERE session_id = ? AND admission_id = ? AND status = 'staged'
     ORDER BY created_at, attachment_id
@@ -30,6 +31,8 @@ List<StopRecoveryAttachment> recoveryAttachmentsForAdmission(
         mimeType: row['mime_type'] as String,
         kind: row['kind'] as String,
         byteSize: row['byte_size'] as int,
+        mediaId: row['media_id'] as String,
+        sha256: row['sha256'] as String,
       ),
   ];
 }

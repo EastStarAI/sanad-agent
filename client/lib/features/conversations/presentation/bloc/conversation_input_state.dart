@@ -10,7 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
-enum DraftAttachmentSource { picker, paste, drop }
+enum DraftAttachmentSource { picker, paste, drop, recovered }
 
 enum DraftAttachmentStatus { validating, uploading, ready, failed }
 

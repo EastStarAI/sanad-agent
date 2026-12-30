@@ -61,7 +61,7 @@ class ComposerAttachmentRail extends StatelessWidget {
                               SizedBox(
                                 width: 32,
                                 height: 32,
-                                child: attachment.isImage
+                                child: attachment.isImage && attachment.bytes.isNotEmpty
                                     ? ClipRRect(
                                         borderRadius: BorderRadius.circular(4),
                                         child: Image.memory(
@@ -104,7 +104,7 @@ class ComposerAttachmentRail extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (attachment.status == DraftAttachmentStatus.failed)
+                        if (attachment.status == DraftAttachmentStatus.failed && attachment.bytes.isNotEmpty)
                           IconButton(
                             key: ValueKey('retry_attachment_${attachment.id}'),
                             tooltip: l10n.retryAttachment,
@@ -146,7 +146,7 @@ class ComposerAttachmentRail extends StatelessWidget {
             ? l10n.attachmentUploading
             : l10n.attachmentUploadingPercent((progress.clamp(0.0, 1.0) * 100).round());
       case DraftAttachmentStatus.failed:
-        return l10n.attachmentUploadFailed;
+        return attachment.bytes.isEmpty ? l10n.mediaAttachmentUnavailable : l10n.attachmentUploadFailed;
       case DraftAttachmentStatus.validating:
       case DraftAttachmentStatus.ready:
         return '';

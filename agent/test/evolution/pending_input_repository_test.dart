@@ -613,6 +613,16 @@ void main() {
       final payloadPending = Map<String, dynamic>.from(
         payloadItems.first as Map,
       );
+      for (final attachment in [...pendingItem.attachments, queuedAttachment]) {
+        final row = state.db.select(
+          'SELECT media_id, sha256 FROM user_attachments '
+          'WHERE attachment_id = ?',
+          [attachment.id],
+        ).single;
+        expect(attachment.mediaId, isNotEmpty);
+        expect(attachment.mediaId, row['media_id']);
+        expect(attachment.sha256, row['sha256']);
+      }
       expect(payloadPending['attachments'], [
         for (final attachment in pendingItem.attachments)
           {
@@ -621,6 +631,8 @@ void main() {
             'mime_type': attachment.mimeType,
             'kind': attachment.kind,
             'byte_size': attachment.byteSize,
+            'media_id': attachment.mediaId,
+            'sha256': attachment.sha256,
           },
       ]);
       expect(
@@ -674,6 +686,22 @@ void main() {
             .single['attachment_id'],
         deleteId,
       );
+      final descriptor = Map<String, dynamic>.from(
+        ((payloadItems.single as Map)['attachments'] as List).single as Map,
+      );
+      expect(descriptor['media_id'], item.attachments.single.mediaId);
+      expect(descriptor['media_id'], isNotEmpty);
+      expect(descriptor['sha256'], item.attachments.single.sha256);
+      final staged = attachments.findStagedAttachmentByMediaId(
+        sessionId: 'session-delete-files',
+        mediaId: item.attachments.single.mediaId,
+      );
+      expect(
+        staged,
+        isNotNull,
+        reason: 'A deleted pending file stays readable for the composer',
+      );
+      expect(await attachments.readVerifiedAttachment(staged!), isNotNull);
       final cancelled = runtime.pendingInputs.find(
         'session-delete-files',
         'pending-delete',
@@ -732,6 +760,11 @@ void main() {
         ((payloadItem.single as Map)['attachments'] as List)
             .single['attachment_id'],
         restartId,
+      );
+      expect(
+        ((payloadItem.single as Map)['attachments'] as List)
+            .single['media_id'],
+        isNotEmpty,
       );
     },
   );
