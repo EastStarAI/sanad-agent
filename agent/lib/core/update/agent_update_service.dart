@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:sanad_agent/core/setup/service_manager.dart';
 import 'package:sanad_release_contract/release_contract.dart';
 
 import 'agent_runtime_bundle.dart';
@@ -118,6 +120,8 @@ class AgentUpdateService {
     PlatformArtifactVerifier? platformVerifier,
     PlatformArtifactDetailedVerifier? detailedPlatformVerifier,
     Future<bool> Function(String script)? replacementScheduler,
+    Future<int> Function(String executable, List<String> arguments)?
+        windowsReplacementStarter,
     Uri? artifactMirrorUri,
     AgentRuntimeBundle? runtimeBundle,
   }) : _client = client ?? http.Client(),
@@ -127,6 +131,7 @@ class AgentUpdateService {
        _platformVerifier = platformVerifier,
        _detailedPlatformVerifier = detailedPlatformVerifier,
        _replacementScheduler = replacementScheduler,
+       _windowsReplacementStarter = windowsReplacementStarter,
        _runtimeBundle =
            runtimeBundle ??
            AgentRuntimeBundle(
@@ -153,6 +158,8 @@ class AgentUpdateService {
   final PlatformArtifactVerifier? _platformVerifier;
   final PlatformArtifactDetailedVerifier? _detailedPlatformVerifier;
   final Future<bool> Function(String script)? _replacementScheduler;
+  final Future<int> Function(String executable, List<String> arguments)?
+      _windowsReplacementStarter;
   final AgentRuntimeBundle _runtimeBundle;
   final Uri? _artifactMirrorUri;
 
@@ -606,31 +613,42 @@ class AgentUpdateService {
     await _deleteIfPresent(readyMarker);
     await scriptFile.writeAsString(script, flush: true);
     try {
-      await Process.start(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-File',
-          scriptFile.path,
-        ],
-        mode: ProcessStartMode.normal,
-        runInShell: false,
+      // WMI creates the script outside this process's launcher job, so the
+      // replacement survives the old Agent exiting.
+      final launcherScript = _buildWindowsReplacementLauncherCommand(
+        scriptFile.path,
       );
-      for (var attempt = 0; attempt < 40; attempt++) {
-        if (await readyMarker.exists()) {
-          await _deleteIfPresent(readyMarker);
-          return true;
+      final starter =
+          _windowsReplacementStarter ?? _runWindowsReplacementLauncher;
+      final exitCode = await starter('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-EncodedCommand',
+        ServiceManager.encodePowerShellCommand(launcherScript),
+      ]);
+      if (exitCode != 0) {
+        await _writeWindowsUpdateResult(
+          status: 'schedule_failed',
+          message: 'PowerShell spawn failed: exit code $exitCode',
+        );
+      } else {
+        for (var attempt = 0; attempt < 40; attempt++) {
+          if (await readyMarker.exists()) {
+            await _deleteIfPresent(readyMarker);
+            return true;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 250));
         }
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        await _writeWindowsUpdateResult(
+          status: 'schedule_failed',
+          message:
+              'PowerShell did not acknowledge the replacement schedule within 10 seconds.',
+        );
       }
-      await _writeWindowsUpdateResult(
-        status: 'schedule_failed',
-        message:
-            'PowerShell did not acknowledge the replacement schedule within 10 seconds.',
-      );
     } catch (error) {
       await _writeWindowsUpdateResult(
         status: 'schedule_failed',
@@ -642,6 +660,71 @@ class AgentUpdateService {
     await _deleteIfPresent(File(stagedPath));
     return false;
   }
+
+  static Future<int> _runWindowsReplacementLauncher(
+    String executable,
+    List<String> arguments,
+  ) async {
+    final process = await Process.start(
+      executable,
+      arguments,
+      mode: ProcessStartMode.normal,
+      runInShell: false,
+    );
+    try {
+      return await process.exitCode.timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      process.kill();
+      return 1;
+    }
+  }
+
+  /// PowerShell that asks WMI to create the replacement script outside the
+  /// Agent's launcher job. Paths are quoted as Windows command-line arguments
+  /// before they are embedded as a PowerShell literal.
+  static String _buildWindowsReplacementLauncherCommand(String scriptPath) {
+    final commandLine =
+        'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden '
+        '-ExecutionPolicy Bypass -File '
+        '${_quoteWindowsCommandLineArgument(scriptPath)}';
+    return
+        '\$ErrorActionPreference = \'Stop\'\n'
+        '\$created = Invoke-CimMethod -ClassName Win32_Process '
+        '-MethodName Create -Arguments '
+        '@{CommandLine=${_powerShellSingleQuoted(commandLine)}}\n'
+        'if (\$created.ReturnValue -ne 0) '
+        '{ exit [int]\$created.ReturnValue }\n';
+  }
+
+  static String _quoteWindowsCommandLineArgument(String value) {
+    if (value.isEmpty) return '""';
+    if (!value.contains(RegExp(r'[ \t\r\n"]'))) return value;
+    final quoted = StringBuffer('"');
+    var backslashes = 0;
+    for (final codeUnit in value.codeUnits) {
+      if (codeUnit == 0x5c) {
+        backslashes++;
+        continue;
+      }
+      if (codeUnit == 0x22) {
+        quoted.write('\\' * (backslashes * 2 + 1));
+        quoted.write('"');
+        backslashes = 0;
+        continue;
+      }
+      if (backslashes > 0) {
+        quoted.write('\\' * backslashes);
+        backslashes = 0;
+      }
+      quoted.writeCharCode(codeUnit);
+    }
+    if (backslashes > 0) quoted.write('\\' * (backslashes * 2));
+    quoted.write('"');
+    return quoted.toString();
+  }
+
+  static String _powerShellSingleQuoted(String value) =>
+      "'${value.replaceAll("'", "''")}'";
 
   Future<void> _writeWindowsUpdateResult({
     required String status,
@@ -703,8 +786,11 @@ $runtimeFailureDetail = "$runtimeFailureMarker.detail"
 $backup = "$target.rollback"
 $readyMarker = "$staged.replacement-ready"
 $resultPath = "$target.update-result.json"
+$lockPath = "$target.update.lock"
 $scriptPath = $PSCommandPath
+$lockStream = $null
 function Exit-Replacement([int]$code) {
+  if ($null -ne $lockStream) { $lockStream.Dispose() }
   if (Test-Path $scriptPath) { Remove-Item -LiteralPath $scriptPath -Force }
   exit $code
 }
@@ -715,6 +801,7 @@ function Write-UpdateResult([string]$status, [string]$message) {
     updated_at = (Get-Date).ToUniversalTime().ToString('o')
   } | ConvertTo-Json -Compress | Set-Content -LiteralPath $resultPath -Encoding UTF8
 }
+$lockStream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
 if (Test-Path $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
 Set-Content -LiteralPath $readyMarker -Value 'accepted' -Encoding ASCII
 $deadline = (Get-Date).AddSeconds(120)

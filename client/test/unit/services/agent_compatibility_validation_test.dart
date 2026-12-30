@@ -1,13 +1,29 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
 import 'package:sanad_client/features/devices/data/daemon/standalone_daemon_controller.dart';
 import 'package:sanad_client/features/devices/data/daemon/verified_agent_bootstrap_installer.dart';
+import 'package:sanad_client/infrastructure/local_gateway/local_gateway_http_client.dart';
 
 import '../../helpers/fake_agent_cli.dart';
+
+class _ScriptedGatewayClient extends LocalGatewayHttpClient {
+  _ScriptedGatewayClient(this.postHandler);
+
+  final Future<http.Response> Function(Uri uri) postHandler;
+  final List<Uri> posted = [];
+
+  @override
+  Future<http.Response> post(Uri uri) {
+    posted.add(uri);
+    return postHandler(uri);
+  }
+}
 
 /// Task 107 G5 — a stopped agent is validated, replaced when outdated or
 /// incompatible, registered, and started before the client uses it.
@@ -55,15 +71,21 @@ void main() {
     VerifiedAgentBootstrapInstaller Function(String)? installer,
     Future<ProcessResult> Function(String, List<String>)? runner,
     Duration probeTimeout = StandaloneDaemonController.defaultExecutableProbeTimeout,
+    Future<Map<String, dynamic>?> Function()? health,
+    LocalGatewayHttpClient? gatewayClient,
+    List<Duration>? targetVersionProbeDelays,
   }) {
     return StandaloneDaemonController(
       sanadHomePath: tempHome.path,
       environment: {'HOME': tempHome.path},
       platformOverride: platform,
       processRunner: runner ?? cli.run,
-      healthProvider: cli.health,
+      healthProvider: health ?? cli.health,
       bootstrapInstallerFactory: installer ?? noBootstrapExpected,
       executableProbeTimeout: probeTimeout,
+      gatewayClient: gatewayClient,
+      targetVersionProbeDelays:
+          targetVersionProbeDelays ?? LocalDaemonController.defaultTargetVersionProbeDelays,
     );
   }
 
@@ -480,6 +502,164 @@ void main() {
     });
   });
 
+  group('running-agent update recovery', () {
+    StandaloneDaemonController runningController(
+      FakeAgentCli cli, {
+      required Future<Map<String, dynamic>?> Function() health,
+      required LocalGatewayHttpClient gatewayClient,
+      List<Duration> targetVersionProbeDelays = const [],
+    }) => controllerFor(
+      cli,
+      health: health,
+      gatewayClient: gatewayClient,
+      targetVersionProbeDelays: targetVersionProbeDelays,
+    );
+
+    _ScriptedGatewayClient restartRequiredGateway() => _ScriptedGatewayClient((uri) async {
+      expect(uri.queryParameters['target_version'], '1.0.17');
+      return http.Response(
+        '{"success":true,"status":"restart_required","current_version":"1.0.15","available_version":"1.0.17"}',
+        200,
+      );
+    });
+
+    test('restart_required waits for target health and reports ready', () async {
+      executable.writeAsStringSync('agent 1.0.15');
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1
+            ? {'status': 'ok', 'version': '1.0.15'}
+            : {'status': 'ok', 'version': '1.0.17'};
+      }
+      final controller = runningController(
+        cli,
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+      );
+
+      final result = await controller.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.ready);
+      expect(cli.started, isFalse);
+      expect(File('${executable.path}.rollback').existsSync(), isFalse);
+    });
+
+    test('starts an installed target executable and waits once more before rollback', () async {
+      executable.writeAsStringSync('agent 1.0.17');
+      final rollback = File('${executable.path}.rollback')..writeAsStringSync('agent 1.0.15');
+      final cli = FakeAgentCli('1.0.17');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        if (healthCalls == 1) return {'status': 'ok', 'version': '1.0.15'};
+        if (healthCalls == 2) return null;
+        return cli.started ? {'status': 'ok', 'version': '1.0.17'} : null;
+      }
+      final controller = runningController(
+        cli,
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+      );
+
+      final result = await controller.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.ready);
+      expect(cli.started, isTrue, reason: 'the installed target executable is started');
+      expect(cli.stopped, isFalse);
+      expect(rollback.existsSync(), isTrue, reason: 'rollback stays untouched after recovery');
+      expect(executable.readAsStringSync(), 'agent 1.0.17');
+    });
+
+    test('restores rollback when starting the installed target still is not healthy', () async {
+      executable.writeAsStringSync('agent 1.0.17');
+      final rollback = File('${executable.path}.rollback')..writeAsStringSync('agent 1.0.15');
+      final cli = FakeAgentCli('1.0.17');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+      }
+      final controller = runningController(
+        cli,
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+      );
+
+      final result = await controller.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.rollbackCompleted);
+      expect(executable.readAsStringSync(), 'agent 1.0.15');
+      expect(rollback.existsSync(), isFalse);
+      expect(
+        cli.calls.where((call) => call.length == 2 && call[0] == 'service' && call[1] == 'start'),
+        hasLength(2),
+        reason: 'target start then restored-agent start',
+      );
+    });
+
+    test('restores rollback directly when the installed executable is older than target', () async {
+      executable.writeAsStringSync('agent 1.0.15');
+      final rollback = File('${executable.path}.rollback')..writeAsStringSync('agent 1.0.14');
+      final lock = File('${executable.path}.update.lock');
+      lock.writeAsStringSync('');
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+      }
+      final controller = runningController(
+        cli,
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+      );
+
+      final result = await controller.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.rollbackCompleted);
+      expect(executable.readAsStringSync(), 'agent 1.0.14');
+      expect(rollback.existsSync(), isFalse);
+      expect(
+        cli.calls.where((call) => call.length == 2 && call[0] == 'service' && call[1] == 'start'),
+        hasLength(1),
+      );
+    });
+
+    test('does not delete or rename files while the replacement lock is held', () async {
+      executable.writeAsStringSync('agent 1.0.17');
+      final rollback = File('${executable.path}.rollback')..writeAsStringSync('agent 1.0.15');
+      final lock = File('${executable.path}.update.lock')..writeAsStringSync('');
+      final holder = await _holdExclusiveLock(lock, tempHome);
+      addTearDown(() async {
+        try {
+          await holder.stdin.close();
+        } catch (_) {}
+        await holder.exitCode.timeout(const Duration(seconds: 10));
+      });
+      final cli = FakeAgentCli('1.0.17');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+      }
+      final controller = runningController(
+        cli,
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+      );
+
+      final result = await controller.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.healthFailed);
+      expect(cli.started, isFalse);
+      expect(cli.calls, isEmpty, reason: 'no probe or start while the replacement is active');
+      expect(executable.readAsStringSync(), 'agent 1.0.17');
+      expect(rollback.existsSync(), isTrue);
+    });
+  });
+
   test('parseAgentVersionOutput accepts only the Version line', () {
     expect(StandaloneDaemonController.parseAgentVersionOutput('Sanad Agent\nVersion: 1.0.17\n'), '1.0.17');
     expect(StandaloneDaemonController.parseAgentVersionOutput('Version: v1.0.18-rc.2'), '1.0.18-rc.2');
@@ -495,4 +675,38 @@ extension on File {
   void deleteSafely() {
     if (existsSync()) deleteSync();
   }
+}
+
+Future<Process> _holdExclusiveLock(File lockFile, Directory tempHome) async {
+  final helper = File(p.join(tempHome.path, 'hold_update_lock.dart'))
+    ..writeAsStringSync('''
+import 'dart:io';
+Future<void> main(List<String> args) async {
+  final handle = await File(args.first).open(mode: FileMode.append);
+  await handle.lock(FileLock.exclusive);
+  stdout.writeln('locked');
+  await stdout.flush();
+  await stdin.drain<void>();
+  await handle.unlock();
+  await handle.close();
+}
+''');
+  final process = await Process.start(_dartExecutable(), [helper.path, lockFile.path]);
+  final ready = await process.stdout
+      .transform(systemEncoding.decoder)
+      .transform(const LineSplitter())
+      .first;
+  expect(ready, 'locked');
+  return process;
+}
+
+String _dartExecutable() {
+  final root = Platform.environment['FLUTTER_ROOT'];
+  if (root != null && root.isNotEmpty) {
+    final candidate = File(
+      p.join(root, 'bin', 'cache', 'dart-sdk', 'bin', Platform.isWindows ? 'dart.exe' : 'dart'),
+    );
+    if (candidate.existsSync()) return candidate.path;
+  }
+  return 'dart';
 }

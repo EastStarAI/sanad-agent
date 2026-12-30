@@ -260,10 +260,16 @@ The macOS Dart AOT executable is signed with Hardened Runtime and only
 for runtime stubs. The release workflow supplies the contract version through
 `SANAD_AGENT_VERSION`; compiled releases do not retain a hardcoded `1.0.0`
 identity. On Windows, verified bytes are staged beside the installed executable. The
-updater writes an owned PowerShell replacement file and waits for its explicit
-acceptance marker before the daemon may stop. The replacement preserves a
-rollback executable, reinstalls the user Scheduled Task from the replacement,
-and, on start failure, restores and reinstalls the previous executable. The
+updater writes an owned PowerShell replacement file, starts it through WMI
+`Win32_Process.Create` so it runs outside the packaged launcher's kill-on-close
+job object, and waits for its explicit acceptance marker before the daemon may
+stop. The script path is quoted as a Windows command-line argument and encoded
+before it is embedded in the WMI PowerShell command; a launch that fails answers
+`schedule_failed` and leaves the running Agent untouched, including the CLI
+`sanad update` path. The replacement script holds the update lock while it runs,
+preserves a rollback executable, reinstalls the user Scheduled Task from the
+replacement, and, on start failure, restores and reinstalls the previous
+executable. The
 single verified Windows Agent artifact carries a SHA-256-bound native launcher
 in its PE overlay. `service install` extracts that launcher to a hash-versioned
 file beside `sanad.exe`, rejects a missing or non-GUI launcher in packaged
@@ -281,7 +287,13 @@ records a typed local result (`started`, `replacement_failed`,
 `rollback_completed`, or
 `rollback_start_failed`) and removes staged scripts/files on terminal paths.
 The Client still decides success only from authenticated target-version health
-and a ready local WebSocket.
+and a ready local WebSocket. When a running-Agent update does not become
+target-version healthy within the bounded wait, the Client never deletes or
+renames files while the update lock is held. With no active replacement, if the
+installed executable already reports the target version, the Client starts it
+and waits once more before restoring the rollback. Old replacement scripts from
+Agents 1.0.28-1.0.30 hold no lock and write no in-progress result, so an absent
+result file with a free lock is not proof either way.
 
 Runtime refresh follows the same transaction. The extracted-tree verification
 normalizes host-reported relative paths to `/` before comparing them with the

@@ -19,12 +19,21 @@ class StandaloneDaemonController implements LocalDaemonController {
     this.platformOverride,
     this.bootstrapInstallerFactory,
     this.healthProvider,
+    this.gatewayClient,
     this.executableProbeTimeout = defaultExecutableProbeTimeout,
     this.restartProbeDelays = LocalDaemonController.defaultRestartProbeDelays,
+    this.targetVersionProbeDelays =
+        LocalDaemonController.defaultTargetVersionProbeDelays,
   });
 
   /// Probe schedule used by [waitForDaemonRecovery]; tests shorten it.
   final List<Duration> restartProbeDelays;
+
+  /// Probe schedule used while waiting for target-version health; tests shorten it.
+  final List<Duration> targetVersionProbeDelays;
+
+  /// Test seam replacing the local gateway HTTP client for `/update`.
+  final LocalGatewayHttpClient? gatewayClient;
 
   /// Upper bound for a read-only probe of the installed executable. A legacy
   /// or damaged binary must never block pairing indefinitely.
@@ -55,7 +64,8 @@ class StandaloneDaemonController implements LocalDaemonController {
     if (_isLinux) '--user-scope',
   ];
 
-  LocalGatewayHttpClient get _gatewayClient => const LocalGatewayHttpClient();
+  LocalGatewayHttpClient get _gatewayClient =>
+      gatewayClient ?? const LocalGatewayHttpClient();
 
   VerifiedAgentBootstrapInstaller createBootstrapInstaller() {
     final targetPath = getExecutablePath();
@@ -384,8 +394,24 @@ class StandaloneDaemonController implements LocalDaemonController {
       );
     }
 
-    final finalState = await _waitForTargetVersion(targetVersion);
-    if (!finalState.isSuccess && await _restoreRollback(restart: true)) {
+    var finalState = await _waitForTargetVersion(targetVersion);
+    if (finalState.isSuccess) return finalState;
+    if (await _replacementStillWorking()) {
+      _logger.info('Update replacement is still running; keeping installed files.');
+      return finalState;
+    }
+    final installedVersion = await getInstalledExecutableVersion();
+    if (installedVersion != null &&
+        _compareVersions(installedVersion, targetVersion) == 0) {
+      // A killed old replacement script can leave the target executable in
+      // place without starting it: start it and wait once more before rollback.
+      if (await startDaemon()) {
+        finalState = await _waitForTargetVersion(targetVersion);
+        if (finalState.isSuccess) return finalState;
+        if (await _replacementStillWorking()) return finalState;
+      }
+    }
+    if (await _restoreRollback(restart: true)) {
       return const AgentLifecycleResult(AgentLifecycleStatus.rollbackCompleted);
     }
     return finalState;
@@ -523,6 +549,44 @@ class StandaloneDaemonController implements LocalDaemonController {
     return null;
   }
 
+  /// Whether a replacement is still working before the Client touches files.
+  ///
+  /// The terminal result file proves the script finished; an exclusive lock on
+  /// the update lock proves it (or the Agent's staging) is still active. Old
+  /// scripts (1.0.28-1.0.30) hold no lock and write no in-progress result, so
+  /// an absent result with a free lock stays inconclusive.
+  Future<bool> _replacementStillWorking() async {
+    final target = getExecutablePath();
+    if (File('$target.update-result.json').existsSync()) return false;
+    final lockFile = File('$target.update.lock');
+    if (!lockFile.existsSync()) return false;
+    RandomAccessFile? handle;
+    var locked = false;
+    try {
+      handle = await lockFile.open(mode: FileMode.append);
+      await handle.lock(FileLock.exclusive);
+      locked = true;
+      return false;
+    } on FileSystemException {
+      return true;
+    } finally {
+      if (handle != null) {
+        if (locked) {
+          try {
+            await handle.unlock();
+          } on FileSystemException {
+            // Closing the handle releases the probe lock.
+          }
+        }
+        try {
+          await handle.close();
+        } on FileSystemException {
+          // A probe cleanup failure never turns recovery into a failure.
+        }
+      }
+    }
+  }
+
   /// Restores the executable preserved by the last verified replacement.
   ///
   /// With [restart] false the agent was stopped before the update, so the
@@ -552,11 +616,9 @@ class StandaloneDaemonController implements LocalDaemonController {
     String targetVersion,
   ) async {
     var sawHealth = false;
-    for (var attempt = 0; attempt < 15; attempt++) {
+    for (var attempt = 0; attempt <= targetVersionProbeDelays.length; attempt++) {
       if (attempt > 0) {
-        await Future<void>.delayed(
-          Duration(milliseconds: 300 + (attempt.clamp(0, 8) * 250)),
-        );
+        await Future<void>.delayed(targetVersionProbeDelays[attempt - 1]);
       }
       final health = await getDaemonHealth();
       if (health == null) continue;

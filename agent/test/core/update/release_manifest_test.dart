@@ -778,6 +778,112 @@ void main() {
     );
 
     test(
+      'starts the Windows replacement script through WMI outside the agent process tree',
+      () async {
+        final spacedDirectory = Directory(
+          "${temporaryDirectory.path}/Sanad O'Brien Data/bin",
+        )..createSync(recursive: true);
+        final executable = File('${spacedDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        String? launcher;
+        List<String>? launcherArguments;
+        final service = AgentUpdateService(
+          currentVersion: '1.0.0',
+          executablePath: executable.path,
+          isSourceManaged: false,
+          operatingSystem: 'windows',
+          architecture: 'x64',
+          windowsReplacementStarter: (name, arguments) async {
+            launcher = name;
+            launcherArguments = arguments;
+            File(
+              '${staged.path}.replacement-ready',
+            ).writeAsStringSync('accepted');
+            return 0;
+          },
+        );
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        expect(launcher, 'powershell.exe');
+        expect(
+          launcherArguments,
+          containsAllInOrder([
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-EncodedCommand',
+          ]),
+        );
+        final decoded = _decodePowerShellCommand(launcherArguments!.last);
+        expect(decoded, contains('Invoke-CimMethod'));
+        expect(decoded, contains('Win32_Process'));
+        expect(decoded, contains('MethodName Create'));
+        final expectedCommandLine =
+            'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden '
+            '-ExecutionPolicy Bypass -File "${staged.path}.replace.ps1"';
+        expect(
+          decoded,
+          contains("'${expectedCommandLine.replaceAll("'", "''")}'"),
+        );
+      },
+    );
+
+    test(
+      'a failed Windows WMI launch answers schedule_failed and deletes staging',
+      () async {
+        final executable = File('${temporaryDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+        for (final starter in <
+          Future<int> Function(String, List<String>)
+        >[
+          (_, _) async => 5,
+          (_, _) async =>
+              throw ProcessException('powershell.exe', [], 'missing'),
+        ]) {
+          if (!staged.existsSync()) staged.writeAsStringSync('candidate');
+          final service = AgentUpdateService(
+            currentVersion: '1.0.0',
+            executablePath: executable.path,
+            isSourceManaged: false,
+            operatingSystem: 'windows',
+            architecture: 'x64',
+            windowsReplacementStarter: starter,
+          );
+
+          expect(await service.scheduleWindowsReplacement(result), isFalse);
+          final resultFile = File('${executable.path}.update-result.json');
+          expect(
+            jsonDecode(resultFile.readAsStringSync())['status'],
+            'schedule_failed',
+          );
+          expect(staged.existsSync(), isFalse);
+          expect(
+            File('${staged.path}.replace.ps1').existsSync(),
+            isFalse,
+          );
+          expect(executable.readAsStringSync(), 'running');
+        }
+      },
+    );
+
+    test(
       'does not schedule a Windows replacement on a non-Windows service',
       () async {
         final service = AgentUpdateService(
@@ -807,6 +913,8 @@ void main() {
           staged: "C:\\path\\sanad.1.1.0.staged",
         );
         expect(script, contains(r'$backup = "$target.rollback"'));
+        expect(script, contains(r'$lockPath = "$target.update.lock"'));
+        expect(script, contains('[System.IO.File]::Open'));
         expect(script, contains(r'Set-Content -LiteralPath $readyMarker'));
         expect(script, contains("Write-UpdateResult 'started'"));
         expect(script, contains("Write-UpdateResult 'rollback_completed'"));
@@ -917,6 +1025,15 @@ void main() {
       expect(result.message, contains('signature type'));
     });
   });
+}
+
+String _decodePowerShellCommand(String encoded) {
+  final bytes = base64Decode(encoded);
+  final units = <int>[];
+  for (var index = 0; index + 1 < bytes.length; index += 2) {
+    units.add(bytes[index] | (bytes[index + 1] << 8));
+  }
+  return String.fromCharCodes(units);
 }
 
 /// The replacement runs in a detached PowerShell process outside this test's

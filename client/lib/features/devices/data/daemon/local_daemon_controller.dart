@@ -106,6 +106,25 @@ abstract class LocalDaemonController {
     Duration(seconds: 3),
   ];
 
+  /// Delays between health probes while a requested update waits for the
+  /// target version to answer. The first probe runs immediately.
+  static const List<Duration> defaultTargetVersionProbeDelays = [
+    Duration(milliseconds: 550),
+    Duration(milliseconds: 800),
+    Duration(milliseconds: 1050),
+    Duration(milliseconds: 1300),
+    Duration(milliseconds: 1550),
+    Duration(milliseconds: 1800),
+    Duration(milliseconds: 2050),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+  ];
+
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
