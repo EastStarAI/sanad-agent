@@ -13,6 +13,7 @@ import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/provider_runtime/runtime_recovery_exception.dart';
 import '../../core/utils/scrubber.dart';
+import '../../core/utils/turn_stage_trace.dart';
 import '../../evolution/memory/file_memory_store.dart';
 import '../../evolution/models/compaction_operation_record.dart';
 import '../../plugins/plugin_manager.dart';
@@ -278,6 +279,7 @@ class RunnerStreamCoordinator {
     await host.admitTurnCapabilityProfile();
     host.turnRoute.applyTurnSwitchIfNeeded();
     final machineContinuation = host.machineContinuation;
+    TurnStageWatch? postCommitWatch;
     if (!machineContinuation) {
       final hasPriorHistory = host.history.any(
         (message) => message.metadata?['root_precommitted'] != true,
@@ -287,6 +289,7 @@ class RunnerStreamCoordinator {
         requestId: effectiveRequestId,
         receivedAt: receivedAt,
       );
+      postCommitWatch = TurnStageTrace.current?.begin();
       final onRootMessageCommitted = host.onRootMessageCommitted;
       if (onRootMessageCommitted != null) {
         await onRootMessageCommitted(durableRoot);
@@ -304,6 +307,11 @@ class RunnerStreamCoordinator {
       checkpointKind:
           ContinuationCheckpointCoordinator.checkpointKindInitialModelRequest,
       resumeHistoryLength: host.history.length,
+    );
+    TurnStageTrace.current?.noteSummaryPart(
+      'first_model_send',
+      'notify_hooks',
+      postCommitWatch?.finish(),
     );
 
     final scrubber = StreamingScrubber();
@@ -562,6 +570,7 @@ class RunnerStreamCoordinator {
       }
 
       try {
+        final limiterWatch = TurnStageTrace.current?.begin();
         final route = host.turnRoute.routeForTurn();
         final admitted = await host.admissionGate
             .claimProviderRequestAfterRestartDrain(
@@ -578,8 +587,14 @@ class RunnerStreamCoordinator {
           return;
         }
         _logger.info('🧠 [Agent] Thinking...');
+        TurnStageTrace.current?.noteSummaryPart(
+          'first_model_send',
+          'limiter_dump',
+          limiterWatch?.finish(),
+        );
 
         if (LLMRequestDumper.isEnabled) {
+          final dumpWatch = TurnStageTrace.current?.begin();
           await LLMRequestDumper.dumpRequest(
             sessionId: host.sessionId,
             history: effectiveHistory,
@@ -590,12 +605,23 @@ class RunnerStreamCoordinator {
             apiKey: apiKey,
             requestId: attemptRequestId,
           );
+          TurnStageTrace.current?.noteSummaryPart(
+            'first_model_send',
+            'limiter_dump',
+            dumpWatch?.finish(),
+          );
         }
+        final baselineWatch = TurnStageTrace.current?.begin();
         await _compaction.stageInputUsageBaseline(
           requestMessages: effectiveHistory,
           toolSchemas: tools.map((tool) => tool.toJson()).toList(),
           providerId: provider,
           modelId: model,
+        );
+        TurnStageTrace.current?.noteSummaryPart(
+          'first_model_send',
+          'baseline',
+          baselineWatch?.finish(),
         );
         final reserved = _compaction.reservePostBoundaryDispatch(
           activeBoundary: activeBoundary,
