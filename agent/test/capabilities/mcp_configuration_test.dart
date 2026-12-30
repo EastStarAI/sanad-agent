@@ -556,11 +556,18 @@ void main() {
         ordinary: ['run', '--preload', 'setup-a.ts', 'script-a.ts', 'x', '2'],
         program: ['run', '--preload', 'setup-a.ts', 'script-b.ts', 'x', '2'],
       ),
+      // The mode counts: a module flag is not the positional script.
       (
-        command: 'npx',
-        base: ['--custom', '-y', 'pkg-a', 'x', '1'],
-        ordinary: ['--custom', '-y', 'pkg-a', 'x', '2'],
-        program: ['--custom', '-q', 'pkg-a', 'x', '2'],
+        command: 'python3',
+        base: ['-m', 'mod-a', 'x', '1'],
+        ordinary: ['-m', 'mod-a', 'x', '2'],
+        program: ['mod-a', 'x', '2'],
+      ),
+      (
+        command: 'uvx',
+        base: ['--from', 'src-a'],
+        ordinary: ['--from=src-a'],
+        program: ['src-a'],
       ),
     ];
 
@@ -633,6 +640,103 @@ void main() {
         stored(name).secretEnv,
         isEmpty,
         reason: 'Save drops secrets for another program: $reason',
+      );
+    }
+
+    // When the program cannot be determined with certainty the identity is
+    // the whole argument list: any change drops the secrets.
+    final wholeRows =
+        <({String command, List<String> base, List<String> ordinary, List<String> program})>[
+      (
+        command: 'node',
+        base: ['--custom-opt', 'value-a', 'script-a.js', 'x', '1'],
+        ordinary: ['--custom-opt', 'value-a', 'script-a.js', 'x', '2'],
+        program: ['--custom-opt', 'value-a', 'script-b.js', 'x', '2'],
+      ),
+      (
+        command: 'pnpm',
+        base: ['--package', 'pkg-a', 'dlx', 'cmd-a', 'x', '1'],
+        ordinary: ['--package', 'pkg-a', 'dlx', 'cmd-a', 'x', '2'],
+        program: ['--package', 'pkg-a', 'dlx', 'cmd-b', 'x', '2'],
+      ),
+      (
+        command: 'npm',
+        base: ['run', 'script-a', 'x', '1'],
+        ordinary: ['run', 'script-a', 'x', '2'],
+        program: ['run', 'script-b', 'x', '2'],
+      ),
+      (
+        command: 'npx',
+        base: ['--custom', '-y', 'pkg-a', 'x', '1'],
+        ordinary: ['--custom', '-y', 'pkg-a', 'x', '2'],
+        program: ['--custom', '-q', 'pkg-a', 'x', '2'],
+      ),
+    ];
+    for (var i = 0; i < wholeRows.length; i++) {
+      final row = wholeRows[i];
+      final name = 'cli-w-$i';
+      final reason = 'whole-list row $i ${row.command} ${row.base}';
+      Map<String, dynamic> config(List<String> args, {bool secret = false}) => {
+        'name': name,
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': row.command,
+        'args': args,
+        if (secret)
+          '_secretMutations': {
+            'secret_env': {'API_TOKEN': 'value-1'},
+          },
+      };
+
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: config(row.base, secret: true),
+      );
+      expect(stored(name).secretEnv, contains('API_TOKEN'), reason: reason);
+
+      // Any change at all drops the secrets for these forms.
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: config(row.ordinary),
+      );
+      expect(
+        stored(name).secretEnv,
+        isEmpty,
+        reason: 'ordinary change drops secrets: $reason',
+      );
+
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: config(row.base, secret: true),
+      );
+      await runtime.inspectMcpDraft(
+        scope: 'global',
+        serverName: name,
+        draftConfig: config(row.base),
+      );
+      expect(
+        manager.environment?['API_TOKEN'],
+        'value-1',
+        reason: 'Test keeps secrets for identical arguments: $reason',
+      );
+      await runtime.inspectMcpDraft(
+        scope: 'global',
+        serverName: name,
+        draftConfig: config(row.program),
+      );
+      expect(
+        manager.environment,
+        isEmpty,
+        reason: 'Test drops secrets for changed arguments: $reason',
+      );
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: config(row.program),
+      );
+      expect(
+        stored(name).secretEnv,
+        isEmpty,
+        reason: 'Save drops secrets for changed arguments: $reason',
       );
     }
   });
