@@ -287,6 +287,8 @@ class SessionQueryHandler {
     final pendingPermissionRequests =
         _runtimeProjection.pendingPermissionRequests(sessionId);
     final pendingPermissionRequest = pendingPermissionRequests.firstOrNull;
+    final backgroundSummary = _persistedState?.backgroundTasks
+        .unfinishedSummaryForSession(sessionId);
     final request = SessionHistoryRequest.fromPayload(event.payload);
     final cursor = request.cursor;
     final cursorDirection = cursor == null
@@ -409,6 +411,12 @@ class SessionQueryHandler {
             'execution_snapshot': _runtimeProjection
                 .executionSnapshot(sessionId)
                 .toPayload(),
+            if (backgroundSummary != null)
+              BackgroundTaskSummary.key: BackgroundTaskSummary.counts(
+                backgroundSummary.running,
+                backgroundSummary.awaiting,
+                awaitingToolCallIds: backgroundSummary.awaitingToolCallIds,
+              ),
             if (session != null)
               ..._runtimeProjection.sessionPayloadFor(
                 session: session,

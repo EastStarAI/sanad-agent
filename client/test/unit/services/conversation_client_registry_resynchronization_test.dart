@@ -19,6 +19,7 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 
 import '../../helpers/fake_socket.dart';
 
@@ -99,7 +100,12 @@ void _replySessions(FakeSanadSocketService socket, String requestId, List<Map<St
   });
 }
 
-void _replyHistory(FakeSanadSocketService socket, String requestId, {Map<String, dynamic>? snapshot}) {
+void _replyHistory(
+  FakeSanadSocketService socket,
+  String requestId, {
+  Map<String, dynamic>? snapshot,
+  Map<String, dynamic>? backgroundTasks,
+}) {
   socket.eventRouter.routeEvent({
     'device_id': 'agent-1',
     'event': 'session_history',
@@ -111,6 +117,7 @@ void _replyHistory(FakeSanadSocketService socket, String requestId, {Map<String,
       'has_newer': false,
       'displayed_history_generation': 0,
       if (snapshot != null) 'execution_snapshot': snapshot,
+      if (backgroundTasks != null) 'background_tasks': backgroundTasks,
     },
   });
 }
@@ -680,17 +687,21 @@ void main() {
     h.dispose();
   });
 
-  test('an open conversation outside the reconnected list settles from its tail with no extra request', () async {
+  test('an open conversation outside the reconnected list settles its background summary from its tail with no extra request', () async {
     final h = _Harness.create();
     await h.flush();
     h.client.activateSession('session-open');
     _routeBackgroundCounts(h.cloud, 'session-open', 2);
-    _routeExecution(h.cloud, 'session-open', 'running', 1);
     await h.flush();
     expect(h.client.currentAttentionStates['session-open']?.backgroundSummary.running, 2);
+    expect(h.client.currentAttentionStates['session-open']?.showsBackgroundPulse, isTrue);
     expect(
-      h.client.currentAttentionStates['session-open']?.visualState,
-      SessionAttentionVisualState.runningOrResuming,
+      backgroundTaskCountsFromSummary(
+        h.client.currentAttentionStates['session-open']!.backgroundSummary,
+        waitingRequests: const [],
+        backgroundTasks: const [],
+      ),
+      (running: 2, waiting: 0),
     );
 
     h.cloud.setConnected(false);
@@ -705,11 +716,64 @@ void main() {
     ]);
     await h.flush();
     expect(h.commandsNamed('get_background_tasks'), isEmpty);
-    _replyHistory(h.cloud, historyId, snapshot: {'session_id': 'session-open', 'state': 'idle', 'revision': 1});
+    _replyHistory(
+      h.cloud,
+      historyId,
+      snapshot: {'session_id': 'session-open', 'state': 'idle', 'revision': 1},
+      backgroundTasks: {'running': 0, 'awaiting': 0},
+    );
     await h.flush();
+    final state = h.client.currentAttentionStates['session-open']!;
     expect(h.client.isSessionProcessing('session-open'), isFalse);
+    expect(state.backgroundSummary.running, 0);
+    expect(state.showsBackgroundPulse, isFalse);
+    expect(
+      backgroundTaskCountsFromSummary(
+        state.backgroundSummary,
+        waitingRequests: const [],
+        backgroundTasks: const [],
+      ),
+      (running: 0, waiting: 0),
+    );
     expect(h.commandsNamed('get_sessions'), hasLength(1));
     expect(h.commandsNamed('get_session_history'), hasLength(1));
+    expect(h.commandsNamed('get_background_tasks'), isEmpty);
+    h.dispose();
+  });
+
+  test('a live background count newer than the open tail reply wins', () async {
+    final h = _Harness.create();
+    await h.flush();
+    h.client.activateSession('session-open');
+    _routeBackgroundCounts(h.cloud, 'session-open', 2);
+    await h.flush();
+    expect(h.client.currentAttentionStates['session-open']?.backgroundSummary.running, 2);
+
+    h.cloud.setConnected(false);
+    await h.flush();
+    h.cloud.clearCaptured();
+    h.cloud.setConnected(true);
+    await h.flush();
+    final listId = _requestIdOf(h.commandsNamed('get_sessions').single);
+    final historyId = _requestIdOf(h.commandsNamed('get_session_history').single);
+    _replySessions(h.cloud, listId, [
+      {'id': 'session-1', 'device_id': 'agent-1', 'title': 'Other'},
+    ]);
+    await h.flush();
+    _routeBackgroundCounts(h.cloud, 'session-open', 3);
+    await h.flush();
+    expect(h.client.currentAttentionStates['session-open']?.backgroundSummary.running, 3);
+    _replyHistory(
+      h.cloud,
+      historyId,
+      snapshot: {'session_id': 'session-open', 'state': 'idle', 'revision': 1},
+      backgroundTasks: {'running': 0, 'awaiting': 0},
+    );
+    await h.flush();
+    expect(h.client.currentAttentionStates['session-open']?.backgroundSummary.running, 3);
+    expect(h.commandsNamed('get_sessions'), hasLength(1));
+    expect(h.commandsNamed('get_session_history'), hasLength(1));
+    expect(h.commandsNamed('get_background_tasks'), isEmpty);
     h.dispose();
   });
 
@@ -729,6 +793,46 @@ void main() {
     expect(harness.h.commandsNamed('get_sessions'), hasLength(1));
     expect(harness.h.commandsNamed('get_session_history'), hasLength(1));
     expect(_requestCommands(harness.cloud), hasLength(2));
+    expect(harness.h.commandsNamed('get_background_tasks'), isEmpty);
+  });
+
+  test('phone return settles an open conversation outside page one from its tail summary with two requests', () async {
+    final harness = await _ResumeHarness.create();
+    addTearDown(harness.dispose);
+    await _hydrateOpenConversation(harness.h.client, harness.cloud, 'session-open');
+    _routeBackgroundCounts(harness.cloud, 'session-open', 2);
+    await harness.h.flush();
+    expect(harness.h.client.currentAttentionStates['session-open']?.backgroundSummary.running, 2);
+    expect(harness.h.client.currentAttentionStates['session-open']?.showsBackgroundPulse, isTrue);
+    harness.cloud.clearCaptured();
+
+    await harness.resume(const Duration(seconds: 40));
+    expect(_requestCommands(harness.cloud), hasLength(2));
+    final listId = _requestIdOf(harness.h.commandsNamed('get_sessions').single);
+    final historyId = _requestIdOf(harness.h.commandsNamed('get_session_history').single);
+    _replySessions(harness.cloud, listId, [
+      {'id': 'session-other', 'device_id': 'agent-1', 'title': 'Other'},
+    ]);
+    _replyHistory(
+      harness.cloud,
+      historyId,
+      snapshot: {'session_id': 'session-open', 'state': 'idle', 'revision': 1},
+      backgroundTasks: {'running': 0, 'awaiting': 0},
+    );
+    await harness.h.flush();
+    final state = harness.h.client.currentAttentionStates['session-open']!;
+    expect(state.backgroundSummary.running, 0);
+    expect(state.showsBackgroundPulse, isFalse);
+    expect(
+      backgroundTaskCountsFromSummary(
+        state.backgroundSummary,
+        waitingRequests: const [],
+        backgroundTasks: const [],
+      ),
+      (running: 0, waiting: 0),
+    );
+    expect(harness.h.commandsNamed('get_sessions'), hasLength(1));
+    expect(harness.h.commandsNamed('get_session_history'), hasLength(1));
     expect(harness.h.commandsNamed('get_background_tasks'), isEmpty);
   });
 

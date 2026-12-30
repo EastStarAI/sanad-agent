@@ -595,8 +595,16 @@ runtime mints one `event_id` before GatewayManager fan-out, and local and cloud
 copies retain that same identity and payload.
 
 A tail or anchored `session_history` contains `execution_snapshot`; an `older`
-page intentionally omits all runtime-only projections. Every row in a paginated
-`sessions_list` contains its own `execution_snapshot`. A session with no
+page intentionally omits all runtime-only projections. The same runtime-state
+reply also carries `background_tasks`, using the same summary shape and parser
+as a `sessions_list` row (`running`, `awaiting`, optional
+`awaiting_tool_call_ids`). A current Agent always includes both counts on that
+reply, including `{running: 0, awaiting: 0}` when no task remains live, so an
+open conversation outside the first list page settles without a third request.
+An older Agent omits the field and the Client leaves its retained summary
+unchanged. The Client applies the reply summary only in its connection epoch
+and only when no newer live summary was applied since the tail request started.
+Every row in a paginated `sessions_list` contains its own `execution_snapshot`. A session with no
 persisted snapshot row is represented explicitly as `idle/revision=0`, with
 null work/request identities and the Unix epoch as its stable virtual timestamp.
 Missing terminal, in-flight, or runtime-notice events must not be interpreted as

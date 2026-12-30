@@ -142,7 +142,10 @@ the wire shapes live in §4.7 of
   hand-over returns; a failed hand-over propagates instead of being swallowed
   and the next session change publishes again, with no timer or polling.
 - `sessions_list` rows carry the same summary, read by one grouped query for
-  the whole page, and omit it when both counts are zero.
+  the whole page, and omit it when both counts are zero. A tail
+  `session_history` runtime-state reply also carries the same summary for its
+  one session with both counts always present, including zeros; an older Agent
+  omits it, which leaves the Client summary unchanged.
 
 ## Restart
 
@@ -460,7 +463,11 @@ re-announcement, and resume advance the device's connection epoch. Current-epoch
 `get_sessions` rows and uncorrelated `sessions_list` rows settle non-open
 sessions, even at a lower revision than the old-epoch snapshot; the open
 conversation keeps its running line and Stop and is settled by its own tail
-reply rather than a list row. After a full unfiltered list reply (no workspace
+reply rather than a list row. That tail reply carries the session's current
+`background_tasks` summary with zero counts included, so an open conversation
+outside the first page clears its old count (2 to 0) without a third request;
+an older Agent omits the field and changes nothing, and a live count newer than
+the tail request wins over the reply. After a full unfiltered list reply (no workspace
 filter, unscoped flag, or cursor), old-epoch state for sessions that are
 neither listed nor open is cleared with no extra request. An old-epoch live
 bool, list reply, or tail can never overwrite current-epoch state, and there is
