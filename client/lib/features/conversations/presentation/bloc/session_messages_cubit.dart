@@ -52,7 +52,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   final WorkspaceToolRuntimeContext? workspaceRuntimeContext;
   late final SessionWorkspaceCoordinator _workspaceCoordinator;
   late final SessionRouteContextCoordinator _routeContext;
-  late final SessionInterventionCoordinator _interventionCoordinator;
+  late final SessionInterventionCoordinator interventionCoordinator;
   late final SessionResumeRefreshCoordinator _resumeRefreshCoordinator;
   late final SessionHistoryPagingCoordinator _historyPaging;
   late final SessionMessageSubmissionCoordinator _submissionCoordinator;
@@ -118,7 +118,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       setThinking: (deviceId, value, explicit) =>
           _setThinking(deviceId, value, explicit: explicit),
     );
-    _interventionCoordinator = SessionInterventionCoordinator(
+    interventionCoordinator = SessionInterventionCoordinator(
       conversationRepository: conversationRepository,
       sessionCubit: sessionCubit,
       preferencesRepository: preferencesRepository,
@@ -210,8 +210,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       unawaited(_messageSubscription?.cancel());
       unawaited(_queuedMessagesSubscription?.cancel());
       unawaited(_attentionSubscription?.cancel());
-      _interventionCoordinator.unbindStopRecoveryStreams();
-      _interventionCoordinator.clearInFlightStopRecoveryAcks();
+      interventionCoordinator.unbindStopRecoveryStreams();
+      interventionCoordinator.clearInFlightStopRecoveryAcks();
       _selectedSessionId = null;
       emit(const SessionMessagesState());
     }
@@ -617,7 +617,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     unawaited(_queuedMessagesSubscription?.cancel());
     unawaited(_attentionSubscription?.cancel());
     _workspaceCoordinator.cancelPolicySubscription();
-    _interventionCoordinator.unbindStopRecoveryStreams();
+    interventionCoordinator.unbindStopRecoveryStreams();
 
     _currentAgent = agent;
 
@@ -741,9 +741,9 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
             messages: List.from(messages),
             hasOlderHistory: conversationRepository.historyHasMore(agent), hasNewerHistory: conversationRepository.historyHasNewer(agent),
             pendingSteerCancellationRequestIds:
-                _interventionCoordinator.prunePendingSteerCancellations(messages),
+                interventionCoordinator.prunePendingSteerCancellations(messages),
             pendingSteerSendNowInFlightMessageIds:
-                _interventionCoordinator.prunePendingSteerSendNowInFlight(messages),
+                interventionCoordinator.prunePendingSteerSendNowInFlight(messages),
             isProcessing: attention?.executionSnapshot.isExecuting ?? false,
             activeSessionId: activeSessionId,
             clearActiveSessionId: activeSessionId == null,
@@ -791,8 +791,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       _attentionSubscription = conversationRepository
           .watchAttentionStates(agent)
           .listen((_) => _emitAuthoritativeAttention(agent));
-      _interventionCoordinator.bindStopRecoveryStreams(agent);
-      _interventionCoordinator.bindPendingSteerSendNow(agent);
+      interventionCoordinator.bindStopRecoveryStreams(agent);
+      interventionCoordinator.bindPendingSteerSendNow(agent);
     }
   }
 
@@ -864,24 +864,24 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   );
 
   Future<void> steerMessage(String text, {required String requestId}) =>
-      _interventionCoordinator.steerMessage(text, requestId: requestId);
+      interventionCoordinator.steerMessage(text, requestId: requestId);
 
   Future<void> deleteQueuedMessage({required String requestId}) =>
-      _interventionCoordinator.deleteQueuedMessage(requestId: requestId);
+      interventionCoordinator.deleteQueuedMessage(requestId: requestId);
 
   Future<void> cancelPendingSteer({required String requestId}) =>
-      _interventionCoordinator.cancelPendingSteer(requestId: requestId);
+      interventionCoordinator.cancelPendingSteer(requestId: requestId);
 
   Future<void> sendPendingSteerNow({required String messageId}) =>
-      _interventionCoordinator.sendPendingSteerNow(messageId: messageId);
+      interventionCoordinator.sendPendingSteerNow(messageId: messageId);
 
   Future<void> requestToolBackground({required String toolCallId}) =>
-      _interventionCoordinator.requestToolBackground(toolCallId: toolCallId);
+      interventionCoordinator.requestToolBackground(toolCallId: toolCallId);
 
   Future<bool> cancelToolCall({required String toolCallId}) =>
-      _interventionCoordinator.cancelToolCall(toolCallId: toolCallId);
+      interventionCoordinator.cancelToolCall(toolCallId: toolCallId);
 
-  Future<void> stop() => _interventionCoordinator.stop();
+  Future<void> stop() => interventionCoordinator.stop();
 
   Future<TurnReplayResult> replayTurn({
     required String targetRequestId,
@@ -893,7 +893,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     bool confirmedReplayUnsafe = false, bool confirmedDropSteers = false,
     bool requireLatestRoot = false,
   }) =>
-      _interventionCoordinator.replayTurn(
+      interventionCoordinator.replayTurn(
         targetRequestId: targetRequestId,
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
@@ -910,18 +910,18 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     required String targetMessageId,
     required String targetTurnId,
   }) =>
-      _interventionCoordinator.forkSession(
+      interventionCoordinator.forkSession(
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
       );
 
-  Future<void> retryRuntimeNotice() => _interventionCoordinator.retryRuntimeNotice();
+  Future<void> retryRuntimeNotice() => interventionCoordinator.retryRuntimeNotice();
 
   Future<void> continueWithProvider({
     required String providerInstanceId,
     String? modelId,
   }) =>
-      _interventionCoordinator.continueWithProvider(
+      interventionCoordinator.continueWithProvider(
         providerInstanceId: providerInstanceId,
         modelId: modelId,
       );
@@ -929,7 +929,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   Future<bool> respondToSuspendedRequest(
     DeviceSuspendedRequest request,
     SuspendedRequestResponse response,
-  ) => _interventionCoordinator.respondToSuspendedRequest(request, response);
+  ) => interventionCoordinator.respondToSuspendedRequest(request, response);
 
   Future<void> updateSessionPreferences({
     String? providerId,
@@ -1233,10 +1233,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   Future<void> refreshWorkspaces() => _workspaceCoordinator.refreshWorkspaces();
 
   Future<void> compactSession() =>
-      _interventionCoordinator.compactSession();
+      interventionCoordinator.compactSession();
 
   Future<List<SlashCommandEntry>> searchSlashCommands({String? query}) =>
-      _interventionCoordinator.searchSlashCommands(query: query);
+      interventionCoordinator.searchSlashCommands(query: query);
 
   Future<WorkspaceTreeSnapshot> browseWorkspaceTree({String? path}) =>
       _workspaceCoordinator.browseWorkspaceTree(path: path);
@@ -1263,13 +1263,13 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   @override
   Future<void> close() async {
     _delayedLoadingTimer?.cancel(); _resumeRefreshCoordinator.dispose();
-    _interventionCoordinator.clearInFlightStopRecoveryAcks();
+    interventionCoordinator.clearInFlightStopRecoveryAcks();
     await _agentStateSubscription?.cancel();
     await _cacheSubscription?.cancel();
     await _sessionStateSubscription?.cancel();
     await _messageSubscription?.cancel();
     await _queuedMessagesSubscription?.cancel();
-    await _interventionCoordinator.disposeStopRecoveryStreams();
+    await interventionCoordinator.disposeStopRecoveryStreams();
     await _recoveredDraftAttachments.close();
     await _attentionSubscription?.cancel();
     await _workspaceCoordinator.dispose();

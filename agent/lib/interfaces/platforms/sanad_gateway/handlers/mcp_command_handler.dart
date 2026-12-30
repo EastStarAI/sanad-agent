@@ -635,7 +635,9 @@ class McpCommandHandler {
         'success': false,
         'error': commandErrorMessage(error),
         if (error is McpSecretArgumentRequiredException)
-          'error_code': mcpSecretArgumentRequiredCode,
+          'error_code': error.writtenAsFlagValue
+              ? mcpSecretFlagValueRequiredCode
+              : mcpSecretArgumentRequiredCode,
         'tools': const [],
       };
     }

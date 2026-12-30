@@ -11,6 +11,7 @@ import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 
 export 'package:sanad_agent/engine/runtime/work_notification_attribution.dart'
     show
+        isBackgroundWakeRequestId,
         isRunCommandTurnMetadata,
         runCommandMarkerInEventMetadata,
         runCommandTurnMetadataKey,

@@ -30,6 +30,7 @@ extension ConnectorFailureCopy on AppLocalizations {
   String inspectionFailureMessage(String? code) => switch (code) {
     'timeout' => mcpServerTimedOut,
     'secret_argument_required' => mcpSecretArgumentRequired,
+    'secret_flag_value_required' => mcpSecretFlagValueRequired,
     'connector_authorization_unavailable' =>
       connectorsErrorAuthorizationUnavailable,
     _ => mcpConnectionFailed,

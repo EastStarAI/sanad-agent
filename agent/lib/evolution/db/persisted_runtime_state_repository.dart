@@ -538,6 +538,18 @@ class PersistedRuntimeStateRepository {
     _suspendedCheckpoints.deleteWithResultInHistoryNow();
   }
 
+  /// The one status-checked settlement write for a suspended decision:
+  /// only an `awaiting_permission` row with no stored decision moves.
+  bool claimSuspendedCheckpointDecision({
+    required String requestId,
+    required String status,
+    Map<String, dynamic>? resolvedDecision,
+  }) => _suspendedCheckpoints.claimSuspendedCheckpointDecision(
+    requestId: requestId,
+    status: status,
+    resolvedDecision: resolvedDecision,
+  );
+
   SuspendedDecisionClaim? claimSuspendedDecision({
     required SuspendedCheckpoint checkpoint,
     Map<String, dynamic>? decision,

@@ -6,6 +6,7 @@ import '../../models/stop_recovery_outcome.dart';
 import '../agent_state_database.dart';
 import '../persisted_runtime_state_repository.dart';
 import 'pending_input_repository.dart';
+import 'queue_steer_promotion.dart';
 import 'session_work_item_repository.dart';
 
 /// Result of atomically cancelling one pending steer and, when requested and
@@ -17,6 +18,21 @@ class PendingSteerDeleteCapture {
   const PendingSteerDeleteCapture({
     required this.mutation,
     required this.recoveryOutcome,
+  });
+}
+
+/// Result of atomically deleting one queued message and, when a recovery
+/// owner token was supplied and the message was still queued, durably
+/// capturing it as draft recovery on the pending-delete path.
+class QueuedMessageDeleteCapture {
+  final QueueMutationOutcome outcome;
+  final SessionExecutionSnapshotChange? execution;
+  final StopRecoveryOutcome? recoveryOutcome;
+
+  const QueuedMessageDeleteCapture({
+    required this.outcome,
+    this.execution,
+    this.recoveryOutcome,
   });
 }
 
@@ -184,6 +200,76 @@ class StopDraftRecoveryCapture {
           : null;
       return PendingSteerDeleteCapture(
         mutation: mutation,
+        recoveryOutcome: recoveryOutcome,
+      );
+    });
+  }
+
+  /// Deletes one queued message and, in the same transaction, captures it
+  /// as a `pending_delete` recovery outcome when a recovery owner token was
+  /// supplied.
+  ///
+  /// Only a still-queued ordinary message is captured: a message that began
+  /// running (`alreadyProcessed`), was already removed
+  /// (`alreadyRemoved`), is missing (`notFound`), or is already-promoted
+  /// batch work whose user rows are durable history captures nothing, while
+  /// the cancel itself keeps today's semantics in every case. A token-less
+  /// delete (older Client) persists no outcome, exactly as before.
+  QueuedMessageDeleteCapture captureQueuedMessageDelete({
+    required String sessionId,
+    required String targetRequestId,
+    required String commandRequestId,
+    String? recoveryOwnerToken,
+  }) {
+    return _state.transaction((tx) {
+      final target = _workItems.findByRequestId(
+        sessionId,
+        targetRequestId,
+        transaction: tx,
+      );
+      if (target == null) {
+        return const QueuedMessageDeleteCapture(
+          outcome: QueueMutationOutcome.notFound,
+        );
+      }
+      if (target.state == SessionWorkState.cancelled) {
+        return const QueuedMessageDeleteCapture(
+          outcome: QueueMutationOutcome.alreadyRemoved,
+        );
+      }
+      if (target.state != SessionWorkState.queued) {
+        return const QueuedMessageDeleteCapture(
+          outcome: QueueMutationOutcome.alreadyProcessed,
+        );
+      }
+      final item = _isPromotedBatchWork(target)
+          ? null
+          : _queuedDraftItem(target, transaction: tx, sessionId: sessionId);
+      _workItems.cancelQueuedWorkItem(
+        sessionId,
+        targetRequestId,
+        transaction: tx,
+      );
+      final execution = _recomputeExecution(sessionId, tx);
+      final token = recoveryOwnerToken;
+      final pendingInputs = _pendingInputs;
+      final StopRecoveryOutcome? recoveryOutcome =
+          item != null &&
+              pendingInputs != null &&
+              token != null &&
+              token.isNotEmpty
+          ? pendingInputs.saveStopOutcome(
+              sessionId: sessionId,
+              stopRequestId: commandRequestId,
+              items: [item],
+              recoveryReason: 'pending_delete',
+              recoveryOwnerToken: token,
+              transaction: tx,
+            )
+          : null;
+      return QueuedMessageDeleteCapture(
+        outcome: QueueMutationOutcome.deleted,
+        execution: execution,
         recoveryOutcome: recoveryOutcome,
       );
     });
