@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/presentation/widgets/app_progress_indicator.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../../shared/widgets/app_search_field.dart';
+import '../../../../shared/widgets/markdown_view_switch.dart';
 import '../../../conversations/domain/models/session_workspace_scope.dart';
 import '../../../conversations/domain/models/workspace_tree_entry.dart';
 import '../../../conversations/domain/models/workspace_tree_snapshot.dart';
@@ -14,6 +15,7 @@ import '../../domain/right_panel_tab.dart';
 import '../../domain/workspace_file_source.dart';
 import '../right_panel_controller.dart';
 import '../right_panel_widths.dart';
+import '../widgets/file_content_view.dart' show isMarkdownFilePath;
 import '../widgets/file_tree_row.dart';
 import '../widgets/right_panel_files_header.dart';
 import '../widgets/right_panel_resize_handle.dart';
@@ -298,7 +300,7 @@ class _FilesTabState extends State<FilesTab> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([widget.treeController, widget.panel]),
+      animation: Listenable.merge([widget.treeController, widget.panel, widget.fileStore]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) {
           final narrow =
@@ -306,6 +308,15 @@ class _FilesTabState extends State<FilesTab> {
           return narrow ? _buildNarrow(context) : _buildWide(context, constraints.maxWidth);
         },
       ),
+    );
+  }
+
+  /// The rendered/code switch for an open Markdown file, beside copy path.
+  Widget? _markdownSwitch(String? path) {
+    if (path == null || !isMarkdownFilePath(path)) return null;
+    return MarkdownViewSwitch(
+      showMarkdown: widget.fileStore.entryFor(path).showMarkdown,
+      onChanged: (value) => widget.fileStore.setShowMarkdown(path, value),
     );
   }
 
@@ -336,6 +347,7 @@ class _FilesTabState extends State<FilesTab> {
           onCollapseAll: tree.collapseAll,
           onRefresh: _refreshFileAndTree,
           onToggleTree: path == null ? null : () => widget.panel.setTreeVisible(!showTree),
+          viewModeSwitch: _markdownSwitch(path),
           minTarget: 32,
           height: 36,
           isSheet: false,
@@ -397,6 +409,7 @@ class _FilesTabState extends State<FilesTab> {
             canCopy: true,
             onCollapseAll: tree.collapseAll,
             onRefresh: _refreshFileAndTree,
+            viewModeSwitch: _markdownSwitch(path),
             minTarget: minTarget,
             height: headerHeight,
             isSheet: _isSheet,
