@@ -31,6 +31,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/v
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/failed_turn_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/stopped_reply_marker.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
@@ -369,6 +370,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildPrimaryMarkdown(context),
+          if (widget.event.isStoppedReply) const StoppedReplyMarker(),
           if (showFinalFooter) ...[
             const SizedBox(height: 8),
             _buildFinalAnswerFooter(context),

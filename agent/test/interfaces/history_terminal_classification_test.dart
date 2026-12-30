@@ -205,4 +205,50 @@ void main() {
       expect(rowWithContent(payload, 'short answer')['type'], 'final_answer');
     },
   );
+
+  test(
+    'a reopened stopped reply stays the answer of its turn with its stopped '
+    'mark, while an interrupted stream text stays a thought',
+    () async {
+      const sessionId = 'session-111-stopped-row';
+      seed(sessionId, [
+        _user('m-u1', 'turn-1', 'question'),
+        Message(
+          role: MessageRole.assistant,
+          content: 'the part already shown',
+          metadata: const {
+            'message_id': 'm-a1',
+            'turn_id': 'turn-1',
+            'run_id': 'run-1',
+            'model_step_id': 'step-1',
+            'stopped': true,
+          },
+        ),
+        _user('m-u2', 'turn-2', 'cancelled by a crash'),
+        Message(
+          role: MessageRole.assistant,
+          content: 'interrupted stream text',
+          metadata: const {
+            'message_id': 'm-a2',
+            'turn_id': 'turn-2',
+            'run_id': 'run-2',
+            'interrupted': true,
+          },
+        ),
+      ]);
+
+      final payload = await history(sessionId);
+
+      final stopped = rowWithContent(payload, 'the part already shown');
+      expect(stopped['type'], 'final_answer');
+      expect(
+        Map<String, dynamic>.from(stopped['metadata'] as Map)['stopped'],
+        isTrue,
+      );
+      expect(
+        rowWithContent(payload, 'interrupted stream text')['type'],
+        'thought',
+      );
+    },
+  );
 }

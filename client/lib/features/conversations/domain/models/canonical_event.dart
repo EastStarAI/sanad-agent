@@ -125,6 +125,11 @@ class CanonicalEvent {
     return metadata?['pending_steer_state']?.toString() == 'pending' && metadata?['pending_cancel_outcome'] == null;
   }
 
+  /// Whether the Agent stored this answer because the user stopped it here.
+  ///
+  /// The text is the part of the reply already shown, not a finished answer.
+  bool get isStoppedReply => metadata?['stopped'] == true;
+
   /// Whether this is a durable display-only failed-turn card.
   bool get isFailedTurn => kind == EventKind.error && metadata?['display_kind']?.toString().trim() == 'failed_turn';
 

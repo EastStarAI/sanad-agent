@@ -142,6 +142,13 @@ A terminal reply hydrates as `final_answer` with its identity fields
 footer and Fork need. Commentary followed by more assistant output in the same
 turn, or by a steer, stays a `thought` with a copy action only.
 
+The partial answer a user's Stop stored (`metadata.stopped: true`) is that
+turn's terminal reply: it hydrates as `final_answer` and carries
+`metadata: {stopped: true}` on the wire, so the Client keeps the stopped mark
+across reopen and hydration. Stream text saved after a failed run
+(`metadata.interrupted: true`) stays a `thought`: it is provider context only,
+never the answer of its turn.
+
 ## Client Mapping and Identity
 
 | Wire event | Client kind | Timeline identity prefix |
@@ -222,6 +229,16 @@ content to the message width.
 Final Answer may append response metadata below the shared renderer. The
 streaming `thinking` surface does not receive that metadata but keeps a copy
 action below its own content.
+
+A stopped answer shows one quiet line between its text and that footer:
+`StoppedReplyMarker` (outlined `Icons.stop_outlined`, small, muted) with the
+localized sentence `replyStoppedHere`. It is a statement, not a control: no
+background, hover, pressed state, tooltip, or focus stop. The rest of the
+bubble is unchanged, and the line appears only when the event carries the
+typed stopped mark. Whatever text the user saw on the screen when they pressed
+Stop, streamed progress or commentary included, stays with the reply: in the
+committed row of that model step when it already exists, otherwise in the
+stopped row Stop stores.
 
 ### Stream labels
 
