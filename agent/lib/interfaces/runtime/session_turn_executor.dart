@@ -188,7 +188,11 @@ class SessionTurnExecutor {
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
         rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
-    if (content.isEmpty && !hasAttachments && !machineContinuation) return;
+    // Nothing to send is a failed turn, never a silent exit: throwing inside
+    // the try closes the owned work item, answers with the typed error and
+    // releases the session so FIFO drains instead of stranding on `resuming`.
+    final nothingToSend =
+        content.isEmpty && !hasAttachments && !machineContinuation;
 
     final trace = TurnStageTrace.current;
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
@@ -329,6 +333,13 @@ class SessionTurnExecutor {
             agentRunner.runStartTime = persistedWork.createdAt;
           }
         }
+      }
+
+      if (nothingToSend) {
+        throw StateError(
+          'Turn has nothing to send: empty message without attachments or '
+          'machine continuation.',
+        );
       }
 
       final fullContent = StringBuffer();
@@ -765,7 +776,10 @@ class SessionTurnExecutor {
         e,
         stack,
       );
-      if (isResume && activeRun != null && agentRunner != null) {
+      if (isResume &&
+          !nothingToSend &&
+          activeRun != null &&
+          agentRunner != null) {
         // A failed resume keeps its durable checkpoint: it stays blocked and
         // controllable, and the orchestrator records the suspended state so
         // Retry, Change Provider and a new message can claim it (Task 125).

@@ -13,6 +13,13 @@ const String runCommandTurnMetadataKey = 'run_command';
 const String workNotificationAttributionMetadataKey =
     'work_notification_attribution';
 
+/// Request-id prefix of a background wake turn (`background-wake:<taskId>`).
+const String backgroundWakeRequestIdPrefix = 'background-wake:';
+
+/// Whether [requestId] names a background wake turn.
+bool isBackgroundWakeRequestId(String? requestId) =>
+    requestId != null && requestId.startsWith(backgroundWakeRequestIdPrefix);
+
 /// Who started the work.
 enum WorkNotificationOrigin { user, cli, scheduled }
 
