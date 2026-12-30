@@ -49,50 +49,39 @@ final class NotificationKind {
   /// The run is blocked on an execution decision.
   static const permissionRequest = NotificationKind._('permission_request');
 
-  /// The run is blocked on an answer.
+  /// The run is blocked on an answer or a secret.
   static const userQuestion = NotificationKind._('user_question');
 
-  /// The session cannot proceed without human intervention.
-  static const blocked = NotificationKind._('blocked');
-
-  /// The run ended in a final failure.
-  static const failed = NotificationKind._('failed');
-
-  /// The requested result exists.
+  /// A turn reached its final reply and no pending work continues.
   static const completed = NotificationKind._('completed');
 
-  /// A background task or terminal command finished.
-  static const backgroundTaskDone = NotificationKind._('background_task_done');
+  /// Work stopped by an error or an exhausted provider limit.
+  static const failed = NotificationKind._('failed');
 
-  /// A scheduled run produced a result.
+  /// A scheduled run ended normally.
   static const scheduledResult = NotificationKind._('scheduled_result');
 
-  /// The selected provider is exhausted or rate-limited.
-  static const providerQuota = NotificationKind._('provider_quota');
+  /// One background task finished while the work continues.
+  static const backgroundTaskDone = NotificationKind._(
+    'background_task_done',
+  );
 
-  /// Client-owned kind for a lost Agent connection.
-  ///
-  /// Declared here because the value vocabulary has one owner. The Agent never
-  /// dispatches it: a Client raises it locally and it never traverses the
-  /// relay (plan 174, locked decision 14).
-  static const connectionLost = NotificationKind._('connection_lost');
-
-  /// Client-owned kind for an expired account session.
-  ///
-  /// Declared for the same reason as [connectionLost]; never dispatched.
-  static const authRequired = NotificationKind._('auth_required');
-
-  /// Every kind the Agent may dispatch, in plan order.
+  /// Every kind the Agent may dispatch, in settings-page order.
   static const agentKinds = <NotificationKind>[
     permissionRequest,
     userQuestion,
-    blocked,
-    failed,
     completed,
-    backgroundTaskDone,
+    failed,
     scheduledResult,
-    providerQuota,
+    backgroundTaskDone,
   ];
+
+  /// Kinds that are not raised unless the device explicitly turns them on.
+  ///
+  /// The background-task alert is off at the product default on both sides:
+  /// an unregistered or older Client that never declared a choice must not
+  /// receive it.
+  static const defaultDisabledKinds = <String>{'background_task_done'};
 
   static final RegExp _tokenPattern = RegExp(r'^[a-z][a-z0-9_]*$');
 
@@ -119,6 +108,16 @@ final class NotificationKind {
   /// Whether the Agent owns the dispatch decision for this kind.
   bool get isAgentOwned =>
       agentKinds.any((candidate) => candidate.value == value);
+
+  /// Whether this kind is enabled for a device that never chose otherwise.
+  bool get isEnabledByDefault => !defaultDisabledKinds.contains(value);
+
+  /// Whether the run is blocked on the user, so the notification represents an
+  /// ask that a resolution or an answer ends.
+  bool get isAsk => this == permissionRequest || this == userQuestion;
+
+  /// Whether this kind reports finished work rather than an open ask.
+  bool get isResult => !isAsk;
 
   /// What a notification of this kind is delivered with.
   ///

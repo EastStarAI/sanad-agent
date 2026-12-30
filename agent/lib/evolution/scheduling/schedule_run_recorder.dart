@@ -33,6 +33,16 @@ typedef ScheduleRunFailureSink = void Function({
   String? error,
 });
 
+/// The terminal outcome of one scheduled run, handed to the Agent notification
+/// owner so a normal end notifies `scheduled_result` and an error notifies
+/// `failed` exactly once.
+typedef ScheduleRunFinishedSink = void Function({
+  required String scheduleId,
+  required String runId,
+  required String sessionId,
+  required bool succeeded,
+});
+
 /// The single write seam for `scheduled_task_runs` above the repository
 /// (Task 139 A3, D9).
 ///
@@ -309,6 +319,7 @@ class ScheduleRunObserver {
   _lookupOutcome;
   final String? Function(String sessionId, String runId)? _lookupError;
   final ScheduleRunFailureSink? _onRunFailed;
+  final ScheduleRunFinishedSink? _onRunFinished;
 
   /// The run whose turn a conversation is currently executing.
   final Map<String, String> _activeRunBySession = {};
@@ -321,10 +332,12 @@ class ScheduleRunObserver {
     lookupOutcome,
     String? Function(String sessionId, String runId)? lookupError,
     ScheduleRunFailureSink? onRunFailed,
+    ScheduleRunFinishedSink? onRunFinished,
   }) : _recorder = recorder,
        _lookupOutcome = lookupOutcome,
        _lookupError = lookupError,
-       _onRunFailed = onRunFailed;
+       _onRunFailed = onRunFailed,
+       _onRunFinished = onRunFinished;
 
   /// Default outcome classifier based on durable runtime state.
   static ScheduleRunTurnOutcome defaultLookupOutcome(
@@ -447,7 +460,18 @@ class ScheduleRunObserver {
     if (!pending.anchorAttempted) _tryAttachAnchor(pending);
     switch (outcome) {
       case ScheduleRunTurnOutcome.completed:
-        _recorder.completeRun(runId, status: ScheduledTaskRunStatus.succeeded);
+        final applied = _recorder.completeRun(
+          runId,
+          status: ScheduledTaskRunStatus.succeeded,
+        );
+        if (applied) {
+          _onRunFinished?.call(
+            scheduleId: pending.scheduleId,
+            runId: runId,
+            sessionId: sessionId,
+            succeeded: true,
+          );
+        }
       case ScheduleRunTurnOutcome.failed:
       case ScheduleRunTurnOutcome.unknown:
         final rawError = _lookupError?.call(sessionId, runId) ??
@@ -467,6 +491,12 @@ class ScheduleRunObserver {
             consecutiveFailures: failures,
             suggestPause: failures >= 3,
             error: errorText,
+          );
+          _onRunFinished?.call(
+            scheduleId: pending.scheduleId,
+            runId: runId,
+            sessionId: sessionId,
+            succeeded: false,
           );
         }
       case ScheduleRunTurnOutcome.active:

@@ -174,14 +174,15 @@ class ClientInstanceProfiles {
 
   /// Whether [clientInstanceId] wants a notification of [kind].
   ///
-  /// An unknown instance wants it: the product default is enabled, and guessing
-  /// "off" for a device the Agent has never met would silently drop the first
-  /// notification a new device ever receives.
+  /// An unregistered instance gets the product default: enabled for the five
+  /// standard kinds and off for [NotificationKind.backgroundTaskDone]. An older
+  /// Client that never declared a choice keeps that same product default.
   bool allows(
     String? clientInstanceId,
     NotificationKind kind,
   ) =>
-      profileFor(clientInstanceId)?.preferences.allowsKind(kind) ?? true;
+      profileFor(clientInstanceId)?.preferences.allowsKind(kind) ??
+      kind.isEnabledByDefault;
 
   /// The urgency to dispatch [kind] to [clientInstanceId] with.
   ///

@@ -40,12 +40,21 @@ class NotificationPresence extends Equatable {
   /// that is showing a *different* pending request does not count, because the
   /// ask in the notification is not the one in front of the user.
   bool showsAsk({required String sessionId, String? requestId}) {
-    if (!windowVisible) return false;
-    if (this.sessionId == null || this.sessionId != sessionId) return false;
+    if (!showsConversation(sessionId)) return false;
     if (requestId == null || requestId.isEmpty) return true;
     final projected = this.requestId;
     if (projected == null || projected.isEmpty) return true;
     return projected == requestId;
+  }
+
+  /// Whether the user is looking at [sessionId] right now.
+  ///
+  /// Unlike [showsAsk], a result notification has no request to refine this:
+  /// the visible conversation alone is enough to suppress the banner.
+  bool showsConversation(String sessionId) {
+    if (!windowVisible) return false;
+    if (this.sessionId == null || this.sessionId != sessionId) return false;
+    return true;
   }
 
   NotificationPresence copyWith({

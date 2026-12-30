@@ -5,46 +5,49 @@
 /// only projects the kind it is handed, so the wire token — never a positional
 /// enum index — is the identity that crosses the socket.
 ///
-/// Two kinds are Client-owned because only the Client can observe them: a lost
-/// Agent connection and an account that needs re-authentication. They are
-/// listed here so the taxonomy and the per-kind preferences stay one model on
-/// every platform, but 174b does not raise them.
+/// The taxonomy has exactly six kinds. An ask is either a permission request or
+/// a question; a finished piece of work is either completed, failed, a scheduled
+/// result, or a background task done. Anything else that used to be announced is
+/// folded into `failed` or no longer notifies.
 enum NotificationKind {
   permissionRequest('permission_request'),
   userQuestion('user_question'),
-  blocked('blocked'),
-  failed('failed'),
   completed('completed'),
-  backgroundTaskDone('background_task_done'),
+  failed('failed'),
   scheduledResult('scheduled_result'),
-  providerQuota('provider_quota'),
-  connectionLost('connection_lost'),
-  authRequired('auth_required');
+  backgroundTaskDone('background_task_done');
 
   const NotificationKind(this.wire);
 
   /// The token the Agent sends and the Client stores in preferences.
   final String wire;
 
+  /// Whether a fresh device enables this kind before the user chooses.
+  ///
+  /// Every kind starts on except `background_task_done`, which is opt-in: it
+  /// only fires for a background task while other work continues, so it stays
+  /// quiet until the user asks for it. An older Client that never declares this
+  /// kind therefore never receives it.
+  bool get isEnabledByDefault => this != NotificationKind.backgroundTaskDone;
+
   /// Resolves a wire token, or `null` for a kind this Client does not know.
   ///
   /// An unknown kind is never guessed into a known one: the Agent may add a
   /// kind this build predates, and raising it under the wrong identity would
-  /// notify for something the user never enabled.
+  /// notify for something the user never enabled. The retired `blocked` and
+  /// `provider_quota` tokens fold into [failed].
   static NotificationKind? fromWire(Object? value) {
     if (value is! String) return null;
     final token = value.trim();
     if (token.isEmpty) return null;
+    if (token == 'blocked' || token == 'provider_quota') {
+      return NotificationKind.failed;
+    }
     for (final kind in NotificationKind.values) {
       if (kind.wire == token) return kind;
     }
     return null;
   }
-
-  /// Kinds the Client raises itself instead of receiving from the Agent.
-  bool get isClientOwned =>
-      this == NotificationKind.connectionLost ||
-      this == NotificationKind.authRequired;
 
   /// Whether the run is blocked on the user, so the notification represents an
   /// ask that a resolution or an answer ends.
@@ -54,6 +57,9 @@ enum NotificationKind {
   bool get isAsk =>
       this == NotificationKind.permissionRequest ||
       this == NotificationKind.userQuestion;
+
+  /// Whether this kind announces finished work rather than an open ask.
+  bool get isResult => !isAsk;
 
   /// Whether the notification carries an execution decision that can be
   /// answered straight from the notification surface.

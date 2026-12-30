@@ -274,9 +274,18 @@ void main() {
         ),
       );
 
+      ({String runId, String sessionId, bool succeeded})? finished;
       final observer = ScheduleRunObserver(
         recorder: scheduler.runRecorder,
         lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.completed,
+        onRunFinished: ({
+          required runId,
+          required scheduleId,
+          required sessionId,
+          required succeeded,
+        }) {
+          finished = (runId: runId, sessionId: sessionId, succeeded: succeeded);
+        },
       );
 
       final runId = scheduler.runRecorder.startRun(
@@ -319,6 +328,11 @@ void main() {
       expect(run.durationMs, isNotNull);
       expect(run.durationMs!, greaterThanOrEqualTo(0));
       expect(run.error, isNull);
+      expect(finished, (
+        runId: runId,
+        sessionId: session.sessionId,
+        succeeded: true,
+      ));
     });
 
     test('observer completes run as failed with bounded redacted error when outcome is failed', () {
@@ -334,6 +348,7 @@ void main() {
       );
 
       var failedNotified = false;
+      var finishedAsFailed = false;
       final observer = ScheduleRunObserver(
         recorder: scheduler.runRecorder,
         lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.failed,
@@ -349,6 +364,14 @@ void main() {
           failedNotified = true;
           expect(error, contains('sk-***'));
           expect(error, isNot(contains('secret123')));
+        },
+        onRunFinished: ({
+          required runId,
+          required scheduleId,
+          required sessionId,
+          required succeeded,
+        }) {
+          finishedAsFailed = !succeeded;
         },
       );
 
@@ -388,6 +411,7 @@ void main() {
       expect(run.error, isNot(contains('sk-ant-secret123')));
       expect(run.error, contains('sk-***'));
       expect(failedNotified, isTrue);
+      expect(finishedAsFailed, isTrue);
     });
 
     test('startup reconcile marks stale running run as failed interrupted when not active', () {

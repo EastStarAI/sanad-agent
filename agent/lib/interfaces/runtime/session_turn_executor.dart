@@ -22,6 +22,7 @@ import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -169,6 +170,7 @@ class SessionTurnExecutor {
     onRecoveryRequired,
     required FutureOr<void> Function() onTurnComplete,
     FutureOr<void> Function()? onTurnClosed,
+    void Function(WorkNotificationOutcome outcome)? onWorkEnded,
   }) async {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
@@ -197,6 +199,7 @@ class SessionTurnExecutor {
         ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
         : MessageHistoryIdentity.read(existingRoot).turnId;
     ActiveRun? activeRun;
+    WorkNotificationOutcome? workOutcome;
 
     try {
       activeRun = ActiveRun(
@@ -567,6 +570,7 @@ class SessionTurnExecutor {
           runId: activeRun.runId,
         );
       }
+      workOutcome = WorkNotificationOutcome.completed;
     } on RuntimeRecoveryRequired {
       if (activeRun != null && ownsRun(activeRun)) {
         _persistPartialAnswer(event.sessionId, activeRun);
@@ -586,6 +590,16 @@ class SessionTurnExecutor {
         if (snapshotRunId == null || snapshotRunId == activeRun.runId) {
           sessionManager.clearInFlightSnapshot(event.sessionId);
         }
+      }
+      if (activeRun != null &&
+          !activeRun.stopRequested &&
+          ownsRun(activeRun) &&
+          getIt.isRegistered<RuntimeRecoveryService>() &&
+          (getIt<RuntimeRecoveryService>()
+                  .activeNotice(event.sessionId)
+                  ?.awaitsIntervention ??
+              false)) {
+        workOutcome = WorkNotificationOutcome.failed;
       }
     } on RuntimeTurnFailed catch (failure) {
       if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
@@ -615,7 +629,10 @@ class SessionTurnExecutor {
             sessionManager.clearInFlightSnapshot(event.sessionId);
           }
         },
-        onTurnClosed: onTurnClosed,
+        onTurnClosed: () async {
+          await onTurnClosed?.call();
+          onWorkEnded?.call(WorkNotificationOutcome.failed);
+        },
       );
     } on ThinkingSelectionException catch (e) {
       if (activeRun == null || !ownsRun(activeRun)) {
@@ -711,6 +728,9 @@ class SessionTurnExecutor {
           agentRunner,
           activeRun.workItemId,
         );
+        if (!activeRun.stopRequested) {
+          workOutcome = WorkNotificationOutcome.failed;
+        }
         return;
       }
       // A fresh turn that fails outside the engine's typed recovery (before
@@ -743,6 +763,7 @@ class SessionTurnExecutor {
       );
       final contextTokensOnError = await agentRunner.getContextTokens();
       if (!ownsRun(activeRun)) return;
+      workOutcome = WorkNotificationOutcome.failed;
       final errorMetadata = <String, dynamic>{
         ...?sessionManager.getSessionMetadata(event.sessionId),
         if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
@@ -798,6 +819,7 @@ class SessionTurnExecutor {
         // retiring runner that can no longer flush its queue.
         if (wasOwner) {
           await onTurnComplete();
+          if (workOutcome != null) onWorkEnded?.call(workOutcome!);
         }
       }
     }

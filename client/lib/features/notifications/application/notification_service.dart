@@ -338,6 +338,7 @@ class NotificationService {
           eventId: _withdrawEventId(event),
           requestId: (requestId?.isEmpty ?? true) ? null : requestId,
           deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
+          asksOnly: false,
         );
       }
       return null;
@@ -743,14 +744,14 @@ class NotificationService {
     String? requestId,
     String? deviceId,
     bool allowWholeSession = false,
+    bool asksOnly = true,
   }) async {
     final prefix = 'ask\u0000$sessionId\u0000';
     bool matchesKey(String key, String? storedEventId, String? storedRequestId, String? storedDeviceId) {
       if (!key.startsWith(prefix)) return false;
       final keyKind = NotificationKind.fromWire(key.substring(prefix.length));
-      if (keyKind != NotificationKind.permissionRequest && keyKind != NotificationKind.userQuestion) {
-        return false;
-      }
+      if (keyKind == null) return false;
+      if (asksOnly && keyKind.isResult) return false;
       if (kind != null && keyKind?.wire != kind) return false;
       if (deviceId != null && storedDeviceId != null && storedDeviceId.isNotEmpty && storedDeviceId != deviceId) {
         return false;

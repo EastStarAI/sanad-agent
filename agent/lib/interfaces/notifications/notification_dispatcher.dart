@@ -135,7 +135,25 @@ class NotificationDispatcher {
   ///
   /// Duplicate creation for the same ask is a no-op, and an ask whose key is
   /// already resolved is ignored: no notification follows a resolution.
-  void onAskCreated({required NotificationAsk ask, OriginContext? origin}) {
+  void onAskCreated({required NotificationAsk ask, OriginContext? origin}) =>
+      _register(ask: ask, origin: origin, isAsk: true);
+
+  /// Registers one finished-work notification and dispatches its first step.
+  ///
+  /// Result notifications share the exact delivery path of asks — origin first,
+  /// one 90-second escalation timer, and withdrawal — but they are never
+  /// withdrawn by a session reaching its terminal turn state. They withdraw
+  /// when the conversation is opened, muted, deleted, or the daemon disposes.
+  void onResultCreated({
+    required NotificationAsk result,
+    OriginContext? origin,
+  }) => _register(ask: result, origin: origin, isAsk: false);
+
+  void _register({
+    required NotificationAsk ask,
+    required OriginContext? origin,
+    required bool isAsk,
+  }) {
     if (!ask.kind.isAgentOwned) {
       _logger.warning(
         'Ignoring a notification ask for a Client-owned kind: ${ask.kind}',
@@ -164,6 +182,7 @@ class NotificationDispatcher {
         ask: titledAsk,
         locale: locale,
         accountWide: !plan.armEscalation,
+        isAsk: isAsk,
       );
       _pending[key] = pending;
       _publishDispatch(pending, plan.step, plan.target);
@@ -235,6 +254,18 @@ class NotificationDispatcher {
     NotificationWithdrawReason.sessionTerminal,
     unresolvedAsks: unresolvedAsks,
     keepOpenRequests: true,
+    asksOnly: true,
+  );
+
+  /// Withdraws the result notifications of a conversation the user opened.
+  ///
+  /// Opening the conversation cancels every escalation timer for its result
+  /// notifications and withdraws the banner everywhere it was dispatched. The
+  /// withdrawal is account-scoped, so another device drops it too.
+  void onConversationOpened(String sessionId) => _withdrawSession(
+    sessionId,
+    NotificationWithdrawReason.conversationOpened,
+    resultsOnly: true,
   );
 
   /// Withdraws what a conversation already showed when its switch turns off.
@@ -257,10 +288,14 @@ class NotificationDispatcher {
     String reason, {
     Iterable<NotificationAsk> unresolvedAsks = const [],
     bool keepOpenRequests = false,
+    bool asksOnly = false,
+    bool resultsOnly = false,
   }) {
     final keys = [
       for (final entry in _pending.entries)
         if (entry.value.ask.sessionId == sessionId &&
+            !(asksOnly && !entry.value.isAsk) &&
+            !(resultsOnly && entry.value.isAsk) &&
             !(keepOpenRequests &&
                 _isRequestOpenSafely(
                   sessionId,
@@ -276,6 +311,7 @@ class NotificationDispatcher {
       _publishWithdraw(pending, reason);
     }
     for (final ask in unresolvedAsks) {
+      if (resultsOnly || (asksOnly && !ask.kind.isAsk)) continue;
       final key = _key(ask.sessionId, ask.requestId);
       if (_retired.containsKey(key)) continue;
       // A request that moved to the background is still open and answerable
@@ -435,10 +471,12 @@ final class _PendingAsk {
     required this.ask,
     required this.locale,
     required this.accountWide,
+    this.isAsk = true,
   });
 
   final NotificationAsk ask;
   final NotificationLocale locale;
+  final bool isAsk;
 
   /// Whether the ask has already reached the whole account, so the timer must
   /// never dispatch a second time.

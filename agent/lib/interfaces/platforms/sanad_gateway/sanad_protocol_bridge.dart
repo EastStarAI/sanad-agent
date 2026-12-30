@@ -582,6 +582,15 @@ class SanadProtocolBridge {
           await emitEnvelope(envelope);
         }
         return;
+      case CanonicalEventTypes.notificationConversationOpened:
+        final sessionId =
+            event.sessionId ?? event.payload['session_id']?.toString();
+        if (sessionId != null &&
+            sessionId.isNotEmpty &&
+            getIt.isRegistered<NotificationDispatcher>()) {
+          getIt<NotificationDispatcher>().onConversationOpened(sessionId);
+        }
+        return;
       case CanonicalEventTypes.listWorkspaces:
       case CanonicalEventTypes.createWorkspace:
       case CanonicalEventTypes.renameWorkspace:

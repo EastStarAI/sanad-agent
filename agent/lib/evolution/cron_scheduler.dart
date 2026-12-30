@@ -69,6 +69,7 @@ class CronScheduler extends BasePlatform {
     ScheduleConversationFactory? conversationFactory,
     ScheduleRunObserver? runObserver,
     ScheduleRunFailureSink? runFailureSink,
+    ScheduleRunFinishedSink? runFinishedSink,
     PersistedRuntimeStateRepository? persistedState,
     DateTime Function()? clock,
   }) : _sessionManager = sessionManager ?? SessionManager(),
@@ -109,6 +110,7 @@ class CronScheduler extends BasePlatform {
                 // Task 139 S16: the publisher is injected by the composition
                 // root, so the scheduler never depends on the gateway layer.
                 onRunFailed: runFailureSink,
+                onRunFinished: runFinishedSink,
               )
             : null);
   }

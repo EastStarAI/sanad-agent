@@ -110,6 +110,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
   StreamSubscription<DeviceState>? _attentionDeviceSubscription;
+  String? _lastOpenedSessionId;
   StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
   String? _attentionAgentId;
   String _attentionPendingFingerprint = '';
@@ -445,6 +446,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   /// Mirrors the exact session on screen to the native foreground hook.
   void _publishVisibleSession(NotificationPresence presence) {
+    unawaited(_notifyConversationOpened(presence));
     final transport = _mobileTransport;
     if (transport == null || !transport.isSupported) return;
     final sessionId = MobileForegroundPolicy.visibleSessionForNative(
@@ -452,6 +454,47 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       appInForeground: presence.windowVisible,
     );
     unawaited(transport.reportVisibleSession(sessionId));
+  }
+
+  /// Tells the Agent when a conversation becomes visible on this device.
+  ///
+  /// The Agent owns the escalation timer and the withdrawal: one command per
+  /// visible-session transition lets it cancel the result notification and
+  /// withdraw it everywhere, without the Client deciding when an escalation
+  /// should stop.
+  Future<void> _notifyConversationOpened(NotificationPresence presence) async {
+    final visible = presence.windowVisible ? presence.sessionId : null;
+    if (visible == _lastOpenedSessionId) return;
+    _lastOpenedSessionId = visible;
+    if (visible == null || visible.isEmpty) return;
+    final agent = _agentForSession(visible);
+    if (agent == null) return;
+    try {
+      final coordinator = getIt<DeviceConnectionCoordinator>();
+      final endpoint = await coordinator.ensureConnectedEndpointForAgent(agent);
+      if (!endpoint.socketService.isConnected) return;
+      endpoint.socketService.sendDeviceCommand(
+        deviceId: endpoint.protocolDeviceId,
+        command: 'notification.conversation_opened',
+        payload: {'session_id': visible},
+      );
+    } catch (error) {
+      _logger.fine('could not report opened conversation: $error');
+    }
+  }
+
+  DeviceConfig? _agentForSession(String sessionId) {
+    final devices = _readDevices();
+    final activeId = _cache.activeDeviceId;
+    for (final device in devices) {
+      if (device.id == activeId) return device;
+    }
+    for (final device in devices) {
+      if (_cache.sessionsForDevice(device.id).any((s) => s.id == sessionId)) {
+        return device;
+      }
+    }
+    return null;
   }
 
   bool _isAuthPending() {

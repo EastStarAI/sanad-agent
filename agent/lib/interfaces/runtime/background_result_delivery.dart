@@ -44,6 +44,8 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   final void Function(String sessionId, void Function() retry)
   _retryAfterCompaction;
   final void Function(CanonicalEvent event)? _publishFamilyEvent;
+  final void Function({required String sessionId, required String taskId})?
+  _onTaskSettledNotification;
   final Logger _logger = Logger('BackgroundResultDelivery');
 
   final Map<String, List<_PendingResult>> _pending = {};
@@ -64,6 +66,8 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required void Function(String sessionId, void Function() retry)
     retryAfterCompaction,
     void Function(CanonicalEvent event)? publishFamilyEvent,
+    void Function({required String sessionId, required String taskId})?
+        onTaskSettledNotification,
   }) : _repository = repository,
        _serialize = serializeOperation,
        _runnerFor = runnerFor,
@@ -74,7 +78,8 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
        _drainQueue = drainQueue,
        _startWake = startWake,
        _retryAfterCompaction = retryAfterCompaction,
-       _publishFamilyEvent = publishFamilyEvent;
+       _publishFamilyEvent = publishFamilyEvent,
+       _onTaskSettledNotification = onTaskSettledNotification;
 
   @override
   void onTaskSettled(
@@ -95,6 +100,10 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         .putIfAbsent(task.sessionId, () => [])
         .add(_PendingResult(task, result, status, runtime));
     _schedule(task.sessionId, followUp: true);
+    _onTaskSettledNotification?.call(
+      sessionId: task.sessionId,
+      taskId: task.taskId,
+    );
   }
 
   /// Whether a settled task still waits for its row or for the turn's safe

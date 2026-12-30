@@ -21,6 +21,9 @@ import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordina
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 
 import 'blocked_request_replacement_coordinator.dart';
 import 'background_result_delivery.dart';
@@ -1064,6 +1067,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       onRecoveryRequired: _handleRecoveryRequired,
       onTurnComplete: () => _notifyTurnComplete(event.sessionId),
       onTurnClosed: () => _notifyTurnClosed(event.sessionId),
+      onWorkEnded: (outcome) => _notifyTurnWorkEnded(
+        event: event,
+        turnRequest: turnRequest,
+        outcome: outcome,
+      ),
     );
   }
 

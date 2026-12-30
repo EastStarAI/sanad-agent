@@ -567,10 +567,10 @@ void main() {
       );
     });
 
-    test('a Client-owned kind is never dispatched by the Agent', () {
+    test('a removed Client-owned kind is never dispatched by the Agent', () {
       final harness = _Harness();
       harness.dispatcher.onAskCreated(
-        ask: _ask(kind: NotificationKind.connectionLost),
+        ask: _ask(kind: NotificationKind('connection_lost')),
         origin: _Harness.origin,
       );
 
