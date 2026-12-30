@@ -123,9 +123,7 @@ class BackgroundToolTask {
           workItemId: null,
           generation: record.generation,
           attribution: attribution,
-          restoredReason: RunCancellationReason.values
-              .where((reason) => reason.name == record.cancelReason)
-              .firstOrNull,
+          restoredReason: record.restoredCancelReason,
         ),
       attribution: replay ? attribution.silenced() : attribution,
       startedAt: record.createdAt,

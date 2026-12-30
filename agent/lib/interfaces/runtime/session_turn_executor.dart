@@ -217,6 +217,7 @@ class SessionTurnExecutor {
           eventMetadata: event.metadata,
           requestMetadata: turnRequest.metadata,
           cronPlatform: event.platformId == 'cron',
+          runId: event.runId,
         ),
       );
       final owner = activeRun;

@@ -20,24 +20,26 @@ abstract final class ScheduleRunErrorPolicy {
 /// schedule's current streak, so the publisher never recounts the streak and can
 /// never disagree with the run row that caused it. `error` is the same bounded,
 /// redacted text the row carries.
-typedef ScheduleRunFailureSink = void Function({
-  required String scheduleId,
-  required String runId,
-  required String sessionId,
-  required int consecutiveFailures,
-  required bool suggestPause,
-  String? error,
-});
+typedef ScheduleRunFailureSink =
+    void Function({
+      required String scheduleId,
+      required String runId,
+      required String sessionId,
+      required int consecutiveFailures,
+      required bool suggestPause,
+      String? error,
+    });
 
 /// The terminal outcome of one scheduled run, handed to the Agent notification
 /// owner so a normal end notifies `scheduled_result` and an error notifies
 /// `failed` exactly once.
-typedef ScheduleRunFinishedSink = void Function({
-  required String scheduleId,
-  required String runId,
-  required String sessionId,
-  required bool succeeded,
-});
+typedef ScheduleRunFinishedSink =
+    void Function({
+      required String scheduleId,
+      required String runId,
+      required String sessionId,
+      required bool succeeded,
+    });
 
 /// The single write seam for `scheduled_task_runs` above the repository
 /// (Task 139 A3, D9).
@@ -121,6 +123,10 @@ class ScheduleRunRecorder {
     return runId;
   }
 
+  /// The schedule owning one run row, for finish paths that know the run
+  /// identity but not its schedule.
+  String? scheduleIdOfRun(String runId) => _runs.getRun(runId)?.scheduleId;
+
   /// Anchors a run on its user message (S9, S20).
   ///
   /// The conversation is written together with the message identity because
@@ -165,9 +171,7 @@ class ScheduleRunRecorder {
       runId,
       status: status,
       durationMs: durationMs,
-      error: status == ScheduledTaskRunStatus.failed
-          ? boundError(error)
-          : null,
+      error: status == ScheduledTaskRunStatus.failed ? boundError(error) : null,
     );
     if (applied) {
       _runs.pruneRetainedRuns(run.scheduleId, now: now);
@@ -300,6 +304,9 @@ bool terminalizeScheduledRun(
   ScheduleRunFailureSink? onRunFailed,
   ScheduleRunFinishedSink? onRunFinished,
 }) {
+  final effectiveScheduleId = scheduleId.isNotEmpty
+      ? scheduleId
+      : (recorder.scheduleIdOfRun(runId) ?? scheduleId);
   if (succeeded) {
     final applied = recorder.completeRun(
       runId,
@@ -307,7 +314,7 @@ bool terminalizeScheduledRun(
     );
     if (applied) {
       onRunFinished?.call(
-        scheduleId: scheduleId,
+        scheduleId: effectiveScheduleId,
         runId: runId,
         sessionId: sessionId,
         succeeded: true,
@@ -316,17 +323,16 @@ bool terminalizeScheduledRun(
     return applied;
   }
   final errorText =
-      recorder.boundError(error) ??
-      ScheduleRunRecorder.interruptedRunError;
+      recorder.boundError(error) ?? ScheduleRunRecorder.interruptedRunError;
   final applied = recorder.completeRun(
     runId,
     status: ScheduledTaskRunStatus.failed,
     error: errorText,
   );
   if (!applied) return false;
-  final failures = recorder.consecutiveFailures(scheduleId);
+  final failures = recorder.consecutiveFailures(effectiveScheduleId);
   onRunFailed?.call(
-    scheduleId: scheduleId,
+    scheduleId: effectiveScheduleId,
     runId: runId,
     sessionId: sessionId,
     consecutiveFailures: failures,
@@ -334,7 +340,7 @@ bool terminalizeScheduledRun(
     error: errorText,
   );
   onRunFinished?.call(
-    scheduleId: scheduleId,
+    scheduleId: effectiveScheduleId,
     runId: runId,
     sessionId: sessionId,
     succeeded: false,

@@ -129,36 +129,34 @@ class ToolBackgroundRegistry {
       );
       status = updated?.status ?? BackgroundToolTaskStatus.running;
     }
-    final task = BackgroundToolTask(
-      taskId: record.taskId,
-      sessionId: record.sessionId,
-      toolCallId: record.toolCallId,
-      toolName: record.toolName,
-      runId: record.runId,
-      generation: record.generation,
-      cancellationScope: RunCancellationScope(
-        sessionId: record.sessionId,
-        runId: record.runId,
-        workItemId: null,
-        generation: record.generation,
-        attribution:
-            record.attribution ??
-            WorkNotificationAttribution.user.silenced(),
-        restoredReason: RunCancellationReason.values
-            .where((reason) => reason.name == record.cancelReason)
-            .firstOrNull,
-      ),
-      attribution:
-          record.attribution ?? WorkNotificationAttribution.user.silenced(),
-      startedAt: record.createdAt,
-      arguments: arguments,
-      // Restored background approvals run detached from any turn work item.
-      startedInBackground: true,
-    )
-      ..movedAt = record.movedAt ?? record.createdAt
-      ..deadlineAt = record.deadlineAt
-      ..status = status
-      ..waitPhase = BackgroundToolWaitPhase.settling;
+    final attribution =
+        record.attribution ?? WorkNotificationAttribution.user.silenced();
+    final task =
+        BackgroundToolTask(
+            taskId: record.taskId,
+            sessionId: record.sessionId,
+            toolCallId: record.toolCallId,
+            toolName: record.toolName,
+            runId: record.runId,
+            generation: record.generation,
+            cancellationScope: RunCancellationScope(
+              sessionId: record.sessionId,
+              runId: record.runId,
+              workItemId: null,
+              generation: record.generation,
+              attribution: attribution,
+              restoredReason: record.restoredCancelReason,
+            ),
+            attribution: attribution,
+            startedAt: record.createdAt,
+            arguments: arguments,
+            // Restored background approvals run detached from any turn work item.
+            startedInBackground: true,
+          )
+          ..movedAt = record.movedAt ?? record.createdAt
+          ..deadlineAt = record.deadlineAt
+          ..status = status
+          ..waitPhase = BackgroundToolWaitPhase.settling;
     if (record.processFingerprint != null) {
       task.lastProgress = {'process': record.processFingerprint};
       _persistedFingerprints[record.taskId] = record.processFingerprint!;
@@ -686,7 +684,11 @@ class ToolBackgroundRegistry {
         _fingerprintWriteFailures.remove(task.taskId);
         return;
       }
-      _recordFingerprintWriteFailure(task.taskId, fingerprint, 'task not found');
+      _recordFingerprintWriteFailure(
+        task.taskId,
+        fingerprint,
+        'task not found',
+      );
     } catch (error) {
       _recordFingerprintWriteFailure(task.taskId, fingerprint, error);
     }
@@ -757,9 +759,7 @@ class ToolBackgroundRegistry {
         movedAt: movedAt,
         deadlineAt: deadlineAt,
         processFingerprint: fingerprint,
-        attribution: task.attribution.isDefaultUser
-            ? null
-            : task.attribution,
+        attribution: task.attribution.isDefaultUser ? null : task.attribution,
         createdAt: movedAt,
         updatedAt: movedAt,
       ),
@@ -940,9 +940,7 @@ class ToolBackgroundRegistry {
       return false;
     }
   }
-
 }
-
 
 /// Marker that a move request (the timer or the Client) won the race.
 class _MovedByRequest {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../../engine/runtime/run_cancellation_scope.dart';
 import '../../../engine/runtime/work_notification_attribution.dart';
 import '../agent_state_database.dart';
 import '../suspended_checkpoint_repository.dart';
@@ -26,16 +27,13 @@ enum BackgroundToolTaskStatus {
   delivered;
 
   /// The stored spelling: the enum name, except the two-word state.
-  String get storageName =>
-      this == awaitingUser ? 'awaiting_user' : name;
+  String get storageName => this == awaitingUser ? 'awaiting_user' : name;
 
-  static BackgroundToolTaskStatus fromStorage(String raw) =>
-      values.firstWhere(
-        (value) => value.storageName == raw,
-        orElse: () => throw FormatException(
-          'Unknown background tool task status: $raw',
-        ),
-      );
+  static BackgroundToolTaskStatus fromStorage(String raw) => values.firstWhere(
+    (value) => value.storageName == raw,
+    orElse: () =>
+        throw FormatException('Unknown background tool task status: $raw'),
+  );
 
   /// Whether no further outcome can arrive. `delivered` is terminal too: the
   /// second entry is in history.
@@ -101,6 +99,13 @@ class BackgroundToolTaskRecord {
   bool get stoppedByUser =>
       status == BackgroundToolTaskStatus.cancelled &&
       cancelReason == 'userStop';
+
+  /// The durable cancel cause as a typed reason, for a carrier restored
+  /// after a restart. Null when the row records no (known) cause.
+  RunCancellationReason? get restoredCancelReason => RunCancellationReason
+      .values
+      .where((reason) => reason.name == cancelReason)
+      .firstOrNull;
 
   /// The additive `background` wire block for this durable task record.
   Map<String, dynamic> toEventBlock() => {
@@ -288,10 +293,9 @@ class BackgroundToolTaskRepository {
     AgentStateTransaction? transaction,
   }) {
     final db = transaction?.db ?? _db;
-    final rows = db.select(
-      'SELECT * FROM $tableName WHERE task_id = ?',
-      [taskId],
-    );
+    final rows = db.select('SELECT * FROM $tableName WHERE task_id = ?', [
+      taskId,
+    ]);
     if (rows.isEmpty) return null;
     return BackgroundToolTaskRecord.fromRow(
       Map<String, dynamic>.from(rows.first),
@@ -432,26 +436,28 @@ class BackgroundToolTaskRepository {
   /// It is one reading of the same rows [findUnfinishedTasksForSession] and
   /// [findFinishedPage] return, so the list view and the paged source never
   /// disagree about which tasks are live, finished or newer.
-  ({List<BackgroundToolTaskRecord> live,
+  ({
+    List<BackgroundToolTaskRecord> live,
     List<BackgroundToolTaskRecord> recentFinished,
-    int olderFinishedCount}) findListForSession(
-    String sessionId, {
-    int recentFinishedLimit = 5,
-  }) {
+    int olderFinishedCount,
+  })
+  findListForSession(String sessionId, {int recentFinishedLimit = 5}) {
     final live = findUnfinishedTasksForSession(sessionId);
     final recentFinished = findFinishedPage(
       sessionId,
       limit: recentFinishedLimit,
     ).records.reversed.toList(growable: false);
-    final finished = _db.select(
-      'SELECT COUNT(*) AS total FROM $tableName WHERE session_id = ? '
-      'AND status NOT IN (?, ?)',
-      [
-        sessionId,
-        BackgroundToolTaskStatus.running.storageName,
-        BackgroundToolTaskStatus.awaitingUser.storageName,
-      ],
-    ).first['total'] as int;
+    final finished =
+        _db.select(
+              'SELECT COUNT(*) AS total FROM $tableName WHERE session_id = ? '
+              'AND status NOT IN (?, ?)',
+              [
+                sessionId,
+                BackgroundToolTaskStatus.running.storageName,
+                BackgroundToolTaskStatus.awaitingUser.storageName,
+              ],
+            ).first['total']
+            as int;
     return (
       live: live,
       recentFinished: recentFinished,
@@ -603,8 +609,12 @@ class BackgroundToolTaskRepository {
         transaction: tx,
       );
       if (task == null) return null;
-      final wait = SuspendedCheckpointRepository
-          .cancelUnresolvedForSessionAndToolCall(tx.db, sessionId, toolCallId);
+      final wait =
+          SuspendedCheckpointRepository.cancelUnresolvedForSessionAndToolCall(
+            tx.db,
+            sessionId,
+            toolCallId,
+          );
       if (wait.outcome != WaitCancellationOutcome.cancelled) return null;
       final record = _transitionIn(
         tx,

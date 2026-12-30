@@ -1,4 +1,6 @@
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/evolution/cron_scheduler.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
@@ -16,7 +18,6 @@ void notifyWorkTurnEnded({
   required AgentTurnRequest turnRequest,
   required WorkNotificationOutcome outcome,
 }) {
-  if (!getIt.isRegistered<WorkNotificationProducer>()) return;
   final requestId = turnRequest.requestId?.trim();
   final effectiveRequestId = (requestId == null || requestId.isEmpty)
       ? (event.runId?.trim().isNotEmpty == true
@@ -27,17 +28,50 @@ void notifyWorkTurnEnded({
     eventMetadata: event.metadata,
     requestMetadata: turnRequest.metadata,
     cronPlatform: event.platformId == 'cron',
+    runId: event.runId ?? effectiveRequestId,
   );
   final origin =
       event.origin ??
       (getIt.isRegistered<PlatformRuntimeBridge>()
           ? getIt<PlatformRuntimeBridge>().sessionOrigin(event.sessionId)
           : null);
-  getIt<WorkNotificationProducer>().onTurnEnded(
+  if (getIt.isRegistered<WorkNotificationProducer>()) {
+    getIt<WorkNotificationProducer>().onTurnEnded(
+      sessionId: event.sessionId,
+      requestId: effectiveRequestId,
+      outcome: outcome,
+      attribution: attribution,
+      origin: origin,
+    );
+    return;
+  }
+  // No notification producer in this runtime: a scheduled run's row must
+  // still terminalize at its turn end. Same gates as the producer's
+  // decision, minus the notification.
+  final runId = attribution.scheduleRunId;
+  if (!attribution.isScheduled || runId == null || runId.isEmpty) return;
+  if (!getIt.isRegistered<CronScheduler>() ||
+      !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
+    return;
+  }
+  final persisted = getIt<PersistedRuntimeStateRepository>();
+  final taskState = scheduledRunTaskStateFor(
+    persisted.backgroundTasks,
+    event.sessionId,
+    runId,
+  );
+  if (taskState == ScheduledRunTaskState.active ||
+      taskState == ScheduledRunTaskState.stopped) {
+    return;
+  }
+  terminalizeScheduledRunRow(
+    persisted: persisted,
+    recorder: getIt<CronScheduler>().runRecorder,
     sessionId: event.sessionId,
-    requestId: effectiveRequestId,
-    outcome: outcome,
-    attribution: attribution,
-    origin: origin,
+    scheduleId: attribution.scheduleId ?? '',
+    runId: runId,
+    succeeded:
+        outcome != WorkNotificationOutcome.failed &&
+        taskState != ScheduledRunTaskState.failed,
   );
 }

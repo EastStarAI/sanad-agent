@@ -56,10 +56,7 @@ class WorkNotificationAttribution {
   bool get suppressesNotifications => !notifyEnabled || !isUser;
 
   bool get isDefaultUser =>
-      isUser &&
-      notifyEnabled &&
-      scheduleId == null &&
-      scheduleRunId == null;
+      isUser && notifyEnabled && scheduleId == null && scheduleRunId == null;
 
   WorkNotificationAttribution silenced() =>
       notifyEnabled ? copyWith(notifyEnabled: false) : this;
@@ -91,15 +88,11 @@ class WorkNotificationAttribution {
     Map<dynamic, dynamic>? metadata,
   ) {
     if (metadata == null) return null;
-    final direct = _fromJson(
-      metadata[workNotificationAttributionMetadataKey],
-    );
+    final direct = _fromJson(metadata[workNotificationAttributionMetadataKey]);
     if (direct != null) return direct;
     final payload = metadata['payload'];
     if (payload is Map) {
-      final nested = _fromJson(
-        payload[workNotificationAttributionMetadataKey],
-      );
+      final nested = _fromJson(payload[workNotificationAttributionMetadataKey]);
       if (nested != null) return nested;
       final sessionMetadata = payload['session_metadata'];
       if (sessionMetadata is Map) {
@@ -127,11 +120,13 @@ class WorkNotificationAttribution {
   }
 
   /// Resolves the work's attribution from its event/request metadata, legacy
-  /// CLI marker, and cron platform fallback.
+  /// CLI marker, and cron platform fallback (carrying [runId] as the exact
+  /// schedule run id).
   static WorkNotificationAttribution resolve({
     Map<dynamic, dynamic>? eventMetadata,
     Map<String, dynamic>? requestMetadata,
     bool cronPlatform = false,
+    String? runId,
   }) {
     final explicit =
         fromMetadata(eventMetadata) ?? fromMetadata(requestMetadata);
@@ -140,7 +135,9 @@ class WorkNotificationAttribution {
         runCommandMarkerInEventMetadata(eventMetadata)) {
       return cli;
     }
-    if (cronPlatform) return scheduled();
+    // A cron dispatch's run identity is its event run id, even where an
+    // admission hop rebuilt the event without its metadata payload.
+    if (cronPlatform) return scheduled(scheduleRunId: runId);
     return user;
   }
 

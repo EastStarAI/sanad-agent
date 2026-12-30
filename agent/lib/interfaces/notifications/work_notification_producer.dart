@@ -8,6 +8,9 @@
 library;
 
 import '../../engine/runtime/work_notification_attribution.dart';
+import '../../evolution/db/persisted_runtime_state_repository.dart';
+import '../../evolution/db/runtime/background_tool_task_repository.dart';
+import '../../evolution/scheduling/schedule_run_recorder.dart';
 import '../models/delivery/models.dart';
 import 'notification_ask.dart';
 import 'notification_dispatcher.dart';
@@ -52,6 +55,77 @@ typedef ScheduledRunTerminalSink =
       required bool succeeded,
     });
 
+/// The recorded state of one scheduled run's background tasks, read from
+/// their durable records by exact schedule run id.
+ScheduledRunTaskState scheduledRunTaskStateFor(
+  BackgroundToolTaskRepository tasks,
+  String sessionId,
+  String runId,
+) {
+  var state = ScheduledRunTaskState.none;
+  for (final task in tasks.findTasksForSession(sessionId)) {
+    if (task.attribution?.scheduleRunId != runId) continue;
+    if (!task.status.isTerminal) return ScheduledRunTaskState.active;
+    if (task.status == BackgroundToolTaskStatus.error ||
+        task.status == BackgroundToolTaskStatus.timedOut ||
+        task.status == BackgroundToolTaskStatus.interrupted) {
+      return ScheduledRunTaskState.failed;
+    }
+    if (task.status == BackgroundToolTaskStatus.done ||
+        task.status == BackgroundToolTaskStatus.delivered) {
+      state = ScheduledRunTaskState.completed;
+    } else if (task.status == BackgroundToolTaskStatus.cancelled &&
+        task.stoppedByUser &&
+        state == ScheduledRunTaskState.none) {
+      state = ScheduledRunTaskState.stopped;
+    }
+  }
+  return state;
+}
+
+/// Terminalizes one decided scheduled run row (with its failure notice when
+/// it failed). Shared by the producer's decision callback and by the
+/// turn-end fallback for runtimes without a registered producer: the run
+/// row is the scheduler's bookkeeping and must not depend on notification
+/// registration. Returns whether this call moved the row.
+bool terminalizeScheduledRunRow({
+  required PersistedRuntimeStateRepository persisted,
+  required ScheduleRunRecorder recorder,
+  required String sessionId,
+  required String scheduleId,
+  required String runId,
+  required bool succeeded,
+  ScheduleRunFailureSink? onRunFailed,
+}) {
+  // Anchor the run on its committed root message before it terminalizes,
+  // so the row keeps the conversation position it was dispatched into.
+  final messageId = recorder.resolveUserMessageId(sessionId, runId);
+  if (messageId != null) {
+    recorder.attachUserMessage(
+      runId,
+      sessionId: sessionId,
+      messageId: messageId,
+    );
+  }
+  String? error;
+  if (!succeeded) {
+    final notice = persisted.notices.findNotice(sessionId);
+    if (notice != null &&
+        (notice.requestId == runId || notice.runId == runId)) {
+      error = notice.message;
+    }
+  }
+  return terminalizeScheduledRun(
+    recorder,
+    scheduleId: scheduleId,
+    runId: runId,
+    sessionId: sessionId,
+    succeeded: succeeded,
+    error: error,
+    onRunFailed: onRunFailed,
+  );
+}
+
 /// Records finished work on the shared notification dispatcher.
 class WorkNotificationProducer {
   WorkNotificationProducer({
@@ -70,8 +144,7 @@ class WorkNotificationProducer {
        _hasRunningBackgroundTasks = hasRunningBackgroundTasks,
        _hasPendingBackgroundDelivery = hasPendingBackgroundDelivery,
        _sessionOrigin = sessionOrigin ?? _noOrigin,
-       _scheduledRunTaskState =
-           scheduledRunTaskState ?? _noRunTasks,
+       _scheduledRunTaskState = scheduledRunTaskState ?? _noRunTasks,
        _onScheduledRunTerminal = onScheduledRunTerminal;
 
   final NotificationDispatcher _dispatcher;
@@ -117,7 +190,8 @@ class WorkNotificationProducer {
       return;
     }
     if (attribution.suppressesNotifications) return;
-    if (outcome == WorkNotificationOutcome.completed && _workContinues(sessionId)) {
+    if (outcome == WorkNotificationOutcome.completed &&
+        _workContinues(sessionId)) {
       return;
     }
     final kind = outcome == WorkNotificationOutcome.completed
@@ -144,7 +218,8 @@ class WorkNotificationProducer {
     WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
   }) {
     if (attribution.suppressesNotifications) return;
-    final continues = _isSessionBusy(sessionId) ||
+    final continues =
+        _isSessionBusy(sessionId) ||
         _hasQueuedEvents(sessionId) ||
         _hasRunningBackgroundTasks(sessionId);
     if (!continues) return;
@@ -235,4 +310,3 @@ class WorkNotificationProducer {
     );
   }
 }
-
