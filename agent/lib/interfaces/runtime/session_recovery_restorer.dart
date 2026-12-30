@@ -792,7 +792,7 @@ class SessionRecoveryRestorer {
         // only the routing fields below are reconstructed here.
         'payload': {
           if (existingPayload is Map)
-            ...existingPayload.cast<String, dynamic>(),
+            ...Map<String, dynamic>.from(existingPayload),
           'provider_instance_id': providerInstanceId,
           'model': model,
           'thinking_mode': thinkingMode,

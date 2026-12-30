@@ -331,7 +331,7 @@ class BackgroundToolTaskRepository {
     return [
       for (final row in rows)
         if (row['work_attribution'] != null)
-          BackgroundToolTaskRecord.fromRow(row),
+          BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
     ].where((task) => task.attribution?.scheduleRunId == runId).toList();
   }
 
