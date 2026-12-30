@@ -60,11 +60,19 @@ orchestrator.
 
 Normal admission reads the session record once and carries that metadata through
 workspace fallback, routing, title ownership, and queue admission. It does not
-hydrate message rows for those decisions. After durable work admission, the
-runner accepts the root user message through the idempotent append transaction;
-the live user echo therefore still uses the committed message/turn/request
-identity, while retries with the same raw request id reuse that row. Queued and
-steer paths retain their own ordering and aggregate-commit ownership.
+hydrate message rows for those decisions. An idle Send with a text or attachment
+root commits the durable running work item, root user row, and staged
+attachment claim in one admission transaction and publishes the canonical user
+echo before runner construction and preparation; the runner reuses that stored
+row by identity without a second append or history read, and notifies plugins
+once at dispatch. The live user echo uses the committed
+message/turn/request identity, while retries with the same raw request id reuse
+that row without re-notifying plugins when the root already exists. Restart
+recovery suppresses a duplicate echo through the admitted running work item's
+persisted `eventMetadata` `root_precommitted` marker, stamped only inside the
+admission transaction when the root commits; a Send that queues never writes
+that marker. Queued and steer paths retain their own ordering and
+aggregate-commit ownership.
 
 Final delivery follows a successful idempotent terminal commit for the exact
 owner. Automatic failover is bounded to one model invocation: every instance

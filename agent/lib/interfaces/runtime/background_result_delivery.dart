@@ -298,7 +298,12 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       _drainQueue(sessionId);
       return;
     }
-    if (wakeId == null) return;
+    if (wakeId == null) {
+      // Every entry was a user stop: no wake carries any run, so each
+      // delivered scheduled run still closes through the table.
+      coverExcept(null);
+      return;
+    }
     coverExcept(attribution.scheduleRunId);
     await _startWake(sessionId, wakeId, attribution);
   }
@@ -374,9 +379,14 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
             scheduledAttributions.add(itemAttribution);
           }
         } else {
-          // A user stop earns no wake; a scheduled run it belonged to
-          // closes silently here instead of staying running.
-          _coverScheduled(sessionId, itemAttribution);
+          // A user stop earns no wake, but its scheduled run must not
+          // close yet: a finished sibling in this same batch may still
+          // wake the run, and only the wake's own run id tells the close
+          // table to defer. Collect it like the finished items; _wake
+          // decides every collected run after the loop.
+          if (itemAttribution.isScheduled) {
+            scheduledAttributions.add(itemAttribution);
+          }
         }
       } catch (error) {
         _logger.warning(

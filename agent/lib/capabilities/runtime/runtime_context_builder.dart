@@ -110,7 +110,7 @@ class RuntimeContextBuilder {
         watch: watch,
         fields: {'files': 0, 'chars': 0},
       );
-      trace?.noteSummaryPart('root_commit', 'instructions', watch?.finish());
+      trace?.notePreparationPart('instructions', watch?.finish());
       return null;
     }
 
@@ -153,7 +153,7 @@ class RuntimeContextBuilder {
       watch: watch,
       fields: {'files': discovered.length, 'chars': renderedChars},
     );
-    trace?.noteSummaryPart('root_commit', 'instructions', watch?.finish());
+    trace?.notePreparationPart('instructions', watch?.finish());
     return sections.length > 1 ? sections : null;
   }
 
@@ -174,7 +174,7 @@ class RuntimeContextBuilder {
         watch: watch,
         fields: {'skills': report.skills.length, 'rendered': 0},
       );
-      trace?.noteSummaryPart('root_commit', 'skills', watch?.finish());
+      trace?.notePreparationPart('skills', watch?.finish());
       return null;
     }
 
@@ -195,7 +195,7 @@ class RuntimeContextBuilder {
       watch: watch,
       fields: {'skills': report.skills.length, 'rendered': activeSkills.length},
     );
-    trace?.noteSummaryPart('root_commit', 'skills', watch?.finish());
+    trace?.notePreparationPart('skills', watch?.finish());
     return sections;
   }
 

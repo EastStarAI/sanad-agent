@@ -15,7 +15,10 @@ import 'hook_settings.dart';
 /// resume from its loaded history and appends through its own machine entry
 /// path, so hooks never write a second history timeline.
 abstract interface class SessionStartHookHost {
-  Future<void> runSessionStartTurnHooks({required bool hasPriorHistory});
+  Future<void> runSessionStartTurnHooks({
+    required bool priorHistory,
+    required Message durableRoot,
+  });
   Future<void> runSessionStartCompactionHooks({
     RunCancellationScope? cancellationScope,
   });

@@ -584,28 +584,20 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }
 
   int _appendOrReuseUserMessage(Message userMessage, String? requestId) {
-    final existingIndex = _persistedUserMessageIndex(requestId);
+    final existingIndex = persistedUserMessageIndex(requestId);
     if (existingIndex != -1) return existingIndex;
     history.add(userMessage);
     return history.length - 1;
   }
 
-  int _persistedUserMessageIndex(String? requestId) {
-    if (requestId == null || requestId.isEmpty || history.isEmpty) return -1;
-    for (var index = history.length - 1; index >= 0; index--) {
-      final message = history[index];
-      if (message.role == MessageRole.user &&
-          message.metadata?['request_id']?.toString() == requestId) {
-        return index;
-      }
-    }
-    return -1;
-  }
 
   /// Commits one root user input before any live event exposes it to clients.
   /// Re-entry with the same request id reuses the durable row without notifying
   /// plugins or mutating history a second time.
   List<UserAttachment> _pendingUserAttachments = const [];
+
+  @override
+  bool rootFreshlyAdmitted = false;
 
   void configureUserAttachments(List<UserAttachment> attachments) {
     _pendingUserAttachments = List<UserAttachment>.unmodifiable(attachments);
@@ -620,9 +612,14 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     final trace = TurnStageTrace.current;
     final attachments = _pendingUserAttachments;
     _pendingUserAttachments = const [];
+    final precommittedRoot = takePrecommittedRoot();
+    rootFreshlyAdmitted = rootFreshlyAdmitted && precommittedRoot != null;
     _reloadPersistedHistory();
     releaseOrphanedPrecommittedRoots();
-    var index = _persistedUserMessageIndex(requestId);
+    var index = persistedUserMessageIndex(requestId);
+    if (index == -1 && precommittedRoot != null) {
+      index = precommittedRootIndex(precommittedRoot);
+    }
     if (index != -1) index = preparePrecommittedRootForDispatch(index, requestId);
     if (index == -1) {
       final candidate = Message(
@@ -662,7 +659,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         recordAppendRootTrace(trace, appendWatch, inserted: true, attachments: attachments.length);
         recordRootCommitTrace(trace);
         _reloadPersistedHistory();
-        index = _persistedUserMessageIndex(requestId);
+        index = persistedUserMessageIndex(requestId);
         if (index >= 0 && index < history.length) {
           final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(history[index]);
@@ -684,9 +681,15 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
           recordNotifyMessageTrace(trace, notifyWatch);
         } else {
           _reloadPersistedHistory();
-          index = _persistedUserMessageIndex(requestId);
+          index = persistedUserMessageIndex(requestId);
         }
       }
+    } else if (precommittedRoot != null) {
+      // The root row was stored with idle admission; the plugin still hears
+      // this message once, at dispatch.
+      final notifyWatch = trace?.begin();
+      await pluginManager.notifyMessage(history[index]);
+      recordNotifyMessageTrace(trace, notifyWatch);
     }
     if (index != -1 &&
         attachments.isNotEmpty &&

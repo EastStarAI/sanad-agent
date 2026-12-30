@@ -1,16 +1,24 @@
 import 'dart:async';
 
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/engine/runtime/runner_construction_trace.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'blocked_request_replacement_coordinator.dart';
 import 'session_command_outcome_publisher.dart';
+import 'session_idle_root_admission.dart';
 import 'session_queue_coordinator.dart';
 import 'session_run_trace.dart';
 import 'session_stop_coordinator.dart';
 import 'session_turn_request_helpers.dart';
+import 'turn_executor_trace.dart';
 
 enum QueuedSendOutcome { replaced, enqueued, duplicate, refused }
 
@@ -170,7 +178,9 @@ class SessionSendAdmissionCoordinator {
     required GatewayEvent event,
     required AgentTurnRequest request,
     required DateTime receivedAt,
-    required Future<void> Function(String? workItemId) startTurn,
+    String? runId,
+    required Future<void> Function(String? workItemId, Message? precommittedRoot)
+    startTurn,
     TurnStageTrace? trace,
   }) async {
     Future<void>? startedTurn;
@@ -204,14 +214,80 @@ class SessionSendAdmissionCoordinator {
           }
           return;
         }
+        final sessionManager = getIt.isRegistered<SessionManager>()
+            ? getIt<SessionManager>()
+            : null;
+        final rawAttachmentIds = request.metadata['attachment_ids'];
+        final attachmentIds = rawAttachmentIds is List
+            ? rawAttachmentIds.whereType<String>().toList(growable: false)
+            : const <String>[];
+        final machineContinuation =
+            request.metadata['machine_continuation'] == true;
+        final rootCommit = store == null ||
+                sessionManager == null ||
+                machineContinuation
+            ? null
+            : prepareIdleRootAdmission(
+                sessionManager: sessionManager,
+                attachmentStore:
+                    store.attachmentStore ??
+                    (getIt.isRegistered<AttachmentStore>()
+                        ? getIt<AttachmentStore>()
+                        : null),
+                sessionId: event.sessionId,
+                requestId: request.requestId,
+                content: request.message,
+                receivedAt: receivedAt,
+                attachmentIds: attachmentIds,
+              );
         final enqueueWatch = trace?.begin();
-        final liveWorkItem = _queueCoordinator.enqueue(
-          event.sessionId,
-          event,
-          request,
-          SessionWorkState.running,
-          trace: trace,
-        );
+        final appendWatch = trace?.begin();
+        Message? committedRoot;
+        var rootInserted = false;
+        SessionWorkItem? liveWorkItem;
+        try {
+          liveWorkItem = _queueCoordinator.enqueue(
+            event.sessionId,
+            event,
+            request,
+            SessionWorkState.running,
+            trace: trace,
+            onAdmittedRunning: rootCommit == null
+                ? null
+                : (transaction, item) {
+                    final commit = rootCommit(transaction);
+                    committedRoot = commit.message;
+                    rootInserted = commit.inserted;
+                    recordAppendRootTrace(
+                      trace,
+                      appendWatch,
+                      inserted: commit.inserted,
+                      attachments: attachmentIds.length,
+                    );
+                    // Only an item admitted as running owns this stored root,
+                    // so the restart marker lives on its durable payload, not
+                    // on the input event every queued admission would copy.
+                    final eventMetadata = item.payload['eventMetadata'];
+                    store!.workItems.updateWorkItem(
+                      item.copyWith(
+                        payload: {
+                          ...item.payload,
+                          'eventMetadata': {
+                            if (eventMetadata is Map) ...eventMetadata,
+                            'root_precommitted': true,
+                          },
+                        },
+                      ),
+                      transaction: transaction,
+                    );
+                  },
+          );
+        } catch (_) {
+          // The root row shared the admission transaction, which rolled back;
+          // drop any history snapshot the nested append optimistically cached.
+          sessionManager?.invalidateHistorySnapshot(event.sessionId);
+          rethrow;
+        }
         recordEnqueueTrace(
           trace,
           enqueueWatch,
@@ -226,8 +302,26 @@ class SessionSendAdmissionCoordinator {
           );
           return;
         }
+        final root = committedRoot;
+        if (root != null) {
+          recordRootCommitTrace(trace);
+          if (rootInserted) {
+            final echoWatch = trace?.begin();
+            _outcomePublisher.promotedUserMessage(
+              sessionId: event.sessionId,
+              platformId: event.platformId,
+              message: root,
+              turnId: MessageHistoryIdentity.read(root).turnId,
+              runId:
+                  runId ??
+                  event.runId ??
+                  'run_${DateTime.now().microsecondsSinceEpoch}',
+            );
+            recordTurnEchoTrace(trace, echoWatch, root);
+          }
+        }
         _busySessions.add(event.sessionId);
-        final turn = startTurn(liveWorkItem?.workItemId);
+        final turn = startTurn(liveWorkItem?.workItemId, rootInserted ? root : null);
         unawaited(turn.then((_) {}, onError: (Object _) {}));
         startedTurn = turn;
       },

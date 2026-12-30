@@ -281,7 +281,7 @@ class RunnerStreamCoordinator {
     final machineContinuation = host.machineContinuation;
     TurnStageWatch? postCommitWatch;
     if (!machineContinuation) {
-      final hasPriorHistory = host.history.any(
+      final priorHistory = host.history.any(
         (message) => message.metadata?['root_precommitted'] != true,
       );
       final durableRoot = await host.commitUserMessage(
@@ -297,7 +297,8 @@ class RunnerStreamCoordinator {
       switch (host) {
         case final SessionStartHookHost hookHost:
           await hookHost.runSessionStartTurnHooks(
-            hasPriorHistory: hasPriorHistory,
+            priorHistory: priorHistory,
+            durableRoot: durableRoot,
           );
       }
     }

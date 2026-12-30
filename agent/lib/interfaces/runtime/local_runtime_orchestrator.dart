@@ -161,6 +161,7 @@ class LocalRuntimeOrchestrator {
     void Function()? onSteerContinuation,
     FutureOr<void> Function(String thought)? onThoughtDelta,
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
+    bool Function()? beforeModelRequest,
   }) {
     final trace = TurnStageTrace.current;
     agentRunner.setTurnRequestId(request.requestId);
@@ -212,6 +213,9 @@ class LocalRuntimeOrchestrator {
           watch: contextWatch,
           fields: {'has_context': runtimeContext != null},
         );
+        if (beforeModelRequest != null && !beforeModelRequest()) {
+          return Stream<String>.empty();
+        }
         // A machine wake continues the conversation from the entry already in
         // history: it must not commit an empty user root for its empty text.
         if (request.metadata['machine_continuation'] == true) {
@@ -240,6 +244,7 @@ class LocalRuntimeOrchestrator {
     void Function()? onSteerContinuation,
     FutureOr<void> Function(String thought)? onThoughtDelta,
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
+    bool Function()? beforeModelRequest,
   }) {
     agentRunner.setTurnRequestId(request.requestId);
     _armPromotedContinuation(agentRunner, request);
@@ -253,6 +258,9 @@ class LocalRuntimeOrchestrator {
       return Stream.fromFuture(
         buildRuntimeContext(request, registry: agentRunner.registry),
       ).asyncExpand((runtimeContext) {
+        if (beforeModelRequest != null && !beforeModelRequest()) {
+          return Stream<String>.empty();
+        }
         final effectiveProviderId = request.effectiveProviderInstanceId;
         if (runtimeContext == null &&
             effectiveProviderId == null &&

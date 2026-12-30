@@ -426,6 +426,35 @@ any need for artificial active-row ordering. In-memory busy/suspended maps are
 only projections: `running`, `resuming`, `waiting`, or `blocked` durable work
 also makes the session busy. If another connection wins the active-row race,
 admission retries as queued rather than exposing a SQLite uniqueness error.
+
+An idle Send with a text or attachment root commits its running work item, the
+root user row, and any staged attachment claim in that same admission
+transaction, then publishes the canonical user-message echo before runner
+construction, preparation, and provider execution. The stored root carries the
+running item's effective request id, including the generated id when the Send
+omits an optional one, so restart recovery matches the row instead of appending
+a duplicate. The turn reuses that root row by identity, appends nothing, saves
+no extra history, and notifies plugins once at dispatch; only the admitted
+running work item carries `root_precommitted: true` in its persisted
+`eventMetadata` (stamped inside the admission transaction once the root
+commits), never the input event, so a Send that queues behind another owner
+cannot suppress its later live echo after restart. The stored row itself stays
+unflagged. An existing durable root
+without a work item is reused without a second plugin notification. A
+root-store or attachment failure rolls back ownership, the row, and the echo,
+invalidates any optimistic history snapshot, and surfaces the failure for
+retry. Runner construction happens inside `SessionTurnExecutor.runTurn`'s
+existing try/catch: a construction failure keeps the visible root, cancels the
+owned work item, and closes the turn with the existing typed `turn_failed`
+response. Stop while preparation is held leaves the stored root in place, sends
+no model request, and emits the ordinary stopped outcome. Right before the
+first model request, the executor checks run ownership, the session row, and
+the running/resuming work item once; a conversation deleted during preparation
+ends quietly like a stopped turn with no provider request and no error
+response. The released provider request bytes
+remain pinned to the pre-change main baseline in
+`agent/test/interfaces/runtime/fixtures/idle_send_request_main_baseline.json`
+by `agent/test/interfaces/runtime/idle_send_root_before_preparation_test.dart`.
 An unexpected platform command Future is contained by `GatewayManager`, which
 returns one controlled command error while keeping the daemon event loop live.
 During Stop, an expected recovery transition surfaced by stream cancellation is

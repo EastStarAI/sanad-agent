@@ -585,13 +585,13 @@ void main() {
           final orderedMilestones = [
             'intake',
             'admission',
-            'ctor',
+            'append_root',
             'enqueue',
+            'echo',
+            'ctor',
             'attachments_admission',
             'mcp_server',
-            'append_root',
             'notify_message',
-            'echo',
             'terminal_commit',
             'terminal_emit',
           ];
@@ -608,9 +608,9 @@ void main() {
           expect(group.first.$1, equals('intake'));
           expect(group.first.$2['at_ms'], equals('0.00'));
           expect(byStage['admission']!.single['ms'], equals('3.00'));
+          expect(byStage['append_root']!.single['ms'], equals('4.00'));
           expect(byStage['enqueue']!.single['ms'], equals('4.00'));
           expect(byStage['mcp_server']!.single['ms'], equals('2.00'));
-          expect(byStage['append_root']!.single['ms'], equals('5.00'));
           expect(byStage['notify_message']!.single['ms'], equals('6.00'));
           expect(group.map((item) => item.$2['request']).toSet(), hasLength(1));
           final durable = harness.sessions.getMessages(harness.sessionId);
@@ -628,13 +628,14 @@ void main() {
     );
 
     test(
-      'slow root preparation emits one root_commit summary with named parts',
+      'slow preparation emits one first_model_send summary with named parts',
       () async {
         final harness = await TurnTraceTestHarness.create(
           traceEnabled: true,
           controlled: true,
           mcpServerCount: 1,
           mcpDelay: Duration.zero,
+          adapter: TurnTraceTestAdapter.withSendBoundary('SLOW_ANSWER'),
         );
         final capture = TurnTraceTestLogCapture();
         final previousClock = TurnStageTrace.debugClockFactory;
@@ -653,11 +654,18 @@ void main() {
           await Future<void>.delayed(Duration.zero);
           final parsed = _parseLines(capture.lines);
           _expectContiguousSequenceAndMonotonicAt(parsed);
-          final rootLines = parsed
-              .where((entry) => entry.$1 == 'root_commit')
+          // The root is committed with admission, so preparation after it
+          // belongs to the first-model-send summary and a fast root_commit
+          // emits no summary line.
+          expect(
+            parsed.where((entry) => entry.$1 == 'root_commit'),
+            isEmpty,
+          );
+          final sendLines = parsed
+              .where((entry) => entry.$1 == 'first_model_send')
               .toList();
-          expect(rootLines, hasLength(1));
-          final fields = rootLines.single.$2;
+          expect(sendLines, hasLength(1));
+          final fields = sendLines.single.$2;
           expect(
             double.parse(fields['ms']!),
             greaterThan(
@@ -665,7 +673,6 @@ void main() {
             ),
           );
           for (final part in [
-            'chain_wait',
             'ctor',
             'metadata',
             'tools_mcp',
@@ -673,7 +680,8 @@ void main() {
             'skills',
             'capability',
             'reload',
-            'append',
+            'notify_hooks',
+            'build_encode',
             'file_ms',
             'isolate_ms',
           ]) {

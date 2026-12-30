@@ -229,6 +229,18 @@ class TurnStageTrace {
     _phaseStarts.putIfAbsent(name, _elapsedNow);
   }
 
+  /// Adds one measured preparation part to the open summary phase: the root
+  /// commit until it closes, then the first-model-send preparation behind it.
+  void notePreparationPart(String part, Duration? elapsed) {
+    noteSummaryPart(
+      _phaseStarts.containsKey('root_commit')
+          ? 'root_commit'
+          : 'first_model_send',
+      part,
+      elapsed,
+    );
+  }
+
   /// Adds one measured part to a later summary line for [phase].
   void noteSummaryPart(String phase, String part, Duration? elapsed) {
     if (elapsed == null) return;

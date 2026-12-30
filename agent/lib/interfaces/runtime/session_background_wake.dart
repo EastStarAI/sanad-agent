@@ -102,7 +102,7 @@ extension SessionBackgroundWake on SessionRunOrchestrator {
       event: event,
       request: request,
       receivedAt: DateTime.now(),
-      startTurn: (workItemId) => _runTurn(
+      startTurn: (workItemId, _) => _runTurn(
         event: event,
         turnRequest: request,
         agentRunner: getIt<AgentRunner>(param1: sessionId),

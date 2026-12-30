@@ -198,7 +198,13 @@ class WorkNotificationProducer {
     required String sessionId,
     required WorkNotificationAttribution attribution,
   }) {
-    _activeTurnRunBySession[sessionId] = attribution.scheduleRunId;
+    final runId = attribution.scheduleRunId;
+    if (runId == null) {
+      // An ordinary turn carries no run: store nothing for it.
+      _activeTurnRunBySession.remove(sessionId);
+    } else {
+      _activeTurnRunBySession[sessionId] = runId;
+    }
   }
 
   /// Decides the one notification for a finished turn.
@@ -214,7 +220,11 @@ class WorkNotificationProducer {
     WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
     OriginContext? origin,
   }) {
-    _activeTurnRunBySession.remove(sessionId);
+    // Run-scoped clear: a newer turn that already started in this session
+    // keeps its tracked run when this turn's end lands late.
+    if (_activeTurnRunBySession[sessionId] == attribution.scheduleRunId) {
+      _activeTurnRunBySession.remove(sessionId);
+    }
     if (attribution.isScheduled) {
       closeScheduledRun(
         sessionId: sessionId,
