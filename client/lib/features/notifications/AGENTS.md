@@ -238,7 +238,12 @@ This contract applies to `client/lib/features/notifications/`.
   channel at high importance at initialization and never recreates one lower.
   The Client's ask copy is posted by the native bridge under the relay's tray
   identity `(session:kind@request_id, 0)`, with one `PendingIntent` request code
-  per ask and action; `flutter_local_notifications` keys those intents by
+  per ask and action; the finished-work kinds the relay tags (`completed`,
+  `failed`, `scheduled_result`) post the same way — no action buttons, no iOS
+  identifier — so one tray entry replaces rather than stacks and one
+  withdrawal by tag retires both copies, including a numeric-id copy an
+  older version left; `background_task_done` stays untagged.
+  `flutter_local_notifications` keys those intents by
   numeric tray id, so it remains only the fallback for a copy without a tag or
   a refused native post. The fallback offers no approval buttons and cannot
   answer an ask. A callback in a running Client can request navigation only;

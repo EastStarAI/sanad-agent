@@ -81,6 +81,20 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   Future<void> dispose() async {}
 }
 
+/// Records native ask-copy posts the way the Android bridge receives them.
+class _NativeCopyAdapter extends _FakeAdapter implements NativeAskCopyPresenter {
+  final List<NotificationPresentationRequest> nativeShown = <NotificationPresentationRequest>[];
+
+  @override
+  Future<NotificationAskCopyOutcome?> presentAskCopy(NotificationPresentationRequest request) async {
+    nativeShown.add(request);
+    return NotificationAskCopyOutcome.posted;
+  }
+
+  @override
+  Future<void> removeAskCopies(NotificationAskCopyIdentity identity) async {}
+}
+
 /// The pipeline under test never routes an interaction; the action tests own
 /// that path with their own recorder.
 NotificationActionRouter _idleActionRouter(DateTime Function() clock) {
@@ -229,12 +243,13 @@ void main() {
     String? clientInstanceId,
     Duration quietWindowDuration = Duration.zero,
     Set<String> seenEventIds = const <String>{},
+    bool nativeCopy = false,
   }) async {
     now = DateTime.utc(2026, 1, 1, 12);
     presence = NotificationPresence.none;
     preferences = const NotificationPreferences();
     permission = NotificationPermissionStatus.granted;
-    adapter = _FakeAdapter();
+    adapter = nativeCopy ? _NativeCopyAdapter() : _FakeAdapter();
     final events = StreamController<Map<String, dynamic>>.broadcast();
     addTearDown(events.close);
 
@@ -937,6 +952,47 @@ void main() {
 
       expect(escalation!.outcome, NotificationDisplayOutcome.dropDuplicate);
       expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('a tagged finished-work result posts one native tray copy', (tester) async {
+      await mount(tester, clientInstanceId: _mine, nativeCopy: true);
+      final native = adapter as _NativeCopyAdapter;
+
+      final decision = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, isEmpty, reason: 'no second plugin copy may stack beside the relay tray entry');
+      expect(native.nativeShown, hasLength(1));
+      final request = native.nativeShown.single;
+      expect(request.tag, 's1:completed@r1');
+      expect(request.actions, isEmpty, reason: 'results carry no action buttons');
+      expect(request.nativeEnvelope, isNotNull);
+      expect(request.iosIdentifier, isNull, reason: 'iOS presentation stays unchanged');
+      expect(service.hasPendingResult('s1'), isTrue);
+
+      // The withdrawal retires the tagged copy (and any numeric-id copy a
+      // fallback or older version left) by the same tag.
+      await service.handleEvent(_withdraw(eventId: 'result-1', requestId: 'r1', kind: 'completed'));
+      expect(adapter.cancelledTags, contains('s1:completed@r1'));
+    });
+
+    testWidgets('an untagged result kind keeps the plugin copy', (tester) async {
+      await mount(tester, clientInstanceId: _mine, nativeCopy: true);
+      preferences = const NotificationPreferences(
+        kindOverrides: <NotificationKind, bool>{NotificationKind.backgroundTaskDone: true},
+      );
+      final native = adapter as _NativeCopyAdapter;
+
+      final decision = await service.handleEvent(
+        _ask(eventId: 'bg-1', kind: 'background_task_done', target: _toInstance(_mine)),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(native.nativeShown, isEmpty);
+      expect(adapter.shown, hasLength(1));
+      expect(adapter.shown.single.tag, isNull);
     });
 
     testWidgets('a result silenced by the open conversation stays pending', (tester) async {

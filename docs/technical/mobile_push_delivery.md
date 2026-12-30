@@ -455,7 +455,15 @@ command; no new authorization path exists for mobile.
   The Client posts its own copy of the same ask under exactly that identity
   (`SanadAskCopyCore` / `SanadPushBridge.postAskCopy`), so the later copy
   replaces the earlier one instead of stacking, and one withdrawal by tag
-  retires both. The copy is `onlyAlertOnce`, so the Client copy never raises a
+  retires both. The finished-work kinds the relay tags (`completed`,
+  `failed`, `scheduled_result`) share the same identity on the Client: a
+  tagged result posts through the same native copy path (no action
+  buttons, no iOS identifier, so iOS/macOS/Windows/Linux presentation is
+  unchanged), replacing the relay's tray entry instead of stacking a
+  second numeric-id copy beside it, and the withdrawal by tag retires
+  both copies — including a numeric-id copy an older app version left.
+  `background_task_done` is never tagged by the relay and keeps the
+  plugin identity. The copy is `onlyAlertOnce`, so the Client copy never raises a
   second alert when it updates an existing entry; the relay's copy is
   provider-owned. Tap and Allow/Deny intents are the bridge's own, keyed by a
   stable request code per ask and action, and re-enter the bounded tap FIFO as

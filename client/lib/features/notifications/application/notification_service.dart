@@ -480,13 +480,19 @@ class NotificationService {
     }
   }
 
-  String? _tagFor(NotificationPayload payload) => payload.kind.isAsk
-      ? DeliveredPushAsk.tagFor(
-          sessionId: payload.sessionId,
-          kind: payload.kind.wire,
-          requestId: payload.requestId ?? '',
-        )
-      : null;
+  /// The relay's tray tag for kinds it tags. A finished-work result
+  /// without a request id has no exact tag to share — the shared prefix
+  /// would collide distinct results — so it keeps the plugin identity.
+  String? _tagFor(NotificationPayload payload) {
+    if (!payload.kind.usesRelayTrayTag) return null;
+    final requestId = payload.requestId ?? '';
+    if (payload.kind.isResult && requestId.trim().isEmpty) return null;
+    return DeliveredPushAsk.tagFor(
+      sessionId: payload.sessionId,
+      kind: payload.kind.wire,
+      requestId: requestId,
+    );
+  }
 
   void _recordPresented(
     NotificationPayload payload, {
@@ -581,6 +587,15 @@ class NotificationService {
         rawEvent != null &&
         (payload.relayCollapseKey != null || tag != null) &&
         _adapter is NativeAskCopyPresenter;
+    // A tagged finished-work result posts through the same native copy
+    // path as an ask so it replaces the relay's tray entry instead of
+    // stacking beside it. It carries no actions and no iOS identifier:
+    // the iOS presenter declines it and the plugin path stays unchanged.
+    final useNativeResult = payload.kind.isResult &&
+        tag != null &&
+        rawEvent != null &&
+        _adapter is NativeAskCopyPresenter;
+    final useNativeCopy = useNativeAsk || useNativeResult;
     final request = NotificationPresentationRequest(
       id: payload.notificationId,
       title: payload.title.isNotEmpty ? payload.title : copy.title,
@@ -597,10 +612,10 @@ class NotificationService {
       iosCategoryId: MobileNotificationCatalog.categoryIdFor(payload),
       tag: tag,
       iosIdentifier: useNativeAsk ? payload.relayCollapseKey : null,
-      nativeEnvelope: useNativeAsk ? jsonEncode(rawEvent) : null,
+      nativeEnvelope: useNativeCopy ? jsonEncode(rawEvent) : null,
     );
     try {
-      if (useNativeAsk) {
+      if (useNativeCopy) {
         final outcome = await (_adapter as NativeAskCopyPresenter).presentAskCopy(request);
         if (!isStillOwner()) return false;
         if (outcome == NotificationAskCopyOutcome.posted) {
