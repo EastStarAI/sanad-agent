@@ -372,6 +372,7 @@ exit 0
         await runRunnerProbeGit(repo, ['add', '.']);
         await runRunnerProbeGit(repo, ['commit', '-m', 'base']);
         await runRunnerProbeGit(repo, ['config', 'core.fsmonitor', 'true']);
+        await runRunnerProbeGit(repo, ['config', 'core.quotepath', 'true']);
         addTearDown(() async {
           await Process.run('git', [
             '-c',
@@ -386,31 +387,57 @@ exit 0
         await fixture.fakeTestScript.writeAsString('''
 #!/bin/sh
 git -C "\$PWD" status --porcelain > /dev/null || exit 1
-git -C "\$PWD" config --get core.quotepath > "${recorded.path}"
-exit 0
+test "\$(git config --get core.fsmonitor)" = false || exit 2
+git config --get core.quotepath > "${recorded.path}"
 ''');
 
-        final result = await fixture.runCli(
-          ['test', 'test/a_test.dart'],
-          callerDirectory: agentDir,
-          environment: {
-            'GIT_CONFIG_COUNT': '1',
-            'GIT_CONFIG_KEY_0': 'core.quotepath',
-            'GIT_CONFIG_VALUE_0': 'true',
-          },
-          timeout: const Duration(seconds: 20),
-        );
-        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-        expect(recorded.readAsStringSync().trim(), 'true');
-        final daemon = await Process.run('git', [
-          '-C',
-          repo,
-          'fsmonitor--daemon',
-          'status',
-        ]);
-        expect(daemon.stdout, contains('not watching'));
+        Future<void> checkRun(String count, String quotePath) async {
+          final result = await fixture.runCli(
+            ['test', 'test/a_test.dart'],
+            callerDirectory: agentDir,
+            environment: {
+              'GIT_CONFIG_COUNT': count,
+              'GIT_CONFIG_KEY_0': 'core.quotepath',
+              'GIT_CONFIG_VALUE_0': 'false',
+            },
+            timeout: const Duration(seconds: 20),
+          );
+          expect(
+            result.exitCode,
+            0,
+            reason: 'count=$count\n${result.stdout}\n${result.stderr}',
+          );
+          expect(
+            recorded.readAsStringSync().trim(),
+            quotePath,
+            reason: 'count=$count',
+          );
+        }
+
+        await checkRun('1', 'false');
+        for (final count in ['', '0', '-2', '0x1', 'bogus', '2147483648']) {
+          await checkRun(count, 'true');
+        }
+        if (Platform.isMacOS) {
+          final daemonArgs = ['-C', repo, 'fsmonitor--daemon'];
+          final before = await Process.run('git', [...daemonArgs, 'status']);
+          expect(before.stdout, contains('not watching'));
+          final environment = {...Platform.environment}
+            ..remove(sharedTestRunnerRunMarkerVariable);
+          final start = await Process.run(
+            'git',
+            ['-c', 'core.fsmonitor=true', ...daemonArgs, 'start'],
+            environment: environment,
+            includeParentEnvironment: false,
+          );
+          expect(start.exitCode, 0, reason: '${start.stderr}');
+          await checkRun('1', 'false');
+          final after = await Process.run('git', [...daemonArgs, 'status']);
+          expect(after.exitCode, 0, reason: '${after.stderr}');
+        }
       },
       skip: Platform.isWindows,
+      timeout: const Timeout(Duration(minutes: 1)),
     );
   });
 }

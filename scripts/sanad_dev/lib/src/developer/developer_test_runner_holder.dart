@@ -418,7 +418,7 @@ Future<int> _runSharedTestRunnerWorkload(
         ...Platform.environment,
         if (unpreparedHomePath != null) 'SANAD_HOME': unpreparedHomePath,
         sharedTestRunnerRunMarkerVariable: marker,
-        ...sharedTestRunnerFsmonitorDisabledEnvironment(Platform.environment),
+        ..._sharedTestRunnerFsmonitorDisabledEnvironment(Platform.environment),
       },
     );
   } on ProcessException catch (error) {
@@ -447,15 +447,24 @@ Future<int> _runSharedTestRunnerWorkload(
 /// command inherits the run marker and stays alive for ever, holding the slot
 /// after the tests exit. Environment config entries join any entries the caller
 /// already passed, so existing overrides keep working.
-Map<String, String> sharedTestRunnerFsmonitorDisabledEnvironment(
+Map<String, String> _sharedTestRunnerFsmonitorDisabledEnvironment(
   Map<String, String> environment,
 ) {
-  final count = int.tryParse(environment['GIT_CONFIG_COUNT'] ?? '') ?? 0;
+  final count = _sharedTestRunnerGitConfigCount(environment['GIT_CONFIG_COUNT']);
   return {
     'GIT_CONFIG_COUNT': '${count + 1}',
     'GIT_CONFIG_KEY_$count': 'core.fsmonitor',
     'GIT_CONFIG_VALUE_$count': 'false',
   };
+}
+
+// Git parses a decimal C int; leave room for the appended entry.
+int _sharedTestRunnerGitConfigCount(String? raw) {
+  if (raw == null || !RegExp(r'^[ \t\n\r\f\x0b]*\+?[0-9]+$').hasMatch(raw)) {
+    return 0;
+  }
+  final count = int.tryParse(raw.trimLeft(), radix: 10);
+  return count != null && count < 0x7fffffff ? count : 0;
 }
 
 /// Retains the final [byteLimit] bytes of child output in a ring buffer.
