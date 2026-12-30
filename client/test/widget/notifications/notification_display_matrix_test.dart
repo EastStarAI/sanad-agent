@@ -243,6 +243,7 @@ void main() {
     Duration quietWindowDuration = Duration.zero,
     Set<String> seenEventIds = const <String>{},
     bool nativeCopy = false,
+    List<Map<String, Object?>>? withdrawals,
   }) async {
     now = DateTime.utc(2026, 1, 1, 12);
     presence = NotificationPresence.none;
@@ -270,6 +271,18 @@ void main() {
             duration: quietWindowDuration,
             clock: () => now,
           ),
+          onWithdrawAsk: withdrawals == null
+              ? null
+              : (sessionId, {kind, eventId, requestId, deviceId, allowWholeSession = false}) async {
+                  withdrawals.add(<String, Object?>{
+                    'session_id': sessionId,
+                    'kind': kind,
+                    'event_id': eventId,
+                    'request_id': requestId,
+                    'device_id': deviceId,
+                    'allow_whole_session': allowWholeSession,
+                  });
+                },
           initialSeenEventIds: seenEventIds,
           clock: () => now,
         ),
@@ -953,7 +966,8 @@ void main() {
     });
 
     testWidgets('a tagged finished-work result posts one native tray copy', (tester) async {
-      await mount(tester, clientInstanceId: _mine, nativeCopy: true);
+      final withdrawals = <Map<String, Object?>>[];
+      await mount(tester, clientInstanceId: _mine, nativeCopy: true, withdrawals: withdrawals);
       final native = adapter as _NativeCopyAdapter;
 
       final decision = await service.handleEvent(
@@ -967,12 +981,22 @@ void main() {
       expect(request.tag, 's1:completed@r1');
       expect(request.actions, isEmpty, reason: 'results carry no action buttons');
       expect(request.nativeEnvelope, isNotNull);
-      expect(request.iosIdentifier, isNull, reason: 'iOS presentation stays unchanged');
+      expect(
+        request.iosIdentifier,
+        's1:completed',
+        reason: 'iOS local copy shares the relay collapse key so no second entry stacks',
+      );
 
       // The withdrawal retires the tagged copy (and any numeric-id copy a
-      // fallback or older version left) by the same tag.
+      // fallback or older version left) by the same tag, and asks the mobile
+      // transport to remove push copies of the result too.
       await service.handleEvent(_withdraw(eventId: 'result-1', requestId: 'r1', kind: 'completed'));
       expect(adapter.cancelledTags, contains('s1:completed@r1'));
+      expect(withdrawals, hasLength(1));
+      expect(withdrawals.single['kind'], 'completed');
+      expect(withdrawals.single['event_id'], 'result-1');
+      expect(withdrawals.single['request_id'], 'r1');
+      expect(withdrawals.single['allow_whole_session'], isFalse);
     });
 
     testWidgets('an untagged result kind keeps the plugin copy', (tester) async {

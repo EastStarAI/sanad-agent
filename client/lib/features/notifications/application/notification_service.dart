@@ -578,9 +578,9 @@ class NotificationService {
         (payload.relayCollapseKey != null || tag != null) &&
         _adapter is NativeAskCopyPresenter;
     // A tagged finished-work result posts through the same native copy
-    // path as an ask so it replaces the relay's tray entry instead of
-    // stacking beside it. It carries no actions and no iOS identifier:
-    // the iOS presenter declines it and the plugin path stays unchanged.
+    // path as an ask so it replaces the relay's entry instead of stacking
+    // beside it. It carries no actions; on iOS it shares the relay collapse
+    // key as its identifier, exactly like an ask.
     final useNativeResult = payload.kind.isResult &&
         tag != null &&
         rawEvent != null &&
@@ -601,7 +601,7 @@ class NotificationService {
       androidChannelId: MobileNotificationCatalog.channelIdFor(payload),
       iosCategoryId: MobileNotificationCatalog.categoryIdFor(payload),
       tag: tag,
-      iosIdentifier: useNativeAsk ? payload.relayCollapseKey : null,
+      iosIdentifier: useNativeCopy ? payload.relayCollapseKey : null,
       nativeEnvelope: useNativeCopy ? jsonEncode(rawEvent) : null,
     );
     try {

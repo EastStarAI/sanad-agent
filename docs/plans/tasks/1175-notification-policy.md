@@ -2,7 +2,7 @@
 title: "1175: Notification policy (seen, asks, one entry per item)"
 description: "Implement docs/product/notification_policy.md on Agent and Client with compatibility for older peers (Cards 686, 740, 732)."
 status: in_progress
-current_gate: "G3"
+current_gate: "G4"
 base_branch: main
 merge_into: main
 size: L
@@ -30,9 +30,9 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 - [x] Red-first table-driven Client tests cover section 6; focused tests pass — `notification_seen_owner_test.dart`, notification suites (all passing), guard suites pass; analyzer clean.
 
 ### G3 — One entry per item
-- [ ] Push identity of results uses the relay collapse key on iOS as Android does since `edc5da91c`; relay and gateway unchanged.
-- [ ] Withdrawal removes socket and push copies of results on both phones; `removeMatchingDeliveredAsks` filters asks only.
-- [ ] Red-first tests cover both phones; focused tests pass.
+- [x] Push identity of results uses the relay collapse key on iOS as Android does since `edc5da91c`; relay and gateway unchanged.
+- [x] Withdrawal removes socket and push copies of results on both phones; `removeMatchingDeliveredAsks` removes result copies by explicit identity and keeps terminal whole-session sweeps asks-only.
+- [x] Red-first tests cover both phones; focused tests pass — display matrix and mobile push tests pass, all notification suites (412) pass, guard suites pass; analyzer clean.
 
 ### G4 — Compatibility and docs
 - [ ] Additive capability-gated fields/commands; an older Client or Agent keeps section 10 behavior without showing an error.
