@@ -291,10 +291,11 @@ void main() {
     registry.resumeDeadlineAfterApproval(sessionId, 'call-moved-approval');
 
     expect(task.status, BackgroundToolTaskStatus.running);
+    expect(task.holdsQueue, isFalse, reason: 'a moved task never holds the queue again on its resume');
     expect(
       registry.hasRunningTasksFor(sessionId),
-      isFalse,
-      reason: 'a moved task never holds the queue again on its resume',
+      isTrue,
+      reason: 'resumed and running again, so the work has not ended',
     );
     expect(
       records.findTask(task.taskId)!.status,
