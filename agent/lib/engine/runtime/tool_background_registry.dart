@@ -273,11 +273,12 @@ class ToolBackgroundRegistry {
   }
 
   /// Ends one approval wait on the task itself: back to running, holding the
-  /// queue again, and the durable row follows.
+  /// queue again while it is still the turn's foreground call, and the durable
+  /// row follows.
   void _resumeAfterApproval(BackgroundToolTask task) {
     if (task.status != BackgroundToolTaskStatus.awaitingUser) return;
     task.status = BackgroundToolTaskStatus.running;
-    if (!task.startedInBackground && !task.holdsQueue) {
+    if (!task.startedInBackground && !task.isMoved && !task.holdsQueue) {
       task.holdsQueue = true;
       _busySessions.holdTask(task.sessionId);
     }
@@ -753,6 +754,9 @@ class ToolBackgroundRegistry {
       ..movedAt = movedAt
       ..deadlineAt = deadlineAt
       ..future = future;
+    // The call is no longer its turn's foreground call, so it must leave the
+    // session as free as a call the model started in the background.
+    _releaseHold(task);
     unawaited(
       future.then(
         (result) => _settle(task, result),
