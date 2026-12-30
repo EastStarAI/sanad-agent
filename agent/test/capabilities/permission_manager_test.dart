@@ -1004,6 +1004,370 @@ void main() {
       );
       expect(bridge.requestCount, equals(2));
     });
+
+    Map<String, dynamic> workspaceMetadata(String path) => {
+      'workspace': {'id': path, 'name': 'workspace', 'path': path},
+    };
+
+    Map<String, dynamic> answeredPayload({
+      required String sessionId,
+      required String toolCallId,
+      String? policyKey,
+      String? workspacePath,
+      String command = 'pwd',
+    }) => {
+      'session_id': sessionId,
+      'tool_call_id': toolCallId,
+      'policy_key': ?policyKey,
+      'workspace_path': ?workspacePath,
+      'approval_key': 'shell_execute::$command',
+      'tool_input': {'command': command},
+      'tool': shellTool.toJson(),
+    };
+
+    test('an answered workspace-scope ask authorizes the asking call once and '
+        'never writes a workspace grant', () async {
+      await manager.applyResolvedDecision(
+        permissionPayload: answeredPayload(
+          sessionId: 'session-answered',
+          toolCallId: 'call-answered',
+          policyKey: workspaceDir.path,
+        ),
+        decision: const {'allowed': true, 'scope': 'workspace'},
+      );
+      final context = ToolContext(
+        sessionId: 'session-answered',
+        toolCallId: 'call-answered',
+        metadata: workspaceMetadata(workspaceDir.path),
+      );
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd'},
+        context: context,
+      );
+      expect(bridge.requestCount, equals(0));
+      expect(
+        (await store.readPolicy(workspaceDir.path)).permissions.allow,
+        isEmpty,
+        reason: 'the answered permission counts for the asking call only',
+      );
+
+      // Exactly once: a replay of the same call asks again.
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd'},
+        context: context,
+      );
+      expect(bridge.requestCount, equals(1));
+    });
+
+    test(
+      'a second identical call after an answered ask is asked again',
+      () async {
+        await manager.applyResolvedDecision(
+          permissionPayload: answeredPayload(
+            sessionId: 'session-second',
+            toolCallId: 'call-first',
+            policyKey: workspaceDir.path,
+          ),
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-second',
+            toolCallId: 'call-first',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(0));
+
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-second',
+            toolCallId: 'call-second',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(1));
+      },
+    );
+
+    test(
+      'an answered ask authorizes the same directory through its alias',
+      () async {
+        final alias = Link('${tempDir.path}/workspace-alias')
+          ..createSync(workspaceDir.path);
+        await manager.applyResolvedDecision(
+          permissionPayload: answeredPayload(
+            sessionId: 'session-alias',
+            toolCallId: 'call-alias',
+            policyKey: 'exec_root:${alias.path}',
+          ),
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-alias',
+            toolCallId: 'call-alias',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(0));
+      },
+    );
+
+    test(
+      'an answered ask counts only in the directory it was asked for',
+      () async {
+        final elsewhere = Directory('${tempDir.path}/elsewhere')..createSync();
+        await manager.applyResolvedDecision(
+          permissionPayload: answeredPayload(
+            sessionId: 'session-dir',
+            toolCallId: 'call-dir',
+            policyKey: 'exec_root:${workspaceDir.path}',
+          ),
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+
+        // A call resolving another directory asks without spending the grant.
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-dir',
+            toolCallId: 'call-dir',
+            metadata: workspaceMetadata(elsewhere.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(1));
+
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-dir',
+            toolCallId: 'call-dir',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        );
+        expect(bridge.requestCount, equals(1));
+      },
+    );
+
+    test(
+      'an answered ask without a determinable directory asks again',
+      () async {
+        bridge.nextDecision = const {'allowed': false, 'scope': 'workspace'};
+        // The ask named no directory.
+        await manager.applyResolvedDecision(
+          permissionPayload: answeredPayload(
+            sessionId: 'session-nodir',
+            toolCallId: 'call-nodir',
+          ),
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+        await expectLater(
+          manager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'pwd'},
+            context: ToolContext(
+              sessionId: 'session-nodir',
+              toolCallId: 'call-nodir',
+              metadata: workspaceMetadata(workspaceDir.path),
+            ),
+          ),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        expect(bridge.requestCount, equals(1));
+
+        // The ask named a directory that does not exist.
+        await manager.applyResolvedDecision(
+          permissionPayload: answeredPayload(
+            sessionId: 'session-ghost',
+            toolCallId: 'call-ghost',
+            workspacePath: '${tempDir.path}/missing',
+          ),
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+        await expectLater(
+          manager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'pwd'},
+            context: ToolContext(
+              sessionId: 'session-ghost',
+              toolCallId: 'call-ghost',
+              metadata: workspaceMetadata(workspaceDir.path),
+            ),
+          ),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        expect(bridge.requestCount, equals(2));
+
+        // The resumed call itself resolves no directory.
+        await manager.applyResolvedDecision(
+          permissionPayload: answeredPayload(
+            sessionId: 'session-noroot',
+            toolCallId: 'call-noroot',
+            policyKey: workspaceDir.path,
+          ),
+          decision: const {'allowed': true, 'scope': 'workspace'},
+        );
+        await expectLater(
+          manager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'pwd'},
+            context: ToolContext(
+              sessionId: 'session-noroot',
+              toolCallId: 'call-noroot',
+            ),
+          ),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        expect(bridge.requestCount, equals(3));
+      },
+    );
+
+    test('a stored denial wins over an answered ask in both orders', () async {
+      const denyPolicy = WorkspacePolicy(
+        permissionMode: WorkspacePermissionMode.defaultMode,
+        permissions: WorkspaceToolPermissions(
+          allow: [],
+          deny: ['shell_execute::pwd'],
+        ),
+      );
+
+      // The denial is stored before the answer arrives.
+      await store.seed(workspaceDir.path, denyPolicy);
+      await manager.applyResolvedDecision(
+        permissionPayload: answeredPayload(
+          sessionId: 'session-deny-first',
+          toolCallId: 'call-deny-first',
+          policyKey: workspaceDir.path,
+        ),
+        decision: const {'allowed': true, 'scope': 'workspace'},
+      );
+      final stored = await store.readPolicy(workspaceDir.path);
+      expect(stored.permissions.deny, contains('shell_execute::pwd'));
+      expect(stored.permissions.allow, isNot(contains('shell_execute::pwd')));
+      await expectLater(
+        manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-deny-first',
+            toolCallId: 'call-deny-first',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        ),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      expect(bridge.requestCount, equals(0));
+
+      // The denial is stored after the answer arrives.
+      await store.seed(
+        workspaceDir.path,
+        const WorkspacePolicy(
+          permissionMode: WorkspacePermissionMode.defaultMode,
+        ),
+      );
+      await manager.applyResolvedDecision(
+        permissionPayload: answeredPayload(
+          sessionId: 'session-allow-first',
+          toolCallId: 'call-allow-first',
+          policyKey: workspaceDir.path,
+        ),
+        decision: const {'allowed': true, 'scope': 'workspace'},
+      );
+      await store.seed(workspaceDir.path, denyPolicy);
+      await expectLater(
+        manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-allow-first',
+            toolCallId: 'call-allow-first',
+            metadata: workspaceMetadata(workspaceDir.path),
+          ),
+        ),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      expect(bridge.requestCount, equals(0));
+
+      // Once the denial is removed the answered permission is gone too.
+      await store.seed(
+        workspaceDir.path,
+        const WorkspacePolicy(
+          permissionMode: WorkspacePermissionMode.defaultMode,
+        ),
+      );
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd'},
+        context: ToolContext(
+          sessionId: 'session-allow-first',
+          toolCallId: 'call-allow-first',
+          metadata: workspaceMetadata(workspaceDir.path),
+        ),
+      );
+      expect(bridge.requestCount, equals(1));
+    });
+
+    test(
+      'an answered ask survives a restart between answer and execution',
+      () async {
+        // The ask was made for an execution root while the resumed call
+        // resolves a registered workspace bound to the same directory.
+        store.bind(workspaceDir.path, null);
+        store.bind('ws-restart', workspaceDir.path);
+        final payload = answeredPayload(
+          sessionId: 'session-restart',
+          toolCallId: 'call-restart',
+          policyKey: 'exec_root:${workspaceDir.path}',
+        );
+        const decision = {'allowed': true, 'scope': 'workspace'};
+        await manager.applyResolvedDecision(
+          permissionPayload: payload,
+          decision: decision,
+        );
+
+        final restarted = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        // Startup recovery reclaims the stored decision on the new manager.
+        await restarted.applyResolvedDecision(
+          permissionPayload: payload,
+          decision: decision,
+        );
+        await restarted.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: ToolContext(
+            sessionId: 'session-restart',
+            toolCallId: 'call-restart',
+            metadata: {
+              'workspace': {
+                'id': 'ws-restart',
+                'name': 'workspace',
+                'path': workspaceDir.path,
+              },
+            },
+          ),
+        );
+        expect(bridge.requestCount, equals(0));
+        expect(
+          (await store.readPolicy('ws-restart')).permissions.allow,
+          isEmpty,
+        );
+      },
+    );
   });
 }
 

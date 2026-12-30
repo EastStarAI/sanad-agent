@@ -212,8 +212,12 @@ the exact waiting/blocked work owner to `resuming` in that transaction. The
 continuation adopts a normal `ActiveRun`, so Stop cancels execution and blocks
 late publication while concurrent message input follows Steer. If the process
 exits before consuming the decision, startup reclaims the stored unrun decision
-once. A denied permission or question answer remains `decision_ready` with its
-stored decision; before an allowed permission can execute its external tool,
+once. An allowed permission answer authorizes only that same tool call, in the
+canonical real directory it was asked in, exactly once; it never widens to a
+session or workspace grant, a stored denial wins in either arrival order, and an
+undeterminable directory asks again. A denied permission or question answer
+remains `decision_ready` with its stored decision; before an allowed permission
+can execute its external tool,
 `PermissionManager` marks `executing_tool`, so a later crash records unknown or
 interrupted outcome rather than replaying the side effect. Current checkpoints
 never write `approved`/`denied`: startup retires legacy `approved` as started

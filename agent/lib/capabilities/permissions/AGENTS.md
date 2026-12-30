@@ -19,7 +19,8 @@ This contract applies to `agent/lib/capabilities/permissions/`.
 
 ## Resume
 - Reapply the persisted decision before invoking the gated tool during resume.
-- A once decision uses a one-shot in-memory bypass so resumed execution does not immediately ask again.
+- An answered ask authorizes only the same tool call, in the canonical real directory it was asked for, exactly once; it never becomes a session or workspace grant, so a second identical call asks again. A directory that cannot be determined asks again and never allows.
+- A stored denial always wins over the answered permission, whichever order they arrive in.
 - Resume through the normal runtime and canonical platform path; do not create an ad-hoc execution or delivery side channel.
 - Denial and late/already-resolved responses remain authoritative and must not execute the tool.
 

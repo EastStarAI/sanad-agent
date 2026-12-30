@@ -54,6 +54,7 @@ Every command and turn carries a daemon-derived `CommandAuthority`. User decisio
 - Typed error codes: `invalid_request`, `permission_denied`, `stale_revision` (with `current_revision`), `workspace_not_found`, `workspace_unavailable`, `policy_update_failed`. Error messages never echo exception text.
 - A successful change broadcasts `workspace.policy_changed` with the policy projection; responses to the caller also include `workspaceId` and `canWiden`. The projection includes the durable command allow and deny lists (for example `shell_execute::<command>`). With every authenticated client trusted as the owner this is accepted: the lists reach only the owner's Sanad clients and never contain secret values.
 - `PermissionManager` writes a workspace-scope approval only after the winning decision. When the workspace is not registered, the decision falls back to session scope.
+- An answered ask applied during resume is not a workspace or session grant: it authorizes only that same tool call, in the canonical real directory it was asked in, exactly once, so a second identical call asks again. A stored workspace denial wins over it in either arrival order, and a directory that cannot be determined asks again instead of allowing.
 
 ### Approval bypass
 

@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
 
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
@@ -54,9 +57,10 @@ class PermissionManager {
   final Map<String, Set<String>> _sessionAllow = {};
   final Map<String, Set<String>> _sessionDeny = {};
 
-  /// One-shot approvals, keyed by call: an approval of one call never
-  /// authorizes another call that happens to share a command.
-  final Map<String, Set<String>> _oneShotAllow = {};
+  /// Answered-ask permissions, bound to one call, one approval key and the
+  /// real directory the ask named; the resuming execution spends one once.
+  final Map<String, Set<({String approvalKey, String root})>> _answeredAllow =
+      {};
 
   /// One pending approval per call, never one per session: a backgrounded
   /// permission does not block another call's permission.
@@ -112,6 +116,7 @@ class PermissionManager {
     final workspaceId = workspaceScope.id;
     final workspaceName = workspaceScope.name;
     final approvalKey = approvalKeyOverride ?? _approvalKey(tool, arguments);
+    final callKey = _callKey(context);
     final permissionClass =
         tool.approval['permission_class']?.toString() ?? tool.category;
 
@@ -122,16 +127,19 @@ class PermissionManager {
     if (effective != null) {
       final workspacePolicy = effective.policy;
       if (workspacePolicy.permissions.deny.contains(approvalKey)) {
+        _dropAnsweredAllow(callKey, approvalKey);
         throw ToolPermissionDeniedException(
           'Tool ${tool.name} is denied by workspace policy.',
         );
       }
       if (workspacePolicy.permissionMode ==
           WorkspacePermissionMode.fullAccess) {
+        _dropAnsweredAllow(callKey, approvalKey);
         return;
       }
 
       if (workspacePolicy.permissions.allow.contains(approvalKey)) {
+        _dropAnsweredAllow(callKey, approvalKey);
         return;
       }
     }
@@ -140,24 +148,28 @@ class PermissionManager {
     // turn as owner authority (for example `sanad run --allow-all-tools` or an authenticated client). Turn
     // payload content can never claim it.
     if (_isOwnerBypass(sessionMetadata)) {
+      _dropAnsweredAllow(callKey, approvalKey);
       return;
     }
 
     if (_sessionAllow[context.sessionId]?.contains(approvalKey) ?? false) {
+      _dropAnsweredAllow(callKey, approvalKey);
       return;
     }
 
     if (_sessionDeny[context.sessionId]?.contains(approvalKey) ?? false) {
+      _dropAnsweredAllow(callKey, approvalKey);
       throw ToolPermissionDeniedException(
         'Tool ${tool.name} is denied for this session.',
       );
     }
 
-    final oneShotAllow = _oneShotAllow[_callKey(context)];
-    if (oneShotAllow != null && oneShotAllow.remove(approvalKey)) {
-      if (oneShotAllow.isEmpty) {
-        _oneShotAllow.remove(_callKey(context));
-      }
+    if (await _consumeAnsweredAllow(
+      callKey,
+      approvalKey,
+      policyKey,
+      sessionMetadata,
+    )) {
       return;
     }
 
@@ -286,41 +298,100 @@ class PermissionManager {
     final arguments = Map<String, dynamic>.from(
       permissionPayload['tool_input'] as Map? ?? const {},
     );
-    final sessionId = permissionPayload['session_id']?.toString() ?? '';
-    final rawWorkspaceId =
-        (permissionPayload['policy_key'] ?? permissionPayload['workspace_id'])
-            ?.toString()
-            .trim();
-    final workspaceId = rawWorkspaceId == null || rawWorkspaceId.isEmpty
-        ? null
-        : rawWorkspaceId;
-    final scope = decision['scope']?.toString() ?? 'once';
-    final allowed = decision['allowed'] == true;
+    final sessionId = permissionPayload['session_id']?.toString().trim() ?? '';
+    final toolCallId =
+        permissionPayload['tool_call_id']?.toString().trim() ?? '';
     final approvalKey =
         permissionPayload['approval_key']?.toString() ??
         _approvalKey(tool, arguments);
+    final callKey = _callKeyFor(sessionId, toolCallId);
 
-    if (!allowed) {
+    if (decision['allowed'] != true) {
+      _dropAnsweredAllow(callKey, approvalKey);
       return;
     }
-    if (scope == 'once' && sessionId.isNotEmpty) {
-      // The approval belongs to the call that asked, never to a sibling call
-      // with the same command.
-      final callKey = _callKeyFor(
-        sessionId,
-        permissionPayload['tool_call_id']?.toString(),
-      );
-      _oneShotAllow.putIfAbsent(callKey, () => <String>{}).add(approvalKey);
+    // The answer authorizes only the call that asked, once, in the directory
+    // it was asked for; a missing call id or directory is a new question.
+    if (sessionId.isEmpty || toolCallId.isEmpty) {
       return;
     }
+    final root = await _askedRealRoot(permissionPayload);
+    if (root == null) {
+      return;
+    }
+    _answeredAllow
+        .putIfAbsent(callKey, () => <({String approvalKey, String root})>{})
+        .add((approvalKey: approvalKey, root: root));
+  }
 
-    await _persistDecision(
-      allowed: allowed,
-      scope: scope,
-      approvalKey: approvalKey,
-      sessionId: sessionId,
-      workspaceId: workspaceId,
-    );
+  /// Spends the answered permission only for the asking call, approval key and
+  /// real directory; an unknown directory never authorizes.
+  Future<bool> _consumeAnsweredAllow(
+    String callKey,
+    String approvalKey,
+    String? policyKey,
+    Map<String, dynamic> metadata,
+  ) async {
+    final grants = _answeredAllow[callKey];
+    if (grants == null || grants.isEmpty) {
+      return false;
+    }
+    final root = await _callRealRoot(policyKey, metadata);
+    if (root == null ||
+        !grants.remove((approvalKey: approvalKey, root: root))) {
+      return false;
+    }
+    if (grants.isEmpty) {
+      _answeredAllow.remove(callKey);
+    }
+    return true;
+  }
+
+  void _dropAnsweredAllow(String callKey, String approvalKey) {
+    final grants = _answeredAllow[callKey];
+    if (grants == null) return;
+    grants.removeWhere((grant) => grant.approvalKey == approvalKey);
+    if (grants.isEmpty) {
+      _answeredAllow.remove(callKey);
+    }
+  }
+
+  Future<String?> _askedRealRoot(Map<String, dynamic> payload) async {
+    for (final key in [payload['policy_key'], payload['workspace_id']]) {
+      final root = await _realRootForKey(key?.toString());
+      if (root != null) return root;
+    }
+    return _realDirectory(payload['workspace_path']?.toString());
+  }
+
+  Future<String?> _callRealRoot(
+    String? policyKey,
+    Map<String, dynamic> metadata,
+  ) async {
+    final byKey = await _realRootForKey(policyKey);
+    if (byKey != null) return byKey;
+    return _realDirectory(WorkspacePolicyScope.toolRoot(metadata));
+  }
+
+  /// The canonical real directory a policy key binds to, so an `exec_root:`
+  /// key and a registered workspace of the same folder are one root.
+  Future<String?> _realRootForKey(String? key) async {
+    final id = key?.trim() ?? '';
+    if (id.isEmpty) return null;
+    final binding = await _policyStore.resolveBinding(id);
+    return _realDirectory(binding?.canonicalPath);
+  }
+
+  static String? _realDirectory(String? rawPath) {
+    final path = rawPath?.trim() ?? '';
+    if (path.isEmpty || !p.isAbsolute(path)) return null;
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) return null;
+      return dir.resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return null;
+    }
   }
 
   bool _requiresApproval(LocalToolSpec tool) {
