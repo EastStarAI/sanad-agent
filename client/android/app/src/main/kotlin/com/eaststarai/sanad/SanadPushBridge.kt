@@ -665,11 +665,15 @@ class SanadPushBridge private constructor(private val appContext: Context) {
     }
 
     private fun askSmallIcon(): Int {
-        val resources = appContext.resources
-        for (type in listOf("mipmap", "drawable")) {
-            val id = resources.getIdentifier("ic_launcher", type, appContext.packageName)
-            if (id != 0) return id
-        }
+        // The white Sanad mark vector, never the launcher icon (Android keeps
+        // only its alpha in a small icon, leaving an empty disc). The name is
+        // looked up, so res/raw/keep.xml pins the drawable against shrinking.
+        val id = appContext.resources.getIdentifier(
+            "ic_stat_sanad",
+            "drawable",
+            appContext.packageName,
+        )
+        if (id != 0) return id
         return android.R.drawable.ic_dialog_info
     }
 }

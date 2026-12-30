@@ -189,6 +189,8 @@ Importance is a product default, not a guarantee. The system settings win: a use
 who lowers a channel, enables Do Not Disturb, or silences Focus is never
 overridden, and the Client does not attempt to detect or bypass those states.
 
+Every Android notification carries the white Sanad mark (`@drawable/ic_stat_sanad`, a 24dp vector built from the paths in `docs/assets/brand/sanad-mark.svg`) as its small icon — the local plugin's initialized icon, the native ask copy's icon, and Firebase's `default_notification_icon` for messages the system shows while the Client is closed — because the coloured launcher icon keeps only its alpha there and renders as an empty disc.
+
 ## The foreground rule
 
 While the app is running, the Client decides; the payload never decides for it.

@@ -138,6 +138,56 @@ void main() {
     expect(index, isNot(contains('href="favicon.ico"')));
   });
 
+  test('Android notification small icon is the white Sanad mark everywhere', () {
+    // The Dart constant is the name every other surface must agree with, so
+    // the plugin icon, the native ask copy, Firebase's closed-app icon and
+    // the shrinker keep-pin cannot drift to different resources.
+    final dartSource = File(
+      'lib/features/notifications/infrastructure/notification_backend_native.dart',
+    ).readAsStringSync();
+    final match = RegExp(
+      r"androidIconName\s*=\s*'@(?<type>\w+)/(?<name>\w+)'",
+    ).firstMatch(dartSource);
+    expect(match, isNotNull);
+    final type = match!.namedGroup('type');
+    final name = match.namedGroup('name');
+    expect((type, name), ('drawable', 'ic_stat_sanad'));
+    final reference = '@$type/$name';
+
+    final drawable = File('android/app/src/main/res/$type/$name.xml');
+    expect(drawable.existsSync(), isTrue, reason: reference);
+    final drawableXml = drawable.readAsStringSync();
+    expect(drawableXml, contains('android:width="24dp"'));
+    expect(drawableXml, contains('android:viewportWidth="24"'));
+    expect(drawableXml, contains('android:fillColor="#FFFFFF"'));
+    expect(drawableXml, isNot(contains('<shape')));
+
+    // The drawable carries exactly the canonical mark's paths.
+    final markSvg = File('../docs/assets/brand/sanad-mark.svg').readAsStringSync();
+    List<String?> pathsOf(String source, String pattern) => RegExp(
+          pattern,
+        ).allMatches(source).map((path) => path.group(1)).toList();
+    expect(
+      pathsOf(drawableXml, r'android:pathData="([^"]+)"'),
+      pathsOf(markSvg, r'<path class="cls-1" d="([^"]+)"'),
+    );
+
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('com.google.firebase.messaging.default_notification_icon'));
+    expect(manifest, contains('android:resource="$reference"'));
+
+    final bridge = File(
+      'android/app/src/main/kotlin/com/eaststarai/sanad/SanadPushBridge.kt',
+    ).readAsStringSync();
+    expect(bridge, contains('"$name"'));
+    expect(bridge, contains('ic_dialog_info'), reason: 'safe fallback stays');
+
+    expect(
+      File('android/app/src/main/res/raw/keep.xml').readAsStringSync(),
+      contains('tools:keep="$reference"'),
+    );
+  });
+
   test('legacy splash asset name is absent from active client source', () {
     final roots = <FileSystemEntity>[
       Directory('lib'),
