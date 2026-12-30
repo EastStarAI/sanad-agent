@@ -154,6 +154,10 @@ class SessionQueryHandler {
     CanonicalEvent event,
   ) async {
     final envelope = buildHistoryEnvelope(event);
+    final openedEnvelope = envelope['payload'];
+    if (openedEnvelope is Map && openedEnvelope['error'] == null) {
+      _notifyConversationOpened(event);
+    }
     if (event.payload['include_usage'] != true) return envelope;
     final payload = envelope['payload'];
     if (payload is! Map) return envelope;
@@ -177,6 +181,23 @@ class SessionQueryHandler {
         'provider_usage': usage,
       },
     };
+  }
+
+  /// Cancels result notifications when an explicit foreground navigation
+  /// carries the history request's `conversation_opened` marker.
+  ///
+  /// The marker travels on the same already-authorized history request, so it
+  /// inherits that path's transport authorization; opening on any device of
+  /// the account withdraws pending results.
+  void _notifyConversationOpened(CanonicalEvent event) {
+    if (event.payload['conversation_opened'] != true) return;
+    final dispatcher = _notifications;
+    if (dispatcher == null) return;
+    final sessionId =
+        (event.sessionId ?? event.payload['session_id']?.toString())?.trim();
+    if (sessionId == null || sessionId.isEmpty) return;
+    if (_sessionManager.getSessionRecord(sessionId) == null) return;
+    dispatcher.onConversationOpened(sessionId);
   }
 
   Map<String, dynamic> _buildHistoryErrorEnvelope(

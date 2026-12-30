@@ -897,6 +897,43 @@ void main() {
     expect((await second).sessions.single.id, 'session-shared-request');
   });
 
+  test('opening A then B sends one marked history request each and nothing else', () async {
+    socket.clearCaptured();
+    // Warm up the one-time capability fetch the first load triggers, so the
+    // count below measures only what opening each conversation sends.
+    final warmup = client.loadSessionHistory('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await warmup;
+    socket.clearCaptured();
+    for (final sessionId in ['session-a', 'session-b']) {
+      final open = client.openSessionHistory(sessionId);
+      await Future<void>.delayed(Duration.zero);
+      replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+      await open;
+    }
+
+    // The same number of requests as plain history loads: the opening marker
+    // rides the request that is sent anyway, never a second command.
+    expect(socket.capturedCommands, hasLength(2));
+    expect(commandsNamed('notification.conversation_opened'), isEmpty);
+    for (final command in commandsNamed('get_session_history')) {
+      expect((command['payload'] as Map)['conversation_opened'], isTrue);
+    }
+
+    socket.clearCaptured();
+    final plain = client.loadSessionHistory('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await plain;
+    expect(socket.capturedCommands, hasLength(1));
+    expect(
+      (commandsNamed('get_session_history').single['payload'] as Map)['conversation_opened'],
+      isNull,
+      reason: 'background refresh and reconnect reads carry no opening marker',
+    );
+  });
+
   test('open conversation history is issued before any session-list reply', () async {
     socket.clearCaptured();
     final sync = client.synchronizeAfterReconnect();

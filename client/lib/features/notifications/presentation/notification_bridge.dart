@@ -112,7 +112,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
   StreamSubscription<DeviceState>? _attentionDeviceSubscription;
-  String? _lastOpenedSessionId;
+  String? _lastVisibleSessionId;
+  bool _windowWasVisible = false;
   StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
   String? _attentionAgentId;
   String _attentionPendingFingerprint = '';
@@ -462,7 +463,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   /// Mirrors the exact session on screen to the native foreground hook.
   void _publishVisibleSession(NotificationPresence presence) {
-    unawaited(_notifyConversationOpened(presence));
+    unawaited(_notifyConversationOpenedFallback(presence));
     final transport = _mobileTransport;
     if (transport == null || !transport.isSupported) return;
     final sessionId = MobileForegroundPolicy.visibleSessionForNative(
@@ -472,28 +473,44 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(transport.reportVisibleSession(sessionId));
   }
 
-  /// Tells the Agent when a conversation becomes visible on this device.
+  /// Handles a focus/restore with no history read.
   ///
-  /// The Agent owns the escalation timer and the withdrawal: one command per
-  /// visible-session transition lets it cancel the result notification and
-  /// withdraw it everywhere, without the Client deciding when an escalation
-  /// should stop.
-  Future<void> _notifyConversationOpened(NotificationPresence presence) async {
+  /// Explicit navigation marks its normal history read, so this path only
+  /// runs when the same conversation becomes visible again and this Client
+  /// already holds a pending result for it. Without a pending result it sends
+  /// nothing; it never opens a connection for the marker.
+  Future<void> _notifyConversationOpenedFallback(
+    NotificationPresence presence,
+  ) async {
     final visible = presence.windowVisible ? presence.sessionId : null;
-    if (visible == _lastOpenedSessionId) return;
-    _lastOpenedSessionId = visible;
-    if (visible == null || visible.isEmpty) return;
+    if (visible == null || visible.isEmpty) {
+      _windowWasVisible = false;
+      return;
+    }
+    final sameSession = visible == _lastVisibleSessionId;
+    final becameVisible = !_windowWasVisible;
+    _lastVisibleSessionId = visible;
+    _windowWasVisible = true;
+    if (!sameSession || !becameVisible) return;
+    final service = _service;
+    if (service == null || !service.hasPendingResult(visible)) return;
     final agent = _agentForSession(visible);
     if (agent == null) return;
+    if (!getIt<DeviceConnectionCoordinator>().isTransportReadyForAgent(agent)) {
+      return;
+    }
+    if (!mounted ||
+        !_presence.presence.windowVisible ||
+        _presence.presence.sessionId != visible) {
+      return;
+    }
     try {
-      final coordinator = getIt<DeviceConnectionCoordinator>();
-      final endpoint = await coordinator.ensureConnectedEndpointForAgent(agent);
-      if (!endpoint.socketService.isConnected) return;
-      endpoint.socketService.sendDeviceCommand(
-        deviceId: endpoint.protocolDeviceId,
-        command: 'notification.conversation_opened',
-        payload: {'session_id': visible},
-      );
+      await _conversations.reportConversationOpened(agent, visible);
+      if (mounted &&
+          _presence.presence.windowVisible &&
+          _presence.presence.sessionId == visible) {
+        service.clearPendingResult(visible);
+      }
     } catch (error) {
       _logger.fine('could not report opened conversation: $error');
     }

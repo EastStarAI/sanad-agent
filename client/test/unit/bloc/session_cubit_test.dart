@@ -3644,6 +3644,19 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   ) => loadSessionHistory(sessionId);
 
   @override
+  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) =>
+      loadSessionHistory(sessionId);
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    String sessionId,
+    String anchorEventId,
+  ) => loadAnchoredSessionHistory(sessionId, anchorEventId);
+
+  @override
+  Future<void> reportConversationOpened(String sessionId) async {}
+
+  @override
   Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) async {
     return _currentMessages;
   }

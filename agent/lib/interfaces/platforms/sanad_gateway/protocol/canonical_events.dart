@@ -317,8 +317,6 @@ class CanonicalEventTypes {
 
   /// A visible conversation tells the Agent to cancel its result escalation
   /// timer and withdraw its result notification.
-  static const String notificationConversationOpened =
-      'notification.conversation_opened';
 
   // ── Provider Runtime (Plan 19) ────────────────────────────────────────
   static const String providerSetupStatus = 'provider.setup_status';

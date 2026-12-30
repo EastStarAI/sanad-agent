@@ -116,7 +116,6 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.deleteSession,
     CanonicalEventTypes.updateSessionTitle,
     CanonicalEventTypes.updateSessionPreferences,
-    CanonicalEventTypes.notificationConversationOpened,
     CanonicalEventTypes.setSessionPermissionMode,
     CanonicalEventTypes.sessionPendingSteerCancel,
     // Plan 566: atomic send-now promotion of pending steers.

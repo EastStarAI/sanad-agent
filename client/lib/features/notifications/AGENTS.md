@@ -157,10 +157,16 @@ This contract applies to `client/lib/features/notifications/`.
   removed, a withdrawal naming neither event id nor request id cancels nothing,
   and a withdrawal that arrives first or twice is harmless. The same withdrawal
   removes a finished-work notification when the Agent sends it after a
-  conversation opens. Opening or resuming a conversation never removes an
-  unanswered ask; a visible-session transition sends one
-  `notification.conversation_opened` command so the Agent cancels the result
-  escalation timer and withdraws the result account-wide, not the asks.
+  conversation opens. Opening a conversation never removes an unanswered
+  ask; explicit navigation marks the history request sent anyway with the
+  optional `conversation_opened` field so the Agent cancels the result
+  escalation timer and withdraws the result account-wide, not the asks. A
+  no-read focus/restore uses the smallest history request only when this
+  Client knows a pending result; pagination, background refresh, and
+  reconnect reads never carry the field. A result shows once per device:
+  the bounded seen-event memory (the existing durable store, cleared on
+  logout/account switch) also dedupes results across origin, escalation,
+  and replay, leaving ask handling unchanged.
 - **Approved phone notification states (Task 785):**
   - App closed or in the background: one notification.
   - App opened from its icon: nothing new is shown (bounded ~400 ms tray

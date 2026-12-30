@@ -1821,14 +1821,24 @@ second dispatch, so each step is its own canonical event; the notification
 identity is `payload.notification.event_id`, which is the canonical `event_id`
 of the `tool_permission_request` that raised an ask, or a deterministic id for
 a finished-work notification, and is therefore stable across local, cloud, and
-push copies. A Client shows one notification per `notification.event_id` and
-replaces it in place on a later step.
+push copies. A Client shows one notification per `notification.event_id` on
+that device: a later step carrying the same identity (the 90-second escalation
+reaching the origin device, or a replay after a restart) is a duplicate and
+does not raise another banner or sound. Asks keep their Allow/Deny actions.
 
-One Client command answers an instruction: `notification.conversation_opened`
-carries `session_id` and is sent when a conversation becomes visible on that
-device. The Agent cancels the result escalation timers for that conversation and
-withdraws its result notifications; an open conversation never withdraws or
-cancels an ask (§7.5, §7.9).
+There is no standalone opened command. Explicit foreground navigation carries
+one optional `conversation_opened: true` field on the `get_session_history`
+request that is sent anyway, and travels that request's existing authorised
+path. Pagination, background refresh, and reconnect reads never carry it.
+When a conversation becomes visible again with no history read (a window
+focus/restore), the Client sends the smallest existing history request
+(`limit: 1`, still `get_session_history`) with the same field, and only when
+that Client already knows a pending result for the conversation; otherwise it
+sends nothing and never reconnects just to send it. An older Agent ignores
+the additive field; an older Client sends unmarked reads, which never cancel
+a result and are never an error. The Agent cancels the result escalation
+timers for that conversation and withdraws its result notifications; an open
+conversation never withdraws or cancels an ask (§7.5, §7.9).
 
 ### 7.2 Payload
 
@@ -2018,8 +2028,9 @@ sets and their placeholders agree; retired kinds have no copy keys.
 
    A finished-work notification (every kind other than the two asks) is never
    withdrawn by a terminal turn state. Its timer is cancelled and the
-   notification is withdrawn account-wide when the conversation is opened:
-   the Client sends `notification.conversation_opened`, and the Agent applies
+   notification is withdrawn account-wide when the conversation is opened on
+   any device of the same account (§7.1): the opening travels as the optional
+   `conversation_opened` field on the history read, and the Agent applies
    that to `completed`, `failed`, `scheduled_result`, and
    `background_task_done` only, never to an ask. A disabled conversation switch, conversation deletion, or daemon disposal withdraws
    every notification for that conversation.
@@ -2162,11 +2173,15 @@ transport for a device it cannot reach.
   (`session_id:kind@request_id`), shared by a pushed and a locally presented
   ask; a withdrawal naming no request id cancels nothing rather than the shared
   prefix.
-- When a conversation becomes visible (opened from the list or a tap, or already
-  open on resume), the Client sends `notification.conversation_opened` once for
-  that visible-session transition. The Agent cancels and withdraws that
-  conversation's finished-work notifications account-wide; the Client removes a
-  result when the resulting `notification.withdraw` arrives. Opening a
+- When the user opens a conversation (from the list or a tap), explicit
+  navigation marks the history request sent anyway with `conversation_opened`
+  (§7.1); opening on any device of the same account is the authorised signal,
+  with no separate origin or device check. A focus/restore of the already
+  visible conversation with no history read sends the smallest history
+  request only when this Client knows a pending result for it. The Agent
+  cancels and withdraws that conversation's finished-work notifications
+  account-wide; the Client removes a result when the resulting
+  `notification.withdraw` arrives. Opening a
   conversation never withdraws an unanswered ask, because the conversation shows
   its answerable card. While the conversation is visible on that device, the
   display policy suppresses any matching incoming notification before display:
