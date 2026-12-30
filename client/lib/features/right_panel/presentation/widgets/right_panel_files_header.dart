@@ -116,6 +116,7 @@ class FilesHeaderBar extends StatefulWidget {
     required this.onCollapseAll,
     required this.onRefresh,
     this.onToggleTree,
+    this.viewModeSwitch,
     required this.minTarget,
     required this.height,
     required this.isSheet,
@@ -132,6 +133,9 @@ class FilesHeaderBar extends StatefulWidget {
   final VoidCallback onCollapseAll;
   final VoidCallback onRefresh;
   final VoidCallback? onToggleTree;
+
+  /// Optional rendered/code switch shown immediately before the copy button.
+  final Widget? viewModeSwitch;
   final double minTarget;
   final double height;
   final bool isSheet;
@@ -229,10 +233,12 @@ class _FilesHeaderBarState extends State<FilesHeaderBar> {
               color: scheme.onSurfaceVariant,
             ),
           Expanded(
-            child: widget.path == null
-                ? const SizedBox.shrink()
-                : FilesHeaderPath(path: widget.path!),
+            child: widget.path == null ? const SizedBox.shrink() : FilesHeaderPath(path: widget.path!),
           ),
+          if (widget.viewModeSwitch != null) ...[
+            widget.viewModeSwitch!,
+            const SizedBox(width: 8),
+          ],
           if (widget.showCopy)
             button(
               key: const Key('right_panel_files_copy_path_btn'),
@@ -262,9 +268,7 @@ class _FilesHeaderBarState extends State<FilesHeaderBar> {
           if (widget.showTreeToggle)
             button(
               key: const Key('right_panel_files_tree_toggle_btn'),
-              tooltip: widget.treeVisible
-                  ? l10n.rightPanelFilesHideTreeTooltip
-                  : l10n.rightPanelFilesShowTreeTooltip,
+              tooltip: widget.treeVisible ? l10n.rightPanelFilesHideTreeTooltip : l10n.rightPanelFilesShowTreeTooltip,
               onPressed: widget.onToggleTree,
               icon: Symbols.format_list_bulleted_rounded,
               color: scheme.onSurfaceVariant,
