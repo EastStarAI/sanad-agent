@@ -76,7 +76,11 @@ void main() {
 
     // The wait starts: the task is awaiting the user instead of running.
     registry.pauseDeadlineForApproval(sessionId, 'call-1');
-    expect(countsOf(published.last), {'running': 0, 'awaiting': 1});
+    expect(countsOf(published.last), {
+      'running': 0,
+      'awaiting': 1,
+      'awaiting_tool_call_ids': ['call-1'],
+    });
 
     // The answer resumes it.
     registry.resumeDeadlineAfterApproval(sessionId, 'call-1');
@@ -122,5 +126,46 @@ void main() {
     // A superseded record removed from the durable table clears its count.
     records.deleteTask(task.taskId);
     expect(countsOf(published.last), {'running': 0, 'awaiting': 0});
+  });
+
+  test('a failed hand-over repeats on the next publish and is not swallowed', () async {
+    final task = registry.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-retry', name: 'shell_execute', arguments: const {}),
+      runId: 'run-retry',
+      generation: 1,
+    );
+    final future = Completer<ToolExecutionResult>();
+    registry.move(task, future: future.future);
+
+    final delivered = <CanonicalEvent>[];
+    var attempts = 0;
+    final retrying = BackgroundTaskSummaryPublisher(
+      repository: () => records,
+      publishFamilyEvent: (event) {
+        attempts++;
+        if (attempts == 1) throw StateError('gateway unavailable');
+        delivered.add(event);
+      },
+    );
+
+    expect(() => retrying.publishFor(sessionId), throwsStateError);
+    expect(delivered, isEmpty);
+
+    retrying.publishFor(sessionId);
+    expect(attempts, 2);
+    expect(delivered, hasLength(1));
+    expect(
+      Map<String, dynamic>.from(
+        delivered.single.payload[BackgroundTaskSummary.key] as Map,
+      ),
+      {'running': 1, 'awaiting': 0},
+    );
+
+    retrying.publishFor(sessionId);
+    expect(attempts, 2, reason: 'only a successful hand-over is remembered');
+
+    future.complete(ToolExecutionResult.text('done'));
+    await task.settled.future;
   });
 }

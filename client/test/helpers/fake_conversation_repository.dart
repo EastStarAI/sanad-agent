@@ -24,11 +24,16 @@ import 'package:sanad_client/features/conversations/domain/models/stop_draft_rec
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
 class FakeConversationRepository
-    implements ConversationRepository, AttachmentSendRepository, AttachmentReplayRepository {
+    implements
+        ConversationRepository,
+        AttachmentSendRepository,
+        AttachmentReplayRepository,
+        ConversationResynchronizationSource {
   bool transportReady = true;
   final Map<String, List<Session>> _sessionsByAgentId = {};
   final Map<String, List<CanonicalEvent>> _messagesByAgentId = {};
@@ -64,8 +69,14 @@ class FakeConversationRepository
   AgentBackgroundTaskList? backgroundTaskListResponse;
   Map<String, AgentBackgroundTaskList> backgroundTaskListResponseByCursor = {};
   final StreamController<String> _backgroundTasksChangedController = StreamController.broadcast();
+  final StreamController<DeviceConfig> _resynchronizationsController = StreamController.broadcast();
 
   void emitBackgroundTasksChanged(String sessionId) => _backgroundTasksChangedController.add(sessionId);
+
+  @override
+  Stream<DeviceConfig> get resynchronizations => _resynchronizationsController.stream;
+
+  void emitResynchronized(DeviceConfig agent) => _resynchronizationsController.add(agent);
 
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);

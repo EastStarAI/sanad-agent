@@ -227,10 +227,7 @@ void setupDI() {
     () => BackgroundTaskSummaryPublisher(
       repository: () =>
           getIt<PersistedRuntimeStateRepository>().backgroundTasks,
-      publishFamilyEvent: (event) {
-        if (!getIt.isRegistered<GatewayManager>()) return;
-        getIt<GatewayManager>().publishFamilyEvent(event);
-      },
+      publishFamilyEvent: (event) => getIt<GatewayManager>().publishFamilyEvent(event),
     ),
   );
   // The second entry of a finished background task: one delivery service in

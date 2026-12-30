@@ -336,6 +336,9 @@ class SessionQueryHandler {
         ? 'newer'
         : 'older';
     final includesRuntimeState = cursor == null;
+    final backgroundSummary = includesRuntimeState
+        ? _persistedState?.backgroundTasks.unfinishedSummaryForSession(sessionId)
+        : null;
     final isTailPage = pageKind == 'tail';
     final requestId = event.payload['request_id'] as String?;
     final baseTime =
@@ -430,6 +433,12 @@ class SessionQueryHandler {
             'execution_snapshot': _runtimeProjection
                 .executionSnapshot(sessionId)
                 .toPayload(),
+            if (backgroundSummary != null)
+              BackgroundTaskSummary.key: BackgroundTaskSummary.counts(
+                backgroundSummary.running,
+                backgroundSummary.awaiting,
+                awaitingToolCallIds: backgroundSummary.awaitingToolCallIds,
+              ),
             if (session != null)
               ..._runtimeProjection.sessionPayloadFor(
                 session: session,
@@ -524,6 +533,11 @@ class SessionQueryHandler {
             result.sessions.map((session) => session.sessionId),
           ) ??
           const <String, ({int running, int awaiting})>{};
+      final awaitingToolCallIds =
+          _persistedState?.backgroundTasks.unfinishedAwaitingToolCallIdsBySession(
+            result.sessions.map((session) => session.sessionId),
+          ) ??
+          const <String, List<String>>{};
 
       final serializedSessions = result.sessions.map((session) {
         final runtimeNotice = _runtimeRecovery?.activeNotice(session.sessionId);
@@ -548,7 +562,12 @@ class SessionQueryHandler {
         final counts = backgroundCounts[session.sessionId];
         final summary = counts == null
             ? null
-            : BackgroundTaskSummary.whenLive(counts.running, counts.awaiting);
+            : BackgroundTaskSummary.whenLive(
+                counts.running,
+                counts.awaiting,
+                awaitingToolCallIds:
+                    awaitingToolCallIds[session.sessionId] ?? const <String>[],
+              );
         if (summary != null) payload[BackgroundTaskSummary.key] = summary;
         return payload;
       }).toList();

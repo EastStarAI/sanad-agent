@@ -590,6 +590,11 @@ abstract final class BackgroundTaskSourceWire {
   static const String running = 'running';
   static const String awaiting = 'awaiting';
 
+  /// The tool-call identities of awaiting tasks, so a Client can match a held
+  /// waiting card whose history row is outside the loaded window. Additive:
+  /// omitted when there is no awaiting task identity.
+  static const String awaitingToolCallIds = 'awaiting_tool_call_ids';
+
   /// The list reply's two arrays, and the finished page's cursor pair.
   static const String liveKey = 'live';
   static const String finishedKey = 'finished';

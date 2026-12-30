@@ -1254,12 +1254,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
-    // One read on the conversation bind and one when the panel opened, none else.
-    expect(repository.requests, ['session-1', 'session-1']);
-    expect(find.byKey(const Key('background_task_task-old')), findsOneWidget);
-    expect(find.text('1 running in the background'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 30));
-    expect(repository.requests.length, 2, reason: 'the list is never polled');
+    // One read when the panel opened, none while it stayed closed.\n    expect(repository.requests, ['session-1']);\n    expect(find.byKey(const Key('background_task_task-old')), findsOneWidget);\n    expect(find.text('1 running in the background'), findsOneWidget);\n    await tester.pump(const Duration(seconds: 30));\n    expect(repository.requests.length, 1, reason: 'the list is never polled');
     unawaited(source.close());
   });
 }

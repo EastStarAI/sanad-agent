@@ -533,7 +533,11 @@ void main() {
       final otherSession = SessionManager().createSession('model-252').sessionId;
       tasks.insertTask(record(taskId: 'task-run'));
       tasks.insertTask(
-        record(taskId: 'task-wait', status: BackgroundToolTaskStatus.awaitingUser),
+        record(
+          taskId: 'task-wait',
+          toolCallId: 'call-wait',
+          status: BackgroundToolTaskStatus.awaitingUser,
+        ),
       );
       tasks.insertTask(
         record(taskId: 'task-done', status: BackgroundToolTaskStatus.done),
@@ -548,6 +552,20 @@ void main() {
         sessionId: (running: 1, awaiting: 1),
         otherSession: (running: 1, awaiting: 0),
       });
+      final summary = tasks.unfinishedSummaryForSession(sessionId);
+      expect(summary.running, 1);
+      expect(summary.awaiting, 1);
+      expect(summary.awaitingToolCallIds, equals(['call-wait']));
+      expect(
+        tasks.unfinishedAwaitingToolCallIdsBySession([
+          sessionId,
+          otherSession,
+          'nobody',
+        ]),
+        {
+          sessionId: ['call-wait'],
+        },
+      );
       expect(
         tasks.findUnfinishedTasksForSession(sessionId).map((task) => task.taskId),
         ['task-run', 'task-wait'],

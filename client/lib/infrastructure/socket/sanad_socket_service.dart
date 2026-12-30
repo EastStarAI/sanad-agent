@@ -185,8 +185,8 @@ class SanadSocketService implements ISocketService, ISocketGateway {
   @override
   Future<void> connect() => _connectionController.connect();
 
-  Future<void> reconnect() {
-    if (_isDisposed) return Future<void>.value();
+  Future<bool> reconnect() {
+    if (_isDisposed) return Future<bool>.value(false);
     // Delegate to the controller, which refuses to tear down a connection that is
     // live or still authenticating. Doing the disconnect here bypassed that guard
     // and killed the socket the post-sign-in connect had just established, which
