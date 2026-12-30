@@ -280,6 +280,23 @@ void main() {
       expect(stored.permissionMode, WorkspacePermissionMode.defaultMode);
     });
 
+    test(
+      'a permission answer cannot replace or reannounce a stored deny',
+      () async {
+        await store.recordDecision('ws-1', approvalKey: 'k', allowed: false);
+        await store.recordDecision(
+          'ws-1',
+          approvalKey: 'k',
+          allowed: true,
+          preserveDenial: true,
+        );
+        final stored = await store.readPolicy('ws-1');
+        expect(stored.permissions.deny, ['k']);
+        expect(stored.permissions.allow, isEmpty);
+        expect(announced, hasLength(1));
+      },
+    );
+
     // Task 546a moved workspace settings under the Agent Home. Policy stays in
     // the state database and never becomes a settings document in either
     // location, so a repository can never ship one.
