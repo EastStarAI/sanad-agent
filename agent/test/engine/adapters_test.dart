@@ -2723,6 +2723,56 @@ void main() {
       expect(response.finishReason, equals(LLMFinishReason.length));
     });
 
+    test('parses a plain-text content reply without a type error', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({'content': 'plain text done', 'stop_reason': 'end_turn'}),
+          200,
+        );
+      });
+
+      final adapter = BaseAnthropicAdapter(config, profile, client: mockClient);
+
+      final response = await adapter.generateResponse([
+        Message(role: MessageRole.user, content: 'Hi'),
+      ]);
+
+      expect(response.message.content, equals('plain text done'));
+    });
+
+    test(
+      'parses bare-string and partial blocks without a type error',
+      () async {
+        final mockClient = MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'content': [
+                'bare text',
+                {'type': 'text'},
+                {'type': 'thinking', 'thinking': 'pondering'},
+              ],
+              'stop_reason': 'max_tokens',
+            }),
+            200,
+          );
+        });
+
+        final adapter = BaseAnthropicAdapter(
+          config,
+          profile,
+          client: mockClient,
+        );
+
+        final response = await adapter.generateResponse([
+          Message(role: MessageRole.user, content: 'Hi'),
+        ]);
+
+        expect(response.message.content, equals('bare text'));
+        expect(response.message.reasoning, equals('pondering'));
+        expect(response.finishReason, equals(LLMFinishReason.length));
+      },
+    );
+
     test('maps pause_turn to an incomplete finishReason', () async {
       final mockClient = MockClient((request) async {
         return http.Response(

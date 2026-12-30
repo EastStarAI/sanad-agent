@@ -11,6 +11,9 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
+import 'package:sanad_agent/core/provider_thinking/native_thinking_directive.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -147,6 +150,36 @@ class _FakeRuntime extends AgentRuntimeService {
       .putIfAbsent(signature.providerInstanceId, FakeLLMAdapter.new);
 }
 
+/// Serves one fixed thinking descriptor; an explicit selection resolves to
+/// the directive registered for it in [directivesBySelection].
+class _FakeRouteCapabilityResolver extends RouteCapabilityResolver {
+  _FakeRouteCapabilityResolver(this.descriptor, this.directivesBySelection);
+
+  final ThinkingControlDescriptor descriptor;
+  final Map<String, NativeThinkingDirective> directivesBySelection;
+
+  @override
+  RouteCapabilityProfile resolveSync({
+    required String providerInstanceId,
+    required String modelId,
+    String? thinkingMode,
+    String? baseUrl,
+  }) {
+    final selection = thinkingMode?.trim();
+    return RouteCapabilityProfile(
+      providerInstanceId: providerInstanceId,
+      modelId: modelId,
+      imageSupport: RouteImageSupport.supported,
+      thinkingDescriptor: descriptor,
+      thinkingDirective: selection == null
+          ? const UseProviderDefault()
+          : directivesBySelection[selection],
+      thinkingSelectionId: selection,
+      evidenceSource: 'test',
+    );
+  }
+}
+
 AgentResponse _reply(String content) => AgentResponse(
   message: Message(role: MessageRole.assistant, content: content),
 );
@@ -211,7 +244,9 @@ void main() {
       );
 
       expect(adapter.lastUserContent, longOpener.substring(0, 500));
-      expect(adapter.lastOptions?.maxOutputTokens, 500);
+      // No catalogue evidence: the provider default may think, so the bound
+      // leaves room for thinking instead of starving the text.
+      expect(adapter.lastOptions?.maxOutputTokens, 4096);
       expect(adapter.lastOptions?.timeout, const Duration(seconds: 30));
     });
 
@@ -1029,7 +1064,7 @@ void main() {
 
       expect(attempt.title, 'Recovered Title');
       expect(adapter.optionsSeen, hasLength(2));
-      expect(adapter.optionsSeen.first.maxOutputTokens, 500);
+      expect(adapter.optionsSeen.first.maxOutputTokens, 4096);
       expect(adapter.optionsSeen.last.maxOutputTokens, isNull);
     });
 
@@ -1131,6 +1166,174 @@ void main() {
       expect(attempt.outcome, TitleAttemptOutcome.unavailable);
       expect(attempt.title, isNull);
       expect(adapter.optionsSeen, hasLength(1));
+    });
+
+    test(
+      'retries once with thinking off when thinking consumed the whole reply',
+      () async {
+        adapter.scriptedOutcomes.addAll([
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: '',
+              reasoning: 'thinking about the opener at length',
+            ),
+            finishReason: LLMFinishReason.length,
+          ),
+          _reply('{"title": "Recovered After Thinking"}'),
+        ]);
+
+        final attempt = await TitleService(adapter: adapter).generateTitle(
+          sessionId: 'thinking-starved',
+          openingMessage: _opener('Name the thinking starved opener'),
+        );
+
+        expect(attempt.title, 'Recovered After Thinking');
+        expect(adapter.optionsSeen, hasLength(2));
+        final retryDirective = adapter.optionsSeen.last.thinkingDirective;
+        expect(retryDirective, isA<ThinkingToggleDirective>());
+        expect((retryDirective as ThinkingToggleDirective).enabled, isFalse);
+      },
+    );
+
+    test(
+      'uses the lowest catalogue thinking option with room to think',
+      () async {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        final state = AgentStateDatabase.inMemory();
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        final sessions = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessions);
+        final runtime = _FakeRuntime(
+          Config(
+            environment: const {},
+            modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+          ),
+          ProviderInstanceRepository.fromDatabase(state.db),
+        );
+        getIt.registerSingleton<AgentRuntimeService>(runtime);
+        getIt.registerSingleton<RouteCapabilityResolver>(
+          _FakeRouteCapabilityResolver(
+            const ThinkingControlDescriptor(
+              status: ThinkingCapabilityStatus.supported,
+              options: [
+                ThinkingControlOption(id: 'high', label: 'High'),
+                ThinkingControlOption(id: 'low', label: 'Low'),
+              ],
+              capabilityRevision: 'test',
+              source: 'test',
+            ),
+            const {'low': OpenAiEffortDirective('low')},
+          ),
+        );
+        try {
+          final now = DateTime.utc(2026, 12, 14);
+          sessions.db.saveSession(
+            SessionState(
+              sessionId: 'lowest-thinking',
+              model: 'thinking-model',
+              providerId: 'provider-1',
+              title: 'Placeholder',
+              titleStatus: SessionTitleStatus.pending,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          final provider = FakeLLMAdapter()
+            ..responseToReturn = _reply('{"title": "Lowest Thinking Title"}');
+          runtime.providerAdapters['provider-1'] = provider;
+
+          final attempt = await TitleService().generateTitle(
+            sessionId: 'lowest-thinking',
+            openingMessage: _opener('Study the lowest thinking route'),
+          );
+
+          expect(attempt.title, 'Lowest Thinking Title');
+          expect(provider.optionsSeen, hasLength(1));
+          final options = provider.optionsSeen.single;
+          expect(options.thinkingMode, 'low');
+          expect(options.thinkingDirective, isA<OpenAiEffortDirective>());
+          expect(
+            (options.thinkingDirective as OpenAiEffortDirective).effort,
+            'low',
+          );
+          // Lowest is still thinking, so the bound leaves it room.
+          expect(options.maxOutputTokens, 4096);
+        } finally {
+          SessionManager.resetForTesting();
+          state.dispose();
+          await getIt.reset();
+        }
+      },
+    );
+
+    test('uses the catalogue off option with the small bound', () async {
+      await getIt.reset();
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      final sessions = SessionManager();
+      getIt.registerSingleton<SessionManager>(sessions);
+      final runtime = _FakeRuntime(
+        Config(
+          environment: const {},
+          modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+        ),
+        ProviderInstanceRepository.fromDatabase(state.db),
+      );
+      getIt.registerSingleton<AgentRuntimeService>(runtime);
+      getIt.registerSingleton<RouteCapabilityResolver>(
+        _FakeRouteCapabilityResolver(
+          const ThinkingControlDescriptor(
+            status: ThinkingCapabilityStatus.supported,
+            options: [
+              ThinkingControlOption(id: 'high', label: 'High'),
+              ThinkingControlOption(id: 'off', label: 'Off', isOff: true),
+            ],
+            capabilityRevision: 'test',
+            source: 'test',
+          ),
+          const {'off': ThinkingToggleDirective(enabled: false)},
+        ),
+      );
+      try {
+        final now = DateTime.utc(2026, 12, 14);
+        sessions.db.saveSession(
+          SessionState(
+            sessionId: 'off-thinking',
+            model: 'thinking-model',
+            providerId: 'provider-1',
+            title: 'Placeholder',
+            titleStatus: SessionTitleStatus.pending,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final provider = FakeLLMAdapter()
+          ..responseToReturn = _reply('{"title": "Thinking Off Title"}');
+        runtime.providerAdapters['provider-1'] = provider;
+
+        final attempt = await TitleService().generateTitle(
+          sessionId: 'off-thinking',
+          openingMessage: _opener('Study the thinking off route'),
+        );
+
+        expect(attempt.title, 'Thinking Off Title');
+        final options = provider.optionsSeen.single;
+        expect(options.thinkingMode, 'off');
+        expect(options.thinkingDirective, isA<ThinkingToggleDirective>());
+        expect(
+          (options.thinkingDirective as ThinkingToggleDirective).enabled,
+          isFalse,
+        );
+        // Thinking is off, so the small bound cannot starve the text.
+        expect(options.maxOutputTokens, 500);
+      } finally {
+        SessionManager.resetForTesting();
+        state.dispose();
+        await getIt.reset();
+      }
     });
 
     test('reports a full-budget timeout without retrying', () async {
@@ -1292,6 +1495,29 @@ void main() {
           sessions.getSession('recovery-budget')?.titleStatus,
           SessionTitleStatus.pending,
         );
+      },
+    );
+
+    test(
+      'announces a recovered title so an open client updates live',
+      () async {
+        saveSession(
+          sessionId: 'recovered-announce',
+          model: 'deepseek-v4.1-flash',
+          providerId: 'provider-1',
+          history: [_opener('Upgrade the pending title now')],
+        );
+        routeAdapter('provider-1', 'Announced Recovery Title');
+        final announced = <(String, String)>[];
+        final titleService = TitleService(
+          onTitleRecovered: (sessionId, title) =>
+              announced.add((sessionId, title)),
+        );
+
+        final recovered = await titleService.recoverPendingTitles();
+
+        expect(recovered, 1);
+        expect(announced, [('recovered-announce', 'Announced Recovery Title')]);
       },
     );
 

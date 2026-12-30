@@ -563,7 +563,23 @@ void setupDI() {
           },
     ),
   );
-  getIt.registerLazySingleton<TitleService>(() => TitleService());
+  getIt.registerLazySingleton<TitleService>(
+    () => TitleService(
+      // A title recovered at startup has no turn to emit through; announce
+      // it as a family session_updated so an open client updates its list
+      // live instead of waiting for the next session list.
+      onTitleRecovered: (sessionId, title) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.sessionUpdated,
+            sessionId: sessionId,
+            payload: {'session_id': sessionId, 'title': title},
+          ),
+        );
+      },
+    ),
+  );
 
   // ── Agent Runtime (Plan 24: composite adapter cache) ──────────────────
   // Registered before LLMAdapter/AgentRunner so they can depend on it.
