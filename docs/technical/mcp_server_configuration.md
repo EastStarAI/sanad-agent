@@ -357,7 +357,11 @@ whether each value was named by an option or stood alone. When the program
 cannot be determined with certainty — an unknown option before the target or
 subcommand, an unknown launcher form, or inline evaluation — the
 identity is the whole argument list, so any change to the arguments drops
-the secrets rather than keeping them. Ordinary arguments after the target
+the secrets rather than keeping them. Commands that only start another
+program (`docker`, `podman`, `sh`, `bash`, `zsh`, `env`, `cmd`,
+`powershell`) are never parsed: their whole argument list is the identity,
+so editing the image or script behind them drops the stored secrets, while
+an ordinary own binary keeps the rules above. Ordinary arguments after the target
 and version changes of the same npm registry package (for example `pkg@1`
 to `pkg@2`) keep the stored secrets; choosing another program drops them
 just like changing the
@@ -375,12 +379,24 @@ Stored secret arguments keep their reference across an ordinary edit under the
 same identity binding. The redacted `<secret>` placeholder follows its flag,
 not its position: the n-th occurrence of a flag keeps the n-th stored secret of
 that flag when the draft still holds the placeholder there, so ordinary
-arguments added, removed, or reordered before it change only the index. A
-secret argument with no flag keeps its reference only at an unchanged index.
-A changed program, a removed flag, or a newly typed value drops the old
-reference, and a save cleans it once no document names it. A placeholder with
-no stored secret is never saved or sent as a value: Save and Test refuse it
-with a bounded error naming the flag and asking for the value again.
+arguments added, removed, or reordered before it change only the index.
+`--flag <secret>` and `--flag=<secret>` are the same flag for this matching
+in either direction, duplicates keep their order across mixed forms, and
+the inline stored form keeps its reference at the token itself, resolved
+back to `--flag=<value>` only when the command runs. A secret argument with
+no flag keeps its reference only at an unchanged index. A changed program, a
+removed flag, a newly typed value in either form, or an empty value drops
+the old reference, and a save cleans it once no document names it; a newly
+typed `--flag=value` under a recognized credential flag is vaulted by the
+same migration that redacts `--flag value`, so no secret value stays in the
+document. A placeholder with no stored secret is never saved or sent as a
+value: Save and Test refuse it asking for the value again, naming the flag
+only in its known form without an `=` value and otherwise the argument
+index, and never echoing a value. The refusal carries the bounded code
+`secret_argument_required`, which the client renders as its own localized
+"enter the secret argument value again" copy on Save and Test instead of
+the raw daemon message. Stale `secretArgs` keys outside the argument list
+are ignored rather than failing the bind.
 
 A saved sign-in is attached only to the address it was given for. The OAuth
 completion records the exact resource URI approved by the flow with the grant

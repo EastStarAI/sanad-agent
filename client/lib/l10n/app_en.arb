@@ -385,6 +385,7 @@
   "mcpConnection": "Connection",
   "mcpConnectionSucceeded": "Connection succeeded",
   "mcpConnectionFailed": "Connection failed",
+  "mcpSecretArgumentRequired": "Enter the secret argument value again.",
   "mcpServerTimedOut": "The server did not respond in time. Try again.",
   "mcpSignInUnusable": "This server's sign-in information can't be used. Sign in again or check the server address.",
   "mcpAuthStateNotRequired": "Not required",

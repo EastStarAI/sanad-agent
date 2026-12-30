@@ -352,7 +352,11 @@ class SanadSettingsStore {
       if (value == null) {
         throw StateError('MCP secret argument ${entry.key} is unavailable.');
       }
-      resolved[entry.key] = value;
+      final token = resolved[entry.key];
+      final eq = token.indexOf('=');
+      resolved[entry.key] = eq > 0 && token.startsWith('-')
+          ? '${token.substring(0, eq + 1)}$value'
+          : value;
     }
     return resolved;
   }
@@ -473,8 +477,27 @@ class SanadSettingsStore {
 
       final args = _stringList(server['args']).toList(growable: false);
       final secretArgs = _indexedStringMap(server['secretArgs']);
-      for (var index = 0; index < args.length - 1; index++) {
-        if (!_secretArgumentFlags.contains(args[index].toLowerCase())) continue;
+      for (var index = 0; index < args.length; index++) {
+        final token = args[index];
+        final eq = token.indexOf('=');
+        final flag = (eq < 0 ? token : token.substring(0, eq)).toLowerCase();
+        if (!_secretArgumentFlags.contains(flag)) continue;
+        if (eq >= 0) {
+          final rawValue = token.substring(eq + 1);
+          if (rawValue.isEmpty ||
+              rawValue == '<secret>' ||
+              McpSecretStore.isReference(rawValue)) {
+            continue;
+          }
+          secretArgs[index] = await _secrets.put(
+            rawValue,
+            existingRef: secretArgs[index],
+          );
+          args[index] = '${token.substring(0, eq)}=<secret>';
+          changed = true;
+          continue;
+        }
+        if (index + 1 >= args.length) continue;
         final valueIndex = index + 1;
         final rawValue = args[valueIndex];
         if (rawValue.isEmpty ||

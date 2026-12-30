@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
@@ -1135,6 +1136,454 @@ void main() {
       '--api-key',
       'typed-value',
     ]);
+  });
+
+  test('equal-form secret arguments bind through Save and Test in either '
+      'form, mixed duplicates keep order, empties drop, prefix flags refuse',
+      () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final apiRef = await secrets.put('api-value');
+    final firstRef = await secrets.put('first-value');
+    final secondRef = await secrets.put('second-value');
+    final prefixRef = await secrets.put('prefix-value');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'cli': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key', '<secret>'],
+            'secretArgs': {'2': apiRef},
+          },
+          'repeat': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key=<secret>', '--api-key', '<secret>'],
+            'secretArgs': {'1': firstRef, '3': secondRef},
+          },
+          'prefix': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'node',
+            'args': ['server.js', '--api-key', '<secret>'],
+            'secretArgs': {'2': prefixRef},
+          },
+        },
+      }),
+    );
+    McpServerConfig stored(String name) => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)[name]
+          as Map<String, dynamic>,
+    );
+    Map<String, dynamic> draft(String name, List<String> args) => {
+      'name': name,
+      'transport': 'stdio',
+      'authType': 'none',
+      'command': 'node',
+      'args': args,
+    };
+
+    // Test in the inline form resolves the stored space-form secret.
+    await runtime.inspectMcpDraft(
+      serverName: 'cli',
+      scope: 'global',
+      draftConfig: draft('cli', ['server.js', '--api-key=<secret>']),
+    );
+    expect(settings.resolveArguments(manager.capturedConfig!), [
+      'server.js',
+      '--api-key=api-value',
+    ]);
+
+    // Save switches the stored form without losing the secret, both ways.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', ['server.js', '--api-key=<secret>']),
+    );
+    expect(stored('cli').args, ['server.js', '--api-key=<secret>']);
+    expect(stored('cli').secretArgs, {1: apiRef});
+    expect(settings.resolveArguments(stored('cli')), [
+      'server.js',
+      '--api-key=api-value',
+    ]);
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', ['server.js', '--api-key', '<secret>']),
+    );
+    expect(stored('cli').secretArgs, {2: apiRef});
+
+    // Duplicate flags in mixed forms keep their order across the switch.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('repeat', [
+        'server.js',
+        '--api-key',
+        '<secret>',
+        '--api-key=<secret>',
+      ]),
+    );
+    expect(stored('repeat').secretArgs, {2: firstRef, 3: secondRef});
+    expect(settings.resolveArguments(stored('repeat')), [
+      'server.js',
+      '--api-key',
+      'first-value',
+      '--api-key=second-value',
+    ]);
+
+    // A newly typed inline value is vaulted and drops the old reference.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', ['server.js', '--api-key=typed-value']),
+    );
+    final typed = stored('cli');
+    expect(typed.args, ['server.js', '--api-key=<secret>']);
+    expect(secrets.resolve(apiRef), isNull);
+    expect(secrets.resolve(typed.secretArgs[1]), 'typed-value');
+    final typedRef = typed.secretArgs[1];
+
+    // An empty value in either form drops the stored secret, never refuses.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', ['server.js', '--api-key', '']),
+    );
+    expect(stored('cli').args, ['server.js', '--api-key', '']);
+    expect(stored('cli').secretArgs, isEmpty);
+    expect(secrets.resolve(typedRef), isNull);
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('cli', ['server.js', '--api-key=']),
+    );
+    expect(stored('cli').secretArgs, isEmpty);
+
+    // A flag that merely starts with a stored flag's name is another flag:
+    // its placeholder is refused by index and nothing is written.
+    String? message;
+    try {
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('prefix', ['server.js', '--api-key-extra=<secret>']),
+      );
+    } on FormatException catch (error) {
+      message = error.message.toString();
+    }
+    expect(message, contains('argument 1'));
+    expect(message, isNot(contains('--api-key-extra')));
+    expect(stored('prefix').secretArgs, {2: prefixRef});
+    expect(secrets.resolve(prefixRef), 'prefix-value');
+
+    // A brand-new inline placeholder is refused, never saved as a value.
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'fresh2',
+        scope: 'global',
+        draftConfig: draft('fresh2', ['server.js', '--api-key=<secret>']),
+      ),
+      throwsFormatException,
+    );
+    expect(manager.capturedConfig, isNull);
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('fresh2', ['server.js', '--api-key=<secret>']),
+      ),
+      throwsFormatException,
+    );
+    final servers =
+        (jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                as Map)['mcpServers']
+            as Map;
+    expect(servers.containsKey('fresh2'), isFalse);
+  });
+
+  test('legacy migration vaults a --flag=value secret argument', () async {
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'stdio': {
+            'command': 'node',
+            'args': ['server', '--api-key=plain-value', '--token='],
+          },
+        },
+      }),
+    );
+    final first = await settings.readUserMcpConfigDocument();
+    expect(jsonEncode(first), isNot(contains('plain-value')));
+    final stdio = settings
+        .parseMcpServersDocument(first)
+        .singleWhere((server) => server.name == 'stdio');
+    expect(stdio.args, ['server', '--api-key=<secret>', '--token=']);
+    expect(settings.resolveArguments(stdio), [
+      'server',
+      '--api-key=plain-value',
+      '--token=',
+    ]);
+  });
+
+  test('program-starting commands keep secrets only for identical arguments',
+      () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final dockerRef = await secrets.put('docker-value');
+    final ownRef = await secrets.put('own-value');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'dockercli': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'docker',
+            'args': ['run', '-i', 'org/a', '--api-key', '<secret>'],
+            'secretArgs': {'4': dockerRef},
+          },
+          'own': {
+            'transport': 'stdio',
+            'authType': 'none',
+            'command': 'myserver',
+            'args': ['serve', '--api-key', '<secret>'],
+            'secretArgs': {'2': ownRef},
+          },
+        },
+      }),
+    );
+    McpServerConfig stored(String name) => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)[name]
+          as Map<String, dynamic>,
+    );
+    Map<String, dynamic> draft(
+      String name,
+      String command,
+      List<String> args, {
+      bool secret = false,
+    }) => {
+      'name': name,
+      'transport': 'stdio',
+      'authType': 'none',
+      'command': command,
+      'args': args,
+      if (secret)
+        '_secretMutations': {
+          'secret_env': {'API_TOKEN': 'value-1'},
+        },
+    };
+
+    // Identical docker arguments keep the secret for Test; another image
+    // drops it, so the placeholder is refused and nothing is sent.
+    await runtime.inspectMcpDraft(
+      serverName: 'dockercli',
+      scope: 'global',
+      draftConfig: draft('dockercli', 'docker', [
+        'run',
+        '-i',
+        'org/a',
+        '--api-key',
+        '<secret>',
+      ]),
+    );
+    expect(settings.resolveArguments(manager.capturedConfig!), [
+      'run',
+      '-i',
+      'org/a',
+      '--api-key',
+      'docker-value',
+    ]);
+    manager.capturedConfig = null;
+    await expectLater(
+      runtime.inspectMcpDraft(
+        serverName: 'dockercli',
+        scope: 'global',
+        draftConfig: draft('dockercli', 'docker', [
+          'run',
+          '-i',
+          'org/b',
+          '--api-key',
+          '<secret>',
+        ]),
+      ),
+      throwsFormatException,
+    );
+    expect(manager.capturedConfig, isNull);
+    await expectLater(
+      runtime.saveMcpServer(
+        scope: 'global',
+        config: draft('dockercli', 'docker', [
+          'run',
+          '-i',
+          'org/b',
+          '--api-key',
+          '<secret>',
+        ]),
+      ),
+      throwsFormatException,
+    );
+    expect(stored('dockercli').secretArgs, {4: dockerRef});
+    expect(secrets.resolve(dockerRef), 'docker-value');
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('dockercli', 'docker', [
+        'run',
+        '-i',
+        'org/b',
+        '--api-key',
+        'docker-fresh',
+      ]),
+    );
+    expect(secrets.resolve(dockerRef), isNull);
+    expect(
+      secrets.resolve(stored('dockercli').secretArgs[4]),
+      'docker-fresh',
+    );
+
+    // An ordinary own binary is unchanged: a later argument edit keeps it.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: draft('own', 'myserver', [
+        'serve',
+        '--verbose',
+        '--api-key',
+        '<secret>',
+      ]),
+    );
+    expect(stored('own').secretArgs, {3: ownRef});
+
+    // Every program-starting command: only the identical list keeps secrets.
+    for (final command in [
+      'docker',
+      'podman',
+      'sh',
+      'bash',
+      'zsh',
+      'env',
+      'cmd',
+      'powershell',
+    ]) {
+      final name = 'wrap-$command';
+      final reason = command;
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: draft(name, command, ['prog-a', '--port', '1'], secret: true),
+      );
+      expect(
+        stored(name).secretEnv,
+        contains('API_TOKEN'),
+        reason: reason,
+      );
+      await runtime.inspectMcpDraft(
+        serverName: name,
+        scope: 'global',
+        draftConfig: draft(name, command, ['prog-a', '--port', '1']),
+      );
+      expect(
+        manager.environment?['API_TOKEN'],
+        'value-1',
+        reason: 'identical arguments keep secrets: $reason',
+      );
+      await runtime.inspectMcpDraft(
+        serverName: name,
+        scope: 'global',
+        draftConfig: draft(name, command, ['prog-a', '--port', '2']),
+      );
+      expect(
+        manager.environment,
+        isEmpty,
+        reason: 'any change drops secrets: $reason',
+      );
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: draft(name, command, ['prog-a', '--port', '2']),
+      );
+      expect(
+        stored(name).secretEnv,
+        isEmpty,
+        reason: 'Save drops secrets on any change: $reason',
+      );
+    }
+  });
+
+  test('bind guards stale secret indexes and never echoes a value', () {
+    McpServerConfig config(
+      List<String> args, {
+      Map<int, String> secretArgs = const {},
+    }) =>
+        McpServerConfig(
+          name: 'x',
+          command: 'node',
+          args: args,
+          secretArgs: secretArgs,
+        );
+    String refusal(McpServerConfig draft, {McpServerConfig? stored}) {
+      try {
+        bindMcpSecretArguments(draft, stored: stored);
+      } on FormatException catch (error) {
+        return error.message.toString();
+      }
+      fail('an unmatched placeholder must be refused');
+    }
+
+    // Stale keys beyond the stored list (and negative) are ignored, not a
+    // RangeError, and never reach the bound draft.
+    final stored = config(
+      ['server.js', '--api-key', '<secret>'],
+      secretArgs: {2: 'ref-a', 9: 'ref-stale', -3: 'ref-negative'},
+    );
+    final bound = bindMcpSecretArguments(
+      config(['server.js', '--api-key', '<secret>']),
+      stored: stored,
+    );
+    expect(bound.secretArgs, {2: 'ref-a'});
+
+    // A stale index cannot satisfy a positional placeholder either.
+    final stalePositional = config(
+      ['server.js'],
+      secretArgs: {7: 'ref-stale'},
+    );
+    expect(
+      refusal(
+        config(['server.js', '<secret>']),
+        stored: stalePositional,
+      ),
+      contains('argument 1'),
+    );
+
+    // A bare known flag form is named.
+    expect(
+      refusal(config(['server.js', '--api-key', '<secret>'])),
+      contains('--api-key'),
+    );
+    // An inline form has an "=" value: named by argument index only, and
+    // neither the flag token nor any value in it is echoed.
+    final inline = refusal(config(['server.js', '--api-key=<secret>']));
+    expect(inline, contains('argument 1'));
+    expect(inline, isNot(contains('--api-key')));
+    // A pasted value after "=" before a placeholder is never echoed.
+    final pasted = refusal(
+      config(['server.js', '--other=pasted-value', '<secret>']),
+    );
+    expect(pasted, contains('argument 2'));
+    expect(pasted, isNot(contains('pasted-value')));
+    // A single-dash attached token is not a known flag form: by index only.
+    final attached = refusal(config(['server.js', '-pattached', '<secret>']));
+    expect(attached, contains('argument 2'));
+    expect(attached, isNot(contains('attached')));
+    // A positional placeholder is named by its index.
+    expect(
+      refusal(config(['server.js', '<secret>'])),
+      contains('argument 1'),
+    );
   });
 
   test('draft inspection keeps entered credentials transient', () async {

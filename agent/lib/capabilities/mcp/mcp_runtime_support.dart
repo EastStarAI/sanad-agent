@@ -58,8 +58,11 @@ String? _npmPackageIdentity(String? target) => target == null
 /// an unknown option before the target or before a subcommand, an unknown
 /// launcher form — the identity is the whole argument list, so any change
 /// to the arguments drops the stored secrets instead of keeping them.
-/// Returns null only when the command chooses no target inside its
-/// arguments and is not a known launcher.
+/// Commands that only start another program (`docker`, `podman`, `sh`,
+/// `bash`, `zsh`, `env`, `cmd`, `powershell`) are not parsed at all: their
+/// identity is the whole argument list, so any change drops the stored
+/// secrets. Returns null only when the command chooses no target inside its
+/// arguments and is not a known launcher or program-starting command.
 String? executedMcpProgram(McpServerConfig config) {
   final command = config.command?.trim() ?? '';
   if (command.isEmpty) return null;
@@ -344,26 +347,66 @@ String? executedMcpProgram(McpServerConfig config) {
         subcommand: args.sublist(0, start).join(' '),
       );
     default:
-      return null;
+      return const {
+        'docker',
+        'podman',
+        'sh',
+        'bash',
+        'zsh',
+        'env',
+        'cmd',
+        'powershell',
+      }.contains(executable)
+          ? wholeArgsIdentity()
+          : null;
   }
 }
 
 /// The redacted placeholder a stored secret argument keeps in its place.
 const String mcpSecretArgumentPlaceholder = '<secret>';
 
-bool _isArgumentFlag(String argument) =>
-    argument.startsWith('-') && argument.length > 1;
+/// Bounded code a refusal to bind an unmatched placeholder carries to the
+/// client, where it maps to localized copy instead of the raw message.
+const String mcpSecretArgumentRequiredCode = 'secret_argument_required';
+
+/// A draft holds `<secret>` where no stored secret binds to it. The message
+/// names a flag only in its known form without an `=` value, otherwise the
+/// argument index; a value is never echoed.
+final class McpSecretArgumentRequiredException extends FormatException {
+  const McpSecretArgumentRequiredException(super.message);
+}
+
+/// The flag [argument] names and its inline `=value`, if any. `--flag=value`
+/// and `--flag value` are the same flag; a value in either form is a newly
+/// typed value, only the placeholder binds a stored secret.
+({String flag, String? inlineValue})? _argumentFlag(String argument) {
+  if (argument.length < 2 || !argument.startsWith('-')) return null;
+  final eq = argument.indexOf('=');
+  return (
+    flag: eq < 0 ? argument : argument.substring(0, eq),
+    inlineValue: eq < 0 ? null : argument.substring(eq + 1),
+  );
+}
+
+final _knownFlagForm = RegExp(r'^(--[A-Za-z][A-Za-z0-9_-]*|-[A-Za-z])$');
+
+Never _requireSecretArgument(String label) {
+  throw McpSecretArgumentRequiredException(
+    'A secret value for $label is required; enter it again.',
+  );
+}
 
 /// Rebinds the stored secret arguments of [stored] to the placeholders of
 /// [draft] when both run the same program.
 ///
 /// A stored secret follows its flag rather than its position: the n-th
 /// occurrence of a flag keeps the n-th stored secret of that flag while the
-/// draft still holds the placeholder there, so adding, removing, or reordering
-/// ordinary arguments before it only changes the index. A placeholder without
-/// a flag keeps a stored secret only at the same index. [stored] is null when
-/// the draft is another program, so no old value follows it. A placeholder
-/// with no stored secret is refused instead of being saved or sent as a value,
+/// draft still holds the placeholder there, in `--flag <secret>` and in
+/// `--flag=<secret>` alike, so adding, removing, or reordering ordinary
+/// arguments before it only changes the index. A placeholder without a flag
+/// keeps a stored secret only at the same index. [stored] is null when the
+/// draft is another program, so no old value follows it. A placeholder with
+/// no stored secret is refused instead of being saved or sent as a value,
 /// asking the caller to enter the value again.
 McpServerConfig bindMcpSecretArguments(
   McpServerConfig draft, {
@@ -374,12 +417,14 @@ McpServerConfig bindMcpSecretArguments(
   if (stored != null) {
     final occurrences = <String, int>{};
     for (var i = 0; i < stored.args.length; i++) {
-      final argument = stored.args[i];
-      if (!_isArgumentFlag(argument)) continue;
-      final occurrence = occurrences[argument] =
-          (occurrences[argument] ?? 0) + 1;
-      final ref = i + 1 < stored.args.length ? stored.secretArgs[i + 1] : null;
-      final refs = storedByFlag[argument] ??= <String?>[];
+      final parsed = _argumentFlag(stored.args[i]);
+      if (parsed == null) continue;
+      final occurrence = occurrences[parsed.flag] =
+          (occurrences[parsed.flag] ?? 0) + 1;
+      final ref = parsed.inlineValue != null
+          ? stored.secretArgs[i]
+          : (i + 1 < stored.args.length ? stored.secretArgs[i + 1] : null);
+      final refs = storedByFlag[parsed.flag] ??= <String?>[];
       while (refs.length < occurrence) {
         refs.add(null);
       }
@@ -387,26 +432,45 @@ McpServerConfig bindMcpSecretArguments(
     }
     for (final entry in stored.secretArgs.entries) {
       final index = entry.key;
-      if (index > 0 && _isArgumentFlag(stored.args[index - 1])) continue;
+      if (index < 0 || index >= stored.args.length) continue;
+      if (index > 0) {
+        final previous = _argumentFlag(stored.args[index - 1]);
+        if (previous != null && previous.inlineValue == null) continue;
+      }
       storedUnflagged[index] = entry.value;
     }
   }
+  String? nthRef(String flag, int occurrence) {
+    final refs = storedByFlag[flag];
+    return refs != null && occurrence <= refs.length
+        ? refs[occurrence - 1]
+        : null;
+  }
+
   final bound = <int, String>{};
   final occurrences = <String, int>{};
   for (var i = 0; i < draft.args.length; i++) {
     final argument = draft.args[i];
-    if (_isArgumentFlag(argument)) {
-      final occurrence = occurrences[argument] =
-          (occurrences[argument] ?? 0) + 1;
+    final parsed = _argumentFlag(argument);
+    if (parsed != null) {
+      final occurrence = occurrences[parsed.flag] =
+          (occurrences[parsed.flag] ?? 0) + 1;
+      if (parsed.inlineValue != null) {
+        if (parsed.inlineValue == mcpSecretArgumentPlaceholder) {
+          final ref = nthRef(parsed.flag, occurrence);
+          if (ref == null) _requireSecretArgument('argument $i');
+          bound[i] = ref;
+        }
+        continue;
+      }
       if (i + 1 < draft.args.length &&
           draft.args[i + 1] == mcpSecretArgumentPlaceholder) {
-        final refs = storedByFlag[argument];
-        final ref = refs != null && occurrence <= refs.length
-            ? refs[occurrence - 1]
-            : null;
+        final ref = nthRef(parsed.flag, occurrence);
         if (ref == null) {
-          throw FormatException(
-            'A secret value for $argument is required; enter it again.',
+          _requireSecretArgument(
+            _knownFlagForm.hasMatch(argument)
+                ? argument
+                : 'argument ${i + 1}',
           );
         }
         bound[i + 1] = ref;
@@ -414,13 +478,13 @@ McpServerConfig bindMcpSecretArguments(
       continue;
     }
     if (argument != mcpSecretArgumentPlaceholder) continue;
-    if (i > 0 && _isArgumentFlag(draft.args[i - 1])) continue;
-    final ref = storedUnflagged[i];
-    if (ref == null) {
-      throw const FormatException(
-        'A secret argument value is required; enter it again.',
-      );
+    // A placeholder after a bare flag belongs to that flag, handled above.
+    if (i > 0) {
+      final previous = _argumentFlag(draft.args[i - 1]);
+      if (previous != null && previous.inlineValue == null) continue;
     }
+    final ref = storedUnflagged[i];
+    if (ref == null) _requireSecretArgument('argument $i');
     bound[i] = ref;
   }
   return draft.copyWith(secretArgs: bound);

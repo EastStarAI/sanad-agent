@@ -68,6 +68,13 @@ void main() {
     );
   }
 
+  CanonicalEvent localMcp(String type, Map<String, dynamic> payload) {
+    return CanonicalEvent(
+      type: type,
+      payload: {'device_id': 'device-a', ...payload},
+    );
+  }
+
   void expectNoCanary(Object? value) {
     final text = value.toString();
     expect(text, isNot(contains(_canary)));
@@ -176,6 +183,50 @@ void main() {
       expectNoCanary(logLines.join('\n'));
     },
   );
+
+  test('an unmatched secret argument is a typed code on Save and Test', () async {
+    final saved = await handler.buildSaveMcpServerEnvelope(
+      localMcp(CanonicalEventTypes.saveMcpServer, {
+        'request_id': 'req-secret-arg-save',
+        'scope': 'global',
+        'config': {
+          'name': 'cli',
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['server.js', '-p$_keyCanary', '<secret>'],
+        },
+      }),
+    );
+    expect(saved['event'], 'error');
+    final savedPayload = Map<String, dynamic>.from(saved['payload'] as Map);
+    expect(savedPayload['code'], 'secret_argument_required');
+    expect(savedPayload['message'], isNot(contains(_keyCanary)));
+    expect(savedPayload['message'], isNot(contains('<secret>')));
+    final snapshot = await runtime.readMcpSnapshot();
+    expect((snapshot['global'] as Map)['servers'], isEmpty);
+
+    final inspected = await handler.buildInspectMcpServerEnvelope(
+      localMcp(CanonicalEventTypes.inspectMcpServer, {
+        'request_id': 'req-secret-arg-test',
+        'scope': 'global',
+        'server_name': 'cli',
+        'config': {
+          'name': 'cli',
+          'transport': 'stdio',
+          'authType': 'none',
+          'command': 'node',
+          'args': ['server.js', '--api-key=<secret>'],
+        },
+      }),
+    );
+    final inspectedPayload = Map<String, dynamic>.from(
+      inspected['payload'] as Map,
+    );
+    expect(inspectedPayload['success'], isFalse);
+    expect(inspectedPayload['error_code'], 'secret_argument_required');
+    expect(inspectedPayload['error'], isNot(contains('<secret>')));
+  });
 }
 
 class _HardwareAuthManager extends AuthManager {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
 import 'package:sanad_agent/interfaces/models/device_control.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
@@ -627,6 +628,8 @@ class McpCommandHandler {
         'workspace_id': workspaceId,
         'success': false,
         'error': commandErrorMessage(error),
+        if (error is McpSecretArgumentRequiredException)
+          'error_code': mcpSecretArgumentRequiredCode,
         'tools': const [],
       };
     }
