@@ -396,7 +396,11 @@ void main() {
       await waitForTurnRetired();
 
       expect(orchestrator.isSessionBusy(sessionId), isFalse);
-      expect(registry.hasRunningTasksFor(sessionId), isFalse);
+      expect(
+        registry.hasRunningTasksFor(sessionId),
+        isTrue,
+        reason: 'the queue is free (card 680) but the command still runs',
+      );
       expect(tool.release.isCompleted, isFalse);
 
       await orchestrator.handleEvent(message('req-next', 'second question'));

@@ -2005,7 +2005,11 @@ notifies only through its own run decision (below), never as ordinary
 `completed`. `completed` is emitted only when no queued
 work, active turn, running background task, or pending background delivery
 remains; a `background_task_done` is emitted only while work continues and is
-not emitted when the user stopped the task. A conversation muted by its
+not emitted when the user stopped the task. A command started in the
+background or moved there still counts as running background work for
+`completed` even though it holds no queue, so while a never-ending command (a
+development server) runs, replies of that conversation raise no "work
+finished" notification. A conversation muted by its
 per-conversation switch (§7.13) produces no instruction and no timer. A visible
 conversation suppresses the banner locally on the device showing it, but never
 affects another device or the escalation.

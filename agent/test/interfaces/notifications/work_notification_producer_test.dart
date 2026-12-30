@@ -1,5 +1,11 @@
 import 'dart:async';
 
+import 'package:sanad_agent/capabilities/tools/background_call_arguments.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -547,6 +553,188 @@ void main() {
         NotificationWithdrawReason.conversationOpened,
       );
       expect(harness.dispatcher.pendingCount, 0);
+    });
+  });
+
+  // Card 686: a command started (or moved) in the background holds no queue
+  // since card 680, but the work has not ended, so the first reply must not
+  // raise "work finished"; exactly one completed lands at the real end.
+  group('real registry: completed waits for background work (card 686)', () {
+    const sessionId = 'session-1';
+    late AgentStateDatabase state;
+    late SessionBusyProjection busy;
+    late ToolBackgroundRegistry registry;
+    late _Harness harness;
+    late WorkNotificationProducer producer;
+
+    setUp(() {
+      state = AgentStateDatabase.inMemory();
+      // The durable task row references its session like the scheduled group.
+      state.db.execute(
+        "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+        "VALUES ('session-1', 'gpt-4o', '2026-01-01', '2026-01-01')",
+      );
+      busy = SessionBusyProjection();
+      registry = ToolBackgroundRegistry(
+        repository: PersistedRuntimeStateRepository.fromState(
+          state,
+        ).backgroundTasks,
+        busySessions: busy,
+        moveAfter: const Duration(minutes: 10),
+      );
+      harness = _Harness();
+      producer = WorkNotificationProducer(
+        dispatcher: harness.dispatcher,
+        hasQueuedEvents: (_) => false,
+        isSessionBusy: (_) => false,
+        hasRunningBackgroundTasks: registry.hasRunningTasksFor,
+        hasPendingBackgroundDelivery: (_) => false,
+      );
+    });
+
+    tearDown(() => state.dispose());
+
+    RunCancellationScope scopeFor(String runId) => RunCancellationScope(
+      sessionId: sessionId,
+      runId: runId,
+      workItemId: null,
+      generation: 1,
+    );
+
+    /// A command that runs until [gate] completes, or its own scope is
+    /// cancelled by the user (the x / panel stop).
+    Future<ToolExecutionResult> Function(
+      RunCancellationScope,
+      void Function(Map<String, dynamic>),
+    )
+    command(Completer<ToolExecutionResult> gate, [Completer<void>? started]) =>
+        (scope, _) {
+          if (started != null && !started.isCompleted) started.complete();
+          scope.register('process', () async {
+            if (!gate.isCompleted) {
+              gate.complete(
+                ToolExecutionResult.text('cancelled while running', isError: true),
+              );
+            }
+          });
+          return gate.future;
+        };
+
+    Future<({BackgroundToolTask task, Completer<ToolExecutionResult> gate})>
+    startInBackground(String callId) async {
+      final gate = Completer<ToolExecutionResult>();
+      final outcome = await registry.runOrMove(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: callId,
+          name: 'shell_execute',
+          arguments: const {'background': true},
+        ),
+        runScope: scopeFor('run-$callId'),
+        options: const BackgroundCallArguments(startsInBackground: true),
+        run: command(gate),
+        onForegroundProgress: (_) {},
+      );
+      return (task: outcome.moved!, gate: gate);
+    }
+
+    void endReply(
+      String requestId, {
+      WorkNotificationOutcome outcome = WorkNotificationOutcome.completed,
+    }) => producer.onTurnEnded(
+      sessionId: sessionId,
+      requestId: requestId,
+      outcome: outcome,
+      origin: _Harness.origin,
+    );
+
+    Future<void> finish(
+      BackgroundToolTask task,
+      Completer<ToolExecutionResult> gate,
+    ) async {
+      gate.complete(ToolExecutionResult.text('done'));
+      await task.settled.future;
+    }
+
+    test('background: true: no completed at first reply, one at wake', () async {
+      final started = await startInBackground('call-bg');
+
+      expect(busy.hasTaskHold(sessionId), isFalse, reason: 'card 680: queue stays free');
+      expect(registry.hasRunningTasksFor(sessionId), isTrue);
+      endReply('first-reply');
+      expect(harness.dispatchedKinds, isEmpty);
+
+      await finish(started.task, started.gate);
+      endReply('wake-reply');
+      expect(harness.dispatchedKinds, <String>['completed']);
+    });
+
+    test('moved to background after the wait: same rule', () async {
+      final gate = Completer<ToolExecutionResult>();
+      final startedSignal = Completer<void>();
+      final execution = registry.runOrMove(
+        sessionId: sessionId,
+        toolCall: ToolCall(id: 'call-moved', name: 'shell_execute', arguments: const {}),
+        runScope: scopeFor('run-moved'),
+        run: command(gate, startedSignal),
+        onForegroundProgress: (_) {},
+      );
+      await startedSignal.future;
+      expect(registry.requestMove(sessionId, 'call-moved'), isTrue);
+      final outcome = await execution;
+
+      expect(busy.hasTaskHold(sessionId), isFalse, reason: 'card 680: queue stays free');
+      expect(registry.hasRunningTasksFor(sessionId), isTrue);
+      endReply('first-reply');
+      expect(harness.dispatchedKinds, isEmpty);
+
+      await finish(outcome.moved!, gate);
+      endReply('wake-reply');
+      expect(harness.dispatchedKinds, <String>['completed']);
+    });
+
+    test('two commands: one completed only after the last ends', () async {
+      final first = await startInBackground('call-one');
+      final second = await startInBackground('call-two');
+      endReply('first-reply');
+      expect(harness.dispatchedKinds, isEmpty);
+
+      await finish(first.task, first.gate);
+      endReply('wake-first');
+      expect(harness.dispatchedKinds, isEmpty, reason: 'second still runs');
+
+      await finish(second.task, second.gate);
+      endReply('wake-second');
+      expect(harness.dispatchedKinds, <String>['completed']);
+    });
+
+    test('user stops the command: no completed from it, next reply notifies', () async {
+      final started = await startInBackground('call-stopped');
+      endReply('first-reply');
+      expect(harness.dispatchedKinds, isEmpty);
+
+      expect(await registry.cancelToolCall(sessionId, 'call-stopped'), isTrue);
+      await started.task.settled.future;
+      expect(registry.hasRunningTasksFor(sessionId), isFalse);
+      endReply('wake-reply', outcome: WorkNotificationOutcome.stopped);
+      expect(harness.dispatchedKinds, isEmpty);
+
+      endReply('next-reply');
+      expect(harness.dispatchedKinds, <String>['completed']);
+    });
+
+    test('a task waiting for the user is not running work', () async {
+      final task = registry.register(
+        sessionId: sessionId,
+        toolCall: ToolCall(id: 'call-card', name: 'system_ask_user', arguments: const {}),
+        runId: 'run-card',
+        generation: 1,
+      );
+      registry.markAwaitingUser(task.taskId);
+
+      expect(registry.hasRunningTasksFor(sessionId), isFalse);
+      endReply('first-reply');
+      expect(harness.dispatchedKinds, <String>['completed']);
     });
   });
 }

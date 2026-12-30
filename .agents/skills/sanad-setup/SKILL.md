@@ -160,10 +160,15 @@ Hooks are user-configured commands that run when a conversation starts,
 resumes, or compacts (`SessionStart`), before a compaction (`PreCompact`,
 whose output guides the summary model and never appears in the conversation),
 when context use reaches a chosen whole percentage (`ContextThreshold`),
-and around tool calls (`PreToolUse` can only refuse a call before its
+around tool calls (`PreToolUse` can only refuse a call before its
 permission question; `PostToolUse`/`PostToolUseFailure` notes append to
-that tool's own result). They run automatically without an approval card;
-`SessionStart` and `ContextThreshold` add nonempty output as one collapsed
+that tool's own result), when a user message arrives (`UserPromptSubmit`),
+when the Agent or a sub-agent finishes (`Stop`/`SubagentStop`, which can
+continue the turn at most 3 times), when the Agent waits for the user
+(`PermissionRequest`/`Notification`), and when a conversation ends
+(`SessionEnd`). They run automatically without an approval card;
+`SessionStart`, `ContextThreshold`, `UserPromptSubmit`, and
+`Stop`/`SubagentStop` continuations add nonempty output as one collapsed
 conversation entry.
 There is no settings screen: edit `hooks.<Event>` in Agent Home's
 `settings.json` or `workspaces/<workspace-id>/settings.json`.

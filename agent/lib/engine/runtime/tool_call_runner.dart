@@ -86,10 +86,21 @@ class ToolCallRunner {
     if (routed != null) {
       return (name: routed, arguments: toolCall.arguments);
     }
-    if (toolCall.name == ReservedToolNames.call) {
-      final rawName = toolCall.arguments['name'];
+    return hookIdentityFor(toolCall.name, toolCall.arguments);
+  }
+
+  /// The identity hooks see for one call by name and arguments: an explicit
+  /// `tool_call` bridge call unwraps to its real target name and target
+  /// input; every other call keeps its own. Shared with the
+  /// PermissionRequest seat, which must match by the same real target.
+  static ({String name, Map<String, dynamic> arguments}) hookIdentityFor(
+    String toolName,
+    Map<String, dynamic> arguments,
+  ) {
+    if (toolName == ReservedToolNames.call) {
+      final rawName = arguments['name'];
       if (rawName is String && rawName.trim().isNotEmpty) {
-        final rawArgs = toolCall.arguments['arguments'];
+        final rawArgs = arguments['arguments'];
         return (
           name: rawName.trim(),
           arguments: rawArgs is Map
@@ -98,7 +109,7 @@ class ToolCallRunner {
         );
       }
     }
-    return (name: toolCall.name, arguments: toolCall.arguments);
+    return (name: toolName, arguments: arguments);
   }
 
   /// The tool input a hook command may see: the event projection, so the

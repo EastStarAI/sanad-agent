@@ -110,6 +110,11 @@ extension PrecommittedRootDispatch on AgentRunner {
     if (!currentFound) return index;
     history = <Message>[...dispatched, ...batch, ...otherFlagged];
     sessionManager.saveSessionHistory(sessionId, history);
+    // The root seat runs the batch anchor; its joined messages use the same
+    // delivery queue as other steers before the first provider projection.
+    for (final joined in batch.skip(1)) {
+      noteUserPromptSubmitDelivery(joined);
+    }
     return dispatched.length;
   }
 
