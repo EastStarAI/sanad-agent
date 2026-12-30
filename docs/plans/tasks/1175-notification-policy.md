@@ -1,7 +1,7 @@
 ---
 title: "1175: Notification policy (seen, asks, one entry per item)"
 description: "Implement docs/product/notification_policy.md on Agent and Client with compatibility for older peers (Cards 686, 740, 732)."
-status: in_progress
+status: done
 current_gate: "G4"
 base_branch: main
 merge_into: main
@@ -35,17 +35,17 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 - [x] Red-first tests cover both phones; focused tests pass — display matrix and mobile push tests pass, all notification suites (412) pass, guard suites pass; analyzer clean.
 
 ### G4 — Compatibility and docs
-- [ ] Additive capability-gated fields/commands; an older Client or Agent keeps section 10 behavior without showing an error.
-- [ ] Protocol §7, `mobile_push_delivery.md`, feature `AGENTS.md`, `settings_hub.md` and policy links/Status updated; both analyzers, focused tests and both guard suites pass.
+- [x] Additive capability-gated fields/commands; an older Client or Agent keeps section 10 behavior without showing an error.
+- [x] Protocol §7, `mobile_push_delivery.md`, feature `AGENTS.md`, `settings_hub.md` and policy links/Status updated; both analyzers, focused tests and both guard suites pass.
 
 ## Acceptance Criteria
 
-- [ ] Each policy table row in section 6 has one table-driven test per side.
-- [ ] No non-generated `lib/` file exceeds 1000 lines; no new user-visible strings beyond body/title rules.
-- [ ] Older review points are fixed: restore without action is not seen by itself, `_agentForSession` resolves the owning Agent across two Agents, stale comment removed.
-- [ ] One local commit per gate, no push, no attribution lines; `REPORT.md` written and tree clean.
+- [x] Each policy table row in section 6 has one table-driven test per side.
+- [x] No non-generated `lib/` file exceeds 1000 lines; no new user-visible strings beyond body/title rules.
+- [x] Older review points are fixed: restore without action is not seen by itself, `_agentForSession` resolves the owning Agent across two Agents, stale comment removed.
+- [x] One local commit per gate, no push, no attribution lines; `REPORT.md` written and tree clean.
 
 ## Definition of Done
 
-- [ ] G1–G4 implemented and committed locally; analyzers, focused tests, guards and plan checks green.
-- [ ] Policy text unchanged except Status and links; docs match the shipped behavior.
+- [x] G1–G4 implemented and committed locally; analyzers, focused tests, guards and plan checks green.
+- [x] Policy text unchanged except Status and links; docs match the shipped behavior.

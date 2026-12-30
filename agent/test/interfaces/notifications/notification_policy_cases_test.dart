@@ -542,6 +542,15 @@ void main() {
         _desktop,
       );
       expect(h.timers.started.single.delay, NotificationPolicyConstants.escalationStep);
+
+      // The legacy conversation-open marker still cancels the result timer and
+      // withdraws it account-wide, with no per-item report from this Client.
+      dispatcher.onConversationOpened('session-1');
+      expect(h.withdrawals, hasLength(1));
+      expect(
+        h.notificationOf(h.withdrawals.single)['reason'],
+        NotificationWithdrawReason.conversationOpened,
+      );
     });
 
     test('a modern client with no device used report notifies all immediately', () {

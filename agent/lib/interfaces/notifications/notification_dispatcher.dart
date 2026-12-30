@@ -161,10 +161,11 @@ class NotificationDispatcher {
 
   /// Registers one finished-work notification and dispatches its first step.
   ///
-  /// Result notifications share the exact delivery path of asks — origin first,
-  /// one 90-second escalation timer, and withdrawal — but they are never
-  /// withdrawn by a session reaching its terminal turn state. They withdraw
-  /// when the conversation is opened, muted, deleted, or the daemon disposes.
+  /// Result notifications share the exact delivery path of asks — first device
+  /// first, one 90-second escalation timer, and withdrawal — but they are never
+  /// withdrawn by a session reaching its terminal turn state. They end when
+  /// seen, or through the legacy conversation-open marker, a conversation mute,
+  /// deletion, or daemon disposal.
   void onResultCreated({
     required NotificationAsk result,
     OriginContext? origin,

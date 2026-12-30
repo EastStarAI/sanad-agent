@@ -1,8 +1,8 @@
 # Notification Policy: When Sanad Notifies, Where, and Why
 
-**Status:** approved by the product owner on 2026-12-30, before implementation. Until the
-implementation lands, `docs/technical/communication_protocols.md` §7.5 describes the
-shipped behavior; the implementing change must bring both documents into agreement.
+**Status:** approved by the product owner on 2026-12-30 and implemented in
+[1175](../plans/tasks/1175-notification-policy.md). `docs/technical/communication_protocols.md`
+§7.5 and §7.14 describe the shipped behavior.
 
 This page owns the *policy and its reasons*. The wire format lives in
 `docs/technical/communication_protocols.md` §7, phone rendering in

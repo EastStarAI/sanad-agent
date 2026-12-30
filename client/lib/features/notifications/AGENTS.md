@@ -34,9 +34,24 @@ This contract applies to `client/lib/features/notifications/`.
   missing session identity rejects the whole notification.
 - `NotificationDisplayPolicy.decide` is the only place that answers "does this
   reach the operating system?". Its inputs are injected, so the matrix is proven
-  by tests rather than by a socket, a window, or a platform. Presence suppresses
-  an ask only for its exact visible session and pending request; a result is
-  suppressed for any visible matching conversation.
+  by tests rather than by a socket, a window, or a platform. The service passes
+  `seenByUser` from `NotificationSeenOwner`, so local display and the mobile
+  foreground policy use the same answer; the presence fallback remains for a
+  caller with no owner (an ask requires its session and pending request, a
+  result only the visibly mounted conversation).
+- `NotificationSeenOwner` is the one Client owner that decides whether the user
+  is seeing an item (`docs/product/notification_policy.md` §2): the conversation
+  is in front (open, window visible, lifecycle resumed), the item is on screen
+  (conversation end at bottom, or visible ask card), and on desktop/web the user
+  interacted with Sanad within the last minute; on a phone the first two are
+  enough. It is evaluated continuously with an injected clock/timer, not only on
+  arrival. A result ends when seen; an ask seen holds silently while still seen
+  and resumes the normal path when the user leaves or the seen device
+  disconnects. `NotificationPolicyReporter` reports only `seen: true` /
+  `seen: false` changes and last-used device to the owning Agent, only after it
+  advertises `notification_policy_v1`, never raw pointer/scroll/key activity;
+  an older Agent receives nothing and keeps the earlier behavior without an
+  error.
 - `NotificationService` owns the single path both transports feed. It dedupes by
   canonical `event_id` through a private `EventDeduplicator` called without a
   payload fingerprint: the transport-shared instance keys on `event_id` plus a
@@ -150,29 +165,26 @@ This contract applies to `client/lib/features/notifications/`.
   and web paths keep `NotificationSessionOpener` unchanged.
 - A withdrawal is silent and native-first: the relay sends identity only
   (`sanad_instruction`, `session_id`, `kind`, `event_id`, `request_id`), and the
-  bridge removes the delivered notification by ask identity without an engine
+  bridge removes the delivered notification by item identity without an engine
   (iOS `UNUserNotificationCenter` under the `remote-notification` background
   mode, ordered through `SanadAskCopyLane`; Android cancelling every tray entry
-  tagged `session_id:kind@request_id`). A newer ask of the same session is never
-  removed, a withdrawal naming neither event id nor request id cancels nothing,
-  and a withdrawal that arrives first or twice is harmless. The same withdrawal
-  removes a finished-work notification when the Agent sends it after a
-  conversation opens. Opening a conversation never removes an unanswered
-  ask; explicit navigation marks the history request sent anyway with the
-  optional `conversation_opened` field so the Agent cancels the result
-  escalation timer and withdraws the result account-wide, not the asks. A
-  no-read focus/restore uses the smallest history request only when this
-  Client knows a pending result; pagination, background refresh, and
-  reconnect reads never carry the field. A result this Client silenced
-  because its conversation was open in front stays pending here, so
-  leaving that conversation for another one or page inside the app (window
-  still visible) reports it the same way and cancels the escalation
-  everywhere; backgrounding or losing focus sends nothing. Sending a real
-  user message from any Client cancels the conversation's pending results
-  on the Agent side likewise, asks untouched. A result shows once per device:
-  the bounded seen-event memory (the existing durable store, cleared on
-  logout/account switch) also dedupes results across origin, escalation,
-  and replay, leaving ask handling unchanged.
+  tagged `session_id:kind@request_id`). A newer item of the same session is
+  never removed, a withdrawal naming neither event id nor request id cancels
+  nothing, and a withdrawal that arrives first or twice is harmless. Explicit
+  result withdrawals and mobile foreground/socket deliveries remove result
+  copies too: on Android `removeMatchingDeliveredAsks` matches explicit result
+  identity (falling back to request id when a tray entry has no event id) while
+  a terminal whole-session sweep stays asks-only; iOS removes the matching local
+  native copy. A result ends when `NotificationSeenOwner` reports it seen, and
+  the Agent withdraws it account-wide; an older Client's legacy
+  `conversation_opened` marker remains compatible. Opening a conversation never
+  removes an unanswered ask, and a no-read focus/restore sends no pending-result
+  probe; pagination, background refresh, and reconnect reads never carry the
+  marker. Sending a real user message from any Client still cancels the
+  conversation's pending results on the Agent side, asks untouched. A result
+  shows once per device: the bounded seen-event memory (the existing durable
+  store, cleared on logout/account switch) dedupes results across origin,
+  escalation, and replay, leaving ask handling unchanged.
 - **Approved phone notification states (Task 785):**
   - App closed or in the background: one notification.
   - App opened from its icon: nothing new is shown (bounded ~400 ms tray
@@ -213,17 +225,17 @@ This contract applies to `client/lib/features/notifications/`.
   logout/account switch) prevents dismissed asks from re-notifying after
   restart; the record is persisted on desktop as well, so a desktop restarted
   inside the escalation window stays as silent as a phone.
-- On iOS, `NotificationService` posts ask copies natively under the relay's
-  `collapse_key` identifier via `SanadAskCopyLane` (`SanadPushCore.swift`).
-  Posts, removals, and silent withdrawals share one serial FIFO with bounded
-  waits and once-only replies; a late `add` callback after timeout reconciles
-  against exact-event withdrawals recorded since. Locally posted ask copies
-  carry `sanad_local_ask = "1"` so `willPresent` keeps one presentation across
-  resume instead of re-emitting a consumed event id, and plugin fallback ask
-  taps convert `userInfo["payload"]` into a canonical `sanad_envelope` so
-  cold-start taps travel the single replay FIFO. On Android the native bridge
-  posts the same copy under the relay's `(tag, 0)` identity
-  (`SanadAskCopyCore`/`SanadPushBridge.postAskCopy`) with the ask's own
+- On iOS, `NotificationService` posts local copies natively under the relay's
+  `collapse_key` identifier via `SanadAskCopyLane` (`SanadPushCore.swift`) for
+  asks and tagged results alike. Posts, removals, and silent withdrawals share
+  one serial FIFO with bounded waits and once-only replies; a late `add`
+  callback after timeout reconciles against exact-event withdrawals recorded
+  since. Locally posted copies carry `sanad_local_ask = "1"` so `willPresent`
+  keeps one presentation across resume instead of re-emitting a consumed event
+  id, and plugin fallback ask taps convert `userInfo["payload"]` into a
+  canonical `sanad_envelope` so cold-start taps travel the single replay FIFO.
+  On Android the native bridge posts the same copy under the relay's `(tag, 0)`
+  identity (`SanadAskCopyCore`/`SanadPushBridge.postAskCopy`) with the ask's own
   `PendingIntent` request codes; its taps and Allow/Deny buttons re-enter the
   existing interaction FIFO as `sanad_local_ask` intents with the canonical
   envelope and action id. Desktop delivery stays unchanged.
@@ -239,10 +251,11 @@ This contract applies to `client/lib/features/notifications/`.
   The Client's ask copy is posted by the native bridge under the relay's tray
   identity `(session:kind@request_id, 0)`, with one `PendingIntent` request code
   per ask and action; the finished-work kinds the relay tags (`completed`,
-  `failed`, `scheduled_result`) post the same way — no action buttons, no iOS
-  identifier — so one tray entry replaces rather than stacks and one
-  withdrawal by tag retires both copies, including a numeric-id copy an
-  older version left; `background_task_done` stays untagged.
+  `failed`, `scheduled_result`) post the same way — no action buttons, using
+  the same Android tag and the relay `collapse_key` identifier on iOS — so one
+  entry replaces rather than stacks and a withdrawal naming the result retires
+  both copies on both phones, including a numeric-id copy an older version
+  left; `background_task_done` stays untagged.
   `flutter_local_notifications` keys those intents by
   numeric tray id, so it remains only the fallback for a copy without a tag or
   a refused native post. The fallback offers no approval buttons and cannot
@@ -403,6 +416,9 @@ This contract applies to `client/lib/features/notifications/`.
 ## Verification
 - Unit tests own the display matrix, collapse keys, dedupe identity, the quiet
   window, payload parsing and the payload-only mobile rebuild, the ask registry,
+  `NotificationSeenOwner`'s continuous seen policy (including the policy section 6
+  table and restore-without-action), capability-gated policy reports and
+  last-used-device tracking, and the Agent side's matching policy table,
   the action fail-closed rules, the macOS action-set derivation and registration,
   the action-label fallback, the cold-start outcome, the preference ceiling and
   its stored form, the per-device declaration (including the off-wins precedence
