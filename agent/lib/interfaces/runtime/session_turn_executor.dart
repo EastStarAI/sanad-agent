@@ -16,7 +16,6 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/precommitted_root_dispatch.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
-import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -32,6 +31,7 @@ import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_history_projection.dart';
 import 'package:sanad_agent/interfaces/runtime/work_turn_notification.dart';
 
 export 'active_run.dart';
@@ -74,7 +74,7 @@ class SessionTurnExecutor {
   late final TurnEventPublisher _events = TurnEventPublisher(
     emitResponse: emitResponse,
     ownsRun: ownsRun,
-    captureContextUsage: _captureContextUsage,
+    captureContextUsage: captureContextUsage,
   );
 
   /// Owns the model title of a session: it starts on the admitted turn's first
@@ -514,7 +514,7 @@ class SessionTurnExecutor {
       }
 
       final contextUsageWatch = trace?.begin();
-      final contextUsage = await _captureContextUsage(
+      final contextUsage = await captureContextUsage(
         sessionId: event.sessionId,
         agentRunner: agentRunner,
       );
@@ -630,7 +630,7 @@ class SessionTurnExecutor {
     } on RuntimeRecoveryRequired {
       final agentRunner = resolvedRunner!;
       if (activeRun != null && ownsRun(activeRun)) {
-        _persistPartialAnswer(event.sessionId, activeRun);
+        persistPartialAnswer(event.sessionId, activeRun);
         onRecoveryRequired(
           event,
           turnRequest,
@@ -835,7 +835,7 @@ class SessionTurnExecutor {
       Map<String, dynamic>? contextUsageOnError;
       int? contextTokensOnError;
       if (agentRunner != null) {
-        contextUsageOnError = await _captureContextUsage(
+        contextUsageOnError = await captureContextUsage(
           sessionId: event.sessionId,
           agentRunner: agentRunner,
         );
@@ -927,33 +927,6 @@ class SessionTurnExecutor {
     }
   }
 
-  Future<Map<String, dynamic>?> _captureContextUsage({
-    required String sessionId,
-    required AgentRunner agentRunner,
-  }) async {
-    final snapshot = await agentRunner.getContextUsageSnapshot();
-    if (snapshot == null) return null;
-    final sessionManager = getIt<SessionManager>();
-    sessionManager.saveSessionMetadata(sessionId, {
-      ...?sessionManager.getSessionMetadata(sessionId),
-      'context_usage': snapshot,
-    });
-    agentRunner.attachMetadataToLastAssistantMessage({
-      'usage': agentRunner.lastUsage,
-      'context_usage': snapshot,
-      if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
-      if (agentRunner.activeModelDisplay != null)
-        'model_display': agentRunner.activeModelDisplay,
-      if (agentRunner.activeProvider != null)
-        'provider': agentRunner.activeProvider,
-      if (agentRunner.activeProviderInstanceId != null)
-        'provider_instance_id': agentRunner.activeProviderInstanceId,
-      if (snapshot['context_window_tokens'] != null)
-        'context_tokens': snapshot['context_window_tokens'],
-    });
-    return snapshot;
-  }
-
   PendingSteerDeliveryCommit commitPendingSteerDelivery({
     required ActiveRun owner,
     required List<Message> history,
@@ -976,35 +949,6 @@ class SessionTurnExecutor {
 
   String? _findLatestDurableTurnId(String sessionId) =>
       getIt<SessionManager>().latestActiveTurnId(sessionId);
-
-  /// Persists the streamed partial answer of a failed run as an interrupted
-  /// assistant segment before the recovery notice owns the session.
-  ///
-  /// The in-flight projection is memory-only and is released when the turn
-  /// parks, so without this the carrying turn would lose text the user already
-  /// saw. Only this run's own content projection is captured.
-  void _persistPartialAnswer(String sessionId, ActiveRun activeRun) {
-    final snapshot = getIt<SessionManager>().getInFlightSnapshot(sessionId);
-    if (snapshot == null) return;
-    // The user-visible answer surface shares the thought_stream projection;
-    // pure reasoning is a separate stream and is never an answer.
-    if (snapshot['type'] != CanonicalEventTypes.thoughtStream) return;
-    if (snapshot['run_id']?.toString() != activeRun.runId) return;
-    final content = snapshot['content'];
-    if (content is! String || content.trim().isEmpty) return;
-    getIt<SessionManager>().saveSessionHistory(sessionId, [
-      ...getIt<SessionManager>().getMessages(sessionId),
-      Message(
-        role: MessageRole.assistant,
-        content: content,
-        metadata: {
-          'interrupted': true,
-          'run_id': activeRun.runId,
-          if (activeRun.turnId != null) 'turn_id': activeRun.turnId,
-        },
-      ),
-    ]);
-  }
 
   Message? _findDurableMessage({
     required String sessionId,
