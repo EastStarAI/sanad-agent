@@ -389,7 +389,8 @@ class ToolCallRunner {
     // Stop-closed scope, a call moved to background mid-flight (its real
     // end runs the seat only when delivered through this same run path),
     // and a deferred result (its resolution replaces this text downstream
-    // in the coordinator).
+    // in the coordinator; PreToolUse context is likewise withheld so the
+    // deferred envelope stays parseable).
     final toolHooks = _toolHooks;
     if (toolHooks != null &&
         ranTool &&
@@ -397,12 +398,6 @@ class ToolCallRunner {
         canPublish(cancellationScope)) {
       var hooked = typedResult;
       final rawText = hooked.displayText;
-      final preText = preOutcome?.additionalContext;
-      if (preText != null) {
-        hooked = _appendHookText(hooked, preText, ToolHookService.preToolLabel);
-      }
-      final refused = hooked.errorCode == ToolResultErrorCode.permissionDenied;
-      final movedMidCall = movedTask != null && claimedTask == null;
       final deferred =
           DeferredToolResultDescriptor.tryParseToolResult(
             rawText,
@@ -410,6 +405,12 @@ class ToolCallRunner {
             toolCallId: toolCall.id,
           ) !=
           null;
+      final preText = preOutcome?.additionalContext;
+      if (preText != null && !deferred) {
+        hooked = _appendHookText(hooked, preText, ToolHookService.preToolLabel);
+      }
+      final refused = hooked.errorCode == ToolResultErrorCode.permissionDenied;
+      final movedMidCall = movedTask != null && claimedTask == null;
       if (!refused && !movedMidCall && !deferred) {
         final failed = hooked.isError;
         final postText = await toolHooks.runPostToolUse(

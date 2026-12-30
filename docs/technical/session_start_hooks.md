@@ -82,7 +82,9 @@ Parsing rules:
   by full name), Claude Code aliases (`Bash`, `Read`, `Write`, `Edit`,
   `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Task`) resolving through
   `hookToolAliases`, or either with a trailing `*` as a prefix. A
-  non-string matcher skips the group with one warning.
+  non-string matcher skips the group with one warning. A trailing-`*`
+  prefix applies to the token as written and is not alias-expanded, so
+  `Web*` matches no Sanad tool today.
 - `ContextThreshold` matcher: required, one whole percentage from 1 to 99 as a
   string (`"70"`). Anything else — omitted, empty, `*`, joined, decimal,
   out of range, or non-string — skips the group with one warning.
@@ -197,7 +199,14 @@ file and starts no process.
   claimed task) runs no Post seat at the move; when its real end is
   delivered through the same `run` path (a claimed resumed task), the seat
   runs there. An end delivered only as a background result, and a deferred
-  result replaced by the coordinator after `run`, run no Post seat.
+  result replaced by the coordinator after `run`, run no Post seat, and a
+  deferred result also receives no PreToolUse `additionalContext`, so its
+  envelope stays parseable. Two further current behaviours a user can
+  notice: a claimed background task cancelled through its own task scope
+  while the caller's scope stays open still runs the PostToolUseFailure
+  seat, and a `delegate_task` sub-agent session carries no workspace
+  metadata, so workspace-level tool hooks are skipped for its tools
+  (general-file hooks still run).
 
 All matching commands run in group order across the general then workspace
 documents, and in file order within a document. Every matching command still
@@ -214,9 +223,12 @@ The runner receives a stdin JSON object with `session_id`, `cwd`, and
 `used_percent` for `ContextThreshold`, and `tool_name` plus `tool_input`
 for the tool events, with bounded `tool_response` added for the Post
 events. `tool_input` is the runner's event projection (the log-hidden
-`view_image` path already redacted) with secret-shaped string values
-redacted by `SecretsRedactor`, and `tool_response` is redacted and bounded
-to the combined-output cap the same way. Working directory is
+`view_image` path already redacted) passed through
+`SecretsRedactor.redactMap`, which hides opaque values under sensitive
+field names (`api_key`, `token`, `password`, `Authorization`, …) as well
+as secret-shaped strings; `tool_response` passes through
+`SecretsRedactor.redact` and is bounded to the combined-output cap.
+Working directory is
 the canonical workspace folder when it exists, otherwise the user's home
 folder; without either, the hook is skipped with one warning.
 

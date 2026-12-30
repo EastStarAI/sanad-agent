@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
@@ -334,6 +335,59 @@ void main() {
       expect(text, contains('"hook_event_name":"PostToolUse"'));
       expect(text, contains('"session_id":"s-secret"'));
       expect(text, contains('"tool_response"'));
+    });
+
+    test('stdin hides opaque values under sensitive field names', () async {
+      await store.saveAgentSettingsDocument(
+        _doc('PostToolUse', [_group("printf 'BEGIN'; cat")]),
+      );
+      final text = await service().runPostToolUse(
+        failed: false,
+        sessionId: 's-map-secret',
+        toolName: 'mcp__server__tool',
+        toolInput: const {
+          'api_key': 'opaquevalue12345',
+          'token': 'tokvalue987654',
+          'password': 'hunter2hunter2',
+          'Authorization': 'Bearer abcdef123456',
+          'secret': 'shhvalue123456',
+          'x-api-key': 'headerkey123456',
+          'nested': {'api_key': 'nestedopaque123'},
+          'normal': 'visible-value',
+        },
+        toolResponse: 'ok',
+      );
+      expect(text, isNotNull);
+      for (final secret in [
+        'opaquevalue12345',
+        'tokvalue987654',
+        'hunter2hunter2',
+        'abcdef123456',
+        'shhvalue123456',
+        'headerkey123456',
+        'nestedopaque123',
+      ]) {
+        expect(text, isNot(contains(secret)), reason: secret);
+      }
+      expect(text, contains('"api_key":"***"'));
+      expect(text, contains('visible-value'));
+    });
+
+    test('PreToolUse stdin hides opaque sensitive field values', () async {
+      final captured = File('${temp.path}/pre-stdin.json');
+      await store.saveAgentSettingsDocument(
+        _doc('PreToolUse', [_group("cat > '${captured.path}'")]),
+      );
+      final outcome = await service().runPreToolUse(
+        sessionId: 's-pre-secret',
+        toolName: 'shell_execute',
+        toolInput: const {'token': 'preopaque123456', 'command': 'ls'},
+      );
+      expect(outcome.denied, isFalse);
+      final stdin = captured.readAsStringSync();
+      expect(stdin, isNot(contains('preopaque123456')));
+      expect(stdin, contains('"token":"***"'));
+      expect(stdin, contains('"command":"ls"'));
     });
 
     test('PostToolUseFailure selects the failure event only', () async {
@@ -685,6 +739,48 @@ void main() {
       );
       expect(executed, isFalse);
       expect(callbacks.results['c1'], contains('sub blocked'));
+    });
+
+    test('PreToolUse context does not break a deferred tool result', () async {
+      await store.saveAgentSettingsDocument(
+        _doc('PreToolUse', [
+          _group(
+            "printf '%s' "
+            '\'{"hookSpecificOutput":{"additionalContext":"be careful"}}\'',
+          ),
+        ]),
+      );
+      final descriptor = jsonEncode({
+        'sanad_deferred_tool_result': {
+          'kind': 'sanad_dev_switch',
+          'transaction_id': 'tx-1',
+          'manifest_path': '${temp.path}/manifest.json',
+          'requester_session_id': sessionId,
+          'requester_tool_call_id': 'c1',
+          'timeout_seconds': 5,
+        },
+      });
+      final registry = ToolsRegistry()
+        ..registerTool(
+          _FakeTool(
+            'shell_execute',
+            () async => ToolExecutionResult.text(descriptor),
+          ),
+        );
+      final callbacks = _RecordingCallbacks();
+      await runBatch(coordinator(registry, toolHooks: hooks()), callbacks, [
+        ToolCall(id: 'c1', name: 'shell_execute', arguments: const {}),
+      ]);
+      // The descriptor stays parseable, so the coordinator resolves the
+      // deferred switch (here: a fast resolution error) instead of the
+      // hook text corrupting the envelope.
+      expect(callbacks.results['c1'], isNot(contains('be careful')));
+      expect(
+        callbacks.results['c1'],
+        isNot(contains('PreToolUse hook output')),
+      );
+      expect(callbacks.errors['c1'], isTrue);
+      expect(callbacks.results['c1'], startsWith('Error:'));
     });
 
     test('Stop ends a running PreToolUse hook; the tool never runs', () async {
