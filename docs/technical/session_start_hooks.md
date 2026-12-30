@@ -143,7 +143,11 @@ never a read and parse, per model step.
   (`CompactionSummaryPrompt.additionalInstructionsFit`). Text over either
   bound is dropped whole with one warning and the compaction runs with the
   fixed prompt alone, so hook output can never make recovery fail on a small
-  window. When selection declines or the claim is refused, no hook runs.
+  window. Chunked recovery likewise ignores the text entirely (fixed prompt
+  alone, one warning) so it can neither push a chunk below its minimum budget
+  nor raise the chunk count; the normal one-request path keeps the text,
+  including when that request falls back to recovery for size. When selection
+  declines or the claim is refused, no hook runs.
 - **ContextThreshold:** `RunnerCompactionOrchestrator.maybeRunPreflightCompaction`
   is the seat, at the two branches where measured pressure declines automatic
   compaction (`below_threshold` and the post-compaction cooldown). The

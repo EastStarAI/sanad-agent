@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
@@ -24,6 +25,23 @@ abstract final class CompactionSummaryPrompt {
     if (text.length > maxAdditionalInstructionsChars) return false;
     final allowance = (budgetTokens * maxAdditionalShare).floor();
     return CompactionTokenEstimator.estimateText(text) <= allowance;
+  }
+
+  static final Logger _logger = Logger('CompactionSummaryPrompt');
+
+  /// Warns once that hook-supplied additional instructions are not used by
+  /// chunked recovery, which works with the fixed prompt alone so the text
+  /// can neither push a chunk below its minimum budget nor add chunks.
+  static void warnAdditionalDroppedForRecovery(
+    String? additionalInstructions,
+  ) {
+    if (additionalInstructions == null || additionalInstructions.isEmpty) {
+      return;
+    }
+    _logger.warning(
+      'PreCompact instructions are not used in chunked recovery; recovery '
+      'continues with the fixed prompt alone.',
+    );
   }
 
   static const SecretsRedactor _redactor = SecretsRedactor();

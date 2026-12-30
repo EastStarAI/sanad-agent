@@ -1192,13 +1192,13 @@ class ContextCompactionEngine {
     final stableSystem = request.providerProjection!
         .where((message) => message.role == MessageRole.system)
         .toList(growable: false);
+    // Recovery never carries PreCompact text (fixed prompt alone, one warning).
+    CompactionSummaryPrompt.warnAdditionalDroppedForRecovery(
+        request.preCompactInstructions);
     final chunkInstruction = CompactionSummaryPrompt.buildJsonInstruction(
-        additionalInstructions: request.preCompactInstructions,
       partial: true,
     );
-    final finalInstruction = CompactionSummaryPrompt.buildJsonInstruction(
-        additionalInstructions: request.preCompactInstructions,
-      );
+    final finalInstruction = CompactionSummaryPrompt.buildJsonInstruction();
     final instructionTokens = CompactionTokenEstimator.estimateText(
       chunkInstruction.length > finalInstruction.length
           ? chunkInstruction
