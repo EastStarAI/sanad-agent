@@ -20,6 +20,7 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -373,6 +374,28 @@ void main() {
     expect(find.text('photo.png'), findsOneWidget);
     expect(find.textContaining('Attachment unavailable'), findsOneWidget);
     expect(find.byKey(ValueKey('retry_attachment_${tile.id}')), findsNothing);
+
+    final hint = tester
+        .widget<Tooltip>(
+          find.ancestor(
+            of: find.byKey(const Key('send_message_btn')),
+            matching: find.byType(Tooltip),
+          ),
+        )
+        .message!;
+    expect(hint, endsWith('\nRemove unavailable files to send'));
+    final errors = <String>[];
+    ToastUtils.debugOnShowError = errors.add;
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+    await tester.enterText(find.byKey(const Key('chat_input')), 'recovered text');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(errors, ['Remove unavailable files to send']);
+    expect(conversationRepository.sentMessages, isEmpty);
+    await tester.pump(ToastUtils.defaultDuration);
+    await tester.pump(const Duration(milliseconds: 500));
 
     await tester.tap(find.byKey(ValueKey('remove_attachment_${tile.id}')));
     await tester.pump();

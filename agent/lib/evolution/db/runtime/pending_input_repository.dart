@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
+import '../../attachments/attachment_store.dart';
 import '../../attachments/recovery_attachments.dart';
 import '../../../core/models/user_attachment.dart';
 import '../../models/pending_steer_record.dart';
@@ -12,8 +13,10 @@ import '../agent_state_database.dart';
 class PendingInputRepository {
   static const _uuid = Uuid();
   final AgentStateDatabase _state;
+  final AttachmentStore? _attachmentStore;
 
-  PendingInputRepository(this._state);
+  PendingInputRepository(this._state, {AttachmentStore? attachmentStore})
+    : _attachmentStore = attachmentStore;
 
   PendingSteerRecord insertPending({
     required String sessionId,
@@ -474,6 +477,7 @@ class PendingInputRepository {
           transaction.db,
           sessionId: record.sessionId,
           admissionId: record.requestId,
+          attachmentStore: _attachmentStore,
         ),
       ).toJson(),
     );
@@ -676,6 +680,7 @@ class PendingInputRepository {
                     tx.db,
                     sessionId: sessionId,
                     admissionId: record.requestId,
+                    attachmentStore: _attachmentStore,
                   ),
                 ),
               )

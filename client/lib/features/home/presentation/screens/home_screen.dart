@@ -214,6 +214,7 @@ class _HomeScreenState extends State<HomeScreen> {
               create: (context) => ConversationInputCubit(
                 messagesCubit: context.read<SessionMessagesCubit>(),
                 attachmentMediaLoaderFor: (deviceId) => getIt<ConversationMediaLoaderResolver>().attachmentLoaderFor(deviceId),
+                deletedSessions: context.read<SessionCubit>().deletedSessions,
               ),
             ),
             BlocProvider(

@@ -66,6 +66,7 @@ void main() {
   late _FakeLocalToolRuntimeService localToolRuntime;
   late WorkspaceToolRuntimeContext workspaceRuntimeContext;
   late _FakeAttachmentMediaLoader attachmentLoader;
+  late StreamController<({String deviceId, String sessionId})> deletedSessions;
 
   setUp(() {
     socket = FakeSanadSocketService();
@@ -113,6 +114,7 @@ void main() {
       conversationRepository: conversationRepository,
     );
     attachmentLoader = _FakeAttachmentMediaLoader();
+    deletedSessions = StreamController<({String deviceId, String sessionId})>.broadcast();
     messagesCubit = _TestSessionMessagesCubit(
       agentCubit: agentCubit,
       sessionCubit: sessionCubit,
@@ -126,6 +128,7 @@ void main() {
     inputCubit = ConversationInputCubit(
       messagesCubit: messagesCubit,
       attachmentMediaLoaderFor: (_) => attachmentLoader,
+      deletedSessions: deletedSessions.stream,
     );
   });
 
@@ -134,6 +137,7 @@ void main() {
     await messagesCubit.close();
     await sessionCubit.close();
     await agentCubit.close();
+    await deletedSessions.close();
     await conversationRepository.dispose();
     conversationCacheStore.dispose();
     resolver.dispose();
@@ -567,6 +571,250 @@ void main() {
     await inputCubit.sendMessage('hello');
     expect(conversationRepository.sentMessages, ['hello']);
     expect(conversationRepository.sentAttachmentRequests, isEmpty);
+  });
+
+  test('recovered policy and duplicate checks run from the descriptor before any read and name rejected files in their scope', () async {
+    const capability = Capability(
+      supportsAttachments: true,
+      attachmentMaxFileBytes: 5 * 1024 * 1024,
+      attachmentMaxFilesPerMessage: 1,
+      attachmentMaxTotalBytesPerMessage: 20 * 1024 * 1024,
+    );
+    messagesCubit.emitState(
+      const SessionMessagesState(
+        requiresWorkspace: true,
+        nextMessageProviderId: 'provider-1',
+        nextMessageModel: 'model-1',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.message,
+      providerId: 'provider-1',
+      model: 'model-1',
+    );
+    inputCubit.selectWorkspace(workspace);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+    final existingBytes = Uint8List.fromList([7, 7, 7]);
+    await inputCubit.addDraftAttachment(
+      name: 'mine.txt',
+      bytes: existingBytes,
+      source: DraftAttachmentSource.picker,
+      capability: capability,
+    );
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-2');
+    final duplicate = _recoveredAttachment(
+      id: 'dup-1',
+      name: 'mine.txt',
+      mimeType: 'text/plain',
+      kind: 'file',
+      mediaId: 'media-dup',
+      bytes: existingBytes,
+    );
+    final rejectedBytes = Uint8List.fromList([8, 8]);
+    attachmentLoader.bytesByMediaId['media-rejected'] = rejectedBytes;
+    final rejected = _recoveredAttachment(
+      id: 'rej-1',
+      name: 'photo.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      mediaId: 'media-rejected',
+      bytes: rejectedBytes,
+    );
+
+    await inputCubit.adoptRecoveredAttachments(
+      RecoveredDraftAttachments(
+        agentId: agent.id,
+        sessionId: 'session-1',
+        capability: capability,
+        attachments: [duplicate, rejected],
+      ),
+    );
+
+    expect(attachmentLoader.loadedMediaIds, isEmpty);
+    expect(inputCubit.state.draftAttachments, isEmpty);
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+    expect(
+      inputCubit.state.draftAttachments.map((attachment) => attachment.name),
+      ['mine.txt', 'photo.png'],
+    );
+    expect(inputCubit.state.draftAttachments.last.status, DraftAttachmentStatus.failed);
+    expect(inputCubit.state.draftAttachments.last.bytes, isEmpty);
+
+    await inputCubit.adoptRecoveredAttachments(
+      RecoveredDraftAttachments(
+        agentId: agent.id,
+        sessionId: 'session-1',
+        capability: capability,
+        attachments: [rejected],
+      ),
+    );
+    expect(inputCubit.state.attachmentError?.kind, DraftAttachmentErrorKind.tooMany);
+    expect(attachmentLoader.loadedMediaIds, isEmpty);
+  });
+
+  test('a recovered file load lands in the scope it started in after switching conversations', () async {
+    const capability = Capability(
+      supportsAttachments: true,
+      attachmentMaxFileBytes: 5 * 1024 * 1024,
+      attachmentMaxFilesPerMessage: 4,
+      attachmentMaxTotalBytesPerMessage: 20 * 1024 * 1024,
+    );
+    messagesCubit.emitState(
+      const SessionMessagesState(
+        requiresWorkspace: true,
+        nextMessageProviderId: 'provider-1',
+        nextMessageModel: 'model-1',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.message,
+      providerId: 'provider-1',
+      model: 'model-1',
+    );
+    inputCubit.selectWorkspace(workspace);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final pending = Completer<Uint8List>();
+    attachmentLoader.pendingByMediaId['media-photo'] = pending;
+    final photo = _recoveredAttachment(
+      id: 'photo-1',
+      name: 'photo.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      mediaId: 'media-photo',
+      bytes: bytes,
+    );
+
+    final adoption = inputCubit.adoptRecoveredAttachments(
+      RecoveredDraftAttachments(
+        agentId: agent.id,
+        sessionId: 'session-1',
+        capability: capability,
+        attachments: [photo],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(attachmentLoader.loadedMediaIds, ['media-photo']);
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-2');
+    expect(inputCubit.state.draftAttachments, isEmpty);
+    pending.complete(bytes);
+    await adoption;
+
+    expect(inputCubit.state.draftAttachments, isEmpty);
+    final origin = ConversationInputCubit.draftScopeKey(deviceId: agent.id, sessionId: 'session-1');
+    expect(inputCubit.scopedDraftAttachments(origin).single.status, DraftAttachmentStatus.ready);
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+    expect(inputCubit.state.draftAttachments.single.bytes, bytes);
+  });
+
+  test('an accepted send discards the draft and cancels a recovered load still in flight', () async {
+    const capability = Capability(
+      supportsAttachments: true,
+      attachmentMaxFileBytes: 5 * 1024 * 1024,
+      attachmentMaxFilesPerMessage: 4,
+      attachmentMaxTotalBytesPerMessage: 20 * 1024 * 1024,
+    );
+    messagesCubit.emitState(
+      const SessionMessagesState(
+        requiresWorkspace: true,
+        nextMessageProviderId: 'provider-1',
+        nextMessageModel: 'model-1',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.message,
+      providerId: 'provider-1',
+      model: 'model-1',
+    );
+    inputCubit.selectWorkspace(workspace);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final pending = Completer<Uint8List>();
+    attachmentLoader.pendingByMediaId['media-photo'] = pending;
+    final photo = _recoveredAttachment(
+      id: 'photo-1',
+      name: 'photo.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      mediaId: 'media-photo',
+      bytes: bytes,
+    );
+
+    final adoption = inputCubit.adoptRecoveredAttachments(
+      RecoveredDraftAttachments(
+        agentId: agent.id,
+        sessionId: 'session-1',
+        capability: capability,
+        attachments: [photo],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await inputCubit.sendMessage('recovered text');
+
+    expect(conversationRepository.sentMessages, ['recovered text']);
+    expect(attachmentLoader.cancelledMediaIds, ['media-photo']);
+    pending.complete(bytes);
+    await adoption;
+    expect(inputCubit.state.draftAttachments, isEmpty);
+  });
+
+  test('deleting the conversation cancels a recovered load still in flight', () async {
+    const capability = Capability(
+      supportsAttachments: true,
+      attachmentMaxFileBytes: 5 * 1024 * 1024,
+      attachmentMaxFilesPerMessage: 4,
+      attachmentMaxTotalBytesPerMessage: 20 * 1024 * 1024,
+    );
+    messagesCubit.emitState(
+      const SessionMessagesState(
+        requiresWorkspace: true,
+        nextMessageProviderId: 'provider-1',
+        nextMessageModel: 'model-1',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.message,
+      providerId: 'provider-1',
+      model: 'model-1',
+    );
+    inputCubit.selectWorkspace(workspace);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final pending = Completer<Uint8List>();
+    attachmentLoader.pendingByMediaId['media-photo'] = pending;
+    final photo = _recoveredAttachment(
+      id: 'photo-1',
+      name: 'photo.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      mediaId: 'media-photo',
+      bytes: bytes,
+    );
+
+    final adoption = inputCubit.adoptRecoveredAttachments(
+      RecoveredDraftAttachments(
+        agentId: agent.id,
+        sessionId: 'session-1',
+        capability: capability,
+        attachments: [photo],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    deletedSessions.add((deviceId: agent.id, sessionId: 'session-1'));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(attachmentLoader.cancelledMediaIds, ['media-photo']);
+    pending.complete(bytes);
+    await adoption;
+    expect(inputCubit.state.draftAttachments, isEmpty);
   });
 
   test('failed attachment admission retains the draft and does not send', () async {
@@ -2263,12 +2511,23 @@ RecoveredAttachment _recoveredAttachment({
 
 class _FakeAttachmentMediaLoader implements UserAttachmentMediaLoader {
   final Map<String, Uint8List> bytesByMediaId = {};
+  final Map<String, Completer<Uint8List>> pendingByMediaId = {};
+  final List<String> loadedMediaIds = [];
+  final List<String> cancelledMediaIds = [];
 
   @override
   ViewImageMediaLoad loadAttachment({
     required UserMessageAttachment attachment,
     required String sessionId,
   }) {
+    loadedMediaIds.add(attachment.mediaId);
+    final pending = pendingByMediaId[attachment.mediaId];
+    if (pending != null) {
+      return ViewImageMediaLoad(
+        bytes: pending.future,
+        cancel: () => cancelledMediaIds.add(attachment.mediaId),
+      );
+    }
     final bytes = bytesByMediaId[attachment.mediaId];
     return ViewImageMediaLoad(
       bytes: bytes == null ? Future<Uint8List>.error(const FormatException('gone')) : Future.value(bytes),

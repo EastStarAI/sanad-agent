@@ -18,12 +18,15 @@ void main() {
 
   setUp(() async {
     state = AgentStateDatabase.inMemory();
-    runtime = PersistedRuntimeStateRepository(state.db);
     tempDir = await Directory.systemTemp.createTemp(
       'pending-input-recovery-',
     );
     attachments = AttachmentStore(state, stateHome: tempDir.path);
     await attachments.initialize();
+    runtime = PersistedRuntimeStateRepository(
+      state.db,
+      attachmentStore: attachments,
+    );
   });
 
   tearDown(() async {
@@ -730,7 +733,10 @@ void main() {
         attachmentIds: [restartId],
       );
 
-      final restarted = PersistedRuntimeStateRepository(state.db);
+      final restarted = PersistedRuntimeStateRepository(
+        state.db,
+        attachmentStore: attachments,
+      );
       final outcomes = restarted.pendingInputs.reconcileAfterRestart();
       expect(outcomes, hasLength(1));
       final recovery = outcomes.single;
@@ -766,6 +772,65 @@ void main() {
             .single['media_id'],
         isNotEmpty,
       );
+    },
+  );
+
+  test(
+    'restart recovery omits media identity when a staged payload was removed',
+    () async {
+      seedSession('session-restart-missing');
+      final missingId = await stageAttachment(
+        'session-restart-missing',
+        'pending-restart-missing',
+        'gone.png',
+      );
+      final relativePath =
+          state.db.select(
+                'SELECT relative_path FROM user_attachments '
+                'WHERE attachment_id = ?',
+                [missingId],
+              ).single['relative_path']
+              as String;
+      final payload = File(
+        '${tempDir.path}/${AttachmentStore.storageDirectoryName}/$relativePath',
+      );
+      expect(payload.existsSync(), isTrue);
+      await payload.delete();
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-restart-missing',
+        requestId: 'pending-restart-missing',
+        runId: 'old-run',
+        generation: 2,
+        text: 'recover my missing file',
+        receivedAt: DateTime.utc(2026, 7, 15, 13),
+        attachmentIds: [missingId],
+      );
+
+      final restarted = PersistedRuntimeStateRepository(
+        state.db,
+        attachmentStore: attachments,
+      );
+      final recovery = restarted.pendingInputs
+          .reconcileAfterRestart()
+          .single;
+      final recoveredDescriptor = recovery.items.single.attachments.single;
+      expect(recoveredDescriptor.id, missingId);
+      expect(recoveredDescriptor.mediaId, isEmpty);
+      expect(recoveredDescriptor.sha256, isEmpty);
+
+      final claimed = restarted.pendingInputs.claimStopOutcome(
+        sessionId: 'session-restart-missing',
+        stopRequestId: recovery.stopRequestId,
+        claimantId: 'client-1',
+      );
+      final descriptor = Map<String, dynamic>.from(
+        (((claimed!.toPayload()['items'] as List).single as Map)['attachments']
+                as List)
+            .single as Map,
+      );
+      expect(descriptor['attachment_id'], missingId);
+      expect(descriptor.containsKey('media_id'), isFalse);
+      expect(descriptor.containsKey('sha256'), isFalse);
     },
   );
 

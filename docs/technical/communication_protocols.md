@@ -1187,13 +1187,21 @@ still-staged files of its admission (`attachment_id`, `media_id`, `sha256`,
 `daemon_restart` outcomes include those descriptors for pending and queued
 inputs, and recovered pending rows keep their `attachment_ids` across
 `recovered`. The `media_id` and `sha256` are the staged row's public media
-identity and digest, so the owning client reads the same bytes back through the
-existing attachment media route and re-admits them with the next message; no
-new Client/Agent request is introduced. Recovery never claims staged rows and
-never resends input; the owning client restores the recovered files beside the
-recovered text (append only, content-deduplicated, original order) and keeps a
-file whose bytes can no longer be read named in the composer as unavailable
-instead of dropping it. Older clients safely ignore the additive field.
+identity and digest, emitted only while the Agent's `AttachmentStore` still
+finds the stored payload (a payload removed at a restart leaves the named
+descriptor without media identity, so no doomed media read is sent); the owning
+client reads the same bytes back through the existing attachment media route
+and re-admits them with the next message; no new Client/Agent request is
+introduced. Recovery never claims staged rows and never resends input; the
+owning client checks attachment policy and content duplicates from the
+descriptor before reading any bytes, restores the recovered files beside the
+recovered text (append only, content-deduplicated, original order), keeps a
+file that is not taken or whose bytes can no longer be read named in its own
+composer scope as unavailable (visible when the user returns to that
+conversation) instead of dropping it, cancels an in-flight read when the draft
+is discarded or the conversation deleted, and explains on Send and Enter that
+an unavailable file must be removed before sending. Older clients safely ignore
+the additive field.
 
 The originating client prepends the recovered text to the existing draft once,
 without auto-send or extra blank lines, persists the session draft first, and

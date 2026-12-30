@@ -39,6 +39,8 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
   String _draftScope = '';
   final UserAttachmentMediaLoader Function(String deviceId)? _attachmentMediaLoaderFor;
   StreamSubscription<RecoveredDraftAttachments>? _recoveredAttachmentsSubscription;
+  StreamSubscription<({String deviceId, String sessionId})>? _deletedSessionsSubscription;
+  late final RecoveredDraftAttachmentAdopter _recoveredAttachmentAdopter;
 
   /// True from the submit gesture until admission/dispatch settles. Cubit-owned
   /// so draft snapshots cannot clear the sending indicator mid-upload.
@@ -52,11 +54,40 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
   ConversationInputCubit({
     required this.messagesCubit,
     UserAttachmentMediaLoader Function(String deviceId)? attachmentMediaLoaderFor,
+    Stream<({String deviceId, String sessionId})>? deletedSessions,
   }) : _attachmentMediaLoaderFor = attachmentMediaLoaderFor,
        super(_stateFromMessages(messagesCubit.state)) {
-    _recoveredAttachmentsSubscription = messagesCubit.recoveredDraftAttachments.listen(
-      (recovered) => unawaited(adoptRecoveredAttachments(recovered)),
+    _recoveredAttachmentAdopter = RecoveredDraftAttachmentAdopter(
+      readScopeAttachments: _scopeAttachments,
+      writeScopeAttachments: _setScopeAttachments,
+      addAttachment: ({
+        required name,
+        required bytes,
+        required source,
+        required capability,
+        required scope,
+      }) => addDraftAttachment(
+        name: name,
+        bytes: bytes,
+        source: source,
+        capability: capability,
+        scope: scope,
+      ),
+      reportRejection: (scope, error) {
+        if (!isClosed && scope == _draftScope) emit(state.copyWith(attachmentError: error));
+      },
+      isClosed: () => isClosed,
+      scopeKeyFor: (agentId, sessionId) => draftScopeKey(deviceId: agentId, sessionId: sessionId),
+      attachmentMediaLoaderFor: _attachmentMediaLoaderFor,
     );
+    _recoveredAttachmentsSubscription = messagesCubit.recoveredDraftAttachments.listen(
+      (recovered) => unawaited(_recoveredAttachmentAdopter.adopt(recovered)),
+    );
+    _deletedSessionsSubscription = deletedSessions?.listen((deleted) {
+      _recoveredAttachmentAdopter.cancelScope(
+        draftScopeKey(deviceId: deleted.deviceId, sessionId: deleted.sessionId),
+      );
+    });
     _messagesSubscription = messagesCubit.stream.listen((state) {
       final movedAttachments = _moveSubmittedToCreatedSessionScope(state.activeSessionId);
       emit(
@@ -235,40 +266,13 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
   }
 
   /// Returns the files of one applied draft recovery to their own draft
-  /// scope, appended in order after any file already there: duplicates skip
-  /// through [addDraftAttachment] and a file whose bytes are gone stays named
-  /// in the composer instead of being dropped.
+  /// scope through [RecoveredDraftAttachmentAdopter], which owns the
+  /// descriptor-first admission checks and the in-flight read cancellation.
   ///
   /// shortcut: the recovered bytes live in memory only, so a Client restart
   /// before sending keeps the persisted recovered text but not these files.
-  Future<void> adoptRecoveredAttachments(RecoveredDraftAttachments recovered) async {
-    if (recovered.attachments.isEmpty) return;
-    final scope = draftScopeKey(deviceId: recovered.agentId, sessionId: recovered.sessionId);
-    final loader = _attachmentMediaLoaderFor?.call(recovered.agentId);
-    for (final attachment in recovered.attachments) {
-      final bytes = await loadRecoveredAttachmentBytes(
-        attachment,
-        sessionId: recovered.sessionId,
-        loader: loader,
-      );
-      if (isClosed) return;
-      if (bytes == null) {
-        _setScopeAttachments(scope, [
-          ..._scopeAttachments(scope),
-          unavailableRecoveredAttachment(attachment),
-        ]);
-        continue;
-      }
-      await addDraftAttachment(
-        name: attachment.safeName,
-        bytes: bytes,
-        source: DraftAttachmentSource.recovered,
-        capability: recovered.capability,
-        scope: scope,
-      );
-      if (isClosed) return;
-    }
-  }
+  Future<void> adoptRecoveredAttachments(RecoveredDraftAttachments recovered) =>
+      _recoveredAttachmentAdopter.adopt(recovered);
 
   void removeDraftAttachment(String id) {
     emit(
@@ -483,8 +487,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
           errorText: null,
         );
       } else if (accepted && attachments.isNotEmpty) {
+        _recoveredAttachmentAdopter.cancelScope(submittedScope);
         _settleSubmissionSuccess(submittedIds);
       } else {
+        if (accepted) _recoveredAttachmentAdopter.cancelScope(submittedScope);
         _isSubmitting = false;
         _submittedOriginScope = null;
         _submittedCreatedSessionId = null;
@@ -967,7 +973,9 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
 
   @override
   Future<void> close() async {
+    _recoveredAttachmentAdopter.cancelAll();
     await _recoveredAttachmentsSubscription?.cancel();
+    await _deletedSessionsSubscription?.cancel();
     await _messagesSubscription?.cancel();
     return super.close();
   }

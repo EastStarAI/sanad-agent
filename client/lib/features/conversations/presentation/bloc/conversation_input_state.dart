@@ -116,6 +116,10 @@ class DraftAttachment extends Equatable {
   int get sizeBytes => bytes.length;
   bool get isImage => RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(name);
 
+  /// A failed file with no bytes cannot be sent or retried: the rail names it
+  /// unavailable and Send/Enter explain that the user must remove it.
+  bool get isUnavailable => status == DraftAttachmentStatus.failed && bytes.isEmpty;
+
   DraftAttachment copyWith({
     DraftAttachmentStatus? status,
     String? error,

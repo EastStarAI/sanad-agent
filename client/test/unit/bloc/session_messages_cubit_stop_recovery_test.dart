@@ -1142,13 +1142,90 @@ void main() {
       conversationRepository.emitStopRecovery(recovery);
       final scope = ConversationInputCubit.draftScopeKey(deviceId: agent1.id, sessionId: session.id);
       await waitFor(
-        () => inputCubit.scopedDraftAttachments(scope).isNotEmpty,
+        () => inputCubit.scopedDraftAttachments(scope).any((attachment) => attachment.status == DraftAttachmentStatus.ready),
         reason: 'the recovered file reaches the draft scope',
       );
       final restored = inputCubit.scopedDraftAttachments(scope).single;
       expect(restored.name, 'photo.png');
       expect(restored.status, DraftAttachmentStatus.ready);
       expect(restored.bytes, bytes);
+
+      conversationRepository.emitStopRecovery(recovery);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(inputCubit.scopedDraftAttachments(scope), hasLength(1));
+    });
+
+    test('user_stop recovery hands its staged file to the composer scope once', () async {
+      final bytes = Uint8List.fromList([4, 5, 6]);
+      final loader = _FakeAttachmentMediaLoader()
+        ..bytesByMediaId['media-stop-1'] = bytes;
+      final inputCubit = ConversationInputCubit(
+        messagesCubit: messagesCubit,
+        attachmentMediaLoaderFor: (_) => loader,
+      );
+      addTearDown(inputCubit.close);
+      socket.autoCapabilitiesPayload = const {
+        'supports_attachments': true,
+      };
+      await capabilitiesStore.ensureFreshForAgent(agent1, force: true);
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      const stopRequestId = 'stop-cmd-files';
+      const ownerToken = 'stop-owner-files';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+      final recovery = StopDraftRecovery.fromJson({
+        'session_id': session.id,
+        'stop_request_id': stopRequestId,
+        'recovery_reason': 'user_stop',
+        'items': [
+          {
+            'request_id': 'steer-stop-1',
+            'source': 'pending_steer',
+            'text': 'Stopped with files',
+            'received_at': '2026-12-17T10:00:00.000Z',
+            'attachments': [
+              {
+                'attachment_id': 'attachment-stop-1',
+                'safe_name': 'notes.pdf',
+                'mime_type': 'application/pdf',
+                'kind': 'file',
+                'byte_size': bytes.length,
+                'media_id': 'media-stop-1',
+                'sha256': sha256.convert(bytes).toString(),
+              },
+            ],
+          },
+        ],
+      });
+      conversationRepository.emitStopRecovery(recovery);
+      final scope = ConversationInputCubit.draftScopeKey(deviceId: agent1.id, sessionId: session.id);
+      await waitFor(
+        () => inputCubit.scopedDraftAttachments(scope).any((attachment) => attachment.status == DraftAttachmentStatus.ready),
+        reason: 'the user_stop recovered file reaches the draft scope',
+      );
+      final restored = inputCubit.scopedDraftAttachments(scope).single;
+      expect(restored.name, 'notes.pdf');
+      expect(restored.status, DraftAttachmentStatus.ready);
+      expect(restored.bytes, bytes);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'user_stop acknowledgment',
+      );
+      expect(conversationRepository.acknowledgedStopRecoveries.single, {
+        'sessionId': session.id,
+        'stopRequestId': stopRequestId,
+        'claimantId': null,
+        'recoveryOwnerToken': ownerToken,
+      });
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'Stopped with files',
+      );
 
       conversationRepository.emitStopRecovery(recovery);
       await Future<void>.delayed(const Duration(milliseconds: 20));
