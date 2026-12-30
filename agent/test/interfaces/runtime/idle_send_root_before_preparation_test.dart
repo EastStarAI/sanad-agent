@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/capabilities/hooks/hook_command_runner.dart';
+import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
@@ -25,6 +26,8 @@ import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -784,7 +787,9 @@ void main() {
         await _waitFor(
           () =>
               _roots(harness, 'req-race-second').length == 1 &&
-              harness.runtime.findRestorableWorkItems(harness.sessionId).isEmpty,
+              harness.runtime
+                  .findRestorableWorkItems(harness.sessionId)
+                  .isEmpty,
           reason: 'restored queued send completed',
         );
         await _waitFor(
@@ -1295,6 +1300,83 @@ void main() {
       } finally {
         await restartedResponses?.dispose();
         restarted?.dispose();
+        await responses.dispose();
+        await harness.dispose();
+      }
+    },
+  );
+
+  test(
+    'delete conversation during slow preparation stops before the model request',
+    () async {
+      final adapter = _CapturingAdapter('DELETED_ANSWER');
+      final mcpEntered = Completer<void>();
+      final mcpRelease = Completer<void>();
+      final harness = await TurnTraceTestHarness.create(
+        adapter: adapter,
+        mcpServerCount: 1,
+        mcpDelay: Duration.zero,
+        mcpGate: () async {
+          if (!mcpEntered.isCompleted) mcpEntered.complete();
+          await mcpRelease.future;
+        },
+      );
+      final responses = _ResponseRecorder(harness.orchestrator);
+      try {
+        unawaited(
+          harness.orchestrator.handleEvent(
+            harness.buildEvent(
+              requestId: 'req-delete-prep',
+              message: 'delete during preparation',
+            ),
+          ),
+        );
+        await mcpEntered.future.timeout(const Duration(seconds: 5));
+        expect(_roots(harness, 'req-delete-prep'), hasLength(1));
+        expect(responses.userEchoes('req-delete-prep'), 1);
+        expect(adapter.calls, 0);
+
+        if (!getIt.isRegistered<AuthManager>()) {
+          getIt.registerSingleton<AuthManager>(AuthManager());
+        }
+        final bridge = SanadProtocolBridge();
+        final deleted = <Map<String, dynamic>>[];
+        await bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.deleteSession,
+            sessionId: harness.sessionId,
+            payload: const {'request_id': 'delete-during-prep'},
+          ),
+          (envelope) async => deleted.add(envelope),
+        );
+        expect(
+          deleted.single['event'],
+          equals(CanonicalEventTypes.sessionDeleted),
+        );
+        expect(harness.sessions.getSessionRecord(harness.sessionId), isNull);
+
+        mcpRelease.complete();
+        await _waitFor(
+          () => !harness.orchestrator.isSessionBusy(harness.sessionId),
+          reason: 'deleted session turn settles',
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(adapter.calls, 0);
+        expect(
+          responses.items.where(
+            (response) => response.message.role == MessageRole.assistant,
+          ),
+          isEmpty,
+        );
+      } finally {
+        if (!mcpRelease.isCompleted) mcpRelease.complete();
+        try {
+          await _waitFor(
+            () => !harness.orchestrator.isSessionBusy(harness.sessionId),
+            reason: 'cleanup turn settle',
+            attempts: 100,
+          );
+        } catch (_) {}
         await responses.dispose();
         await harness.dispose();
       }

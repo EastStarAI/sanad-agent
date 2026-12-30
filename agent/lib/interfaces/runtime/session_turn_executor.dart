@@ -252,7 +252,8 @@ class SessionTurnExecutor {
         generation: generation,
       );
       if (!isResume) {
-        final committedWithAdmission = precommittedRoot ??
+        final committedWithAdmission =
+            precommittedRoot ??
             (rootPrecommitted &&
                     existingRoot != null &&
                     existingRoot.metadata?['root_precommitted'] != true
@@ -398,6 +399,21 @@ class SessionTurnExecutor {
         startTitleOnce();
       }
 
+      bool beforeModelRequest() {
+        final activeWork = persistedState?.findActiveWorkItem(event.sessionId);
+        final owned =
+            ownsRun(owner) &&
+            sessionManager.getSessionRecord(event.sessionId) != null &&
+            (persistedState == null ||
+                owner.workItemId == null ||
+                (activeWork != null &&
+                    activeWork.workItemId == owner.workItemId &&
+                    (activeWork.state == SessionWorkState.running ||
+                        activeWork.state == SessionWorkState.resuming)));
+        if (!owned) stoppedCleanly = true;
+        return owned;
+      }
+
       final stream = isResume && !machineContinuation
           ? runtimeOrchestrator.resumeTurn(
               agentRunner: agentRunner,
@@ -406,6 +422,7 @@ class SessionTurnExecutor {
               onSteerContinuation: onSteerContinuation,
               onThoughtDelta: onThoughtDelta,
               onReasoningDelta: onReasoningDelta,
+              beforeModelRequest: beforeModelRequest,
             )
           : runtimeOrchestrator.streamTurn(
               agentRunner: agentRunner,
@@ -414,6 +431,7 @@ class SessionTurnExecutor {
               onSteerContinuation: onSteerContinuation,
               onThoughtDelta: onThoughtDelta,
               onReasoningDelta: onReasoningDelta,
+              beforeModelRequest: beforeModelRequest,
             );
 
       late StreamSubscription<String> runSubscription;

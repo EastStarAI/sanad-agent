@@ -447,7 +447,11 @@ retry. Runner construction happens inside `SessionTurnExecutor.runTurn`'s
 existing try/catch: a construction failure keeps the visible root, cancels the
 owned work item, and closes the turn with the existing typed `turn_failed`
 response. Stop while preparation is held leaves the stored root in place, sends
-no model request, and emits the ordinary stopped outcome. The released provider request bytes
+no model request, and emits the ordinary stopped outcome. Right before the
+first model request, the executor checks run ownership, the session row, and
+the running/resuming work item once; a conversation deleted during preparation
+ends quietly like a stopped turn with no provider request and no error
+response. The released provider request bytes
 remain pinned to the pre-change main baseline in
 `agent/test/interfaces/runtime/fixtures/idle_send_request_main_baseline.json`
 by `agent/test/interfaces/runtime/idle_send_root_before_preparation_test.dart`.
