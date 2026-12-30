@@ -22,6 +22,16 @@ class MessageHistoryIdentity {
   /// Origin kind of a machine-authored history entry. Only the background
   /// delivery service sets it; it is the `display_kind` precedent for a
   /// message that is not the user's words.
+  /// The typed mark of a streamed answer the user stopped: its partial text
+  /// is the reply of that turn, kept in history and shown in the conversation.
+  static const String stoppedKey = 'stopped';
+
+  /// The one short sentence the model reads after a stopped answer, so it
+  /// knows the reply ends there because the user stopped it, not because the
+  /// model finished.
+  static const String stoppedReplyModelNote =
+      '[The user stopped this reply here.]';
+
   static const String originKindKey = 'origin_kind';
   static const String backgroundResultOriginKind = 'background_result';
   static const String hookOriginKind = 'hook';
@@ -78,6 +88,11 @@ class MessageHistoryIdentity {
     final origin = message.metadata?[originKindKey]?.toString();
     return origin == backgroundResultOriginKind || origin == hookOriginKind;
   }
+
+  /// True for the partial answer a Stop stored with the typed stopped mark.
+  static bool isStoppedReply(Message message) =>
+      message.role == MessageRole.assistant &&
+      message.metadata?[stoppedKey] == true;
 
   /// True for a finished background task result entry.
   static bool isBackgroundResult(Message message) =>

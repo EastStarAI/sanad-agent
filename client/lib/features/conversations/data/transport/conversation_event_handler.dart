@@ -350,6 +350,7 @@ class ConversationEventHandler {
         requestId: requestId,
         executionRevision: (payload['execution_revision'] as num?)?.toInt(),
       );
+      _applyStoppedReply(payload, eventSessionId);
       return;
     }
 
@@ -422,6 +423,35 @@ class ConversationEventHandler {
         }
       }
     }
+  }
+
+  /// Renders the answer a user's Stop kept, carried by the same stop
+  /// acknowledgement, so every device shows the text that was already on
+  /// screen as a stopped reply without another request. An older Agent sends
+  /// no `stopped_reply` and nothing changes.
+  void _applyStoppedReply(
+    Map<String, dynamic> payload,
+    String? eventSessionId,
+  ) {
+    final raw = payload['stopped_reply'];
+    if (raw is! Map) return;
+    final reply = raw.cast<String, dynamic>();
+    final content = reply['content']?.toString() ?? '';
+    if (content.isEmpty) return;
+    final canonical = _mapper.mapLiveEvent({
+      'type': 'final_answer',
+      'content': content,
+      'status': 'done',
+      if (eventSessionId != null) 'session_id': eventSessionId,
+      if (reply['message_id'] != null) 'message_id': reply['message_id'],
+      if (reply['turn_id'] != null) 'turn_id': reply['turn_id'],
+      if (reply['run_id'] != null) 'run_id': reply['run_id'],
+      if (reply['model_step_id'] != null)
+        'model_step_id': reply['model_step_id'],
+      'timestamp': reply['timestamp'] ?? reply['created_at'],
+      'metadata': {...reply, 'stopped': true},
+    });
+    if (canonical != null) _conversationStore.apply(canonical);
   }
 
   void _requestPendingPermissionsRefresh(String sessionId) {

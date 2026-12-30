@@ -91,6 +91,10 @@
   "composerStopTooltip": "Stop response",
   "composerStoppingTooltip": "Stopping response",
   "stop": "Stop",
+  "replyStoppedHere": "You stopped the reply here",
+  "@replyStoppedHere": {
+    "description": "Quiet line under a reply the user stopped; the reply above is the part already shown."
+  },
   "sendToBackground": "Send to background",
   "cancelToolCall": "Cancel this tool call",
   "backgroundChipLabel": "Background",

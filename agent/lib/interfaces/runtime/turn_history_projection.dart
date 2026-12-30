@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/active_run.dart';
@@ -63,3 +64,64 @@ void persistPartialAnswer(String sessionId, ActiveRun activeRun) {
     ),
   ]);
 }
+
+/// Persists the streamed partial answer of a stopped run as one assistant
+/// message carrying the typed stopped mark, and returns the stored message so
+/// the stop acknowledgement names exactly that row.
+///
+/// The in-flight projection is memory-only and the stop releases it, so without
+/// this the text the user already read would be gone from history, from every
+/// device's conversation, and from the model's next request. Thinking text is
+/// never an answer, an empty projection stores nothing, and a step that already
+/// committed the same text is never stored twice.
+Message? persistStoppedPartialAnswer(String sessionId, ActiveRun activeRun) {
+  final sessionManager = getIt<SessionManager>();
+  final snapshot = sessionManager.getInFlightSnapshot(sessionId);
+  if (snapshot == null) return null;
+  // Same surface as the failed-run partial: the user-visible answer is the
+  // thought_stream projection, never the separate reasoning stream.
+  if (snapshot['type'] != CanonicalEventTypes.thoughtStream) return null;
+  if (snapshot['run_id']?.toString() != activeRun.runId) return null;
+  final content = snapshot['content'];
+  if (content is! String || content.trim().isEmpty) return null;
+  final modelStepId = snapshot['model_step_id']?.toString();
+  final history = sessionManager.getMessages(sessionId);
+  if (history.isNotEmpty &&
+      _alreadyCommittedAnswer(
+        history.last,
+        runId: activeRun.runId,
+        modelStepId: modelStepId,
+        content: content,
+      )) {
+    return null;
+  }
+  sessionManager.saveSessionHistory(sessionId, [
+    ...history,
+    Message(
+      role: MessageRole.assistant,
+      content: content,
+      metadata: {
+        MessageHistoryIdentity.stoppedKey: true,
+        'run_id': activeRun.runId,
+        'turn_id': ?activeRun.turnId,
+        if (modelStepId != null) 'model_step_id': modelStepId,
+      },
+    ),
+  ]);
+  final persisted = sessionManager.getMessages(sessionId);
+  return persisted.isEmpty ? null : persisted.last;
+}
+
+/// True when the model step already committed this exact answer, so a stop
+/// arriving after its commit keeps that row instead of storing a second copy.
+bool _alreadyCommittedAnswer(
+  Message last, {
+  required String runId,
+  required String? modelStepId,
+  required String content,
+}) =>
+    last.role == MessageRole.assistant &&
+    last.content == content &&
+    last.metadata?['run_id']?.toString() == runId &&
+    (modelStepId == null ||
+        last.metadata?['model_step_id']?.toString() == modelStepId);

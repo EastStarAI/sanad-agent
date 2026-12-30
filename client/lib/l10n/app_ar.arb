@@ -84,6 +84,7 @@
   "composerStopTooltip": "إيقاف الرد",
   "composerStoppingTooltip": "جارٍ إيقاف الرد",
   "stop": "إيقاف",
+  "replyStoppedHere": "أوقفتَ الرد هنا",
   "sendToBackground": "أرسل إلى الخلفية",
   "cancelToolCall": "إلغاء استدعاء الأداة",
   "backgroundChipLabel": "في الخلفية",

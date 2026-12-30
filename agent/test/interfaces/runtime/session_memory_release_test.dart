@@ -33,6 +33,7 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -49,13 +50,20 @@ class _RecordingAdapter implements LLMAdapter {
   /// Total characters the adapter streams for one turn.
   int answerChars = 0;
 
+  /// Characters of provider reasoning streamed before the answer.
+  int reasoningChars = 0;
+
   /// Characters per streamed delta; the whole answer is one delta when zero.
   int deltaChars = 0;
 
-  /// Blocks the stream after [gateAfterDeltas] deltas until released.
+  /// Blocks the stream after [gateAfterDeltas] deltas until released; zero
+  /// blocks before the first delta, so the answer has shown no text yet.
   Completer<void>? gate;
   int gateAfterDeltas = 0;
   int deltasEmitted = 0;
+
+  /// The provider history of the most recent request.
+  List<dynamic> lastStreamHistory = const [];
 
   String get expectedAnswer => 'A' * answerChars;
 
@@ -78,6 +86,22 @@ class _RecordingAdapter implements LLMAdapter {
   }) async* {
     calls++;
     deltasEmitted = 0;
+    lastStreamHistory = List<dynamic>.of(history);
+    if (gate != null && gateAfterDeltas == 0) {
+      await gate!.future;
+    }
+    if (reasoningChars > 0) {
+      deltasEmitted++;
+      yield AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          reasoning: 'R' * reasoningChars,
+        ),
+      );
+      if (gate != null && deltasEmitted == gateAfterDeltas) {
+        await gate!.future;
+      }
+    }
     final chunkChars = deltaChars <= 0 ? answerChars : deltaChars;
     final chunk = 'A' * chunkChars;
     var remaining = answerChars;
@@ -311,5 +335,158 @@ void main() {
     gate.complete();
     await waitForIdle(sessionId);
     expect(sessions.hasInFlightSnapshot(sessionId), isFalse);
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'stop keeps the part of the answer already shown as one stopped message '
+      'that survives reopening and reaches the model', () async {
+    adapter
+      ..answerChars = 8 * 512
+      ..deltaChars = 512;
+    final gate = Completer<void>();
+    adapter
+      ..gate = gate
+      ..gateAfterDeltas = 3;
+    const sessionId = 's-stopped-reply';
+    final responses = <GatewayResponse>[];
+    final subscription = orchestrator.responses.listen(responses.add);
+    addTearDown(subscription.cancel);
+
+    unawaited(runTurn(sessionId, 'req-stopped', 'question'));
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!sessions.hasInFlightSnapshot(sessionId) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    await orchestrator.requestStop(sessionId);
+    gate.complete();
+    await waitForIdle(sessionId);
+
+    final expected = 'A' * (3 * 512);
+    final stopped = responses.lastWhere(
+      (response) =>
+          response.message.metadata?['canonical_event_type'] == 'stopped',
+    );
+    final stoppedPayload = Map<String, dynamic>.from(
+      stopped.message.metadata!['canonical_payload'] as Map,
+    );
+    final stoppedReply = Map<String, dynamic>.from(
+      stoppedPayload['stopped_reply'] as Map,
+    );
+    expect(stoppedReply['content'], expected);
+    expect(stoppedReply['message_id'], isNotEmpty);
+
+    // Durable: a fresh read of the database after reopening holds exactly one
+    // assistant message, marked stopped and named by the acknowledgement.
+    final reopened = SessionDB.fromState(state);
+    final stored = reopened.getMessages(sessionId);
+    final assistants = stored
+        .where((message) => message.role == MessageRole.assistant)
+        .toList();
+    expect(
+      assistants,
+      hasLength(1),
+      reason: 'the streamed part is one assistant message, never a second copy',
+    );
+    expect(assistants.single.content, expected);
+    expect(assistants.single.metadata?['stopped'], isTrue);
+    expect(assistants.single.metadata?['run_id'], stopped.runId);
+    expect(
+      assistants.single.metadata?['message_id'],
+      stoppedReply['message_id'],
+    );
+
+    // The next turn's model history carries that text and the one short
+    // sentence telling the model the user stopped the answer there.
+    adapter
+      ..answerChars = 512
+      ..gate = null
+      ..reasoningChars = 0;
+    await runTurn(sessionId, 'req-after-stop', 'continue');
+    final carried = adapter.lastStreamHistory
+        .cast<Message>()
+        .firstWhere(
+          (message) =>
+              message.role == MessageRole.assistant &&
+              (message.content ?? '').contains('AAAA'),
+        );
+    expect(
+      carried.content,
+      '$expected\n\n[The user stopped this reply here.]',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('stop before any answer text stores no message and no mark', () async {
+    Future<Map<String, dynamic>?> stopSession(
+      String sessionId, {
+      required int reasoningChars,
+      required int gateAfterDeltas,
+    }) async {
+      adapter
+        ..answerChars = 512
+        ..deltaChars = 512
+        ..reasoningChars = reasoningChars;
+      final gate = Completer<void>();
+      adapter
+        ..gate = gate
+        ..gateAfterDeltas = gateAfterDeltas;
+      final responses = <GatewayResponse>[];
+      final subscription = orchestrator.responses.listen(responses.add);
+      addTearDown(subscription.cancel);
+
+      unawaited(runTurn(sessionId, 'req-empty-$sessionId', 'question'));
+      final callsBefore = adapter.calls;
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (adapter.calls == callsBefore &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      await orchestrator.requestStop(sessionId);
+      gate.complete();
+      await waitForIdle(sessionId);
+
+      final stoppedPayload = responses
+          .lastWhere(
+            (response) =>
+                response.message.metadata?['canonical_event_type'] == 'stopped',
+          )
+          .message
+          .metadata!['canonical_payload'] as Map;
+      return stoppedPayload['stopped_reply'] as Map<String, dynamic>?;
+    }
+
+    // Thinking text is never the answer: only the reasoning stream arrived.
+    const thinkingOnly = 's-stop-thinking-only';
+    final thinkingReply = await stopSession(
+      thinkingOnly,
+      reasoningChars: 256,
+      gateAfterDeltas: 1,
+    );
+    expect(thinkingReply, isNull);
+    expect(
+      sessions
+          .getMessages(thinkingOnly)
+          .where((message) => message.role == MessageRole.assistant),
+      isEmpty,
+      reason: 'thinking text is not stored as the answer',
+    );
+
+    // Nothing was shown yet: no empty message, no mark on nothing.
+    const nothingYet = 's-stop-nothing-yet';
+    final emptyReply = await stopSession(
+      nothingYet,
+      reasoningChars: 0,
+      gateAfterDeltas: 0,
+    );
+    expect(emptyReply, isNull);
+    expect(
+      sessions
+          .getMessages(nothingYet)
+          .where((message) => message.role == MessageRole.assistant),
+      isEmpty,
+    );
   }, timeout: const Timeout(Duration(minutes: 2)));
 }

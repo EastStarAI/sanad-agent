@@ -1,9 +1,11 @@
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/stop_recovery_outcome.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 /// Shapes the canonical events a session command answers with and hands them to
 /// the orchestrator's single response sink.
@@ -204,12 +206,17 @@ class SessionCommandOutcomePublisher {
   /// [keptRequestIds] names the pending cards the stop kept because the
   /// background still owns their call; it is omitted when empty so an ordinary
   /// stop payload stays byte-identical to the previous wire shape.
+  ///
+  /// [stoppedReply] is the assistant row a user's Stop stored for the part of
+  /// the answer already shown. The same acknowledgement names it, so every
+  /// device renders that text as the stopped reply without another request.
   void stopped({
     required String sessionId,
     String? runId,
     String? turnId,
     String? modelStepId,
     Set<String> keptRequestIds = const {},
+    Message? stoppedReply,
   }) {
     _emit(
       GatewayResponse(
@@ -226,6 +233,8 @@ class SessionCommandOutcomePublisher {
               'model_step_id': ?modelStepId,
               if (keptRequestIds.isNotEmpty)
                 'kept_request_ids': keptRequestIds.toList(),
+              if (stoppedReply != null)
+                'stopped_reply': _stoppedReplyPayload(stoppedReply),
             },
           },
         ),
@@ -236,6 +245,19 @@ class SessionCommandOutcomePublisher {
       ),
     );
   }
+
+  /// The wire projection of the stored stopped reply: the answer text plus the
+  /// identity every other history row carries, so the live row and the reloaded
+  /// one are the same message.
+  static Map<String, dynamic> _stoppedReplyPayload(Message message) => {
+    'content': message.content ?? '',
+    ...MessageHistoryIdentity.wireFields(message),
+    if (message.metadata?['run_id'] != null)
+      'run_id': message.metadata!['run_id'],
+    if (message.metadata?['model_step_id'] != null)
+      'model_step_id': message.metadata!['model_step_id'],
+    'timestamp': WireInstant.encode(DateTime.now()),
+  };
 
   /// Emits one canonical user-message row for a promoted root user message.
   void promotedUserMessage({

@@ -466,6 +466,10 @@ class SessionHistoryProjector {
         ),
         'session_id': sessionId,
         ...MessageHistoryIdentity.wireFields(message),
+        // The typed stopped mark of an answer the user stopped mid-stream; an
+        // older Client ignores it and shows the text as an ordinary reply.
+        if (meta?[MessageHistoryIdentity.stoppedKey] == true)
+          'metadata': {MessageHistoryIdentity.stoppedKey: true},
         if (meta != null) ...{
           if (meta['run_id'] != null) 'run_id': meta['run_id'],
           if (meta['model_step_id'] != null)
