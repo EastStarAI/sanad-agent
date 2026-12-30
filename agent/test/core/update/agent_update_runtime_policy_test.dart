@@ -127,16 +127,9 @@ void main() {
     String operatingSystem = 'linux',
     String architecture = 'x64',
     Future<bool> Function(String script)? replacementScheduler,
-  }) => AgentUpdateService(
-    currentVersion: '1.0.0',
-    executablePath: executable.path,
-    isSourceManaged: false,
-    manifestUri: Uri.parse('https://example.invalid/release-manifest.json'),
-    operatingSystem: operatingSystem,
-    architecture: architecture,
-    platformVerifier: (file, operatingSystem) async => true,
-    replacementScheduler: replacementScheduler,
-    client: MockClient((request) async {
+    Future<void> Function(Directory, Directory)? directoryRenamer,
+  }) {
+    MockClient client() => MockClient((request) async {
       if (request.url.path.endsWith('release-manifest.json')) {
         return http.Response(manifest, 200);
       }
@@ -144,8 +137,28 @@ void main() {
         return http.Response.bytes(runtimeBody, runtimeStatus);
       }
       return http.Response.bytes(agentBytes(), 200);
-    }),
-  );
+    });
+    return AgentUpdateService(
+      currentVersion: '1.0.0',
+      executablePath: executable.path,
+      isSourceManaged: false,
+      manifestUri: Uri.parse('https://example.invalid/release-manifest.json'),
+      operatingSystem: operatingSystem,
+      architecture: architecture,
+      platformVerifier: (file, operatingSystem) async => true,
+      replacementScheduler: replacementScheduler,
+      runtimeBundle: directoryRenamer == null
+          ? null
+          : AgentRuntimeBundle(
+              client: client(),
+              operatingSystem: operatingSystem,
+              architecture: architecture,
+              platformVerifier: (file, operatingSystem) async => true,
+              directoryRenamer: directoryRenamer,
+            ),
+      client: client(),
+    );
+  }
 
   Directory nativeRoot() => Directory('${workspace.path}/native');
 
@@ -306,6 +319,145 @@ void main() {
     expect(
       capturedScript,
       contains(r'Remove-Item -LiteralPath $runtimeFailureDetail -Force'),
+    );
+  });
+
+  test('a Windows retry swaps the verified runtime in and clears the marker',
+      () async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {
+        'sanad_whisper.dll': 'shim',
+        'sherpa/onnxruntime.dll': 'onnx',
+      },
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+      detail: 'the previous runtime was rejected',
+    );
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      operatingSystem: 'windows',
+      architecture: 'x64',
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.installed);
+    expect(
+      File('${live.path}/sherpa/onnxruntime.dll').readAsStringSync(),
+      'onnx',
+    );
+    expect(
+      Directory('${nativeRoot().path}/windows-x64.staged').existsSync(),
+      isFalse,
+    );
+    expect(
+      Directory('${nativeRoot().path}/windows-x64.rollback').existsSync(),
+      isFalse,
+    );
+    expect(NativeRuntimeInstall.read(nativeRoot()), isNull);
+    expect(NativeRuntimeInstall.readDetail(nativeRoot()), isNull);
+  });
+
+  test('a Windows retry refused by a locked runtime keeps the staged copy '
+      'and replaces the stale cause', () async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {
+        'sanad_whisper.dll': 'shim',
+        'sherpa/onnxruntime.dll': 'onnx',
+      },
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+      detail: 'the previous runtime was rejected',
+    );
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      operatingSystem: 'windows',
+      architecture: 'x64',
+      directoryRenamer: (from, to) async {
+        throw const FileSystemException('runtime library is in use');
+      },
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.replaceFailed);
+    final staged = Directory('${nativeRoot().path}/windows-x64.staged');
+    expect(File('${staged.path}/sanad_whisper.dll').readAsStringSync(), 'shim');
+    expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
+    expect(
+      NativeRuntimeInstall.read(nativeRoot()),
+      NativeRuntimeInstall.replaceFailed,
+    );
+    expect(
+      NativeRuntimeInstall.read(nativeRoot()),
+      isNot(NativeRuntimeInstall.layoutRejected),
+    );
+    expect(
+      NativeRuntimeInstall.readDetail(nativeRoot()),
+      isNot('the previous runtime was rejected'),
+    );
+  });
+
+  test('a failed Windows retry swap restores the old runtime', () async {
+    final runtime = runtimeArchive(
+      tag: 'windows-x64',
+      members: {'sanad_whisper.dll': 'shim'},
+    );
+    final live = Directory('${nativeRoot().path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    await NativeRuntimeInstall.record(
+      nativeRoot(),
+      NativeRuntimeInstall.layoutRejected,
+    );
+    final service = serviceFor(
+      manifest: manifestJson(
+        runtime: runtime,
+        platform: 'windows',
+        architecture: 'x64',
+      ),
+      runtimeBody: runtime.readAsBytesSync(),
+      operatingSystem: 'windows',
+      architecture: 'x64',
+      directoryRenamer: (from, to) async {
+        if (from.path.endsWith('.staged') && to.path == live.path) {
+          throw const FileSystemException('runtime library is in use');
+        }
+        await from.rename(to.path);
+      },
+    );
+
+    final result = await service.refreshRuntime();
+
+    expect(result.status, AgentRuntimeBundleStatus.replaceFailed);
+    expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
+    expect(Directory('${live.path}.rollback').existsSync(), isFalse);
+    expect(Directory('${live.path}.staged').existsSync(), isTrue);
+    expect(
+      NativeRuntimeInstall.read(nativeRoot()),
+      NativeRuntimeInstall.replaceFailed,
     );
   });
 }

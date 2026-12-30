@@ -407,10 +407,17 @@ class AgentUpdateService {
       );
     }
     final manifest = await _fetchManifest();
-    return _runtimeBundle.refresh(
+    final result = await _runtimeBundle.refresh(
       manifest: manifest,
       executablePath: executablePath,
     );
+    if (operatingSystem == 'windows' &&
+        result.status == AgentRuntimeBundleStatus.stagedForRestart) {
+      return _runtimeBundle.applyStagedRuntime(
+        executablePath: executablePath,
+      );
+    }
+    return result;
   }
 
   /// Appends the dictation consequence of a runtime outcome to a success

@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sanad_agent/core/update/agent_update_service.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
 import 'package:sanad_agent/infrastructure/stt/whispercpp_bindings.dart';
@@ -59,6 +63,7 @@ void main() {
     String? checkoutRoot,
     Future<void> Function()? runtimeInstaller,
     String? modelPath,
+    bool Function()? whisperRuntimeAvailable,
   }) {
     File('${home.path}/config.yaml').writeAsStringSync(
       modelPath == null
@@ -73,6 +78,7 @@ void main() {
       // Never inherit a process-wide working directory another suite may hold.
       checkoutRoot: checkoutRoot ?? workdir.path,
       runtimeInstaller: runtimeInstaller,
+      whisperRuntimeAvailable: whisperRuntimeAvailable,
     );
   }
 
@@ -429,6 +435,105 @@ void main() {
       service(nativeRuntimeRoot: nativeRoot.path).prepareNativeRuntime(),
       isFalse,
       reason: 'the caller must not be told a retry started',
+    );
+  });
+
+  test('the Windows retry swaps the staged runtime in and clears the reason',
+      () async {
+    final nativeRoot = Directory('${home.path}/native');
+    final live = Directory('${nativeRoot.path}/windows-x64')
+      ..createSync(recursive: true);
+    File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+    await NativeRuntimeInstall.record(
+      nativeRoot,
+      NativeRuntimeInstall.layoutRejected,
+      detail: 'the runtime archive contained an unexpected member.',
+    );
+    final staging = Directory(
+      '${workdir.path}/runtime-staging/native/windows-x64',
+    )..createSync(recursive: true);
+    File('${staging.path}/sanad_whisper.dll').writeAsStringSync('shim');
+    File('${staging.path}/sherpa/onnxruntime.dll')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('onnx');
+    final runtime = File('${workdir.path}/runtime.tar.gz');
+    final tar = Process.runSync('tar', [
+      '-czf',
+      runtime.path,
+      '-C',
+      '${workdir.path}/runtime-staging',
+      'native/windows-x64',
+    ]);
+    expect(tar.exitCode, 0, reason: '${tar.stderr}');
+    final manifest = jsonEncode(
+      ReleaseManifest(
+        schemaVersion: 1,
+        version: ReleaseVersion.parse('1.1.0'),
+        buildNumber: 2,
+        tag: 'v1.1.0',
+        commit: 'b' * 40,
+        channel: ReleaseChannel.stable,
+        repository: 'EastStarAI/sanad-agent',
+        artifacts: [
+          ReleaseArtifact(
+            component: 'agent-runtime',
+            platform: 'windows',
+            architecture: 'x64',
+            format: 'tar.gz',
+            filename: 'sanad-agent-runtime-1.1.0-windows-x64.tar.gz',
+            url: Uri.parse(
+              'https://github.com/EastStarAI/sanad-agent/releases/download/'
+              'v1.1.0/sanad-agent-runtime-1.1.0-windows-x64.tar.gz',
+            ),
+            sha256: await sha256OfFile(runtime),
+            size: runtime.lengthSync(),
+            public: true,
+            signatureType: 'github-attestation',
+          ),
+        ],
+      ).toJson(),
+    );
+    final modelDir = Directory('${workdir.path}/manual-model')
+      ..createSync(recursive: true);
+    File('${modelDir.path}/ggml-trial.bin').writeAsBytesSync([0, 0, 0, 0]);
+    final executable = File('${home.path}/sanad-agent')
+      ..writeAsStringSync('agent');
+    final dictation = service(
+      nativeRuntimeRoot: nativeRoot.path,
+      modelPath: modelDir.path,
+      whisperRuntimeAvailable: () => true,
+      runtimeInstaller: () => AgentUpdateService(
+        currentVersion: '1.0.0',
+        executablePath: executable.path,
+        isSourceManaged: false,
+        manifestUri: Uri.parse('https://example.invalid/release-manifest.json'),
+        operatingSystem: 'windows',
+        architecture: 'x64',
+        platformVerifier: (file, operatingSystem) async => true,
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('release-manifest.json')) {
+            return http.Response(manifest, 200);
+          }
+          return http.Response.bytes(runtime.readAsBytesSync(), 200);
+        }),
+      ).refreshRuntime(),
+    );
+
+    expect(dictation.readiness().reason, NativeRuntimeInstall.readinessReason);
+
+    expect(dictation.prepareNativeRuntime(), isTrue);
+    for (var attempt = 0;
+        attempt < 200 && !dictation.readiness().isReady;
+        attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    expect(dictation.readiness().isReady, isTrue);
+    expect(NativeRuntimeInstall.read(nativeRoot), isNull);
+    expect(NativeRuntimeInstall.readDetail(nativeRoot), isNull);
+    expect(
+      File('${live.path}/sherpa/onnxruntime.dll').readAsStringSync(),
+      'onnx',
     );
   });
 }
