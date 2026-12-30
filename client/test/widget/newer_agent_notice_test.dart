@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -74,6 +76,46 @@ class _TlsTrustFailedController implements LocalDaemonController {
     required String targetVersion,
     void Function(double progress)? onProgress,
   }) async => const AgentLifecycleResult(AgentLifecycleStatus.tlsTrustFailed);
+}
+
+/// A running older agent whose update fails; [runningVersion] is what the
+/// agent still reports afterwards (`null` when no agent runs at all).
+class _FailedUpdateController implements LocalDaemonController {
+  _FailedUpdateController({this.runningVersion = '1.0.16'});
+
+  final String? runningVersion;
+  int updateCalls = 0;
+  Completer<void>? updateGate;
+
+  @override
+  bool get ownsStoppedAgentLifecycle => true;
+  @override
+  bool get shouldAutoStart => true;
+  @override
+  bool isServiceInstalled() => true;
+  @override
+  Future<bool> isDaemonRunning() async => runningVersion != null;
+  @override
+  Future<Map<String, dynamic>?> getDaemonHealth() async => runningVersion == null ? null : {'version': runningVersion};
+  @override
+  Future<String?> getDaemonVersion() async => runningVersion;
+  @override
+  Future<bool> install() async => false;
+  @override
+  Future<bool> restartDaemon() async => false;
+  @override
+  Future<bool> startDaemon() async => false;
+  @override
+  Future<bool> stopDaemon() async => false;
+  @override
+  Future<AgentLifecycleResult> updateDaemon({
+    required String targetVersion,
+    void Function(double progress)? onProgress,
+  }) async {
+    updateCalls++;
+    await updateGate?.future;
+    return const AgentLifecycleResult(AgentLifecycleStatus.networkFailed);
+  }
 }
 
 Widget _app(Widget child, Locale locale) => MaterialApp(
@@ -215,6 +257,81 @@ void main() {
         await tester.pump();
 
         expect(find.byType(SnackBar), findsNothing);
+      });
+    }
+  });
+
+  group('failed startup update with the old agent still running', () {
+    late _FailedUpdateController failedController;
+
+    setUp(() async {
+      await GetIt.instance.reset();
+      failedController = _FailedUpdateController();
+      coordinator = DeviceConnectionCoordinator(
+        cloudSocketService: FakeSanadSocketService(hardwareId: 'device-1'),
+        localSocketService: _ReadySocket(),
+        currentDeviceId: 'device-1',
+        daemonController: failedController,
+        expectedVersion: '1.0.23',
+      );
+    });
+
+    tearDown(() async {
+      await GetIt.instance.reset();
+      coordinator.dispose();
+    });
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      testWidgets('shows one notice naming the running version, and retry starts one update ($locale)', (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(_app(LocalAgentLifecycleNotice(coordinator: coordinator), locale));
+        expect(find.byKey(const Key('local_agent_update_failed_notice')), findsNothing);
+
+        await coordinator.checkAndStartLocalDaemon();
+        await tester.pumpAndSettle();
+
+        final l10n = await AppLocalizations.delegate.load(locale);
+        expect(find.byKey(const Key('local_agent_update_failed_notice')), findsOneWidget);
+        expect(find.text(l10n.agentUpdateFailedRunningVersion('1.0.16')), findsOneWidget);
+        expect(failedController.updateCalls, 1);
+
+        // One tap starts the existing startup update under its busy state;
+        // a second tap while it runs starts nothing more.
+        failedController.updateGate = Completer<void>();
+        await tester.tap(find.byKey(const Key('local_agent_update_retry_button')));
+        await tester.pump();
+        expect(failedController.updateCalls, 2);
+        final retry = tester.widget<TextButton>(find.byKey(const Key('local_agent_update_retry_button')));
+        expect(retry.onPressed, isNull, reason: 'busy while the retry update runs');
+        await tester.tap(find.byKey(const Key('local_agent_update_retry_button')), warnIfMissed: false);
+        expect(failedController.updateCalls, 2);
+
+        failedController.updateGate!.complete();
+        failedController.updateGate = null;
+        await tester.pumpAndSettle();
+        expect(failedController.updateCalls, 2);
+      });
+
+      testWidgets('shows nothing when no agent runs after the failed update ($locale)', (tester) async {
+        await GetIt.instance.reset();
+        final stoppedController = _FailedUpdateController(runningVersion: null);
+        coordinator.dispose();
+        coordinator = DeviceConnectionCoordinator(
+          cloudSocketService: FakeSanadSocketService(hardwareId: 'device-1'),
+          localSocketService: _ReadySocket(),
+          currentDeviceId: 'device-1',
+          daemonController: stoppedController,
+          expectedVersion: '1.0.23',
+        );
+
+        await tester.pumpWidget(_app(LocalAgentLifecycleNotice(coordinator: coordinator), locale));
+        await coordinator.checkAndStartLocalDaemon();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('local_agent_update_failed_notice')), findsNothing);
       });
     }
   });

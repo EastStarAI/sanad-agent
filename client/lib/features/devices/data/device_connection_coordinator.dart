@@ -53,6 +53,7 @@ class DeviceConnectionCoordinator {
   Future<void>? _localConnectionFuture;
   Future<bool>? _localDaemonCheck;
   AgentLifecycleResult? _localAgentLifecycle;
+  bool _isUpdatingLocalAgent = false;
   bool _localDaemonCheckForced = false;
   final Set<String> _cloudInterestDeviceIds = {};
   String? _lastPublishedCloudInterestSignature;
@@ -132,11 +133,44 @@ class DeviceConnectionCoordinator {
   /// The most recent local agent lifecycle result, for Settings and notices.
   AgentLifecycleResult? get localAgentLifecycle => _localAgentLifecycle;
 
+  /// The target version while a pairing update is in flight, else `null`.
+  ///
+  /// Startup surfaces (the splash) name this version instead of reporting a
+  /// generic gateway check for the whole pairing window.
+  String? get updatingLocalAgentTargetVersion {
+    final version = expectedVersion.trim();
+    return _isUpdatingLocalAgent && version.isNotEmpty ? version : null;
+  }
+
+  bool get isUpdatingLocalAgent => _isUpdatingLocalAgent;
+
   Future<bool> _pairLocalAgent() async {
-    final result = await _serviceManager.updateDaemon(targetVersion: expectedVersion);
-    _localAgentLifecycle = result;
+    _isUpdatingLocalAgent = true;
     _emitChange();
-    return result.isSuccess;
+    try {
+      var result = await _serviceManager.updateDaemon(targetVersion: expectedVersion);
+      if (!result.isSuccess && result.agentVersion == null) {
+        // Name the version the old agent is still running so callers can
+        // tell a usable old agent from no agent at all. The probe is the
+        // controller's own bounded health read.
+        String? runningVersion;
+        try {
+          runningVersion = await _serviceManager.getDaemonVersion();
+        } catch (_) {}
+        if (runningVersion != null && runningVersion.isNotEmpty) {
+          result = AgentLifecycleResult(
+            result.status,
+            message: result.message,
+            agentVersion: runningVersion,
+          );
+        }
+      }
+      _localAgentLifecycle = result;
+      return result.isSuccess;
+    } finally {
+      _isUpdatingLocalAgent = false;
+      _emitChange();
+    }
   }
 
   /// Ensures the local agent runs at [expectedVersion] when allowed.
