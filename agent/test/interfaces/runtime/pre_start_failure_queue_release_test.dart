@@ -701,6 +701,52 @@ void main() {
       expect(storedHooks(sessionId), isNull);
     });
 
+    test('a compaction reserved after the first check is refused at the '
+        'serialized recheck, writing nothing', () async {
+      const sessionId = 's-hooks-recheck';
+      await createSession(sessionId);
+      // Hold the per-session chain so the Send classifies idle first, then
+      // park it at the serialized admission decision while a manual
+      // compaction reserves the conversation.
+      final gate = Completer<void>();
+      final hold = orchestrator.stopCoordinatorForTesting
+          .serializeSessionOperation<void>(sessionId, () => gate.future);
+      final send = orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-recheck',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(validDocument),
+        ),
+      );
+      await waitUntil(
+        () => classifications('req-hooks-recheck').contains('think'),
+        timeout: const Duration(seconds: 5),
+      );
+      orchestrator.debugEnterCompactionBarrier(sessionId);
+      gate.complete();
+      await hold;
+      await send;
+      orchestrator.debugExitCompactionBarrier(sessionId);
+
+      final refused = await terminalFor('req-hooks-recheck');
+      expect(
+        refused.message.metadata?['error_code'],
+        'conversation_hooks_busy',
+      );
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-hooks-recheck'),
+        isNull,
+      );
+      expect(
+        SessionMessageRepository(state).getMessages(sessionId),
+        isEmpty,
+        reason: 'nothing is written for a refused turn',
+      );
+      expect(storedHooks(sessionId), isNull);
+    });
+
     test('a restored queued row cannot re-install hooks from its stored '
         'event metadata', () async {
       const sessionId = 's-hooks-restore';

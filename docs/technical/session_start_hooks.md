@@ -201,8 +201,9 @@ Contract constants (Task 720, recorded before implementation):
   is inert. The ingress key exists only on the turn and is taken out at
   admission. Creation stores it; a later `--session` run without
   `--settings` keeps it, with `--settings` replaces it before the stream
-  starts, and `{"hooks": {}}` clears the row. Deleting the conversation
-  removes the row in the same savepoint; forking copies no row, so a fork
+  starts, and `{"hooks": {}}` clears the row. The row is tied to the
+  session by a cascading foreign key, so deletion through any path
+  removes it; forking copies no row, so a fork
   starts with no conversation hooks; an Agent restart reads it back. The
   once-per-process startup/resume gate is not reset by a change: a changed
   document applies at the next matching event.

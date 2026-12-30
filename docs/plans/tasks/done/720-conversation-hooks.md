@@ -185,6 +185,15 @@ no redirect; loopback check unchanged). Finding 4 (already-saved nested
 envelope projecting commands) is rejected: no released build ever stored
 such an envelope, so no scrubbing is built for pre-existing rows.
 
+Round 4 (Decision 742, two repairs only): the hooks row now carries a
+cascading foreign key to `sessions(session_id)` (foreign keys are ON;
+admission only writes after the session row exists), so the normal
+AttachmentStore deletion path removes it too and the explicit delete in
+the session repository was removed. A `--settings` turn whose compaction
+reserved after the first check is now refused at the serialized
+admission recheck as well, writing nothing. The alias-pinning and
+single-read findings were rejected by the decision: no code.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

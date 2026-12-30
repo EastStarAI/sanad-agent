@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/conversation_hooks_repository.dart';
 import 'package:sanad_agent/evolution/db/session_message_repository.dart';
@@ -116,6 +117,44 @@ void main() {
     sessions.deleteSession('hooks-session');
     expect(hooks.documentFor('hooks-session'), isNull);
     expect(sessions.getSessionRecord('hooks-session'), isNull);
+  });
+
+  test('the row cascades when the session is deleted the normal way '
+      '(AttachmentStore)', () {
+    final state = AgentStateDatabase.inMemory();
+    addTearDown(state.dispose);
+    // The cascade is only real while foreign keys are enforced.
+    expect(
+      state.db.select('PRAGMA foreign_keys').single['foreign_keys'],
+      1,
+    );
+    final cascade = state.db
+        .select('PRAGMA foreign_key_list(conversation_hooks)')
+        .single;
+    expect(cascade['table'], 'sessions');
+    expect(cascade['on_delete'], 'CASCADE');
+
+    final hooks = ConversationHooksRepository(state);
+    final sessions = SessionRepository(state, SessionMessageRepository(state));
+    sessions.saveSession(
+      SessionState(
+        sessionId: 'hooks-cascade',
+        model: 'model-1',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    hooks.replace('hooks-cascade', document);
+    expect(hooks.documentFor('hooks-cascade'), document);
+
+    final attachments = AttachmentStore(
+      state,
+      stateHome: Directory.systemTemp.createTempSync('sanad-hooks-att-').path,
+    );
+    attachments.deleteSessionSync('hooks-cascade');
+
+    expect(sessions.getSessionRecord('hooks-cascade'), isNull);
+    expect(hooks.documentFor('hooks-cascade'), isNull);
   });
 
   test('a second open is a schema no-op', () {

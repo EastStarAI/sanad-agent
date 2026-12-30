@@ -479,11 +479,6 @@ class SessionRepository {
         [sessionId],
       );
       _db.execute('DELETE FROM sessions WHERE session_id = ?', [sessionId]);
-      // Task 720: the conversation's hooks row dies with the session, in
-      // the same savepoint. Forks never copy it (no row is created there).
-      _db.execute('DELETE FROM conversation_hooks WHERE session_id = ?', [
-        sessionId,
-      ]);
       // Checkpoints have no foreign key to the session, so they are removed
       // explicitly in the same savepoint: none may outlive its session.
       SuspendedCheckpointRepository.deleteAllForSession(_db, sessionId);
