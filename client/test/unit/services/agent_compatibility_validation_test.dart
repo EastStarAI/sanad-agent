@@ -74,6 +74,7 @@ void main() {
     Future<Map<String, dynamic>?> Function()? health,
     LocalGatewayHttpClient? gatewayClient,
     List<Duration>? targetVersionProbeDelays,
+    List<Duration>? legacyWindowsSwapProbeDelays,
   }) {
     return StandaloneDaemonController(
       sanadHomePath: tempHome.path,
@@ -86,6 +87,9 @@ void main() {
       gatewayClient: gatewayClient,
       targetVersionProbeDelays:
           targetVersionProbeDelays ?? LocalDaemonController.defaultTargetVersionProbeDelays,
+      legacyWindowsSwapProbeDelays:
+          legacyWindowsSwapProbeDelays ??
+          LocalDaemonController.defaultLegacyWindowsSwapProbeDelays,
     );
   }
 
@@ -508,11 +512,13 @@ void main() {
       required Future<Map<String, dynamic>?> Function() health,
       required LocalGatewayHttpClient gatewayClient,
       List<Duration> targetVersionProbeDelays = const [],
+      List<Duration>? legacyWindowsSwapProbeDelays,
     }) => controllerFor(
       cli,
       health: health,
       gatewayClient: gatewayClient,
       targetVersionProbeDelays: targetVersionProbeDelays,
+      legacyWindowsSwapProbeDelays: legacyWindowsSwapProbeDelays,
     );
 
     _ScriptedGatewayClient restartRequiredGateway() => _ScriptedGatewayClient((uri) async {
@@ -625,6 +631,11 @@ void main() {
         cli.calls.where((call) => call.length == 2 && call[0] == 'service' && call[1] == 'start'),
         hasLength(1),
       );
+      expect(
+        cli.calls.where((call) => call.length == 1 && call.single == '--version'),
+        hasLength(1),
+        reason: 'non-Windows timing does not add the legacy Windows wait',
+      );
     });
 
     test('does not delete or rename files while the replacement lock is held', () async {
@@ -657,6 +668,204 @@ void main() {
       expect(cli.calls, isEmpty, reason: 'no probe or start while the replacement is active');
       expect(executable.readAsStringSync(), 'agent 1.0.17');
       expect(rollback.existsSync(), isTrue);
+    });
+
+    test('Windows ignores a stale result file and waits out the old swap loop before restoring', () async {
+      final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+        ..writeAsStringSync('agent 1.0.15');
+      final rollback = File('${binary.path}.rollback')
+        ..writeAsStringSync('agent 1.0.14');
+      File('${binary.path}.update-result.json').writeAsStringSync(
+        '{"status":"replacement_failed","message":"stale","updated_at":"2020-01-01T00:00:00.000Z"}',
+      );
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+      }
+      final windowsController = controllerFor(
+        cli,
+        platform: 'windows',
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+        targetVersionProbeDelays: const [],
+        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+      );
+
+      final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.rollbackCompleted);
+      expect(binary.readAsStringSync(), 'agent 1.0.14');
+      expect(rollback.existsSync(), isFalse);
+      expect(
+        cli.calls.where((call) => call.length == 1 && call.single == '--version'),
+        hasLength(greaterThanOrEqualTo(3)),
+        reason: 'the legacy wait polled the installed executable',
+      );
+    });
+
+    test('Windows treats a result from this update as finished before the legacy wait', () async {
+      final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+        ..writeAsStringSync('agent 1.0.15');
+      File('${binary.path}.rollback').writeAsStringSync('agent 1.0.14');
+      File('${binary.path}.update-result.json').writeAsStringSync(
+        '{"status":"replacement_failed","message":"current","updated_at":"${DateTime.now().toUtc().add(const Duration(minutes: 2)).toIso8601String()}"}',
+      );
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+      }
+      final windowsController = controllerFor(
+        cli,
+        platform: 'windows',
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+        targetVersionProbeDelays: const [],
+        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+      );
+
+      final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.rollbackCompleted);
+      expect(binary.readAsStringSync(), 'agent 1.0.14');
+      expect(
+        cli.calls.where((call) => call.length == 1 && call.single == '--version'),
+        hasLength(1),
+        reason: 'a result for this update proves the worker finished',
+      );
+    });
+
+    test('a held lock wins over a result file and guards the legacy wait', () async {
+      final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+        ..writeAsStringSync('agent 1.0.15');
+      final rollback = File('${binary.path}.rollback')
+        ..writeAsStringSync('agent 1.0.14');
+      File('${binary.path}.update-result.json').writeAsStringSync(
+        '{"status":"replacement_failed","message":"current","updated_at":"${DateTime.now().toUtc().add(const Duration(minutes: 2)).toIso8601String()}"}',
+      );
+      final lock = File('${binary.path}.update.lock')..writeAsStringSync('');
+      final holder = await _holdExclusiveLock(lock, tempHome);
+      addTearDown(() async {
+        try {
+          await holder.stdin.close();
+        } catch (_) {}
+        await holder.exitCode.timeout(const Duration(seconds: 10));
+      });
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+      }
+      final windowsController = controllerFor(
+        cli,
+        platform: 'windows',
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+        targetVersionProbeDelays: const [],
+        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+      );
+
+      final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.healthFailed);
+      expect(cli.calls, isEmpty);
+      expect(binary.readAsStringSync(), 'agent 1.0.15');
+      expect(rollback.existsSync(), isTrue);
+    });
+
+    test('Windows starts the installed executable as soon as it is the target version during the wait', () async {
+      final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+        ..writeAsStringSync('agent 1.0.15');
+      final rollback = File('${binary.path}.rollback')
+        ..writeAsStringSync('agent 1.0.14');
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        if (healthCalls == 1) return {'status': 'ok', 'version': '1.0.15'};
+        if (healthCalls == 3) {
+          cli.version = '1.0.17';
+          return null;
+        }
+        return cli.started ? {'status': 'ok', 'version': '1.0.17'} : null;
+      }
+      final windowsController = controllerFor(
+        cli,
+        platform: 'windows',
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+        targetVersionProbeDelays: const [],
+        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+      );
+
+      final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.ready);
+      expect(cli.started, isTrue);
+      expect(rollback.existsSync(), isTrue, reason: 'no restore during the legacy wait');
+    });
+
+    test('Windows waits for late target health without restoring', () async {
+      final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+        ..writeAsStringSync('agent 1.0.15');
+      final rollback = File('${binary.path}.rollback')
+        ..writeAsStringSync('agent 1.0.14');
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        if (healthCalls == 1) return {'status': 'ok', 'version': '1.0.15'};
+        if (healthCalls == 4) return {'status': 'ok', 'version': '1.0.17'};
+        return null;
+      }
+      final windowsController = controllerFor(
+        cli,
+        platform: 'windows',
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+        targetVersionProbeDelays: const [],
+        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero, Duration.zero],
+      );
+
+      final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.ready);
+      expect(cli.started, isFalse);
+      expect(binary.readAsStringSync(), 'agent 1.0.15');
+      expect(rollback.existsSync(), isTrue);
+    });
+
+    test('starts an intact installed executable when no rollback file exists', () async {
+      final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+        ..writeAsStringSync('agent 1.0.15');
+      final cli = FakeAgentCli('1.0.15');
+      var healthCalls = 0;
+      Future<Map<String, dynamic>?> health() async {
+        healthCalls++;
+        return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+      }
+      final windowsController = controllerFor(
+        cli,
+        platform: 'windows',
+        health: health,
+        gatewayClient: restartRequiredGateway(),
+        targetVersionProbeDelays: const [],
+        legacyWindowsSwapProbeDelays: const [Duration.zero],
+      );
+
+      final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+      expect(result.status, AgentLifecycleStatus.healthFailed);
+      expect(cli.started, isTrue, reason: 'the user is never left without an Agent');
+      expect(
+        cli.calls.where((call) => call.length == 2 && call[0] == 'service' && call[1] == 'start'),
+        hasLength(1),
+      );
+      expect(binary.readAsStringSync(), 'agent 1.0.15');
     });
   });
 

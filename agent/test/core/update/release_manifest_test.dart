@@ -795,6 +795,8 @@ void main() {
           isSourceManaged: false,
           operatingSystem: 'windows',
           architecture: 'x64',
+          sanadHome: "C:\\Users\\O'Brien\\Sanad Home",
+          serviceInstance: "qa'instance",
           windowsReplacementStarter: (name, arguments) async {
             launcher = name;
             launcherArguments = arguments;
@@ -812,6 +814,11 @@ void main() {
         );
 
         expect(await service.scheduleWindowsReplacement(result), isTrue);
+        expect(
+          File('${staged.path}.replacement-go').existsSync(),
+          isTrue,
+          reason: 'the go signal is written only after accepting the schedule',
+        );
         expect(launcher, 'powershell.exe');
         expect(
           launcherArguments,
@@ -868,6 +875,11 @@ void main() {
           );
 
           expect(await service.scheduleWindowsReplacement(result), isFalse);
+          expect(
+            File('${staged.path}.replacement-go').existsSync(),
+            isFalse,
+            reason: 'a failed schedule never writes the go signal',
+          );
           final resultFile = File('${executable.path}.update-result.json');
           expect(
             jsonDecode(resultFile.readAsStringSync())['status'],
@@ -880,6 +892,102 @@ void main() {
           );
           expect(executable.readAsStringSync(), 'running');
         }
+      },
+    );
+
+    test(
+      'writes the Windows replacement script with a UTF-8 BOM for non-ASCII paths',
+      () async {
+        final unicodeDirectory = Directory(
+          '${temporaryDirectory.path}/Sanad Üser 测试/bin',
+        )..createSync(recursive: true);
+        final executable = File('${unicodeDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        final service = AgentUpdateService(
+          currentVersion: '1.0.0',
+          executablePath: executable.path,
+          isSourceManaged: false,
+          operatingSystem: 'windows',
+          architecture: 'x64',
+          sanadHome: '${unicodeDirectory.path}/Sanad Üser',
+          serviceInstance: '',
+          windowsReplacementStarter: (name, arguments) async {
+            File(
+              '${staged.path}.replacement-ready',
+            ).writeAsStringSync('accepted');
+            return 0;
+          },
+        );
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        final scriptBytes = File(
+          '${staged.path}.replace.ps1',
+        ).readAsBytesSync();
+        expect(scriptBytes.sublist(0, 3), [0xEF, 0xBB, 0xBF]);
+        final scriptText = utf8.decode(scriptBytes.sublist(3));
+        expect(scriptText, contains(executable.path));
+        expect(scriptText, contains('${unicodeDirectory.path}/Sanad Üser'));
+        expect(scriptText, isNot(contains('\uFFFD')));
+      },
+    );
+
+    test(
+      'passes the effective Home and service instance into both Windows service installs',
+      () async {
+        final executable = File('${temporaryDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        var receivedScript = '';
+        final service = AgentUpdateService(
+          currentVersion: '1.0.0',
+          executablePath: executable.path,
+          isSourceManaged: false,
+          operatingSystem: 'windows',
+          architecture: 'x64',
+          sanadHome: "C:\\Users\\O'Brien\\Sanad Home",
+          serviceInstance: "qa'instance",
+          replacementScheduler: (script) async {
+            receivedScript = script;
+            return true;
+          },
+        );
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        expect(
+          receivedScript,
+          contains(r"$env:SANAD_HOME = 'C:\Users\O''Brien\Sanad Home'"),
+        );
+        expect(
+          receivedScript,
+          contains(r"$env:SANAD_SERVICE_INSTANCE = 'qa''instance'"),
+        );
+        final installs = RegExp(
+          r'&\s*\$target\s+service install',
+        ).allMatches(receivedScript).map((match) => match.start).toList();
+        expect(installs, hasLength(2));
+        final homeAssignment = receivedScript.indexOf(r'$env:SANAD_HOME = ');
+        final instanceAssignment = receivedScript.indexOf(
+          r'$env:SANAD_SERVICE_INSTANCE = ',
+        );
+        expect(homeAssignment, lessThan(installs.first));
+        expect(instanceAssignment, lessThan(installs.first));
+        expect(homeAssignment, lessThan(installs.last));
+        expect(instanceAssignment, lessThan(installs.last));
       },
     );
 
@@ -916,6 +1024,21 @@ void main() {
         expect(script, contains(r'$lockPath = "$target.update.lock"'));
         expect(script, contains('[System.IO.File]::Open'));
         expect(script, contains(r'Set-Content -LiteralPath $readyMarker'));
+        expect(script, isNot(contains(r'Test-Path $')));
+        expect(script, contains(r'$goMarker = "$staged.replacement-go"'));
+        final readyIndex = script.indexOf(r'Set-Content -LiteralPath $readyMarker');
+        final goWaitIndex = script.indexOf(
+          r'-not (Test-Path -LiteralPath $goMarker)',
+        );
+        final swapLoopIndex = script.indexOf(
+          r'$deadline = (Get-Date).AddSeconds(120)',
+        );
+        final backupMoveIndex = script.indexOf(
+          r'Move-Item -LiteralPath $target -Destination $backup',
+        );
+        expect(goWaitIndex, greaterThan(readyIndex));
+        expect(goWaitIndex, lessThan(swapLoopIndex));
+        expect(goWaitIndex, lessThan(backupMoveIndex));
         expect(script, contains("Write-UpdateResult 'started'"));
         expect(script, contains("Write-UpdateResult 'rollback_completed'"));
         expect(script, contains(r'Remove-Item -LiteralPath $staged -Force'));
@@ -944,7 +1067,7 @@ void main() {
         expect(
           script,
           contains(
-            r"Join-Path (Split-Path -Parent $runtimeTarget) '.runtime-install-failed'",
+            r"Join-Path (Split-Path -LiteralPath $runtimeTarget -Parent) '.runtime-install-failed'",
           ),
         );
         expect(

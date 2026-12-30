@@ -4,6 +4,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/setup/service_manager.dart';
 import 'package:sanad_release_contract/release_contract.dart';
 
@@ -122,6 +123,8 @@ class AgentUpdateService {
     Future<bool> Function(String script)? replacementScheduler,
     Future<int> Function(String executable, List<String> arguments)?
         windowsReplacementStarter,
+    String? sanadHome,
+    String? serviceInstance,
     Uri? artifactMirrorUri,
     AgentRuntimeBundle? runtimeBundle,
   }) : _client = client ?? http.Client(),
@@ -132,6 +135,8 @@ class AgentUpdateService {
        _detailedPlatformVerifier = detailedPlatformVerifier,
        _replacementScheduler = replacementScheduler,
        _windowsReplacementStarter = windowsReplacementStarter,
+       _sanadHome = sanadHome,
+       _serviceInstance = serviceInstance,
        _runtimeBundle =
            runtimeBundle ??
            AgentRuntimeBundle(
@@ -160,6 +165,8 @@ class AgentUpdateService {
   final Future<bool> Function(String script)? _replacementScheduler;
   final Future<int> Function(String executable, List<String> arguments)?
       _windowsReplacementStarter;
+  final String? _sanadHome;
+  final String? _serviceInstance;
   final AgentRuntimeBundle _runtimeBundle;
   final Uri? _artifactMirrorUri;
 
@@ -589,6 +596,9 @@ class AgentUpdateService {
     if (stagedPath == null || operatingSystem != 'windows') return false;
     final escapedExecutable = executablePath.replaceAll("'", "''");
     final escapedStaged = stagedPath.replaceAll("'", "''");
+    final escapedSanadHome = (_sanadHome ?? getSanadHome()).replaceAll("'", "''");
+    final escapedServiceInstance = (_serviceInstance ?? ServiceManager.serviceInstance)
+        .replaceAll("'", "''");
     final runtimeStaged = result.runtimeStagedPath;
     final escapedRuntimeStaged = (runtimeStaged ?? '').replaceAll("'", "''");
     // The staged directory is `<exe dir>/native/<tag>.staged`; the installed
@@ -601,6 +611,8 @@ class AgentUpdateService {
       staged: escapedStaged,
       runtimeStaged: escapedRuntimeStaged,
       runtimeTarget: escapedRuntimeTarget,
+      sanadHome: escapedSanadHome,
+      serviceInstance: escapedServiceInstance,
     );
     final scheduler = _replacementScheduler;
     if (scheduler != null) {
@@ -609,9 +621,14 @@ class AgentUpdateService {
       return accepted;
     }
     final readyMarker = File('$stagedPath.replacement-ready');
+    final goMarker = File('$stagedPath.replacement-go');
     final scriptFile = File('$stagedPath.replace.ps1');
     await _deleteIfPresent(readyMarker);
-    await scriptFile.writeAsString(script, flush: true);
+    await _deleteIfPresent(goMarker);
+    await scriptFile.writeAsBytes(
+      <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(script)],
+      flush: true,
+    );
     try {
       // WMI creates the script outside this process's launcher job, so the
       // replacement survives the old Agent exiting.
@@ -639,6 +656,7 @@ class AgentUpdateService {
         for (var attempt = 0; attempt < 40; attempt++) {
           if (await readyMarker.exists()) {
             await _deleteIfPresent(readyMarker);
+            await goMarker.writeAsString('go', flush: true);
             return true;
           }
           await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -656,6 +674,7 @@ class AgentUpdateService {
       );
     }
     await _deleteIfPresent(readyMarker);
+    await _deleteIfPresent(goMarker);
     await _deleteIfPresent(scriptFile);
     await _deleteIfPresent(File(stagedPath));
     return false;
@@ -770,6 +789,8 @@ class AgentUpdateService {
     required String staged,
     String runtimeStaged = '',
     String runtimeTarget = '',
+    String sanadHome = '',
+    String serviceInstance = '',
   }) =>
       r'''
 $ErrorActionPreference = 'Stop'
@@ -777,21 +798,24 @@ $target = '__TARGET__'
 $staged = '__STAGED__'
 $runtimeStaged = '__RUNTIME_STAGED__'
 $runtimeTarget = '__RUNTIME_TARGET__'
+$env:SANAD_HOME = '__SANAD_HOME__'
+$env:SANAD_SERVICE_INSTANCE = '__SERVICE_INSTANCE__'
 $runtimeRollback = "$runtimeTarget.rollback"
 $runtimeFailureMarker = ''
 if ($runtimeTarget -ne '') {
-  $runtimeFailureMarker = Join-Path (Split-Path -Parent $runtimeTarget) '.runtime-install-failed'
+  $runtimeFailureMarker = Join-Path (Split-Path -LiteralPath $runtimeTarget -Parent) '.runtime-install-failed'
 }
 $runtimeFailureDetail = "$runtimeFailureMarker.detail"
 $backup = "$target.rollback"
 $readyMarker = "$staged.replacement-ready"
+$goMarker = "$staged.replacement-go"
 $resultPath = "$target.update-result.json"
 $lockPath = "$target.update.lock"
 $scriptPath = $PSCommandPath
 $lockStream = $null
 function Exit-Replacement([int]$code) {
   if ($null -ne $lockStream) { $lockStream.Dispose() }
-  if (Test-Path $scriptPath) { Remove-Item -LiteralPath $scriptPath -Force }
+  if (Test-Path -LiteralPath $scriptPath) { Remove-Item -LiteralPath $scriptPath -Force }
   exit $code
 }
 function Write-UpdateResult([string]$status, [string]$message) {
@@ -802,14 +826,21 @@ function Write-UpdateResult([string]$status, [string]$message) {
   } | ConvertTo-Json -Compress | Set-Content -LiteralPath $resultPath -Encoding UTF8
 }
 $lockStream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-if (Test-Path $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
+if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
 Set-Content -LiteralPath $readyMarker -Value 'accepted' -Encoding ASCII
+$commitDeadline = (Get-Date).AddSeconds(10)
+while (-not (Test-Path -LiteralPath $goMarker) -and (Get-Date) -lt $commitDeadline) {
+  if (-not (Test-Path -LiteralPath $scriptPath)) { Exit-Replacement 1 }
+  Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $goMarker)) { Exit-Replacement 1 }
+Remove-Item -LiteralPath $goMarker -Force -ErrorAction SilentlyContinue
 $deadline = (Get-Date).AddSeconds(120)
 $ready = $false
 while ((Get-Date) -lt $deadline) {
   try {
-    if (Test-Path $backup) { Remove-Item -LiteralPath $backup -Force }
-    if (Test-Path $target) { Move-Item -LiteralPath $target -Destination $backup -Force }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
+    if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target -Destination $backup -Force }
     $ready = $true
     break
   } catch {
@@ -818,19 +849,19 @@ while ((Get-Date) -lt $deadline) {
 }
 if (-not $ready) {
   Write-UpdateResult 'replacement_failed' 'The running executable did not unlock before the replacement deadline.'
-  if (Test-Path $staged) { Remove-Item -LiteralPath $staged -Force }
+  if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
   Exit-Replacement 1
 }
 try {
   Move-Item -LiteralPath $staged -Destination $target -Force
-  if ($runtimeStaged -ne '' -and (Test-Path $runtimeStaged)) {
-    if (Test-Path $runtimeRollback) { Remove-Item -LiteralPath $runtimeRollback -Recurse -Force }
-    if (Test-Path $runtimeTarget) { Move-Item -LiteralPath $runtimeTarget -Destination $runtimeRollback -Force }
+  if ($runtimeStaged -ne '' -and (Test-Path -LiteralPath $runtimeStaged)) {
+    if (Test-Path -LiteralPath $runtimeRollback) { Remove-Item -LiteralPath $runtimeRollback -Recurse -Force }
+    if (Test-Path -LiteralPath $runtimeTarget) { Move-Item -LiteralPath $runtimeTarget -Destination $runtimeRollback -Force }
     try {
       Move-Item -LiteralPath $runtimeStaged -Destination $runtimeTarget -Force
     } catch {
-      if (Test-Path $runtimeTarget) { Remove-Item -LiteralPath $runtimeTarget -Recurse -Force }
-      if (Test-Path $runtimeRollback) { Move-Item -LiteralPath $runtimeRollback -Destination $runtimeTarget -Force }
+      if (Test-Path -LiteralPath $runtimeTarget) { Remove-Item -LiteralPath $runtimeTarget -Recurse -Force }
+      if (Test-Path -LiteralPath $runtimeRollback) { Move-Item -LiteralPath $runtimeRollback -Destination $runtimeTarget -Force }
       throw 'Native runtime replacement failed.'
     }
   }
@@ -843,18 +874,18 @@ try {
   Write-UpdateResult 'started' 'The replacement and its background launcher were installed and the Scheduled Task was started.'
   Exit-Replacement 0
 } catch {
-  if (Test-Path $target) { Remove-Item -LiteralPath $target -Force }
-  if ($runtimeStaged -ne '' -and (Test-Path $runtimeRollback)) {
-    if (Test-Path $runtimeTarget) { Remove-Item -LiteralPath $runtimeTarget -Recurse -Force }
+  if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+  if ($runtimeStaged -ne '' -and (Test-Path -LiteralPath $runtimeRollback)) {
+    if (Test-Path -LiteralPath $runtimeTarget) { Remove-Item -LiteralPath $runtimeTarget -Recurse -Force }
     Move-Item -LiteralPath $runtimeRollback -Destination $runtimeTarget -Force
   }
   $rollbackStarted = $false
-  if (Test-Path $backup) {
+  if (Test-Path -LiteralPath $backup) {
     Move-Item -LiteralPath $backup -Destination $target -Force
     & $target service install | Out-Null
     $rollbackStarted = $LASTEXITCODE -eq 0
   }
-  if (Test-Path $staged) { Remove-Item -LiteralPath $staged -Force }
+  if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
   if ($rollbackStarted) {
     Write-UpdateResult 'rollback_completed' 'The previous executable was restored and its Scheduled Task was started.'
   } else {
@@ -866,7 +897,9 @@ try {
           .replaceFirst('__TARGET__', target)
           .replaceFirst('__STAGED__', staged)
           .replaceFirst('__RUNTIME_STAGED__', runtimeStaged)
-          .replaceFirst('__RUNTIME_TARGET__', runtimeTarget);
+          .replaceFirst('__RUNTIME_TARGET__', runtimeTarget)
+          .replaceFirst('__SANAD_HOME__', sanadHome)
+          .replaceFirst('__SERVICE_INSTANCE__', serviceInstance);
 
   Future<ReleaseManifest> _fetchManifest({Uri? uri}) async {
     final response = await _client.get(

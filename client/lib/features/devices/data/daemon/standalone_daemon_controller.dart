@@ -24,6 +24,8 @@ class StandaloneDaemonController implements LocalDaemonController {
     this.restartProbeDelays = LocalDaemonController.defaultRestartProbeDelays,
     this.targetVersionProbeDelays =
         LocalDaemonController.defaultTargetVersionProbeDelays,
+    this.legacyWindowsSwapProbeDelays =
+        LocalDaemonController.defaultLegacyWindowsSwapProbeDelays,
   });
 
   /// Probe schedule used by [waitForDaemonRecovery]; tests shorten it.
@@ -31,6 +33,9 @@ class StandaloneDaemonController implements LocalDaemonController {
 
   /// Probe schedule used while waiting for target-version health; tests shorten it.
   final List<Duration> targetVersionProbeDelays;
+
+  /// Probe schedule used while Windows waits out a legacy swap loop; tests shorten it.
+  final List<Duration> legacyWindowsSwapProbeDelays;
 
   /// Test seam replacing the local gateway HTTP client for `/update`.
   final LocalGatewayHttpClient? gatewayClient;
@@ -365,6 +370,7 @@ class StandaloneDaemonController implements LocalDaemonController {
     }
 
     // A running agent owns its own verified replacement through /update.
+    final updateStartedAt = DateTime.now().toUtc();
     try {
       final updateUri = Uri.parse(
         '${LocalDaemonController.defaultUrl}/update',
@@ -396,25 +402,72 @@ class StandaloneDaemonController implements LocalDaemonController {
 
     var finalState = await _waitForTargetVersion(targetVersion);
     if (finalState.isSuccess) return finalState;
-    if (await _replacementStillWorking()) {
+    final activity = await _replacementActivity(updateStartedAt);
+    if (activity == _ReplacementActivity.active) {
       _logger.info('Update replacement is still running; keeping installed files.');
       return finalState;
     }
-    final installedVersion = await getInstalledExecutableVersion();
-    if (installedVersion != null &&
-        _compareVersions(installedVersion, targetVersion) == 0) {
+    var installedTarget = await _installedVersionIs(targetVersion);
+    if (!installedTarget && _isWindows && activity != _ReplacementActivity.finished) {
+      // Old scripts (1.0.28-1.0.30) hold no lock and may still be in their
+      // 120 s swap loop: wait it out before touching any file.
+      for (final delay in legacyWindowsSwapProbeDelays) {
+        final health = await getDaemonHealth();
+        final version = health?['version']?.toString();
+        if (version == targetVersion) {
+          return const AgentLifecycleResult(AgentLifecycleStatus.ready);
+        }
+        if (version != null && _compareVersions(version, targetVersion) > 0) {
+          return const AgentLifecycleResult(AgentLifecycleStatus.downgradeRejected);
+        }
+        installedTarget = await _installedVersionIs(targetVersion);
+        if (installedTarget) break;
+        if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
+          _logger.info('Update replacement is still running; keeping installed files.');
+          return finalState;
+        }
+        await Future<void>.delayed(delay);
+      }
+      if (!installedTarget &&
+          await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
+        return finalState;
+      }
+    }
+    var startAttempted = false;
+    if (installedTarget) {
       // A killed old replacement script can leave the target executable in
       // place without starting it: start it and wait once more before rollback.
+      startAttempted = true;
       if (await startDaemon()) {
         finalState = await _waitForTargetVersion(targetVersion);
         if (finalState.isSuccess) return finalState;
-        if (await _replacementStillWorking()) return finalState;
+        if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
+          return finalState;
+        }
       }
     }
     if (await _restoreRollback(restart: true)) {
       return const AgentLifecycleResult(AgentLifecycleStatus.rollbackCompleted);
     }
-    return finalState;
+    return _startIntactExecutable(finalState, updateStartedAt, startAttempted);
+  }
+
+  Future<bool> _installedVersionIs(String targetVersion) async {
+    final installed = await getInstalledExecutableVersion();
+    return installed != null && _compareVersions(installed, targetVersion) == 0;
+  }
+
+  Future<AgentLifecycleResult> _startIntactExecutable(
+    AgentLifecycleResult state,
+    DateTime updateStartedAt,
+    bool startAttempted,
+  ) async {
+    final executable = File(getExecutablePath());
+    if (startAttempted || !executable.existsSync()) return state;
+    if (File('${executable.path}.rollback').existsSync()) return state;
+    if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) return state;
+    await startDaemon();
+    return state;
   }
 
   @override
@@ -549,41 +602,57 @@ class StandaloneDaemonController implements LocalDaemonController {
     return null;
   }
 
-  /// Whether a replacement is still working before the Client touches files.
+  /// Whether a replacement is active, finished for this update, or unknown.
   ///
-  /// The terminal result file proves the script finished; an exclusive lock on
-  /// the update lock proves it (or the Agent's staging) is still active. Old
-  /// scripts (1.0.28-1.0.30) hold no lock and write no in-progress result, so
-  /// an absent result with a free lock stays inconclusive.
-  Future<bool> _replacementStillWorking() async {
+  /// A held update lock always wins. A result file written for this update
+  /// proves the script finished; a stale one is ignored. Old scripts
+  /// (1.0.28-1.0.30) hold no lock and write no in-progress result, so an absent
+  /// or stale result with a free lock stays unknown.
+  Future<_ReplacementActivity> _replacementActivity(DateTime updateStartedAt) async {
     final target = getExecutablePath();
-    if (File('$target.update-result.json').existsSync()) return false;
     final lockFile = File('$target.update.lock');
-    if (!lockFile.existsSync()) return false;
-    RandomAccessFile? handle;
-    var locked = false;
-    try {
-      handle = await lockFile.open(mode: FileMode.append);
-      await handle.lock(FileLock.exclusive);
-      locked = true;
-      return false;
-    } on FileSystemException {
-      return true;
-    } finally {
-      if (handle != null) {
-        if (locked) {
+    if (lockFile.existsSync()) {
+      RandomAccessFile? handle;
+      var locked = false;
+      try {
+        handle = await lockFile.open(mode: FileMode.append);
+        await handle.lock(FileLock.exclusive);
+        locked = true;
+      } on FileSystemException {
+        return _ReplacementActivity.active;
+      } finally {
+        if (handle != null) {
+          if (locked) {
+            try {
+              await handle.unlock();
+            } on FileSystemException {
+              // Closing the handle releases the probe lock.
+            }
+          }
           try {
-            await handle.unlock();
+            await handle.close();
           } on FileSystemException {
-            // Closing the handle releases the probe lock.
+            // A probe cleanup failure never turns recovery into a failure.
           }
         }
-        try {
-          await handle.close();
-        } on FileSystemException {
-          // A probe cleanup failure never turns recovery into a failure.
-        }
       }
+    }
+    if (_hasCurrentResult(target, updateStartedAt)) {
+      return _ReplacementActivity.finished;
+    }
+    return _ReplacementActivity.unknown;
+  }
+
+  bool _hasCurrentResult(String target, DateTime updateStartedAt) {
+    final resultFile = File('$target.update-result.json');
+    if (!resultFile.existsSync()) return false;
+    try {
+      final body = jsonDecode(resultFile.readAsStringSync());
+      if (body is! Map) return false;
+      final updatedAt = DateTime.tryParse(body['updated_at']?.toString() ?? '');
+      return updatedAt != null && !updatedAt.toUtc().isBefore(updateStartedAt);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -819,6 +888,8 @@ class StandaloneDaemonController implements LocalDaemonController {
     return candidate;
   }
 }
+
+enum _ReplacementActivity { active, finished, unknown }
 
 class ServiceRegistrationResult {
   const ServiceRegistrationResult({
