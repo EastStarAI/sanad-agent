@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
+
 import '../../core/sanad_home/runtime_ownership.dart';
 import '../../core/sanad_home/sanad_home_identity.dart';
 import '../../interfaces/models/agent_turn_request.dart';
@@ -27,6 +29,10 @@ import '../workspace/cli_workspace_state.dart';
 import '../workspace/workspace_locator.dart';
 import 'oneshot_elicitation.dart';
 import 'oneshot_pending_interventions.dart';
+import 'oneshot_result.dart';
+import 'conversation_hooks_settings.dart';
+
+export 'oneshot_result.dart';
 
 /// Signature for reading piped input from standard input.
 typedef StdinReader = Future<String?> Function();
@@ -80,59 +86,6 @@ Future<String?> defaultStdinReader() async {
   }
 }
 
-/// Represents the structured outcome of a one-shot execution turn.
-class OneshotResult {
-  final int exitCode;
-  final String text;
-  final List<Map<String, dynamic>> toolExecutions;
-  final Map<String, dynamic>? usage;
-  final String? model;
-  final String? provider;
-
-  /// Configured provider instance that dispatched the turn, beside the
-  /// adapter label in [provider].
-  final String? providerInstanceId;
-  final String sessionId;
-  final String? error;
-
-  /// Stable machine-readable reason for [error], when the failure has one.
-  ///
-  /// Endpoint resolution reports its own codes (`home_runtime_missing`,
-  /// `home_runtime_foreign`, `home_runtime_stale`, `home_runtime_unhealthy`,
-  /// `home_identity_mismatch`, `token_not_found`, `token_permissions`,
-  /// `token_bound_to_other_home`, …), so a consumer can branch on the code
-  /// instead of parsing English prose. Absent when no code applies.
-  final String? errorCode;
-
-  const OneshotResult({
-    required this.exitCode,
-    required this.text,
-    this.toolExecutions = const [],
-    this.usage,
-    this.model,
-    this.provider,
-    this.providerInstanceId,
-    required this.sessionId,
-    this.error,
-    this.errorCode,
-  });
-
-  bool get isSuccess => exitCode == 0;
-
-  Map<String, dynamic> toJson() => {
-    'session_id': sessionId,
-    'text': text,
-    'tool_executions': toolExecutions,
-    'exit_code': exitCode,
-    if (usage != null) 'usage': usage,
-    if (model != null) 'model': model,
-    if (provider != null) 'provider': provider,
-    if (providerInstanceId != null) 'provider_instance_id': providerInstanceId,
-    if (error != null) 'error': error,
-    if (errorCode != null) 'error_code': errorCode,
-  };
-}
-
 /// Headless runner that executes one-shot reasoning turns and Unix pipe workflows.
 class OneshotRunner {
   final _logger = Logger('OneshotRunner');
@@ -184,6 +137,7 @@ class OneshotRunner {
     String? executionRoot,
     void Function(RunLifecycleEvent event)? eventSink,
     bool readStdin = true,
+    Map<String, dynamic>? conversationHooks,
   }) async {
     final effectiveReconnectTimeout =
         reconnectTimeout ?? defaultReconnectTimeout;
@@ -397,6 +351,7 @@ class OneshotRunner {
           } else {
             activeClient = await LocalGatewayClientConnector.connectVerified(
               verifiedDiscovery!,
+              forceDirectTransport: conversationHooks != null,
             );
           }
           shouldDisposeClient = true;
@@ -421,6 +376,37 @@ class OneshotRunner {
           return 1;
         }
       }
+    }
+
+    // Conversation hooks (Task 720): refuse before dispatch when the real
+    // gateway destination is not this machine, or when the Agent lacks the
+    // capability (it would ignore the reserved key and run silently). The
+    // in-process standalone runtime is this same build and needs no query.
+    if (conversationHooks != null && activeClient is LocalGatewayCliClient) {
+      final refusal = conversationHooksGatewayRefusal(activeClient.gatewayUri);
+      var supported = refusal == null;
+      if (supported) {
+        try {
+          supported = conversationHooksCapabilitySupported(await activeClient.getCapabilities());
+        } catch (_) {
+          supported = false;
+        }
+      }
+      if (!supported) {
+        final message = refusal ??
+            'Error: This Sanad Agent does not support --settings conversation hooks (missing conversation_hooks_v1 capability); no turn was dispatched.';
+        err.writeln(message);
+        await coordinator.recordTerminal(exitCode: 2, status: 'failed', error: message);
+        await coordinator.drain();
+        emitJsonResult(OneshotResult(exitCode: 2, text: '', sessionId: effectiveSessionId, error: message));
+        return 2;
+      }
+    }
+    if (conversationHooks != null && !quiet) {
+      err.writeln(
+        'Loaded ${countConversationHookCommands(conversationHooks)} '
+        'conversation hook(s) for this conversation.',
+      );
     }
 
     // 3. Track events and stream output
@@ -588,7 +574,10 @@ class OneshotRunner {
             }
 
             reconnectedClient =
-                await LocalGatewayClientConnector.connectVerified(probeResult);
+                await LocalGatewayClientConnector.connectVerified(
+                  probeResult,
+                  forceDirectTransport: conversationHooks != null,
+                );
             break;
           } on GatewayDiscoveryException catch (e) {
             if (e.code == 'home_identity_mismatch') {
@@ -939,15 +928,16 @@ class OneshotRunner {
               if (rejectionCode != null && rejectionCode.isNotEmpty) {
                 hasError = true;
                 final reason = formatCliReasonSentence(event.finalMessage);
-                errorMessage = reason.isEmpty
-                    ? rejectionCode
-                    : '$rejectionCode: $reason';
+                // A busy-conversation hooks refusal is a usage refusal:
+                // exit 2 with only the agent's plain sentence (Task 720).
+                final busyHooks = rejectionCode == 'conversation_hooks_busy';
+                errorMessage = reason.isEmpty ? rejectionCode : busyHooks ? reason : '$rejectionCode: $reason';
                 terminalCause = rejectionCode;
                 if (!json) {
                   err.writeln('Error: $errorMessage');
                 }
                 if (!completer.isCompleted) {
-                  completer.complete(1);
+                  completer.complete(busyHooks ? 2 : 1);
                 }
                 return;
               }
@@ -1317,6 +1307,7 @@ class OneshotRunner {
           'execution_root': ?effectiveExecutionRoot,
           if (automaticallyApproveTools) 'allow_all_tools': true,
           runCommandTurnMetadataKey: true,
+          'conversation_hooks': ?conversationHooks,
         },
       );
 

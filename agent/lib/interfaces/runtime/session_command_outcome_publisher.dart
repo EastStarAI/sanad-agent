@@ -172,6 +172,33 @@ class SessionCommandOutcomePublisher {
     );
   }
 
+  /// Emits the typed refusal for a settings-bearing turn that cannot start
+  /// directly (Task 720): modelling its hooks in a queue would retain the
+  /// document in some paths and lose it in others, so the turn is refused
+  /// before anything is queued or stored. The plain sentence is the whole
+  /// user-facing reason; [code] lets the CLI exit 2 on it.
+  void conversationHooksBusyRejected(
+    GatewayEvent event, {
+    required String? requestId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: event.sessionId,
+        platformId: event.platformId,
+        message: Message(
+          role: MessageRole.assistant,
+          content:
+              'This conversation is busy, so --settings hooks were not '
+              'applied and no turn was queued.',
+          metadata: const {'error_code': 'conversation_hooks_busy'},
+        ),
+        isComplete: true,
+        runId: event.runId,
+        requestId: requestId,
+      ),
+    );
+  }
+
   /// Emits one cancelled tool terminal for the live surface, matching the
   /// shape the stop path has always published.
   void toolTerminalCancelled({
