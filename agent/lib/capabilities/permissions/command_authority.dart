@@ -33,6 +33,7 @@ enum CommandAuthority {
     // CLI admission gate as well (Task 720); an unverified turn never
     // carries the reserved key into its metadata.
     'conversation_hooks',
+    'conversation_hooks_admitted_v1',
   };
 
   /// Raw filesystem targets are owner-only; a non-owner turn may only name a

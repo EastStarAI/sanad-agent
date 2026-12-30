@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:get_it/get_it.dart';
 
 import '../capabilities/hooks/hook_settings.dart';
@@ -17,27 +15,10 @@ import '../interfaces/gateway_manager.dart';
 /// singleton for root and sub-agent calls alike), and the turn-boundary and
 /// beside-the-conversation hooks. All share the same workspace resolution.
 void registerHookServices(GetIt getIt) {
-  // One metadata read serves both resolvers below: a seat resolves the
-  // workspace path and the conversation document back to back in the same
-  // synchronous stretch, so the read is memoized until the microtask queue
-  // turns and the next event re-reads it (Task 720: no new DB read, and a
-  // replaced document applies at the next matching event).
-  String? memoSessionId;
-  Map<String, dynamic>? memoMetadata;
-  Map<String, dynamic>? sessionMetadataFor(String sessionId) {
-    if (memoSessionId == sessionId && memoMetadata != null) {
-      return memoMetadata;
-    }
-    if (!getIt.isRegistered<SessionManager>()) return null;
-    final metadata = getIt<SessionManager>().getSessionMetadata(sessionId);
-    memoSessionId = sessionId;
-    memoMetadata = metadata;
-    scheduleMicrotask(() {
-      memoSessionId = null;
-      memoMetadata = null;
-    });
-    return metadata;
-  }
+  Map<String, dynamic>? sessionMetadataFor(String sessionId) =>
+      getIt.isRegistered<SessionManager>()
+      ? getIt<SessionManager>().getSessionMetadata(sessionId)
+      : null;
 
   String? hookWorkspacePathFor(String sessionId) {
     final metadata = sessionMetadataFor(sessionId);
@@ -57,10 +38,13 @@ void registerHookServices(GetIt getIt) {
     return path.isEmpty ? null : path;
   }
 
+  // Provenance is the key: only local admission writes the admitted key,
+  // so a document under the legacy key (a pre-upgrade row or any generic
+  // metadata write) is never read back as hooks.
   Map<String, dynamic>? hookConversationHooksFor(String sessionId) {
     final document = sessionMetadataFor(
       sessionId,
-    )?[conversationHooksMetadataKey];
+    )?[admittedConversationHooksMetadataKey];
     return document is Map ? Map<String, dynamic>.from(document) : null;
   }
 

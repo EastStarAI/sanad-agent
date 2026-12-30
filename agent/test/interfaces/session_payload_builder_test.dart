@@ -49,11 +49,22 @@ void main() {
     };
     final payload = buildSessionPayload(
       session: session(),
-      sessionMetadata: const {'conversation_hooks': hooks, 'model': 'model-1'},
-      metadataOverrides: const {'conversation_hooks': hooks},
+      sessionMetadata: const {
+        'conversation_hooks': hooks,
+        'conversation_hooks_admitted_v1': hooks,
+        'model': 'model-1',
+      },
+      metadataOverrides: const {
+        'conversation_hooks': hooks,
+        'conversation_hooks_admitted_v1': hooks,
+      },
     );
 
     expect(payload['metadata'], isNot(contains('conversation_hooks')));
+    expect(
+      payload['metadata'],
+      isNot(contains('conversation_hooks_admitted_v1')),
+    );
     expect(payload.toString(), isNot(contains('echo secret-command')));
   });
 

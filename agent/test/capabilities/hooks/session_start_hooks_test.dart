@@ -321,6 +321,20 @@ void main() {
               ],
             },
           },
+          {
+            // An unknown SessionStart matcher token would silently never
+            // match any source; strict validation refuses it.
+            'hooks': {
+              'SessionStart': [
+                {
+                  'matcher': 'bogus-source',
+                  'hooks': [
+                    {'type': 'command', 'command': 'echo x'},
+                  ],
+                },
+              ],
+            },
+          },
         ];
         for (final document in invalid) {
           expect(

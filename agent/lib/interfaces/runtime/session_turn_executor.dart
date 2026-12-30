@@ -356,10 +356,11 @@ class SessionTurnExecutor {
       recordTurnMetadataTrace(trace, metadataWatch, sessionMetadata);
       if (!ownsRun(activeRun)) return;
       if (sessionMetadata.isNotEmpty) {
+        // The legacy key is scrubbed on every save (pre-upgrade poison never re-persists); the admitted key survives via the spreads.
         sessionManager.saveSessionMetadata(event.sessionId, {
           ...?sessionManager.getSessionMetadata(event.sessionId),
           ...sessionMetadata,
-        });
+        }..remove('conversation_hooks'));
       }
 
       Future<void> onToolEvent({
@@ -547,7 +548,8 @@ class SessionTurnExecutor {
         'context_tokens': contextTokens,
         'usage': agentRunner.lastUsage,
         'context_usage': ?contextUsage,
-      }..remove('conversation_hooks');
+      }..remove('conversation_hooks')
+        ..remove('conversation_hooks_admitted_v1');
 
       agentRunner.attachMetadataToLastAssistantMessage(turnMetadata);
 
@@ -867,7 +869,8 @@ class SessionTurnExecutor {
           'context_tokens': contextTokensOnError,
           'usage': agentRunner.lastUsage,
           'context_usage': ?contextUsageOnError,
-        }..remove('conversation_hooks');
+        }..remove('conversation_hooks')
+        ..remove('conversation_hooks_admitted_v1');
         agentRunner.attachMetadataToLastAssistantMessage(errorMetadata);
       }
       sessionManager.clearInFlightSnapshot(event.sessionId);

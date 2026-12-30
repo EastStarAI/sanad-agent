@@ -156,6 +156,22 @@ keeps the allowlisted `oneshot_runner.dart` inside its size ratchet
 (1450 → 1448 recorded). Timing values are filled by the coordinator at
 landing per the timing contract.
 
+Round 2 (review repair, ~610 changed lines; product `agent/lib` net
+shrinks — the strict validator now shares the settings parser instead of
+duplicating it): stored hooks run only under the admitted storage key
+`conversation_hooks_admitted_v1`, which only local admission writes, so a
+pre-upgrade or generic-write value under the legacy ingress key never runs
+and is scrubbed on the next save; a settings-bearing turn that cannot
+start directly (busy conversation) is refused with
+`conversation_hooks_busy` before anything is queued or stored and the CLI
+exits `2` with one plain sentence; queued work envelopes and recovery
+scrub both keys at store/restore; the CLI sends the document only to a
+gateway on this machine (real loopback/socket destination checked before
+anything is sent; an empty/blank `--settings` value also exits `2`);
+delete/fork coverage now runs through real installation in the admission
+integration harness. Live daemon proof (real `sanad run --settings` +
+restart + old-Agent row) remains owed at landing.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

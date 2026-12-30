@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -40,7 +41,11 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_fork_commit_repository.dart';
+import 'package:sanad_agent/evolution/db/session_message_repository.dart';
+import 'package:sanad_agent/evolution/db/session_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -500,8 +505,11 @@ void main() {
       'conversation_hooks': document,
     };
 
-    Object? storedHooks(String sessionId) =>
-        sessions.getSessionMetadata(sessionId)?['conversation_hooks'];
+    Object? storedHooks(String sessionId) => sessions
+        .getSessionMetadata(sessionId)?[admittedConversationHooksMetadataKey];
+
+    Object? storedLegacyHooks(String sessionId) => sessions
+        .getSessionMetadata(sessionId)?[conversationHooksMetadataKey];
 
     test('an invalid admitted document fails the turn with the typed '
         'invalid_conversation_hooks refusal before any model call', () async {
@@ -600,6 +608,146 @@ void main() {
       );
       await terminalFor('req-hooks-clear');
       expect(storedHooks(sessionId), const {'hooks': {}});
+    });
+
+    test('a legacy-key document stored by an older build never runs and '
+        'is scrubbed on the next turn', () async {
+      const sessionId = 's-hooks-poison';
+      await createSession(sessionId);
+      // Simulate a pre-upgrade Agent (or any generic metadata write) that
+      // persisted an arbitrary document under the legacy key.
+      sessions.saveSessionMetadata(sessionId, {
+        ...?sessions.getSessionMetadata(sessionId),
+        conversationHooksMetadataKey: validDocument,
+      });
+
+      await orchestrator.handleEvent(
+        think(sessionId, 'req-hooks-poison', platformId: 'local_gateway'),
+      );
+      final done = await terminalFor('req-hooks-poison');
+
+      expect(done.message.content, contains('ok'));
+      expect(storedHooks(sessionId), isNull);
+      expect(storedLegacyHooks(sessionId), isNull);
+    });
+
+    test('a settings-bearing turn on a busy conversation is refused before '
+        'anything is queued or stored', () async {
+      const sessionId = 's-hooks-busy';
+      await createSession(sessionId);
+      orchestrator.debugMarkSessionBusy(sessionId);
+      try {
+        await orchestrator.handleEvent(
+          think(
+            sessionId,
+            'req-hooks-busy',
+            platformId: 'local_gateway',
+            extraMetadata: cliMetadata(validDocument),
+          ),
+        );
+        final refused = await terminalFor('req-hooks-busy');
+        expect(
+          refused.message.metadata?['error_code'],
+          'conversation_hooks_busy',
+        );
+      } finally {
+        orchestrator.debugClearSessionBusy(sessionId);
+        orchestrator.debugExitCompactionBarrier(sessionId);
+      }
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-hooks-busy'),
+        isNull,
+      );
+      expect(storedHooks(sessionId), isNull);
+      expect(storedLegacyHooks(sessionId), isNull);
+    });
+
+    test('a restored queued row cannot re-install hooks from its stored '
+        'event metadata', () async {
+      const sessionId = 's-hooks-restore';
+      await createSession(sessionId);
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: 'work-req-hooks-restore',
+          sessionId: sessionId,
+          requestId: 'req-hooks-restore',
+          sequence: 1,
+          state: SessionWorkState.queued,
+          attempt: 0,
+          payload: {
+            'message': 'restored turn',
+            'eventMetadata': {
+              'payload': {
+                'session_metadata': {
+                  conversationHooksMetadataKey: validDocument,
+                  admittedConversationHooksMetadataKey: validDocument,
+                },
+              },
+            },
+            'runId': 'req-hooks-restore',
+          },
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+
+      await orchestrator.restorePersistedState();
+      await waitUntil(() => adapter.calls >= 1);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(adapter.calls, greaterThanOrEqualTo(1));
+      expect(storedHooks(sessionId), isNull);
+      expect(storedLegacyHooks(sessionId), isNull);
+    });
+
+    test('fork does not inherit installed hooks and delete removes them '
+        'with the session row', () async {
+      const sessionId = 's-hooks-forkdelete';
+      await createSession(sessionId);
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-forkdelete',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(validDocument),
+        ),
+      );
+      await terminalFor('req-hooks-forkdelete');
+      expect(storedHooks(sessionId), validDocument);
+
+      final messages = SessionMessageRepository(state);
+      final forkCommits = SessionForkCommitRepository(
+        state: state,
+        sessions: SessionRepository(state, messages),
+        messages: messages,
+      );
+      final parentMessages = messages.getMessages(sessionId);
+      final lastIdentity = MessageHistoryIdentity.read(parentMessages.last);
+      final forkResult = forkCommits.commitFork(
+        sourceSessionId: sessionId,
+        requestId: 'fork-req-hooks',
+        targetMessageId: lastIdentity.messageId,
+        targetTurnId: lastIdentity.turnId,
+      );
+      expect(forkResult.outcome, SessionForkOutcome.accepted);
+      final childMetadata = sessions.getSessionMetadata(
+        forkResult.child!.sessionId,
+      );
+      expect(
+        childMetadata,
+        isNot(contains(admittedConversationHooksMetadataKey)),
+      );
+      expect(childMetadata, isNot(contains(conversationHooksMetadataKey)));
+      final parentAfterFork = sessions.getSessionMetadata(sessionId);
+      expect(
+        parentAfterFork?[admittedConversationHooksMetadataKey],
+        validDocument,
+      );
+
+      sessions.deleteSession(sessionId);
+      expect(sessions.getSessionRecord(sessionId), isNull);
+      expect(sessions.getSessionMetadata(sessionId), isNull);
     });
   });
 

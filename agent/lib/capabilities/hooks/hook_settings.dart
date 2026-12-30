@@ -159,10 +159,24 @@ abstract final class HooksConfig {
   static const int maxOutputChars = 50000;
 }
 
-/// Reserved session-metadata key carrying one conversation's validated
-/// `{"hooks": ...}` document (Task 720). It is set only by an admitted local
-/// CLI run, stored beside the conversation, and never projected to Clients.
+/// The key an admitted local CLI run carries its validated `{"hooks": ...}`
+/// document under (Task 720). It is an ingress-only key: the turn translator
+/// and admission strip it from every incoming turn, and only this build's
+/// local admission writes it into stored session metadata, so a value found
+/// under it was provably written here.
 const String conversationHooksMetadataKey = 'conversation_hooks';
+
+/// The stored session-metadata key the hook loader reads (Task 720). Only
+/// local admission writes it; generic metadata writes can plant the legacy
+/// [conversationHooksMetadataKey] (kept for pre-upgrade rows) but never
+/// this key, so provenance is the key itself.
+const String admittedConversationHooksMetadataKey =
+    'conversation_hooks_admitted_v1';
+
+/// The one strict-validation failure shape: a value-free reason, never hook
+/// command text and never the offending user-supplied name.
+FormatException invalidConversationHooks(String reason) =>
+    FormatException('Invalid conversation hooks document: $reason.');
 
 /// Strictly validates a conversation hooks document: exactly the top-level
 /// key `hooks`, supported events only, and every group and entry inside the
@@ -171,104 +185,43 @@ const String conversationHooksMetadataKey = 'conversation_hooks';
 /// document that yields no hook entry is refused. Throws [FormatException]
 /// with a value-free reason (never hook command text).
 Map<String, dynamic> validateConversationHooksDocument(Object? value) {
-  FormatException fail(String reason) =>
-      FormatException('Invalid conversation hooks document: $reason.');
-
   if (value is! Map) {
-    throw fail('the top level must be a JSON object with only "hooks"');
+    throw invalidConversationHooks(
+      'the top level must be a JSON object with only "hooks"',
+    );
   }
   final document = <String, dynamic>{};
   for (final entry in value.entries) {
-    final key = entry.key;
-    if (key is! String) throw fail('top-level keys must be strings');
-    document[key] = entry.value;
+    if (entry.key is! String) {
+      throw invalidConversationHooks('top-level keys must be strings');
+    }
+    document[entry.key as String] = entry.value;
   }
   if (document.keys.any((key) => key != 'hooks')) {
-    throw fail('only the top-level key "hooks" is accepted');
+    throw invalidConversationHooks('only the top-level key "hooks" is accepted');
   }
   if (!document.containsKey('hooks')) {
-    throw fail('"hooks" is required');
+    throw invalidConversationHooks('"hooks" is required');
   }
   final rawHooks = document['hooks'];
-  if (rawHooks is! Map) throw fail('"hooks" must be an object');
+  if (rawHooks is! Map) throw invalidConversationHooks('"hooks" must be an object');
   if (rawHooks.isEmpty) return {'hooks': <String, dynamic>{}};
 
-  for (final eventEntry in rawHooks.entries) {
-    final eventName = eventEntry.key;
-    if (eventName is! String || HookEvent.fromWireName(eventName) == null) {
-      throw fail('unsupported hook event "${eventEntry.key}"');
-    }
-    final event = HookEvent.fromWireName(eventName)!;
-    final rawGroups = eventEntry.value;
-    if (rawGroups is! List || rawGroups.isEmpty) {
-      throw fail('the ${event.wireName} value must be a non-empty list');
-    }
-    for (final rawGroup in rawGroups) {
-      if (rawGroup is! Map) {
-        throw fail('a ${event.wireName} group must be an object');
-      }
-      for (final key in rawGroup.keys) {
-        if (key != 'matcher' && key != 'hooks') {
-          throw fail('a ${event.wireName} group has an unknown field');
-        }
-      }
-      if (rawGroup.containsKey('matcher')) {
-        final matcher = rawGroup['matcher'];
-        if (matcher is! String) {
-          throw fail('a ${event.wireName} matcher must be a string');
-        }
-        if (event == HookEvent.contextThreshold) {
-          final trimmed = matcher.trim();
-          final percent = RegExp(r'^\d+$').hasMatch(trimmed)
-              ? int.tryParse(trimmed)
-              : null;
-          if (percent == null || percent < 1 || percent > 99) {
-            throw fail(
-              'a ContextThreshold matcher must be one whole percentage '
-              'from 1 to 99',
-            );
-          }
-        }
-      } else if (event == HookEvent.contextThreshold) {
-        throw fail(
-          'a ContextThreshold matcher must be one whole percentage '
-          'from 1 to 99',
-        );
-      }
-      final rawEntries = rawGroup['hooks'];
-      if (rawEntries is! List || rawEntries.isEmpty) {
-        throw fail(
-          'a ${event.wireName} group must carry a non-empty hooks list',
-        );
-      }
-      for (final rawEntry in rawEntries) {
-        if (rawEntry is! Map) throw fail('a hook entry must be an object');
-        for (final key in rawEntry.keys) {
-          if (key != 'type' && key != 'command' && key != 'timeout') {
-            throw fail('a hook entry has an unknown field');
-          }
-        }
-        if (rawEntry['type'] != 'command') {
-          throw fail('a hook entry type must be "command"');
-        }
-        final command = rawEntry['command'];
-        if (command is! String || command.trim().isEmpty) {
-          throw fail('a hook entry needs a non-empty command');
-        }
-        if (rawEntry.containsKey('timeout')) {
-          final timeout = rawEntry['timeout'];
-          if (timeout is! num ||
-              !timeout.isFinite ||
-              timeout <= 0 ||
-              (timeout * 1000).round() <= 0) {
-            throw fail('a hook entry timeout must be a positive number');
-          }
-        }
-      }
+  // One strict parse through the shared parser: every malformed shape the
+  // settings loader would skip with a warning is a refusal here. The
+  // reasons never echo user-supplied names or command text.
+  var hookCount = 0;
+  for (final event in HookEvent.values) {
+    for (final group in HookSettingsLoader.parseDocument(
+      document,
+      event: event,
+      strict: true,
+    )) {
+      hookCount += group.commands.length;
     }
   }
-  if (countConversationHookCommands(document) == 0) {
-    throw fail('it contains no hook entries');
+  if (hookCount == 0) {
+    throw invalidConversationHooks('it contains no hook entries');
   }
   return document;
 }
@@ -380,16 +333,20 @@ class HookSettingsLoader {
   /// Supported events other than [event] are ignored silently (they belong
   /// to another seat). Unknown events, unknown fields, and malformed
   /// entries are skipped with one warning each; valid entries in the same
-  /// document still run.
+  /// document still run. With [strict] (the conversation-document path),
+  /// every one of those shapes throws [FormatException] instead: nothing
+  /// is skipped, and no user-supplied name is echoed in the reason.
   static List<HookGroup> parseDocument(
     Map<String, dynamic> document, {
     Logger? logger,
     HookEvent event = HookEvent.sessionStart,
+    bool strict = false,
   }) {
     final log = logger ?? Logger('SessionStartHooks');
     final rawHooks = document['hooks'];
     if (rawHooks == null) return const [];
     if (rawHooks is! Map) {
+      if (strict) throw invalidConversationHooks('"hooks" must be an object');
       log.warning('Hook settings skipped: "hooks" must be an object.');
       return const [];
     }
@@ -398,12 +355,18 @@ class HookSettingsLoader {
       final eventName = eventEntry.key.toString();
       final parsedEvent = HookEvent.fromWireName(eventName);
       if (parsedEvent == null) {
+        if (strict) throw invalidConversationHooks('unsupported hook event');
         log.warning('Hook settings skipped an unsupported hook event.');
         continue;
       }
       if (parsedEvent != event) continue;
       final rawGroups = eventEntry.value;
-      if (rawGroups is! List) {
+      if (rawGroups is! List || (strict && rawGroups.isEmpty)) {
+        if (strict) {
+          throw invalidConversationHooks(
+            'the ${event.wireName} value must be a non-empty list',
+          );
+        }
         log.warning(
           'Hook settings skipped ${event.wireName}: the event value must be '
           'a list.',
@@ -411,25 +374,34 @@ class HookSettingsLoader {
         continue;
       }
       for (final rawGroup in rawGroups) {
-        final group = _parseGroup(rawGroup, log, event);
+        final group = _parseGroup(rawGroup, log, event, strict: strict);
         if (group != null) groups.add(group);
       }
     }
     return groups;
   }
 
-  static HookGroup? _parseGroup(Object? rawGroup, Logger log, HookEvent event) {
-    if (rawGroup is! Map) {
-      log.warning('Hook settings skipped a malformed ${event.wireName} group.');
+  static HookGroup? _parseGroup(
+    Object? rawGroup,
+    Logger log,
+    HookEvent event, {
+    bool strict = false,
+  }) {
+    // One strict-mode failure shape: throw instead of warn-and-skip.
+    // [logged] marks sites whose matcher parser already warned, so the
+    // non-strict path still emits exactly one warning per skipped group.
+    HookGroup? reject(String reason, {bool logged = false}) {
+      if (strict) throw invalidConversationHooks(reason);
+      if (!logged) log.warning('Hook settings skipped $reason.');
       return null;
+    }
+
+    if (rawGroup is! Map) {
+      return reject('a malformed ${event.wireName} group');
     }
     const allowed = {'matcher', 'hooks'};
     if (rawGroup.keys.any((key) => !allowed.contains(key.toString()))) {
-      log.warning(
-        'Hook settings skipped a ${event.wireName} group with an unknown '
-        'field.',
-      );
-      return null;
+      return reject('a ${event.wireName} group with an unknown field');
     }
     Set<HookSource>? matchers;
     Set<PreCompactTrigger>? triggerMatchers;
@@ -439,18 +411,37 @@ class HookSettingsLoader {
     switch (event) {
       case HookEvent.sessionStart:
         matchers = _parseSourceMatcher(rawGroup, log);
-        if (rawGroup.containsKey('matcher') && matchers == _invalidMatcher) {
-          return null;
+        // Strict: a non-string matcher, or tokens matching no source at
+        // all (unknown token), would silently never run.
+        if (rawGroup.containsKey('matcher') &&
+            (matchers == _invalidMatcher ||
+                (strict && matchers != null && matchers.isEmpty))) {
+          return reject(
+            'a SessionStart group with an unknown matcher',
+            logged: matchers == _invalidMatcher,
+          );
         }
       case HookEvent.preCompact:
         triggerMatchers = _parseTriggerMatcher(rawGroup, log);
         if (rawGroup.containsKey('matcher') &&
-            triggerMatchers == _invalidTriggers) {
-          return null;
+            (triggerMatchers == _invalidTriggers ||
+                (strict &&
+                    triggerMatchers != null &&
+                    triggerMatchers.isEmpty))) {
+          return reject(
+            'a PreCompact group with an unknown matcher',
+            logged: triggerMatchers == _invalidTriggers,
+          );
         }
       case HookEvent.contextThreshold:
         thresholdPercent = _parseThresholdMatcher(rawGroup, log);
-        if (thresholdPercent == null) return null;
+        if (thresholdPercent == null) {
+          return reject(
+            'a ContextThreshold group whose matcher is not one whole '
+            'percentage from 1 to 99',
+            logged: true,
+          );
+        }
       case HookEvent.preToolUse ||
           HookEvent.postToolUse ||
           HookEvent.postToolUseFailure ||
@@ -459,14 +450,20 @@ class HookSettingsLoader {
         if (rawGroup.containsKey('matcher') &&
             toolMatchers != null &&
             toolMatchers.isEmpty) {
-          return null;
+          return reject(
+            'a ${event.wireName} group with a malformed matcher',
+            logged: true,
+          );
         }
       case HookEvent.notification || HookEvent.sessionEnd:
         kindMatchers = _parseKindMatcher(rawGroup, log, event);
         if (rawGroup.containsKey('matcher') &&
             kindMatchers != null &&
             kindMatchers.isEmpty) {
-          return null;
+          return reject(
+            'a ${event.wireName} group with a malformed matcher',
+            logged: true,
+          );
         }
       case HookEvent.userPromptSubmit ||
           HookEvent.stop ||
@@ -476,14 +473,11 @@ class HookSettingsLoader {
     }
     final rawHooks = rawGroup['hooks'];
     if (rawHooks is! List || rawHooks.isEmpty) {
-      log.warning(
-        'Hook settings skipped a ${event.wireName} group without hooks.',
-      );
-      return null;
+      return reject('a ${event.wireName} group without hooks');
     }
     final commands = <HookCommand>[];
     for (final rawHook in rawHooks) {
-      final command = _parseCommand(rawHook, log);
+      final command = _parseCommand(rawHook, log, strict: strict);
       if (command != null) commands.add(command);
     }
     if (commands.isEmpty) return null;
@@ -620,42 +614,38 @@ class HookSettingsLoader {
       .where((token) => token.isNotEmpty)
       .toList(growable: false);
 
-  static HookCommand? _parseCommand(Object? rawHook, Logger log) {
-    if (rawHook is! Map) {
-      log.warning('Hook settings skipped a malformed hook entry.');
+  static HookCommand? _parseCommand(
+    Object? rawHook,
+    Logger log, {
+    bool strict = false,
+  }) {
+    HookCommand? reject(String reason) {
+      if (strict) throw invalidConversationHooks(reason);
+      log.warning('Hook settings skipped $reason.');
       return null;
     }
+
+    if (rawHook is! Map) return reject('a malformed hook entry');
     const allowed = {'type', 'command', 'timeout'};
     if (rawHook.keys.any((key) => !allowed.contains(key.toString()))) {
-      log.warning('Hook settings skipped a hook entry with an unknown field.');
-      return null;
+      return reject('a hook entry with an unknown field');
     }
     if (rawHook['type'] != 'command') {
-      log.warning(
-        'Hook settings skipped a hook entry with an unsupported type.',
-      );
-      return null;
+      return reject('a hook entry with an unsupported type');
     }
     final rawCommand = rawHook['command'];
     if (rawCommand is! String || rawCommand.trim().isEmpty) {
-      log.warning('Hook settings skipped a hook entry without a command.');
-      return null;
+      return reject('a hook entry without a command');
     }
     var timeoutMs = HooksConfig.defaultTimeoutSeconds * 1000;
     if (rawHook.containsKey('timeout')) {
       final rawTimeout = rawHook['timeout'];
       if (rawTimeout is! num || !rawTimeout.isFinite || rawTimeout <= 0) {
-        log.warning(
-          'Hook settings skipped a hook entry with a malformed timeout.',
-        );
-        return null;
+        return reject('a hook entry with a malformed timeout');
       }
       timeoutMs = (rawTimeout * 1000).round();
       if (timeoutMs <= 0) {
-        log.warning(
-          'Hook settings skipped a hook entry with a malformed timeout.',
-        );
-        return null;
+        return reject('a hook entry with a malformed timeout');
       }
     }
     return HookCommand(command: rawCommand, timeoutMs: timeoutMs);

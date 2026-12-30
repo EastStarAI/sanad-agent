@@ -377,39 +377,27 @@ class OneshotRunner {
       }
     }
 
-    // Conversation hooks (Task 720): a gateway Agent without the
-    // capability would ignore the reserved key and run silently without
-    // the requested hooks, so refuse before dispatch. The in-process
-    // standalone runtime is this same build and needs no query.
-    if (conversationHooks != null &&
-        activeClient is LocalGatewayCliClient) {
-      var supported = false;
-      try {
-        final capabilities = await activeClient.getCapabilities();
-        supported = conversationHooksCapabilitySupported(capabilities);
-      } catch (_) {
-        supported = false;
+    // Conversation hooks (Task 720): refuse before dispatch when the real
+    // gateway destination is not this machine, or when the Agent lacks the
+    // capability (it would ignore the reserved key and run silently). The
+    // in-process standalone runtime is this same build and needs no query.
+    if (conversationHooks != null && activeClient is LocalGatewayCliClient) {
+      final refusal = conversationHooksGatewayRefusal(activeClient.gatewayUri);
+      var supported = refusal == null;
+      if (supported) {
+        try {
+          supported = conversationHooksCapabilitySupported(await activeClient.getCapabilities());
+        } catch (_) {
+          supported = false;
+        }
       }
       if (!supported) {
-        const message =
-            'Error: This Sanad Agent does not support --settings conversation '
-            'hooks (missing conversation_hooks_v1 capability); no turn was '
-            'dispatched.';
+        final message = refusal ??
+            'Error: This Sanad Agent does not support --settings conversation hooks (missing conversation_hooks_v1 capability); no turn was dispatched.';
         err.writeln(message);
-        await coordinator.recordTerminal(
-          exitCode: 2,
-          status: 'failed',
-          error: message,
-        );
+        await coordinator.recordTerminal(exitCode: 2, status: 'failed', error: message);
         await coordinator.drain();
-        emitJsonResult(
-          OneshotResult(
-            exitCode: 2,
-            text: '',
-            sessionId: effectiveSessionId,
-            error: message,
-          ),
-        );
+        emitJsonResult(OneshotResult(exitCode: 2, text: '', sessionId: effectiveSessionId, error: message));
         return 2;
       }
     }
@@ -936,15 +924,16 @@ class OneshotRunner {
               if (rejectionCode != null && rejectionCode.isNotEmpty) {
                 hasError = true;
                 final reason = formatCliReasonSentence(event.finalMessage);
-                errorMessage = reason.isEmpty
-                    ? rejectionCode
-                    : '$rejectionCode: $reason';
+                // A busy-conversation hooks refusal is a usage refusal:
+                // exit 2 with only the agent's plain sentence (Task 720).
+                final busyHooks = rejectionCode == 'conversation_hooks_busy';
+                errorMessage = reason.isEmpty ? rejectionCode : busyHooks ? reason : '$rejectionCode: $reason';
                 terminalCause = rejectionCode;
                 if (!json) {
                   err.writeln('Error: $errorMessage');
                 }
                 if (!completer.isCompleted) {
-                  completer.complete(1);
+                  completer.complete(busyHooks ? 2 : 1);
                 }
                 return;
               }

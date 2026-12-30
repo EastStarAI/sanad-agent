@@ -207,6 +207,9 @@ class CanonicalToAgent {
         authority.isOwner &&
         sessionMetadata[runCommandTurnMetadataKey] == true;
     if (!admitted) sessionMetadata.remove(conversationHooksMetadataKey);
+    // The admitted (stored) key is written only by local admission; a
+    // turn-carried copy is never trusted.
+    sessionMetadata.remove(admittedConversationHooksMetadataKey);
     // The promoted-batch marker is daemon-owned; a client never sets it.
     return CommandAuthority.stampTurnMetadata({
         ...sessionMetadata,

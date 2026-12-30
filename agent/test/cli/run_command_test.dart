@@ -611,6 +611,86 @@ void main() {
         expect(stderrBuffer.toString(), contains('conversation_hooks_v1'));
       });
 
+      test('refuses before sending anything when the gateway is not on '
+          'this machine', () async {
+        final remoteClient = LocalGatewayCliClient(
+          gatewayUri: Uri.parse('ws://192.0.2.1:58085/gateway'),
+          token: 'test-token',
+          autoReconnect: false,
+          connectTimeout: const Duration(seconds: 1),
+          requestTimeout: const Duration(seconds: 1),
+          connector: (uri, {headers, timeout}) async => mockSocket,
+        );
+        addTearDown(remoteClient.dispose);
+        // No connect(): the refusal must happen before anything is sent,
+        // and the shared mock socket is already listened to by [client].
+        final remoteRunner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: remoteClient,
+          stdinReader: () async => null,
+        );
+        final file = writeSettings(jsonEncode(twoHookDocument));
+
+        final code = await _runTargeted(remoteRunner, [
+          'run',
+          'hi',
+          '--settings',
+          file.path,
+        ]);
+
+        expect(code, 2);
+        expect(mockSocket.sentMessages, isEmpty);
+        expect(stderrBuffer.toString(), contains('--settings'));
+      });
+
+      test('an empty or blank --settings value exits 2 without dispatch', () async {
+        for (final value in ['', '   ']) {
+          stderrBuffer.clear();
+          final code = await _runTargeted(commandRunner(), [
+            'run',
+            'hi',
+            '--settings',
+            value,
+          ]);
+          expect(code, 2, reason: 'value=<$value>');
+          expect(mockSocket.sentMessages, isEmpty, reason: 'value=<$value>');
+          expect(stderrBuffer.toString(), contains('--settings'));
+        }
+      });
+
+      test('a busy-conversation refusal maps to exit 2 with one plain '
+          'sentence', () async {
+        final file = writeSettings(jsonEncode(twoHookDocument));
+        final runFuture = _runTargeted(commandRunner(), [
+          'run',
+          'hi',
+          '--settings',
+          file.path,
+        ]);
+        await answerCapabilities(supported: true);
+        final payload = await nextThinkPayload();
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': payload['session_id'],
+            'event': {
+              'type': 'turn_complete',
+              'session_id': payload['session_id'],
+              'payload': {
+                'text':
+                    'This conversation is busy, so --settings hooks were '
+                    'not applied and no turn was queued.',
+                'error_code': 'conversation_hooks_busy',
+              },
+            },
+          }),
+        );
+
+        expect(await runFuture, 2);
+        expect(stderrBuffer.toString(), contains('busy'));
+      });
+
       for (final (name, content) in <(String, String)>[
         ('an extra top-level key', '{"hooks": {}, "theme": "dark"}'),
         ('malformed JSON', '{not json'),

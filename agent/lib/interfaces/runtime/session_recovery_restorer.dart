@@ -20,6 +20,7 @@ import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
+import 'conversation_hooks_gate.dart';
 import 'interrupted_tool_resolver.dart';
 import 'promoted_batch_continuation.dart';
 import 'session_run_orchestrator.dart';
@@ -820,7 +821,11 @@ class SessionRecoveryRestorer {
     // The durable event metadata keeps the ingress-stamped authority inside
     // its command payload; restore it so a recovered turn keeps its owner
     // authority (and its owner-only tool set) instead of reading unverified.
-    final eventMetadata = metadata ?? const <String, dynamic>{};
+    // A pre-fix stored row may still carry a hooks document inside its
+    // event payload; the restored turn never re-derives it (Task 720).
+    final eventMetadata = scrubConversationHooksFromEventMetadata(
+      metadata ?? const <String, dynamic>{},
+    );
     final commandPayload = eventMetadata['payload'];
     final stamped =
         eventMetadata[CommandAuthority.payloadKey] ??

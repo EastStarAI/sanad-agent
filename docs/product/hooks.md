@@ -379,9 +379,13 @@ files above:
 ```
 
 The file is checked before the turn starts: malformed JSON, any top-level
-key beside `hooks`, an unsupported event or entry, or a file with no hook
-entries stops the command with an error instead of running without the
-hook. On success the command prints one line with the number of loaded
+key beside `hooks`, an unsupported event or entry, an empty `--settings`
+value, or a file with no hook entries stops the command with an error
+instead of running without the hook; a non-local gateway is likewise
+refused before anything is sent. If that conversation is already busy
+running a turn, the command stops with exit `2` and one plain sentence —
+nothing is queued and no hooks are stored. On success the command prints
+one line with the number of loaded
 conversation hooks (suppressed by `--quiet`). The hooks are stored with
 that conversation: continuing it later with `sanad run --session <id>`
 runs them again, continuing with `--settings <other-file>` replaces them,

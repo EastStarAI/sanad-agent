@@ -188,9 +188,11 @@ class RunCommand extends SanadCommand {
 
     // Conversation hooks are validated locally before any dispatch; the
     // document (never the path) travels in the turn metadata (Task 720).
+    // An empty/blank --settings value is a present-but-unreadable path and
+    // refuses the same way — it never silently runs without hooks.
     Map<String, dynamic>? conversationHooks;
     final settingsPath = getOption('settings');
-    if (settingsPath != null && settingsPath.trim().isNotEmpty) {
+    if (settingsPath != null) {
       try {
         conversationHooks = loadConversationHooksSettingsFile(settingsPath);
       } on FormatException catch (e) {

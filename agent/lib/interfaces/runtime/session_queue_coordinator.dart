@@ -10,6 +10,7 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'conversation_hooks_gate.dart';
 import 'promoted_batch_continuation.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
@@ -373,7 +374,12 @@ class SessionQueueCoordinator {
       workspaceId: request.effectiveWorkspaceId,
       payload: _secretsRedactor.redactMap({
         'message': event.message.content,
-        'eventMetadata': event.metadata,
+        // A queued row never retains a conversation hooks document: busy
+        // settings turns are refused at admission, and any forged copy is
+        // scrubbed here before the envelope is stored (Task 720).
+        'eventMetadata': scrubConversationHooksFromEventMetadata(
+          event.metadata,
+        ),
         'runId': event.runId,
         'thinkingMode': request.thinkingMode,
         // Request-only markers the event never carried (background wake):
