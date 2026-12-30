@@ -189,6 +189,80 @@ void main() {
     expect(_surfaceSnapshot(tester), _composerSurface);
   });
 
+  // Card 515 p1: compactness follows the conversation pane (LayoutBuilder
+  // constraints of the composer row), not the window. A wide window with a
+  // docked right panel leaves a ~360px pane; the bottom row must use the
+  // Wrap+Flexible branch there instead of overflowing.
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets('narrow composer pane in wide window does not overflow (${locale.languageCode})', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.reset);
+      final longSlice = ConversationInputSlice(
+        isProcessing: false,
+        nextMessageModel: 'a-very-long-model-name-for-overflow-test',
+        nextMessageProviderId: 'provider-1',
+        nextMessageThinkingMode: null,
+        availableWorkspaces: const [workspace],
+        selectedWorkspace: workspace,
+        isLoadingWorkspaces: false,
+        requiresWorkspace: false,
+        permissionMode: WorkspacePermissionMode.defaultMode,
+        isLoadingPermissionMode: false,
+        pendingSuspendedRequest: null,
+        runtimeNotice: null,
+        queuedMessages: const [],
+      );
+      final sessionCubit = _StubSessionCubit();
+      final messagesCubit = _StubSessionMessagesCubit();
+      addTearDown(sessionCubit.close);
+      addTearDown(messagesCubit.close);
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider<ComposerSlashCommandsCubit>.value(value: slashCubit),
+            BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
+            BlocProvider<SessionCubit>.value(value: sessionCubit),
+            BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+          ],
+          child: MaterialApp(
+            locale: locale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: kSupportedLocales,
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 360,
+                  child: ConversationInputComposer(
+                    chatController: chatController,
+                    chatFocusNode: focusNode,
+                    agentSlice: agentSlice,
+                    inputSlice: longSlice,
+                    capabilities: capabilities,
+                    inputBgColor: Colors.white,
+                    borderColor: Colors.grey,
+                    dimTextColor: Colors.black54,
+                    chipBgColor: Colors.grey.shade200,
+                    onSelectSlashSuggestion: (_) {},
+                    onSendAttempt: ({MessageDeliveryIntent intent = MessageDeliveryIntent.auto, sendStamp}) {},
+                    onStop: () {},
+                    sessionId: 'session-1',
+                    onConfirmFullAccess: () async => true,
+                    agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
+                    onPickAndCreateWorkspace: (_) async {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'no RenderFlex overflow at 360px pane in a 1200px window');
+    });
+  }
+
   testWidgets('context chips keep every key, semantics node, and string', (tester) async {
     await tester.pumpWidget(
       chipsApp(

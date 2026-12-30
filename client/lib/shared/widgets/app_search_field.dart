@@ -16,6 +16,7 @@ class AppSearchField extends StatelessWidget {
     required this.onClear,
     this.textFieldKey,
     this.clearButtonKey,
+    this.textStyle,
   });
 
   final TextEditingController controller;
@@ -25,6 +26,11 @@ class AppSearchField extends StatelessWidget {
   final VoidCallback onClear;
   final Key? textFieldKey;
   final Key? clearButtonKey;
+
+  /// Optional input/hint style; callers that sit beside denser rows (the
+  /// Files tree) pass their row style so the hint matches them. Null keeps
+  /// the Material default, as before.
+  final TextStyle? textStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -39,9 +45,11 @@ class AppSearchField extends StatelessWidget {
       key: textFieldKey,
       controller: controller,
       onChanged: onChanged,
+      style: textStyle,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: hintText,
+        hintStyle: textStyle,
         isDense: true,
         prefixIcon: const Icon(Icons.search, size: 18),
         prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),

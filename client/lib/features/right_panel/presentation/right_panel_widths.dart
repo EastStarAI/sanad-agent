@@ -28,6 +28,10 @@ abstract final class RightPanelFileTreeWidths {
   /// The narrowest the tree column shrinks to; it has no maximum of its own.
   static const double minimum = 140;
 
+  /// The narrowest the open-file pane beside the tree shrinks to, so dragging
+  /// the tree to its maximum never squeezes the file to zero width.
+  static const double fileMinimum = 200;
+
   /// Below this panel width (and inside the sheet) two columns do not fit, so
   /// the tree and the file share the panel as two views instead.
   static const double twoPaneMinimum = 360;
