@@ -10,9 +10,14 @@ extension SessionIdleSendLaunch on SessionRunOrchestrator {
     required TurnStageTrace? trace,
   }) async {
     final runId = event.runId ?? 'run_${DateTime.now().microsecondsSinceEpoch}';
+    final effectiveRequest = turnRequest.requestId == null
+        ? turnRequest.copyWith(
+            requestId: _queueCoordinator.effectiveRequestId(event, turnRequest),
+          )
+        : turnRequest;
     await _sendAdmission.admitImmediate(
       event: event,
-      request: turnRequest,
+      request: effectiveRequest,
       receivedAt: receivedAt,
       runId: runId,
       trace: trace,
@@ -21,7 +26,7 @@ extension SessionIdleSendLaunch on SessionRunOrchestrator {
             trace,
             () => _runTurn(
               event: event,
-              turnRequest: turnRequest,
+              turnRequest: effectiveRequest,
               workItemId: workItemId,
               runId: runId,
               precommittedRoot: precommittedRoot,

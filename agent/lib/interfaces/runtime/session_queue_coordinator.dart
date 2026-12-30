@@ -78,6 +78,12 @@ class SessionQueueCoordinator {
 
   Iterable<String> get sessionIds => _pendingEvents.keys;
 
+  /// Resolves the request identity this Send uses for its stored root and work.
+  String effectiveRequestId(GatewayEvent event, AgentTurnRequest request) =>
+      request.requestId ??
+      event.runId ??
+      'run_${DateTime.now().millisecondsSinceEpoch}';
+
   /// Inserts one durable work item and, for the ordinary path, installs its
   /// in-memory FIFO entry.
   ///
@@ -360,10 +366,7 @@ class SessionQueueCoordinator {
     return (
       workItemId:
           'work_${DateTime.now().millisecondsSinceEpoch}_${javaRandInt()}',
-      requestId:
-          request.requestId ??
-          event.runId ??
-          'run_${DateTime.now().millisecondsSinceEpoch}',
+      requestId: effectiveRequestId(event, request),
       providerInstanceId: request.effectiveProviderInstanceId,
       modelId: request.model,
       workspaceId: request.effectiveWorkspaceId,

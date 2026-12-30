@@ -7,28 +7,6 @@ import '../agent_runner.dart';
 
 final Expando<Message> _admissionPrecommittedRoots = Expando<Message>();
 
-/// True when [history] holds a conversation entry older than [durableRoot].
-///
-/// The current root is excluded by message or turn identity so an admission-
-/// precommitted root never makes a first message look like a resumed session;
-/// flagged promoted roots stay excluded until their batch dispatches.
-bool hasPriorHistoryForRoot(List<Message> history, Message durableRoot) {
-  final rootIdentity = MessageHistoryIdentity.read(durableRoot);
-  return history.any((message) {
-    if (message.metadata?['root_precommitted'] == true) return false;
-    final identity = MessageHistoryIdentity.read(message);
-    if (rootIdentity.messageId.isNotEmpty &&
-        identity.messageId == rootIdentity.messageId) {
-      return false;
-    }
-    if (rootIdentity.turnId.isNotEmpty &&
-        identity.turnId == rootIdentity.turnId) {
-      return false;
-    }
-    return true;
-  });
-}
-
 /// Moves promoted roots that were pre-committed before dispatch behind the
 /// already-dispatched history and clears the pending-dispatch markers on the
 /// current batch.
@@ -44,8 +22,12 @@ bool hasPriorHistoryForRoot(List<Message> history, Message durableRoot) {
 /// Legacy promoted roots without a batch turn id keep singleton behavior.
 extension PrecommittedRootDispatch on AgentRunner {
   /// Remembers the root row an idle admission already stored for this turn.
-  void configurePrecommittedRoot(Message root) {
+  void configurePrecommittedRoot(
+    Message root, {
+    bool freshlyAdmitted = false,
+  }) {
     _admissionPrecommittedRoots[this] = root;
+    rootFreshlyAdmitted = freshlyAdmitted;
   }
 
   /// Takes the admission-stored root once, so later turns do not reuse it.

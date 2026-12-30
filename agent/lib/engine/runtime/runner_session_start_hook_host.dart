@@ -2,18 +2,49 @@ import '../../capabilities/hooks/hook_settings.dart';
 import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
+import '../../evolution/db/message_history_identity.dart';
 import 'run_cancellation_scope.dart';
+
+/// True when [history] holds a conversation entry older than [durableRoot].
+///
+/// The current root is excluded by message or turn identity so an admission-
+/// precommitted root never makes a first message look like a resumed session;
+/// flagged promoted roots stay excluded until their batch dispatches.
+bool hasPriorHistoryForRoot(List<Message> history, Message durableRoot) {
+  final rootIdentity = MessageHistoryIdentity.read(durableRoot);
+  return history.any((message) {
+    if (message.metadata?['root_precommitted'] == true) return false;
+    final identity = MessageHistoryIdentity.read(message);
+    if (rootIdentity.messageId.isNotEmpty &&
+        identity.messageId == rootIdentity.messageId) {
+      return false;
+    }
+    if (rootIdentity.turnId.isNotEmpty &&
+        identity.turnId == rootIdentity.turnId) {
+      return false;
+    }
+    return true;
+  });
+}
 
 /// Runs configured SessionStart hooks for one agent runner through the
 /// runner's own machine-entry append path.
 mixin RunnerSessionStartHookHost implements SessionStartHookHost {
   String get sessionId;
+  List<Message> get history;
+  bool get rootFreshlyAdmitted;
   RunCancellationScope? get cancellationScope;
   Future<void> appendMachineEntry(Message message);
 
   @override
-  Future<void> runSessionStartTurnHooks({required bool hasPriorHistory}) async {
+  Future<void> runSessionStartTurnHooks({
+    required bool priorHistory,
+    required Message durableRoot,
+  }) async {
     if (!getIt.isRegistered<SessionStartHookService>()) return;
+    final hasPriorHistory = rootFreshlyAdmitted
+        ? hasPriorHistoryForRoot(history, durableRoot)
+        : priorHistory;
     await getIt<SessionStartHookService>().runForTurn(
       sessionId: sessionId,
       source: hasPriorHistory ? HookSource.resume : HookSource.startup,

@@ -259,7 +259,10 @@ class SessionTurnExecutor {
                 ? existingRoot
                 : null);
         if (committedWithAdmission != null) {
-          agentRunner.configurePrecommittedRoot(committedWithAdmission);
+          agentRunner.configurePrecommittedRoot(
+            committedWithAdmission,
+            freshlyAdmitted: precommittedRoot != null,
+          );
         }
         agentRunner.configureRootMessageCommitted((message) {
           final echoWatch = trace?.begin();

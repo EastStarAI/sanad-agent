@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/hooks/hook_command_runner.dart';
 import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
@@ -26,7 +27,9 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_replay_service.dart';
 import 'package:test/test.dart';
 
 import 'turn_stage_trace_review_fixture.dart';
@@ -154,6 +157,35 @@ class _HoldingPluginManager extends ControlledPluginManager {
   }
 }
 
+class _ScriptedHookRunner extends HookCommandRunner {
+  _ScriptedHookRunner({this.blockedCommand, this.entered, this.hold});
+
+  final String? blockedCommand;
+  final Completer<void>? entered;
+  final Completer<void>? hold;
+  final List<String> commands = [];
+
+  @override
+  Future<HookCommandResult> run({
+    required String command,
+    required String workingDirectory,
+    required Map<String, dynamic> stdinPayload,
+    required int timeoutMs,
+    RunCancellationScope? cancellationScope,
+    String warningLabel = 'SessionStart',
+  }) async {
+    commands.add(command);
+    if (command == blockedCommand) {
+      final entered = this.entered;
+      if (entered != null && !entered.isCompleted) entered.complete();
+      final hold = this.hold;
+      if (hold != null) await hold.future;
+      return const HookCommandResult();
+    }
+    return HookCommandResult(text: '$command-output');
+  }
+}
+
 class _ResponseRecorder {
   _ResponseRecorder(SessionRunOrchestrator orchestrator) {
     _subscription = orchestrator.responses.listen(_items.add);
@@ -203,6 +235,15 @@ Future<void> _waitFor(
   }
   fail('Timed out waiting for $reason');
 }
+
+List<Message> _allRoots(TurnTraceTestHarness harness) => harness.sessions
+    .getMessages(harness.sessionId)
+    .where(
+      (message) =>
+          message.role == MessageRole.user &&
+          MessageHistoryIdentity.isRootUser(message),
+    )
+    .toList();
 
 List<Message> _roots(TurnTraceTestHarness harness, String requestId) => harness
     .sessions
@@ -943,6 +984,317 @@ void main() {
         expect(_roots(harness, 'req-hook'), hasLength(1));
         expect(responses.userEchoes('req-hook'), 1);
       } finally {
+        await responses.dispose();
+        await harness.dispose();
+      }
+    },
+  );
+
+  test(
+    'restart after startup hook acted but before first checkpoint uses resume source',
+    () async {
+      final adapter = _CapturingAdapter('HOOK_RESTART_ANSWER');
+      final harness = await TurnTraceTestHarness.create(
+        adapter: adapter,
+        mcpServerCount: 0,
+        mcpDelay: Duration.zero,
+        initialMessages: const [],
+      );
+      final responses = _ResponseRecorder(harness.orchestrator);
+      SessionRunOrchestrator? restarted;
+      _ResponseRecorder? restartedResponses;
+      try {
+        final store = SanadSettingsStore(
+          homeDirectoryPath: harness.tempDir.path,
+        );
+        await store.saveWorkspaceSettingsDocument(harness.workspaceDir.path, {
+          'hooks': {
+            'SessionStart': [
+              {
+                'matcher': 'startup',
+                'hooks': [
+                  {'type': 'command', 'command': 'startup-act'},
+                  {'type': 'command', 'command': 'startup-wait'},
+                ],
+              },
+              {
+                'matcher': 'resume',
+                'hooks': [
+                  {'type': 'command', 'command': 'resume-after-restart'},
+                ],
+              },
+            ],
+          },
+        });
+        final entered = Completer<void>();
+        final hold = Completer<void>();
+        getIt.registerSingleton<SessionStartHookService>(
+          SessionStartHookService(
+            settingsStore: store,
+            commandRunner: _ScriptedHookRunner(
+              blockedCommand: 'startup-wait',
+              entered: entered,
+              hold: hold,
+            ),
+            workspacePathFor: (_) => harness.workspaceDir.path,
+            userHomeDirectory: harness.workspaceDir.path,
+          ),
+        );
+        unawaited(
+          harness.orchestrator.handleEvent(
+            harness.buildEvent(
+              requestId: 'req-hook-restart',
+              message: 'startup hook before checkpoint',
+            ),
+          ),
+        );
+        await entered.future.timeout(const Duration(seconds: 5));
+        expect(_roots(harness, 'req-hook-restart'), hasLength(1));
+        expect(adapter.calls, 0);
+
+        getIt.unregister<SessionStartHookService>();
+        final resumeRunner = _ScriptedHookRunner();
+        getIt.registerSingleton<SessionStartHookService>(
+          SessionStartHookService(
+            settingsStore: store,
+            commandRunner: resumeRunner,
+            workspacePathFor: (_) => harness.workspaceDir.path,
+            userHomeDirectory: harness.workspaceDir.path,
+          ),
+        );
+        restarted = SessionRunOrchestrator();
+        restartedResponses = _ResponseRecorder(restarted);
+        await restarted.restorePersistedState();
+        await _waitFor(
+          () => adapter.calls == 1,
+          reason: 'restored hooked send',
+        );
+        await _waitFor(
+          () => harness.runtime.findActiveWorkItem(harness.sessionId) == null,
+          reason: 'restored work item terminal',
+        );
+
+        expect(resumeRunner.commands, equals(['resume-after-restart']));
+        expect(_roots(harness, 'req-hook-restart'), hasLength(1));
+        expect(responses.userEchoes('req-hook-restart'), 1);
+        expect(restartedResponses.userEchoes('req-hook-restart'), 0);
+        final hookEntries = harness.sessions
+            .getMessages(harness.sessionId)
+            .where(MessageHistoryIdentity.isHookOutput)
+            .toList();
+        expect(
+          hookEntries.where(
+            (entry) => entry.metadata?['hook_source'] == 'resume',
+          ),
+          isNotEmpty,
+        );
+        expect(
+          hookEntries.where(
+            (entry) => entry.metadata?['hook_source'] == 'startup',
+          ),
+          isEmpty,
+        );
+      } finally {
+        await restartedResponses?.dispose();
+        restarted?.dispose();
+        await responses.dispose();
+        await harness.dispose();
+      }
+    },
+  );
+
+  test(
+    'edit and resend of the first message after restart uses resume source',
+    () async {
+      final adapter = _CapturingAdapter('EDIT_ANSWER');
+      final harness = await TurnTraceTestHarness.create(
+        adapter: adapter,
+        mcpServerCount: 0,
+        mcpDelay: Duration.zero,
+        initialMessages: const [],
+      );
+      final responses = _ResponseRecorder(harness.orchestrator);
+      SessionRunOrchestrator? restarted;
+      _ResponseRecorder? restartedResponses;
+      try {
+        final store = SanadSettingsStore(
+          homeDirectoryPath: harness.tempDir.path,
+        );
+        await store.saveWorkspaceSettingsDocument(harness.workspaceDir.path, {
+          'hooks': {
+            'SessionStart': [
+              {
+                'matcher': 'startup',
+                'hooks': [
+                  {'type': 'command', 'command': 'startup-edit'},
+                ],
+              },
+              {
+                'matcher': 'resume',
+                'hooks': [
+                  {'type': 'command', 'command': 'resume-edit'},
+                ],
+              },
+            ],
+          },
+        });
+        final startupRunner = _ScriptedHookRunner();
+        getIt.registerSingleton<SessionStartHookService>(
+          SessionStartHookService(
+            settingsStore: store,
+            commandRunner: startupRunner,
+            workspacePathFor: (_) => harness.workspaceDir.path,
+            userHomeDirectory: harness.workspaceDir.path,
+          ),
+        );
+        final first = harness.orchestrator.handleEvent(
+          harness.buildEvent(
+            requestId: 'req-edit-origin',
+            message: 'first message before edit',
+          ),
+        );
+        await _waitFor(
+          () => adapter.calls == 1,
+          reason: 'first send before edit',
+        );
+        await first.timeout(const Duration(seconds: 5));
+        expect(startupRunner.commands, equals(['startup-edit']));
+
+        getIt.unregister<SessionStartHookService>();
+        final resumeRunner = _ScriptedHookRunner();
+        getIt.registerSingleton<SessionStartHookService>(
+          SessionStartHookService(
+            settingsStore: store,
+            commandRunner: resumeRunner,
+            workspacePathFor: (_) => harness.workspaceDir.path,
+            userHomeDirectory: harness.workspaceDir.path,
+          ),
+        );
+        restarted = SessionRunOrchestrator();
+        restartedResponses = _ResponseRecorder(restarted);
+        await restarted.restorePersistedState();
+
+        final replay = TurnReplayService(
+          sessionManager: harness.sessions,
+          persistedState: harness.runtime,
+        );
+        final inspection = replay.inspect(
+          sessionId: harness.sessionId,
+          targetRequestId: 'req-edit-origin',
+        );
+        expect(inspection.canReplay, isTrue);
+        final replacement = replay.admitReplacement(
+          inspection: inspection,
+          replacementRequestId: 'req-edit-replacement',
+          replacementText: 'edited first message',
+          action: 'edit',
+        );
+        expect(replacement, isNotNull);
+
+        final edited = restarted.handleEvent(
+          harness.buildEvent(
+            requestId: 'req-edit-replacement',
+            message: 'edited first message',
+            turnMetadata: const {'turn_replay_action': 'edit'},
+          ),
+        );
+        await _waitFor(() => adapter.calls == 2, reason: 'edited resend');
+        await edited.timeout(const Duration(seconds: 5));
+
+        expect(resumeRunner.commands, equals(['resume-edit']));
+        expect(_roots(harness, 'req-edit-replacement'), hasLength(1));
+        expect(_roots(harness, 'req-edit-origin'), isEmpty);
+        final hookEntries = harness.sessions
+            .getMessages(harness.sessionId)
+            .where(MessageHistoryIdentity.isHookOutput)
+            .toList();
+        expect(hookEntries, hasLength(1));
+        expect(hookEntries.single.content, equals('resume-edit-output'));
+        expect(hookEntries.single.metadata?['hook_source'], equals('resume'));
+      } finally {
+        await restartedResponses?.dispose();
+        restarted?.dispose();
+        await responses.dispose();
+        await harness.dispose();
+      }
+    },
+  );
+
+  test(
+    'requestless Send stores effective request id and restart keeps one root and answer',
+    () async {
+      final adapter = _CapturingAdapter('REQUESTLESS_ANSWER');
+      final metadataEntered = Completer<void>();
+      final metadataRelease = Completer<void>();
+      final harness = await TurnTraceTestHarness.create(
+        adapter: adapter,
+        mcpServerCount: 0,
+        mcpDelay: Duration.zero,
+        initialMessages: const [],
+      );
+      final responses = _ResponseRecorder(harness.orchestrator);
+      SessionRunOrchestrator? restarted;
+      _ResponseRecorder? restartedResponses;
+      try {
+        getIt.registerSingleton<LocalRuntimeOrchestrator>(
+          _GateRuntimeOrchestrator(
+            harness.workspace,
+            getIt<LocalRuntimeCatalog>(),
+            entered: metadataEntered,
+            release: metadataRelease,
+          ),
+        );
+        final requestless = GatewayEvent(
+          sessionId: harness.sessionId,
+          platformId: 'legacy',
+          message: Message(
+            role: MessageRole.user,
+            content: 'requestless message',
+          ),
+          turnRequest: AgentTurnRequest(
+            sessionId: harness.sessionId,
+            message: 'requestless message',
+            workspaceId: harness.workspaceId,
+            providerInstanceId: 'inst-trace',
+            model: 'trace-model',
+          ),
+        );
+        unawaited(harness.orchestrator.handleEvent(requestless));
+        await metadataEntered.future.timeout(const Duration(seconds: 5));
+        final roots = _allRoots(harness);
+        expect(roots, hasLength(1));
+        final effectiveRequestId =
+            roots.single.metadata?['request_id'] as String?;
+        expect(effectiveRequestId, isNotNull);
+        expect(effectiveRequestId, isNotEmpty);
+        final active = harness.runtime.findActiveWorkItem(harness.sessionId);
+        expect(active, isNotNull);
+        expect(active!.requestId, equals(effectiveRequestId));
+        expect(adapter.calls, 0);
+
+        restarted = SessionRunOrchestrator();
+        restartedResponses = _ResponseRecorder(restarted);
+        await restarted.restorePersistedState();
+        await _waitFor(
+          () => adapter.calls == 1,
+          reason: 'recovered requestless send',
+        );
+        await _waitFor(
+          () => harness.runtime.findActiveWorkItem(harness.sessionId) == null,
+          reason: 'recovered requestless work item terminal',
+        );
+        expect(_allRoots(harness), hasLength(1));
+        expect(
+          harness.sessions
+              .getMessages(harness.sessionId)
+              .where((message) => message.role == MessageRole.assistant),
+          hasLength(1),
+        );
+        expect(responses.userEchoes(effectiveRequestId!), 1);
+        expect(restartedResponses.userEchoes(effectiveRequestId), 0);
+      } finally {
+        await restartedResponses?.dispose();
+        restarted?.dispose();
         await responses.dispose();
         await harness.dispose();
       }

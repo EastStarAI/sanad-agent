@@ -430,13 +430,16 @@ admission retries as queued rather than exposing a SQLite uniqueness error.
 An idle Send with a text or attachment root commits its running work item, the
 root user row, and any staged attachment claim in that same admission
 transaction, then publishes the canonical user-message echo before runner
-construction, preparation, and provider execution. The turn reuses that root
-row by identity, appends nothing, saves no extra history, and notifies plugins
-once at dispatch; only the admitted running work item carries
-`root_precommitted: true` in its persisted `eventMetadata` (stamped inside the
-admission transaction once the root commits), never the input event, so a Send
-that queues behind another owner cannot suppress its later live echo after
-restart. The stored row itself stays unflagged. An existing durable root
+construction, preparation, and provider execution. The stored root carries the
+running item's effective request id, including the generated id when the Send
+omits an optional one, so restart recovery matches the row instead of appending
+a duplicate. The turn reuses that root row by identity, appends nothing, saves
+no extra history, and notifies plugins once at dispatch; only the admitted
+running work item carries `root_precommitted: true` in its persisted
+`eventMetadata` (stamped inside the admission transaction once the root
+commits), never the input event, so a Send that queues behind another owner
+cannot suppress its later live echo after restart. The stored row itself stays
+unflagged. An existing durable root
 without a work item is reused without a second plugin notification. A
 root-store or attachment failure rolls back ownership, the row, and the echo,
 invalidates any optimistic history snapshot, and surfaces the failure for

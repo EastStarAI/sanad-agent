@@ -596,6 +596,9 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   /// plugins or mutating history a second time.
   List<UserAttachment> _pendingUserAttachments = const [];
 
+  @override
+  bool rootFreshlyAdmitted = false;
+
   void configureUserAttachments(List<UserAttachment> attachments) {
     _pendingUserAttachments = List<UserAttachment>.unmodifiable(attachments);
   }
@@ -610,6 +613,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     final attachments = _pendingUserAttachments;
     _pendingUserAttachments = const [];
     final precommittedRoot = takePrecommittedRoot();
+    rootFreshlyAdmitted = rootFreshlyAdmitted && precommittedRoot != null;
     _reloadPersistedHistory();
     releaseOrphanedPrecommittedRoots();
     var index = persistedUserMessageIndex(requestId);
