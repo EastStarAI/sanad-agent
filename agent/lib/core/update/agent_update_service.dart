@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:sanad_agent/core/constants.dart';
@@ -606,6 +607,7 @@ class AgentUpdateService {
     final escapedRuntimeTarget = runtimeStaged == null
         ? ''
         : runtimeStaged.replaceAll(RegExp(r'\.staged$'), '').replaceAll("'", "''");
+    final attemptId = _windowsReplacementAttemptId();
     final script = buildWindowsReplacementScript(
       target: escapedExecutable,
       staged: escapedStaged,
@@ -613,6 +615,7 @@ class AgentUpdateService {
       runtimeTarget: escapedRuntimeTarget,
       sanadHome: escapedSanadHome,
       serviceInstance: escapedServiceInstance,
+      attemptId: attemptId,
     );
     final scheduler = _replacementScheduler;
     if (scheduler != null) {
@@ -620,11 +623,10 @@ class AgentUpdateService {
       if (!accepted) await _deleteIfPresent(File(stagedPath));
       return accepted;
     }
-    final readyMarker = File('$stagedPath.replacement-ready');
-    final goMarker = File('$stagedPath.replacement-go');
-    final scriptFile = File('$stagedPath.replace.ps1');
-    await _deleteIfPresent(readyMarker);
-    await _deleteIfPresent(goMarker);
+    final readyMarker = File('$stagedPath.replacement-ready-$attemptId');
+    final goMarker = File('$stagedPath.replacement-go-$attemptId');
+    final goTemporary = File('${goMarker.path}.tmp');
+    final scriptFile = File('$stagedPath.replace-$attemptId.ps1');
     await scriptFile.writeAsBytes(
       <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(script)],
       flush: true,
@@ -656,7 +658,8 @@ class AgentUpdateService {
         for (var attempt = 0; attempt < 40; attempt++) {
           if (await readyMarker.exists()) {
             await _deleteIfPresent(readyMarker);
-            await goMarker.writeAsString('go', flush: true);
+            await goTemporary.writeAsString('go', flush: true);
+            await goTemporary.rename(goMarker.path);
             return true;
           }
           await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -674,10 +677,19 @@ class AgentUpdateService {
       );
     }
     await _deleteIfPresent(readyMarker);
+    await _deleteIfPresent(goTemporary);
     await _deleteIfPresent(goMarker);
     await _deleteIfPresent(scriptFile);
     await _deleteIfPresent(File(stagedPath));
     return false;
+  }
+
+  static String _windowsReplacementAttemptId() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(16).toRadixString(16),
+    ).join();
   }
 
   static Future<int> _runWindowsReplacementLauncher(
@@ -791,6 +803,7 @@ class AgentUpdateService {
     String runtimeTarget = '',
     String sanadHome = '',
     String serviceInstance = '',
+    required String attemptId,
   }) =>
       r'''
 $ErrorActionPreference = 'Stop'
@@ -803,12 +816,12 @@ $env:SANAD_SERVICE_INSTANCE = '__SERVICE_INSTANCE__'
 $runtimeRollback = "$runtimeTarget.rollback"
 $runtimeFailureMarker = ''
 if ($runtimeTarget -ne '') {
-  $runtimeFailureMarker = Join-Path (Split-Path -LiteralPath $runtimeTarget -Parent) '.runtime-install-failed'
+  $runtimeFailureMarker = Join-Path (Split-Path -LiteralPath $runtimeTarget) '.runtime-install-failed'
 }
 $runtimeFailureDetail = "$runtimeFailureMarker.detail"
 $backup = "$target.rollback"
-$readyMarker = "$staged.replacement-ready"
-$goMarker = "$staged.replacement-go"
+$readyMarker = "$staged.replacement-ready-__ATTEMPT__"
+$goMarker = "$staged.replacement-go-__ATTEMPT__"
 $resultPath = "$target.update-result.json"
 $lockPath = "$target.update.lock"
 $scriptPath = $PSCommandPath
@@ -899,7 +912,8 @@ try {
           .replaceFirst('__RUNTIME_STAGED__', runtimeStaged)
           .replaceFirst('__RUNTIME_TARGET__', runtimeTarget)
           .replaceFirst('__SANAD_HOME__', sanadHome)
-          .replaceFirst('__SERVICE_INSTANCE__', serviceInstance);
+          .replaceFirst('__SERVICE_INSTANCE__', serviceInstance)
+          .replaceAll('__ATTEMPT__', attemptId);
 
   Future<ReleaseManifest> _fetchManifest({Uri? uri}) async {
     final response = await _client.get(

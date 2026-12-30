@@ -25,6 +25,14 @@ class _ScriptedGatewayClient extends LocalGatewayHttpClient {
   }
 }
 
+_ScriptedGatewayClient _restartRequiredGateway() => _ScriptedGatewayClient((uri) async {
+  expect(uri.queryParameters['target_version'], '1.0.17');
+  return http.Response(
+    '{"success":true,"status":"restart_required","current_version":"1.0.15","available_version":"1.0.17"}',
+    200,
+  );
+});
+
 /// Task 107 G5 — a stopped agent is validated, replaced when outdated or
 /// incompatible, registered, and started before the client uses it.
 void main() {
@@ -74,7 +82,8 @@ void main() {
     Future<Map<String, dynamic>?> Function()? health,
     LocalGatewayHttpClient? gatewayClient,
     List<Duration>? targetVersionProbeDelays,
-    List<Duration>? legacyWindowsSwapProbeDelays,
+    Duration? legacyWindowsSwapDeadline,
+    Duration? legacyWindowsSwapPollInterval,
   }) {
     return StandaloneDaemonController(
       sanadHomePath: tempHome.path,
@@ -87,9 +96,11 @@ void main() {
       gatewayClient: gatewayClient,
       targetVersionProbeDelays:
           targetVersionProbeDelays ?? LocalDaemonController.defaultTargetVersionProbeDelays,
-      legacyWindowsSwapProbeDelays:
-          legacyWindowsSwapProbeDelays ??
-          LocalDaemonController.defaultLegacyWindowsSwapProbeDelays,
+      legacyWindowsSwapDeadline:
+          legacyWindowsSwapDeadline ?? LocalDaemonController.defaultLegacyWindowsSwapDeadline,
+      legacyWindowsSwapPollInterval:
+          legacyWindowsSwapPollInterval ??
+          LocalDaemonController.defaultLegacyWindowsSwapPollInterval,
     );
   }
 
@@ -512,13 +523,15 @@ void main() {
       required Future<Map<String, dynamic>?> Function() health,
       required LocalGatewayHttpClient gatewayClient,
       List<Duration> targetVersionProbeDelays = const [],
-      List<Duration>? legacyWindowsSwapProbeDelays,
+      Duration? legacyWindowsSwapDeadline,
+      Duration? legacyWindowsSwapPollInterval,
     }) => controllerFor(
       cli,
       health: health,
       gatewayClient: gatewayClient,
       targetVersionProbeDelays: targetVersionProbeDelays,
-      legacyWindowsSwapProbeDelays: legacyWindowsSwapProbeDelays,
+      legacyWindowsSwapDeadline: legacyWindowsSwapDeadline,
+      legacyWindowsSwapPollInterval: legacyWindowsSwapPollInterval,
     );
 
     _ScriptedGatewayClient restartRequiredGateway() => _ScriptedGatewayClient((uri) async {
@@ -690,7 +703,8 @@ void main() {
         health: health,
         gatewayClient: restartRequiredGateway(),
         targetVersionProbeDelays: const [],
-        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+        legacyWindowsSwapDeadline: const Duration(milliseconds: 50),
+        legacyWindowsSwapPollInterval: const Duration(milliseconds: 1),
       );
 
       final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
@@ -724,7 +738,8 @@ void main() {
         health: health,
         gatewayClient: restartRequiredGateway(),
         targetVersionProbeDelays: const [],
-        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+        legacyWindowsSwapDeadline: const Duration(seconds: 1),
+        legacyWindowsSwapPollInterval: const Duration(milliseconds: 1),
       );
 
       final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
@@ -766,7 +781,8 @@ void main() {
         health: health,
         gatewayClient: restartRequiredGateway(),
         targetVersionProbeDelays: const [],
-        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+        legacyWindowsSwapDeadline: const Duration(milliseconds: 50),
+        legacyWindowsSwapPollInterval: const Duration(milliseconds: 1),
       );
 
       final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
@@ -799,7 +815,8 @@ void main() {
         health: health,
         gatewayClient: restartRequiredGateway(),
         targetVersionProbeDelays: const [],
-        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero],
+        legacyWindowsSwapDeadline: const Duration(milliseconds: 500),
+        legacyWindowsSwapPollInterval: const Duration(milliseconds: 1),
       );
 
       final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
@@ -828,7 +845,8 @@ void main() {
         health: health,
         gatewayClient: restartRequiredGateway(),
         targetVersionProbeDelays: const [],
-        legacyWindowsSwapProbeDelays: const [Duration.zero, Duration.zero, Duration.zero],
+        legacyWindowsSwapDeadline: const Duration(milliseconds: 100),
+        legacyWindowsSwapPollInterval: const Duration(milliseconds: 1),
       );
 
       final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
@@ -854,7 +872,8 @@ void main() {
         health: health,
         gatewayClient: restartRequiredGateway(),
         targetVersionProbeDelays: const [],
-        legacyWindowsSwapProbeDelays: const [Duration.zero],
+        legacyWindowsSwapDeadline: const Duration(milliseconds: 30),
+        legacyWindowsSwapPollInterval: const Duration(milliseconds: 1),
       );
 
       final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
@@ -867,6 +886,165 @@ void main() {
       );
       expect(binary.readAsStringSync(), 'agent 1.0.15');
     });
+  });
+
+  test('a stopped agent never starts or bootstraps while the replacement lock is held', () async {
+    executable.writeAsStringSync('agent 1.0.15');
+    final cli = FakeAgentCli('1.0.15');
+    var bootstrapCalls = 0;
+    VerifiedAgentBootstrapInstaller installer(String targetPath) => FakeBootstrapInstaller(
+      targetPath: targetPath,
+      onInstall: (_) {
+        bootstrapCalls++;
+        return const AgentBootstrapResult(AgentBootstrapStatus.networkFailed);
+      },
+    );
+    final controller = controllerFor(cli, installer: installer);
+    final lock = File('${executable.path}.update.lock')..writeAsStringSync('');
+    final holder = await _holdExclusiveLock(lock, tempHome);
+    addTearDown(() async {
+      try {
+        await holder.stdin.close();
+      } catch (_) {}
+      await holder.exitCode.timeout(const Duration(seconds: 10));
+    });
+
+    final result = await controller.updateDaemon(targetVersion: '1.0.17');
+
+    expect(result.status, AgentLifecycleStatus.healthFailed);
+    expect(result.isSuccess, isFalse);
+    expect(bootstrapCalls, 0);
+    expect(cli.calls, isEmpty);
+    expect(executable.readAsStringSync(), 'agent 1.0.15');
+  });
+
+  test('stopped update and retry never start, bootstrap, rename, or delete while the replacement lock is held', () async {
+    executable.writeAsStringSync('agent 1.0.15');
+    final cli = FakeAgentCli('1.0.15');
+    var bootstrapCalls = 0;
+    VerifiedAgentBootstrapInstaller installer(String targetPath) => FakeBootstrapInstaller(
+      targetPath: targetPath,
+      onInstall: (_) {
+        bootstrapCalls++;
+        return const AgentBootstrapResult(AgentBootstrapStatus.networkFailed);
+      },
+    );
+    final controller = controllerFor(cli, installer: installer);
+
+    expect(
+      (await controller.updateDaemon(targetVersion: '1.0.17')).status,
+      AgentLifecycleStatus.networkFailed,
+    );
+    expect(bootstrapCalls, 1);
+    final callsBeforeLock = cli.calls.length;
+    final lock = File('${executable.path}.update.lock')..writeAsStringSync('');
+    final holder = await _holdExclusiveLock(lock, tempHome);
+    addTearDown(() async {
+      try {
+        await holder.stdin.close();
+      } catch (_) {}
+      await holder.exitCode.timeout(const Duration(seconds: 10));
+    });
+
+    final retry = await controller.updateDaemon(targetVersion: '1.0.17');
+
+    expect(retry.status, AgentLifecycleStatus.healthFailed);
+    expect(retry.isSuccess, isFalse);
+    expect(bootstrapCalls, 1, reason: 'the stopped retry must not bootstrap.');
+    expect(cli.calls.length, callsBeforeLock, reason: 'no probe or start while guarded.');
+    expect(executable.readAsStringSync(), 'agent 1.0.15');
+    expect(File('${executable.path}.rollback').existsSync(), isFalse);
+  });
+
+  test('Windows starts the installed target at once but waits the elapsed deadline before restoring', () async {
+    final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+      ..writeAsStringSync('agent 1.0.17');
+    final rollback = File('${binary.path}.rollback')
+      ..writeAsStringSync('agent 1.0.15');
+    final cli = FakeAgentCli('1.0.17');
+    var healthCalls = 0;
+    Future<Map<String, dynamic>?> health() async {
+      healthCalls++;
+      return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+    }
+    final watch = Stopwatch()..start();
+    var startCalls = 0;
+    Duration? targetStart;
+    Duration? restoreStart;
+    final windowsController = controllerFor(
+      cli,
+      platform: 'windows',
+      health: health,
+      gatewayClient: _restartRequiredGateway(),
+      targetVersionProbeDelays: const [],
+      legacyWindowsSwapDeadline: const Duration(milliseconds: 200),
+      legacyWindowsSwapPollInterval: const Duration(milliseconds: 5),
+      runner: (command, arguments) async {
+        if (arguments.length == 2 && arguments[1] == 'start') {
+          startCalls++;
+          if (startCalls == 1) targetStart = watch.elapsed;
+          if (startCalls == 2) restoreStart = watch.elapsed;
+        }
+        return cli.run(command, arguments);
+      },
+    );
+
+    final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+    expect(result.status, AgentLifecycleStatus.rollbackCompleted);
+    expect(targetStart, isNotNull);
+    expect(targetStart!, lessThan(const Duration(milliseconds: 100)));
+    expect(restoreStart, isNotNull);
+    expect(
+      restoreStart,
+      greaterThanOrEqualTo(const Duration(milliseconds: 180)),
+      reason: 'no delete or rename before the elapsed legacy deadline.',
+    );
+    expect(binary.readAsStringSync(), 'agent 1.0.15');
+    expect(rollback.existsSync(), isFalse);
+  });
+
+  test('Windows elapsed deadline counts version command time in the whole recovery', () async {
+    final binary = File(p.join(tempHome.path, 'bin', 'sanad.exe'))
+      ..writeAsStringSync('agent 1.0.17');
+    File('${binary.path}.rollback').writeAsStringSync('agent 1.0.15');
+    final cli = FakeAgentCli('1.0.17');
+    var healthCalls = 0;
+    Future<Map<String, dynamic>?> health() async {
+      healthCalls++;
+      return healthCalls == 1 ? {'status': 'ok', 'version': '1.0.15'} : null;
+    }
+    final watch = Stopwatch()..start();
+    var startCalls = 0;
+    Duration? restoreStart;
+    final windowsController = controllerFor(
+      cli,
+      platform: 'windows',
+      health: health,
+      gatewayClient: _restartRequiredGateway(),
+      targetVersionProbeDelays: const [],
+      legacyWindowsSwapDeadline: const Duration(milliseconds: 500),
+      legacyWindowsSwapPollInterval: const Duration(milliseconds: 5),
+      runner: (command, arguments) async {
+        if (arguments.length == 2 && arguments[1] == '--version') {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        if (arguments.length == 2 && arguments[1] == 'start') {
+          startCalls++;
+          if (startCalls == 2) restoreStart = watch.elapsed;
+        }
+        return cli.run(command, arguments);
+      },
+    );
+
+    final result = await windowsController.updateDaemon(targetVersion: '1.0.17');
+
+    expect(result.status, AgentLifecycleStatus.rollbackCompleted);
+    expect(
+      restoreStart,
+      greaterThanOrEqualTo(const Duration(milliseconds: 450)),
+      reason: 'version command time counts against the elapsed deadline.',
+    );
   });
 
   test('parseAgentVersionOutput accepts only the Version line', () {

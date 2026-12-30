@@ -19,6 +19,38 @@ void main() {
     );
   });
 
+  test('replacement script never combines -LiteralPath with -Parent', () {
+    final source = File(
+      'lib/core/update/agent_update_service.dart',
+    ).readAsStringSync();
+    expect(
+      source,
+      isNot(contains(RegExp(r'-LiteralPath\b[^;\r\n]*-Parent'))),
+      reason: 'Windows PowerShell 5.1 has no -Parent in Split-Path LiteralPath set.',
+    );
+    expect(
+      source,
+      isNot(contains(RegExp(r'-Parent\b[^;\r\n]*-LiteralPath'))),
+      reason: 'Windows PowerShell 5.1 cannot bind -Parent with -LiteralPath.',
+    );
+  });
+
+  test('publishes the Windows go commit atomically for a unique attempt', () {
+    final source = File(
+      'lib/core/update/agent_update_service.dart',
+    ).readAsStringSync();
+    expect(source, contains('File(\'\$stagedPath.replace-\$attemptId.ps1\')'));
+    expect(source, contains('File(\'\$stagedPath.replacement-ready-\$attemptId\')'));
+    expect(source, contains('File(\'\$stagedPath.replacement-go-\$attemptId\')'));
+    expect(source, contains("await goTemporary.writeAsString('go', flush: true);"));
+    expect(source, contains('await goTemporary.rename(goMarker.path);'));
+    expect(
+      source,
+      isNot(contains('await goMarker.writeAsString')),
+      reason: 'the worker must see either no go file or a complete one.',
+    );
+  });
+
   test('stops the Agent after scheduling only when the replacement scheduled', () {
     final source = File(
       'lib/cli/runner/commands/update_command.dart',

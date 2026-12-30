@@ -24,8 +24,10 @@ class StandaloneDaemonController implements LocalDaemonController {
     this.restartProbeDelays = LocalDaemonController.defaultRestartProbeDelays,
     this.targetVersionProbeDelays =
         LocalDaemonController.defaultTargetVersionProbeDelays,
-    this.legacyWindowsSwapProbeDelays =
-        LocalDaemonController.defaultLegacyWindowsSwapProbeDelays,
+    this.legacyWindowsSwapDeadline =
+        LocalDaemonController.defaultLegacyWindowsSwapDeadline,
+    this.legacyWindowsSwapPollInterval =
+        LocalDaemonController.defaultLegacyWindowsSwapPollInterval,
   });
 
   /// Probe schedule used by [waitForDaemonRecovery]; tests shorten it.
@@ -34,8 +36,11 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// Probe schedule used while waiting for target-version health; tests shorten it.
   final List<Duration> targetVersionProbeDelays;
 
-  /// Probe schedule used while Windows waits out a legacy swap loop; tests shorten it.
-  final List<Duration> legacyWindowsSwapProbeDelays;
+  /// Elapsed deadline while Windows waits out a legacy swap loop.
+  final Duration legacyWindowsSwapDeadline;
+
+  /// Delay between probes during that elapsed wait; tests shorten it.
+  final Duration legacyWindowsSwapPollInterval;
 
   /// Test seam replacing the local gateway HTTP client for `/update`.
   final LocalGatewayHttpClient? gatewayClient;
@@ -289,6 +294,10 @@ class StandaloneDaemonController implements LocalDaemonController {
   Future<bool> startDaemon() async {
     try {
       final execPath = getExecutablePath();
+      if (await _replacementLockHeld(execPath)) {
+        _logger.info('Update replacement is still running; keeping installed files.');
+        return false;
+      }
       final result = await _runAgent(execPath, ['service', 'start']);
       _logger.info('Started daemon service: exitCode=${result.exitCode}');
       return result.exitCode == 0;
@@ -400,6 +409,7 @@ class StandaloneDaemonController implements LocalDaemonController {
       );
     }
 
+    final recoveryStartedAt = DateTime.now().toUtc();
     var finalState = await _waitForTargetVersion(targetVersion);
     if (finalState.isSuccess) return finalState;
     final activity = await _replacementActivity(updateStartedAt);
@@ -408,10 +418,24 @@ class StandaloneDaemonController implements LocalDaemonController {
       return finalState;
     }
     var installedTarget = await _installedVersionIs(targetVersion);
-    if (!installedTarget && _isWindows && activity != _ReplacementActivity.finished) {
+    var startAttempted = false;
+    Future<bool> startTarget() async {
+      startAttempted = true;
+      if (!await startDaemon()) return false;
+      finalState = await _waitForTargetVersion(targetVersion);
+      return finalState.isSuccess;
+    }
+    // A killed old replacement script can leave the target executable in
+    // place without starting it: starting it stays allowed at once.
+    if (installedTarget && await startTarget()) return finalState;
+    final afterStart = await _replacementActivity(updateStartedAt);
+    if (afterStart == _ReplacementActivity.active) return finalState;
+    if (_isWindows && activity != _ReplacementActivity.finished) {
       // Old scripts (1.0.28-1.0.30) hold no lock and may still be in their
-      // 120 s swap loop: wait it out before touching any file.
-      for (final delay in legacyWindowsSwapProbeDelays) {
+      // 120 s swap loop: wait out one elapsed deadline over the whole recovery
+      // before any delete or rename.
+      final deadline = recoveryStartedAt.add(legacyWindowsSwapDeadline);
+      while (DateTime.now().toUtc().isBefore(deadline)) {
         final health = await getDaemonHealth();
         final version = health?['version']?.toString();
         if (version == targetVersion) {
@@ -420,30 +444,26 @@ class StandaloneDaemonController implements LocalDaemonController {
         if (version != null && _compareVersions(version, targetVersion) > 0) {
           return const AgentLifecycleResult(AgentLifecycleStatus.downgradeRejected);
         }
-        installedTarget = await _installedVersionIs(targetVersion);
-        if (installedTarget) break;
-        if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
-          _logger.info('Update replacement is still running; keeping installed files.');
-          return finalState;
+        final current = await _replacementActivity(updateStartedAt);
+        if (current == _ReplacementActivity.active) return finalState;
+        if (current == _ReplacementActivity.finished) break;
+        if (!installedTarget) {
+          installedTarget = await _installedVersionIs(targetVersion);
+          if (installedTarget && await startTarget()) return finalState;
+          if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
+            return finalState;
+          }
         }
-        await Future<void>.delayed(delay);
+        final remaining = deadline.difference(DateTime.now().toUtc());
+        if (remaining <= Duration.zero) break;
+        await Future<void>.delayed(
+          remaining < legacyWindowsSwapPollInterval
+              ? remaining
+              : legacyWindowsSwapPollInterval,
+        );
       }
-      if (!installedTarget &&
-          await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
+      if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
         return finalState;
-      }
-    }
-    var startAttempted = false;
-    if (installedTarget) {
-      // A killed old replacement script can leave the target executable in
-      // place without starting it: start it and wait once more before rollback.
-      startAttempted = true;
-      if (await startDaemon()) {
-        finalState = await _waitForTargetVersion(targetVersion);
-        if (finalState.isSuccess) return finalState;
-        if (await _replacementActivity(updateStartedAt) == _ReplacementActivity.active) {
-          return finalState;
-        }
       }
     }
     if (await _restoreRollback(restart: true)) {
@@ -485,7 +505,12 @@ class StandaloneDaemonController implements LocalDaemonController {
     String targetVersion,
     void Function(double progress)? onProgress,
   ) async {
-    final executable = File(getExecutablePath());
+    final targetPath = getExecutablePath();
+    if (await _replacementLockHeld(targetPath)) {
+      _logger.info('Update replacement is still running; keeping installed files.');
+      return const AgentLifecycleResult(AgentLifecycleStatus.healthFailed);
+    }
+    final executable = File(targetPath);
     final replacesExisting = executable.existsSync();
     if (replacesExisting) {
       final installedVersion = await getInstalledExecutableVersion();
@@ -499,6 +524,10 @@ class StandaloneDaemonController implements LocalDaemonController {
       }
     }
 
+    if (await _replacementLockHeld(targetPath)) {
+      _logger.info('Update replacement is still running; keeping installed files.');
+      return const AgentLifecycleResult(AgentLifecycleStatus.healthFailed);
+    }
     try {
       final bootstrap = await createBootstrapInstaller().install(
         targetVersion: targetVersion,
@@ -558,7 +587,9 @@ class StandaloneDaemonController implements LocalDaemonController {
   }
 
   Future<void> _discardRollback() async {
-    final backup = File('${getExecutablePath()}.rollback');
+    final backupPath = '${getExecutablePath()}.rollback';
+    if (await _replacementLockHeld(getExecutablePath())) return;
+    final backup = File(backupPath);
     try {
       if (backup.existsSync()) await backup.delete();
     } catch (error) {
@@ -587,6 +618,9 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// Registers the service when needed (or when [forceRegistration]) and
   /// starts it. Returns null on success or the failing lifecycle result.
   Future<AgentLifecycleResult?> _registerAndStartService({bool forceRegistration = false}) async {
+    if (await _replacementLockHeld(getExecutablePath())) {
+      return const AgentLifecycleResult(AgentLifecycleStatus.healthFailed);
+    }
     if (forceRegistration || !isServiceInstalled() || _isWindows) {
       final registration = await registerService();
       if (!registration.succeeded) {
@@ -610,37 +644,41 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// or stale result with a free lock stays unknown.
   Future<_ReplacementActivity> _replacementActivity(DateTime updateStartedAt) async {
     final target = getExecutablePath();
-    final lockFile = File('$target.update.lock');
-    if (lockFile.existsSync()) {
-      RandomAccessFile? handle;
-      var locked = false;
-      try {
-        handle = await lockFile.open(mode: FileMode.append);
-        await handle.lock(FileLock.exclusive);
-        locked = true;
-      } on FileSystemException {
-        return _ReplacementActivity.active;
-      } finally {
-        if (handle != null) {
-          if (locked) {
-            try {
-              await handle.unlock();
-            } on FileSystemException {
-              // Closing the handle releases the probe lock.
-            }
-          }
-          try {
-            await handle.close();
-          } on FileSystemException {
-            // A probe cleanup failure never turns recovery into a failure.
-          }
-        }
-      }
-    }
+    if (await _replacementLockHeld(target)) return _ReplacementActivity.active;
     if (_hasCurrentResult(target, updateStartedAt)) {
       return _ReplacementActivity.finished;
     }
     return _ReplacementActivity.unknown;
+  }
+
+  Future<bool> _replacementLockHeld(String target) async {
+    final lockFile = File('$target.update.lock');
+    if (!lockFile.existsSync()) return false;
+    RandomAccessFile? handle;
+    var locked = false;
+    try {
+      handle = await lockFile.open(mode: FileMode.append);
+      await handle.lock(FileLock.exclusive);
+      locked = true;
+      return false;
+    } on FileSystemException {
+      return true;
+    } finally {
+      if (handle != null) {
+        if (locked) {
+          try {
+            await handle.unlock();
+          } on FileSystemException {
+            // Closing the handle releases the probe lock.
+          }
+        }
+        try {
+          await handle.close();
+        } on FileSystemException {
+          // A probe cleanup failure never turns recovery into a failure.
+        }
+      }
+    }
   }
 
   bool _hasCurrentResult(String target, DateTime updateStartedAt) {
@@ -662,6 +700,7 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// failed candidate is stopped and the previous copy is left stopped.
   Future<bool> _restoreRollback({required bool restart}) async {
     final target = File(getExecutablePath());
+    if (await _replacementLockHeld(target.path)) return false;
     final backup = File('${target.path}.rollback');
     if (!backup.existsSync()) return false;
     try {

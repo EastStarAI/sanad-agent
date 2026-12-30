@@ -261,15 +261,20 @@ for runtime stubs. The release workflow supplies the contract version through
 `SANAD_AGENT_VERSION`; compiled releases do not retain a hardcoded `1.0.0`
 identity. On Windows, verified bytes are staged beside the installed executable. The
 updater writes an owned PowerShell replacement file as UTF-8 with a BOM, using
-`-LiteralPath` for installation paths. The script carries the running Agent's
+`-LiteralPath` only with Windows PowerShell 5.1 parameter-set members (the
+runtime marker parent uses `Split-Path -LiteralPath` without `-Parent`, which
+that set does not accept). The script carries the running Agent's
 effective `SANAD_HOME` and service instance, safely PowerShell-escaped, into
 both `service install` paths; a default installation keeps the same values. It
 is started through WMI `Win32_Process.Create` so it runs outside the packaged
 launcher's kill-on-close job object, and waits for its explicit acceptance
-marker before the daemon may stop. After that marker the worker touches nothing
-until the Agent writes a commit (`go`) file, exiting untouched on the short
-bound or requester cleanup; the Agent writes the go file only when it accepts
-the schedule. The script path is quoted as a Windows command-line argument and
+marker before the daemon may stop. One random attempt id names the script,
+ready and go paths of each schedule, so no earlier attempt can release this
+worker. After its ready marker the worker touches nothing until the Agent
+writes that attempt's commit (`go`) file by writing a temporary name and
+renaming it; it exits untouched on the short bound or requester cleanup, and
+the Agent publishes go only when it accepts the schedule. The script path is
+quoted as a Windows command-line argument and
 encoded before it is embedded in the WMI PowerShell command; a launch that fails
 answers `schedule_failed` and leaves the running Agent untouched, including the
 CLI `sanad update` path. The replacement script holds the update lock while it
@@ -294,16 +299,18 @@ records a typed local result (`started`, `replacement_failed`,
 `rollback_start_failed`) and removes staged scripts/files on terminal paths.
 The Client still decides success only from authenticated target-version health
 and a ready local WebSocket. When a running-Agent update does not become
-target-version healthy within the bounded wait, a held update lock always wins
-and the Client never deletes or renames files while it is held. A result file
+target-version healthy within the bounded wait, one shared held-lock guard
+applies to every path that starts, bootstraps, renames or deletes, including a
+stopped Agent and a retry, and a held update lock always wins. A result file
 written for this update proves the replacement finished; a stale result file is
 ignored. If the installed executable already reports the target version, the
-Client starts it at once and waits once more before restoring the rollback. If
-it does not, old scripts from Agents 1.0.28-1.0.30 may still be in their 120 s
-swap loop without a lock: Windows waits (health and installed version, bounded
-just past that loop) before any restore, and a rollback file may then be
-restored. When no rollback file exists and the installed executable is intact,
-the Client starts it so the user is never left without an Agent. Restoring the
+Client starts it at once and waits once more. Old scripts from Agents
+1.0.28-1.0.30 may still be in their 120 s swap loop without a lock: Windows
+therefore waits out one elapsed deadline just past that loop, measured from the
+start of the whole recovery including version-command time, before any delete
+or rename or rollback restore. When no rollback file exists and the installed
+executable is intact, the Client starts it so the user is never left without an
+Agent. Restoring the
 previous dictation runtime together with the executable after a late health
 answer and the short console flash before the hidden window applies remain out
 of scope.

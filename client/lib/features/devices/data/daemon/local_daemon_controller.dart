@@ -125,35 +125,12 @@ abstract class LocalDaemonController {
     Duration(milliseconds: 2300),
   ];
 
-  /// Delays between health and installed-version probes while Windows waits
-  /// out a legacy replacement script's 120 s swap loop (25 x 5 s = 125 s).
-  static const List<Duration> defaultLegacyWindowsSwapProbeDelays = [
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-    Duration(seconds: 5),
-  ];
+  /// Elapsed time Windows waits out a legacy replacement script's 120 s swap
+  /// loop, measured from the start of the whole recovery.
+  static const Duration defaultLegacyWindowsSwapDeadline = Duration(seconds: 125);
+
+  /// Delay between probes during the elapsed Windows legacy wait.
+  static const Duration defaultLegacyWindowsSwapPollInterval = Duration(seconds: 5);
 
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
