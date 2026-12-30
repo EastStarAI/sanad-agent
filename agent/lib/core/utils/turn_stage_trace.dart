@@ -31,6 +31,12 @@ class TurnStageTrace {
   static const int maxMcpServerLines = 16;
   static const int maxRepeatedStageLines = 8;
   static const int maxDiscoveryLines = 4;
+  static const int maxSummaryParts = 16;
+  static const int maxSummaryPhases = 4;
+
+  /// Summary stages are emitted only above this total, so ordinary sends pay
+  /// nothing extra beyond their existing bounded stage lines.
+  static const Duration summaryThreshold = Duration(milliseconds: 500);
   static int _nextTraceId = 0;
 
   /// Test seam for deterministic durations. Production uses a monotonic
@@ -88,6 +94,10 @@ class TurnStageTrace {
   int _nonMilestoneLines = 0;
   bool _truncationLogged = false;
   final Map<String, int> _stageCounts = <String, int>{};
+  final Map<String, Duration> _phaseStarts = <String, Duration>{};
+  final Map<String, Map<String, Duration>> _summaryParts =
+      <String, Map<String, Duration>>{};
+  final Set<String> _summaryEmitted = <String>{};
 
   TurnStageTrace._({
     required this.traceId,
@@ -98,7 +108,9 @@ class TurnStageTrace {
   }) : _sessionDigest = sessionDigest,
        _requestDigest = requestDigest,
        _clock = clock,
-       _startedAt = startedAt;
+       _startedAt = startedAt {
+    _phaseStarts['root_commit'] = Duration.zero;
+  }
 
   /// Starts one trace when [enabled] is true; returns null otherwise so the
   /// default path allocates no trace object, clock, zone, or formatted work.
@@ -189,6 +201,59 @@ class TurnStageTrace {
 
   /// Starts measuring one stage.
   TurnStageWatch begin() => TurnStageWatch._(this, _clock());
+
+  Duration _elapsedNow() {
+    final elapsed = _clock() - _startedAt;
+    return elapsed.isNegative ? Duration.zero : elapsed;
+  }
+
+  /// Marks the trace clock position for a later phase summary.
+  void markPhase(String name) {
+    if (_phaseStarts.length >= maxSummaryPhases &&
+        !_phaseStarts.containsKey(name)) {
+      return;
+    }
+    _phaseStarts.putIfAbsent(name, _elapsedNow);
+  }
+
+  /// Adds one measured part to a later summary line for [phase].
+  void noteSummaryPart(String phase, String part, Duration? elapsed) {
+    if (elapsed == null) return;
+    if (_summaryParts.length >= maxSummaryPhases &&
+        !_summaryParts.containsKey(phase)) {
+      return;
+    }
+    final parts = _summaryParts.putIfAbsent(phase, () => <String, Duration>{});
+    if (parts.length >= maxSummaryParts && !parts.containsKey(part)) return;
+    parts[part] = (parts[part] ?? Duration.zero) + elapsed;
+  }
+
+  /// Emits one summary line for [name] with its noted parts only when
+  /// [elapsed] is above [threshold]; at most once per trace and name.
+  void emitSummary(
+    String name,
+    Duration elapsed, {
+    Duration threshold = summaryThreshold,
+  }) {
+    if (elapsed <= threshold) return;
+    if (_summaryEmitted.length >= maxSummaryPhases &&
+        !_summaryEmitted.contains(name)) {
+      return;
+    }
+    if (!_summaryEmitted.add(name)) return;
+    stage(
+      name,
+      duration: elapsed,
+      fields: {...?_summaryParts[name]},
+    );
+  }
+
+  /// Emits the summary for a marked [phase] from its mark until now.
+  void finishPhase(String phase, {Duration threshold = summaryThreshold}) {
+    final start = _phaseStarts[phase];
+    if (start == null) return;
+    emitSummary(phase, _elapsedNow() - start, threshold: threshold);
+  }
 
   /// Whether [name] has remaining budget and per-stage capacity.
   bool canRecord(String name) {

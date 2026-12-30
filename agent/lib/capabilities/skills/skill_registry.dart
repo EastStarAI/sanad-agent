@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../core/constants.dart';
+import '../../core/utils/bounded_lru_cache.dart';
+import '../../core/utils/turn_directory_snapshot.dart';
 import 'skill_definition.dart';
 import 'skill_frontmatter.dart';
 import 'skill_identity.dart';
@@ -10,6 +12,17 @@ import 'skill_inventory.dart';
 
 class SkillRegistry {
   static const int maxSkillBytes = 256 * 1024;
+
+  /// Retention bound for unchanged skill snapshots. Freshness is always
+  /// revalidated from the file itself (path, size, modification time).
+  static const int _snapshotMaxEntries = 256;
+  static const int _snapshotMaxChars = 4 * 1024 * 1024;
+  static final BoundedLruCache<String, _SkillFileSnapshot> _snapshots =
+      BoundedLruCache<String, _SkillFileSnapshot>(
+        maxEntries: _snapshotMaxEntries,
+        maxWeight: _snapshotMaxChars,
+        weightOf: (snapshot) => snapshot.contents.length,
+      );
 
   final Map<String, String>? _environment;
 
@@ -21,6 +34,31 @@ class SkillRegistry {
     String? workspacePath,
     bool skillsEnabled = true,
     Set<String> disabledSkills = const <String>{},
+  }) {
+    final snapshot = TurnDirectorySnapshot.current;
+    if (snapshot == null) {
+      return TurnDirectorySnapshot().runWith(
+        () => _resolve(
+          skill: skill,
+          workspacePath: workspacePath,
+          skillsEnabled: skillsEnabled,
+          disabledSkills: disabledSkills,
+        ),
+      );
+    }
+    return _resolve(
+      skill: skill,
+      workspacePath: workspacePath,
+      skillsEnabled: skillsEnabled,
+      disabledSkills: disabledSkills,
+    );
+  }
+
+  Future<SkillDefinition?> _resolve({
+    required String skill,
+    required String? workspacePath,
+    required bool skillsEnabled,
+    required Set<String> disabledSkills,
   }) async {
     final requested = _normalizeRequestedSkill(skill);
     if (requested.isEmpty) {
@@ -32,7 +70,7 @@ class SkillRegistry {
 
     final matches = await _discoverMatches(
       requested: requested,
-      workspacePath: workspacePath,
+      normalizedWorkspace: await _normalizeExistingDirectory(workspacePath),
     );
     if (matches.isEmpty) {
       return null;
@@ -50,13 +88,42 @@ class SkillRegistry {
     bool includeShadowed = true,
     bool skillsEnabled = true,
     Set<String> disabledSkills = const <String>{},
+  }) {
+    final snapshot = TurnDirectorySnapshot.current;
+    if (snapshot == null) {
+      return TurnDirectorySnapshot().runWith(
+        () => _list(
+          workspacePath: workspacePath,
+          includeShadowed: includeShadowed,
+          skillsEnabled: skillsEnabled,
+          disabledSkills: disabledSkills,
+        ),
+      );
+    }
+    return _list(
+      workspacePath: workspacePath,
+      includeShadowed: includeShadowed,
+      skillsEnabled: skillsEnabled,
+      disabledSkills: disabledSkills,
+    );
+  }
+
+  Future<SkillInventoryReport> _list({
+    required String? workspacePath,
+    required bool includeShadowed,
+    required bool skillsEnabled,
+    required Set<String> disabledSkills,
   }) async {
-    final roots = _lookupRoots(workspacePath: workspacePath);
+    final normalizedWorkspace = await _normalizeExistingDirectory(
+      workspacePath,
+    );
+    final roots = await _lookupRoots(workspacePath: normalizedWorkspace);
+    final perRoot = await Future.wait(roots.map(_loadRootInventory));
     final entries = <SkillInventoryEntry>[];
     final activeByName = <String, SkillInventoryEntry>{};
 
-    for (final root in roots) {
-      final rootEntries = await _loadRootInventory(root);
+    for (var rootIndex = 0; rootIndex < roots.length; rootIndex++) {
+      final rootEntries = perRoot[rootIndex].toList(growable: false);
       rootEntries.sort(
         (left, right) => (left.name ?? '').toLowerCase().compareTo(
           (right.name ?? '').toLowerCase(),
@@ -111,7 +178,7 @@ class SkillRegistry {
     return SkillInventoryReport(
       skills: filtered,
       includeShadowed: includeShadowed,
-      workspacePath: _normalizeExistingDirectory(workspacePath),
+      workspacePath: normalizedWorkspace,
     );
   }
 
@@ -134,10 +201,11 @@ class SkillRegistry {
 
   Future<List<SkillMatch>> _discoverMatches({
     required String requested,
-    required String? workspacePath,
+    required String? normalizedWorkspace,
   }) async {
     final matches = <SkillMatch>[];
-    for (final root in _lookupRoots(workspacePath: workspacePath)) {
+    final roots = await _lookupRoots(workspacePath: normalizedWorkspace);
+    for (final root in roots) {
       final match = await _resolveInRoot(root, requested);
       if (match != null) {
         matches.add(match);
@@ -146,14 +214,16 @@ class SkillRegistry {
     return matches;
   }
 
-  List<_SkillLookupRoot> _lookupRoots({required String? workspacePath}) {
+  Future<List<_SkillLookupRoot>> _lookupRoots({
+    required String? workspacePath,
+  }) async {
     final roots = <_SkillLookupRoot>[];
     var precedence = 0;
 
-    final normalizedWorkspace = _normalizeExistingDirectory(workspacePath);
+    final normalizedWorkspace = workspacePath;
     if (normalizedWorkspace != null) {
       for (final ancestor in _ancestors(normalizedWorkspace)) {
-        precedence = _appendRootsForBase(
+        precedence = await _appendRootsForBase(
           roots: roots,
           basePath: ancestor,
           scope: SkillSourceScope.workspace,
@@ -165,30 +235,37 @@ class SkillRegistry {
     final environment = _environment ?? Platform.environment;
     final sanadHome = environment['SANAD_HOME']?.trim();
     if (sanadHome != null && sanadHome.isNotEmpty) {
-      _pushRoot(
-        roots,
-        _SkillLookupRoot(
-          path: p.join(sanadHome, 'skills'),
-          scope: SkillSourceScope.user,
-          kind: SkillRootKind.sanadSkills,
-          precedence: precedence++,
-        ),
-      );
+      final rootPrecedence = precedence++;
+      if (await _snapshotHasDirectory(sanadHome, 'skills')) {
+        _pushRoot(
+          roots,
+          _SkillLookupRoot(
+            path: p.join(sanadHome, 'skills'),
+            scope: SkillSourceScope.user,
+            kind: SkillRootKind.sanadSkills,
+            precedence: rootPrecedence,
+          ),
+        );
+      }
     } else if (_environment == null) {
-      _pushRoot(
-        roots,
-        _SkillLookupRoot(
-          path: p.join(getSanadHome(), 'skills'),
-          scope: SkillSourceScope.user,
-          kind: SkillRootKind.sanadSkills,
-          precedence: precedence++,
-        ),
-      );
+      final rootPrecedence = precedence++;
+      final home = getSanadHome();
+      if (await _snapshotHasDirectory(home, 'skills')) {
+        _pushRoot(
+          roots,
+          _SkillLookupRoot(
+            path: p.join(home, 'skills'),
+            scope: SkillSourceScope.user,
+            kind: SkillRootKind.sanadSkills,
+            precedence: rootPrecedence,
+          ),
+        );
+      }
     }
 
     final home = environment['HOME'] ?? environment['USERPROFILE'];
     if (home != null && home.trim().isNotEmpty) {
-      precedence = _appendRootsForBase(
+      precedence = await _appendRootsForBase(
         roots: roots,
         basePath: home,
         scope: SkillSourceScope.user,
@@ -200,37 +277,56 @@ class SkillRegistry {
     return roots;
   }
 
-  int _appendRootsForBase({
+  Future<bool> _snapshotHasDirectory(String directory, String name) =>
+      TurnDirectorySnapshot.current!.hasDirectory(directory, name);
+
+  Future<bool> _hasRelativeDirectory(
+    String basePath,
+    String relativePath,
+  ) async {
+    final snapshot = TurnDirectorySnapshot.current!;
+    var current = basePath;
+    for (final segment in p.split(relativePath)) {
+      if (!await snapshot.hasDirectory(current, segment)) return false;
+      current = p.join(current, segment);
+    }
+    return true;
+  }
+
+  Future<int> _appendRootsForBase({
     required List<_SkillLookupRoot> roots,
     required String basePath,
     required SkillSourceScope scope,
     required int precedenceStart,
     bool includeSanad = true,
-  }) {
+  }) async {
     var precedence = precedenceStart;
 
-    void add(String relativePath, SkillRootKind kind) {
-      final root = _SkillLookupRoot(
-        path: p.join(basePath, relativePath),
-        scope: scope,
-        kind: kind,
-        precedence: precedence,
+    Future<void> add(String relativePath, SkillRootKind kind) async {
+      final rootPrecedence = precedence++;
+      if (!await _hasRelativeDirectory(basePath, relativePath)) return;
+      _pushRoot(
+        roots,
+        _SkillLookupRoot(
+          path: p.join(basePath, relativePath),
+          scope: scope,
+          kind: kind,
+          precedence: rootPrecedence,
+        ),
       );
-      precedence += 1;
-      _pushRoot(roots, root);
     }
 
     if (includeSanad) {
-      add('.sanad/skills', SkillRootKind.sanadSkills);
-      add('.sanad/commands', SkillRootKind.sanadLegacyCommands);
+      await add('.sanad/skills', SkillRootKind.sanadSkills);
+      await add('.sanad/commands', SkillRootKind.sanadLegacyCommands);
     }
-    add('.agent/skills', SkillRootKind.agentSkills);
-    add('.agents/skills', SkillRootKind.agentsSkills);
-    add('.codex/skills', SkillRootKind.codexSkills);
-    add('.codex/commands', SkillRootKind.codexLegacyCommands);
-    add('.claude/skills', SkillRootKind.claudeSkills);
-    add('.claude/skills/omc-learned', SkillRootKind.claudeOmcLearnedSkills);
-    add('.claude/commands', SkillRootKind.claudeLegacyCommands);
+    await add('.agent/skills', SkillRootKind.agentSkills);
+    await add('.agents/skills', SkillRootKind.agentsSkills);
+    await add('.codex/skills', SkillRootKind.codexSkills);
+    await add('.codex/commands', SkillRootKind.codexLegacyCommands);
+    await add('.claude/skills', SkillRootKind.claudeSkills);
+    await add('.claude/skills/omc-learned', SkillRootKind.claudeOmcLearnedSkills);
+    await add('.claude/commands', SkillRootKind.claudeLegacyCommands);
 
     return precedence;
   }
@@ -255,6 +351,8 @@ class SkillRegistry {
   }
 
   Future<List<SkillMatch>> _loadRootInventory(_SkillLookupRoot root) async {
+    final entities = await _listDirectory(root.path);
+    if (entities.isEmpty) return const [];
     switch (root.kind) {
       case SkillRootKind.sanadSkills:
       case SkillRootKind.agentSkills:
@@ -262,12 +360,79 @@ class SkillRegistry {
       case SkillRootKind.codexSkills:
       case SkillRootKind.claudeSkills:
       case SkillRootKind.claudeOmcLearnedSkills:
-        return _loadSkillsDirInventory(root);
+        return _loadMatches(root, _skillDirCandidates(entities));
       case SkillRootKind.sanadLegacyCommands:
       case SkillRootKind.codexLegacyCommands:
       case SkillRootKind.claudeLegacyCommands:
-        return _loadLegacyCommandsInventory(root);
+        return _loadMatches(root, _legacyCommandCandidates(entities));
     }
+  }
+
+  List<File> _skillDirCandidates(List<FileSystemEntity> entities) {
+    final candidates = <File>[];
+    for (final entity in entities) {
+      if (entity is! Directory) continue;
+      candidates.add(File(p.join(entity.path, 'SKILL.md')));
+    }
+    return candidates;
+  }
+
+  List<File> _legacyCommandCandidates(List<FileSystemEntity> entities) {
+    final candidates = <File>[];
+    for (final entity in entities) {
+      if (entity is Directory) {
+        candidates.add(File(p.join(entity.path, 'SKILL.md')));
+      } else if (entity is File &&
+          p.extension(entity.path).toLowerCase() == '.md') {
+        candidates.add(File(entity.path));
+      }
+    }
+    return candidates;
+  }
+
+  /// Builds ordered matches for [candidates] from one directory listing.
+  ///
+  /// Independent stats and content reads run side by side; a file is read and
+  /// parsed again only when its path, size, or modification time changed.
+  Future<List<SkillMatch>> _loadMatches(
+    _SkillLookupRoot root,
+    List<File> candidates,
+  ) async {
+    if (candidates.isEmpty) return const [];
+    final stats = await Future.wait(candidates.map(_statFileOrNull));
+    final files = <File>[];
+    final fileStats = <FileStat>[];
+    final snapshots = <_SkillFileSnapshot?>[];
+    final unread = <int>[];
+    for (var index = 0; index < candidates.length; index++) {
+      final stat = stats[index];
+      if (stat == null || stat.type != FileSystemEntityType.file) continue;
+      if (stat.size > maxSkillBytes) {
+        throw FileSystemException(
+          'Skill file is too large to load safely (${stat.size} bytes).',
+          candidates[index].path,
+        );
+      }
+      final cached = _snapshotIfFresh(candidates[index].path, stat);
+      files.add(candidates[index]);
+      fileStats.add(stat);
+      snapshots.add(cached);
+      if (cached == null) unread.add(files.length - 1);
+    }
+    if (unread.isNotEmpty) {
+      final loaded = await Future.wait(
+        unread.map(
+          (position) => _readSnapshot(files[position], fileStats[position]),
+        ),
+      );
+      for (var index = 0; index < unread.length; index++) {
+        snapshots[unread[index]] = loaded[index];
+      }
+    }
+    return [
+      for (var index = 0; index < files.length; index++)
+        _matchFrom(root, files[index].path, snapshots[index]!),
+    ];
   }
 
   Future<SkillMatch?> _resolveInSkillsDir(
@@ -275,58 +440,42 @@ class SkillRegistry {
     String requested,
   ) async {
     final directFile = File(p.join(root.path, requested, 'SKILL.md'));
-    if (await directFile.exists()) {
-      return _readSkillMatch(root, directFile);
+    final directStat = await _statFileOrNull(directFile);
+    if (directStat != null && directStat.type == FileSystemEntityType.file) {
+      return _matchFrom(
+        root,
+        directFile.path,
+        await _readSnapshot(directFile, directStat),
+      );
     }
 
-    final directory = Directory(root.path);
-    if (!await directory.exists()) {
-      return null;
-    }
-
-    await for (final entity in directory.list(followLinks: false)) {
-      if (entity is! Directory) {
-        continue;
-      }
+    for (final entity in await _listDirectory(root.path)) {
+      if (entity is! Directory) continue;
       final skillFile = File(p.join(entity.path, 'SKILL.md'));
-      if (!await skillFile.exists()) {
-        continue;
-      }
+      final stat = await _statFileOrNull(skillFile);
+      if (stat == null || stat.type != FileSystemEntityType.file) continue;
 
       final basename = p.basename(entity.path);
       if (_matchesRequestedValue(basename, requested)) {
-        return _readSkillMatch(root, skillFile);
+        return _matchFrom(
+          root,
+          skillFile.path,
+          await _readSnapshot(skillFile, stat),
+        );
       }
 
-      final frontmatterName = await _readFrontmatterValue(skillFile, 'name');
-      if (_matchesRequestedValue(frontmatterName, requested)) {
-        return _readSkillMatch(root, skillFile);
+      final metadata = await _frontmatterOrNull(skillFile, stat);
+      if (metadata != null &&
+          _matchesRequestedValue(metadata.name, requested)) {
+        return _matchFrom(
+          root,
+          skillFile.path,
+          await _readSnapshot(skillFile, stat),
+        );
       }
     }
 
     return null;
-  }
-
-  Future<List<SkillMatch>> _loadSkillsDirInventory(
-    _SkillLookupRoot root,
-  ) async {
-    final directory = Directory(root.path);
-    if (!await directory.exists()) {
-      return const [];
-    }
-
-    final matches = <SkillMatch>[];
-    await for (final entity in directory.list(followLinks: false)) {
-      if (entity is! Directory) {
-        continue;
-      }
-      final skillFile = File(p.join(entity.path, 'SKILL.md'));
-      if (!await skillFile.exists()) {
-        continue;
-      }
-      matches.add(await _readSkillMatch(root, skillFile));
-    }
-    return matches;
   }
 
   Future<SkillMatch?> _resolveInLegacyCommandsDir(
@@ -334,107 +483,86 @@ class SkillRegistry {
     String requested,
   ) async {
     final directSkill = File(p.join(root.path, requested, 'SKILL.md'));
-    if (await directSkill.exists()) {
-      return _readSkillMatch(root, directSkill);
+    final directSkillStat = await _statFileOrNull(directSkill);
+    if (directSkillStat != null &&
+        directSkillStat.type == FileSystemEntityType.file) {
+      return _matchFrom(
+        root,
+        directSkill.path,
+        await _readSnapshot(directSkill, directSkillStat),
+      );
     }
 
     final directMarkdown = File(p.join(root.path, '$requested.md'));
-    if (await directMarkdown.exists()) {
-      return _readSkillMatch(root, directMarkdown);
+    final directMarkdownStat = await _statFileOrNull(directMarkdown);
+    if (directMarkdownStat != null &&
+        directMarkdownStat.type == FileSystemEntityType.file) {
+      return _matchFrom(
+        root,
+        directMarkdown.path,
+        await _readSnapshot(directMarkdown, directMarkdownStat),
+      );
     }
 
-    final directory = Directory(root.path);
-    if (!await directory.exists()) {
-      return null;
-    }
-
-    await for (final entity in directory.list(followLinks: false)) {
-      File? candidate;
+    for (final entity in await _listDirectory(root.path)) {
+      final File candidate;
       if (entity is Directory) {
-        final skillFile = File(p.join(entity.path, 'SKILL.md'));
-        if (await skillFile.exists()) {
-          candidate = skillFile;
-        }
+        candidate = File(p.join(entity.path, 'SKILL.md'));
       } else if (entity is File &&
           p.extension(entity.path).toLowerCase() == '.md') {
-        candidate = entity;
-      }
-
-      if (candidate == null) {
+        candidate = File(entity.path);
+      } else {
         continue;
       }
+      final stat = await _statFileOrNull(candidate);
+      if (stat == null || stat.type != FileSystemEntityType.file) continue;
 
       final basenames = <String>{
         p.basenameWithoutExtension(candidate.path),
         p.basenameWithoutExtension(entity.path),
       };
       if (basenames.any((value) => _matchesRequestedValue(value, requested))) {
-        return _readSkillMatch(root, candidate);
+        return _matchFrom(
+          root,
+          candidate.path,
+          await _readSnapshot(candidate, stat),
+        );
       }
 
-      final frontmatterName = await _readFrontmatterValue(candidate, 'name');
-      if (_matchesRequestedValue(frontmatterName, requested)) {
-        return _readSkillMatch(root, candidate);
+      final metadata = await _frontmatterOrNull(candidate, stat);
+      if (metadata != null &&
+          _matchesRequestedValue(metadata.name, requested)) {
+        return _matchFrom(
+          root,
+          candidate.path,
+          await _readSnapshot(candidate, stat),
+        );
       }
     }
 
     return null;
   }
 
-  Future<List<SkillMatch>> _loadLegacyCommandsInventory(
+  SkillMatch _matchFrom(
     _SkillLookupRoot root,
-  ) async {
-    final directory = Directory(root.path);
-    if (!await directory.exists()) {
-      return const [];
-    }
-
-    final matches = <SkillMatch>[];
-    await for (final entity in directory.list(followLinks: false)) {
-      File? candidate;
-      if (entity is Directory) {
-        final skillFile = File(p.join(entity.path, 'SKILL.md'));
-        if (await skillFile.exists()) {
-          candidate = skillFile;
-        }
-      } else if (entity is File &&
-          p.extension(entity.path).toLowerCase() == '.md') {
-        candidate = entity;
-      }
-
-      if (candidate != null) {
-        matches.add(await _readSkillMatch(root, candidate));
-      }
-    }
-    return matches;
-  }
-
-  Future<SkillMatch> _readSkillMatch(_SkillLookupRoot root, File file) async {
-    final stat = await file.stat();
-    if (stat.size > maxSkillBytes) {
-      throw FileSystemException(
-        'Skill file is too large to load safely (${stat.size} bytes).',
-        file.path,
-      );
-    }
-
-    final contents = await file.readAsString();
-    final metadata = SkillFrontmatter.parse(contents);
+    String path,
+    _SkillFileSnapshot snapshot,
+  ) {
     final fallbackName =
         root.kind == SkillRootKind.sanadLegacyCommands ||
             root.kind == SkillRootKind.codexLegacyCommands ||
             root.kind == SkillRootKind.claudeLegacyCommands
-        ? p.basenameWithoutExtension(file.path)
-        : p.basename(p.dirname(file.path));
+        ? p.basenameWithoutExtension(path)
+        : p.basename(p.dirname(path));
     return SkillMatch(
-      sourcePath: file.path,
-      prompt: contents,
-      name: metadata.name ?? fallbackName,
-      description: metadata.description,
-      metadata: metadata,
+      sourcePath: path,
+      prompt: snapshot.contents,
+      name: snapshot.metadata.name ?? fallbackName,
+      description: snapshot.metadata.description,
+      metadata: snapshot.metadata,
       origin: SkillOrigin(
         rootPath: root.path,
-        filePath: file.path,
+        filePath: path,
         scope: root.scope,
         rootKind: root.kind,
         precedence: root.precedence,
@@ -442,21 +570,53 @@ class SkillRegistry {
     );
   }
 
-  Future<String?> _readFrontmatterValue(File file, String key) async {
-    final stat = await file.stat();
+  Future<SkillFrontmatter?> _frontmatterOrNull(File file, FileStat stat) async {
     if (stat.size > maxSkillBytes) {
       return null;
     }
+    return (await _readSnapshot(file, stat)).metadata;
+  }
+
+  _SkillFileSnapshot? _snapshotIfFresh(String path, FileStat stat) {
+    final cached = _snapshots[path];
+    if (cached == null) return null;
+    if (cached.size != stat.size) return null;
+    if (cached.modifiedMicros != stat.modified.microsecondsSinceEpoch) {
+      return null;
+    }
+    return cached;
+  }
+
+  Future<_SkillFileSnapshot> _readSnapshot(File file, FileStat stat) async {
+    if (stat.size > maxSkillBytes) {
+      throw FileSystemException(
+        'Skill file is too large to load safely (${stat.size} bytes).',
+        file.path,
+      );
+    }
+    final fresh = _snapshotIfFresh(file.path, stat);
+    if (fresh != null) return fresh;
     final contents = await file.readAsString();
-    final metadata = SkillFrontmatter.parse(contents);
-    switch (key) {
-      case 'name':
-        return metadata.name;
-      case 'description':
-        return metadata.description;
-      default:
-        final rawValue = metadata.raw[key];
-        return rawValue is String ? rawValue : null;
+    final snapshot = _SkillFileSnapshot(
+      size: stat.size,
+      modifiedMicros: stat.modified.microsecondsSinceEpoch,
+      contents: contents,
+      metadata: SkillFrontmatter.parse(contents),
+    );
+    _snapshots[file.path] = snapshot;
+    return snapshot;
+  }
+
+  Future<List<FileSystemEntity>> _listDirectory(String path) async {
+    return await TurnDirectorySnapshot.current!.list(path) ?? const [];
+  }
+
+  Future<FileStat?> _statFileOrNull(File file) async {
+    try {
+      final stat = await file.stat();
+      return stat.type == FileSystemEntityType.notFound ? null : stat;
+    } on FileSystemException {
+      return null;
     }
   }
 
@@ -471,14 +631,14 @@ class SkillRegistry {
     return candidate.toLowerCase() == requested.toLowerCase();
   }
 
-  String? _normalizeExistingDirectory(String? path) {
+  Future<String?> _normalizeExistingDirectory(String? path) async {
     final trimmed = path?.trim();
     if (trimmed == null || trimmed.isEmpty) {
       return null;
     }
 
     final directory = Directory(trimmed);
-    if (!directory.existsSync()) {
+    if (!await directory.exists()) {
       return null;
     }
     return p.normalize(directory.absolute.path);
@@ -499,15 +659,25 @@ class SkillRegistry {
   }
 
   void _pushRoot(List<_SkillLookupRoot> roots, _SkillLookupRoot root) {
-    final directory = Directory(root.path);
-    if (!directory.existsSync()) {
-      return;
-    }
     if (roots.any((existing) => existing.path == root.path)) {
       return;
     }
     roots.add(root);
   }
+}
+
+class _SkillFileSnapshot {
+  final int size;
+  final int modifiedMicros;
+  final String contents;
+  final SkillFrontmatter metadata;
+
+  const _SkillFileSnapshot({
+    required this.size,
+    required this.modifiedMicros,
+    required this.contents,
+    required this.metadata,
+  });
 }
 
 class _SkillLookupRoot {

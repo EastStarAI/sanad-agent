@@ -4,9 +4,41 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/skills/skill_inventory.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
+import 'package:sanad_agent/core/utils/bounded_lru_cache.dart';
+import 'package:sanad_agent/core/utils/turn_directory_snapshot.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 
 import 'workspace_path_resolver.dart';
+
+/// Retention bounds for unchanged instruction files. Reuse still requires the
+/// file's size and modification time to match the cached snapshot.
+const int _instructionSnapshotMaxEntries = 32;
+const int _instructionSnapshotMaxChars = 1024 * 1024;
+final BoundedLruCache<String, _InstructionSnapshot> _instructionSnapshots =
+    BoundedLruCache<String, _InstructionSnapshot>(
+      maxEntries: _instructionSnapshotMaxEntries,
+      maxWeight: _instructionSnapshotMaxChars,
+      weightOf: (snapshot) => snapshot.contents.length,
+    );
+
+class _InstructionSnapshot {
+  final int size;
+  final int modifiedMicros;
+  final String contents;
+
+  const _InstructionSnapshot({
+    required this.size,
+    required this.modifiedMicros,
+    required this.contents,
+  });
+}
+
+class _DiscoveredInstruction {
+  final File file;
+  final FileStat stat;
+
+  const _DiscoveredInstruction(this.file, this.stat);
+}
 
 class RuntimeContextBuilder {
   static const int _maxInstructionChars = 20000;
@@ -33,6 +65,15 @@ class RuntimeContextBuilder {
     ToolsRegistry? registry,
   }) async {
     final root = _pathResolver.normalizeWorkspaceRoot(workspacePath);
+    return TurnDirectorySnapshot().runWith(
+      () => _build(root: root, workspaceName: workspaceName),
+    );
+  }
+
+  Future<String?> _build({
+    required String root,
+    String? workspaceName,
+  }) async {
     final lines = <String>[
       '# Runtime context',
       'Workspace: ${workspaceName?.trim().isNotEmpty == true ? workspaceName!.trim() : p.basename(root)}',
@@ -62,29 +103,34 @@ class RuntimeContextBuilder {
   Future<List<String>?> _renderInstructionFiles(String root) async {
     final trace = TurnStageTrace.current;
     final watch = trace?.begin();
-    final files = await _discoverInstructionFiles(root);
-    if (files.isEmpty) {
+    final discovered = await _discoverInstructionFiles(root);
+    if (discovered.isEmpty) {
       trace?.stage(
         'context_instructions',
         watch: watch,
         fields: {'files': 0, 'chars': 0},
       );
+      trace?.noteSummaryPart('root_commit', 'instructions', watch?.finish());
       return null;
     }
 
+    final contents = await Future.wait(
+      discovered.map(_readInstructionSnapshot),
+    );
     final sections = <String>[
       'Workspace instruction contracts (hierarchy: more specific contracts closer to the active workspace are listed first; parent contracts follow and provide broader defaults unless a closer contract specializes them):',
     ];
     var remaining = _maxTotalInstructionChars;
     var renderedChars = 0;
-    for (final file in files) {
+    for (var index = 0; index < discovered.length; index++) {
+      final file = discovered[index].file;
       if (remaining <= 0) {
         sections.add(
           '_Additional instruction content omitted after reaching the prompt budget._',
         );
         break;
       }
-      final raw = await file.readAsString();
+      final raw = contents[index].contents;
       final trimmed = _sanitizeContent(raw.trim(), file.path);
       if (trimmed.isEmpty) {
         continue;
@@ -105,8 +151,9 @@ class RuntimeContextBuilder {
     trace?.stage(
       'context_instructions',
       watch: watch,
-      fields: {'files': files.length, 'chars': renderedChars},
+      fields: {'files': discovered.length, 'chars': renderedChars},
     );
+    trace?.noteSummaryPart('root_commit', 'instructions', watch?.finish());
     return sections.length > 1 ? sections : null;
   }
 
@@ -127,6 +174,7 @@ class RuntimeContextBuilder {
         watch: watch,
         fields: {'skills': report.skills.length, 'rendered': 0},
       );
+      trace?.noteSummaryPart('root_commit', 'skills', watch?.finish());
       return null;
     }
 
@@ -147,10 +195,13 @@ class RuntimeContextBuilder {
       watch: watch,
       fields: {'skills': report.skills.length, 'rendered': activeSkills.length},
     );
+    trace?.noteSummaryPart('root_commit', 'skills', watch?.finish());
     return sections;
   }
 
-  Future<List<File>> _discoverInstructionFiles(String root) async {
+  Future<List<_DiscoveredInstruction>> _discoverInstructionFiles(
+    String root,
+  ) async {
     final directories = <Directory>[];
     var current = Directory(root);
     while (true) {
@@ -162,30 +213,84 @@ class RuntimeContextBuilder {
       current = current.parent;
     }
     final seen = <String>{};
-    final files = <File>[];
+    final existing = <File>[];
+    final snapshot = TurnDirectorySnapshot.current!;
     for (final dir in directories) {
-      final candidates = [
-        File('${dir.path}${Platform.pathSeparator}AGENTS.md'),
-        File('${dir.path}${Platform.pathSeparator}CLAUDE.md'),
-        File(
-          '${dir.path}${Platform.pathSeparator}.sanad${Platform.pathSeparator}AGENTS.md',
-        ),
-        File(
-          '${dir.path}${Platform.pathSeparator}.sanad${Platform.pathSeparator}instructions.md',
-        ),
-      ];
-
-      for (final file in candidates) {
-        final path = file.path;
-        if (!seen.add(path)) {
-          continue;
+      for (final file in [
+        File(p.join(dir.path, 'AGENTS.md')),
+        File(p.join(dir.path, 'CLAUDE.md')),
+      ]) {
+        if (!seen.add(file.path)) continue;
+        if (await snapshot.hasFile(dir.path, p.basename(file.path))) {
+          existing.add(file);
         }
-        if (await file.exists()) {
-          files.add(file);
+      }
+      final sanadDir = p.join(dir.path, '.sanad');
+      final nested = <File>[];
+      for (final name in ['AGENTS.md', 'instructions.md']) {
+        final file = File(p.join(sanadDir, name));
+        if (seen.add(file.path)) nested.add(file);
+      }
+      if (nested.isEmpty) continue;
+      if (!await snapshot.hasDirectory(dir.path, '.sanad')) continue;
+      for (final file in nested) {
+        if (await snapshot.hasFile(sanadDir, p.basename(file.path))) {
+          existing.add(file);
         }
       }
     }
+    if (existing.isEmpty) return const [];
+    final stats = await Future.wait(existing.map(_statFileOrNull));
+    final files = <_DiscoveredInstruction>[];
+    for (var index = 0; index < existing.length; index++) {
+      final stat = stats[index];
+      if (stat == null || stat.type != FileSystemEntityType.file) {
+        continue;
+      }
+      files.add(_DiscoveredInstruction(existing[index], stat));
+    }
     return files;
+  }
+
+  Future<FileStat?> _statFileOrNull(File file) async {
+    try {
+      final stat = await file.stat();
+      return stat.type == FileSystemEntityType.notFound ? null : stat;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  Future<_InstructionSnapshot> _readInstructionSnapshot(
+    _DiscoveredInstruction discovered,
+  ) async {
+    final file = discovered.file;
+    final stat = discovered.stat;
+    final cached = _instructionSnapshotIfFresh(file.path, stat);
+    if (cached != null) {
+      return cached;
+    }
+    final contents = await file.readAsString();
+    final snapshot = _InstructionSnapshot(
+      size: stat.size,
+      modifiedMicros: stat.modified.microsecondsSinceEpoch,
+      contents: contents,
+    );
+    _instructionSnapshots[file.path] = snapshot;
+    return snapshot;
+  }
+
+  _InstructionSnapshot? _instructionSnapshotIfFresh(
+    String path,
+    FileStat stat,
+  ) {
+    final cached = _instructionSnapshots[path];
+    if (cached == null) return null;
+    if (cached.size != stat.size) return null;
+    if (cached.modifiedMicros != stat.modified.microsecondsSinceEpoch) {
+      return null;
+    }
+    return cached;
   }
 
   String _describeFile(String root, String path) {

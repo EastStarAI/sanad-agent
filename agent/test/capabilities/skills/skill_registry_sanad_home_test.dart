@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
 
+import '../../support/io_file_operation_counter.dart';
+
 void main() {
   test('SANAD_HOME skills are user skills even when HOME differs', () async {
     final root = Directory.systemTemp.createTempSync('skill-registry-home-');
@@ -94,4 +96,85 @@ void main() {
     );
     expect(inventory.skills.single.available, isFalse);
   });
+
+  test(
+    'unchanged skills are not re-read and changed, added, removed are seen',
+    () async {
+      final root = Directory.systemTemp.createTempSync('skill-registry-cache-');
+      addTearDown(() {
+        try {
+          if (root.existsSync()) root.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final alphaDir = Directory(p.join(root.path, 'skills', 'alpha'))
+        ..createSync(recursive: true);
+      final alphaFile = File(p.join(alphaDir.path, 'SKILL.md'))
+        ..writeAsStringSync(
+          '---\nname: alpha\ndescription: First description.\n---\n# Alpha\n',
+        );
+      final registry = SkillRegistry(
+        environment: {'SANAD_HOME': root.path, 'HOME': root.path},
+      );
+      final counts = IoOperationCounts();
+
+      final first = await countIoOperations(
+        counts,
+        () => registry.list(workspacePath: root.path),
+      );
+      expect(first.skills.map((skill) => skill.name), ['alpha']);
+      expect(counts.reads, greaterThan(0));
+      expect(
+        counts.listedPaths.length,
+        equals(counts.listedPaths.toSet().length),
+        reason: 'one directory listing per directory per turn',
+      );
+
+      counts.reset();
+      final second = await countIoOperations(
+        counts,
+        () => registry.list(workspacePath: root.path),
+      );
+      expect(counts.reads, 0);
+      expect(second.skills.map((skill) => skill.name), ['alpha']);
+
+      // Same size, changed modification time: the changed description is seen.
+      final previousModified = alphaFile.lastModifiedSync();
+      alphaFile.writeAsStringSync(
+        '---\nname: alpha\ndescription: Second description\n---\n# Alpha\n',
+      );
+      alphaFile.setLastModifiedSync(
+        previousModified.add(const Duration(seconds: 5)),
+      );
+      counts.reset();
+      final changed = await countIoOperations(
+        counts,
+        () => registry.list(workspacePath: root.path),
+      );
+      expect(counts.reads, greaterThan(0));
+      expect(changed.skills.single.description, 'Second description');
+
+      // Added skill directory: seen on the next list.
+      final betaDir = Directory(p.join(root.path, 'skills', 'beta'))
+        ..createSync(recursive: true);
+      File(p.join(betaDir.path, 'SKILL.md')).writeAsStringSync(
+        '---\nname: beta\ndescription: Added skill.\n---\n# Beta\n',
+      );
+      counts.reset();
+      final added = await countIoOperations(
+        counts,
+        () => registry.list(workspacePath: root.path),
+      );
+      expect(counts.reads, greaterThan(0));
+      expect(added.skills.map((skill) => skill.name), ['alpha', 'beta']);
+
+      // Removed skill directory: gone on the next list.
+      alphaDir.deleteSync(recursive: true);
+      counts.reset();
+      final removed = await countIoOperations(
+        counts,
+        () => registry.list(workspacePath: root.path),
+      );
+      expect(removed.skills.map((skill) => skill.name), ['beta']);
+    },
+  );
 }

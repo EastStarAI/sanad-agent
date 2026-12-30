@@ -15,6 +15,7 @@ import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
@@ -25,6 +26,7 @@ import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.d
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import '../support/memory_workspace_policy_store.dart';
 import '../support/isolated_sanad_test_home.dart';
+import '../support/io_file_operation_counter.dart';
 
 class FakeMcpRuntimeManager extends McpRuntimeManager {
   FakeMcpRuntimeManager()
@@ -1103,5 +1105,166 @@ Use the review skill.''');
         expect(context, contains('[...truncated AGENTS.md: kept'));
       },
     );
+  });
+
+  group('RuntimeContextBuilder discovery cache', () {
+    late Directory tempRoot;
+    late Directory workspaceDir;
+    late Directory homeDir;
+
+    RuntimeContextBuilder builder() => RuntimeContextBuilder(
+      skillRegistry: SkillRegistry(
+        environment: {
+          'SANAD_HOME': homeDir.path,
+          'HOME': homeDir.path,
+        },
+      ),
+    );
+
+    void writeSkill(String name, String description) {
+      final dir = Directory('${workspaceDir.path}/.agents/skills/$name')
+        ..createSync(recursive: true);
+      File('${dir.path}/SKILL.md').writeAsStringSync(
+        '---\nname: $name\ndescription: $description\n---\n# $name\n',
+      );
+    }
+
+    setUp(() async {
+      tempRoot = Directory(
+        (await Directory.systemTemp.createTemp('runtime-context-cache-'))
+            .resolveSymbolicLinksSync(),
+      );
+      workspaceDir = Directory('${tempRoot.path}/workspace')
+        ..createSync(recursive: true);
+      homeDir = Directory('${tempRoot.path}/home')..createSync();
+      File(
+        '${workspaceDir.path}/AGENTS.md',
+      ).writeAsStringSync('Local contract body.\n');
+      File(
+        '${tempRoot.path}/AGENTS.md',
+      ).writeAsStringSync('Parent contract body.\n');
+      writeSkill('alpha', 'Alpha skill summary.');
+      writeSkill('zeta', 'Zeta skill summary.');
+    });
+
+    tearDown(() {
+      try {
+        if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    test(
+      'keeps prompt bytes identical and reads no file at a warm preparation',
+      () async {
+        final expected = [
+          '# Runtime context',
+          'Workspace: workspace',
+          'Working directory: ${workspaceDir.path} (commands run here by default; do not "cd" to it)',
+          '',
+          'This context is regenerated per session. Treat it as the current local operating context, not as historical conversation content.',
+          '',
+          'Workspace instruction contracts (hierarchy: more specific contracts closer to the active workspace are listed first; parent contracts follow and provide broader defaults unless a closer contract specializes them):',
+          '## [Local Project Contract] AGENTS.md',
+          'Local contract body.',
+          '## [Parent Contract] ${tempRoot.path}/AGENTS.md',
+          'Parent contract body.',
+          '',
+          'Available skills:',
+          'name: alpha',
+          'description: Alpha skill summary.',
+          '',
+          'name: zeta',
+          'description: Zeta skill summary.',
+        ].join('\n');
+        final counts = IoOperationCounts();
+
+        final cold = await countIoOperations(
+          counts,
+          () => builder().build(
+            workspacePath: workspaceDir.path,
+            workspaceName: 'workspace',
+          ),
+        );
+        expect(cold, equals(expected));
+        expect(counts.reads, greaterThan(0));
+        expect(
+          counts.listedPaths.length,
+          equals(counts.listedPaths.toSet().length),
+          reason: 'one directory listing per directory per turn',
+        );
+
+        counts.reset();
+        final warm = await countIoOperations(
+          counts,
+          () => builder().build(
+            workspacePath: workspaceDir.path,
+            workspaceName: 'workspace',
+          ),
+        );
+        expect(warm, equals(expected));
+        expect(counts.reads, 0);
+        expect(
+          counts.listedPaths.length,
+          equals(counts.listedPaths.toSet().length),
+          reason: 'one directory listing per directory per turn',
+        );
+      },
+    );
+
+    test('sees changed, added, and removed instructions and skills next turn', () async {
+      final counts = IoOperationCounts();
+      Future<String?> build() => countIoOperations(
+        counts,
+        () => builder().build(
+          workspacePath: workspaceDir.path,
+          workspaceName: 'workspace',
+        ),
+      );
+
+      await build();
+
+      // Changed instruction: same size, changed modification time.
+      final agentsFile = File('${workspaceDir.path}/AGENTS.md');
+      final previousModified = agentsFile.lastModifiedSync();
+      agentsFile.writeAsStringSync('Other contract body.\n');
+      agentsFile.setLastModifiedSync(
+        previousModified.add(const Duration(seconds: 5)),
+      );
+      counts.reset();
+      final changedInstruction = await build();
+      expect(counts.reads, greaterThan(0));
+      expect(changedInstruction, contains('Other contract body.'));
+      expect(changedInstruction, isNot(contains('Local contract body.')));
+
+      // Changed skill.
+      writeSkill('alpha', 'Changed alpha skill summary.');
+      counts.reset();
+      final changedSkill = await build();
+      expect(counts.reads, greaterThan(0));
+      expect(changedSkill, contains('Changed alpha skill summary.'));
+      expect(changedSkill, isNot(contains('Alpha skill summary.')));
+
+      // Added instruction and skill.
+      File(
+        '${workspaceDir.path}/CLAUDE.md',
+      ).writeAsStringSync('Added claude contract.\n');
+      writeSkill('gamma', 'Gamma skill summary.');
+      counts.reset();
+      final added = await build();
+      expect(counts.reads, greaterThan(0));
+      expect(added, contains('## [Local Project Contract] CLAUDE.md'));
+      expect(added, contains('Added claude contract.'));
+      expect(added!.indexOf('## [Local Project Contract] CLAUDE.md'), greaterThan(added.indexOf('## [Local Project Contract] AGENTS.md')));
+      expect(added.indexOf('name: gamma'), greaterThan(added.indexOf('name: alpha')));
+      expect(added.indexOf('name: gamma'), lessThan(added.indexOf('name: zeta')));
+
+      // Removed instruction and skill.
+      File('${workspaceDir.path}/CLAUDE.md').deleteSync();
+      Directory('${workspaceDir.path}/.agents/skills/zeta').deleteSync(recursive: true);
+      final removed = await build();
+      expect(removed, isNot(contains('CLAUDE.md')));
+      expect(removed, isNot(contains('name: zeta')));
+      expect(removed, contains('name: gamma'));
+    });
   });
 }
