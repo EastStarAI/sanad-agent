@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -104,6 +107,23 @@ class InteractiveUserInput {
     );
     // A waiting card never holds the session queue.
     _tasks?.markAwaitingUserForCall(toolContext.sessionId, toolCallId);
+    // Beside-the-conversation Notification hook: fired, never awaited, with
+    // a generic message that carries no question or secret content.
+    if (getIt.isRegistered<LifecycleHookService>()) {
+      final isSecret =
+          toolName == InteractiveRequestAnswer.secretRequestToolName;
+      unawaited(
+        getIt<LifecycleHookService>().runNotification(
+          sessionId: toolContext.sessionId,
+          kind: isSecret
+              ? LifecycleHookService.kindSecret
+              : LifecycleHookService.kindQuestion,
+          message: isSecret
+              ? 'Waiting for a secret.'
+              : 'Waiting for an answer to a question.',
+        ),
+      );
+    }
 
     // A stopped call or an elapsed task deadline cancels this scope; the card
     // is then resolved as cancelled instead of waiting forever.

@@ -1,0 +1,53 @@
+import 'package:get_it/get_it.dart';
+
+import '../capabilities/hooks/lifecycle_hooks.dart';
+import '../capabilities/hooks/session_start_hooks.dart';
+import '../capabilities/hooks/tool_hooks.dart';
+import '../capabilities/hooks/turn_hooks.dart';
+import '../evolution/session_manager.dart';
+import '../interfaces/gateway_manager.dart';
+
+/// Registers the process-wide hook services: configured SessionStart hooks
+/// (one owner keeps the once-per-conversation gate across rebuilt or
+/// evicted runners), the tool-event hooks (the tool runner resolves this
+/// singleton for root and sub-agent calls alike), and the turn-boundary and
+/// beside-the-conversation hooks. All share the same workspace resolution.
+void registerHookServices(GetIt getIt) {
+  String? hookWorkspacePathFor(String sessionId) {
+    if (!getIt.isRegistered<SessionManager>()) return null;
+    final manager = getIt<SessionManager>();
+    final metadata = manager.getSessionMetadata(sessionId);
+    if (metadata == null) return null;
+    for (final key in const ['workspace_path', 'execution_root']) {
+      final value = metadata[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    final workspaceId = metadata['workspace_id']?.toString().trim() ?? '';
+    if (workspaceId.isEmpty) return null;
+    final path =
+        manager.db.getWorkspaceById(workspaceId)?['path']?.toString().trim() ??
+        '';
+    return path.isEmpty ? null : path;
+  }
+
+  getIt.registerLazySingleton<SessionStartHookService>(
+    () => SessionStartHookService(
+      workspacePathFor: hookWorkspacePathFor,
+      onEntryAppended: (sessionId, message) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(
+          SessionStartHookService.entryEvent(sessionId, message),
+        );
+      },
+    ),
+  );
+  getIt.registerLazySingleton<ToolHookService>(
+    () => ToolHookService(workspacePathFor: hookWorkspacePathFor),
+  );
+  getIt.registerLazySingleton<TurnHookService>(
+    () => TurnHookService(workspacePathFor: hookWorkspacePathFor),
+  );
+  getIt.registerLazySingleton<LifecycleHookService>(
+    () => LifecycleHookService(workspacePathFor: hookWorkspacePathFor),
+  );
+}

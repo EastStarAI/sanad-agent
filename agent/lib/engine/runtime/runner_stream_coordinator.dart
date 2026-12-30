@@ -4,14 +4,12 @@ import 'package:logging/logging.dart';
 
 import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../capabilities/registry/tools_registry.dart';
-import '../../capabilities/image/image_worker.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/llm_usage_snapshot.dart';
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
-import '../../core/provider_runtime/runtime_recovery_exception.dart';
 import '../../core/utils/scrubber.dart';
 import '../../core/utils/turn_stage_trace.dart';
 import '../../evolution/memory/file_memory_store.dart';
@@ -20,7 +18,6 @@ import '../../plugins/plugin_manager.dart';
 import '../adapters/llm_adapter.dart';
 import '../adapters/tool_call_leak.dart';
 import '../adapters/llm_request_options.dart';
-import '../adapters/provider_request_cancelled_exception.dart';
 import '../adapters/rate_limited_llm_adapter.dart';
 import '../llm_request_dumper.dart';
 import 'continuation_checkpoint_coordinator.dart';
@@ -29,6 +26,7 @@ import 'post_boundary_usage_reservation.dart';
 import 'response_continuation_coordinator.dart';
 import 'run_cancellation_scope.dart';
 import 'runner_admission_gate.dart';
+import 'runner_cancellable_turn_stream.dart';
 import 'runner_compaction_orchestrator.dart';
 import 'runner_recovery_coordinator.dart';
 import 'runner_resume_coordinator.dart';
@@ -129,13 +127,18 @@ class RunnerStreamCoordinator {
   final RunnerStreamHost host;
   final Logger _logger;
 
-  Future<void> _detachedTurnStreamUnwind = Future<void>.value();
+  late final CancellableTurnStream _cancellableStream = CancellableTurnStream(
+    compaction: () => _compaction,
+    sessionIdOf: () => host.sessionId,
+    logger: _logger,
+  );
 
   RunnerStreamCoordinator(this.host, {Logger? logger})
-    : _logger = logger ?? Logger('RunnerStreamCoordinator');
+    : _logger = logger ?? Logger('RunnerCoordinator');
 
   /// Completes once the most recently cancelled turn stream has unwound.
-  Future<void> get detachedTurnStreamUnwind => _detachedTurnStreamUnwind;
+  Future<void> get detachedTurnStreamUnwind =>
+      _cancellableStream.detachedUnwind;
 
   RunnerCompactionOrchestrator get _compaction => host.compactionOrchestrator;
 
@@ -157,65 +160,6 @@ class RunnerStreamCoordinator {
         message.finishReason != LLMFinishReason.unknown;
   }
 
-  Stream<String> _cancellableTurnStream(
-    Stream<String> source, {
-    required StreamReservationHolder holder,
-  }) {
-    late StreamController<String> controller;
-    StreamSubscription<String>? sub;
-
-    controller = StreamController<String>(
-      onListen: () {
-        sub = source.listen(
-          (data) => controller.add(data),
-          onError: (Object e, StackTrace st) => controller.addError(e, st),
-          onDone: () => controller.close(),
-        );
-      },
-      onCancel: () {
-        if (!holder.confirmed) {
-          final res = holder.dispatchedReservation;
-          if (res != null) {
-            holder.dispatchedReservation = null;
-            _compaction.finalizeReservation(res, 'no_provider_usage');
-          }
-        }
-        // Stop acknowledgement must not await generator unwind (F3), so the
-        // inner cancel future is detached. A generator suspended at an await
-        // (for example a 429 `waitForRetry`) resumes after cancel and may
-        // throw; that error completes this future with no listener. Contain
-        // it here so a stopped run can never crash the daemon zone.
-        final pending = sub?.cancel();
-        if (pending != null) {
-          _detachedTurnStreamUnwind = pending.then<void>(
-            (_) {},
-            onError: _reportDetachedTurnStreamUnwindError,
-          );
-        }
-      },
-    );
-    return controller.stream;
-  }
-
-  static bool _isCancellationUnwindError(Object error) =>
-      error is RuntimeRecoveryCancelled ||
-      error is RateLimitCancelled ||
-      error is ProviderRequestCancelledException ||
-      error is ImageProcessingCancelled;
-
-  void _reportDetachedTurnStreamUnwindError(Object error, StackTrace stack) {
-    // Cancellation signals are the expected end of a stopped run.
-    if (_isCancellationUnwindError(error)) return;
-    // Real failures still surface. Log the type only: error payloads can
-    // carry provider bodies or user content and must not enter logs.
-    _logger.severe(
-      'Cancelled turn stream failed while unwinding for session '
-      '${host.sessionId}: ${error.runtimeType}',
-      null,
-      stack,
-    );
-  }
-
   Stream<String> streamMessage(
     String? userContent, {
     String? requestId,
@@ -230,7 +174,7 @@ class RunnerStreamCoordinator {
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
   }) {
     final holder = StreamReservationHolder();
-    return _cancellableTurnStream(
+    return _cancellableStream.wrap(
       _streamMessageCore(
         userContent,
         requestId: requestId,
@@ -265,6 +209,10 @@ class RunnerStreamCoordinator {
   }) async* {
     if (host.admissionGate.stopRequested) return;
     host.admissionGate.resetStopRequested();
+    switch (host) {
+      case final TurnHookHost hookHost:
+        hookHost.resetStopHookContinuations();
+    }
     // A new user turn starts with no failed providers; a resume keeps them.
     host.failedProviderIds.clear();
     host.memoryStore.resetConsolidationFailures();
@@ -299,6 +247,14 @@ class RunnerStreamCoordinator {
           await hookHost.runSessionStartTurnHooks(
             priorHistory: priorHistory,
             durableRoot: durableRoot,
+          );
+      }
+      // UserPromptSubmit seat: the root message reaches the model with its
+      // hook output; machine continuations and sub-agent tasks never here.
+      switch (host) {
+        case final TurnHookHost hookHost:
+          await hookHost.runUserPromptSubmitHooks(
+            prompt: durableRoot.content ?? userContent ?? '',
           );
       }
     }
@@ -350,7 +306,7 @@ class RunnerStreamCoordinator {
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
   }) {
     final holder = StreamReservationHolder();
-    return _cancellableTurnStream(
+    return _cancellableStream.wrap(
       _resumeStreamCore(
         requestId: requestId,
         runtimeSystemPrompt: runtimeSystemPrompt,
@@ -386,6 +342,10 @@ class RunnerStreamCoordinator {
     } catch (e) {
       host.checkpointCoordinator.blockWorkItemOnResumeFailure(e);
       rethrow;
+    }
+    switch (host) {
+      case final TurnHookHost hookHost:
+        hookHost.resetStopHookContinuations();
     }
     final effectiveRequestId = requestId ?? host.turnRoute.turnRequestId;
     host.turnRoute.configureTurn(
@@ -879,6 +839,12 @@ class RunnerStreamCoordinator {
           final delivered = host.steerCoordinator
               .appendPendingSteersAsUserMessages(host.steerCallbacks);
           if (delivered > 0) {
+            switch (host) {
+              case final TurnHookHost hookHost:
+                await hookHost.runUserPromptSubmitHooksForLastUserMessages(
+                  delivered,
+                );
+            }
             onSteerContinuation?.call();
             yield* nextResponse();
             return;
@@ -907,6 +873,22 @@ class RunnerStreamCoordinator {
           host.recoveryCoordinator.failEmptyReply(
             systemTurn: host.machineContinuation,
           );
+        }
+        // Stop seat: only a normal final answer reaches here (user Stop,
+        // errors, provider limits, and user waits returned or threw
+        // earlier). A blocking hook continues this same turn; the
+        // work-finished notification therefore fires only at the real end.
+        if (!host.admissionGate.stopRequested) {
+          switch (host) {
+            case final TurnHookHost hookHost:
+              final stopReason = await hookHost.claimStopContinuationHooks();
+              if (stopReason != null) {
+                _settleProviderRequest();
+                onSteerContinuation?.call();
+                yield* nextResponse();
+                return;
+              }
+          }
         }
         if (host.authoritativeRunId == null) {
           _settleProviderRequest();
@@ -937,6 +919,12 @@ class RunnerStreamCoordinator {
         final delivered = host.steerCoordinator
             .appendPendingSteersAsUserMessages(host.steerCallbacks);
         if (delivered > 0) {
+          switch (host) {
+            case final TurnHookHost hookHost:
+              await hookHost.runUserPromptSubmitHooksForLastUserMessages(
+                delivered,
+              );
+          }
           onSteerContinuation?.call();
           yield* nextResponse();
           return;

@@ -102,7 +102,7 @@ void main() {
         'one warning each while valid hooks still parse', () {
       final groups = SessionStartHookLoader.parseDocument({
         'hooks': {
-          'Notification': [
+          'BogusEvent': [
             _commandGroup('unknown-event'),
           ],
           'SessionStart': [

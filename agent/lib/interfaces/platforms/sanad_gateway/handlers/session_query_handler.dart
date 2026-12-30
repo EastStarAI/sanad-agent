@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_usage/provider_usage_service.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
@@ -58,6 +61,7 @@ class SessionQueryHandler {
   final SessionHistoryProjector _historyProjector;
   final SessionSearchExecutor? _searchExecutor;
   final ProviderUsageService? _usageService;
+  final LifecycleHookService? _sessionEndHooks;
   final SessionRuntimeProjection _runtimeProjection;
   final NotificationDispatcher? _notifications;
 
@@ -79,6 +83,7 @@ class SessionQueryHandler {
     SessionSearchExecutor? searchExecutor,
     PlatformRuntimeBridge? runtimeBridge,
     ProviderUsageService? usageService,
+    LifecycleHookService? sessionEndHooks,
     NotificationDispatcher? notifications,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
@@ -94,6 +99,7 @@ class SessionQueryHandler {
        _searchExecutor = searchExecutor,
        _runtimeBridge = runtimeBridge,
        _usageService = usageService,
+       _sessionEndHooks = sessionEndHooks,
        _notifications = notifications,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
@@ -883,6 +889,16 @@ class SessionQueryHandler {
     // request among them (a card moved to the background) keeps its
     // notification.
     final unresolvedAsks = notifiableSessionAsks(_sessionManager, sessionId);
+    // SessionEnd hook beside the deletion: fired (workspace resolved sync
+    // on the call), never awaited, output ignored, so it cannot block or
+    // fail the deletion. An Agent restart or shutdown never reaches here.
+    unawaited(
+      _sessionEndHooks?.runSessionEnd(
+            sessionId: sessionId,
+            reason: LifecycleHookService.reasonDelete,
+          ) ??
+          Future<void>.value(),
+    );
     _sessionManager.deleteSession(sessionId);
     _notifications?.onSessionTerminal(
       sessionId,

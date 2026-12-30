@@ -20,6 +20,8 @@ class HookCommandResult {
     this.additionalContext,
     this.permissionDecision,
     this.permissionDecisionReason,
+    this.decision,
+    this.decisionReason,
   });
 
   final String? text;
@@ -42,6 +44,26 @@ class HookCommandResult {
   /// stdout was that JSON object.
   final String? permissionDecision;
   final String? permissionDecisionReason;
+
+  /// Top-level JSON `decision` (`block`) and its `reason`, as the Stop
+  /// events read them. Null for plain-text stdout.
+  final String? decision;
+  final String? decisionReason;
+}
+
+/// The working directory every hook command runs in: the conversation's
+/// workspace folder when it exists, else the user home folder. Shared by
+/// the turn/lifecycle hook services so the rule lives in one place.
+String? hookWorkingDirectory(String workspacePath, String? userHomeDirectory) {
+  if (workspacePath.isNotEmpty && Directory(workspacePath).existsSync()) {
+    return workspacePath;
+  }
+  final home = userHomeDirectory?.trim();
+  if (home != null && home.isNotEmpty) return home;
+  final envHome =
+      (Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? '')
+          .trim();
+  return envHome.isEmpty ? null : envHome;
 }
 
 /// Runs one command hook with the shell tool's process rules: own process
@@ -202,11 +224,17 @@ class HookCommandRunner {
               reason = rawReason.trim();
             }
           }
+          final rawTopDecision = decoded['decision'];
+          final rawTopReason = decoded['reason'];
           return HookCommandResult(
             text: context,
             additionalContext: context,
             permissionDecision: decision,
             permissionDecisionReason: reason,
+            decision: rawTopDecision is String ? rawTopDecision : null,
+            decisionReason: rawTopReason is String && rawTopReason.trim().isNotEmpty
+                ? rawTopReason.trim()
+                : null,
           );
         }
       } on FormatException {

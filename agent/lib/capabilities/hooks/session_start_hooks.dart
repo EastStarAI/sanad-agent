@@ -30,6 +30,33 @@ abstract interface class ContextThresholdHookHost {
   Future<void> runContextThresholdHooks({required double usedPercent});
 }
 
+/// Runner surface for the turn-boundary seats (UserPromptSubmit, Stop,
+/// SubagentStop), kept separate so existing hosts are untouched. The runner
+/// appends through its own machine-entry path and owns the per-turn Stop
+/// continuation counter via the turn hook service.
+abstract interface class TurnHookHost {
+  /// True only for a sub-agent runner (delegate_task), whose final-answer
+  /// seat runs SubagentStop instead of Stop and whose task never runs
+  /// UserPromptSubmit.
+  bool get isSubAgentRunner;
+
+  /// Runs UserPromptSubmit hooks for one user message: the turn's root
+  /// message and each steer that joins the turn.
+  Future<void> runUserPromptSubmitHooks({required String prompt});
+
+  /// Runs UserPromptSubmit hooks for the last [count] user messages steered
+  /// into the running turn.
+  Future<void> runUserPromptSubmitHooksForLastUserMessages(int count);
+
+  /// Runs the Stop/SubagentStop seat at a normal final answer. Returns the
+  /// continuation reason (already appended as a hook entry) when the turn
+  /// must go on in the same turn, else null.
+  Future<String?> claimStopContinuationHooks();
+
+  /// Re-arms the per-turn Stop continuation limit at a turn start.
+  void resetStopHookContinuations();
+}
+
 /// Runs configured hooks and delivers non-empty output as machine-origin
 /// history entries through the runner's own append path. PreCompact output
 /// is the exception: it is returned to the compaction coordinator as extra

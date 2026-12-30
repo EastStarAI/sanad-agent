@@ -1,5 +1,6 @@
 import '../../capabilities/hooks/hook_settings.dart';
 import '../../capabilities/hooks/session_start_hooks.dart';
+import '../../capabilities/hooks/turn_hooks.dart';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
 import '../../evolution/db/compaction_boundary_repository.dart';
@@ -31,12 +32,65 @@ bool hasPriorHistoryForRoot(List<Message> history, Message durableRoot) {
 /// Runs configured SessionStart hooks for one agent runner through the
 /// runner's own machine-entry append path.
 mixin RunnerSessionStartHookHost
-    implements SessionStartHookHost, ContextThresholdHookHost {
+    implements SessionStartHookHost, ContextThresholdHookHost, TurnHookHost {
   String get sessionId;
   List<Message> get history;
   bool get rootFreshlyAdmitted;
   RunCancellationScope? get cancellationScope;
   Future<void> appendMachineEntry(Message message);
+
+  @override
+  bool get isSubAgentRunner;
+
+  TurnHookService? get _turnHooks =>
+      getIt.isRegistered<TurnHookService>() ? getIt<TurnHookService>() : null;
+
+  @override
+  Future<void> runUserPromptSubmitHooks({required String prompt}) async {
+    if (isSubAgentRunner) return;
+    final hooks = _turnHooks;
+    if (hooks == null) return;
+    await hooks.runUserPromptSubmit(
+      sessionId: sessionId,
+      prompt: prompt,
+      appendEntry: appendMachineEntry,
+      cancellationScope: cancellationScope,
+    );
+  }
+
+  @override
+  Future<void> runUserPromptSubmitHooksForLastUserMessages(int count) async {
+    if (isSubAgentRunner || count <= 0) return;
+    // Steer rows were just appended at the tail; run the seat for the last
+    // [count] ordinary user rows, oldest first.
+    final prompts = <String>[];
+    for (final message in history.reversed) {
+      if (prompts.length >= count) break;
+      if (message.role != MessageRole.user) continue;
+      if (MessageHistoryIdentity.isMachineOrigin(message)) continue;
+      prompts.add(message.content ?? '');
+    }
+    for (final prompt in prompts.reversed) {
+      await runUserPromptSubmitHooks(prompt: prompt);
+    }
+  }
+
+  @override
+  Future<String?> claimStopContinuationHooks() async {
+    final hooks = _turnHooks;
+    if (hooks == null) return null;
+    return hooks.claimStopContinuation(
+      sessionId: sessionId,
+      event: isSubAgentRunner ? HookEvent.subagentStop : HookEvent.stop,
+      appendEntry: appendMachineEntry,
+      cancellationScope: cancellationScope,
+    );
+  }
+
+  @override
+  void resetStopHookContinuations() {
+    _turnHooks?.resetStopContinuations(sessionId);
+  }
 
   @override
   Future<void> runSessionStartTurnHooks({

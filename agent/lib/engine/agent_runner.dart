@@ -9,7 +9,6 @@ import '../core/models/user_attachment.dart';
 import '../core/models/tool_execution_result.dart';
 import '../core/models/agent_response.dart';
 import '../core/models/llm_usage_snapshot.dart';
-import 'runtime/tool_result_message.dart';
 import '../capabilities/registry/tools_registry.dart';
 import '../capabilities/models/tool_schema.dart';
 import '../capabilities/tools/memory_tool.dart';
@@ -43,6 +42,7 @@ import 'runtime/steer_coordinator.dart' as steer_lib;
 import 'runtime/runner_pending_steer_bridge.dart';
 import 'runtime/runner_session_start_hook_host.dart';
 import 'runtime/runner_steer_callbacks.dart';
+import 'runtime/runner_tool_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
 import 'runtime/machine_entry_appender.dart';
@@ -98,6 +98,11 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   final AttachmentStore? _attachmentStore;
   @override
   late final FileMemoryStore memoryStore;
+
+  /// True only for a delegate_task sub-agent runner: its final-answer seat
+  /// runs SubagentStop instead of Stop, and its task is not a user prompt.
+  @override
+  bool isSubAgentRunner = false;
   @override
   late final String sessionId;
 
@@ -740,7 +745,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }) => _toolExecutionCoordinator.executeToolCalls(
     toolCalls,
     parallel: parallel,
-    callbacks: _RunnerToolCallbacks(this),
+    callbacks: RunnerToolCallbacks(this),
     ctx: _checkpointCtx,
     cancellationScope: cancellationScope,
     onToolEvent: onToolEvent,
@@ -766,6 +771,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }) async {
     _turnRoute.failedProviderIds.clear();
     admissionGate.resetStopRequested();
+    resetStopHookContinuations();
     memoryStore.resetConsolidationFailures();
     _metricsTracker = MetricsTracker(startTime: receivedAt);
     final effectiveRequestId = requestId ?? _turnRoute.turnRequestId;
@@ -1321,7 +1327,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       await _toolExecutionCoordinator.executeToolCalls(
         toolCalls,
         parallel: shouldParallelizeToolBatch(toolCalls),
-        callbacks: _RunnerToolCallbacks(this),
+        callbacks: RunnerToolCallbacks(this),
         ctx: _checkpointCtx,
         cancellationScope: cancellationScope,
       );
@@ -1338,6 +1344,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         callbacks,
       );
       if (delivered > 0) {
+        await runUserPromptSubmitHooksForLastUserMessages(delivered);
         return _continueResponse(runtimeSystemPrompt, continuation);
       }
     }
@@ -1349,6 +1356,16 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       return _continueResponse(runtimeSystemPrompt, continuation);
     }
 
+    // SubagentStop/Stop seat (non-streaming path): a blocking hook keeps
+    // this same turn going with its reason as a hook entry; past the
+    // continuation limit the answer ends here.
+    if (!admissionGate.stopRequested) {
+      final stopReason = await claimStopContinuationHooks();
+      if (stopReason != null) {
+        _settleProviderRequest();
+        return _continueResponse(runtimeSystemPrompt, continuation);
+      }
+    }
     if (_authoritativeRunId == null) {
       markProviderResponseTerminalCommitted();
     }
@@ -1589,6 +1606,14 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   @override
   void saveHistory() => _saveHistory();
 
+  /// Saves history after a tool result row, checkpointed to that call.
+  void saveHistoryAfterToolResult(String? toolCallId) =>
+      _saveHistory(toolCallId);
+
+  /// Image support of the turn capability profile admitted for this turn.
+  RouteImageSupport get turnImageSupport =>
+      _turnCapabilityProfile?.imageSupport ?? RouteImageSupport.unknown;
+
   @override
   String? latestPersistedMessageId() =>
       sessionManager.latestActiveMessageId(sessionId);
@@ -1681,7 +1706,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       _toolExecutionCoordinator;
 
   @override
-  ToolExecutionCallbacks get toolCallbacks => _RunnerToolCallbacks(this);
+  ToolExecutionCallbacks get toolCallbacks => RunnerToolCallbacks(this);
 
   @override
   int get currentTurnStartIndex => _currentTurnStartIndex;
@@ -1776,84 +1801,3 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   );
 }
 
-/// Bridges [ToolExecutionCoordinator] history mutations back to the runner
-/// so the coordinator never owns a history list.
-class _RunnerToolCallbacks
-    implements ToolExecutionCallbacks, TypedToolExecutionCallbacks {
-  final AgentRunner _runner;
-
-  _RunnerToolCallbacks(this._runner);
-
-  @override
-  Future<void> addToolMessage(
-    ToolCall toolCall,
-    String result, {
-    required bool isError,
-    DateTime? startedAt,
-    DateTime? terminalAt,
-    int? runtimeMs,
-  }) => addTypedToolMessage(
-    toolCall,
-    ToolExecutionResult.text(
-      result,
-      isError: isError,
-      errorCode: isError ? ToolResultErrorCode.executionFailed : null,
-    ),
-    startedAt: startedAt,
-    terminalAt: terminalAt,
-    runtimeMs: runtimeMs,
-  );
-
-  @override
-  Future<void> addTypedToolMessage(
-    ToolCall toolCall,
-    ToolExecutionResult result, {
-    DateTime? startedAt,
-    DateTime? terminalAt,
-    int? runtimeMs,
-    Map<String, dynamic>? background,
-  }) async {
-    final toolMessage = buildToolResultMessage(
-      sessionManager: _runner.sessionManager,
-      sessionId: _runner.sessionId,
-      toolCall: toolCall,
-      result: result,
-      runId: _runner._authoritativeRunId,
-      modelStepId: _runner.currentModelStepId,
-      startedAt: startedAt,
-      terminalAt: terminalAt,
-      runtimeMs: runtimeMs,
-      background: background,
-    );
-    _runner.history.add(toolMessage);
-    await _runner.pluginManager.notifyMessage(
-      toolMessage.copyWith(clearToolResult: true),
-    );
-    _runner._saveHistory(toolCall.id);
-  }
-
-  @override
-  bool isToolMessagePresent(String toolCallId) {
-    return _runner.history.any(
-      (m) => m.role == MessageRole.tool && m.toolCallId == toolCallId,
-    );
-  }
-
-  @override
-  void saveHistory() => _runner._saveHistory();
-
-  @override
-  int currentHistoryLength() => _runner.history.length;
-
-  @override
-  void applyPendingSteerToToolResults(int numToolCalls) {
-    _runner._steerCoordinator.applyPendingSteerToToolResults(
-      numToolCalls,
-      RunnerSteerCallbacks(_runner),
-    );
-  }
-
-  @override
-  RouteImageSupport currentImageSupport() =>
-      _runner._turnCapabilityProfile?.imageSupport ?? RouteImageSupport.unknown;
-}
