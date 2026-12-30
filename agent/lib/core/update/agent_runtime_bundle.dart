@@ -75,11 +75,13 @@ class AgentRuntimeBundle {
     String? architecture,
     Future<ProcessResult> Function(String executable, List<String> arguments)?
         processRunner,
+    Future<void> Function(Directory from, Directory to)? directoryRenamer,
   }) : _client = client ?? http.Client(),
        _artifactMirrorUri = artifactMirrorUri,
        _platformVerifier = platformVerifier,
        _detailedPlatformVerifier = detailedPlatformVerifier,
        _processRunner = processRunner,
+       _directoryRenamer = directoryRenamer ?? _defaultDirectoryRename,
        operatingSystem = operatingSystem ?? Platform.operatingSystem,
        architecture = architecture ?? _detectArchitecture();
 
@@ -89,6 +91,7 @@ class AgentRuntimeBundle {
   final PlatformArtifactDetailedVerifier? _detailedPlatformVerifier;
   final Future<ProcessResult> Function(String executable, List<String> arguments)?
       _processRunner;
+  final Future<void> Function(Directory from, Directory to) _directoryRenamer;
   final String operatingSystem;
   final String architecture;
 
@@ -109,7 +112,9 @@ class AgentRuntimeBundle {
   /// Verification (size, SHA-256, declared platform trust) happens before any
   /// byte is extracted. On POSIX the directory is swapped with a `.rollback`
   /// sibling; on Windows the verified directory is left staged because a loaded
-  /// DLL cannot be replaced in-process, and the restart script moves it.
+  /// DLL cannot be replaced in-process, and the restart script moves it. The
+  /// dictation retry passes [forRetry] so it stages into its own directory and
+  /// leaves a pending normal update's staging untouched.
   ///
   /// A failure is reported, never thrown into the caller's install or update:
   /// the outcome is written beside the runtime so dictation readiness can name
@@ -117,6 +122,7 @@ class AgentRuntimeBundle {
   Future<AgentRuntimeBundleResult> refresh({
     required ReleaseManifest manifest,
     required String executablePath,
+    bool forRetry = false,
   }) async {
     final platform = operatingSystem == 'macos' ? 'macos' : operatingSystem;
     final nativeRoot = Directory('${File(executablePath).parent.path}/native');
@@ -124,6 +130,7 @@ class AgentRuntimeBundle {
       manifest: manifest,
       platform: platform,
       nativeRoot: nativeRoot,
+      forRetry: forRetry,
     );
     await _recordOutcome(nativeRoot, result);
     return result;
@@ -151,6 +158,7 @@ class AgentRuntimeBundle {
     required ReleaseManifest manifest,
     required String platform,
     required Directory nativeRoot,
+    required bool forRetry,
   }) async {
     final artifact = manifest.findArtifact(
       component: 'agent-runtime',
@@ -165,7 +173,11 @@ class AgentRuntimeBundle {
 
     final tag = '${artifact.platform}-${artifact.architecture}';
     final stagedArchive = File('${nativeRoot.path}/.$tag.${manifest.version}.tar.gz');
-    final stagedDir = Directory('${nativeRoot.path}/.$tag.staged');
+    final stagedName = _stagedDirectoryName(
+      tag,
+      forRetry: operatingSystem == 'windows' && forRetry,
+    );
+    final stagedDir = Directory('${nativeRoot.path}/.$stagedName');
     try {
       await nativeRoot.create(recursive: true);
       if (stagedArchive.existsSync()) await stagedArchive.delete();
@@ -221,9 +233,10 @@ class AgentRuntimeBundle {
       if (operatingSystem == 'windows') {
         // A loaded DLL cannot be replaced or deleted while this process runs, so
         // the swap is the restart script's job, not a destructive directory
-        // overwrite here. The published staging name is `<tag>.staged` beside the
-        // live directory, which is what the replacement script moves.
-        final published = Directory('${nativeRoot.path}/$tag.staged');
+        // overwrite here. The normal update publishes `<tag>.staged` beside the
+        // live directory for the replacement script; the retry publishes
+        // `<tag>.retry.staged` so a pending update keeps its files.
+        final published = Directory('${nativeRoot.path}/$stagedName');
         if (published.existsSync()) await published.delete(recursive: true);
         await extracted.rename(published.path);
         return AgentRuntimeBundleResult(
@@ -235,22 +248,18 @@ class AgentRuntimeBundle {
 
       final target = Directory('${nativeRoot.path}/$tag');
       final rollback = Directory('${nativeRoot.path}/$tag.rollback');
-      if (rollback.existsSync()) await rollback.delete(recursive: true);
-      final hadPrevious = target.existsSync();
-      if (hadPrevious) await target.rename(rollback.path);
-      try {
-        await extracted.rename(target.path);
-      } on Object catch (error) {
-        if (target.existsSync()) await target.delete(recursive: true);
-        if (hadPrevious && rollback.existsSync()) {
-          await rollback.rename(target.path);
-        }
+      final error = await _swapDirectories(
+        staged: extracted,
+        target: target,
+        rollback: rollback,
+        rename: _defaultDirectoryRename,
+      );
+      if (error != null) {
         return AgentRuntimeBundleResult(
           AgentRuntimeBundleStatus.replaceFailed,
           message: 'Could not install the verified runtime: $error',
         );
       }
-      if (rollback.existsSync()) await rollback.delete(recursive: true);
       return const AgentRuntimeBundleResult(AgentRuntimeBundleStatus.installed);
     } on Object catch (error) {
       return AgentRuntimeBundleResult(
@@ -261,6 +270,144 @@ class AgentRuntimeBundle {
       if (stagedArchive.existsSync()) await stagedArchive.delete();
       if (stagedDir.existsSync()) await stagedDir.delete(recursive: true);
     }
+  }
+
+  String get _runtimeTag =>
+      '${operatingSystem == 'macos' ? 'macos' : operatingSystem}-$architecture';
+
+  /// Swaps the verified staged Windows runtime into place at once.
+  ///
+  /// The dictation retry path calls this after [refresh] staged a verified
+  /// directory. On any failure the previous runtime is restored, the staged
+  /// directory stays for the next start, and the recorded cause is this
+  /// attempt's replacement failure instead of a stale prior cause.
+  Future<AgentRuntimeBundleResult> applyStagedRuntime({
+    required String executablePath,
+  }) {
+    if (operatingSystem != 'windows') {
+      return Future<AgentRuntimeBundleResult>.value(
+        const AgentRuntimeBundleResult(AgentRuntimeBundleStatus.notPublished),
+      );
+    }
+    return _applyStagedRuntimeAt(
+      nativeRoot: Directory('${File(executablePath).parent.path}/native'),
+      tag: _runtimeTag,
+      rename: _directoryRenamer,
+    );
+  }
+
+  static String _stagedDirectoryName(String tag, {bool forRetry = false}) =>
+      forRetry ? '$tag.retry.staged' : '$tag.staged';
+
+  /// Restores the previous Windows runtime when a crash interrupted a swap.
+  ///
+  /// Runs before any native library is loaded. It only renames a rollback
+  /// directory back when the live runtime is missing; a staged directory is
+  /// never installed or deleted here because a normal update may own it.
+  static Future<bool> recoverStagedRuntime({
+    required String executablePath,
+    String? operatingSystem,
+    String? architecture,
+  }) async {
+    final platform = operatingSystem ?? Platform.operatingSystem;
+    if (platform != 'windows') return false;
+    final nativeRoot = Directory('${File(executablePath).parent.path}/native');
+    final tag = '$platform-${architecture ?? _detectArchitecture()}';
+    final (restored, _) = await _restoreRollbackIfMissing(
+      nativeRoot,
+      tag,
+      rename: _defaultDirectoryRename,
+    );
+    return restored;
+  }
+
+  static Future<(bool, Object?)> _restoreRollbackIfMissing(
+    Directory nativeRoot,
+    String tag, {
+    required Future<void> Function(Directory, Directory) rename,
+  }) async {
+    final target = Directory('${nativeRoot.path}/$tag');
+    final rollback = Directory('${nativeRoot.path}/$tag.rollback');
+    if (target.existsSync() || !rollback.existsSync()) return (false, null);
+    try {
+      await rename(rollback, target);
+      return (true, null);
+    } on Object catch (error) {
+      return (false, error);
+    }
+  }
+
+  /// The Windows retry swap path.
+  static Future<AgentRuntimeBundleResult> _applyStagedRuntimeAt({
+    required Directory nativeRoot,
+    required String tag,
+    required Future<void> Function(Directory, Directory) rename,
+  }) async {
+    final (_, restoreError) = await _restoreRollbackIfMissing(
+      nativeRoot,
+      tag,
+      rename: rename,
+    );
+    Object? error = restoreError;
+    if (restoreError == null) {
+      try {
+        error = await _swapDirectories(
+          staged: Directory(
+            '${nativeRoot.path}/${_stagedDirectoryName(tag, forRetry: true)}',
+          ),
+          target: Directory('${nativeRoot.path}/$tag'),
+          rollback: Directory('${nativeRoot.path}/$tag.rollback'),
+          rename: rename,
+        );
+      } on Object catch (caught) {
+        error = caught;
+      }
+    }
+    if (error != null) {
+      final message = restoreError != null
+          ? 'Could not restore the previous runtime: $restoreError'
+          : 'Could not install the verified runtime: $error';
+      await NativeRuntimeInstall.record(
+        nativeRoot,
+        NativeRuntimeInstall.replaceFailed,
+        detail: message,
+      );
+      return AgentRuntimeBundleResult(
+        AgentRuntimeBundleStatus.replaceFailed,
+        message: message,
+      );
+    }
+    await NativeRuntimeInstall.clear(nativeRoot);
+    return const AgentRuntimeBundleResult(AgentRuntimeBundleStatus.installed);
+  }
+
+  static Future<Object?> _swapDirectories({
+    required Directory staged,
+    required Directory target,
+    required Directory rollback,
+    required Future<void> Function(Directory, Directory) rename,
+  }) async {
+    if (rollback.existsSync()) await rollback.delete(recursive: true);
+    final hadPrevious = target.existsSync();
+    if (hadPrevious) await rename(target, rollback);
+    try {
+      await rename(staged, target);
+    } on Object catch (error) {
+      if (target.existsSync()) await target.delete(recursive: true);
+      if (hadPrevious && rollback.existsSync()) {
+        await rename(rollback, target);
+      }
+      return error;
+    }
+    if (rollback.existsSync()) await rollback.delete(recursive: true);
+    return null;
+  }
+
+  static Future<void> _defaultDirectoryRename(
+    Directory from,
+    Directory to,
+  ) async {
+    await from.rename(to.path);
   }
 
   /// Lists, validates, and extracts [archive] into [into].

@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/mcp/workspace_settings_home.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/update/agent_runtime_bundle.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -67,6 +68,18 @@ Future<void> main(List<String> args) async {
 
   final config = getIt<Config>();
   initLogger(config);
+
+  // Repair a Windows runtime left in rollback after an interrupted swap before
+  // any native dictation library can load in this process.
+  try {
+    await AgentRuntimeBundle.recoverStagedRuntime(
+      executablePath: Platform.resolvedExecutable,
+    );
+  } on Object catch (error) {
+    Logger('DaemonStartup').warning(
+      'Runtime crash recovery failed: ${error.runtimeType}',
+    );
+  }
 
   // Plan 83: open the Agent vault (migrating legacy secret files) after
   // logging starts and before any service resolves a secret, replay vault
