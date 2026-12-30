@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import 'run_cancellation_scope.dart';
+import 'work_notification_attribution.dart';
 
 /// Where a live call stands in an interactive wait.
 ///
@@ -27,6 +28,10 @@ class BackgroundToolTask {
   final String runId;
   final int generation;
   final RunCancellationScope cancellationScope;
+
+  /// Who started the work that created this task and whether it may notify.
+  final WorkNotificationAttribution attribution;
+
   final DateTime startedAt;
 
   /// The call's input arguments, for the second entry's command line.
@@ -86,31 +91,44 @@ class BackgroundToolTask {
     required this.runId,
     required this.generation,
     required this.cancellationScope,
+    WorkNotificationAttribution? attribution,
     required this.startedAt,
     this.arguments = const {},
     this.startedInBackground = false,
     this.allowMove = true,
     this.notes = const [],
-  }) : holdsQueue = !startedInBackground;
+  }) : attribution = attribution ?? cancellationScope.attribution,
+       holdsQueue = !startedInBackground;
 
   /// The record-only carrier the delivery owner reads for a task that is
   /// already dead: identity and nothing that owns a process or a cancellation.
-  factory BackgroundToolTask.fromRecord(BackgroundToolTaskRecord record) =>
-      BackgroundToolTask(
-        taskId: record.taskId,
-        sessionId: record.sessionId,
-        toolCallId: record.toolCallId,
-        toolName: record.toolName,
-        runId: record.runId,
-        generation: record.generation,
+  factory BackgroundToolTask.fromRecord(
+    BackgroundToolTaskRecord record, {
+    bool replay = false,
+  }) {
+    // A restored record without attribution is silent; the stored record is
+    // the only origin a carrier may claim.
+    final attribution =
+        record.attribution ?? WorkNotificationAttribution.user.silenced();
+    return BackgroundToolTask(
+      taskId: record.taskId,
+      sessionId: record.sessionId,
+      toolCallId: record.toolCallId,
+      toolName: record.toolName,
+      runId: record.runId,
+      generation: record.generation,
         cancellationScope: RunCancellationScope(
           sessionId: record.sessionId,
           runId: record.runId,
           workItemId: null,
           generation: record.generation,
+          attribution: attribution,
+          restoredReason: record.restoredCancelReason,
         ),
-        startedAt: record.createdAt,
-      );
+      attribution: replay ? attribution.silenced() : attribution,
+      startedAt: record.createdAt,
+    );
+  }
 
   bool get isMoved => movedAt != null;
 

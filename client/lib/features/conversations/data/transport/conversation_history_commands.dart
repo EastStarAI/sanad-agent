@@ -71,6 +71,7 @@ class ConversationHistoryCommands {
     String sessionId, {
     String? anchorEventId,
     HistoryHydrationIntent intent = HistoryHydrationIntent.navigate,
+    bool markConversationOpened = false,
   }) async {
     final generation = ++_historyHydrationGeneration;
     final reconcilingTail =
@@ -101,6 +102,9 @@ class ConversationHistoryCommands {
         'session_id': sessionId,
         'limit': 100,
         if (anchorEventId != null) 'anchor_event_id': anchorEventId,
+        if (markConversationOpened &&
+            intent == HistoryHydrationIntent.navigate)
+          'conversation_opened': true,
       },
       requestId: requestId,
     );
@@ -645,7 +649,10 @@ class ConversationHistoryCommands {
   ///
   /// Used by callers that only need the reply on the event stream, such as the
   /// notification ask registry; the conversation store is left untouched.
-  Future<void> querySessionHistory(String sessionId) async {
+  Future<void> querySessionHistory(
+    String sessionId, {
+    bool conversationOpened = false,
+  }) async {
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
       command: 'get_session_history',
@@ -653,6 +660,7 @@ class ConversationHistoryCommands {
         'request_id': requestId,
         'session_id': sessionId,
         'limit': 1,
+        if (conversationOpened) 'conversation_opened': true,
       },
       requestId: requestId,
     );

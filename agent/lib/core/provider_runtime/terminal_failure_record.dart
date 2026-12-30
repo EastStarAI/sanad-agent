@@ -98,6 +98,30 @@ class TerminalFailureRecord {
     );
   }
 
+  /// The durable card for a restored turn with nothing to send: empty text,
+  /// no attachments, and no machine-continuation marker. It closes through
+  /// the same failed-turn path as a deterministic local runner failure.
+  factory TerminalFailureRecord.nothingToSend({
+    required String sessionId,
+    required String requestId,
+    required String runId,
+    String? workItemId,
+    String? providerInstanceId,
+    String? model,
+  }) => TerminalFailureRecord.fromFailure(
+    sessionId: sessionId,
+    requestId: requestId,
+    runId: runId,
+    workItemId: workItemId,
+    providerInstanceId: providerInstanceId,
+    model: model,
+    reason: RuntimeFailureReason.localRuntimeError,
+    title: 'Nothing to send',
+    message:
+        'This restored turn had no message, attachments, or wake marker, '
+        'so it could not run. Send a new message or retry.',
+  );
+
   TerminalFailureRecord copyWith({
     String? rootMessageId,
     String? turnId,

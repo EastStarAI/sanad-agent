@@ -518,6 +518,17 @@ class ContinuationCheckpointCoordinator {
     return true;
   }
 
+  /// Whether [metadata] carries a checkpoint [restoreCheckpointForResume]
+  /// can safely resume from: a recognized kind (Gate D.1) with a valid
+  /// persisted history length.
+  static bool hasRestorableCheckpoint(Map<dynamic, dynamic> metadata) {
+    final kind = metadata['checkpoint_kind']?.toString();
+    if (kind == null || !_allowedKinds.contains(kind)) return false;
+    final raw = metadata['resume_history_length'];
+    final length = raw is int ? raw : int.tryParse('$raw');
+    return length != null && length >= 0;
+  }
+
   /// Restores checkpoint state for a resume operation.
   ///
   /// Validates the persisted checkpoint is safe to resume from (Gate D.1/D.2)

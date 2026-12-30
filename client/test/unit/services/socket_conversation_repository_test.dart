@@ -306,6 +306,24 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   }
 
   @override
+  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    String sessionId,
+    String anchorEventId,
+  ) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> reportConversationOpened(String sessionId) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) {
     throw UnimplementedError();
   }

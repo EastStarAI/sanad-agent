@@ -43,16 +43,16 @@ class NotificationCopySource {
       );
 
   String _title(NotificationKind kind) => switch (kind) {
-        NotificationKind.permissionRequest => _localizations.notificationPermissionRequestTitle,
-        NotificationKind.userQuestion => _localizations.notificationUserQuestionTitle,
-        NotificationKind.blocked => _localizations.notificationBlockedTitle,
-        NotificationKind.failed => _localizations.notificationFailedTitle,
+        NotificationKind.permissionRequest =>
+          _localizations.notificationPermissionRequestTitle,
+        NotificationKind.userQuestion =>
+          _localizations.notificationUserQuestionTitle,
         NotificationKind.completed => _localizations.notificationCompletedTitle,
-        NotificationKind.backgroundTaskDone => _localizations.notificationBackgroundTaskDoneTitle,
-        NotificationKind.scheduledResult => _localizations.notificationScheduledResultTitle,
-        NotificationKind.providerQuota => _localizations.notificationProviderQuotaTitle,
-        NotificationKind.connectionLost => _localizations.notificationConnectionLostTitle,
-        NotificationKind.authRequired => _localizations.notificationAuthRequiredTitle,
+        NotificationKind.failed => _localizations.notificationFailedTitle,
+        NotificationKind.scheduledResult =>
+          _localizations.notificationScheduledResultTitle,
+        NotificationKind.backgroundTaskDone =>
+          _localizations.notificationBackgroundTaskDoneTitle,
       };
 
   String _body(NotificationKind kind) => switch (kind) {
@@ -60,34 +60,27 @@ class NotificationCopySource {
             .notificationPermissionRequestBody(_askFallback),
         NotificationKind.userQuestion =>
           _localizations.notificationUserQuestionBody(_askFallback),
-        NotificationKind.blocked => _localizations.notificationBlockedBody,
-        NotificationKind.failed =>
-          _localizations.notificationFailedBody(_askFallback),
-        NotificationKind.completed =>
-          _localizations.notificationCompletedBody(_askFallback),
-        NotificationKind.backgroundTaskDone =>
-          _localizations.notificationBackgroundTaskDoneBody(_askFallback),
+        NotificationKind.completed => _localizations.notificationCompletedBody,
+        NotificationKind.failed => _localizations.notificationFailedBody,
         NotificationKind.scheduledResult =>
-          _localizations.notificationScheduledResultBody(_askFallback),
-        NotificationKind.providerQuota =>
-          _localizations.notificationProviderQuotaBody(_askFallback),
-        NotificationKind.connectionLost => _localizations.notificationConnectionLostBody,
-        NotificationKind.authRequired => _localizations.notificationAuthRequiredBody,
+          _localizations.notificationScheduledResultBody,
+        NotificationKind.backgroundTaskDone =>
+          _localizations.notificationBackgroundTaskDoneBody,
       };
 
   /// The localized label for one kind, used by the per-kind Settings switches
   /// and as the Android channel name for that kind.
   String labelFor(NotificationKind kind) => switch (kind) {
-        NotificationKind.permissionRequest => _localizations.notificationsKindPermissionRequest,
-        NotificationKind.userQuestion => _localizations.notificationsKindUserQuestion,
-        NotificationKind.blocked => _localizations.notificationsKindBlocked,
-        NotificationKind.failed => _localizations.notificationsKindFailed,
+        NotificationKind.permissionRequest =>
+          _localizations.notificationsKindPermissionRequest,
+        NotificationKind.userQuestion =>
+          _localizations.notificationsKindUserQuestion,
         NotificationKind.completed => _localizations.notificationsKindCompleted,
-        NotificationKind.backgroundTaskDone => _localizations.notificationsKindBackgroundTaskDone,
-        NotificationKind.scheduledResult => _localizations.notificationsKindScheduledResult,
-        NotificationKind.providerQuota => _localizations.notificationsKindProviderQuota,
-        NotificationKind.connectionLost => _localizations.notificationsKindConnectionLost,
-        NotificationKind.authRequired => _localizations.notificationsKindAuthRequired,
+        NotificationKind.failed => _localizations.notificationsKindFailed,
+        NotificationKind.scheduledResult =>
+          _localizations.notificationsKindScheduledResult,
+        NotificationKind.backgroundTaskDone =>
+          _localizations.notificationsKindBackgroundTaskDone,
       };
 
   /// Channel names for every kind, keyed by kind.

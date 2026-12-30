@@ -296,7 +296,7 @@ void main() {
           dispatchedAt: _dispatchedAt,
         );
         final body = _notificationOf(payload)['body'] as String;
-        expect(body, 'Which database should I target?');
+        expect(body, 'Answer requested: Which database should I target?');
         expect(body, isNot(contains('production')));
       },
     );

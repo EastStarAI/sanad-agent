@@ -110,6 +110,34 @@ void main() {
     expect(pageDirection, TextDirection.rtl, reason: 'every notification row inherits the Arabic direction');
   });
 
+  test('the six kind labels match the approved Arabic and English names', () {
+    final arabic = NotificationCopySource(lookupAppLocalizations(const Locale('ar')));
+    final english = NotificationCopySource(lookupAppLocalizations(const Locale('en')));
+
+    expect(
+      <String>[for (final kind in NotificationKind.values) arabic.labelFor(kind)],
+      <String>[
+        'طلبات الإذن',
+        'الأسئلة',
+        'انتهاء العمل',
+        'توقف العمل',
+        'النتائج المجدولة',
+        'المهام الخلفية',
+      ],
+    );
+    expect(
+      <String>[for (final kind in NotificationKind.values) english.labelFor(kind)],
+      <String>[
+        'Permission requests',
+        'Questions',
+        'Work finished',
+        'Work stopped',
+        'Scheduled results',
+        'Background tasks',
+      ],
+    );
+  });
+
   test('every kind label and urgency label is authored in Arabic', () {
     final arabic = NotificationCopySource(lookupAppLocalizations(const Locale('ar')));
     final english = NotificationCopySource(lookupAppLocalizations(const Locale('en')));

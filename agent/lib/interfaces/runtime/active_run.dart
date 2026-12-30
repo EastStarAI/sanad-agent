@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/runtime/stream_delta_sequencer.dart';
 
 /// One live turn's ownership token.
@@ -40,6 +41,7 @@ class ActiveRun {
     required this.completer,
     required this.agentRunner,
     String? turnId,
+    WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
   }) : _turnId = turnId,
        streamDeltaSequencer = StreamDeltaSequencer(runId: runId),
        cancellationScope = RunCancellationScope(
@@ -47,6 +49,7 @@ class ActiveRun {
          runId: runId,
          workItemId: workItemId,
          generation: generation,
+         attribution: attribution,
        );
 
   String? get turnId => _turnId;

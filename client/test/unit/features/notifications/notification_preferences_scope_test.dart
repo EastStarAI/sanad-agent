@@ -70,8 +70,45 @@ void main() {
       for (final kind in NotificationKind.values) {
         expect(preferences.ceilingFor(kind), NotificationUrgency.defaultUrgency);
         expect(preferences.urgencyFor(kind, NotificationUrgency.high), NotificationUrgency.high);
+        expect(
+          preferences.isKindEnabled(kind),
+          kind != NotificationKind.backgroundTaskDone,
+        );
       }
       expect(preferences.isProductDefault, isTrue);
+    });
+
+    test('legacy blocked/provider quota off keeps failed off and removed kinds are ignored', () {
+      for (final legacy in <String>['blocked', 'provider_quota', 'failed']) {
+        final restored = NotificationPreferences.fromStored(
+          enabled: true,
+          kindTokens: <String, bool>{legacy: false},
+        );
+        expect(restored.isKindEnabled(NotificationKind.failed), isFalse);
+      }
+      final ignored = NotificationPreferences.fromStored(
+        enabled: true,
+        kindTokens: const <String, bool>{
+          'connection_lost': false,
+          'auth_required': false,
+        },
+      );
+      expect(ignored.kindOverrides, isEmpty);
+    });
+
+    test('background task done is declared only when explicitly enabled', () {
+      expect(
+        const NotificationPreferences().toAgentDeclaration()['kinds'],
+        <String, String>{},
+      );
+      final enabled = const NotificationPreferences().withKind(
+        NotificationKind.backgroundTaskDone,
+        true,
+      );
+      expect(enabled.toAgentDeclaration()['kinds'], <String, String>{
+        'background_task_done': 'on',
+      });
+      expect(enabled.withKind(NotificationKind.backgroundTaskDone, false).toAgentDeclaration()['kinds'], <String, String>{});
     });
 
     test('a lowered kind never exceeds its ceiling, whatever the Agent decided', () {
@@ -111,22 +148,22 @@ void main() {
 
     test('a muted kind keeps its ceiling for unmute but has none while muted', () {
       final muted = const NotificationPreferences()
-          .withKindUrgency(NotificationKind.blocked, NotificationUrgency.normal)
-          .withKind(NotificationKind.blocked, false);
+          .withKindUrgency(NotificationKind.failed, NotificationUrgency.normal)
+          .withKind(NotificationKind.failed, false);
 
-      expect(muted.allows(NotificationKind.blocked), isFalse);
+      expect(muted.allows(NotificationKind.failed), isFalse);
       expect(
-        muted.kindUrgencyOverrides[NotificationKind.blocked],
+        muted.kindUrgencyOverrides[NotificationKind.failed],
         NotificationUrgency.normal,
         reason: 'the choice is remembered so switching the kind back on restores it',
       );
       expect(
-        muted.ceilingFor(NotificationKind.blocked),
+        muted.ceilingFor(NotificationKind.failed),
         NotificationUrgency.defaultUrgency,
         reason: 'a muted kind has no urgency this device would accept',
       );
       expect(
-        muted.withKind(NotificationKind.blocked, true).ceilingFor(NotificationKind.blocked),
+        muted.withKind(NotificationKind.failed, true).ceilingFor(NotificationKind.failed),
         NotificationUrgency.normal,
         reason: 'unmuting restores the quietened kind the user chose',
       );
@@ -147,7 +184,10 @@ void main() {
 
       expect(restored.ceilingFor(NotificationKind.completed), NotificationUrgency.defaultUrgency);
       expect(restored.ceilingFor(NotificationKind.failed), NotificationUrgency.defaultUrgency);
-      expect(restored.ceilingFor(NotificationKind.blocked), NotificationUrgency.defaultUrgency);
+      expect(
+        restored.kindUrgencyOverrides.containsKey(NotificationKind.failed),
+        isFalse,
+      );
       expect(restored.ceilingFor(NotificationKind.permissionRequest), NotificationUrgency.normal);
       expect(restored.kindUrgencyOverrides.length, 1);
     });
@@ -244,12 +284,12 @@ void main() {
       await store.write(
         const NotificationPreferences()
             .withKindUrgency(NotificationKind.completed, NotificationUrgency.normal)
-            .withKind(NotificationKind.blocked, false),
+            .withKind(NotificationKind.failed, false),
       );
 
       final restored = store.read();
       expect(restored.ceilingFor(NotificationKind.completed), NotificationUrgency.normal);
-      expect(restored.isKindEnabled(NotificationKind.blocked), isFalse);
+      expect(restored.isKindEnabled(NotificationKind.failed), isFalse);
       expect(
         raw.getStringList(NotificationPreferencesStore.kindUrgencyKey),
         <String>['completed:normal'],
@@ -269,9 +309,9 @@ void main() {
       final store = NotificationPreferencesStore(await SharedPreferences.getInstance());
 
       final restored = store.read();
-      expect(restored.ceilingFor(NotificationKind.blocked), NotificationUrgency.normal);
+      expect(restored.ceilingFor(NotificationKind.failed), NotificationUrgency.normal);
       expect(restored.ceilingFor(NotificationKind.completed), NotificationUrgency.defaultUrgency);
-      expect(restored.ceilingFor(NotificationKind.failed), NotificationUrgency.defaultUrgency);
+      expect(restored.kindUrgencyOverrides.length, 1);
     });
   });
 

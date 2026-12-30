@@ -360,7 +360,7 @@ void main() {
     drainQueue: orchestrator.drainNextQueuedEvent,
     startWake: wake
         ? orchestrator.startBackgroundWake
-        : (_, _) async => fail('an active turn must not start a wake'),
+        : (_, _, _) async => fail('an active turn must not start a wake'),
     retryAfterCompaction: (_, _) {},
     publishFamilyEvent: published.add,
   );

@@ -71,8 +71,8 @@ class NotificationService {
       String? deviceId,
       bool allowWholeSession,
     })? onWithdrawAsk,
-    Set<String> initialSeenAskEventIds = const <String>{},
-    void Function(Set<String> ids)? onSeenAskEventIdsChanged,
+    Set<String> initialSeenEventIds = const <String>{},
+    void Function(Set<String> ids)? onSeenEventIdsChanged,
     DateTime Function()? clock,
   }) : _adapter = adapter,
        _clientInstanceId = clientInstanceId,
@@ -90,12 +90,12 @@ class NotificationService {
        _readDeliveredAsks = readDeliveredAsks,
        _deliveredReadTimeout = deliveredReadTimeout,
        _onWithdrawAsk = onWithdrawAsk,
-       _onSeenAskEventIdsChanged = onSeenAskEventIdsChanged,
+       _onSeenEventIdsChanged = onSeenEventIdsChanged,
        _clock = clock ?? DateTime.now {
-    for (final id in initialSeenAskEventIds) {
-      if (id.isNotEmpty) _seenAskEventIds.add(id);
+    for (final id in initialSeenEventIds) {
+      if (id.isNotEmpty) _seenEventIds.add(id);
     }
-    _trimSeenAskEventIds();
+    _trimSeenEventIds();
   }
 
   static Map<NotificationActionIntent, String> _noApprovalLabels() => const <NotificationActionIntent, String>{};
@@ -135,9 +135,9 @@ class NotificationService {
     String? deviceId,
     bool allowWholeSession,
   })? _onWithdrawAsk;
-  final void Function(Set<String> ids)? _onSeenAskEventIdsChanged;
+  final void Function(Set<String> ids)? _onSeenEventIdsChanged;
 
-  static const int _maxSeenAskEventIds = 128;
+  static const int _maxSeenEventIds = 128;
 
   final DateTime Function() _clock;
   final List<StreamSubscription<Map<String, dynamic>>> _subscriptions = [];
@@ -148,7 +148,8 @@ class NotificationService {
   final Map<String, String> _presentedTags = <String, String>{};
   final Map<String, ({int token, String eventId, String? requestId, String? deviceId})> _activeDisplays =
       <String, ({int token, String eventId, String? requestId, String? deviceId})>{};
-  final LinkedHashSet<String> _seenAskEventIds = LinkedHashSet<String>();
+  final LinkedHashSet<String> _seenEventIds = LinkedHashSet<String>();
+  final Set<String> _pendingResultSessions = <String>{};
   int _displaySeq = 0;
 
   /// The identity `session_id` of the user's test notification.
@@ -324,6 +325,7 @@ class NotificationService {
         final kind = block['kind']?.toString().trim();
         final requestId = (block['request_id'] ?? event['request_id'] ?? payloadMap['request_id'])?.toString().trim();
         final deviceId = (event['device_id'] ?? block['device_id'])?.toString().trim();
+        _pendingResultSessions.remove(sessionId);
         // An answered ask is finished on this device whether or not it was shown:
         // a late copy (a reconnect replay or a delayed push) must not ring after
         // the answer. The record a presentation claims owns this too, so a newer
@@ -338,6 +340,7 @@ class NotificationService {
           eventId: _withdrawEventId(event),
           requestId: (requestId?.isEmpty ?? true) ? null : requestId,
           deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
+          asksOnly: false,
         );
       }
       return null;
@@ -360,9 +363,8 @@ class NotificationService {
 
     // A restart keeps what was already shown; the in-process record is claimed
     // only below, once this step is really going to be presented.
-    final alreadyShown = payload.kind.isAsk &&
-        payload.eventId.isNotEmpty &&
-        _seenAskEventIds.contains(payload.eventId);
+    final alreadyShown = payload.eventId.isNotEmpty &&
+        _seenEventIds.contains(payload.eventId);
     final decision = NotificationDisplayPolicy.decide(
       payload: payload,
       alreadyProcessed: alreadyShown,
@@ -428,31 +430,46 @@ class NotificationService {
     }
   }
 
-  /// Retires the exact ask identity a withdrawal names.
+  /// Whether this device knows a result notification for [sessionId] that the
+  /// user has not opened here yet.
+  bool hasPendingResult(String sessionId) =>
+      _pendingResultSessions.contains(sessionId);
+
+  /// Clears the pending-result knowledge for [sessionId] after this device
+  /// reports the conversation opened.
+  void clearPendingResult(String sessionId) {
+    _pendingResultSessions.remove(sessionId);
+  }
+
+  /// Retires the exact notification identity a withdrawal names.
   ///
   /// The same record a presentation claims owns the answer, so a late dispatch
-  /// copy is a duplicate and a newer ask (a different identity) stays eligible.
-  /// An ask kind is also written to the durable list, so a restart cannot make
-  /// the finished ask ring again.
+  /// copy is a duplicate and a newer notification (a different identity) stays
+  /// eligible. Every kind is written to the durable list, so a restart cannot
+  /// make a finished notification ring again.
   void _retireIdentity(String? eventId, {NotificationKind? kind}) {
     if (eventId == null || eventId.isEmpty) return;
     _deduplicator.shouldProcess(eventId, transport: 'notification');
-    if (!(kind?.isAsk ?? false)) return;
-    _seenAskEventIds.remove(eventId);
-    _seenAskEventIds.add(eventId);
-    _trimSeenAskEventIds();
-    _onSeenAskEventIdsChanged?.call(Set<String>.unmodifiable(_seenAskEventIds));
+    _rememberSeenEventId(eventId);
   }
 
-  /// Clears durable ask event-id dedupe on logout or account switch.
-  void clearSeenAskEventIds() {
-    _seenAskEventIds.clear();
-    _onSeenAskEventIdsChanged?.call(Set<String>.unmodifiable(_seenAskEventIds));
+  /// Clears durable event-id dedupe on logout or account switch.
+  void clearSeenEventIds() {
+    _seenEventIds.clear();
+    _pendingResultSessions.clear();
+    _onSeenEventIdsChanged?.call(Set<String>.unmodifiable(_seenEventIds));
   }
 
-  void _trimSeenAskEventIds() {
-    while (_seenAskEventIds.length > _maxSeenAskEventIds) {
-      _seenAskEventIds.remove(_seenAskEventIds.first);
+  void _rememberSeenEventId(String eventId) {
+    _seenEventIds.remove(eventId);
+    _seenEventIds.add(eventId);
+    _trimSeenEventIds();
+    _onSeenEventIdsChanged?.call(Set<String>.unmodifiable(_seenEventIds));
+  }
+
+  void _trimSeenEventIds() {
+    while (_seenEventIds.length > _maxSeenEventIds) {
+      _seenEventIds.remove(_seenEventIds.first);
     }
   }
 
@@ -464,16 +481,20 @@ class NotificationService {
         )
       : null;
 
-  void _recordPresented(NotificationPayload payload, {String? tag}) {
+  void _recordPresented(
+    NotificationPayload payload, {
+    String? tag,
+    bool recordDurable = true,
+  }) {
     _presented.add(payload.collapseKey);
     if (tag != null) _presentedTags[payload.collapseKey] = tag;
     if (payload.eventId.isNotEmpty) {
       _presentedEventIds[payload.collapseKey] = payload.eventId;
-      if (payload.kind.isAsk) {
-        _seenAskEventIds.remove(payload.eventId);
-        _seenAskEventIds.add(payload.eventId);
-        _trimSeenAskEventIds();
-        _onSeenAskEventIdsChanged?.call(Set<String>.unmodifiable(_seenAskEventIds));
+      if (recordDurable) {
+        _rememberSeenEventId(payload.eventId);
+        if (payload.kind.isResult) {
+          _pendingResultSessions.add(payload.sessionId);
+        }
       }
     }
     if (payload.requestId != null && payload.requestId!.isNotEmpty) {
@@ -528,6 +549,7 @@ class NotificationService {
     NotificationPayload payload, {
     Map<String, dynamic>? rawEvent,
     int? claimToken,
+    bool recordDurable = true,
   }) async {
     bool isStillOwner() =>
         !_disposed && (claimToken == null || _activeDisplays[payload.collapseKey]?.token == claimToken);
@@ -575,7 +597,11 @@ class NotificationService {
         final outcome = await (_adapter as NativeAskCopyPresenter).presentAskCopy(request);
         if (!isStillOwner()) return false;
         if (outcome == NotificationAskCopyOutcome.posted) {
-          _recordPresented(payload, tag: tag);
+          _recordPresented(
+            payload,
+            tag: tag,
+            recordDurable: recordDurable,
+          );
           _logger.info('raised ${payload.kind.wire} notification');
           return true;
         }
@@ -588,7 +614,11 @@ class NotificationService {
       if (!isStillOwner()) return false;
       await _adapter.show(request);
       if (isStillOwner()) {
-        _recordPresented(payload, tag: tag);
+        _recordPresented(
+          payload,
+          tag: tag,
+          recordDurable: recordDurable,
+        );
       }
       _logger.info('raised ${payload.kind.wire} notification');
       return true;
@@ -651,7 +681,9 @@ class NotificationService {
       platformSupported: _adapter.isSupported,
     );
     if (decision.shouldDisplay) {
-      return await _display(payload) ? decision : _presentationFailure(decision);
+      return await _display(payload, recordDurable: false)
+          ? decision
+          : _presentationFailure(decision);
     }
     _logger.fine('test notification not raised: ${decision.reason}');
     return decision;
@@ -743,15 +775,15 @@ class NotificationService {
     String? requestId,
     String? deviceId,
     bool allowWholeSession = false,
+    bool asksOnly = true,
   }) async {
     final prefix = 'ask\u0000$sessionId\u0000';
     bool matchesKey(String key, String? storedEventId, String? storedRequestId, String? storedDeviceId) {
       if (!key.startsWith(prefix)) return false;
       final keyKind = NotificationKind.fromWire(key.substring(prefix.length));
-      if (keyKind != NotificationKind.permissionRequest && keyKind != NotificationKind.userQuestion) {
-        return false;
-      }
-      if (kind != null && keyKind?.wire != kind) return false;
+      if (keyKind == null) return false;
+      if (asksOnly && keyKind.isResult) return false;
+      if (kind != null && keyKind.wire != kind) return false;
       if (deviceId != null && storedDeviceId != null && storedDeviceId.isNotEmpty && storedDeviceId != deviceId) {
         return false;
       }
@@ -852,6 +884,7 @@ class NotificationService {
     _presentedDeviceIds.clear();
     _presentedTags.clear();
     _activeDisplays.clear();
+    _pendingResultSessions.clear();
     _askRegistry.clear();
     _quietWindow.clear();
   }

@@ -37,6 +37,7 @@ class FileContentView extends StatelessWidget {
     required this.scrollController,
     required this.highlightCache,
     this.smallContent,
+    this.showMarkdown = true,
   });
 
   final String path;
@@ -52,10 +53,14 @@ class FileContentView extends StatelessWidget {
   final CodeHighlightCache highlightCache;
   final String? smallContent;
 
+  /// False renders a Markdown file through the same code/plain paths as
+  /// every other text file, with the same size limits.
+  final bool showMarkdown;
+
   @override
   Widget build(BuildContext context) {
     final content = smallContent;
-    if (content != null && isMarkdownFilePath(path) && contentLength <= kMarkdownRenderMaxChars) {
+    if (content != null && showMarkdown && isMarkdownFilePath(path) && contentLength <= kMarkdownRenderMaxChars) {
       final dir = TextUtils.getTextDirection(content);
       return SingleChildScrollView(
         key: const Key('right_panel_file_markdown'),

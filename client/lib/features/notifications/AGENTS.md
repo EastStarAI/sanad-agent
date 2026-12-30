@@ -8,9 +8,12 @@ This contract applies to `client/lib/features/notifications/`.
   kind, its urgency, its copy, its redaction, its collapse identity, its expiry,
   and its target. This feature projects that decision and never derives one from
   conversation content, session state, or a run outcome.
-- The Client raises only the two kinds it can observe itself (`connection_lost`
-  and `auth_required`). They are modelled here and are raised by a later task;
-  nothing in this feature fabricates an Agent kind.
+- The taxonomy has exactly six Agent-owned kinds in Settings order:
+  `permission_request`, `user_question`, `completed`, `failed`,
+  `scheduled_result`, and `background_task_done`. The Client raises no kind of
+  its own. Retired `blocked` and `provider_quota` tokens fold into `failed`;
+  retired Client-only `connection_lost` and `auth_required` are removed from the
+  taxonomy, Settings, and copy.
 - Desktop delivery is local. No push provider, no token, and no relay call exists
   for a desktop Client; the event arrives over the existing local or cloud socket
   and the Client presents it.
@@ -31,7 +34,9 @@ This contract applies to `client/lib/features/notifications/`.
   missing session identity rejects the whole notification.
 - `NotificationDisplayPolicy.decide` is the only place that answers "does this
   reach the operating system?". Its inputs are injected, so the matrix is proven
-  by tests rather than by a socket, a window, or a platform.
+  by tests rather than by a socket, a window, or a platform. Presence suppresses
+  an ask only for its exact visible session and pending request; a result is
+  suppressed for any visible matching conversation.
 - `NotificationService` owns the single path both transports feed. It dedupes by
   canonical `event_id` through a private `EventDeduplicator` called without a
   payload fingerprint: the transport-shared instance keys on `event_id` plus a
@@ -150,8 +155,18 @@ This contract applies to `client/lib/features/notifications/`.
   mode, ordered through `SanadAskCopyLane`; Android cancelling every tray entry
   tagged `session_id:kind@request_id`). A newer ask of the same session is never
   removed, a withdrawal naming neither event id nor request id cancels nothing,
-  and a withdrawal that arrives first or twice is harmless. Opening or resuming
-  a conversation never removes an unanswered ask.
+  and a withdrawal that arrives first or twice is harmless. The same withdrawal
+  removes a finished-work notification when the Agent sends it after a
+  conversation opens. Opening a conversation never removes an unanswered
+  ask; explicit navigation marks the history request sent anyway with the
+  optional `conversation_opened` field so the Agent cancels the result
+  escalation timer and withdraws the result account-wide, not the asks. A
+  no-read focus/restore uses the smallest history request only when this
+  Client knows a pending result; pagination, background refresh, and
+  reconnect reads never carry the field. A result shows once per device:
+  the bounded seen-event memory (the existing durable store, cleared on
+  logout/account switch) also dedupes results across origin, escalation,
+  and replay, leaving ask handling unchanged.
 - **Approved phone notification states (Task 785):**
   - App closed or in the background: one notification.
   - App opened from its icon: nothing new is shown (bounded ~400 ms tray
@@ -315,10 +330,13 @@ This contract applies to `client/lib/features/notifications/`.
   (`NotificationPreferencesStore`), the choice is never uploaded, and another
   device never writes it.
 - Two levels and one ceiling: the global switch, a per-kind off switch, and a
-  per-kind urgency ceiling. Every kind starts enabled at the product default
-  (banner and sound); a stored value only records a deliberate change, and
-  `withKindUrgency` never stores a value that would raise a kind, so a corrupt
-  file or a future build cannot make one louder.
+  per-kind urgency ceiling. Normal kinds start enabled at the product default
+  (banner and sound), while `background_task_done` is opt-in and starts off; a
+  stored value only records a deliberate change (explicit opt-in uses the
+  `notifications_kinds_enabled` store key), and `withKindUrgency` never stores a
+  value that would raise a kind, so a corrupt file or a future build cannot make
+  one louder. Legacy stored `blocked` and `provider_quota` off choices migrate
+  to `failed`; retired `connection_lost` and `auth_required` entries are ignored.
 - The ceiling has one name everywhere it is shown. The Settings control states
   the value it will apply (`Alert` / `Banner only`), the menu states the delivery
   that value means (`Banner and sound` / `Banner without sound`) beside it, and

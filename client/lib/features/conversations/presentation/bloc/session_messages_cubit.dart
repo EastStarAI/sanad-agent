@@ -372,7 +372,14 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         ),
       );
 
-      unawaited(_loadHistoryForAtomicSwap(agent, nextSessionId, generation));
+      unawaited(
+        _loadHistoryForAtomicSwap(
+          agent,
+          nextSessionId,
+          generation,
+          explicitNavigation: true,
+        ),
+      );
     }
   }
 
@@ -396,10 +403,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       _resumeRefreshCoordinator.retry(agent, sessionId);
       return;
     }
-    final generation = ++_requestGeneration;
-    _scheduleDelayedLoading(sessionId);
     emit(state.copyWith(isHistoryLoading: true, showDelayedLoading: false, clearHistoryLoadError: true));
-    unawaited(_loadHistoryForAtomicSwap(agent, sessionId, generation));
+    _loadNavigationHistory(agent, sessionId);
   }
 
   Future<void> loadOlderHistory() => _historyPaging.loadOlderHistory();
@@ -436,7 +441,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     final generation = ++_requestGeneration;
     try {
       if (!anchorIsLoaded) {
-        await conversationRepository.loadAnchoredSessionHistory(
+        await conversationRepository.openAnchoredSessionHistory(
           agent,
           sessionId,
           anchorEventId,
@@ -492,16 +497,37 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     );
   }
 
+  /// Loads history as explicit foreground navigation: the opening intent
+  /// travels with the read that presents the conversation.
+  void _loadNavigationHistory(DeviceConfig agent, String sessionId) {
+    final generation = ++_requestGeneration;
+    _scheduleDelayedLoading(sessionId);
+    unawaited(
+      _loadHistoryForAtomicSwap(agent, sessionId, generation, explicitNavigation: true),
+    );
+  }
+
   Future<void> _loadHistoryForAtomicSwap(
     DeviceConfig agent,
     String sessionId,
-    int generation,
-  ) async {
+    int generation, {
+    bool explicitNavigation = false,
+  }) async {
     try {
       final anchorKey = '${agent.id}:$sessionId';
       final requestedAnchor = _requestedHistoryAnchors[anchorKey];
       if (requestedAnchor == null) {
-        await conversationRepository.loadSessionHistory(agent, sessionId);
+        if (explicitNavigation) {
+          await conversationRepository.openSessionHistory(agent, sessionId);
+        } else {
+          await conversationRepository.loadSessionHistory(agent, sessionId);
+        }
+      } else if (explicitNavigation) {
+        await conversationRepository.openAnchoredSessionHistory(
+          agent,
+          sessionId,
+          requestedAnchor,
+        );
       } else {
         await conversationRepository.loadAnchoredSessionHistory(
           agent,
@@ -617,10 +643,9 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           isFreshSession = true;
         } else {
           isFreshSession = false;
-          final generation = ++_requestGeneration;
-          final sessionId = _selectedSessionId!;
-          _scheduleDelayedLoading(sessionId);
-          unawaited(_loadHistoryForAtomicSwap(agent, sessionId, generation));
+          // The read presenting the selected conversation after an Agent
+          // switch is explicit navigation, exactly as a tapped conversation.
+          _loadNavigationHistory(agent, _selectedSessionId!);
         }
       } else {
         isFreshSession = false;
