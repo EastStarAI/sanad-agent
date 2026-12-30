@@ -287,8 +287,6 @@ class SessionQueryHandler {
     final pendingPermissionRequests =
         _runtimeProjection.pendingPermissionRequests(sessionId);
     final pendingPermissionRequest = pendingPermissionRequests.firstOrNull;
-    final backgroundSummary = _persistedState?.backgroundTasks
-        .unfinishedSummaryForSession(sessionId);
     final request = SessionHistoryRequest.fromPayload(event.payload);
     final cursor = request.cursor;
     final cursorDirection = cursor == null
@@ -317,6 +315,9 @@ class SessionQueryHandler {
         ? 'newer'
         : 'older';
     final includesRuntimeState = cursor == null;
+    final backgroundSummary = includesRuntimeState
+        ? _persistedState?.backgroundTasks.unfinishedSummaryForSession(sessionId)
+        : null;
     final isTailPage = pageKind == 'tail';
     final requestId = event.payload['request_id'] as String?;
     final baseTime =

@@ -603,7 +603,9 @@ reply, including `{running: 0, awaiting: 0}` when no task remains live, so an
 open conversation outside the first list page settles without a third request.
 An older Agent omits the field and the Client leaves its retained summary
 unchanged. The Client applies the reply summary only in its connection epoch
-and only when no newer live summary was applied since the tail request started.
+and only when no newer summary was applied since the request started. The Agent
+reads only live task statuses and tool-call IDs through the session/status index;
+older and newer cursor pages do not run that lookup.
 Every row in a paginated `sessions_list` contains its own `execution_snapshot`. A session with no
 persisted snapshot row is represented explicitly as `idle/revision=0`, with
 null work/request identities and the Unix epoch as its stable virtual timestamp.

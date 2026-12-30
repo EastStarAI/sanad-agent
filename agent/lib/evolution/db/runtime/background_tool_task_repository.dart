@@ -372,12 +372,20 @@ class BackgroundToolTaskRepository {
     var running = 0;
     var awaiting = 0;
     final awaitingToolCallIds = <String>[];
-    for (final record in findUnfinishedTasksForSession(sessionId)) {
-      if (record.status == BackgroundToolTaskStatus.running) {
+    final runningStatus = BackgroundToolTaskStatus.running.storageName;
+    final awaitingStatus = BackgroundToolTaskStatus.awaitingUser.storageName;
+    final rows = _db.select(
+      'SELECT status, tool_call_id FROM $tableName '
+      'WHERE session_id = ? AND status IN (?, ?) '
+      'ORDER BY created_at ASC, task_id ASC',
+      [sessionId, runningStatus, awaitingStatus],
+    );
+    for (final row in rows) {
+      if (row['status'] == runningStatus) {
         running++;
-      } else if (record.status == BackgroundToolTaskStatus.awaitingUser) {
+      } else {
         awaiting++;
-        final toolCallId = record.toolCallId.trim();
+        final toolCallId = (row['tool_call_id'] as String).trim();
         if (toolCallId.isNotEmpty) awaitingToolCallIds.add(toolCallId);
       }
     }
