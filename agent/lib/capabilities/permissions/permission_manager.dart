@@ -570,8 +570,8 @@ class _CallIdentity {
     final toolCallId = raw['tool_call_id']?.toString().trim() ?? '';
     final toolName = raw['tool_name']?.toString().trim() ?? '';
     final argumentsHash = raw['arguments_hash']?.toString().trim() ?? '';
-    final executionRoot = raw['execution_root']?.toString().trim() ?? '';
-    final workingDirectory = raw['working_directory']?.toString().trim();
+    final executionRoot = raw['execution_root']?.toString() ?? '';
+    final workingDirectory = raw['working_directory']?.toString();
     if (sessionId.isEmpty ||
         toolCallId.isEmpty ||
         toolName.isEmpty ||

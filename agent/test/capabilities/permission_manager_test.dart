@@ -1292,6 +1292,27 @@ void main() {
       },
     );
 
+    test('a restored ask preserves whitespace in its resolved cwd', () async {
+      Directory('${workspaceDir.path}/work ').createSync();
+      final payload = await askRequest(
+        sessionId: 'session-cwd-space',
+        toolCallId: 'call-cwd-space',
+        arguments: {'command': 'pwd', 'cwd': 'work '},
+      );
+      await answer(payload);
+      final asked = bridge.requestCount;
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd', 'cwd': 'work '},
+        context: ToolContext(
+          sessionId: 'session-cwd-space',
+          toolCallId: 'call-cwd-space',
+          metadata: workspaceMetadata(workspaceDir.path),
+        ),
+      );
+      expect(bridge.requestCount, equals(asked));
+    });
+
     test(
       'a cwd symlink retargeted while the card is open asks again and stores no scope',
       () async {
