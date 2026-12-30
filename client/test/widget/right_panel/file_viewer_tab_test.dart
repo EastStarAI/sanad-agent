@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
@@ -94,6 +95,44 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+  }
+
+  List<String> recordClipboard(WidgetTester tester) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final clipboard = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    return clipboard;
+  }
+
+  Future<void> mouseDragSelectPath(WidgetTester tester, List<Offset> waypoints) async {
+    final gesture = await tester.startGesture(waypoints.first, kind: PointerDeviceKind.mouse);
+    for (var s = 0; s + 1 < waypoints.length; s++) {
+      for (var i = 1; i <= 20; i++) {
+        await gesture.moveTo(Offset.lerp(waypoints[s], waypoints[s + 1], i / 20)!);
+        await tester.pump();
+      }
+    }
+    await gesture.up();
+    await tester.pump();
+  }
+
+  Future<void> copyFromSelectionArea(WidgetTester tester, Finder target) async {
+    final area = find.ancestor(of: target, matching: find.byType(SelectionArea));
+    expect(area, findsOneWidget, reason: 'file text sits in a SelectionArea like conversation Markdown');
+    final state = tester.state<SelectionAreaState>(area);
+    final copy = state.selectableRegion.contextMenuButtonItems.firstWhere(
+      (item) => item.type == ContextMenuButtonType.copy,
+    );
+    expect(copy.onPressed, isNotNull, reason: 'the drag selection can be copied');
+    copy.onPressed!();
+    await tester.pump();
     await tester.pump();
   }
 
@@ -210,6 +249,141 @@ void main() {
     expect(find.byKey(const Key('right_panel_file_redacted')), findsOneWidget);
   });
 
+  for (final (locale, first, second) in <(Locale, String, String)>[
+    (const Locale('en'), 'beta', 'gamma'),
+    (const Locale('ar'), 'أول', 'ثاني'),
+  ]) {
+    testWidgets('Markdown file text drag-selects and copies (${locale.languageCode})', (tester) async {
+      final clipboard = recordClipboard(tester);
+      final content = switch (locale.languageCode) {
+        'ar' => '# عنوان الملف\n\nأول فقرة عربية للتحديد هنا.\n\nثاني فقرة عربية هنا أيضا.\n',
+        _ => '# File title\n\nFirst paragraph beta words here.\n\nSecond paragraph gamma words here.\n',
+      };
+      transport.workspaceFileReadResult = WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: 'docs/note.md',
+        content: content,
+        size: content.length,
+        revision: 'r1',
+      );
+      await pumpViewer(tester, path: 'docs/note.md', locale: locale, size: const Size(420, 600));
+      await tester.pumpAndSettle();
+
+      final firstRect = tester.getRect(find.textContaining(first));
+      final secondRect = tester.getRect(find.textContaining(second));
+      final rtl = locale.languageCode == 'ar';
+      await mouseDragSelectPath(tester, [
+        Offset(rtl ? firstRect.right - 2 : firstRect.left + 2, firstRect.center.dy),
+        Offset(rtl ? firstRect.left + 2 : firstRect.right - 2, firstRect.center.dy),
+        Offset(rtl ? secondRect.left + 2 : secondRect.right - 2, secondRect.center.dy),
+      ]);
+      await copyFromSelectionArea(tester, find.byType(AppMarkdownRenderer));
+
+      expect(clipboard, hasLength(1));
+      expect(clipboard.single, contains(first == 'beta' ? 'here.' : 'فقرة عربية للتحديد'));
+      expect(clipboard.single, contains(second == 'gamma' ? 'gamma words' : 'هنا أيضا'));
+    });
+  }
+
+  testWidgets('Markdown select-all copies the exact selected text across paragraphs', (tester) async {
+    final clipboard = recordClipboard(tester);
+    const content = '# File title\n\nFirst paragraph beta words here.\n\nSecond paragraph gamma words here.\n';
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'docs/note.md',
+      content: content,
+      size: 82,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: 'docs/note.md', size: const Size(420, 600));
+    await tester.pumpAndSettle();
+
+    final area = find.ancestor(of: find.byType(AppMarkdownRenderer), matching: find.byType(SelectionArea));
+    expect(area, findsOneWidget);
+    tester.state<SelectionAreaState>(area).selectableRegion.selectAll();
+    await tester.pump();
+    await copyFromSelectionArea(tester, find.byType(AppMarkdownRenderer));
+
+    // Exact copy. Blocks concatenate without separators — the same
+    // SelectionArea delegate behavior as conversation Markdown (its
+    // Multi delegate writes each block's plain text back to back); the
+    // single-span code/plain paths below do keep their line breaks.
+    expect(clipboard.single, 'File titleFirst paragraph beta words here.Second paragraph gamma words here.');
+  });
+
+  testWidgets('highlighted code select-all copies the exact text without line numbers', (tester) async {
+    final clipboard = recordClipboard(tester);
+    const content = 'final alpha = one;\nfinal beta = two;\nfinal gamma = three;';
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'lib/a.dart',
+      content: content,
+      size: 58,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: 'lib/a.dart');
+    await tester.pumpAndSettle();
+
+    final editable = find.descendant(of: find.byType(CodeContentView), matching: find.byType(EditableText));
+    expect(editable, findsOneWidget);
+    final state = tester.state<EditableTextState>(editable);
+    state.selectAll(SelectionChangedCause.keyboard);
+    state.copySelection(SelectionChangedCause.keyboard);
+    await tester.pump();
+
+    expect(clipboard, hasLength(1));
+    expect(clipboard.single, content, reason: 'exact copy: line breaks kept, gutter numbers absent');
+  });
+
+  testWidgets('small plain text select-all copies the exact lines without line numbers', (tester) async {
+    final clipboard = recordClipboard(tester);
+    const content = 'alpha line one\nbeta line two\ngamma line three';
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'notes.txt',
+      content: content,
+      size: 46,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: 'notes.txt', size: const Size(420, 600));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CodeContentView), findsOneWidget, reason: 'plain text up to the cap uses the selectable code view');
+    expect(find.byKey(const Key('right_panel_file_plain_list')), findsNothing);
+    final editable = find.descendant(of: find.byType(CodeContentView), matching: find.byType(EditableText));
+    expect(editable, findsOneWidget);
+    final state = tester.state<EditableTextState>(editable);
+    state.selectAll(SelectionChangedCause.keyboard);
+    state.copySelection(SelectionChangedCause.keyboard);
+    await tester.pump();
+
+    expect(clipboard, hasLength(1));
+    expect(clipboard.single, content, reason: 'exact copy: line breaks kept, gutter numbers absent');
+  });
+
+  testWidgets('large plain file stays lazy plain rows without a selection area', (tester) async {
+    final content = <String>[
+      'alpha line one',
+      'beta line two',
+      for (var i = 2; i < 2000; i++) 'filler line $i of the long file',
+    ].join('\n');
+    expect(content.length, greaterThan(kHighlightedCodeMaxChars));
+    transport.workspaceFileReadResult = WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'notes.txt',
+      content: content,
+      size: content.length,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: 'notes.txt', size: const Size(420, 600));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('right_panel_file_plain_list')), findsOneWidget);
+    expect(find.byType(SelectionArea), findsNothing, reason: 'lazy rows stay unselectable as on main');
+    expect(find.text('alpha line one'), findsOneWidget);
+    expect(find.text('filler line 1999 of the long file'), findsNothing, reason: 'large files stay lazy');
+  });
+
   testWidgets('loads pages once, drops stale replies, stops at display cap, and refreshes from zero', (tester) async {
     final first = Completer<WorkspaceFileContent>();
     var call = 0;
@@ -268,7 +442,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('STALE'), findsNothing);
-    expect(find.text('line1'), findsOneWidget);
+    expect(find.textContaining('line1'), findsOneWidget);
     expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
@@ -281,8 +455,8 @@ void main() {
     store.refresh('notes.txt');
     await tester.pumpAndSettle();
     expect(transport.workspaceFileReadRequests.last['offset'], '0');
-    expect(find.text('fresh'), findsOneWidget);
-    expect(find.text('line1'), findsNothing);
+    expect(find.textContaining('fresh'), findsOneWidget);
+    expect(find.textContaining('line1'), findsNothing);
 
     // Reaching cumulative display cap stops paging with a visible notice.
     final entry = store.entryFor('cap.txt');
@@ -499,8 +673,9 @@ void main() {
   });
 
   testWidgets('long short-line file Load more appends and plain list exposes vertical maxScrollExtent', (tester) async {
-    final page1 = List.generate(200, (i) => 'line ${i + 1} of the long file').join('\n');
-    final page2 = List.generate(50, (i) => 'line ${i + 201} of the long file').join('\n');
+    // Over the selectable-text cap, so the viewer keeps the lazy plain rows.
+    final page1 = List.generate(2000, (i) => 'line ${i + 1} of the long file').join('\n');
+    final page2 = List.generate(50, (i) => 'line ${i + 2001} of the long file').join('\n');
     transport.onRead = (path, offset, _) async {
       if (offset == 0) {
         return WorkspaceFileContent(
@@ -564,7 +739,7 @@ void main() {
     await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
     await tester.pumpAndSettle();
 
-    expect(store.entryFor('long.txt').lines, hasLength(250));
+    expect(store.entryFor('long.txt').lines, hasLength(2050));
     expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
     final verticalAfter = resolveScrollableForTarget(listElement)!.position.maxScrollExtent;
     expect(verticalAfter, greaterThan(verticalBefore));
@@ -635,7 +810,7 @@ void main() {
 
   testWidgets('the same path in a second conversation starts at its own horizontal offset', (tester) async {
     final longCode = List.generate(40, (i) => 'final line$i = "${'x' * 300}";').join('\n');
-    final longText = List.generate(40, (i) => 'line$i ${'x' * 300}').join('\n');
+    final longText = List.generate(100, (i) => 'line$i ${'x' * 300}').join('\n');
     transport.onRead = (path, offset, _) async => WorkspaceFileContent(
       state: WorkspaceFileReadState.content,
       path: path,
