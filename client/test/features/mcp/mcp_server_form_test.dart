@@ -788,6 +788,141 @@ void main() {
   );
 
   testWidgets(
+    'removing or pasting launcher arguments refreshes the stored-secret '
+    'marks at once',
+    (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      McpServerConfig launchConfig() => McpServerConfig(
+        name: 'launchcli',
+        transport: McpTransportType.stdio,
+        command: 'npx',
+        args: const ['pkg@1', '--api-key', '<secret>'],
+        secretEnvConfigured: const {'API_TOKEN'},
+      );
+
+      await pumpForm(tester, initialConfig: launchConfig());
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpEnvVariables),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      final removeFirst = find.byTooltip(l10n.mcpRemoveArgument).first;
+      await tester.scrollUntilVisible(
+        removeFirst,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(removeFirst);
+      await tester.pumpAndSettle();
+      await tester.tap(removeFirst);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.mcpConfiguredEnterReplacement),
+        findsNothing,
+        reason: 'removing a launcher argument is a program change',
+      );
+      expect(fieldTextsOf(tester), isNot(contains('<secret>')));
+      await tester.pumpWidget(const SizedBox());
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.getData') {
+              return {'text': 'pkg@2 --api-key <secret>'};
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await pumpForm(tester, initialConfig: launchConfig());
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpEnvVariables),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpPaste),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text(l10n.mcpPaste));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.mcpPaste));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.mcpConfiguredEnterReplacement),
+        findsNothing,
+        reason: 'pasting launcher arguments is a program change',
+      );
+      expect(fieldTextsOf(tester), isNot(contains('<secret>')));
+    },
+  );
+
+  testWidgets(
+    'switching a local connector to remote tests without the hidden '
+    'local secret',
+    (tester) async {
+      final commands = _RecordingCommandClient(coordinator);
+      client = McpRuntimeClient(
+        connectionCoordinator: coordinator,
+        defaultDevice: () => device,
+        commandClient: commands,
+      );
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpForm(
+        tester,
+        initialConfig: McpServerConfig(
+          name: 'switchcli',
+          transport: McpTransportType.stdio,
+          command: 'myserver',
+          args: const ['serve', '--api-key', '<secret>'],
+          secretEnvConfigured: const {'API_TOKEN'},
+        ),
+      );
+      final segment = find.byKey(const Key('mcp_form_segment_btn'));
+      await tester.ensureVisible(segment);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: segment, matching: find.text(l10n.mcpRemoteServer)),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('mcp_form_url_input')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('mcp_form_url_input')),
+        'https://example.test/mcp',
+      );
+      await tester.pumpAndSettle();
+      final testButton = find.byKey(const Key('mcp_form_test_btn'));
+      await tester.scrollUntilVisible(
+        testButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(testButton);
+      await tester.pumpAndSettle();
+      await tester.tap(testButton);
+      await tester.pumpAndSettle();
+      expect(commands.commands, contains('inspect_mcp_server'));
+      final config = Map<String, dynamic>.from(
+        commands.payloads.last['config'] as Map,
+      );
+      expect(config['url'], 'https://example.test/mcp');
+      expect(config['env'], isNull);
+      expect(find.text(l10n.mcpSecretArgumentRequired), findsNothing);
+    },
+  );
+
+  testWidgets(
     'argument rows and required fields show ARB copy in both languages',
     (tester) async {
     for (final locale in const [Locale('en'), Locale('ar')]) {

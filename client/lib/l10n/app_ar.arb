@@ -304,6 +304,7 @@
   "mcpConnectionSucceeded": "نجح الاتصال",
   "mcpConnectionFailed": "فشل الاتصال",
   "mcpSecretArgumentRequired": "أدخل المفتاح السري لهذا الموصل من جديد.",
+  "mcpSecretFlagValueRequired": "أدخل القيمة السرية من جديد بصيغة --flag=value.",
   "mcpServerTimedOut": "لم يستجب الخادم في الوقت المحدد. حاول مرة أخرى.",
   "mcpSignInUnusable": "تعذّر استخدام معلومات تسجيل الدخول لهذا الخادم. سجّل الدخول مجددًا أو تحقّق من عنوان الخادم.",
   "mcpAuthStateNotRequired": "غير مطلوبة",

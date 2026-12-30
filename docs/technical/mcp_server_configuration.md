@@ -403,6 +403,18 @@ change proceed without it, and an ordinary edit of the same program
 (name, description, or an ordinary option) keeps the stored secrets as
 before. An empty plain environment value is no replacement, and a flag
 token shifted into a cleared argument slot is never taken as its value.
+A stored argument secret is matched to the draft by its owning flag's
+name and occurrence, never by index: removing or moving another argument
+after the program change still refuses while the flag stands without a
+value, and removing the flag removes its secret. An explicit inline
+`--flag=<value>` is a replacement even when the value begins with `-`
+(also when a bare flag is converted in place); a separate dash-leading
+token still refuses, under the bounded `secret_flag_value_required` code
+whose localized copy asks for the `--flag=<value>` form without echoing
+the token. A draft that switches the connector to a remote transport
+carries none of the local-only fields, so Test and Save of the remote
+form never ask for a hidden local secret and the secret is not carried
+over.
 The client empties the stored-secret fields when the program changes (the
 command, or a launcher's arguments), keeps a cleared argument's slot so
 later arguments do not shift into it, restores the marks when the program

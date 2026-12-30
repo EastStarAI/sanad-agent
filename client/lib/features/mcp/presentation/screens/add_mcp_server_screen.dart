@@ -97,6 +97,17 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
   bool _programChangeClearedSecrets = false;
 
+  /// Clears or restores the stored-secret marks for the current program;
+  /// every draft change (typing, removing or pasting arguments) runs it.
+  void _refreshStoredSecretMarks() => _programChangeClearedSecrets =
+      refreshStoredSecretMarks(
+        programChanged: _programChanged,
+        cleared: _programChangeClearedSecrets,
+        env: _env,
+        args: _args,
+        initialArgs: widget.initialConfig?.args ?? const [],
+      );
+
   @override
   void initState() {
     super.initState();
@@ -591,12 +602,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   Future<void> _pasteArguments() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
     if (text == null || text.isEmpty) return;
-    final parsed = RegExp(r'''(?:[^\s"']+|"[^"]*"|'[^']*')+''')
-        .allMatches(text)
-        .map(
-          (match) => match.group(0)!.replaceAll(RegExp(r'''^["']|["']$'''), ''),
-        )
-        .toList(growable: false);
+    final parsed = parseMcpPastedArguments(text);
     setState(() {
       for (final controller in _args) {
         controller.dispose();
@@ -606,6 +612,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
         ..addAll(parsed.map((value) => TextEditingController(text: value)));
       if (_args.isEmpty) _args.add(TextEditingController());
       _inspection = null;
+      _refreshStoredSecretMarks();
     });
   }
 
@@ -753,7 +760,12 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       obscureOAuthSecret: _obscureOAuthSecret,
       onServerTypeChanged: (value) => setState(() {
         _serverType = value;
+        if (value == McpServerFormType.remote &&
+            _transport == McpTransportType.stdio) {
+          _transport = McpTransportType.auto;
+        }
         _inspection = null;
+        _refreshStoredSecretMarks();
       }),
       onTransportChanged: (value) => setState(() {
         _transport = value;
@@ -771,6 +783,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       onRemoveArgument: (index) => setState(() {
         _args[index].dispose();
         _args.removeAt(index);
+        _refreshStoredSecretMarks();
       }),
       onAddEnvRow: () => setState(() => _env.add(McpKeyValueRowState())),
       onAddHeaderRow: () => setState(() => _headers.add(McpKeyValueRowState())),
@@ -779,17 +792,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       // Rebuild so an address edit updates the sign-in controls at once.
       onFieldChanged: () => setState(() {
         _inspection = null;
-        if (_programChanged && !_programChangeClearedSecrets) {
-          _programChangeClearedSecrets = true;
-          clearStoredSecretsForNewProgram(env: _env, args: _args);
-        } else if (!_programChanged && _programChangeClearedSecrets) {
-          _programChangeClearedSecrets = false;
-          restoreStoredSecretMarks(
-            env: _env,
-            args: _args,
-            initialArgs: widget.initialConfig?.args ?? const [],
-          );
-        }
+        _refreshStoredSecretMarks();
       }),
     );
   }

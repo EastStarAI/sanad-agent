@@ -89,11 +89,23 @@ const String mcpSecretArgumentPlaceholder = '<secret>';
 /// client, where it maps to localized copy instead of the raw message.
 const String mcpSecretArgumentRequiredCode = 'secret_argument_required';
 
+/// Bounded code for the refusal whose next token begins with `-`: the
+/// value must be written as `--flag=<value>` instead. Maps to its own
+/// localized guidance like [mcpSecretArgumentRequiredCode].
+const String mcpSecretFlagValueRequiredCode = 'secret_flag_value_required';
+
 /// A draft holds `<secret>` where no stored secret binds to it. The message
 /// names a flag only in its known form without an `=` value, otherwise the
-/// argument index; a value is never echoed.
+/// argument index; a value is never echoed. [writtenAsFlagValue] marks the
+/// dash-leading token case, whose message asks for `--flag=<value>` form
+/// (still without echoing the entered token).
 final class McpSecretArgumentRequiredException extends FormatException {
-  const McpSecretArgumentRequiredException(super.message);
+  const McpSecretArgumentRequiredException(
+    super.message, {
+    this.writtenAsFlagValue = false,
+  });
+
+  final bool writtenAsFlagValue;
 }
 
 /// Argument flags whose values are secrets: vaulted before any file write,
@@ -133,9 +145,13 @@ bool ownsMcpArgumentValue(String argument) {
 
 final _knownFlagForm = RegExp(r'^(--[A-Za-z][A-Za-z0-9_-]*|-[A-Za-z])$');
 
-Never _requireSecretArgument(String label) {
+Never _requireSecretArgument(String label, {bool asFlagValue = false}) {
   throw McpSecretArgumentRequiredException(
-    'A secret value for $label is required; enter it again.',
+    asFlagValue
+        ? 'A secret value for $label is required; '
+              'enter it again as $label=<value>.'
+        : 'A secret value for $label is required; enter it again.',
+    writtenAsFlagValue: asFlagValue,
   );
 }
 
@@ -147,15 +163,25 @@ Never _requireSecretArgument(String label) {
 /// environment value and secret argument must be entered again, unless
 /// the draft supplies a new value for that field (a typed argument, a
 /// [secretMutations] `secret_env` entry, or a plain environment value)
-/// or removes the field outright. The refusal names the field — the
-/// environment key, a flag in its known form, or the argument index —
-/// and never echoes a value.
+///     or removes the field outright. A stored argument secret is matched
+/// to the draft by its owning flag's name and occurrence, never by
+/// index, so moving other arguments does not detach it; removing the
+/// flag removes its secret. An explicit inline `--flag=<value>` counts
+/// as the replacement even when the value begins with `-`; a separate
+/// dash-leading token does not, and its refusal asks for the
+/// `--flag=<value>` form. The refusal names the field — the environment
+/// key, a flag in its known form, or the argument index — and never
+/// echoes a value.
 void requireMcpSecretsForProgramChange({
   required McpServerConfig stored,
   required McpServerConfig draft,
   Map<String, dynamic> secretMutations = const {},
 }) {
   if (sameMcpProgram(stored, draft)) return;
+  // A draft that is no longer a local program carries none of the
+  // local-only fields: switching transport removes them and their
+  // secrets instead of asking for values the form no longer shows.
+  if (draft.transport != McpTransportType.stdio) return;
   bool typed(String? value) =>
       value != null &&
       value.isNotEmpty &&
@@ -185,41 +211,72 @@ void requireMcpSecretsForProgramChange({
   for (final key in stored.secretEnv.keys) {
     if (!providedEnv.contains(key)) _requireSecretArgument(key);
   }
+  // Ownership mirrors bindMcpSecretArguments: each stored reference
+  // belongs to its inline flag's token, the bare flag before it, or its
+  // position. Flagged secrets match the same occurrence of the same
+  // flag in the draft, wherever other arguments moved it.
+  final storedFlagOccurrence = <int, ({String flag, int occurrence})>{};
+  final storedOccurrences = <String, int>{};
+  for (var i = 0; i < stored.args.length; i++) {
+    final parsed = mcpArgumentFlag(stored.args[i]);
+    if (parsed == null) continue;
+    storedFlagOccurrence[i] = (
+      flag: parsed.flag,
+      occurrence:
+          storedOccurrences[parsed.flag] =
+              (storedOccurrences[parsed.flag] ?? 0) + 1,
+    );
+  }
+  final draftFlagIndex = <String, int>{};
+  final draftOccurrences = <String, int>{};
+  for (var i = 0; i < draft.args.length; i++) {
+    final parsed = mcpArgumentFlag(draft.args[i]);
+    if (parsed == null) continue;
+    final occurrence =
+        draftOccurrences[parsed.flag] =
+            (draftOccurrences[parsed.flag] ?? 0) + 1;
+    draftFlagIndex['${parsed.flag}#$occurrence'] = i;
+  }
   for (final entry in stored.secretArgs.entries) {
     final index = entry.key;
     if (index < 0 || index >= stored.args.length) continue;
     final own = mcpArgumentFlag(stored.args[index]);
-    if (own != null && own.inlineValue != null) {
-      final draftToken = index < draft.args.length ? draft.args[index] : null;
-      final draftParsed = draftToken == null
-          ? null
-          : mcpArgumentFlag(draftToken);
-      if (draftParsed == null || draftParsed.flag != own.flag) continue;
-      if (!typed(draftParsed.inlineValue)) {
-        _requireSecretArgument('argument $index');
-      }
-      continue;
-    }
     final previous = index > 0
         ? mcpArgumentFlag(stored.args[index - 1])
         : null;
-    if (previous != null && previous.inlineValue == null) {
-      final draftFlag = index - 1 < draft.args.length
-          ? mcpArgumentFlag(draft.args[index - 1])
-          : null;
-      if (draftFlag == null || draftFlag.flag != previous.flag) continue;
+    final owner = own != null && own.inlineValue != null
+        ? storedFlagOccurrence[index]
+        : previous != null && previous.inlineValue == null
+        ? storedFlagOccurrence[index - 1]
+        : null;
+    if (owner == null) {
       final draftValue = index < draft.args.length ? draft.args[index] : null;
-      if (!argTyped(draftValue)) {
-        _requireSecretArgument(
-          _knownFlagForm.hasMatch(stored.args[index - 1])
-              ? stored.args[index - 1]
-              : 'argument $index',
-        );
+      if (!argTyped(draftValue)) _requireSecretArgument('argument $index');
+      continue;
+    }
+    final draftIndex = draftFlagIndex['${owner.flag}#${owner.occurrence}'];
+    if (draftIndex == null) continue;
+    final parsed = mcpArgumentFlag(draft.args[draftIndex])!;
+    if (parsed.inlineValue != null) {
+      if (!typed(parsed.inlineValue)) {
+        _requireSecretArgument('argument $draftIndex');
       }
       continue;
     }
-    final draftValue = index < draft.args.length ? draft.args[index] : null;
-    if (!argTyped(draftValue)) _requireSecretArgument('argument $index');
+    final next = draftIndex + 1 < draft.args.length
+        ? draft.args[draftIndex + 1]
+        : null;
+    if (argTyped(next)) continue;
+    final knownForm = _knownFlagForm.hasMatch(draft.args[draftIndex]);
+    _requireSecretArgument(
+      knownForm ? draft.args[draftIndex] : 'argument ${draftIndex + 1}',
+      asFlagValue:
+          knownForm &&
+          next != null &&
+          next.isNotEmpty &&
+          next != mcpSecretArgumentPlaceholder &&
+          mcpArgumentFlag(next) != null,
+    );
   }
 }
 

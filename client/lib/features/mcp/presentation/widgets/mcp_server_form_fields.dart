@@ -656,6 +656,34 @@ void clearStoredSecretsForNewProgram({
   }
 }
 
+/// Splits pasted [text] into argument slots on whitespace, keeping
+/// single- or double-quoted spans together and stripping their quotes.
+List<String> parseMcpPastedArguments(String text) => RegExp(
+  r'''(?:[^\s"']+|"[^"]*"|'[^']*')+''',
+).allMatches(text).map(
+  (match) => match.group(0)!.replaceAll(RegExp(r'''^["']|["']$'''), ''),
+).toList(growable: false);
+
+/// Applies one program-change transition to the stored-secret marks and
+/// returns the new cleared state: clears when [programChanged] newly
+/// holds, restores when it newly stops holding, and otherwise leaves
+/// every mark untouched.
+bool refreshStoredSecretMarks({
+  required bool programChanged,
+  required bool cleared,
+  required List<McpKeyValueRowState> env,
+  required List<TextEditingController> args,
+  required List<String> initialArgs,
+}) {
+  if (programChanged == cleared) return cleared;
+  if (programChanged) {
+    clearStoredSecretsForNewProgram(env: env, args: args);
+  } else {
+    restoreStoredSecretMarks(env: env, args: args, initialArgs: initialArgs);
+  }
+  return programChanged;
+}
+
 /// Restores the stored-secret marks [clearStoredSecretsForNewProgram]
 /// emptied, for the fields still empty: a program typed and put back is
 /// the saved program again, so its secrets are configured as before.

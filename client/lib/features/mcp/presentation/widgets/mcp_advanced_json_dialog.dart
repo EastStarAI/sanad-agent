@@ -122,7 +122,9 @@ Future<bool?> showMcpAdvancedJsonDialog({
                       setDialogState(
                         () => error =
                             value is DeviceCommandException &&
-                                value.code == 'secret_argument_required'
+                                (value.code == 'secret_argument_required' ||
+                                    value.code ==
+                                        'secret_flag_value_required')
                             ? AppLocalizations.of(
                                 dialogContext,
                               )!.inspectionFailureMessage(value.code)
