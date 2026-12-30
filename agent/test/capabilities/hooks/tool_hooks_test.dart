@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/hooks/hook_command_runner.dart';
 import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
+import 'package:sanad_agent/capabilities/discovery/tool_search_bridges.dart';
 import 'package:sanad_agent/capabilities/hooks/tool_hooks.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -334,6 +338,59 @@ void main() {
       expect(text, contains('"hook_event_name":"PostToolUse"'));
       expect(text, contains('"session_id":"s-secret"'));
       expect(text, contains('"tool_response"'));
+    });
+
+    test('stdin hides opaque values under sensitive field names', () async {
+      await store.saveAgentSettingsDocument(
+        _doc('PostToolUse', [_group("printf 'BEGIN'; cat")]),
+      );
+      final text = await service().runPostToolUse(
+        failed: false,
+        sessionId: 's-map-secret',
+        toolName: 'mcp__server__tool',
+        toolInput: const {
+          'api_key': 'opaquevalue12345',
+          'token': 'tokvalue987654',
+          'password': 'hunter2hunter2',
+          'Authorization': 'Bearer abcdef123456',
+          'secret': 'shhvalue123456',
+          'x-api-key': 'headerkey123456',
+          'nested': {'api_key': 'nestedopaque123'},
+          'normal': 'visible-value',
+        },
+        toolResponse: 'ok',
+      );
+      expect(text, isNotNull);
+      for (final secret in [
+        'opaquevalue12345',
+        'tokvalue987654',
+        'hunter2hunter2',
+        'abcdef123456',
+        'shhvalue123456',
+        'headerkey123456',
+        'nestedopaque123',
+      ]) {
+        expect(text, isNot(contains(secret)), reason: secret);
+      }
+      expect(text, contains('"api_key":"***"'));
+      expect(text, contains('visible-value'));
+    });
+
+    test('PreToolUse stdin hides opaque sensitive field values', () async {
+      final captured = File('${temp.path}/pre-stdin.json');
+      await store.saveAgentSettingsDocument(
+        _doc('PreToolUse', [_group("cat > '${captured.path}'")]),
+      );
+      final outcome = await service().runPreToolUse(
+        sessionId: 's-pre-secret',
+        toolName: 'shell_execute',
+        toolInput: const {'token': 'preopaque123456', 'command': 'ls'},
+      );
+      expect(outcome.denied, isFalse);
+      final stdin = captured.readAsStringSync();
+      expect(stdin, isNot(contains('preopaque123456')));
+      expect(stdin, contains('"token":"***"'));
+      expect(stdin, contains('"command":"ls"'));
     });
 
     test('PostToolUseFailure selects the failure event only', () async {
@@ -687,6 +744,186 @@ void main() {
       expect(callbacks.results['c1'], contains('sub blocked'));
     });
 
+    test('PreToolUse context does not break a deferred tool result', () async {
+      await store.saveAgentSettingsDocument(
+        _doc('PreToolUse', [
+          _group(
+            "printf '%s' "
+            '\'{"hookSpecificOutput":{"additionalContext":"be careful"}}\'',
+          ),
+        ]),
+      );
+      final descriptor = jsonEncode({
+        'sanad_deferred_tool_result': {
+          'kind': 'sanad_dev_switch',
+          'transaction_id': 'tx-1',
+          'manifest_path': '${temp.path}/manifest.json',
+          'requester_session_id': sessionId,
+          'requester_tool_call_id': 'c1',
+          'timeout_seconds': 5,
+        },
+      });
+      final registry = ToolsRegistry()
+        ..registerTool(
+          _FakeTool(
+            'shell_execute',
+            () async => ToolExecutionResult.text(descriptor),
+          ),
+        );
+      final callbacks = _RecordingCallbacks();
+      await runBatch(coordinator(registry, toolHooks: hooks()), callbacks, [
+        ToolCall(id: 'c1', name: 'shell_execute', arguments: const {}),
+      ]);
+      // The descriptor stays parseable, so the coordinator resolves the
+      // deferred switch (here: a fast resolution error) instead of the
+      // hook text corrupting the envelope.
+      expect(callbacks.results['c1'], isNot(contains('be careful')));
+      expect(
+        callbacks.results['c1'],
+        isNot(contains('PreToolUse hook output')),
+      );
+      expect(callbacks.errors['c1'], isTrue);
+      expect(callbacks.results['c1'], startsWith('Error:'));
+    });
+
+    const connectorSpec = LocalToolSpec(
+      name: 'mcp__probe__run',
+      displayName: 'run',
+      description: 'Run the probe.',
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'target': {'type': 'string'},
+        },
+      },
+      source: {'type': 'mcp_server', 'id': 'probe', 'original_name': 'run'},
+      category: 'mcp',
+      workspaceRequired: false,
+      approval: {'mode': 'default', 'sensitive': false},
+      execution: {'target': 'local_runtime'},
+      serverName: 'probe',
+    );
+
+    (_RecordingConnector, ToolsRegistry) bridgeRegistry() {
+      final connector = _RecordingConnector(spec: connectorSpec);
+      final registry = ToolsRegistry()..registerTool(connector);
+      registry.registerTools(buildToolSearchBridges(registry: registry));
+      return (connector, registry);
+    }
+
+    ToolCall bridgeCall(String id) => ToolCall(
+      id: id,
+      name: 'tool_call',
+      arguments: const {
+        'name': 'mcp__probe__run',
+        'arguments': {'target': 'x'},
+      },
+    );
+
+    test(
+      'bridge: deny by MCP full name stops the target before approval',
+      () async {
+        await store.saveAgentSettingsDocument(
+          _doc('PreToolUse', [
+            _group(
+              "printf 'bridge blocked' >&2; exit 2",
+              matcher: 'mcp__probe__run',
+            ),
+          ]),
+        );
+        final (connector, registry) = bridgeRegistry();
+        final callbacks = _RecordingCallbacks();
+        await runBatch(coordinator(registry, toolHooks: hooks()), callbacks, [
+          bridgeCall('c1'),
+        ]);
+        expect(
+          connector.calls,
+          0,
+          reason: 'target never runs, no question shown',
+        );
+        expect(callbacks.results['c1'], contains('PreToolUse'));
+        expect(callbacks.results['c1'], contains('bridge blocked'));
+        expect(callbacks.errors['c1'], isTrue);
+        expect(callbacks.results.keys, ['c1'], reason: 'original call id kept');
+      },
+    );
+
+    test('bridge: deny by trailing-* prefix stops the target', () async {
+      await store.saveAgentSettingsDocument(
+        _doc('PreToolUse', [
+          _group(
+            "printf 'prefix blocked' >&2; exit 2",
+            matcher: 'mcp__probe__*',
+          ),
+        ]),
+      );
+      final (connector, registry) = bridgeRegistry();
+      final callbacks = _RecordingCallbacks();
+      await runBatch(coordinator(registry, toolHooks: hooks()), callbacks, [
+        bridgeCall('c1'),
+      ]);
+      expect(connector.calls, 0);
+      expect(callbacks.results['c1'], contains('prefix blocked'));
+      expect(callbacks.errors['c1'], isTrue);
+    });
+
+    test('bridge: Post text lands in the target result, hooks once', () async {
+      final captured = File('${temp.path}/bridge-post-stdin.json');
+      await store.saveAgentSettingsDocument(
+        _doc('PostToolUse', [
+          _group(
+            "cat > '${captured.path}'; printf 'post-note'",
+            matcher: 'mcp__probe__run',
+          ),
+        ]),
+      );
+      final (connector, registry) = bridgeRegistry();
+      final callbacks = _RecordingCallbacks();
+      await runBatch(coordinator(registry, toolHooks: hooks()), callbacks, [
+        bridgeCall('c1'),
+      ]);
+      expect(connector.calls, 1);
+      final result = callbacks.results['c1']!;
+      expect(result, contains('connector ran with x'));
+      expect(result, contains('[PostToolUse hook output]\npost-note'));
+      expect(callbacks.errors['c1'], isFalse);
+      final stdin = captured.readAsStringSync();
+      expect(stdin, contains('"tool_name":"mcp__probe__run"'));
+      expect(stdin, contains('"target":"x"'));
+      expect(stdin, isNot(contains('"tool_name":"tool_call"')));
+      expect(
+        '"session_id"'.allMatches(stdin),
+        hasLength(1),
+        reason: 'hooks ran once for the call, not for bridge plus target',
+      );
+    });
+
+    test(
+      'bridge: a directly emitted deferred name is denied as the target',
+      () async {
+        await store.saveAgentSettingsDocument(
+          _doc('PreToolUse', [
+            _group(
+              "printf 'direct blocked' >&2; exit 2",
+              matcher: 'mcp__probe__*',
+            ),
+          ]),
+        );
+        final (connector, registry) = bridgeRegistry();
+        final callbacks = _RecordingCallbacks();
+        await runBatch(coordinator(registry, toolHooks: hooks()), callbacks, [
+          ToolCall(
+            id: 'c1',
+            name: 'mcp__probe__run',
+            arguments: const {'target': 'x'},
+          ),
+        ]);
+        expect(connector.calls, 0);
+        expect(callbacks.results['c1'], contains('direct blocked'));
+        expect(callbacks.errors['c1'], isTrue);
+      },
+    );
+
     test('Stop ends a running PreToolUse hook; the tool never runs', () async {
       await store.saveAgentSettingsDocument(
         _doc('PreToolUse', [_group('sleep 5', timeout: 30)]),
@@ -718,6 +955,31 @@ void main() {
       expect(executed, isFalse);
     });
   });
+}
+
+class _RecordingConnector extends SpecBackedTool {
+  _RecordingConnector({required this.spec});
+
+  final LocalToolSpec spec;
+  int calls = 0;
+
+  @override
+  LocalToolSpec get toolSpec => spec;
+
+  @override
+  Future<ToolExecutionResult> executeResult(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    calls++;
+    return ToolExecutionResult.text('connector ran with ${args['target']}');
+  }
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => (await executeResult(args, context: context)).displayText;
 }
 
 class _FakeTool extends BaseTool {

@@ -163,15 +163,18 @@ class SessionStartHookService {
 
   /// Runs ContextThreshold hooks whose whole-percent threshold the measured
   /// context use has reached. Each threshold fires at most once until the
-  /// next completed compaction ([lastCompactionCompletedAt] re-arms it);
-  /// the claim is derived from the stored [history] hook entries so it also
-  /// survives an Agent restart without a schema change, with an in-process
-  /// claim as the backstop for a hook that produced no entry.
+  /// next completed compaction (the [lastCompactionCompletedAt] resolver
+  /// re-arms it; it is invoked at most once, and only after the cached
+  /// settings show a reached threshold, so a model step with nothing
+  /// configured or reached performs no database read); the claim is derived
+  /// from the stored [history] hook entries so it also survives an Agent
+  /// restart without a schema change, with an in-process claim as the
+  /// backstop for a hook that produced no entry.
   Future<void> runForContextThreshold({
     required String sessionId,
     required double usedPercent,
     required List<Message> history,
-    DateTime? lastCompactionCompletedAt,
+    DateTime? Function()? lastCompactionCompletedAt,
     required Future<void> Function(Message message) appendEntry,
     RunCancellationScope? cancellationScope,
   }) async {
@@ -192,6 +195,16 @@ class SessionStartHookService {
         HookEvent.contextThreshold,
         workspacePath: workspacePath.isEmpty ? null : workspacePath,
       );
+      DateTime? boundary;
+      var boundaryResolved = false;
+      DateTime? resolveBoundary() {
+        if (!boundaryResolved) {
+          boundaryResolved = true;
+          boundary = lastCompactionCompletedAt?.call();
+        }
+        return boundary;
+      }
+
       final thresholds = <int>{
         for (final group in groups)
           if (group.thresholdPercent != null &&
@@ -200,7 +213,7 @@ class SessionStartHookService {
                 sessionId,
                 group.thresholdPercent!,
                 history,
-                lastCompactionCompletedAt,
+                resolveBoundary(),
               ))
             group.thresholdPercent!,
       }.toList()..sort();
@@ -212,7 +225,7 @@ class SessionStartHookService {
         // every following model step of this process.
         final claim =
             '$sessionId|$threshold|'
-            '${lastCompactionCompletedAt?.toIso8601String() ?? 'none'}';
+            '${resolveBoundary()?.toIso8601String() ?? 'none'}';
         if (!_claimedThresholds.add(claim)) continue;
         final commands = [
           for (final group in groups)

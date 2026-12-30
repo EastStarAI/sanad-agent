@@ -222,28 +222,13 @@ class ToolHookService {
     'cwd': cwd,
     'hook_event_name': event.wireName,
     'tool_name': toolName,
-    'tool_input': _sanitized(toolInput),
+    // redactMap also hides opaque values under sensitive field names
+    // (api_key, token, password, Authorization, ...), not only
+    // secret-shaped strings; tool_response uses the matching redact().
+    'tool_input': _redactor.redactMap(toolInput),
     if (toolResponse != null)
       'tool_response': _bounded(_redactor.redact(toolResponse)),
   };
-
-  /// Deep-copies tool input with secret-shaped strings redacted (the
-  /// runner already hides the `view_image` path).
-  static Map<String, dynamic> _sanitized(Map<String, dynamic> input) => {
-    for (final entry in input.entries) entry.key: _sanitizedValue(entry.value),
-  };
-
-  static Object? _sanitizedValue(Object? value) {
-    if (value is String) return _redactor.redact(value);
-    if (value is Map) {
-      return {
-        for (final e in value.entries)
-          e.key.toString(): _sanitizedValue(e.value),
-      };
-    }
-    if (value is List) return [for (final item in value) _sanitizedValue(item)];
-    return value;
-  }
 
   String? _cwd(String sessionId) {
     final workspacePath = _workspacePathFor?.call(sessionId)?.trim() ?? '';

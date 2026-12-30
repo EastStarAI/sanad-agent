@@ -70,7 +70,9 @@ class LifecycleHookService {
         'cwd': cwd,
         'hook_event_name': HookEvent.permissionRequest.wireName,
         'tool_name': toolName,
-        'tool_input': _sanitized(toolInput),
+        // Same rule as the tool events: redactMap hides values under
+        // sensitive field names as well as secret-shaped strings.
+        'tool_input': _redactor.redactMap(toolInput),
       },
     );
   }
@@ -160,24 +162,6 @@ class LifecycleHookService {
     } catch (_) {
       _logger.warning('${event.wireName} hook skipped after an unexpected error.');
     }
-  }
-
-  /// Deep-copies tool input with secret-shaped strings redacted (same rule
-  /// as the tool events).
-  static Map<String, dynamic> _sanitized(Map<String, dynamic> input) => {
-    for (final entry in input.entries) entry.key: _sanitizedValue(entry.value),
-  };
-
-  static Object? _sanitizedValue(Object? value) {
-    if (value is String) return _redactor.redact(value);
-    if (value is Map) {
-      return {
-        for (final e in value.entries)
-          e.key.toString(): _sanitizedValue(e.value),
-      };
-    }
-    if (value is List) return [for (final item in value) _sanitizedValue(item)];
-    return value;
   }
 
   static String _bounded(String text) {

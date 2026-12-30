@@ -1,4 +1,5 @@
 import 'package:meta/meta.dart';
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
@@ -58,6 +59,8 @@ class CompactionLifecycleEvent {
 
 /// Session-scoped compaction orchestration (Plan 53d).
 class CompactionCoordinator {
+  static final Logger _logger = Logger('CompactionCoordinator');
+
   final ContextCompactionEngine _engine;
   final CompactionBoundaryRepository _boundaries;
   final CompactionActivationService _activation;
@@ -342,9 +345,24 @@ class CompactionCoordinator {
           );
         }
         if (instructions != null && instructions.isNotEmpty) {
-          hookedRequest = engineRequest.withPreCompactInstructions(
+          // Bound hook text to a small share of this summary request's
+          // token budget (and a character cap): oversized instructions are
+          // dropped with one warning and the fixed prompt alone carries the
+          // compaction, so hook output can never make recovery fail.
+          if (CompactionSummaryPrompt.additionalInstructionsFit(
             instructions,
-          );
+            _engine.measurePressure(engineRequest).effectiveInputBudget,
+          )) {
+            hookedRequest = engineRequest.withPreCompactInstructions(
+              instructions,
+            );
+          } else {
+            _logger.warning(
+              'PreCompact instructions exceeded the summary budget for '
+              'this window and were dropped; compaction continues with '
+              'the fixed prompt alone.',
+            );
+          }
         }
       }
       final built = await _engine.buildCandidate(

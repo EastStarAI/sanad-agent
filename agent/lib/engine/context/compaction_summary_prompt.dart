@@ -11,6 +11,21 @@ abstract final class CompactionSummaryPrompt {
   CompactionSummaryPrompt._();
 
   static const int defaultMaxPromptTokens = 24_000;
+
+  /// Bounds for hook-supplied additional summary instructions (PreCompact
+  /// output): at most [maxAdditionalInstructionsChars] characters and at
+  /// most [maxAdditionalShare] of the summary request's token budget. Text
+  /// over either bound is dropped whole, never truncated, so the fixed
+  /// prompt alone carries the compaction.
+  static const int maxAdditionalInstructionsChars = 10_000;
+  static const double maxAdditionalShare = 0.05;
+
+  static bool additionalInstructionsFit(String text, int budgetTokens) {
+    if (text.length > maxAdditionalInstructionsChars) return false;
+    final allowance = (budgetTokens * maxAdditionalShare).floor();
+    return CompactionTokenEstimator.estimateText(text) <= allowance;
+  }
+
   static const SecretsRedactor _redactor = SecretsRedactor();
 
   static const allowedKeys = <String>{

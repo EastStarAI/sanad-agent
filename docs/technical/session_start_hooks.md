@@ -75,7 +75,12 @@ Hooks are loaded on demand for each event from the two Home-owned documents:
 that migration strips `hooks` before writing the Home copy. A hooks-only legacy
 document produces no Home document. No hook path reads project settings, so
 project-folder hooks never run. Existing settings writers keep unknown
-top-level keys such as `hooks` through their read-modify-write updates.
+top-level keys such as `hooks` through their read-modify-write updates. The
+loader resolves the workspace document through that same owner, so on an
+unmigrated workspace its one-time migration may read the project file before
+stripping `hooks`; that migration stays with its existing owner and hook
+loading deliberately does not bypass it (a hooks-only legacy document still
+produces no executable hooks).
 
 Parsing rules:
 
@@ -99,7 +104,9 @@ Parsing rules:
   by full name), Claude Code aliases (`Bash`, `Read`, `Write`, `Edit`,
   `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Task`) resolving through
   `hookToolAliases`, or either with a trailing `*` as a prefix. A
-  non-string matcher skips the group with one warning.
+  non-string matcher skips the group with one warning. A trailing-`*`
+  prefix applies to the token as written and is not alias-expanded, so
+  `Web*` matches no Sanad tool today.
 - `PermissionRequest` matcher: the tool-event matcher (`matchesTool`).
 - `Notification` / `SessionEnd` matcher: kind tokens (`permission`,
   `question`, `secret`, `archive`, `delete`, or a trailing-`*` prefix)
@@ -123,7 +130,7 @@ Parsing rules:
 only when a document changes. No configured hook therefore costs file stats,
 never a read and parse, per model step. The tool-event seats use the same
 cached load per tool call, so with nothing configured a tool call reads no
-file and starts no process.
+file and starts no process. One file stat per tool call is accepted.
 
 ## 3. Conditions and runner seats
 
@@ -170,23 +177,39 @@ file and starts no process.
   (full, repair, chunked recovery) and the legacy fixture prompt receive it.
   It is not a conversation entry. The service caches the result by compaction
   id (bounded to the last 64), so a retry of the same compaction never runs
-  the commands again. Failure, timeout, empty output, or Stop yield no
-  instructions and never block the compaction; a scope closed by Stop during
+  the commands again. Failure, timeout, or empty output yield no
+  instructions and never block the compaction. A scope closed by Stop during
   the hook finalizes the claimed compaction as cancelled before any summary
-  pass. When selection declines or the claim is refused, no hook runs.
+  pass: by design (user decision), Stop during a PreCompact command cancels
+  the compaction itself, not only the hook. Before attaching, the coordinator
+  bounds the text against the summary request: at most 10,000 characters and
+  at most 5% of the measured effective input budget
+  (`CompactionSummaryPrompt.additionalInstructionsFit`). Text over either
+  bound is dropped whole with one warning and the compaction runs with the
+  fixed prompt alone, so hook output can never make recovery fail on a small
+  window. When selection declines or the claim is refused, no hook runs.
 - **ContextThreshold:** `RunnerCompactionOrchestrator.maybeRunPreflightCompaction`
   is the seat, at the two branches where measured pressure declines automatic
   compaction (`below_threshold` and the post-compaction cooldown). The
   measured share is `estimatedRequestTokens / windowTokens` from the same
   `RequestPressureSnapshot` that decided against compacting. The runner host
   (`RunnerSessionStartHookHost.runContextThresholdHooks`) passes the loaded
-  history and the latest completed boundary's `completedAt` (from
-  `CompactionBoundaryRepository`, a production singleton). A threshold is
+  history and a lazy latest-boundary resolver: the service checks the cached
+  settings first and resolves the boundary at most once, only after a
+  threshold is reached, so a model step with no ContextThreshold hook
+  configured (or none reached) performs no database read at all. When
+  resolved, `CompactionBoundaryRepository.findLatestCompletedAtForSession`
+  reads only the latest completed row's `completed_at` (`LIMIT 1`), never
+  every completed compaction. A threshold is
   already fired when the stored history holds a `ContextThreshold` hook
   entry for it whose `received_at` is not before that completion time —
   derived from stored history, no schema change — or when the process-local
   claim set already holds `session|threshold|lastCompaction`, which also
-  stops a failing or empty hook from re-running every step. Matching
+  stops a failing or empty hook from re-running every step. That in-process
+  claim is the only record for a hook that produced no entry, so by design
+  (user decision) a silent or failing threshold command may run once more
+  after an Agent restart before compacting; nonempty output persists its
+  claim in history and never re-runs. Matching
   thresholds run ascending, one entry each. Because the entry is appended
   while the prospective request is already built,
   `RunnerContextProjector.prepareProviderHistory` rebuilds the effective
@@ -198,7 +221,12 @@ file and starts no process.
   sub-agent `sendMessage` loop, which shares the runner), so sub-agent
   tools run the same hooks. After a call resolves to a real tool and
   before `executeResult` — where the permission question lives — the
-  PreToolUse seat runs the matching commands in order. Exit code 2 (reason:
+  PreToolUse seat runs the matching commands in order. A call routed
+  through the `tool_call` bridge — explicitly or as a directly emitted
+  deferred name — is matched and described to all three events with its
+  real target name and target input, once per call under the original call
+  id; a matcher naming `tool_call` itself matches nothing on that path.
+  Exit code 2 (reason:
   bounded stderr) or a JSON `permissionDecision` of `deny` (reason:
   `permissionDecisionReason`) replaces the result with a failed
   `permissionDenied` tool result naming the hook and the reason; the tool
@@ -222,7 +250,14 @@ file and starts no process.
   claimed task) runs no Post seat at the move; when its real end is
   delivered through the same `run` path (a claimed resumed task), the seat
   runs there. An end delivered only as a background result, and a deferred
-  result replaced by the coordinator after `run`, run no Post seat.
+  result replaced by the coordinator after `run`, run no Post seat, and a
+  deferred result also receives no PreToolUse `additionalContext`, so its
+  envelope stays parseable. Two further current behaviours a user can
+  notice: a claimed background task cancelled through its own task scope
+  while the caller's scope stays open still runs the PostToolUseFailure
+  seat, and a `delegate_task` sub-agent session carries no workspace
+  metadata, so workspace-level tool hooks are skipped for its tools
+  (general-file hooks still run).
 
 - **UserPromptSubmit:** `RunnerStreamCoordinator._streamMessageCore` is
   the root seat, right after the SessionStart seat and inside the
@@ -280,9 +315,12 @@ events, `prompt` for `UserPromptSubmit`, `stop_hook_active` for
 `Stop`/`SubagentStop`, `kind` plus a redacted generic `message` for
 `Notification`, and `reason` for `SessionEnd`. `PermissionRequest`
 `tool_input` is sanitized like the tool events. `tool_input` is the runner's event projection (the log-hidden
-`view_image` path already redacted) with secret-shaped string values
-redacted by `SecretsRedactor`, and `tool_response` is redacted and bounded
-to the combined-output cap the same way. Working directory is
+`view_image` path already redacted) passed through
+`SecretsRedactor.redactMap`, which hides opaque values under sensitive
+field names (`api_key`, `token`, `password`, `Authorization`, …) as well
+as secret-shaped strings; `tool_response` passes through
+`SecretsRedactor.redact` and is bounded to the combined-output cap.
+Working directory is
 the canonical workspace folder when it exists, otherwise the user's home
 folder; without either, the hook is skipped with one warning.
 

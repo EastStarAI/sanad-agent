@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../capabilities/discovery/discovery_bridges.dart';
 import '../../capabilities/hooks/tool_hooks.dart';
 import '../../capabilities/permissions/permission_manager.dart';
 import '../../capabilities/runtime/interactive_user_input.dart';
@@ -72,12 +73,45 @@ class ToolCallRunner {
 
   late final ToolCallMoveGate moveGate = ToolCallMoveGate(registry);
 
+  /// The identity hooks see for one call. A call routed through the
+  /// `tool_call` bridge — explicitly, or a deferred name the model emitted
+  /// directly (`resolution.routedName`) — is matched and described as its
+  /// real target with the target's input, once, under the original call;
+  /// a matcher naming `tool_call` itself is not supported.
+  static ({String name, Map<String, dynamic> arguments}) _hookIdentity(
+    ToolCall toolCall,
+    ToolResolution resolution,
+  ) {
+    final routed = resolution.routedName;
+    if (routed != null) {
+      return (name: routed, arguments: toolCall.arguments);
+    }
+    if (toolCall.name == ReservedToolNames.call) {
+      final rawName = toolCall.arguments['name'];
+      if (rawName is String && rawName.trim().isNotEmpty) {
+        final rawArgs = toolCall.arguments['arguments'];
+        return (
+          name: rawName.trim(),
+          arguments: rawArgs is Map
+              ? Map<String, dynamic>.from(rawArgs)
+              : const <String, dynamic>{},
+        );
+      }
+    }
+    return (name: toolCall.name, arguments: toolCall.arguments);
+  }
+
   /// The tool input a hook command may see: the event projection, so the
   /// log-hidden `view_image` path is already redacted before it can reach
   /// a hook's stdin.
-  static Map<String, dynamic> _hookToolInput(ToolCall toolCall) {
-    if (toolCall.name != 'view_image') return toolCall.arguments;
-    final decoded = jsonDecode(eventInputFor(toolCall));
+  static Map<String, dynamic> _hookToolInput(
+    String toolName,
+    Map<String, dynamic> arguments,
+  ) {
+    if (toolName != 'view_image') return arguments;
+    final decoded = jsonDecode(
+      eventInputFor(ToolCall(id: 'hook', name: toolName, arguments: arguments)),
+    );
     return decoded is Map
         ? Map<String, dynamic>.from(decoded)
         : const <String, dynamic>{};
@@ -259,6 +293,7 @@ class ToolCallRunner {
     // Tool-hook seat state: set only when a real tool was resolved and
     // reached execution (never for forced or rejected calls).
     ToolPreHookOutcome? preOutcome;
+    ({String name, Map<String, dynamic> arguments})? hookIdentity;
     var hookDenied = false;
     var ranTool = false;
     // The task claimed for this resume, if any. It exists for every answer
@@ -286,12 +321,16 @@ class ToolCallRunner {
         // PreToolUse seat: before the tool runs and before its permission
         // question (which lives inside executeResult). A refusal skips
         // execution entirely; Stop during a hook ends the call here.
+        hookIdentity = _hookIdentity(effectiveToolCall, resolution);
         final hooks = _toolHooks;
         if (hooks != null && canPublish(cancellationScope)) {
           preOutcome = await hooks.runPreToolUse(
             sessionId: sessionId,
-            toolName: toolCall.name,
-            toolInput: _hookToolInput(effectiveToolCall),
+            toolName: hookIdentity.name,
+            toolInput: _hookToolInput(
+              hookIdentity.name,
+              hookIdentity.arguments,
+            ),
             cancellationScope: cancellationScope,
           );
           if (!canPublish(cancellationScope)) {
@@ -389,20 +428,16 @@ class ToolCallRunner {
     // Stop-closed scope, a call moved to background mid-flight (its real
     // end runs the seat only when delivered through this same run path),
     // and a deferred result (its resolution replaces this text downstream
-    // in the coordinator).
+    // in the coordinator; PreToolUse context is likewise withheld so the
+    // deferred envelope stays parseable).
     final toolHooks = _toolHooks;
     if (toolHooks != null &&
+        hookIdentity != null &&
         ranTool &&
         !hookDenied &&
         canPublish(cancellationScope)) {
       var hooked = typedResult;
       final rawText = hooked.displayText;
-      final preText = preOutcome?.additionalContext;
-      if (preText != null) {
-        hooked = _appendHookText(hooked, preText, ToolHookService.preToolLabel);
-      }
-      final refused = hooked.errorCode == ToolResultErrorCode.permissionDenied;
-      final movedMidCall = movedTask != null && claimedTask == null;
       final deferred =
           DeferredToolResultDescriptor.tryParseToolResult(
             rawText,
@@ -410,13 +445,19 @@ class ToolCallRunner {
             toolCallId: toolCall.id,
           ) !=
           null;
+      final preText = preOutcome?.additionalContext;
+      if (preText != null && !deferred) {
+        hooked = _appendHookText(hooked, preText, ToolHookService.preToolLabel);
+      }
+      final refused = hooked.errorCode == ToolResultErrorCode.permissionDenied;
+      final movedMidCall = movedTask != null && claimedTask == null;
       if (!refused && !movedMidCall && !deferred) {
         final failed = hooked.isError;
         final postText = await toolHooks.runPostToolUse(
           failed: failed,
           sessionId: sessionId,
-          toolName: toolCall.name,
-          toolInput: _hookToolInput(effectiveToolCall),
+          toolName: hookIdentity.name,
+          toolInput: _hookToolInput(hookIdentity.name, hookIdentity.arguments),
           toolResponse: rawText,
           cancellationScope: cancellationScope,
         );
