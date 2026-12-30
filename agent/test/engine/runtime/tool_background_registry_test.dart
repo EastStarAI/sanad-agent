@@ -669,33 +669,50 @@ void main() {
   });
 
   test(
-    'a command that ended by itself keeps its result when Stop lands as '
-    'its output drains',
+    'a command that exited before Stop keeps its result, label, and wake',
     () async {
+      final appender = _RecordingAppender();
+      final wakes = <String>[];
+      final delivery = BackgroundResultDeliveryService(
+        repository: () => records,
+        serializeOperation: <T>(String _, Future<T> Function() action) =>
+            action(),
+        runnerFor: (_) => appender,
+        activeRunnerFor: (_) => null,
+        isSessionBusy: (_) => false,
+        isCompacting: (_) => false,
+        hasQueued: (_) => false,
+        drainQueue: (_) {},
+        startWake: (_, id) async {
+          wakes.add(id);
+        },
+        retryAfterCompaction: (_, _) {},
+      );
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+        delivery: delivery,
+      );
       final task = register();
       final result = Completer<ToolExecutionResult>();
       registry.move(task, future: result.future);
 
-      // The process already exited on its own (the backend decided the
-      // natural exit and stamped `exit_code`); Stop only lands while the
-      // output still drains, before the backend future completes.
-      await task.cancellationScope.cancel(
-        reason: RunCancellationReason.userStop,
-      );
-      result.complete(
-        ToolExecutionResult.text(
-          '{"output":"finished","duration_ms":3,"exit_code":0}',
-        ),
-      );
-      await task.settled.future;
+      // The backend observed exit before Stop, but has not returned output.
+      final stop = registry.cancelToolCall(sessionId, task.toolCallId);
+      const output = '{"output":"complete output","duration_ms":3,"exit_code":0}';
+      result.complete(ToolExecutionResult.text(output));
+      expect(await stop, isTrue);
+      await delivery.retry(sessionId);
 
       final record = records.findTask(task.taskId)!;
-      expect(
-        record.status,
-        BackgroundToolTaskStatus.done,
-        reason: 'the natural exit is the winner, not the late scope reason',
-      );
       expect(record.cancelReason, isNull);
+      final entry = appender.rows.single;
+      expect(
+        entry.content,
+        contains('Background task ${task.taskId} finished.'),
+      );
+      expect(entry.content, endsWith(output));
+      expect(wakes, ['background-wake:${task.taskId}']);
     },
   );
 
