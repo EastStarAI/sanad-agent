@@ -345,10 +345,16 @@ mutation values.
 
 Stored credentials and omitted OAuth fields are inherited from the stored entry
 only while the connector identity is unchanged: resource address, stated token
-address, transport, and kind of sign-in must match. An omitted token address is
-inherited; a stated address is compared using the parsed value, including legacy
-aliases. Explicitly clearing a stored address detaches the credentials. A changed
-identity keeps the draft's own settings and completion metadata - a newly
+address, transport, kind of sign-in, and the executed program must match. The
+program is the command plus, for the runners and interpreters that choose it
+inside the arguments (`npx -y <package>`, `python -m <module>`, a script
+path, ...), that target; ordinary arguments after it are not identity, so
+changing one keeps the stored secrets while choosing another program inside
+the arguments drops them exactly as changing the command does. An omitted
+token address is inherited; a stated address is compared using the parsed
+value, including legacy aliases. Explicitly clearing a stored address detaches
+the credentials. A changed identity keeps the draft's own settings and
+completion metadata - a newly
 discovered token address, scopes,
 expiry, and the fresh secret written by the completion - but never the stored
 references or grant state the draft omitted; references no other document names

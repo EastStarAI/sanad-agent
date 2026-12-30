@@ -34,6 +34,80 @@ Future<T> raceMcpCancellation<T>(
   ]);
 }
 
+/// The program a stdio connector actually runs.
+///
+/// For the package runners (`npx`, `uvx`, ...) and the script interpreters
+/// the executed target is chosen inside the arguments, so connector identity
+/// must name it there as well as in the command: `npx -y pkg-a` and
+/// `npx -y pkg-b` run different programs under one command. Ordinary
+/// arguments after the target are not part of it. Returns null when the
+/// command chooses no target inside its arguments.
+String? executedMcpProgram(McpServerConfig config) {
+  final command = config.command?.trim() ?? '';
+  if (command.isEmpty) return null;
+  var executable = command.split(RegExp(r'[/\\]')).last.toLowerCase();
+  if (executable.endsWith('.exe')) {
+    executable = executable.substring(0, executable.length - 4);
+  }
+  final args = config.args;
+  if (args.isEmpty) return null;
+
+  String? firstTarget(int start) {
+    for (var i = start; i < args.length; i++) {
+      if (!args[i].startsWith('-')) return args[i];
+    }
+    return null;
+  }
+
+  // An interpreter runs the token after its inline/module flag, else the
+  // first non-flag argument (its script).
+  String? interpretedTarget(Set<String> valueFlags) {
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i];
+      if (valueFlags.contains(arg)) {
+        return i + 1 < args.length ? args[i + 1] : null;
+      }
+      if (arg.contains('=') &&
+          valueFlags.any((flag) => arg.startsWith('$flag='))) {
+        return arg;
+      }
+      if (!arg.startsWith('-')) return arg;
+    }
+    return null;
+  }
+
+  final isPython =
+      executable == 'py' ||
+      RegExp(r'^python\d*(\.\d+)*$').hasMatch(executable);
+  if (isPython) return interpretedTarget(const {'-m', '-c'});
+
+  switch (executable) {
+    case 'npx':
+    case 'uvx':
+    case 'bunx':
+      return firstTarget(0);
+    case 'pipx':
+      return firstTarget(args.first == 'run' ? 1 : 0);
+    case 'pnpm':
+    case 'yarn':
+      return (args.first == 'dlx' || args.first == 'exec')
+          ? firstTarget(1)
+          : null;
+    case 'npm':
+      return (args.first == 'exec' || args.first == 'x')
+          ? firstTarget(1)
+          : null;
+    case 'bun':
+      return args.first == 'run' ? firstTarget(1) : firstTarget(0);
+    case 'deno':
+      return args.first == 'run' ? firstTarget(1) : null;
+    case 'node':
+      return interpretedTarget(const {'-e', '--eval', '-p', '--print'});
+    default:
+      return null;
+  }
+}
+
 /// Returns true when two connector configs cannot share a live connection.
 bool isMcpConnectionConfigChanged(
   McpServerConfig oldConfig,
