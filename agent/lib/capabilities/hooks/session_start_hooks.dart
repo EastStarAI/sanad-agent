@@ -24,8 +24,16 @@ abstract interface class SessionStartHookHost {
   });
 }
 
-/// Runs configured SessionStart hooks and delivers non-empty output as one
-/// machine-origin history entry through the runner's own append path.
+/// Runner surface for the ContextThreshold seat, kept separate so existing
+/// SessionStart-only hosts are untouched.
+abstract interface class ContextThresholdHookHost {
+  Future<void> runContextThresholdHooks({required double usedPercent});
+}
+
+/// Runs configured hooks and delivers non-empty output as machine-origin
+/// history entries through the runner's own append path. PreCompact output
+/// is the exception: it is returned to the compaction coordinator as extra
+/// summary instructions and never becomes a conversation entry.
 class SessionStartHookService {
   SessionStartHookService({
     SanadSettingsStore? settingsStore,
@@ -38,12 +46,8 @@ class SessionStartHookService {
   }) : _logger = logger ?? Logger('SessionStartHooks'),
        _loader =
            loader ??
-           SessionStartHookLoader(
-             settingsStore: settingsStore,
-             logger: logger,
-           ),
-       _commandRunner =
-           commandRunner ?? HookCommandRunner(logger: logger),
+           SessionStartHookLoader(settingsStore: settingsStore, logger: logger),
+       _commandRunner = commandRunner ?? HookCommandRunner(logger: logger),
        _workspacePathFor = workspacePathFor,
        _userHomeDirectory = userHomeDirectory,
        _onEntryAppended = onEntryAppended;
@@ -57,6 +61,8 @@ class SessionStartHookService {
   final String? _userHomeDirectory;
   final void Function(String sessionId, Message message)? _onEntryAppended;
   final Set<String> _firedSessions = {};
+  final Set<String> _claimedThresholds = {};
+  final Map<String, String?> _preCompactResults = {};
 
   /// Runs startup/resume hooks at most once per conversation in this process.
   Future<void> runForTurn({
@@ -67,7 +73,7 @@ class SessionStartHookService {
   }) async {
     if (source == HookSource.compact) return;
     if (!_firedSessions.add(sessionId)) return;
-    await _run(
+    await _runSessionStart(
       sessionId: sessionId,
       source: source,
       appendEntry: appendEntry,
@@ -81,7 +87,7 @@ class SessionStartHookService {
     required Future<void> Function(Message message) appendEntry,
     RunCancellationScope? cancellationScope,
   }) async {
-    await _run(
+    await _runSessionStart(
       sessionId: sessionId,
       source: HookSource.compact,
       appendEntry: appendEntry,
@@ -89,9 +95,56 @@ class SessionStartHookService {
     );
   }
 
-  Future<void> _run({
+  /// Runs PreCompact hooks for one compaction and returns their bounded
+  /// combined output as additional summary instructions, or null when no
+  /// hook produced output. A retry of the same compaction (same
+  /// [compactionId]) returns the first result without running commands
+  /// again. Failures, timeouts, empty output, and Stop behave exactly as
+  /// for SessionStart: they yield null and never throw.
+  Future<String?> runForPreCompact({
     required String sessionId,
-    required HookSource source,
+    required PreCompactTrigger trigger,
+    required String compactionId,
+    RunCancellationScope? cancellationScope,
+  }) async {
+    final key = compactionId.isNotEmpty
+        ? compactionId
+        : '$sessionId:${trigger.name}:${_uuid.v4()}';
+    if (_preCompactResults.containsKey(key)) return _preCompactResults[key];
+    final result = await _collect(
+      sessionId: sessionId,
+      event: HookEvent.preCompact,
+      extraPayload: {'trigger': trigger.name},
+      warningLabel: '${HookEvent.preCompact.wireName} (${trigger.name})',
+      selectCommands: (groups) => [
+        for (final group in groups)
+          if (group.matchesTrigger(trigger)) ...group.commands,
+      ],
+      cancellationScope: cancellationScope,
+    );
+    _rememberPreCompact(key, result);
+    return result;
+  }
+
+  void _rememberPreCompact(String key, String? result) {
+    _preCompactResults[key] = result;
+    // Bound the retry memory to recent compactions.
+    while (_preCompactResults.length > 64) {
+      _preCompactResults.remove(_preCompactResults.keys.first);
+    }
+  }
+
+  /// Runs ContextThreshold hooks whose whole-percent threshold the measured
+  /// context use has reached. Each threshold fires at most once until the
+  /// next completed compaction ([lastCompactionCompletedAt] re-arms it);
+  /// the claim is derived from the stored [history] hook entries so it also
+  /// survives an Agent restart without a schema change, with an in-process
+  /// claim as the backstop for a hook that produced no entry.
+  Future<void> runForContextThreshold({
+    required String sessionId,
+    required double usedPercent,
+    required List<Message> history,
+    DateTime? lastCompactionCompletedAt,
     required Future<void> Function(Message message) appendEntry,
     RunCancellationScope? cancellationScope,
   }) async {
@@ -103,64 +156,263 @@ class SessionStartHookService {
       final cwd = _workingDirectory(workspacePath);
       if (cwd == null || cwd.isEmpty) {
         _logger.warning(
-          'SessionStart hook skipped: no working directory is available.',
+          'ContextThreshold hook skipped: no working directory is '
+          'available.',
         );
         return;
       }
-      final groups = await _loader.load(
+      final groups = await _loader.loadCached(
+        HookEvent.contextThreshold,
         workspacePath: workspacePath.isEmpty ? null : workspacePath,
       );
-      final matching = [
+      final thresholds = <int>{
         for (final group in groups)
-          if (group.matches(source)) ...group.commands,
-      ];
-      if (matching.isEmpty) return;
-      final stdinPayload = {
-        'session_id': sessionId,
-        'cwd': cwd,
-        'hook_event_name': HookEvent.sessionStart.wireName,
-        'source': source.name,
-      };
-      final texts = <String>[];
-      for (final command in matching) {
+          if (group.thresholdPercent != null &&
+              usedPercent >= group.thresholdPercent! &&
+              !_thresholdFired(
+                sessionId,
+                group.thresholdPercent!,
+                history,
+                lastCompactionCompletedAt,
+              ))
+            group.thresholdPercent!,
+      }.toList()..sort();
+      for (final threshold in thresholds) {
         if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
           return;
         }
-        final result = await _commandRunner.run(
-          command: command.command,
-          workingDirectory: cwd,
-          stdinPayload: stdinPayload,
-          timeoutMs: command.timeoutMs,
+        // Claim before running: a failing or empty hook must not re-run on
+        // every following model step of this process.
+        final claim =
+            '$sessionId|$threshold|'
+            '${lastCompactionCompletedAt?.toIso8601String() ?? 'none'}';
+        if (!_claimedThresholds.add(claim)) continue;
+        final commands = [
+          for (final group in groups)
+            if (group.thresholdPercent == threshold) ...group.commands,
+        ];
+        if (commands.isEmpty) continue;
+        final texts = await _runCommands(
+          commands: commands,
+          cwd: cwd,
+          stdinPayload: {
+            'session_id': sessionId,
+            'cwd': cwd,
+            'hook_event_name': HookEvent.contextThreshold.wireName,
+            'threshold': threshold,
+            'used_percent': usedPercent.round(),
+          },
+          warningLabel: '${HookEvent.contextThreshold.wireName} ($threshold)',
           cancellationScope: cancellationScope,
-          warningLabel: '${HookEvent.sessionStart.wireName} (${source.name})',
         );
-        final text = result.text;
-        if (text != null && text.isNotEmpty) texts.add(text);
+        if (texts.isEmpty) continue;
+        if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+          return;
+        }
+        final message = Message(
+          role: MessageRole.user,
+          content: _boundedOutput(texts.join('\n\n')),
+          metadata: {
+            'message_id': 'hook:${_uuid.v4()}',
+            MessageHistoryIdentity.originKindKey:
+                MessageHistoryIdentity.hookOriginKind,
+            'hook_event': HookEvent.contextThreshold.wireName,
+            'hook_source': '$threshold',
+            'hook_threshold': threshold,
+            'received_at': DateTime.now().toUtc().toIso8601String(),
+          },
+        );
+        await appendEntry(message);
+        _onEntryAppended?.call(sessionId, message);
       }
-      if (texts.isEmpty) return;
-      if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
-        return;
-      }
-      final content = _boundedOutput(texts.join('\n\n'));
-      final message = Message(
-        role: MessageRole.user,
-        content: content,
-        metadata: {
-          'message_id': 'hook:${_uuid.v4()}',
-          MessageHistoryIdentity.originKindKey:
-              MessageHistoryIdentity.hookOriginKind,
-          'hook_event': HookEvent.sessionStart.wireName,
-          'hook_source': source.name,
-          'received_at': DateTime.now().toUtc().toIso8601String(),
-        },
-      );
-      await appendEntry(message);
-      _onEntryAppended?.call(sessionId, message);
     } catch (_) {
       _logger.warning(
-        'SessionStart hook skipped after an unexpected error.',
+        'ContextThreshold hook skipped after an unexpected error.',
       );
     }
+  }
+
+  bool _thresholdFired(
+    String sessionId,
+    int threshold,
+    List<Message> history,
+    DateTime? lastCompactionCompletedAt,
+  ) {
+    final claim =
+        '$sessionId|$threshold|'
+        '${lastCompactionCompletedAt?.toIso8601String() ?? 'none'}';
+    if (_claimedThresholds.contains(claim)) return true;
+    return thresholdAlreadyFired(
+      history,
+      threshold,
+      lastCompactionCompletedAt: lastCompactionCompletedAt,
+    );
+  }
+
+  /// Whether [history] already holds a ContextThreshold hook entry for
+  /// [threshold] at or after [lastCompactionCompletedAt] (or ever, when no
+  /// compaction has completed). The stored `received_at` is compared with
+  /// the boundary's completion time, so no schema change is needed.
+  static bool thresholdAlreadyFired(
+    List<Message> history,
+    int threshold, {
+    DateTime? lastCompactionCompletedAt,
+  }) {
+    for (final message in history) {
+      final metadata = message.metadata;
+      if (metadata?[MessageHistoryIdentity.originKindKey]?.toString() !=
+          MessageHistoryIdentity.hookOriginKind) {
+        continue;
+      }
+      if (metadata?['hook_event']?.toString() !=
+          HookEvent.contextThreshold.wireName) {
+        continue;
+      }
+      final recorded = metadata?['hook_threshold'];
+      final recordedThreshold = recorded is int
+          ? recorded
+          : int.tryParse(
+              recorded?.toString() ??
+                  metadata?['hook_source']?.toString() ??
+                  '',
+            );
+      if (recordedThreshold != threshold) continue;
+      if (lastCompactionCompletedAt == null) return true;
+      final receivedAt = DateTime.tryParse(
+        metadata?['received_at']?.toString() ?? '',
+      );
+      // An entry without a usable timestamp is treated as already fired:
+      // firing twice is the failure this derivation exists to prevent.
+      if (receivedAt == null) return true;
+      if (!receivedAt.isBefore(lastCompactionCompletedAt)) return true;
+    }
+    return false;
+  }
+
+  Future<void> _runSessionStart({
+    required String sessionId,
+    required HookSource source,
+    required Future<void> Function(Message message) appendEntry,
+    RunCancellationScope? cancellationScope,
+  }) async {
+    if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+      return;
+    }
+    final content = await _collect(
+      sessionId: sessionId,
+      event: HookEvent.sessionStart,
+      extraPayload: {'source': source.name},
+      warningLabel: '${HookEvent.sessionStart.wireName} (${source.name})',
+      selectCommands: (groups) => [
+        for (final group in groups)
+          if (group.matches(source)) ...group.commands,
+      ],
+      cancellationScope: cancellationScope,
+    );
+    if (content == null) return;
+    if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+      return;
+    }
+    final message = Message(
+      role: MessageRole.user,
+      content: content,
+      metadata: {
+        'message_id': 'hook:${_uuid.v4()}',
+        MessageHistoryIdentity.originKindKey:
+            MessageHistoryIdentity.hookOriginKind,
+        'hook_event': HookEvent.sessionStart.wireName,
+        'hook_source': source.name,
+        'received_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+    try {
+      await appendEntry(message);
+    } catch (_) {
+      _logger.warning('SessionStart hook skipped after an unexpected error.');
+      return;
+    }
+    _onEntryAppended?.call(sessionId, message);
+  }
+
+  /// Loads one event's groups, runs the selected commands in order, and
+  /// returns their bounded combined output, or null when nothing usable
+  /// was produced. Never throws.
+  Future<String?> _collect({
+    required String sessionId,
+    required HookEvent event,
+    required Map<String, dynamic> extraPayload,
+    required String warningLabel,
+    required List<HookCommand> Function(List<HookGroup> groups) selectCommands,
+    RunCancellationScope? cancellationScope,
+  }) async {
+    if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+      return null;
+    }
+    try {
+      final workspacePath = _workspacePathFor?.call(sessionId)?.trim() ?? '';
+      final cwd = _workingDirectory(workspacePath);
+      if (cwd == null || cwd.isEmpty) {
+        _logger.warning(
+          '${event.wireName} hook skipped: no working directory is '
+          'available.',
+        );
+        return null;
+      }
+      final groups = await _loader.load(
+        workspacePath: workspacePath.isEmpty ? null : workspacePath,
+        event: event,
+      );
+      final commands = selectCommands(groups);
+      if (commands.isEmpty) return null;
+      final texts = await _runCommands(
+        commands: commands,
+        cwd: cwd,
+        stdinPayload: {
+          'session_id': sessionId,
+          'cwd': cwd,
+          'hook_event_name': event.wireName,
+          ...extraPayload,
+        },
+        warningLabel: warningLabel,
+        cancellationScope: cancellationScope,
+      );
+      if (texts.isEmpty) return null;
+      return _boundedOutput(texts.join('\n\n'));
+    } catch (_) {
+      _logger.warning(
+        '${event.wireName} hook skipped after an unexpected error.',
+      );
+      return null;
+    }
+  }
+
+  Future<List<String>> _runCommands({
+    required List<HookCommand> commands,
+    required String cwd,
+    required Map<String, dynamic> stdinPayload,
+    required String warningLabel,
+    RunCancellationScope? cancellationScope,
+  }) async {
+    final texts = <String>[];
+    for (final command in commands) {
+      if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+        return const [];
+      }
+      final result = await _commandRunner.run(
+        command: command.command,
+        workingDirectory: cwd,
+        stdinPayload: stdinPayload,
+        timeoutMs: command.timeoutMs,
+        cancellationScope: cancellationScope,
+        warningLabel: warningLabel,
+      );
+      final text = result.text;
+      if (text != null && text.isNotEmpty) texts.add(text);
+    }
+    if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+      return const [];
+    }
+    return texts;
   }
 
   /// The live canonical copy of one committed hook entry, carrying the same
@@ -191,6 +443,8 @@ class SessionStartHookService {
           'origin_kind': MessageHistoryIdentity.hookOriginKind,
           'hook_event': hookEvent,
           'hook_source': hookSource,
+          if (metadata['hook_threshold'] != null)
+            'hook_threshold': metadata['hook_threshold'],
           'received_at': timestamp,
         },
       },
@@ -209,7 +463,7 @@ class SessionStartHookService {
   }
 
   static String _boundedOutput(String text) {
-    const max = SessionStartHookConfig.maxOutputChars;
+    const max = HooksConfig.maxOutputChars;
     if (text.length <= max) return text;
     final omitted = text.length - max;
     final cut = text.substring(0, max).trimRight();

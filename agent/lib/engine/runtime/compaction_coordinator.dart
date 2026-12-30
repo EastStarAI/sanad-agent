@@ -1,4 +1,6 @@
 import 'package:meta/meta.dart';
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
+import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
@@ -250,6 +252,7 @@ class CompactionCoordinator {
       projectionRevision: request.projectionRevision,
       previousSummary: request.previousSummary,
       previousSourceRange: request.previousSourceRange,
+      preCompactInstructions: request.preCompactInstructions,
       targetRequestTokens: request.targetRequestTokens,
       thresholdRatio: request.thresholdRatio,
       targetRatio: request.targetRatio,
@@ -317,8 +320,35 @@ class CompactionCoordinator {
       // Inside the protected region: a throwing projection must still settle
       // the claimed row instead of stranding it as `started`.
       onClaimed?.call();
+      // PreCompact hooks run once for this claimed compaction, before the
+      // summary pass. Their output only augments that pass as additional
+      // instructions; it can never block the compaction (the hook service
+      // turns failures, timeouts, empty output, and Stop into no output),
+      // and a Stop that closed the scope here cancels the compaction.
+      var hookedRequest = engineRequest;
+      if (getIt.isRegistered<SessionStartHookService>()) {
+        final instructions = await getIt<SessionStartHookService>()
+            .runForPreCompact(
+              sessionId: engineRequest.sessionId,
+              trigger: PreCompactTrigger.fromCompaction(engineRequest.trigger),
+              compactionId: compactionId,
+              cancellationScope:
+                  engineRequest.providerRequestOptions.cancellationScope,
+            );
+        if (!_scopeOpen(engineRequest)) {
+          return _finalizeCancelled(
+            compactionId: compactionId,
+            trigger: request.trigger,
+          );
+        }
+        if (instructions != null && instructions.isNotEmpty) {
+          hookedRequest = engineRequest.withPreCompactInstructions(
+            instructions,
+          );
+        }
+      }
       final built = await _engine.buildCandidate(
-        engineRequest,
+        hookedRequest,
         force: force,
         preparedSelection: selection,
       );

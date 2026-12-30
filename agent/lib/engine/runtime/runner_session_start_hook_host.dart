@@ -2,6 +2,7 @@ import '../../capabilities/hooks/hook_settings.dart';
 import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
+import '../../evolution/db/compaction_boundary_repository.dart';
 import '../../evolution/db/message_history_identity.dart';
 import 'run_cancellation_scope.dart';
 
@@ -29,7 +30,8 @@ bool hasPriorHistoryForRoot(List<Message> history, Message durableRoot) {
 
 /// Runs configured SessionStart hooks for one agent runner through the
 /// runner's own machine-entry append path.
-mixin RunnerSessionStartHookHost implements SessionStartHookHost {
+mixin RunnerSessionStartHookHost
+    implements SessionStartHookHost, ContextThresholdHookHost {
   String get sessionId;
   List<Message> get history;
   bool get rootFreshlyAdmitted;
@@ -48,6 +50,29 @@ mixin RunnerSessionStartHookHost implements SessionStartHookHost {
     await getIt<SessionStartHookService>().runForTurn(
       sessionId: sessionId,
       source: hasPriorHistory ? HookSource.resume : HookSource.startup,
+      appendEntry: appendMachineEntry,
+      cancellationScope: cancellationScope,
+    );
+  }
+
+  @override
+  Future<void> runContextThresholdHooks({required double usedPercent}) async {
+    if (!getIt.isRegistered<SessionStartHookService>()) return;
+    DateTime? lastCompactionCompletedAt;
+    if (getIt.isRegistered<CompactionBoundaryRepository>()) {
+      try {
+        lastCompactionCompletedAt = getIt<CompactionBoundaryRepository>()
+            .findLatestCompletedForSession(sessionId)
+            ?.completedAt;
+      } catch (_) {
+        // The in-history derivation without a boundary time still applies.
+      }
+    }
+    await getIt<SessionStartHookService>().runForContextThreshold(
+      sessionId: sessionId,
+      usedPercent: usedPercent,
+      history: history,
+      lastCompactionCompletedAt: lastCompactionCompletedAt,
       appendEntry: appendMachineEntry,
       cancellationScope: cancellationScope,
     );
