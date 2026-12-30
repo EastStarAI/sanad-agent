@@ -3,7 +3,8 @@
 Use this reference when the user wants a command to run automatically when a
 conversation starts, resumes, or compacts, before a compaction
 (`PreCompact`), when context use reaches a chosen percentage
-(`ContextThreshold`), or when they ask to change, test, or
+(`ContextThreshold`), around a tool call (`PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`), or when they ask to change, test, or
 remove such a hook. Hooks are configured in JSON; there is no settings screen
 for them.
 
@@ -41,6 +42,26 @@ Two more events use the same group shape:
   for the next request, at most once per threshold until the next completed
   compaction (also after an Agent restart). Stdin carries `threshold` and
   rounded `used_percent`.
+- `PreToolUse` runs before a tool and before its permission question. It can
+  only refuse: exit code `2` (stderr is the reason) or a JSON
+  `hookSpecificOutput.permissionDecision` of `"deny"` (with
+  `permissionDecisionReason`) blocks the call with a normal failed tool
+  result naming the hook and reason, and no permission question appears.
+  `"allow"`/`"ask"` are ignored with a warning — a hook never grants a
+  permission. Any other failure or timeout does not block. A JSON
+  `additionalContext` is added to the tool's own result.
+- `PostToolUse` runs after a tool succeeds; `PostToolUseFailure` after it
+  fails on its own (never for a user/hook refusal or on Stop). Their stdout
+  is added to that tool's own result under a neutral label, never as its
+  own conversation entry; parallel calls each carry only their own note.
+  Tool hooks also run for sub-agent tools. A background tool's Post hooks
+  run at its real end only when that end is delivered through the same
+  execution path; an end delivered only as a background result does not
+  run them. Stdin for the tool events carries `tool_name` and `tool_input`,
+  plus bounded `tool_response` for the Post events; secret-shaped values
+  and the log-hidden `view_image` path are redacted before the command
+  sees them. With no tool hook configured, a tool call reads no settings
+  file and starts no process.
 
 ## Find the settings file
 
@@ -97,7 +118,12 @@ not asked to change.
   pipe-separated combinations such as `"startup|resume"`. Only known
   condition names match; an unknown token matches nothing. For `PreCompact`
   use `manual`/`auto` the same way; for `ContextThreshold` use one whole
-  percentage string as described above.
+  percentage string as described above. For the tool events, `matcher`
+  names tools: Sanad names (`shell_execute`, `file_read`, …), Claude Code
+  aliases of the same tools (`Bash`, `Read`, `Write`, `Edit`, `Glob`,
+  `Grep`, `WebFetch`, `WebSearch`, `Task`), MCP full names, a trailing `*`
+  prefix, or pipe-separated combinations; omitted/`""`/`"*"` matches every
+  tool.
 - Each group needs `hooks`: a non-empty list of entries.
 - Each entry accepts only `type` (`"command"`), `command` (non-empty string),
   and optional `timeout` (positive number of seconds, default `60`).
@@ -140,12 +166,16 @@ from its environment.
   conversation has no workspace.
 - Standard input: one JSON object with `session_id`, `cwd`, and
   `hook_event_name`, plus `source` for `SessionStart`, `trigger` for
-  `PreCompact`, or `threshold`/`used_percent` for `ContextThreshold`.
+  `PreCompact`, `threshold`/`used_percent` for `ContextThreshold`, or
+  `tool_name`/`tool_input` (plus bounded `tool_response` after the tool)
+  for the tool events.
 - Environment: the user's shell environment minus Sanad's own credentials; no
   Sanad user secrets. Stdin is closed after the JSON.
 - Output: stdout after trimming. If it is a JSON object, only
   `hookSpecificOutput.additionalContext` (a string) is used; other fields are
-  ignored. Otherwise stdout is plain text. Stderr is ignored.
+  ignored (except `permissionDecision`/`permissionDecisionReason` for
+  `PreToolUse`). Otherwise stdout is plain text. Stderr is ignored, except
+  as the `PreToolUse` exit-`2` refusal reason.
 - Failures: a nonzero exit, timeout, cancellation, or start failure adds no
   output and logs one warning without the command's output. Exit `0` with empty
   stdout adds nothing.
@@ -208,6 +238,12 @@ in the general and workspace files.
      the percentage shows one `ContextThreshold` row; it does not fire again
      until after a completed compaction. Never force context growth just to
      test.
+   - Tool events: there is no row to look for. A `PreToolUse` refusal shows
+     as that tool's failed result naming the hook; `PostToolUse` /
+     `PostToolUseFailure` text appears under its label inside that tool's
+     own result. Check the built-in tests
+     (`test/capabilities/hooks/tool_hooks_test.dart`) rather than forcing
+     refusals in a live conversation.
 4. If a row labelled `SessionStart hook output` with the expected condition
    appears in the conversation, expand it to confirm the text. If no row
    appears, check that the JSON parses, the matcher covers the condition, the

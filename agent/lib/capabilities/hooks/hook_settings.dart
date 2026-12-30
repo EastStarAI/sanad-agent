@@ -13,7 +13,10 @@ import '../mcp/workspace_settings_home.dart';
 enum HookEvent {
   sessionStart('SessionStart'),
   preCompact('PreCompact'),
-  contextThreshold('ContextThreshold');
+  contextThreshold('ContextThreshold'),
+  preToolUse('PreToolUse'),
+  postToolUse('PostToolUse'),
+  postToolUseFailure('PostToolUseFailure');
 
   const HookEvent(this.wireName);
   final String wireName;
@@ -55,12 +58,26 @@ class HookCommand {
   final int timeoutMs;
 }
 
+/// Claude Code tool names accepted as aliases for Sanad's own tool names,
+/// so a copied Claude Code tool hook matches the same tool here.
+const Map<String, String> hookToolAliases = {
+  'Bash': 'shell_execute',
+  'Read': 'file_read',
+  'Write': 'file_write',
+  'Edit': 'file_edit',
+  'Glob': 'search_glob',
+  'Grep': 'search_grep',
+  'WebFetch': 'web_fetch',
+  'WebSearch': 'web_search',
+  'Task': 'delegate_task',
+};
+
 /// One hook group: the event it belongs to, its matcher, and its commands.
 ///
 /// Exactly one matcher shape is set per event: [matchers] for SessionStart
-/// sources, [triggerMatchers] for PreCompact triggers, and
-/// [thresholdPercent] for ContextThreshold. A null source/trigger matcher
-/// matches everything for that event.
+/// sources, [triggerMatchers] for PreCompact triggers,
+/// [thresholdPercent] for ContextThreshold, and [toolMatchers] for the tool
+/// events. A null matcher matches everything for that event.
 class HookGroup {
   const HookGroup({
     required this.commands,
@@ -68,12 +85,17 @@ class HookGroup {
     this.matchers,
     this.triggerMatchers,
     this.thresholdPercent,
+    this.toolMatchers,
   });
 
   final HookEvent event;
   final Set<HookSource>? matchers;
   final Set<PreCompactTrigger>? triggerMatchers;
   final int? thresholdPercent;
+
+  /// Raw matcher tokens for the tool events (a trailing `*` is a prefix),
+  /// or null to match every tool.
+  final List<String>? toolMatchers;
   final List<HookCommand> commands;
 
   bool matches(HookSource source) =>
@@ -81,6 +103,27 @@ class HookGroup {
 
   bool matchesTrigger(PreCompactTrigger trigger) =>
       triggerMatchers == null || triggerMatchers!.contains(trigger);
+
+  /// Whether a tool-event matcher token matches [toolName]: the Sanad name
+  /// exactly, its Claude Code alias, or either with a trailing-`*` prefix.
+  /// MCP tools match by their full name.
+  bool matchesTool(String toolName) {
+    final patterns = toolMatchers;
+    if (patterns == null) return true;
+    for (final pattern in patterns) {
+      final aliased = hookToolAliases[pattern] ?? pattern;
+      final isPrefix = pattern.endsWith('*');
+      final prefix = isPrefix
+          ? pattern.substring(0, pattern.length - 1)
+          : pattern;
+      if (toolName == pattern ||
+          toolName == aliased ||
+          (isPrefix && toolName.startsWith(prefix))) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 abstract final class HooksConfig {
@@ -217,6 +260,7 @@ class HookSettingsLoader {
     Set<HookSource>? matchers;
     Set<PreCompactTrigger>? triggerMatchers;
     int? thresholdPercent;
+    List<String>? toolMatchers;
     switch (event) {
       case HookEvent.sessionStart:
         matchers = _parseSourceMatcher(rawGroup, log);
@@ -232,6 +276,15 @@ class HookSettingsLoader {
       case HookEvent.contextThreshold:
         thresholdPercent = _parseThresholdMatcher(rawGroup, log);
         if (thresholdPercent == null) return null;
+      case HookEvent.preToolUse ||
+          HookEvent.postToolUse ||
+          HookEvent.postToolUseFailure:
+        toolMatchers = _parseToolMatcher(rawGroup, log, event);
+        if (rawGroup.containsKey('matcher') &&
+            toolMatchers != null &&
+            toolMatchers.isEmpty) {
+          return null;
+        }
     }
     final rawHooks = rawGroup['hooks'];
     if (rawHooks is! List || rawHooks.isEmpty) {
@@ -251,6 +304,7 @@ class HookSettingsLoader {
       matchers: matchers,
       triggerMatchers: triggerMatchers,
       thresholdPercent: thresholdPercent,
+      toolMatchers: toolMatchers,
       commands: commands,
     );
   }
@@ -323,6 +377,29 @@ class HookSettingsLoader {
       return null;
     }
     return value;
+  }
+
+  /// Tool-event matcher: omitted/empty/`*` matches every tool; otherwise
+  /// the `|`-joined tokens are kept verbatim (Sanad names, Claude Code
+  /// aliases, MCP full names, trailing-`*` prefixes). A non-string matcher
+  /// skips the group.
+  static List<String>? _parseToolMatcher(
+    Map rawGroup,
+    Logger log,
+    HookEvent event,
+  ) {
+    if (!rawGroup.containsKey('matcher')) return null;
+    final rawMatcher = rawGroup['matcher'];
+    if (rawMatcher is! String) {
+      log.warning(
+        'Hook settings skipped a ${event.wireName} group with a malformed '
+        'matcher.',
+      );
+      return const [];
+    }
+    final tokens = _matcherTokens(rawMatcher);
+    if (tokens.isEmpty || tokens.contains('*')) return null;
+    return tokens;
   }
 
   static List<String> _matcherTokens(String matcher) => matcher

@@ -3,6 +3,7 @@ import 'package:logging/logging.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/view_image_media_metadata.dart';
+import '../../capabilities/hooks/tool_hooks.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../capabilities/tools/background_call_arguments.dart';
 import '../../core/di.dart';
@@ -48,6 +49,10 @@ class ToolExecutionCoordinator {
   /// Gates every tool start of the run when the runner owns one.
   final ToolStartFreeze? toolStartFreeze;
 
+  /// The tool-event hook owner handed to the single-call runner; null
+  /// resolves the DI singleton there (root and sub-agent runners alike).
+  final ToolHookService? toolHooks;
+
   ToolExecutionCoordinator({
     required this.sessionId,
     required this.registry,
@@ -56,6 +61,7 @@ class ToolExecutionCoordinator {
     required this.checkpointCoordinator,
     DeferredToolResultResolver? deferredToolResultResolver,
     this.toolStartFreeze,
+    this.toolHooks,
   }) : deferredToolResultResolver =
            deferredToolResultResolver ?? const DeferredToolResultResolver();
 
@@ -66,6 +72,7 @@ class ToolExecutionCoordinator {
     sessionManager: sessionManager,
     checkpointCoordinator: checkpointCoordinator,
     toolStartFreeze: toolStartFreeze,
+    toolHooks: toolHooks,
   );
 
   /// Admits one tool start through the restart freeze, when this coordinator
