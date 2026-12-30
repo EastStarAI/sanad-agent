@@ -497,6 +497,7 @@ void main() {
             );
 
             final recovery = await _RecoveryHarness.start(state);
+            getIt.registerSingleton<PlatformRuntimeBridge>(recovery.bridge);
             await recovery.recover();
 
             if (expired) {
@@ -508,6 +509,35 @@ void main() {
                 expect(output, contains('timed out'));
               }
               recovery.expectNoOpenWait();
+              expect(
+                recovery.responses.map((response) => response.message.metadata),
+                contains(
+                  containsPair('canonical_payload', {
+                    'session_id': _sessionId,
+                    'request_id': _requestId,
+                    'outcome': 'timed_out',
+                  }),
+                ),
+              );
+              // A client may reconnect after startup's broadcast and still
+              // hold the card. Its late response must also resolve that card.
+              recovery.responses.clear();
+              final late = await recovery.answerThroughBridge(
+                _requestId,
+                'too late',
+              );
+              expect(late.errorCode, 'ALREADY_RESOLVED');
+              expect(
+                recovery.responses.map((response) => response.message.metadata),
+                contains(
+                  containsPair('canonical_payload', {
+                    'session_id': _sessionId,
+                    'request_id': _requestId,
+                    'outcome': 'already_resolved',
+                  }),
+                ),
+              );
+              expect(recovery.decisionResumes, hasLength(1));
             } else {
               expect(
                 recovery.decisionResumes,

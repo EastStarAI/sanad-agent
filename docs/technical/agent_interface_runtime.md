@@ -364,7 +364,10 @@ the live path, a stop between the claim and the delivery leaves startup
 resume to deliver the timed-out outcome exactly once, and a question or
 secret whose durable task deadline passed while the Agent was off is settled
 the same way at startup. Whichever of answer or time limit claims the row
-first owns it; the loser changes nothing.
+first owns it; the loser changes nothing. Recovered timeouts also use the
+permission-resolution event to close the card on Clients. A Client that missed
+the startup broadcast gets `ALREADY_RESOLVED` and a resolution event when it
+tries to answer the same recently settled request.
 
 An unresolved suspended checkpoint that matches every currently executing tool
 call is authoritative evidence that the turn is waiting for user input.

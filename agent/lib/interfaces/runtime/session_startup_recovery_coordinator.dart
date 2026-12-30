@@ -10,6 +10,7 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 
+import 'platform_runtime_bridge.dart';
 import 'session_queue_coordinator.dart';
 import 'session_recovery_restorer.dart';
 import 'session_run_orchestrator.dart' show SuspendedRun;
@@ -206,6 +207,19 @@ class SessionStartupRecoveryCoordinator {
     late final Future<void> chained;
     chained = previous.then((_) async {
       try {
+        final decision = checkpoint.resolvedDecision;
+        if (decision != null &&
+            InteractiveRequestAnswer.kindOf(checkpoint.toolName) !=
+                InteractiveRequestKind.permission &&
+            InteractiveRequestAnswer.decisionTimedOut(decision) &&
+            getIt.isRegistered<PlatformRuntimeBridge>()) {
+          await getIt<PlatformRuntimeBridge>().publishRestoredTimeout(
+            requestId: checkpoint.requestId,
+            sessionId: checkpoint.sessionId,
+            toolName: checkpoint.toolName,
+            decision: decision,
+          );
+        }
         await resumer(
           checkpoint: checkpoint,
           emitResponse: (response) async => _emitResponse(response),
