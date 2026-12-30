@@ -50,10 +50,10 @@ enum NotificationKind {
   }
 
   /// Whether the run is blocked on the user, so the notification represents an
-  /// ask that a resolution or an answer ends.
+  /// ask that a resolution, answer, or terminal request state ends.
   ///
-  /// Only these are withdrawn or removed when their conversation opens: a
-  /// result notification is not waiting for anyone.
+  /// Finished-work notifications are never ended by a terminal turn state; they
+  /// are withdrawn when their conversation opens instead.
   bool get isAsk =>
       this == NotificationKind.permissionRequest ||
       this == NotificationKind.userQuestion;

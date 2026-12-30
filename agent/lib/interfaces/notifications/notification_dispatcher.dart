@@ -156,7 +156,7 @@ class NotificationDispatcher {
   }) {
     if (!ask.kind.isAgentOwned) {
       _logger.warning(
-        'Ignoring a notification ask for a Client-owned kind: ${ask.kind}',
+        'Ignoring a notification ask for a non-Agent kind: ${ask.kind}',
       );
       return;
     }

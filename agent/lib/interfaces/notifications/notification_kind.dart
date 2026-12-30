@@ -7,8 +7,9 @@
 ///
 /// A kind is a typed, extensible value object rather than a closed enum, so a
 /// future producer may declare a new kind without adding a semantic branch to
-/// the dispatcher. Every Agent kind defaults to [NotificationUrgency.high]:
-/// no kind ships silent, and a user lowers what they do not want.
+/// the dispatcher. Every enabled kind defaults to [NotificationUrgency.high],
+/// and a user lowers what they do not want; [NotificationKind.backgroundTaskDone]
+/// is the exception at the enable level and is off by default.
 library;
 
 /// The delivery urgency of one notification.

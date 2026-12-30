@@ -546,8 +546,9 @@ reason it was not executed, and the platform owner.
 
 - Cross-device notification is a hosted capability. A local-only Agent reaches
   only the Clients attached to its machine.
-- No kind ships silent. A user lowers an individual kind in Settings or in the
-  system settings; the product default is banner and sound.
+- Every enabled kind defaults to banner and sound. The five normal kinds start
+  enabled; `background_task_done` is off by default and must be opted in. A user
+  lowers an individual kind in Settings or in the system settings.
 - iOS Focus, Notification Summary, and per-app settings can silence a delivery.
   The Client documents what it cannot bypass instead of working around it.
 - **Withdraw on iOS:** the Client cancels the entries it presented itself
@@ -556,7 +557,9 @@ reason it was not executed, and the platform owner.
   system painted while the app was not running is removed by the silent
   withdrawal push above, and authoritative reconciliation removes resolved asks
   on open/resume (its own replay proof or the device's own loaded open-ask
-  snapshot). Opening an unanswered conversation never removes its ask.
+  snapshot). Opening or resuming a conversation never removes an unanswered ask;
+  it sends `notification.conversation_opened` so the Agent withdraws completed,
+  failed, scheduled-result, and background-task-done notifications.
   Apple does not guarantee silent-push delivery (throttling, Low Power Mode, or
   a force-quit app), so authoritative reconciliation on open/resume is the
   fallback, not the push alone.
