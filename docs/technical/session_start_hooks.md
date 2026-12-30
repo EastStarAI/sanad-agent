@@ -284,7 +284,10 @@ file and starts no process. One file stat per tool call is accepted.
   only at the real end. A user Stop closes the cancellation scope, which
   terminates a running hook command and yields no continuation.
 - **PermissionRequest / Notification:** `PermissionManager` fires both
-  (unawaited) immediately before the permission bridge wait, after every
+  (unawaited) immediately before the permission bridge wait —
+  `PermissionRequest` matches by the real target through the shared
+  `ToolCallRunner.hookIdentityFor` helper, like the tool-event seats —
+  after every
   allowlist/bypass fast path has declined, so the events mean "a question
   is actually being shown"; `InteractiveUserInput.request` fires
   `Notification` unawaited before its bridge wait, with kind `secret` for

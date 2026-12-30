@@ -1,6 +1,7 @@
 import 'package:logging/logging.dart';
 
 import '../../core/secrets_redactor.dart';
+import '../../engine/runtime/tool_call_runner.dart';
 import '../mcp/sanad_settings_store.dart';
 import 'hook_command_runner.dart';
 import 'hook_settings.dart';
@@ -56,6 +57,9 @@ class LifecycleHookService {
     final workspacePath = _workspacePathFor?.call(sessionId)?.trim() ?? '';
     final cwd = hookWorkingDirectory(workspacePath, _userHomeDirectory);
     if (cwd == null) return;
+    // A call routed through the tool_call bridge matches and is described
+    // as its real target, exactly like the tool-event seats.
+    final identity = ToolCallRunner.hookIdentityFor(toolName, toolInput);
     await _run(
       HookEvent.permissionRequest,
       sessionId,
@@ -63,16 +67,16 @@ class LifecycleHookService {
       cwd,
       select: (groups) => [
         for (final group in groups)
-          if (group.matchesTool(toolName)) ...group.commands,
+          if (group.matchesTool(identity.name)) ...group.commands,
       ],
       payload: {
         'session_id': sessionId,
         'cwd': cwd,
         'hook_event_name': HookEvent.permissionRequest.wireName,
-        'tool_name': toolName,
+        'tool_name': identity.name,
         // Same rule as the tool events: redactMap hides values under
         // sensitive field names as well as secret-shaped strings.
-        'tool_input': _redactor.redactMap(toolInput),
+        'tool_input': _redactor.redactMap(identity.arguments),
       },
     );
   }

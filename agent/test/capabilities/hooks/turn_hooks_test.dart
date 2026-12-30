@@ -365,6 +365,29 @@ void main() {
       expect(runner.calls, 1);
     });
 
+    test('PermissionRequest: a tool_call bridge call matches by its real '
+        'target name and target input', () async {
+      await saveHooks({
+        'PermissionRequest': [
+          _group("cat > bridge.json; printf 'ignored'", matcher: 'shell_execute'),
+        ],
+      });
+      await lifecycleHooks.runPermissionRequest(
+        sessionId: 's1',
+        toolName: 'tool_call',
+        toolInput: {
+          'name': 'shell_execute',
+          'arguments': {'command': 'make test'},
+        },
+      );
+      expect(runner.calls, 1);
+      final captured =
+          jsonDecode(await File('${workspace.path}/bridge.json').readAsString())
+              as Map<String, dynamic>;
+      expect(captured['tool_name'], 'shell_execute');
+      expect((captured['tool_input'] as Map)['command'], 'make test');
+    });
+
     test('Notification: matcher by kind; stdin message carries no secret',
         () async {
       await saveHooks({
