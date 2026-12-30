@@ -71,6 +71,7 @@ void main() {
     bool supportsTaskSource = true,
     String? selectedSession = 's1',
     bool online = true,
+    bool visible = true,
     bool Function(String)? readCapability,
     Stream<void>? capabilityChanges,
     int pageSize = 10,
@@ -90,6 +91,7 @@ void main() {
       capabilityChanges: capabilityChanges,
       pageSize: pageSize,
     );
+    if (visible) cubit.setVisible(true);
   }
 
   setUp(() {
@@ -212,7 +214,7 @@ void main() {
     expect(cubit.state.live.map((t) => t.taskId), ['t2']);
   });
 
-  test('reconnect reads the list again', () async {
+  test('an open tab refreshes on reconnect and closes its reads when hidden', () async {
     repository.backgroundTaskListResponse = const AgentBackgroundTaskList(
       live: [],
       finished: [],
@@ -221,13 +223,39 @@ void main() {
     );
     build();
     await settle();
-    agentCubit.push(DeviceActive(activeAgent: agent(online: false), agents: [agent(online: false)]));
-    await settle();
-    expect(repository.backgroundTaskListRequests.length, 1, reason: 'offline itself reads nothing new');
+    expect(repository.backgroundTaskListRequests.length, 1);
 
-    agentCubit.push(DeviceActive(activeAgent: agent(), agents: [agent()]));
+    repository.emitResynchronized(agent());
     await settle();
-    expect(repository.backgroundTaskListRequests.length, 2, reason: 'back online reads the list once');
+    expect(repository.backgroundTaskListRequests.length, 2, reason: 'reconnect reads the list once while open');
+
+    cubit.setVisible(false);
+    repository.emitBackgroundTasksChanged('s1');
+    repository.emitResynchronized(agent());
+    await settle();
+    expect(repository.backgroundTaskListRequests.length, 2, reason: 'closed tab reads nothing');
+  });
+
+  test('closed tab reads nothing on conversation change, live event or reconnect', () async {
+    repository.backgroundTaskListResponse = const AgentBackgroundTaskList(
+      live: [],
+      finished: [],
+      hasMore: false,
+      nextCursor: null,
+    );
+    build(visible: false);
+    await settle();
+    expect(repository.backgroundTaskListRequests, isEmpty);
+
+    repository.emitBackgroundTasksChanged('s1');
+    repository.emitResynchronized(agent());
+    sessionCubit.push(SessionState(selectedSession: session('s2')));
+    await settle();
+    expect(repository.backgroundTaskListRequests, isEmpty);
+
+    cubit.setVisible(true);
+    await settle();
+    expect(repository.backgroundTaskListRequests, [('s2', null)]);
   });
 
   test('a capability response enables the source without navigating away', () async {
@@ -246,7 +274,7 @@ void main() {
   test('an Agent first seen offline reads the list on its first reconnect', () async {
     build(online: false);
     await settle();
-    agentCubit.push(DeviceActive(activeAgent: agent(), agents: [agent()]));
+    repository.emitResynchronized(agent());
     await settle();
     expect(repository.backgroundTaskListRequests, [('s1', null), ('s1', null)]);
   });

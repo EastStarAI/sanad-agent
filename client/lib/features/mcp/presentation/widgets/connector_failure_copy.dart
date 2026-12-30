@@ -29,6 +29,7 @@ extension ConnectorFailureCopy on AppLocalizations {
   /// Localized wording for one custom-server inspection or form error code.
   String inspectionFailureMessage(String? code) => switch (code) {
     'timeout' => mcpServerTimedOut,
+    'secret_argument_required' => mcpSecretArgumentRequired,
     'connector_authorization_unavailable' =>
       connectorsErrorAuthorizationUnavailable,
     _ => mcpConnectionFailed,

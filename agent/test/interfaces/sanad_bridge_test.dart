@@ -1389,8 +1389,94 @@ void main() {
         final quiet = rows.singleWhere(
           (row) => row['session_id'] == 'session-bg-quiet',
         );
-        expect(busy['background_tasks'], {'running': 1, 'awaiting': 1});
+        expect(busy['background_tasks'], {
+          'running': 1,
+          'awaiting': 1,
+          'awaiting_tool_call_ids': ['call-task-b'],
+        });
         expect(quiet.containsKey('background_tasks'), isFalse);
+      },
+    );
+
+    test(
+      'get_session_history tail carries the current background summary including zero',
+      () async {
+        final bridge = SanadProtocolBridge();
+        final sessionManager = getIt<SessionManager>();
+        final now = DateTime.utc(2026, 7, 15);
+        const sessionId = 'session-bg-history';
+        sessionManager.db.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            model: 'model-a',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final runtime = PersistedRuntimeStateRepository.fromState(
+          sessionManager.db.state,
+        );
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(runtime);
+        BackgroundToolTaskRecord record(
+          String taskId,
+          BackgroundToolTaskStatus status,
+          String toolCallId,
+        ) => BackgroundToolTaskRecord(
+          taskId: taskId,
+          sessionId: sessionId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          runId: 'run-1',
+          generation: 1,
+          status: status,
+          movedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        );
+        runtime.backgroundTasks
+          ..insertTask(
+            record(
+              'task-run',
+              BackgroundToolTaskStatus.running,
+              'call-run',
+            ),
+          )
+          ..insertTask(
+            record(
+              'task-wait',
+              BackgroundToolTaskStatus.awaitingUser,
+              'call-wait',
+            ),
+          );
+
+        Map<String, dynamic>? emitted;
+        await bridge.handleCommand({
+          'command': 'get_session_history',
+          'payload': {
+            'request_id': 'req-history-bg',
+            'session_id': sessionId,
+          },
+        }, (envelope) async => emitted = envelope);
+        expect(emitted?['payload']['background_tasks'], {
+          'running': 1,
+          'awaiting': 1,
+          'awaiting_tool_call_ids': ['call-wait'],
+        });
+
+        runtime.backgroundTasks
+          ..deleteTask('task-run')
+          ..deleteTask('task-wait');
+        await bridge.handleCommand({
+          'command': 'get_session_history',
+          'payload': {
+            'request_id': 'req-history-bg-zero',
+            'session_id': sessionId,
+          },
+        }, (envelope) async => emitted = envelope);
+        expect(emitted?['payload']['background_tasks'], {
+          'running': 0,
+          'awaiting': 0,
+        });
       },
     );
 

@@ -316,10 +316,11 @@ class _FilesTabState extends State<FilesTab> {
     // toggle still applies the moment a file is open in it.
     final showTree = widget.panel.treeVisible || path == null;
     final tree = widget.treeController;
-    final fileReserve = path == null ? 0.0 : RightPanelFileTreeWidths.fileMinimum;
+    // The file side keeps its minimum even with no file open, so the
+    // select-a-file hint is never squeezed into a vertical strip.
     final maxTreeWidth = math.max(
       RightPanelFileTreeWidths.minimum,
-      maxWidth - (showTree ? RightPanelResizeHandle.width + fileReserve : 0),
+      maxWidth - (showTree ? RightPanelResizeHandle.width + RightPanelFileTreeWidths.fileMinimum : 0),
     );
     final treeWidth = widget.panel.treeWidth.clamp(RightPanelFileTreeWidths.minimum, maxTreeWidth).toDouble();
     return Column(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/devices/presentation/state/device_command_handler.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
@@ -18,6 +19,7 @@ class AppState {
   final LocalToolExecutionCoordinator toolExecutionCoordinator;
   final AutoUpdateService autoUpdateService;
   final AppLogStore logStore;
+  final Future<void> Function()? resynchronizeAfterResume;
   final String _hardwareId;
   late final SocketAuthRecoveryCoordinator _socketAuthRecoveryCoordinator;
   late final Future<void> ready;
@@ -33,6 +35,7 @@ class AppState {
     required this.autoUpdateService,
     required String hardwareId,
     AppLogStore? logStore,
+    this.resynchronizeAfterResume,
   }) : _hardwareId = hardwareId,
        logStore = logStore ?? AppLogStore() {
     _authSubscription = authService.accessTokenStream.listen(
@@ -41,6 +44,7 @@ class AppState {
     _socketAuthRecoveryCoordinator = SocketAuthRecoveryCoordinator(
       authService: authService,
       socketService: brainSocketController,
+      resynchronizeOnReusedConnection: resynchronizeAfterResume,
     )..start();
     ready = _initServices();
   }
@@ -55,8 +59,12 @@ class AppState {
     brainSocketController.setAccessToken(authService.accessToken);
   }
 
-  void onAppResumed() {
-    _socketAuthRecoveryCoordinator.onAppResumed();
+  void onAppLifecycleState(AppLifecycleState state, {required bool isMobile, required bool isWeb}) {
+    _socketAuthRecoveryCoordinator.onLifecycleState(state, isMobile: isMobile, isWeb: isWeb);
+  }
+
+  void onAppResumed({Duration backgroundedFor = Duration.zero}) {
+    _socketAuthRecoveryCoordinator.onAppResumed(backgroundedFor: backgroundedFor);
   }
 
   void dispose() {

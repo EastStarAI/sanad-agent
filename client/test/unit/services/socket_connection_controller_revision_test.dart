@@ -149,6 +149,7 @@ void main() {
           'status': 'ok',
         });
         await Future.wait([first, resumed]);
+        expect(await resumed, isFalse);
 
         expect(sockets, hasLength(1));
         expect(controller.isReady, isTrue);
@@ -165,7 +166,7 @@ void main() {
         });
         await first;
 
-        await controller.reconnect();
+        expect(await controller.reconnect(), isTrue);
 
         expect(sockets, hasLength(1));
         expect(controller.isReady, isTrue);
@@ -188,7 +189,7 @@ void main() {
         expect(sockets, hasLength(2));
 
         sockets.last.receive('auth_success', <String, dynamic>{'status': 'ok'});
-        await reconnecting;
+        expect(await reconnecting, isFalse);
 
         expect(controller.isReady, isTrue);
         expect(controller.lifecycleState, SocketLifecycleState.ready);

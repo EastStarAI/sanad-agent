@@ -524,6 +524,34 @@ void main() {
     expect(results[2].sessions.single.id, 'session-unscoped');
   });
 
+  test('a correlated sessions_list reply reconciles the sidebar background summary', () async {
+    // A live counts event raised the pulse; the task then ended while the
+    // Client was away, so the zero event was missed and only the reply carries
+    // the truth (a zero summary is omitted from the row).
+    store.applyBackgroundTaskSummary('session-1', {'running': 1, 'awaiting': 0});
+    expect(store.attentionStateFor('session-1').showsBackgroundPulse, isTrue);
+
+    final future = commands.getSessions();
+
+    final request = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'sessions_list',
+      'payload': {
+        'request_id': request['request_id'],
+        'sessions': [
+          {'id': 'session-1', 'title': 'Stopped'},
+          {'id': 'session-2', 'title': 'Working', 'background_tasks': {'running': 2, 'awaiting': 0}},
+        ],
+      },
+    });
+
+    await future;
+    expect(store.attentionStateFor('session-1').showsBackgroundPulse, isFalse);
+    expect(store.attentionStateFor('session-2').backgroundSummary.running, 2);
+    expect(store.attentionStateFor('session-2').showsBackgroundPulse, isTrue);
+  });
+
   test('searchSessions maps correlated result metadata and device identity', () async {
     final future = commands.searchSessions(query: 'needle', limit: 7);
 

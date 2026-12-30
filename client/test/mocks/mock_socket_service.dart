@@ -71,9 +71,10 @@ class FakeSanadSocketService extends SanadSocketService {
   /// [disconnect] still observe the calls; the production service delegates to
   /// the controller guard instead.
   @override
-  Future<void> reconnect() async {
+  Future<bool> reconnect() async {
     disconnect();
     await connect();
+    return false;
   }
 
   /// Manually switch the connected state and notify listeners.

@@ -116,6 +116,41 @@ void main() {
     socket.clearCaptured();
   }
 
+  test('an older sessions list does not restore a pulse cleared by a live event', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session.background_tasks_changed',
+      'payload': {
+        'session_id': 'session-1',
+        'background_tasks': {'running': 1, 'awaiting': 0},
+      },
+    });
+    final future = client.getSessions();
+    final request = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').single;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session.background_tasks_changed',
+      'payload': {
+        'session_id': 'session-1',
+        'background_tasks': {'running': 0, 'awaiting': 0},
+      },
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'sessions_list',
+      'request_id': requestIdOf(request),
+      'payload': {
+        'request_id': requestIdOf(request),
+        'sessions': [
+          {'id': 'session-1', 'title': 'Stopped', 'background_tasks': {'running': 1}},
+        ],
+      },
+    });
+    await future;
+    expect(client.currentAttentionStates['session-1']?.backgroundSummary.running, 0);
+    expect(client.currentAttentionStates['session-1']?.showsBackgroundPulse ?? false, isFalse);
+  });
+
   test('sendMessage waits for the daemon user event and sends think command', () async {
     await client.sendMessage('hello', sessionId: 'session-1', workspaceId: 'workspace-1');
 

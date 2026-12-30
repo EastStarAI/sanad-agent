@@ -7,7 +7,8 @@ import 'package:sanad_client/features/conversations/presentation/widgets/app_mar
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/code_highlighting.dart';
 import 'package:sanad_client/shared/widgets/code_content_view.dart';
 
-/// Threshold above which code renders as lazy plain rows instead of highlighted spans.
+/// Threshold above which a file renders as lazy plain rows instead of one
+/// selectable [CodeContentView] text (highlighted for known languages).
 const int kHighlightedCodeMaxChars = 24000;
 
 /// Threshold above which Markdown renders as lazy plain rows instead of [AppMarkdownRenderer].
@@ -60,9 +61,11 @@ class FileContentView extends StatelessWidget {
         key: const Key('right_panel_file_markdown'),
         controller: scrollController,
         padding: const EdgeInsets.all(12),
-        child: Directionality(
-          textDirection: dir,
-          child: AppMarkdownRenderer(data: content, isFinal: true, safeMode: true),
+        child: SelectionArea(
+          child: Directionality(
+            textDirection: dir,
+            child: AppMarkdownRenderer(data: content, isFinal: true, safeMode: true),
+          ),
         ),
       );
     }
@@ -72,8 +75,13 @@ class FileContentView extends StatelessWidget {
     final monoStyle = AppTypography.mono(fontSize: 11, color: theme.colorScheme.onSurface, height: 1.5);
     final hasKnownLang = languageNameForPath(path) != null;
 
-    if (content != null && hasKnownLang && contentLength <= kHighlightedCodeMaxChars) {
-      final span = highlightCache.codeBlockSpan(content, path, baseStyle: monoStyle, isDark: isDark);
+    // Up to the cap every non-Markdown file is one selectable text: highlighted
+    // for a known language, plain colours otherwise. Line numbers stay in a
+    // separate unselectable gutter, so copies keep the line breaks only.
+    if (content != null && contentLength <= kHighlightedCodeMaxChars) {
+      final span = hasKnownLang
+          ? highlightCache.codeBlockSpan(content, path, baseStyle: monoStyle, isDark: isDark)
+          : null;
       return CodeContentView(
         key: const Key('right_panel_file_code'),
         code: content,
