@@ -252,6 +252,9 @@ class DeviceConversationStore {
     if (backgroundTaskSummaries.apply(sessionId, raw)) _emitAttention();
   }
 
+  /// The summary version a read must still see before applying its answer.
+  int backgroundSummaryVersionFor(String sessionId) => backgroundTaskSummaries.versionFor(sessionId);
+
   /// Drops loaded pending-ask snapshots so only a fresh authoritative reply can
   /// prove an ask answered. Open pending requests stay known until then.
   void invalidatePendingSnapshots() {

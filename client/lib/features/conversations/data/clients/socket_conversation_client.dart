@@ -17,6 +17,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
 import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
 import 'package:sanad_client/features/conversations/data/clients/conversation_sessions_owner.dart';
+import 'package:sanad_client/features/conversations/data/clients/session_pulse_reconciler.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
@@ -54,6 +55,7 @@ class SocketConversationClient
   ConversationCommandGateway? _gateway;
   ConversationCommands? _commands;
   BackgroundTaskCommands? _backgroundCommands;
+  SessionPulseReconciler? _pulseReconciler;
   ConversationEventHandler? _eventHandler;
   StreamSubscription<Map<String, dynamic>>? _sessionEventsSubscription;
   StreamSubscription<SocketLifecycleState>? _socketLifecycleSubscription;
@@ -80,6 +82,12 @@ class SocketConversationClient
          thinkingStreamMode: capabilitiesStore.getForAgent(config.id).thinkingStreamMode,
          initialSnapshot: initialStoreSnapshot,
        ) {
+    _pulseReconciler = SessionPulseReconciler(
+      store: _store,
+      gateway: () => _gateway,
+      supportsBackgroundTasks: () =>
+          _capabilitiesStore.getForAgent(_config.id).supportsBackgroundTaskSource,
+    );
     _bindSocketService(socketService);
     unawaited(
       capabilitiesStore.ensureFreshForAgent(_config).then((caps) {
@@ -702,7 +710,11 @@ class SocketConversationClient
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
-      onSessionHydrated: _resyncCoordinator.markSessionResolved,
+      onSessionHydrated: (sessionId) {
+        _resyncCoordinator.markSessionResolved(sessionId);
+        // An opened conversation takes the Agent's authoritative count.
+        unawaited(_pulseReconciler?.reconcileBackground(sessionId));
+      },
       supportsWorkspaceFileRead: () => _capabilitiesStore.getForAgent(_config.id).supportsWorkspaceFileRead,
     );
     _eventHandler = ConversationEventHandler(
@@ -878,6 +890,8 @@ class SocketConversationClient
   }
 
   void dispose() {
+    _pulseReconciler?.dispose();
+    _pulseReconciler = null;
     _resyncCoordinator.dispose();
     _disposeTransportBindings();
     _sessionsOwner.dispose();

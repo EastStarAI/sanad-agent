@@ -57,6 +57,11 @@ class SessionAttentionState extends Equatable {
   bool get showsBackgroundPulse =>
       visualState == SessionAttentionVisualState.normal && backgroundSummary.running > 0;
 
+  /// Whether the sidebar row draws the working pulse: a running/resuming turn
+  /// or a stopped conversation with a running background task.
+  bool get showsWorkingPulse =>
+      visualState == SessionAttentionVisualState.runningOrResuming || showsBackgroundPulse;
+
   SessionAttentionVisualState get visualState {
     if (pendingSuspendedRequests.isNotEmpty) {
       return SessionAttentionVisualState.userQuestionOrPermission;

@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/background_tas
 /// [changed] instead of polling. Both zero removes the entry.
 class BackgroundTaskSummaryStore {
   final Map<String, BackgroundTaskSummary> _bySession = {};
+  final Map<String, int> _versions = {};
   final StreamController<String> _changedController = StreamController<String>.broadcast();
 
   /// The session ids that carry non-zero counts.
@@ -19,10 +20,15 @@ class BackgroundTaskSummaryStore {
 
   BackgroundTaskSummary forSession(String sessionId) => _bySession[sessionId] ?? BackgroundTaskSummary.zero;
 
+  /// Counts of every summary applied to the session so far; a read issued at
+  /// one version may not overwrite a summary applied since.
+  int versionFor(String sessionId) => _versions[sessionId] ?? 0;
+
   /// Applies one session's wire object; returns whether the counts changed.
   bool apply(String sessionId, dynamic raw) {
     final next = BackgroundTaskSummary.fromWire(raw);
     final previous = _bySession[sessionId] ?? BackgroundTaskSummary.zero;
+    _versions[sessionId] = versionFor(sessionId) + 1;
     if (previous == next) return false;
     if (next.isEmpty) {
       _bySession.remove(sessionId);
