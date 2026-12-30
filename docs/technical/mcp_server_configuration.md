@@ -346,30 +346,12 @@ mutation values.
 Stored credentials and omitted OAuth fields are inherited from the stored entry
 only while the connector identity is unchanged: resource address, stated token
 address, transport, kind of sign-in, and the executed program must match. The
-program is the command plus, for the runners and interpreters that choose it
-inside the arguments (`npx -y <package>`, `python -m <module>`, a script
-path, ...), that target. Launcher options that name a package or source
-(`npx -p <package> <command>`, `uvx --from <source> <command>`) or take a
-value before the target (`node -r <loader> <script>`, `python -W <setting>`)
-are read with a small per-launcher table, and the named values and the
-started command count as the program, including the launcher subcommand and
-whether each value was named by an option or stood alone. When the program
-cannot be determined with certainty — an unknown option before the target or
-subcommand, an unknown launcher form, or inline evaluation — the
-identity is the whole argument list, so any change to the arguments drops
-the secrets rather than keeping them. A known launcher token in the
-arguments, such as `node <script>` after `npx` or `npx -p node`,
-likewise makes the real program uncertain, so the
-whole argument list is the identity and any change asks for the secret
-again. Commands that only start another
-program (`docker`, `podman`, `sh`, `bash`, `zsh`, `env`, `cmd`,
-`powershell`, `pwsh`) are never parsed: their whole argument list is the identity,
-so editing the image or script behind them drops the stored secrets, while
-an ordinary own binary keeps the rules above. Ordinary arguments after the target
-and version changes of the same npm registry package (for example `pkg@1`
-to `pkg@2`) keep the stored secrets; choosing another program drops them
-just like changing the
-command. An omitted token address is inherited; a stated address is compared
+program is the command plus the **whole argument list** for known launchers
+and interpreters (for example `npx`, `uvx`, `bunx`, `pnpm`, `node`, Python,
+`docker`, and shells). Any argument change, including a package version,
+requires entering stored argument secrets again; a description-only edit
+keeps them. For a direct executable, ordinary argument edits do not change
+program identity. An omitted token address is inherited; a stated address is compared
 using the parsed value, including legacy aliases. Explicitly clearing a stored
 address detaches the credentials. A changed identity keeps the draft's own
 settings and completion metadata - a newly discovered token address, scopes,

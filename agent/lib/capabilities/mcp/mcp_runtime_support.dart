@@ -35,343 +35,45 @@ Future<T> raceMcpCancellation<T>(
   ]);
 }
 
-// A registry name with a version, range or tag, not an alias, URL or path.
-final _npmRegistrySelection = RegExp(
-  r'^((?:@[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*/)?[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)@(?:[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*|[vV0-9*~^<>=][a-zA-Z0-9.*+~^<>=| -]*)$',
-);
-
-String? _npmPackageIdentity(String? target) => target == null
-    ? null
-    : _npmRegistrySelection.firstMatch(target)?.group(1) ?? target;
-
-/// The program a stdio connector actually runs.
-///
-/// For the package runners (`npx`, `uvx`, ...) and the script interpreters
-/// the executed target is chosen inside the arguments, so connector identity
-/// must name it there as well as in the command: `npx -y pkg-a` and
-/// `npx -y pkg-b` run different programs under one command. Each launcher
-/// family contributes a small table of options that name a package or source
-/// or take a value before the target; those named values and the target
-/// itself are the program. Ordinary arguments after the target are not part
-/// of it, and each part keeps its mode: a value named by an option
-/// (`-m foo`, `--from foo`) is not the same part as the same word standing
-/// alone (`foo`). When the program cannot be determined with certainty —
-/// an unknown option before the target or before a subcommand, an unknown
-/// launcher form — the identity is the whole argument list, so any change
-/// to the arguments drops the stored secrets instead of keeping them.
-/// Commands that only start another program (`docker`, `podman`, `sh`,
-/// `bash`, `zsh`, `env`, `cmd`, `powershell`, `pwsh`) are not parsed at
-/// all: their
-/// identity is the whole argument list, so any change drops the stored
-/// secrets. Returns null only when the command chooses no target inside its
-/// arguments and is not a known launcher or program-starting command.
+/// The argument-dependent part of a STDIO connector's program identity.
+/// For launchers, compare the entire list without trying to infer their target.
+/// A direct executable has no argument-dependent identity.
 String? executedMcpProgram(McpServerConfig config) {
   final command = config.command?.trim() ?? '';
-  if (command.isEmpty) return null;
   var executable = command.split(RegExp(r'[/\\]')).last.toLowerCase();
   if (executable.endsWith('.exe')) {
     executable = executable.substring(0, executable.length - 4);
   }
-  final args = config.args;
-  if (args.isEmpty) return null;
-
-  // Scans launcher options from [start] up to the executed target using one
-  // family's table: [valueFlags] take the next token, [countFlags] are the
-  // value flags whose operand names code and joins the identity,
-  // [targetFlags] name the program inline (a module); [wholeListFlags]
-  // (eval forms) leave the program undetermined, and [boolFlags] stand
-  // alone. `--flag=value` forms are self-contained.
-  // A named part keeps the flag that named it; the positional target has
-  // an empty flag, so `-m foo` and `foo` are different identities.
-  ({List<({String flag, String value})> named, ({String flag, String value})? target, bool determined}) scan(
-    int start, {
-    required Set<String> valueFlags,
-    Set<String> countFlags = const {},
-    Set<String> targetFlags = const {},
-    Set<String> wholeListFlags = const {},
-    Set<String> boolFlags = const {},
-  }) {
-    final named = <({String flag, String value})>[];
-    var i = start;
-    while (i < args.length) {
-      final arg = args[i];
-      if (arg == '--') {
-        return (
-          named: named,
-          target: i + 1 < args.length ? (flag: '', value: args[i + 1]) : null,
-          determined: true,
-        );
-      }
-      if (!arg.startsWith('-') || arg == '-') {
-        return (named: named, target: (flag: '', value: arg), determined: true);
-      }
-      final eq = arg.indexOf('=');
-      final flag = eq < 0 ? arg : arg.substring(0, eq);
-      if (eq >= 0) {
-        if (wholeListFlags.contains(flag)) {
-          return (named: named, target: null, determined: false);
-        }
-        if (targetFlags.contains(flag)) {
-          return (
-            named: named,
-            target: (flag: flag, value: arg.substring(eq + 1)),
-            determined: true,
-          );
-        }
-        if (countFlags.contains(flag)) {
-          named.add((flag: flag, value: arg.substring(eq + 1)));
-        }
-        if (countFlags.contains(flag) ||
-            valueFlags.contains(flag) ||
-            boolFlags.contains(flag)) {
-          i++;
-          continue;
-        }
-        return (named: named, target: null, determined: false);
-      }
-      if (targetFlags.contains(flag) ||
-          valueFlags.contains(flag) ||
-          wholeListFlags.contains(flag)) {
-        if (wholeListFlags.contains(flag)) {
-          return (named: named, target: null, determined: false);
-        }
-        if (i + 1 >= args.length) {
-          return (named: named, target: null, determined: true);
-        }
-        if (targetFlags.contains(flag)) {
-          return (
-            named: named,
-            target: (flag: flag, value: args[i + 1]),
-            determined: true,
-          );
-        }
-        if (countFlags.contains(flag)) {
-          named.add((flag: flag, value: args[i + 1]));
-        }
-        i += 2;
-        continue;
-      }
-      // Attached short form, e.g. `-ppkg-a`, `-mmod`, `-Wignore`.
-      if (!arg.startsWith('--') && arg.length > 2) {
-        final short = arg.substring(0, 2);
-        final operand = arg.substring(2);
-        if (wholeListFlags.contains(short)) {
-          return (named: named, target: null, determined: false);
-        }
-        if (targetFlags.contains(short)) {
-          return (
-            named: named,
-            target: (flag: short, value: operand),
-            determined: true,
-          );
-        }
-        if (countFlags.contains(short)) {
-          named.add((flag: short, value: operand));
-        }
-        if (valueFlags.contains(short) || countFlags.contains(short)) {
-          i++;
-          continue;
-        }
-      }
-      if (boolFlags.contains(arg)) {
-        i++;
-        continue;
-      }
-      return (named: named, target: null, determined: false);
-    }
-    return (named: named, target: null, determined: true);
-  }
-
-  // The fail-closed identity for an undetermined program: the whole
-  // argument list, verbatim, so any change to it drops the secrets.
-  String wholeArgsIdentity() => 'argv\u0000${args.join('\u0000')}';
-
-  String? identity(
-    ({List<({String flag, String value})> named, ({String flag, String value})? target, bool determined}) result, {
-    bool npmNames = false,
-    String subcommand = '',
-  }) {
-    if (!result.determined) return wholeArgsIdentity();
-    String part(String value) =>
-        npmNames ? _npmPackageIdentity(value) ?? value : value;
-    String namedPart(({String flag, String value}) named) =>
-        '${named.flag}=${part(named.value)}';
-    final target = result.target;
-    final parts = [
-      if (subcommand.isNotEmpty) subcommand,
-      for (final named in result.named) namedPart(named),
-      if (target != null)
-        target.flag.isEmpty ? part(target.value) : namedPart(target),
-    ];
-    return parts.isEmpty ? wholeArgsIdentity() : parts.join('\u0000');
-  }
-
-  String? npmFamily(int start) => identity(
-    scan(
-      start,
-      valueFlags: const {'-p', '--package'},
-      countFlags: const {'-p', '--package'},
-      boolFlags: const {'-y', '--yes', '-q', '--quiet'},
-    ),
-    npmNames: true,
-    subcommand: args.sublist(0, start).join(' '),
-  );
-
-  String? uvFamily(int start) => identity(
-    scan(
-      start,
-      valueFlags: const {
-        '--from',
-        '--with',
-        '-w',
-        '--spec',
-        '--python',
-        '-p',
-        '--pip-args',
-      },
-      countFlags: const {'--from', '--with', '-w', '--spec'},
-      boolFlags: const {'-q', '--quiet', '--no-progress', '--isolated'},
-    ),
-    subcommand: args.sublist(0, start).join(' '),
-  );
-
-  final isPython =
-      executable == 'py' ||
-      RegExp(r'^python\d*(\.\d+)*$').hasMatch(executable);
-  // A launcher token later in the arguments starts a second program whose
-  // target this table cannot see (`npx pkg node <script>`): the real
-  // program is not certain, so the whole argument list is the identity.
-  if (isPython || _launcherExecutables.contains(executable)) {
-    for (final arg in args) {
-      var token = arg.split(RegExp(r'[/\\]')).last.toLowerCase();
-      token = _npmPackageIdentity(token)!;
-      if (token.endsWith('.exe')) {
-        token = token.substring(0, token.length - 4);
-      }
-      if (token == 'py' ||
-          RegExp(r'^python\d*(\.\d+)*$').hasMatch(token) ||
-          _launcherExecutables.contains(token) ||
-          _programStartingExecutables.contains(token)) {
-        return wholeArgsIdentity();
-      }
-    }
-  }
-  if (isPython) {
-    return identity(
-      scan(
-        0,
-        valueFlags: const {'-W', '-X'},
-        targetFlags: const {'-m'},
-        wholeListFlags: const {'-c'},
-        boolFlags: const {
-          '-u',
-          '-i',
-          '-B',
-          '-s',
-          '-E',
-          '-S',
-          '-v',
-          '-q',
-          '-O',
-          '-OO',
-          '--check-hash-based-pycs',
-        },
-      ),
-    );
-  }
-
-  switch (executable) {
-    case 'npx':
-    case 'bunx':
-      return npmFamily(0);
-    case 'npm':
-      return (args.first == 'exec' || args.first == 'x')
-          ? npmFamily(1)
-          : wholeArgsIdentity();
-    case 'pnpm':
-    case 'yarn':
-      return (args.first == 'dlx' || args.first == 'exec')
-          ? npmFamily(1)
-          : wholeArgsIdentity();
-    case 'uvx':
-      return uvFamily(0);
-    case 'uv':
-      return (args.length > 1 && args[0] == 'tool' && args[1] == 'run')
-          ? uvFamily(2)
-          : wholeArgsIdentity();
-    case 'pipx':
-      return args.first == 'run' ? uvFamily(1) : wholeArgsIdentity();
-    case 'node':
-      return identity(
-        scan(
-          0,
-          valueFlags: const {
-            '-r',
-            '--require',
-            '--import',
-            '--env-file',
-            '--input-type',
-          },
-          countFlags: const {'-r', '--require', '--import'},
-          wholeListFlags: const {'-e', '--eval', '-p', '--print'},
-        ),
-      );
-    case 'deno':
-      if (args.first == 'eval') {
-        return wholeArgsIdentity();
-      }
-      return args.first == 'run'
-          ? identity(
-              scan(
-                1,
-                valueFlags: const {
-                  '--config',
-                  '--import-map',
-                  '--lock',
-                  '--cert',
-                  '--location',
-                  '--seed',
-                  '--v8-flags',
-                },
-                boolFlags: const {
-                  '-A',
-                  '--allow-all',
-                  '-q',
-                  '--quiet',
-                  '--no-config',
-                  '--frozen',
-                },
-              ),
-              subcommand: 'run',
-            )
-          : wholeArgsIdentity();
-    case 'bun':
-      final start = args.first == '--bun' && args.length > 1 && args[1] == 'run'
-          ? 2
-          : args.first == 'run'
-          ? 1
-          : 0;
-      return identity(
-        scan(
-          start,
-          valueFlags: const {
-            '--env-file',
-            '--preload',
-            '--tsconfig-override',
-            '--config',
-          },
-          countFlags: const {'--preload'},
-          wholeListFlags: const {'-e', '--eval'},
-          boolFlags: const {'--bun', '--smol', '--watch', '-w', '--hot'},
-        ),
-        subcommand: args.sublist(0, start).join(' '),
-      );
-    default:
-      return _programStartingExecutables.contains(executable)
-          ? wholeArgsIdentity()
-          : null;
-  }
+  return _launcherExecutables.contains(executable) || _pythonExecutable.hasMatch(executable)
+      ? jsonEncode(config.args)
+      : null;
 }
+
+final _pythonExecutable = RegExp(r'^python\d*(\.\d+)*$');
+
+const _launcherExecutables = {
+  'bash',
+  'bun',
+  'bunx',
+  'cmd',
+  'deno',
+  'docker',
+  'env',
+  'node',
+  'npm',
+  'npx',
+  'pipx',
+  'pnpm',
+  'podman',
+  'powershell',
+  'pwsh',
+  'py',
+  'sh',
+  'uv',
+  'uvx',
+  'yarn',
+  'zsh',
+};
 
 /// The redacted placeholder a stored secret argument keeps in its place.
 const String mcpSecretArgumentPlaceholder = '<secret>';
@@ -386,34 +88,6 @@ const String mcpSecretArgumentRequiredCode = 'secret_argument_required';
 final class McpSecretArgumentRequiredException extends FormatException {
   const McpSecretArgumentRequiredException(super.message);
 }
-
-/// Executables that only start another program; never parsed for a target.
-const _programStartingExecutables = {
-  'docker',
-  'podman',
-  'sh',
-  'bash',
-  'zsh',
-  'env',
-  'cmd',
-  'powershell',
-  'pwsh',
-};
-
-/// Launchers whose executed target the scan below can name.
-const _launcherExecutables = {
-  'npx',
-  'npm',
-  'pnpm',
-  'yarn',
-  'bunx',
-  'bun',
-  'uvx',
-  'uv',
-  'pipx',
-  'node',
-  'deno',
-};
 
 /// Argument flags whose values are secrets: vaulted before any file write,
 /// redacted from every answer, preview, export, and error. One list, used
