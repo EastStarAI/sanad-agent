@@ -286,6 +286,20 @@ void main() {
     final snapshot = await runtime.readMcpSnapshot();
     expect((snapshot['global'] as Map)['servers'], isEmpty);
 
+    final seeded = await handler.buildSaveMcpServerEnvelope(
+      localMcp(CanonicalEventTypes.saveMcpServer, {
+        'request_id': 'req-launcher-seed',
+        'scope': 'global',
+        'config': {
+          'name': 'cli',
+          'transport': 'stdio',
+          'command': 'npx',
+          'args': ['tsx', 'first.ts', '--api-key=$_keyCanary'],
+        },
+      }),
+    );
+    expect(seeded['event'], CanonicalEventTypes.mcpServerSaved);
+
     final inspected = await handler.buildInspectMcpServerEnvelope(
       localMcp(CanonicalEventTypes.inspectMcpServer, {
         'request_id': 'req-secret-arg-test',
@@ -295,8 +309,8 @@ void main() {
           'name': 'cli',
           'transport': 'stdio',
           'authType': 'none',
-          'command': 'node',
-          'args': ['server.js', '--api-key=<secret>'],
+          'command': 'npx',
+          'args': ['tsx', 'second.ts', '--api-key=<secret>'],
         },
       }),
     );

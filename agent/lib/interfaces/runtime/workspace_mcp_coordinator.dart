@@ -824,11 +824,10 @@ class WorkspaceMcpCoordinator {
   /// Whether [draft] still names the connector stored as [stored].
   ///
   /// Identity is the resource address, a stated token address, the transport,
-  /// the kind of sign-in, and the executed program: the command plus, for the
-  /// runners and interpreters that choose it inside the arguments, that
-  /// target ([executedMcpProgram]). Ordinary arguments after the target are
-  /// not identity. Credentials and daemon-owned OAuth state belong to that
-  /// identity, so any difference means a different connector. An omitted
+  /// the kind of sign-in, and the executed program: the command plus all of
+  /// its arguments for known launchers ([executedMcpProgram]). Credentials
+  /// and daemon-owned OAuth state belong to that identity, so any difference
+  /// means a different connector. An omitted
   /// token address is inherited; an explicitly null one is a change.
   bool _sameConnectorIdentity(
     McpServerConfig stored,

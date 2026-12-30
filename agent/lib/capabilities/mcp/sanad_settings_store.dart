@@ -145,7 +145,7 @@ class SanadSettingsStore {
       }
       if (index + 1 >= args.length) continue;
       final valueIndex = index + 1;
-      if (mcpArgumentFlag(args[valueIndex])?.inlineValue != null) continue;
+      if (ownsMcpArgumentValue(args[valueIndex])) continue;
       final rawValue = args[valueIndex];
       if (rawValue.isEmpty ||
           rawValue == '<secret>' ||

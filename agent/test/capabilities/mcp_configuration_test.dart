@@ -362,413 +362,36 @@ void main() {
     expect(stored().oauthRefreshTokenRef, isNull);
   });
 
-  test('changing the program inside the arguments drops stored secrets, '
-      'ordinary arguments and package version changes keep them', () async {
+  test('a launcher argument edit drops stored environment credentials', () async {
     final manager = _CapturingMcpRuntimeManager();
     final runtime = LocalWorkspaceRuntimeService(
       sanadHomePath: home.path,
       mcpRuntimeManager: manager,
     );
-    McpServerConfig stored() => McpServerConfig.fromJson(
-      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
-                  as Map)['mcpServers']
-              as Map)['cli']
-          as Map<String, dynamic>,
-    );
-
-    await runtime.saveMcpServer(
-      scope: 'global',
-      config: {
-        'name': 'cli',
-        'transport': 'stdio',
-        'authType': 'none',
-        'command': 'npx',
-        'args': ['-y', '@scope/pkg-a@1'],
-        '_secretMutations': {
-          'secret_env': {'API_TOKEN': 'value-1'},
-        },
-      },
-    );
-    final ref = stored().secretEnv['API_TOKEN'];
-    final secrets = McpSecretStore(homeDirectoryPath: home.path);
-    expect(secrets.resolve(ref), 'value-1');
-
-    // An ordinary argument after the package: the same program runs, so
-    // the stored secret stays.
-    await runtime.saveMcpServer(
-      scope: 'global',
-      config: {
-        'name': 'cli',
-        'transport': 'stdio',
-        'authType': 'none',
-        'command': 'npx',
-        'args': ['-y', '@scope/pkg-a@1', '--port', '8080'],
-      },
-    );
-    expect(stored().secretEnv['API_TOKEN'], ref);
-
-    final updated = {
+    final original = {
       'name': 'cli',
       'transport': 'stdio',
-      'authType': 'none',
       'command': 'npx',
-      'args': ['-y', '@scope/pkg-a@2', '--port', '8080'],
+      'args': ['pkg@1'],
     };
-    await runtime.saveMcpServer(scope: 'global', config: updated);
-    expect(stored().secretEnv['API_TOKEN'], ref);
+    await runtime.saveMcpServer(scope: 'global', config: {
+      ...original,
+      '_secretMutations': {'secret_env': {'API_TOKEN': 'value-1'}},
+    });
+    final saved = (await settings.readUserMcpServers()).single;
+    final ref = saved.secretEnv['API_TOKEN'];
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
     expect(secrets.resolve(ref), 'value-1');
+    await runtime.inspectMcpDraft(scope: 'global', serverName: 'cli', draftConfig: original);
+    expect(manager.environment?['API_TOKEN'], 'value-1');
 
-    // The arguments now choose another program: the stored secret must
-    // not follow it, exactly as a changed command drops it today.
-    final changed = {
-      ...updated,
-      'args': ['-y', 'pkg-b', '--port', '8080'],
-    };
-    await runtime.inspectMcpDraft(
-      scope: 'global',
-      serverName: 'cli',
-      draftConfig: {
-        ...updated,
-        'args': ['-y', '@scope/pkg-a@npm:pkg-b@2'],
-      },
-    );
-    expect(
-      manager.environment,
-      isEmpty,
-      reason: 'an alias can select another package',
-    );
-    await runtime.inspectMcpDraft(
-      scope: 'global',
-      serverName: 'cli',
-      draftConfig: changed,
-    );
+    final changed = {...original, 'args': ['pkg@2']};
+    await runtime.inspectMcpDraft(scope: 'global', serverName: 'cli', draftConfig: changed);
     expect(manager.environment, isEmpty);
     expect(secrets.resolve(ref), 'value-1');
     await runtime.saveMcpServer(scope: 'global', config: changed);
+    expect((await settings.readUserMcpServers()).single.secretEnv, isEmpty);
     expect(secrets.resolve(ref), isNull);
-    expect(stored().args, ['-y', 'pkg-b', '--port', '8080']);
-    expect(
-      stored().secretEnv,
-      isEmpty,
-      reason: 'a changed program must not inherit the stored secret',
-    );
-  });
-
-  test('launcher options name the program: table over Save and Test', () async {
-    final manager = _CapturingMcpRuntimeManager();
-    final runtime = LocalWorkspaceRuntimeService(
-      sanadHomePath: home.path,
-      mcpRuntimeManager: manager,
-    );
-    // Each row: the stored arguments, an ordinary later-argument change
-    // (kept), and a program change behind the launcher options (dropped).
-    final rows =
-        <({String command, List<String> base, List<String> ordinary, List<String> program})>[
-      (
-        command: 'npx',
-        base: ['-y', '-p', 'pkg-a', 'cmd-a', '--port', '1'],
-        ordinary: ['-y', '-p', 'pkg-a', 'cmd-a', '--port', '2'],
-        program: ['-y', '-p', 'pkg-b', 'cmd-a', '--port', '2'],
-      ),
-      (
-        command: 'npx',
-        base: ['--package=pkg-a', '--', 'cmd-a', 'x', '1'],
-        ordinary: ['--package=pkg-a', '--', 'cmd-a', 'x', '2'],
-        program: ['--package=pkg-a', '--', 'cmd-b', 'x', '2'],
-      ),
-      (
-        command: 'npm',
-        base: ['exec', '-y', '-p', 'pkg-a', 'cmd-a', 'x', '1'],
-        ordinary: ['exec', '-y', '-p', 'pkg-a', 'cmd-a', 'x', '2'],
-        program: ['exec', '-y', '-p', 'pkg-a', 'cmd-b', 'x', '2'],
-      ),
-      (
-        command: 'pnpm',
-        base: ['dlx', '--package', 'pkg-a', 'cmd-a', 'x', '1'],
-        ordinary: ['dlx', '--package', 'pkg-a', 'cmd-a', 'x', '2'],
-        program: ['dlx', '--package', 'pkg-a', 'cmd-b', 'x', '2'],
-      ),
-      (
-        command: 'yarn',
-        base: ['dlx', 'pkg-a', 'x', '1'],
-        ordinary: ['dlx', 'pkg-a', 'x', '2'],
-        program: ['dlx', 'pkg-b', 'x', '2'],
-      ),
-      (
-        command: 'bunx',
-        base: ['pkg-a', 'x', '1'],
-        ordinary: ['pkg-a', 'x', '2'],
-        program: ['pkg-b', 'x', '2'],
-      ),
-      (
-        command: 'uvx',
-        base: ['--from', 'src-a', 'cmd-a', 'x', '1'],
-        ordinary: ['--from', 'src-a', 'cmd-a', 'x', '2'],
-        program: ['--from', 'src-b', 'cmd-a', 'x', '2'],
-      ),
-      (
-        command: 'uv',
-        base: ['tool', 'run', '--from', 'src-a', '--with', 'dep-a', 'cmd-a', 'x', '1'],
-        ordinary: ['tool', 'run', '--from', 'src-a', '--with', 'dep-a', 'cmd-a', 'x', '2'],
-        program: ['tool', 'run', '--from', 'src-a', '--with', 'dep-b', 'cmd-a', 'x', '2'],
-      ),
-      (
-        command: 'pipx',
-        base: ['run', '--spec', 'src-a', 'cmd-a', 'x', '1'],
-        ordinary: ['run', '--spec', 'src-a', 'cmd-a', 'x', '2'],
-        program: ['run', '--spec', 'src-a', 'cmd-b', 'x', '2'],
-      ),
-      (
-        command: 'uvx',
-        base: ['--python', '3.12', 'pkg-a', 'x', '1'],
-        ordinary: ['--python', '3.13', 'pkg-a', 'x', '2'],
-        program: ['--python', '3.13', 'pkg-b', 'x', '2'],
-      ),
-      (
-        command: 'node',
-        base: ['-r', 'loader-a', 'script-a.js', 'x', '1'],
-        ordinary: ['-r', 'loader-a', 'script-a.js', 'x', '2'],
-        program: ['-r', 'loader-a', 'script-b.js', 'x', '2'],
-      ),
-      (
-        command: 'node',
-        base: ['--import', 'loader-a', 'script-a.js', 'x', '1'],
-        ordinary: ['--import', 'loader-a', 'script-a.js', 'x', '2'],
-        program: ['--import', 'loader-b', 'script-a.js', 'x', '2'],
-      ),
-      (
-        command: 'node',
-        base: ['--env-file=.env-a', 'script-a.js', 'x', '1'],
-        ordinary: ['--env-file=.env-a', 'script-a.js', 'x', '2'],
-        program: ['--env-file=.env-a', 'script-b.js', 'x', '2'],
-      ),
-      (
-        command: 'python3',
-        base: ['-W', 'ignore', '-X', 'dev', '-m', 'mod-a', 'x', '1'],
-        ordinary: ['-W', 'ignore', '-X', 'dev', '-m', 'mod-a', 'x', '2'],
-        program: ['-W', 'ignore', '-X', 'dev', '-m', 'mod-b', 'x', '2'],
-      ),
-      (
-        command: 'deno',
-        base: ['run', '--config', 'cfg-a.json', 'script-a.ts', 'x', '1'],
-        ordinary: ['run', '--config', 'cfg-a.json', 'script-a.ts', 'x', '2'],
-        program: ['run', '--config', 'cfg-a.json', 'script-b.ts', 'x', '2'],
-      ),
-      (
-        command: 'bun',
-        base: ['run', '--preload', 'setup-a.ts', 'script-a.ts', 'x', '1'],
-        ordinary: ['run', '--preload', 'setup-a.ts', 'script-a.ts', 'x', '2'],
-        program: ['run', '--preload', 'setup-a.ts', 'script-b.ts', 'x', '2'],
-      ),
-      // The mode counts: a module flag is not the positional script.
-      (
-        command: 'python3',
-        base: ['-m', 'mod-a', 'x', '1'],
-        ordinary: ['-m', 'mod-a', 'x', '2'],
-        program: ['mod-a', 'x', '2'],
-      ),
-      (
-        command: 'uvx',
-        base: ['--from', 'src-a'],
-        ordinary: ['--from=src-a'],
-        program: ['src-a'],
-      ),
-      // The subcommand is part of the identity: exec is not dlx.
-      (
-        command: 'pnpm',
-        base: ['exec', 'pkg-a', 'x', '1'],
-        ordinary: ['exec', 'pkg-a', 'x', '2'],
-        program: ['dlx', 'pkg-a', 'x', '2'],
-      ),
-      (
-        command: 'bun',
-        base: ['run', 'cli', 'x', '1'],
-        ordinary: ['run', 'cli', 'x', '2'],
-        program: ['--bun', 'run', 'cli', 'x', '2'],
-      ),
-    ];
-
-    McpServerConfig stored(String name) => McpServerConfig.fromJson(
-      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
-                  as Map)['mcpServers']
-              as Map)[name]
-          as Map<String, dynamic>,
-    );
-
-    for (var i = 0; i < rows.length; i++) {
-      final row = rows[i];
-      final name = 'cli-$i';
-      final reason = 'row $i ${row.command} ${row.base}';
-      Map<String, dynamic> config(List<String> args, {bool secret = false}) => {
-        'name': name,
-        'transport': 'stdio',
-        'authType': 'none',
-        'command': row.command,
-        'args': args,
-        if (secret)
-          '_secretMutations': {
-            'secret_env': {'API_TOKEN': 'value-1'},
-          },
-      };
-
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: config(row.base, secret: true),
-      );
-      expect(stored(name).secretEnv, contains('API_TOKEN'), reason: reason);
-
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: config(row.ordinary),
-      );
-      expect(
-        stored(name).secretEnv,
-        contains('API_TOKEN'),
-        reason: 'ordinary change keeps secrets: $reason',
-      );
-
-      await runtime.inspectMcpDraft(
-        scope: 'global',
-        serverName: name,
-        draftConfig: config(row.ordinary),
-      );
-      expect(
-        manager.environment?['API_TOKEN'],
-        'value-1',
-        reason: 'Test keeps secrets for the same program: $reason',
-      );
-
-      await runtime.inspectMcpDraft(
-        scope: 'global',
-        serverName: name,
-        draftConfig: config(row.program),
-      );
-      expect(
-        manager.environment,
-        isEmpty,
-        reason: 'Test drops secrets for another program: $reason',
-      );
-
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: config(row.program),
-      );
-      expect(
-        stored(name).secretEnv,
-        isEmpty,
-        reason: 'Save drops secrets for another program: $reason',
-      );
-    }
-
-    // When the program cannot be determined with certainty the identity is
-    // the whole argument list: any change drops the secrets.
-    final wholeRows =
-        <({String command, List<String> base, List<String> ordinary, List<String> program})>[
-      (
-        command: 'node',
-        base: ['--custom-opt', 'value-a', 'script-a.js', 'x', '1'],
-        ordinary: ['--custom-opt', 'value-a', 'script-a.js', 'x', '2'],
-        program: ['--custom-opt', 'value-a', 'script-b.js', 'x', '2'],
-      ),
-      (
-        command: 'pnpm',
-        base: ['--package', 'pkg-a', 'dlx', 'cmd-a', 'x', '1'],
-        ordinary: ['--package', 'pkg-a', 'dlx', 'cmd-a', 'x', '2'],
-        program: ['--package', 'pkg-a', 'dlx', 'cmd-b', 'x', '2'],
-      ),
-      (
-        command: 'npm',
-        base: ['run', 'script-a', 'x', '1'],
-        ordinary: ['run', 'script-a', 'x', '2'],
-        program: ['run', 'script-b', 'x', '2'],
-      ),
-      (
-        command: 'npx',
-        base: ['--custom', '-y', 'pkg-a', 'x', '1'],
-        ordinary: ['--custom', '-y', 'pkg-a', 'x', '2'],
-        program: ['--custom', '-q', 'pkg-a', 'x', '2'],
-      ),
-      // Eval forms are undetermined: the whole argument list is identity.
-      (
-        command: 'node',
-        base: ['-e', 'code-a', 'x', '1'],
-        ordinary: ['-e', 'code-a', 'x', '2'],
-        program: ['-e', 'code-b', 'x', '2'],
-      ),
-      (
-        command: 'deno',
-        base: ['eval', '--ext=ts', 'code-a', 'x', '1'],
-        ordinary: ['eval', '--ext=ts', 'code-a', 'x', '2'],
-        program: ['eval', '--ext=ts', 'code-b', 'x', '2'],
-      ),
-    ];
-    for (var i = 0; i < wholeRows.length; i++) {
-      final row = wholeRows[i];
-      final name = 'cli-w-$i';
-      final reason = 'whole-list row $i ${row.command} ${row.base}';
-      Map<String, dynamic> config(List<String> args, {bool secret = false}) => {
-        'name': name,
-        'transport': 'stdio',
-        'authType': 'none',
-        'command': row.command,
-        'args': args,
-        if (secret)
-          '_secretMutations': {
-            'secret_env': {'API_TOKEN': 'value-1'},
-          },
-      };
-
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: config(row.base, secret: true),
-      );
-      expect(stored(name).secretEnv, contains('API_TOKEN'), reason: reason);
-
-      // Any change at all drops the secrets for these forms.
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: config(row.ordinary),
-      );
-      expect(
-        stored(name).secretEnv,
-        isEmpty,
-        reason: 'ordinary change drops secrets: $reason',
-      );
-
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: config(row.base, secret: true),
-      );
-      await runtime.inspectMcpDraft(
-        scope: 'global',
-        serverName: name,
-        draftConfig: config(row.base),
-      );
-      expect(
-        manager.environment?['API_TOKEN'],
-        'value-1',
-        reason: 'Test keeps secrets for identical arguments: $reason',
-      );
-      await runtime.inspectMcpDraft(
-        scope: 'global',
-        serverName: name,
-        draftConfig: config(row.program),
-      );
-      expect(
-        manager.environment,
-        isEmpty,
-        reason: 'Test drops secrets for changed arguments: $reason',
-      );
-      await runtime.saveMcpServer(
-        scope: 'global',
-        config: config(row.program),
-      );
-      expect(
-        stored(name).secretEnv,
-        isEmpty,
-        reason: 'Save drops secrets for changed arguments: $reason',
-      );
-    }
   });
 
   test('Save keeps a stored secret argument through an ordinary Advanced '
@@ -855,21 +478,21 @@ void main() {
           'cli': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key', '<secret>', '--token', '<secret>'],
             'secretArgs': {'2': apiRef, '4': tokenRef},
           },
           'repeat': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key', '<secret>', '--api-key', '<secret>'],
             'secretArgs': {'2': firstRef, '4': secondRef},
           },
           'positional': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '<secret>'],
             'secretArgs': {'1': positionalRef},
           },
@@ -893,7 +516,7 @@ void main() {
       'name': name,
       'transport': 'stdio',
       'authType': 'none',
-      'command': 'node',
+      'command': 'myserver',
       'args': args,
     };
 
@@ -1001,7 +624,10 @@ void main() {
     await expectLater(
       runtime.saveMcpServer(
         scope: 'global',
-        config: draft('program', ['other.js', '--api-key', '<secret>']),
+        config: {
+          ...draft('program', ['other.js', '--api-key', '<secret>']),
+          'command': 'node',
+        },
       ),
       throwsA(
         isA<FormatException>().having(
@@ -1018,7 +644,10 @@ void main() {
     );
     await runtime.saveMcpServer(
       scope: 'global',
-      config: draft('program', ['other.js', '--api-key', 'fresh-value']),
+      config: {
+        ...draft('program', ['other.js', '--api-key', 'fresh-value']),
+        'command': 'node',
+      },
     );
     final changed = stored('program');
     expect(secrets.resolve(programRef), isNull);
@@ -1056,7 +685,7 @@ void main() {
           'cli': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key', '<secret>'],
             'secretArgs': {'2': ref},
           },
@@ -1070,7 +699,7 @@ void main() {
       draftConfig: {
         'transport': 'stdio',
         'authType': 'none',
-        'command': 'node',
+        'command': 'myserver',
         'args': ['server.js', '--api-key', '<secret>'],
       },
     );
@@ -1089,8 +718,8 @@ void main() {
         draftConfig: {
           'transport': 'stdio',
           'authType': 'none',
-          'command': 'node',
-          'args': ['other.js', '--api-key', '<secret>'],
+          'command': 'other-server',
+          'args': ['server.js', '--api-key', '<secret>'],
         },
       ),
       throwsFormatException,
@@ -1108,7 +737,7 @@ void main() {
         draftConfig: {
           'transport': 'stdio',
           'authType': 'none',
-          'command': 'node',
+          'command': 'myserver',
           'args': ['server.js', '--api-key', '<secret>'],
         },
       ),
@@ -1128,7 +757,7 @@ void main() {
       draftConfig: {
         'transport': 'stdio',
         'authType': 'none',
-        'command': 'node',
+        'command': 'myserver',
         'args': ['server.js', '--api-key', 'typed-value'],
       },
     );
@@ -1158,21 +787,21 @@ void main() {
           'cli': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key', '<secret>'],
             'secretArgs': {'2': apiRef},
           },
           'repeat': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key=<secret>', '--api-key', '<secret>'],
             'secretArgs': {'1': firstRef, '3': secondRef},
           },
           'prefix': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key', '<secret>'],
             'secretArgs': {'2': prefixRef},
           },
@@ -1189,7 +818,7 @@ void main() {
       'name': name,
       'transport': 'stdio',
       'authType': 'none',
-      'command': 'node',
+      'command': 'myserver',
       'args': args,
     };
 
@@ -1610,14 +1239,14 @@ void main() {
           'steal': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--verbose', '--api-key=<secret>'],
             'secretArgs': {'2': stealRef},
           },
           'positional': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key=<secret>'],
             'secretArgs': {'1': positionalRef},
           },
@@ -1634,7 +1263,7 @@ void main() {
       'name': name,
       'transport': 'stdio',
       'authType': 'none',
-      'command': 'node',
+      'command': 'myserver',
       'args': args,
     };
 
@@ -1703,7 +1332,7 @@ void main() {
     await settings.saveUserMcpConfigDocument({
       'mcpServers': {
         'cli': {
-          'command': 'node',
+          'command': 'myserver',
           'args': [
             'server.js',
             '--api-key',
@@ -1744,7 +1373,7 @@ void main() {
           'cli': {
             'transport': 'stdio',
             'authType': 'none',
-            'command': 'node',
+            'command': 'myserver',
             'args': ['server.js', '--api-key=<secret>'],
             'secretArgs': {'1': ref},
           },
@@ -1768,7 +1397,7 @@ void main() {
       draftConfig: {
         'transport': 'stdio',
         'authType': 'none',
-        'command': 'node',
+        'command': 'myserver',
         'args': edited,
       },
     );
@@ -1783,7 +1412,7 @@ void main() {
         'name': 'cli',
         'transport': 'stdio',
         'authType': 'none',
-        'command': 'node',
+        'command': 'myserver',
         'args': edited,
       },
     );
@@ -1799,70 +1428,93 @@ void main() {
     expect(raw, isNot(contains('api-value')));
   });
 
-  test('a nested launcher behind a launcher makes the whole list the '
-      'identity', () async {
+  test(
+    'adjacent credential flags never leave the second value in settings',
+    () async {
+      final args = [
+        'server.js',
+        '--token',
+        '--api-key',
+        'adjacent-canary-value',
+      ];
+      final draft = McpServerConfig(
+        name: 'cli',
+        command: 'node',
+        transport: McpTransportType.stdio,
+        args: args,
+      );
+      expect(redactMcpSecretArgumentValues(args), [
+        'server.js',
+        '--token',
+        '--api-key',
+        '<secret>',
+      ]);
+      await settings.saveUserMcpConfigDocument(
+        settings.encodeMcpServersDocument([draft]),
+      );
+      final raw = await File('${home.path}/mcp_config.json').readAsString();
+      expect(raw, isNot(contains('adjacent-canary-value')));
+      final server = (await settings.readUserMcpServers()).single;
+      expect(server.secretArgs.keys, [3]);
+      expect(settings.resolveArguments(server), args);
+    },
+  );
+
+  test('launcher edits require the key again, but description edits keep it', () async {
     final manager = _CapturingMcpRuntimeManager();
     final runtime = LocalWorkspaceRuntimeService(
       sanadHomePath: home.path,
       mcpRuntimeManager: manager,
     );
-    final secrets = McpSecretStore(homeDirectoryPath: home.path);
-    final ref = await secrets.put('nested-value');
-    await File('${home.path}/mcp_config.json').writeAsString(
-      jsonEncode({
-        'mcpServers': {
-          'nested': {
-            'transport': 'stdio',
-            'authType': 'none',
-            'command': 'npx',
-            'args': ['-y', 'pkg-a', 'node', 'script-a.js', '--api-key', '<secret>'],
-            'secretArgs': {'5': ref},
-          },
-        },
-      }),
-    );
-    McpServerConfig stored() => McpServerConfig.fromJson(
-      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
-                  as Map)['mcpServers']
-              as Map)['nested']
-          as Map<String, dynamic>,
-    );
-    Map<String, dynamic> draft(String script) => {
-      'name': 'nested',
-      'transport': 'stdio',
-      'authType': 'none',
-      'command': 'npx',
-      'args': ['-y', 'pkg-a', 'node', script, '--api-key', '<secret>'],
-    };
-    await runtime.inspectMcpDraft(
-      serverName: 'nested',
-      scope: 'global',
-      draftConfig: draft('script-a.js'),
-    );
-    expect(settings.resolveArguments(manager.capturedConfig!), [
-      '-y',
-      'pkg-a',
-      'node',
-      'script-a.js',
-      '--api-key',
-      'nested-value',
-    ]);
-    manager.capturedConfig = null;
-    await expectLater(
-      runtime.inspectMcpDraft(
-        serverName: 'nested',
-        scope: 'global',
-        draftConfig: draft('script-b.js'),
-      ),
-      throwsFormatException,
-    );
-    expect(manager.capturedConfig, isNull);
-    await expectLater(
-      runtime.saveMcpServer(scope: 'global', config: draft('script-b.js')),
-      throwsFormatException,
-    );
-    expect(stored().secretArgs, {5: ref});
-    expect(secrets.resolve(ref), 'nested-value');
+    final rows = <(String, List<String>, List<String>)>[
+      ('npx', ['tsx', 'first.ts'], ['tsx', 'second.ts']),
+      ('npx', ['node', 'first.js'], ['node', 'second.js']),
+      ('npx', ['node@22', 'first.js'], ['node@22', 'second.js']),
+      ('npx', ['-y', 'pkg@1', '--port', '1'], ['-y', 'pkg@1', '--port', '2']),
+      ('npx', ['pkg@1'], ['pkg@2']),
+      ('uvx', ['pkg', 'one'], ['pkg', 'two']),
+      ('bunx', ['pkg', 'one'], ['pkg', 'two']),
+      ('pnpm', ['dlx', 'pkg', 'one'], ['dlx', 'pkg', 'two']),
+      ('node', ['server.js', 'one'], ['server.js', 'two']),
+      ('python3.12', ['-m', 'server', 'one'], ['-m', 'server', 'two']),
+    ];
+    for (final (index, (command, original, changed)) in rows.indexed) {
+      final name = 'launcher-$index';
+      final value = 'launcher-canary-$index';
+      Map<String, dynamic> draft(List<String> args, {String? description, String key = '<secret>'}) => {
+        'name': name,
+        'description': ?description,
+        'transport': 'stdio',
+        'command': command,
+        'args': [...args, '--api-key', key],
+      };
+      await runtime.saveMcpServer(scope: 'global', config: draft(original, key: value));
+      Future<McpServerConfig> stored() async => (await settings.readUserMcpServers())
+          .singleWhere((server) => server.name == name);
+      final refs = (await stored()).secretArgs;
+      expect(refs, hasLength(1));
+      await runtime.saveMcpServer(scope: 'global', config: draft(original, description: 'Updated'));
+      expect((await stored()).description, 'Updated');
+      expect((await stored()).secretArgs, refs);
+      await runtime.inspectMcpDraft(serverName: name, scope: 'global', draftConfig: draft(original));
+      expect(settings.resolveArguments(manager.capturedConfig!), [...original, '--api-key', value]);
+
+      final refusal = throwsA(isA<McpSecretArgumentRequiredException>().having(
+        (error) => error.message,
+        're-entry message',
+        'A secret value for --api-key is required; enter it again.',
+      ));
+      manager.capturedConfig = null;
+      await expectLater(
+        runtime.inspectMcpDraft(serverName: name, scope: 'global', draftConfig: draft(changed)),
+        refusal,
+        reason: '$command $original',
+      );
+      expect(manager.capturedConfig, isNull);
+      await expectLater(runtime.saveMcpServer(scope: 'global', config: draft(changed)), refusal);
+      expect((await stored()).secretArgs, refs);
+      expect(settings.resolveArguments(await stored()), [...original, '--api-key', value]);
+    }
   });
 
   test('error sanitizing and launch failures never carry argument values',
