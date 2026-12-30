@@ -1254,6 +1254,7 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
                                   executionSnapshot: widget.executionSnapshot,
                                   waitingIndicator: widget.waitingIndicator,
                                   waitingCount: widget.waitingCount,
+                                  showComposerBlur: widget.showComposerBlur,
                                 ),
                               ConversationInputPanel(
                                 onSendMessage: _handleSendMessage,

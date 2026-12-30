@@ -20,6 +20,7 @@ class ConversationStatusBar extends StatelessWidget {
     required this.executionSnapshot,
     this.waitingIndicator,
     this.waitingCount,
+    this.showComposerBlur = true,
   });
 
   final ValueListenable<DateTime> clock;
@@ -28,6 +29,10 @@ class ConversationStatusBar extends StatelessWidget {
   final SessionExecutionSnapshot? executionSnapshot;
   final Widget? waitingIndicator;
   final int? waitingCount;
+
+  /// Mirrors the composer's blur setting so the bar shares the composer's
+  /// material, solid exactly when the composer is.
+  final bool showComposerBlur;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +46,7 @@ class ConversationStatusBar extends StatelessWidget {
         showActivity: activityEligible,
         waitingIndicator: waitingIndicator,
         waitingCount: waitingCount,
+        showComposerBlur: showComposerBlur,
         activity: resolveCurrentActivity(
           messages,
           activityEligible: activityEligible,

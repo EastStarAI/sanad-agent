@@ -586,4 +586,95 @@ void main() {
       );
     });
   });
+
+  group('staged runtime start recovery', () {
+    Future<(Directory, Directory)> stageWindowsRuntime() async {
+      final archive = archiveWith('windows-x64', {
+        'sanad_whisper.dll': 'shim',
+        'sherpa/onnxruntime.dll': 'onnx',
+      });
+      final manifest = await manifestFor(
+        archive,
+        platform: 'windows',
+        architecture: 'x64',
+      );
+      await AgentRuntimeBundle(
+        client: MockClient(
+          (request) async => http.Response.bytes(archive.readAsBytesSync(), 200),
+        ),
+        operatingSystem: 'windows',
+        architecture: 'x64',
+      ).refresh(manifest: manifest, executablePath: executable.path);
+      final nativeRoot = Directory('${installDir.path}/native');
+      final live = Directory('${nativeRoot.path}/windows-x64')
+        ..createSync(recursive: true);
+      File('${live.path}/sanad_whisper.dll').writeAsStringSync('old');
+      return (nativeRoot, live);
+    }
+
+    test('start recovery restores a rollback runtime when live is missing',
+        () async {
+      final (nativeRoot, live) = await stageWindowsRuntime();
+      final rollback = Directory('${nativeRoot.path}/windows-x64.rollback')
+        ..createSync(recursive: true);
+      File('${rollback.path}/sanad_whisper.dll').writeAsStringSync('recovered');
+      if (live.existsSync()) live.deleteSync(recursive: true);
+      await NativeRuntimeInstall.record(
+        nativeRoot,
+        NativeRuntimeInstall.layoutRejected,
+      );
+
+      final recovered = await AgentRuntimeBundle.recoverStagedRuntime(
+        executablePath: executable.path,
+        operatingSystem: 'windows',
+        architecture: 'x64',
+      );
+
+      expect(recovered, isTrue);
+      expect(
+        File('${live.path}/sanad_whisper.dll').readAsStringSync(),
+        'recovered',
+      );
+      expect(rollback.existsSync(), isFalse);
+      expect(
+        Directory('${nativeRoot.path}/windows-x64.staged').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('${nativeRoot.path}/windows-x64.staged/sanad_whisper.dll')
+            .readAsStringSync(),
+        'shim',
+      );
+    });
+
+    test('start recovery never installs or deletes a staged runtime', () async {
+      final (nativeRoot, live) = await stageWindowsRuntime();
+      await NativeRuntimeInstall.record(
+        nativeRoot,
+        NativeRuntimeInstall.layoutRejected,
+      );
+
+      final recovered = await AgentRuntimeBundle.recoverStagedRuntime(
+        executablePath: executable.path,
+        operatingSystem: 'windows',
+        architecture: 'x64',
+      );
+
+      expect(recovered, isFalse);
+      expect(File('${live.path}/sanad_whisper.dll').readAsStringSync(), 'old');
+      expect(
+        Directory('${nativeRoot.path}/windows-x64.staged').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('${nativeRoot.path}/windows-x64.staged/sanad_whisper.dll')
+            .readAsStringSync(),
+        'shim',
+      );
+      expect(
+        NativeRuntimeInstall.read(nativeRoot),
+        NativeRuntimeInstall.layoutRejected,
+      );
+    });
+  });
 }
