@@ -5,8 +5,8 @@
 /// when it is busy — and never a mid-turn steer.
 ///
 /// The distinction is not cosmetic. A steered event never commits a root user
-/// message row for its request identity, so `ScheduleRunObserver` can neither
-/// anchor nor terminalize the run: the row would stay `running` forever with
+/// message row for its request identity, so the run could neither anchor nor
+/// terminalize: the row would stay `running` forever with
 /// `session_id`, `message_id`, and `duration_ms` NULL, and the run history could
 /// never show an outcome or an "Open conversation" position.
 ///
@@ -49,6 +49,12 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
+import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
@@ -90,6 +96,20 @@ class _GatedAdapter implements LLMAdapter {
 
   @override
   Future<List<ModelOption>> getAvailableModels() async => const [];
+}
+
+class _Presence implements NotificationTargetPresence {
+  @override
+  bool isInstanceAttached(String clientInstanceId) => true;
+}
+
+class _RecordingTimer implements NotificationTimer {
+  _RecordingTimer(this.onFire);
+
+  final void Function() onFire;
+
+  @override
+  void cancel() {}
 }
 
 class _NoopMcpRuntimeManager extends McpRuntimeManager {
@@ -500,6 +520,164 @@ void main() {
       expect(run.sessionId, sessionId);
       expect(run.messageId, isNotNull);
       expect(run.durationMs, isNotNull);
+    });
+
+    group('Stop closes the carried scheduled run silently', () {
+      late List<NotificationInstructionMessage> instructions;
+
+      List<String> kinds() => [
+        for (final i in instructions.where(
+          (i) => i.eventType == 'notification.dispatch',
+        ))
+          (i.payload[NotificationWire.payloadKey] as Map<String, dynamic>)['kind']
+              .toString(),
+      ];
+
+      void registerProducer() {
+        instructions = [];
+        getIt.registerSingleton<WorkNotificationProducer>(
+          WorkNotificationProducer(
+            dispatcher: NotificationDispatcher(
+              sink: instructions.add,
+              presence: _Presence(),
+              profiles: ClientInstanceProfiles(),
+              timerFactory: (delay, onFire) => _RecordingTimer(onFire),
+              now: () => DateTime.utc(2026, 12, 30, 10),
+              notificationsEnabled: (_) => true,
+            ),
+            hasQueuedEvents: (_) => false,
+            isSessionBusy: (sessionId) => orchestrator.isSessionBusy(sessionId),
+            hasRunningBackgroundTasks: (_) => false,
+            hasPendingBackgroundDelivery: (_) => false,
+            hasOpenRunWork: (s, r) =>
+                hasOpenRunWorkFor(runtime.backgroundTasks, s, r),
+            onScheduledRunTerminal:
+                ({
+                  required String sessionId,
+                  required String scheduleId,
+                  required String runId,
+                  required bool succeeded,
+                }) => terminalizeScheduledRunRow(
+                  persisted: runtime,
+                  recorder: scheduler.runRecorder,
+                  sessionId: sessionId,
+                  scheduleId: scheduleId,
+                  runId: runId,
+                  succeeded: succeeded,
+                ),
+          ),
+        );
+      }
+
+      test('Stop on the run own turn, then a new message at once', () async {
+        registerProducer();
+        final schedule = scheduler.createSchedule(
+          task: 'Summarise the open items',
+          sessionId: sessionId,
+          definition: ScheduleDefinition(
+            kind: ScheduleKind.daily,
+            zone: 'Z',
+            atTime: '09:00',
+          ),
+        );
+        adapter.holdFirstTurn = Completer<void>();
+        scheduler.executeTaskForTesting(schedule);
+        await waitFor(
+          () => dispatchedEvents.isNotEmpty,
+          reason: 'the schedule must dispatch an event',
+        );
+        // Admission is not awaited: the gated turn it starts stays active.
+        unawaited(orchestrator.handleEvent(dispatchedEvents.single));
+        await waitFor(
+          () => adapter.calls == 1,
+          reason: 'the scheduled turn must reach the adapter',
+        );
+
+        await orchestrator.requestStop(sessionId);
+
+        // A new message at once: its turn starts while the stopped turn
+        // has not finished unwinding yet.
+        unawaited(
+          orchestrator.handleEvent(
+            GatewayEvent(
+              sessionId: sessionId,
+              platformId: 'cli_client',
+              type: 'message',
+              message: Message(role: MessageRole.user, content: 'Next work'),
+              runId: 'req-after-stop',
+              metadata: {
+                'payload': {
+                  'session_id': sessionId,
+                  'request_id': 'req-after-stop',
+                },
+              },
+            ),
+          ),
+        );
+        await waitFor(
+          () => adapter.calls == 2,
+          reason: 'the new turn must start at once after Stop',
+        );
+
+        // Let the stopped turn unwind now, beside the active new turn.
+        adapter.holdFirstTurn!.complete();
+        await waitFor(
+          () => runRowOf(schedule.id).status.isTerminal,
+          reason: 'Stop must close the carried run, not leave it running',
+        );
+        expect(runRowOf(schedule.id).status, ScheduledTaskRunStatus.succeeded);
+        expect(
+          kinds().where((k) => k == 'scheduled_result' || k == 'failed'),
+          isEmpty,
+          reason: 'a stopped run notifies nothing',
+        );
+
+        await waitFor(
+          () =>
+              runtime.workItems.findByRequestId(sessionId, 'req-after-stop')?.state ==
+              SessionWorkState.completed,
+          reason: 'the new turn must complete untouched by the late Stop',
+        );
+      });
+
+      test('Stop on the wake turn closes the run silently', () async {
+        registerProducer();
+        final recorder = scheduler.runRecorder;
+        recorder.startRun(
+          id: 'run-wake',
+          scheduleId: 'sched-wake',
+          runAt: DateTime.now().toUtc().subtract(const Duration(minutes: 1)),
+          trigger: ScheduledTaskRunTrigger.scheduled,
+        );
+        adapter.holdFirstTurn = Completer<void>();
+        final wake = orchestrator.startBackgroundWake(
+          sessionId,
+          'background-wake:task-x',
+          WorkNotificationAttribution.scheduled(
+            scheduleId: 'sched-wake',
+            scheduleRunId: 'run-wake',
+          ),
+        );
+        await waitFor(
+          () => adapter.calls == 1,
+          reason: 'the wake turn must reach the adapter',
+        );
+
+        await orchestrator.requestStop(sessionId);
+        adapter.holdFirstTurn!.complete();
+        await wake;
+
+        await waitFor(
+          () =>
+              sessions.db.scheduledTaskRuns.getRun('run-wake')!.status.isTerminal,
+          reason: 'Stop on the wake turn must close its run',
+        );
+        expect(
+          sessions.db.scheduledTaskRuns.getRun('run-wake')!.status,
+          ScheduledTaskRunStatus.succeeded,
+        );
+        expect(kinds(), isEmpty, reason: 'a stopped wake notifies nothing');
+      });
     });
   });
 }

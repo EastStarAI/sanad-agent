@@ -1303,7 +1303,7 @@ void main() {
           isCompacting: (_) => false,
           hasQueued: (_) => false,
           drainQueue: (_) {},
-          startWake: (_, _) async {},
+          startWake: (_, _, _) async {},
           retryAfterCompaction: (_, _) {},
         );
         delivery.onTaskSettled(
@@ -1413,7 +1413,7 @@ void main() {
         isCompacting: (_) => false,
         hasQueued: (_) => false,
         drainQueue: (_) {},
-        startWake: (_, _) async {},
+        startWake: (_, _, _) async {},
         retryAfterCompaction: (_, _) {},
       );
       final registry = ToolBackgroundRegistry(

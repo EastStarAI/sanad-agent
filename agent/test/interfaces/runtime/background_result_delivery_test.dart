@@ -12,9 +12,16 @@ import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/scheduling/schedule_run_recorder.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/blocked_request_replacement_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_command_outcome_publisher.dart';
@@ -40,6 +47,44 @@ class _RecordingAppender implements MachineEntryAppender {
 
 Future<T> _direct<T>(String sessionId, Future<T> Function() action) => action();
 
+/// The running-turn queue delivery writes into: entries land only when the
+/// test flushes, like a turn reaching its next safe point.
+class _ActiveQueue implements MachineEntryTurnQueue {
+  final List<void Function()> _pending = [];
+
+  @override
+  bool get hasPendingMachineEntries => _pending.isNotEmpty;
+
+  @override
+  void queueMachineEntry(Message message, {void Function()? onAppended}) {
+    if (onAppended != null) _pending.add(onAppended);
+  }
+
+  @override
+  Future<int> flushPendingMachineEntries() async {
+    final pending = List.of(_pending);
+    _pending.clear();
+    for (final run in pending) {
+      run();
+    }
+    return pending.length;
+  }
+}
+
+class _RecordingTimer implements NotificationTimer {
+  _RecordingTimer(this.onFire);
+
+  final void Function() onFire;
+
+  @override
+  void cancel() {}
+}
+
+class _Presence implements NotificationTargetPresence {
+  @override
+  bool isInstanceAttached(String clientInstanceId) => true;
+}
+
 void main() {
   const sessionId = 'session-252cd';
   late AgentStateDatabase state;
@@ -52,6 +97,9 @@ void main() {
   late List<String> wakes;
   late Map<String, void Function()> compactionRetries;
   late List<CanonicalEvent> published;
+  late List<String> settledNotifications;
+  late List<WorkNotificationAttribution> settledAttributions;
+  late List<WorkNotificationAttribution> wakeAttributions;
   late BackgroundResultDeliveryService delivery;
   late int serializationRuns;
   void Function()? onWake;
@@ -72,6 +120,9 @@ void main() {
     wakes = [];
     compactionRetries = {};
     published = [];
+    settledNotifications = [];
+    settledAttributions = [];
+    wakeAttributions = [];
     onWake = null;
     delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
@@ -85,13 +136,44 @@ void main() {
       isCompacting: (_) => compacting,
       hasQueued: (_) => queued,
       drainQueue: drains.add,
-      startWake: (session, wakeId) async {
+      startWake: (session, wakeId, attribution) async {
         onWake?.call();
         wakes.add(wakeId);
+        wakeAttributions.add(attribution);
       },
       retryAfterCompaction: (session, retry) =>
           compactionRetries[session] = retry,
       publishFamilyEvent: published.add,
+      onTaskSettledNotification:
+          ({
+            required String sessionId,
+            required String taskId,
+            required WorkNotificationAttribution attribution,
+          }) {
+            settledNotifications.add('$sessionId:$taskId');
+            settledAttributions.add(attribution);
+          },
+      onScheduledRunClose:
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+            required ScheduledRunCloseReason reason,
+            String? activeTurnRunId,
+          }) {
+            // Delivery-focused harness: the close table itself is proven
+            // in the producer group below; here only rule 2 is mirrored so
+            // a wake-carried run stays open.
+            if (activeTurnRunId == runId) return;
+            terminalizeScheduledRunRow(
+              persisted: persisted,
+              recorder: ScheduleRunRecorder(db: SessionDB.fromState(state)),
+              sessionId: sessionId,
+              scheduleId: scheduleId,
+              runId: runId,
+              succeeded: true,
+            );
+          },
     );
   });
 
@@ -101,6 +183,7 @@ void main() {
     String taskId, {
     String toolName = 'shell',
     Map<String, dynamic> arguments = const {'command': 'echo hi'},
+    WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
   }) => BackgroundToolTask(
     taskId: taskId,
     sessionId: sessionId,
@@ -113,7 +196,9 @@ void main() {
       runId: 'run-1',
       workItemId: 'work-1',
       generation: 1,
+      attribution: attribution,
     ),
+    attribution: attribution,
     startedAt: DateTime.utc(2026, 12, 23),
     arguments: arguments,
   );
@@ -123,6 +208,7 @@ void main() {
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.done,
     String toolName = 'shell',
     String? cancelReason,
+    WorkNotificationAttribution? attribution,
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
@@ -134,6 +220,7 @@ void main() {
         generation: 1,
         status: status,
         cancelReason: cancelReason,
+        attribution: attribution,
         movedAt: DateTime.utc(2026, 12, 23),
         createdAt: DateTime.utc(2026, 12, 23),
         updatedAt: DateTime.utc(2026, 12, 23),
@@ -529,7 +616,7 @@ void main() {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, wakeId) async => restartedWakes.add(wakeId),
+      startWake: (_, wakeId, _) async => restartedWakes.add(wakeId),
       retryAfterCompaction: (_, _) {},
     );
     restarted.onTaskSettled(
@@ -813,6 +900,361 @@ void main() {
       'background:task-done',
     ]);
     expect(wakes, ['background-wake:task-done']);
+  });
+
+  test('settlement and wake carry the originating work attribution', () async {
+    insertTask('task-cli');
+    delivery.onTaskSettled(
+      task('task-cli', attribution: WorkNotificationAttribution.cli),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await delivery.retry(sessionId);
+
+    expect(settledAttributions, hasLength(1));
+    expect(settledAttributions.single.isCli, isTrue);
+    expect(wakes, ['background-wake:task-cli']);
+    expect(wakeAttributions, hasLength(1));
+    expect(wakeAttributions.single.isCli, isTrue);
+  });
+
+  group('scheduled run covered by another turn', () {
+    final scheduledRun = WorkNotificationAttribution.scheduled(
+      scheduleId: 'sched-1',
+      scheduleRunId: 'run-x',
+    );
+
+    void startScheduledRun() {
+      ScheduleRunRecorder(db: SessionDB.fromState(state)).startRun(
+        id: 'run-x',
+        scheduleId: 'sched-1',
+        runAt: DateTime.utc(2026, 12, 23),
+        trigger: ScheduledTaskRunTrigger.scheduled,
+      );
+    }
+
+    ScheduledTaskRunStatus runStatus() =>
+        SessionDB.fromState(state).scheduledTaskRuns.getRun('run-x')!.status;
+
+    test('result inside a queued turn closes the run silently', () async {
+      startScheduledRun();
+      insertTask('task-x', attribution: scheduledRun);
+      queued = true;
+      delivery.onTaskSettled(
+        task('task-x', attribution: scheduledRun),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await delivery.retry(sessionId);
+
+      expect(wakes, isEmpty);
+      expect(drains, [sessionId]);
+      expect(runStatus(), ScheduledTaskRunStatus.succeeded);
+    });
+
+    test('a user-stopped task without a wake closes the run silently', () async {
+      startScheduledRun();
+      insertTask(
+        'task-x',
+        status: BackgroundToolTaskStatus.cancelled,
+        cancelReason: 'userStop',
+        attribution: scheduledRun,
+      );
+      final stopped = task('task-x', attribution: scheduledRun);
+      await stopped.cancellationScope.cancel(
+        reason: RunCancellationReason.userStop,
+      );
+      delivery.onTaskSettled(
+        stopped,
+        ToolExecutionResult.text('cancelled', isError: true),
+        BackgroundToolTaskStatus.cancelled,
+      );
+      await delivery.retry(sessionId);
+
+      expect(wakes, isEmpty);
+      expect(runStatus(), ScheduledTaskRunStatus.succeeded);
+    });
+
+    test('a wake carrying the run leaves it for the turn-end decision', () async {
+      startScheduledRun();
+      insertTask('task-x', attribution: scheduledRun);
+      delivery.onTaskSettled(
+        task('task-x', attribution: scheduledRun),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await delivery.retry(sessionId);
+
+      expect(wakes, ['background-wake:task-x']);
+      expect(wakeAttributions.single.scheduleRunId, 'run-x');
+      expect(runStatus(), ScheduledTaskRunStatus.running);
+    });
+  });
+
+  group('scheduled run close table through real delivery + producer', () {
+    final scheduled = WorkNotificationAttribution.scheduled(
+      scheduleId: 'sched-1',
+      scheduleRunId: 'run-x',
+    );
+    late ScheduleRunRecorder recorder;
+    late WorkNotificationProducer producer;
+    late BackgroundResultDeliveryService realDelivery;
+    late _ActiveQueue activeQueue;
+    late bool turnActive;
+    late List<NotificationInstructionMessage> instructions;
+
+    List<String> kinds() => [
+      for (final i in instructions.where(
+        (i) => i.eventType == 'notification.dispatch',
+      ))
+        (i.payload[NotificationWire.payloadKey] as Map<String, dynamic>)['kind']
+            .toString(),
+    ];
+
+    ScheduledTaskRunStatus status() =>
+        SessionDB.fromState(state).scheduledTaskRuns.getRun('run-x')!.status;
+
+    void startTurn(WorkNotificationAttribution attribution) =>
+        producer.onTurnStarted(sessionId: sessionId, attribution: attribution);
+
+    void endTurn(
+      WorkNotificationAttribution attribution,
+      WorkNotificationOutcome outcome,
+    ) => producer.onTurnEnded(
+      sessionId: sessionId,
+      requestId: 'run-x',
+      outcome: outcome,
+      attribution: attribution,
+    );
+
+    setUp(() {
+      recorder = ScheduleRunRecorder(db: SessionDB.fromState(state));
+      recorder.startRun(
+        id: 'run-x',
+        scheduleId: 'sched-1',
+        runAt: DateTime.now().toUtc().subtract(const Duration(minutes: 1)),
+        trigger: ScheduledTaskRunTrigger.scheduled,
+      );
+      instructions = [];
+      activeQueue = _ActiveQueue();
+      turnActive = false;
+      producer = WorkNotificationProducer(
+        dispatcher: NotificationDispatcher(
+          sink: instructions.add,
+          presence: _Presence(),
+          profiles: ClientInstanceProfiles(),
+          timerFactory: (delay, onFire) => _RecordingTimer(onFire),
+          now: () => DateTime.utc(2026, 12, 30, 10),
+          notificationsEnabled: (_) => true,
+        ),
+        hasQueuedEvents: (_) => false,
+        isSessionBusy: (_) => turnActive,
+        hasRunningBackgroundTasks: (_) => false,
+        hasPendingBackgroundDelivery: (_) => false,
+        hasOpenRunWork: (s, r) =>
+            hasOpenRunWorkFor(persisted.backgroundTasks, s, r),
+        onScheduledRunTerminal:
+            ({
+              required String sessionId,
+              required String scheduleId,
+              required String runId,
+              required bool succeeded,
+            }) => terminalizeScheduledRunRow(
+              persisted: persisted,
+              recorder: recorder,
+              sessionId: sessionId,
+              scheduleId: scheduleId,
+              runId: runId,
+              succeeded: succeeded,
+            ),
+      );
+      realDelivery = BackgroundResultDeliveryService(
+        repository: () => persisted.backgroundTasks,
+        serializeOperation: _direct,
+        runnerFor: (_) => fresh,
+        activeRunnerFor: (_) => turnActive ? activeQueue : null,
+        isSessionBusy: (_) => turnActive,
+        isCompacting: (_) => false,
+        hasQueued: (_) => false,
+        drainQueue: (_) {},
+        startWake: (session, wakeId, attribution) async {
+          wakes.add(wakeId);
+        },
+        retryAfterCompaction: (_, _) {},
+        onScheduledRunClose:
+            ({
+              required String sessionId,
+              required String scheduleId,
+              required String runId,
+              required ScheduledRunCloseReason reason,
+              String? activeTurnRunId,
+            }) => producer.closeScheduledRun(
+              sessionId: sessionId,
+              scheduleId: scheduleId,
+              runId: runId,
+              reason: reason,
+              activeTurnRunId: activeTurnRunId,
+            ),
+      );
+    });
+
+    test('quick command ends during its own turn: decided at that end', () async {
+      startTurn(scheduled);
+      turnActive = true;
+      insertTask('task-x', attribution: scheduled);
+      realDelivery.onTaskSettled(
+        task('task-x', attribution: scheduled),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await realDelivery.retry(sessionId);
+      await activeQueue.flushPendingMachineEntries();
+
+      expect(kinds(), isEmpty, reason: 'covered must defer to the own turn');
+      expect(status(), ScheduledTaskRunStatus.running);
+
+      endTurn(scheduled, WorkNotificationOutcome.completed);
+      expect(kinds(), ['scheduled_result']);
+      expect(status(), ScheduledTaskRunStatus.succeeded);
+    });
+
+    test('first command stopped while second runs: one at the real end', () async {
+      startTurn(scheduled);
+      turnActive = true;
+      insertTask(
+        'task-1',
+        status: BackgroundToolTaskStatus.cancelled,
+        cancelReason: 'userStop',
+        attribution: scheduled,
+      );
+      insertTask('task-2', attribution: scheduled);
+      final stopped = task('task-1', attribution: scheduled);
+      await stopped.cancellationScope.cancel(
+        reason: RunCancellationReason.userStop,
+      );
+      realDelivery.onTaskSettled(
+        stopped,
+        ToolExecutionResult.text('cancelled', isError: true),
+        BackgroundToolTaskStatus.cancelled,
+      );
+      await realDelivery.retry(sessionId);
+      await activeQueue.flushPendingMachineEntries();
+
+      expect(kinds(), isEmpty, reason: 'task-2 still open defers');
+      expect(status(), ScheduledTaskRunStatus.running);
+      endTurn(scheduled, WorkNotificationOutcome.completed);
+      expect(kinds(), isEmpty, reason: 'own turn end still defers to task-2');
+
+      turnActive = false;
+      realDelivery.onTaskSettled(
+        task('task-2', attribution: scheduled),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await realDelivery.retry(sessionId);
+      expect(wakes, ['background-wake:task-2']);
+      expect(kinds(), isEmpty, reason: 'wake-carried run waits for its turn');
+
+      startTurn(scheduled);
+      endTurn(scheduled, WorkNotificationOutcome.completed);
+      expect(kinds(), ['scheduled_result']);
+      expect(status(), ScheduledTaskRunStatus.succeeded);
+    });
+
+    for (final finishedFirst in [true, false]) {
+      test(
+        'idle batch finished + user-stopped, ${finishedFirst ? 'finished' : 'stopped'} first: one notification at wake end',
+        () async {
+          insertTask('task-f', attribution: scheduled);
+          insertTask(
+            'task-s',
+            status: BackgroundToolTaskStatus.cancelled,
+            cancelReason: 'userStop',
+            attribution: scheduled,
+          );
+          final stopped = task('task-s', attribution: scheduled);
+          await stopped.cancellationScope.cancel(
+            reason: RunCancellationReason.userStop,
+          );
+          void settleFinished() => realDelivery.onTaskSettled(
+            task('task-f', attribution: scheduled),
+            ToolExecutionResult.text('done'),
+            BackgroundToolTaskStatus.done,
+          );
+          void settleStopped() => realDelivery.onTaskSettled(
+            stopped,
+            ToolExecutionResult.text('cancelled', isError: true),
+            BackgroundToolTaskStatus.cancelled,
+          );
+          if (finishedFirst) {
+            settleFinished();
+            settleStopped();
+          } else {
+            settleStopped();
+            settleFinished();
+          }
+          await realDelivery.retry(sessionId);
+
+          expect(wakes, ['background-wake:task-f']);
+          expect(
+            kinds(),
+            isEmpty,
+            reason: 'the wake-carried run must survive the batch',
+          );
+          expect(status(), ScheduledTaskRunStatus.running);
+
+          startTurn(scheduled);
+          endTurn(scheduled, WorkNotificationOutcome.completed);
+          expect(kinds(), ['scheduled_result']);
+          expect(status(), ScheduledTaskRunStatus.succeeded);
+        },
+      );
+    }
+
+    test('Stop on the wake turn closes the run, no notification', () async {
+      insertTask('task-x', attribution: scheduled);
+      realDelivery.onTaskSettled(
+        task('task-x', attribution: scheduled),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await realDelivery.retry(sessionId);
+      expect(wakes, ['background-wake:task-x']);
+
+      startTurn(scheduled);
+      endTurn(scheduled, WorkNotificationOutcome.stopped);
+      expect(kinds(), isEmpty);
+      expect(status(), ScheduledTaskRunStatus.succeeded);
+    });
+
+    test('covered by a user message closes silently', () async {
+      startTurn(WorkNotificationAttribution.user);
+      turnActive = true;
+      insertTask('task-x', attribution: scheduled);
+      realDelivery.onTaskSettled(
+        task('task-x', attribution: scheduled),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await realDelivery.retry(sessionId);
+      await activeQueue.flushPendingMachineEntries();
+
+      expect(kinds(), isEmpty);
+      expect(status(), ScheduledTaskRunStatus.succeeded);
+    });
+  });
+
+  test('a background task stopped by the user requests no done notification', () async {
+    insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+    delivery.onTaskSettled(
+      await userStoppedTask('task-stopped'),
+      ToolExecutionResult.text('Command cancelled by user.', isError: true),
+      BackgroundToolTaskStatus.cancelled,
+    );
+    await delivery.retry(sessionId);
+
+    expect(fresh.rows, hasLength(1));
+    expect(settledNotifications, isEmpty);
   });
 
   for (final reason in [

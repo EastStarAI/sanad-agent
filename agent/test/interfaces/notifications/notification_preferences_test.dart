@@ -80,10 +80,46 @@ void main() {
 
     test('a boolean false is accepted as the muted token', () {
       final parsed = ClientNotificationPreferences.tryParse(<String, dynamic>{
-        'kinds': <String, dynamic>{'blocked': false},
+        'kinds': <String, dynamic>{'failed': false},
       })!;
 
-      expect(parsed.allowsKind(NotificationKind.blocked), isFalse);
+      expect(parsed.allowsKind(NotificationKind.failed), isFalse);
+    });
+
+    test('legacy blocked or provider quota off keeps failed off', () {
+      for (final legacy in <String>['blocked', 'provider_quota']) {
+        final parsed = ClientNotificationPreferences.tryParse(<String, dynamic>{
+          'kinds': <String, dynamic>{legacy: 'off'},
+        })!;
+
+        expect(parsed.allowsKind(NotificationKind.failed), isFalse);
+      }
+    });
+
+    test('background task done is off unless explicitly enabled', () {
+      final fallback = ClientNotificationPreferences.tryParse(<String, dynamic>{
+        'kinds': <String, dynamic>{},
+      })!;
+      expect(
+        fallback.allowsKind(NotificationKind.backgroundTaskDone),
+        isFalse,
+      );
+
+      final enabled = ClientNotificationPreferences.tryParse(<String, dynamic>{
+        'kinds': <String, dynamic>{'background_task_done': 'on'},
+      })!;
+      expect(
+        enabled.allowsKind(NotificationKind.backgroundTaskDone),
+        isTrue,
+      );
+
+      final ceilingOnly = ClientNotificationPreferences.tryParse(<String, dynamic>{
+        'kinds': <String, dynamic>{'background_task_done': 'normal'},
+      })!;
+      expect(
+        ceilingOnly.allowsKind(NotificationKind.backgroundTaskDone),
+        isTrue,
+      );
     });
 
     test('the round trip keeps the declaration the Client wrote', () {

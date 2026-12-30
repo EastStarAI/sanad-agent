@@ -592,7 +592,7 @@ void main() {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, _) async {},
+      startWake: (_, _, _) async {},
       retryAfterCompaction: (_, _) {},
     );
     registry = ToolBackgroundRegistry(
@@ -683,7 +683,7 @@ void main() {
         isCompacting: (_) => false,
         hasQueued: (_) => false,
         drainQueue: (_) {},
-        startWake: (_, id) async {
+        startWake: (_, id, _) async {
           wakes.add(id);
         },
         retryAfterCompaction: (_, _) {},

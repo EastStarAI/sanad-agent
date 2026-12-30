@@ -1,12 +1,8 @@
-import 'dart:async';
-
 import 'package:logging/logging.dart';
 
 import '../../core/secrets_redactor.dart';
 import '../db/message_history_identity.dart';
-import '../db/persisted_runtime_state_repository.dart';
 import '../db/session_db.dart';
-import '../models/session_execution_snapshot.dart';
 
 /// Bounds on the failure text a run row may carry (Task 139 S16, A3).
 ///
@@ -24,14 +20,26 @@ abstract final class ScheduleRunErrorPolicy {
 /// schedule's current streak, so the publisher never recounts the streak and can
 /// never disagree with the run row that caused it. `error` is the same bounded,
 /// redacted text the row carries.
-typedef ScheduleRunFailureSink = void Function({
-  required String scheduleId,
-  required String runId,
-  required String sessionId,
-  required int consecutiveFailures,
-  required bool suggestPause,
-  String? error,
-});
+typedef ScheduleRunFailureSink =
+    void Function({
+      required String scheduleId,
+      required String runId,
+      required String sessionId,
+      required int consecutiveFailures,
+      required bool suggestPause,
+      String? error,
+    });
+
+/// The terminal outcome of one scheduled run, handed to the Agent notification
+/// owner so a normal end notifies `scheduled_result` and an error notifies
+/// `failed` exactly once.
+typedef ScheduleRunFinishedSink =
+    void Function({
+      required String scheduleId,
+      required String runId,
+      required String sessionId,
+      required bool succeeded,
+    });
 
 /// The single write seam for `scheduled_task_runs` above the repository
 /// (Task 139 A3, D9).
@@ -115,6 +123,10 @@ class ScheduleRunRecorder {
     return runId;
   }
 
+  /// The schedule owning one run row, for finish paths that know the run
+  /// identity but not its schedule.
+  String? scheduleIdOfRun(String runId) => _runs.getRun(runId)?.scheduleId;
+
   /// Anchors a run on its user message (S9, S20).
   ///
   /// The conversation is written together with the message identity because
@@ -159,9 +171,7 @@ class ScheduleRunRecorder {
       runId,
       status: status,
       durationMs: durationMs,
-      error: status == ScheduledTaskRunStatus.failed
-          ? boundError(error)
-          : null,
+      error: status == ScheduledTaskRunStatus.failed ? boundError(error) : null,
     );
     if (applied) {
       _runs.pruneRetainedRuns(run.scheduleId, now: now);
@@ -220,7 +230,7 @@ class ScheduleRunRecorder {
   /// resumes them and the observer finishes them normally. Idempotent — a
   /// second pass over the same rows writes nothing.
   int recoverInterruptedRuns({
-    required bool Function(String sessionId, String runId) isRunActive,
+    required bool Function(String? sessionId, String runId) isRunActive,
   }) {
     final now = _clock();
     var recovered = 0;
@@ -232,8 +242,10 @@ class ScheduleRunRecorder {
       );
       for (final run in page.runs) {
         if (run.status.isTerminal) continue;
-        final sessionId = run.sessionId;
-        if (sessionId != null && isRunActive(sessionId, run.id)) continue;
+        // Openness is by run id alone: a run whose row was never anchored
+        // (session_id still null) may still own a stored task or a pending
+        // wake, and must not be closed as interrupted.
+        if (isRunActive(run.sessionId, run.id)) continue;
         final elapsed = now.toUtc().difference(run.createdAt.toUtc());
         final durationMs = elapsed.isNegative ? 0 : elapsed.inMilliseconds;
         final applied = _runs.completeRun(
@@ -278,212 +290,62 @@ class ScheduleRunRecorder {
       'The run was interrupted before it finished.';
 }
 
-/// How the run-history owner can classify a run's turn from durable state.
-enum ScheduleRunTurnOutcome {
-  /// The turn is still owned by durable work.
-  active,
-
-  /// The turn committed its terminal answer.
-  completed,
-
-  /// The turn was cancelled, stopped, or failed.
-  failed,
-
-  /// Nothing durable is known about the turn any more.
-  unknown,
-}
-
-/// Ends schedule runs by observing the conversation they dispatched into
-/// (Task 139 A3, D9).
+/// Terminalizes one scheduled run exactly once and reports both outcomes.
 ///
-/// The scheduler cannot see turn responses: they are delivered to the Sanad
-/// client family, not to the cron platform. The run's turn is therefore
-/// correlated through durable runtime state — the run identity is the turn's
-/// request identity — and this observer only ever calls
-/// [ScheduleRunRecorder]; it never writes a row itself.
-class ScheduleRunObserver {
-  static final Logger _logger = Logger('ScheduleRunObserver');
-
-  final ScheduleRunRecorder _recorder;
-  final ScheduleRunTurnOutcome Function(String sessionId, String runId)
-  _lookupOutcome;
-  final String? Function(String sessionId, String runId)? _lookupError;
-  final ScheduleRunFailureSink? _onRunFailed;
-
-  /// The run whose turn a conversation is currently executing.
-  final Map<String, String> _activeRunBySession = {};
-  final Map<String, _PendingScheduleRun> _pending = {};
-  StreamSubscription<SessionExecutionSnapshot>? _subscription;
-
-  ScheduleRunObserver({
-    required ScheduleRunRecorder recorder,
-    required ScheduleRunTurnOutcome Function(String sessionId, String runId)
-    lookupOutcome,
-    String? Function(String sessionId, String runId)? lookupError,
-    ScheduleRunFailureSink? onRunFailed,
-  }) : _recorder = recorder,
-       _lookupOutcome = lookupOutcome,
-       _lookupError = lookupError,
-       _onRunFailed = onRunFailed;
-
-  /// Default outcome classifier based on durable runtime state.
-  static ScheduleRunTurnOutcome defaultLookupOutcome(
-    PersistedRuntimeStateRepository? persistedState,
-    String sessionId,
-    String runId,
-  ) {
-    if (persistedState == null) return ScheduleRunTurnOutcome.completed;
-    final item = persistedState.workItems.findByRequestId(sessionId, runId);
-    if (item != null) {
-      if (item.state == SessionWorkState.completed) {
-        return ScheduleRunTurnOutcome.completed;
-      }
-      if (item.state == SessionWorkState.cancelled) {
-        return ScheduleRunTurnOutcome.failed;
-      }
-      return ScheduleRunTurnOutcome.active;
-    }
-    final notice = persistedState.notices.findNotice(sessionId);
-    if (notice != null && (notice.requestId == runId || notice.runId == runId)) {
-      return ScheduleRunTurnOutcome.failed;
-    }
-    return ScheduleRunTurnOutcome.completed;
-  }
-
-  /// Runs started and not yet resolved.
-  Iterable<String> get pendingRunIds => _pending.keys;
-
-  bool get isListening => _subscription != null;
-
-  /// Subscribes to the durable execution-state stream.
-  ///
-  /// A second call is a no-op, so a restart of the scheduler never
-  /// double-subscribes.
-  void listen(Stream<SessionExecutionSnapshot> changes) {
-    if (_subscription != null) return;
-    _subscription = changes.listen(observe);
-  }
-
-  Future<void> dispose() async {
-    await _subscription?.cancel();
-    _subscription = null;
-    _activeRunBySession.clear();
-    _pending.clear();
-  }
-
-  /// Registers a dispatched run so its turn ending is observed.
-  void track({
-    required String runId,
-    required String sessionId,
-    required String scheduleId,
-  }) {
-    if (runId.isEmpty || sessionId.isEmpty) return;
-    _pending[runId] = _PendingScheduleRun(
-      runId: runId,
-      sessionId: sessionId,
-      scheduleId: scheduleId,
+/// The single finish path shared by the turn-end decision and by dispatch
+/// failures whose work never started a turn. A repeated call changes nothing
+/// and returns `false`; the failure sink (streak, pause suggestion) and the
+/// finished sink fire only for the call that moved the row.
+bool terminalizeScheduledRun(
+  ScheduleRunRecorder recorder, {
+  required String scheduleId,
+  required String runId,
+  required String sessionId,
+  required bool succeeded,
+  String? error,
+  ScheduleRunFailureSink? onRunFailed,
+  ScheduleRunFinishedSink? onRunFinished,
+}) {
+  final effectiveScheduleId = scheduleId.isNotEmpty
+      ? scheduleId
+      : (recorder.scheduleIdOfRun(runId) ?? scheduleId);
+  if (succeeded) {
+    final applied = recorder.completeRun(
+      runId,
+      status: ScheduledTaskRunStatus.succeeded,
     );
-  }
-
-  /// Stops observing a run whose row no longer exists (a fired one-shot
-  /// schedule is removed with its run rows).
-  void forget(String runId) {
-    _pending.remove(runId);
-    _activeRunBySession.removeWhere((_, value) => value == runId);
-  }
-
-  /// One durable execution-state observation.
-  ///
-  /// Visible for testing so the whole correlation is exercised without a live
-  /// orchestrator.
-  void observe(SessionExecutionSnapshot snapshot) {
-    final sessionId = snapshot.sessionId;
-    final requestId = snapshot.requestId;
-
-    for (final pending in _pending.values.toList(growable: false)) {
-      if (pending.sessionId != sessionId || pending.anchorAttempted) continue;
-      _tryAttachAnchor(pending);
+    if (applied) {
+      onRunFinished?.call(
+        scheduleId: effectiveScheduleId,
+        runId: runId,
+        sessionId: sessionId,
+        succeeded: true,
+      );
     }
-
-    if (requestId != null && _pending.containsKey(requestId)) {
-      _activeRunBySession[sessionId] = requestId;
-    }
-
-    final bound = _activeRunBySession[sessionId];
-    if (bound == null) return;
-    if (snapshot.state != SessionExecutionState.idle) return;
-
-    // The conversation is idle again: the bound run's turn ended.
-    final outcome = _lookupOutcome(sessionId, bound);
-    if (outcome == ScheduleRunTurnOutcome.active) return;
-    _activeRunBySession.remove(sessionId);
-    _finish(bound, sessionId, outcome);
+    return applied;
   }
-
-  void _tryAttachAnchor(_PendingScheduleRun pending) {
-    final messageId = _recorder.resolveUserMessageId(
-      pending.sessionId,
-      pending.runId,
-    );
-    if (messageId == null) return;
-    pending.anchorAttempted = true;
-    final attached = _recorder.attachUserMessage(
-      pending.runId,
-      sessionId: pending.sessionId,
-      messageId: messageId,
-    );
-    if (!attached) {
-      _logger.fine('Run ${pending.runId} row is gone; anchor not stored');
-    }
-  }
-
-  void _finish(
-    String runId,
-    String sessionId,
-    ScheduleRunTurnOutcome outcome,
-  ) {
-    final pending = _pending.remove(runId);
-    if (pending == null) return;
-    if (!pending.anchorAttempted) _tryAttachAnchor(pending);
-    switch (outcome) {
-      case ScheduleRunTurnOutcome.completed:
-        _recorder.completeRun(runId, status: ScheduledTaskRunStatus.succeeded);
-      case ScheduleRunTurnOutcome.failed:
-      case ScheduleRunTurnOutcome.unknown:
-        final rawError = _lookupError?.call(sessionId, runId) ??
-            ScheduleRunRecorder.interruptedRunError;
-        final errorText = _recorder.boundError(rawError);
-        final applied = _recorder.completeRun(
-          runId,
-          status: ScheduledTaskRunStatus.failed,
-          error: errorText,
-        );
-        if (applied) {
-          final failures = _recorder.consecutiveFailures(pending.scheduleId);
-          _onRunFailed?.call(
-            scheduleId: pending.scheduleId,
-            runId: runId,
-            sessionId: sessionId,
-            consecutiveFailures: failures,
-            suggestPause: failures >= 3,
-            error: errorText,
-          );
-        }
-      case ScheduleRunTurnOutcome.active:
-        _pending[runId] = pending;
-    }
-  }
-}
-
-class _PendingScheduleRun {
-  final String runId;
-  final String sessionId;
-  final String scheduleId;
-  bool anchorAttempted = false;
-
-  _PendingScheduleRun({
-    required this.runId,
-    required this.sessionId,
-    required this.scheduleId,
-  });
+  final errorText =
+      recorder.boundError(error) ?? ScheduleRunRecorder.interruptedRunError;
+  final applied = recorder.completeRun(
+    runId,
+    status: ScheduledTaskRunStatus.failed,
+    error: errorText,
+  );
+  if (!applied) return false;
+  final failures = recorder.consecutiveFailures(effectiveScheduleId);
+  onRunFailed?.call(
+    scheduleId: effectiveScheduleId,
+    runId: runId,
+    sessionId: sessionId,
+    consecutiveFailures: failures,
+    suggestPause: failures >= 3,
+    error: errorText,
+  );
+  onRunFinished?.call(
+    scheduleId: effectiveScheduleId,
+    runId: runId,
+    sessionId: sessionId,
+    succeeded: false,
+  );
+  return true;
 }

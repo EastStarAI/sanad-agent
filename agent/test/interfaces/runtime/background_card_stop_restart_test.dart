@@ -125,7 +125,7 @@ void main() {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, _) async {},
+      startWake: (_, _, _) async {},
       retryAfterCompaction: (_, _) {},
     );
     return BackgroundTaskRestartReconciler(
@@ -135,7 +135,7 @@ void main() {
       listSuspendedCheckpoints: () async =>
           checkpoints.listSuspendedCheckpoints(),
       historyFor: (_) => const [],
-      startWake: (_, _) async {},
+      startWake: (_, _, _) async {},
       isSessionBusy: (_) => false,
       hasQueuedEvents: (_) => false,
     );

@@ -178,53 +178,54 @@ const Map<String, NotificationCopyTemplate> _notificationTemplates = {
   'user_question': NotificationCopyTemplate(
     titleKey: 'notificationUserQuestionTitle',
     titles: {
-      NotificationLocale.english: 'Your answer is needed',
+      NotificationLocale.english: 'Answer needed',
       NotificationLocale.arabic: 'إجابتك مطلوبة',
     },
     bodyKey: 'notificationUserQuestionBody',
     bodies: {
-      NotificationLocale.english: notificationAskPlaceholder,
-      NotificationLocale.arabic: notificationAskPlaceholder,
+      NotificationLocale.english: 'Answer requested: $notificationAskPlaceholder',
+      NotificationLocale.arabic: 'إجابة مطلوبة: $notificationAskPlaceholder',
     },
     actionIds: [NotificationActionIds.answer, NotificationActionIds.open],
   ),
-  'blocked': NotificationCopyTemplate(
-    titleKey: 'notificationBlockedTitle',
+  'completed': NotificationCopyTemplate(
+    titleKey: 'notificationCompletedTitle',
     titles: {
-      NotificationLocale.english: 'Session blocked',
-      NotificationLocale.arabic: 'الجلسة متوقفة',
+      NotificationLocale.english: 'Work finished',
+      NotificationLocale.arabic: 'انتهاء العمل',
     },
-    bodyKey: 'notificationBlockedBody',
+    bodyKey: 'notificationCompletedBody',
     bodies: {
       NotificationLocale.english:
-          'This session cannot continue without your intervention.',
-      NotificationLocale.arabic: 'لا يمكن لهذه الجلسة المتابعة بدون تدخلك.',
+          'The work finished with nothing left running.',
+      NotificationLocale.arabic: 'انتهى العمل ولم يبق شيء قيد التشغيل.',
     },
     actionIds: [NotificationActionIds.open],
   ),
   'failed': NotificationCopyTemplate(
     titleKey: 'notificationFailedTitle',
     titles: {
-      NotificationLocale.english: 'Run failed',
-      NotificationLocale.arabic: 'فشل التشغيل',
+      NotificationLocale.english: 'Work stopped',
+      NotificationLocale.arabic: 'توقف العمل',
     },
     bodyKey: 'notificationFailedBody',
     bodies: {
-      NotificationLocale.english: notificationAskPlaceholder,
-      NotificationLocale.arabic: notificationAskPlaceholder,
+      NotificationLocale.english:
+          'The work stopped after an error or reached a provider limit.',
+      NotificationLocale.arabic: 'توقف العمل بعد خطأ أو بلوغ حد المزوّد.',
     },
     actionIds: [NotificationActionIds.open],
   ),
-  'completed': NotificationCopyTemplate(
-    titleKey: 'notificationCompletedTitle',
+  'scheduled_result': NotificationCopyTemplate(
+    titleKey: 'notificationScheduledResultTitle',
     titles: {
-      NotificationLocale.english: 'Result ready',
-      NotificationLocale.arabic: 'النتيجة جاهزة',
+      NotificationLocale.english: 'Scheduled result',
+      NotificationLocale.arabic: 'نتيجة مجدولة',
     },
-    bodyKey: 'notificationCompletedBody',
+    bodyKey: 'notificationScheduledResultBody',
     bodies: {
-      NotificationLocale.english: notificationAskPlaceholder,
-      NotificationLocale.arabic: notificationAskPlaceholder,
+      NotificationLocale.english: 'The scheduled task ended.',
+      NotificationLocale.arabic: 'انتهت المهمة المجدولة.',
     },
     actionIds: [NotificationActionIds.open],
   ),
@@ -232,38 +233,13 @@ const Map<String, NotificationCopyTemplate> _notificationTemplates = {
     titleKey: 'notificationBackgroundTaskDoneTitle',
     titles: {
       NotificationLocale.english: 'Background task finished',
-      NotificationLocale.arabic: 'اكتملت مهمة الخلفية',
+      NotificationLocale.arabic: 'انتهت مهمة خلفية',
     },
     bodyKey: 'notificationBackgroundTaskDoneBody',
     bodies: {
-      NotificationLocale.english: notificationAskPlaceholder,
-      NotificationLocale.arabic: notificationAskPlaceholder,
-    },
-    actionIds: [NotificationActionIds.open],
-  ),
-  'scheduled_result': NotificationCopyTemplate(
-    titleKey: 'notificationScheduledResultTitle',
-    titles: {
-      NotificationLocale.english: 'Scheduled result ready',
-      NotificationLocale.arabic: 'النتيجة المجدولة جاهزة',
-    },
-    bodyKey: 'notificationScheduledResultBody',
-    bodies: {
-      NotificationLocale.english: notificationAskPlaceholder,
-      NotificationLocale.arabic: notificationAskPlaceholder,
-    },
-    actionIds: [NotificationActionIds.open],
-  ),
-  'provider_quota': NotificationCopyTemplate(
-    titleKey: 'notificationProviderQuotaTitle',
-    titles: {
-      NotificationLocale.english: 'Provider limit reached',
-      NotificationLocale.arabic: 'تم بلوغ حد المزوّد',
-    },
-    bodyKey: 'notificationProviderQuotaBody',
-    bodies: {
-      NotificationLocale.english: notificationAskPlaceholder,
-      NotificationLocale.arabic: notificationAskPlaceholder,
+      NotificationLocale.english:
+          'A background task finished while the work continues.',
+      NotificationLocale.arabic: 'انتهت مهمة خلفية والعمل مستمر.',
     },
     actionIds: [NotificationActionIds.open],
   ),

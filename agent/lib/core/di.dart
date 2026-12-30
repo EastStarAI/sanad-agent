@@ -65,6 +65,7 @@ import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_daemon_server_platform.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
@@ -229,6 +230,25 @@ void setupDI() {
       publishFamilyEvent: (event) => getIt<GatewayManager>().publishFamilyEvent(event),
     ),
   );
+  // The one scheduled-run close: delivery and the restart reconciler ask;
+  // the producer's close table decides and notifies.
+  void closeScheduledRun({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+    required ScheduledRunCloseReason reason,
+    String? activeTurnRunId,
+  }) {
+    if (!getIt.isRegistered<WorkNotificationProducer>()) return;
+    getIt<WorkNotificationProducer>().closeScheduledRun(
+      sessionId: sessionId,
+      scheduleId: scheduleId,
+      runId: runId,
+      reason: reason,
+      activeTurnRunId: activeTurnRunId,
+    );
+  }
+
   // The second entry of a finished background task: one delivery service in
   // the session decision chain, shared by the running-turn append and the
   // idle wake.
@@ -255,6 +275,20 @@ void setupDI() {
         if (!getIt.isRegistered<GatewayManager>()) return;
         getIt<GatewayManager>().publishFamilyEvent(event);
       },
+      onTaskSettledNotification:
+          ({
+            required String sessionId,
+            required String taskId,
+            required WorkNotificationAttribution attribution,
+          }) {
+            if (!getIt.isRegistered<WorkNotificationProducer>()) return;
+            getIt<WorkNotificationProducer>().onBackgroundTaskSettled(
+              sessionId: sessionId,
+              taskId: taskId,
+              attribution: attribution,
+            );
+          },
+      onScheduledRunClose: closeScheduledRun,
     ),
   );
   // Configured SessionStart hooks: one process-wide owner keeps the
@@ -273,9 +307,11 @@ void setupDI() {
         final workspaceId = metadata['workspace_id']?.toString().trim() ?? '';
         if (workspaceId.isEmpty) return null;
         final path =
-            manager.db.getWorkspaceById(workspaceId)?['path']
+            manager.db
+                .getWorkspaceById(workspaceId)?['path']
                 ?.toString()
-                .trim() ?? '';
+                .trim() ??
+            '';
         return path.isEmpty ? null : path;
       },
       onEntryAppended: (sessionId, message) {
@@ -313,21 +349,24 @@ void setupDI() {
       repository: () =>
           getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       delivery: getIt<BackgroundResultDeliveryService>(),
-      activeWorkItemFor: (sessionId) =>
-          getIt<PersistedRuntimeStateRepository>().findActiveWorkItem(
-            sessionId,
-          ),
+      activeWorkItemFor: (sessionId) => getIt<PersistedRuntimeStateRepository>()
+          .findActiveWorkItem(sessionId),
       listSuspendedCheckpoints: () =>
           getIt.isRegistered<SuspendedCheckpointStore>()
           ? getIt<SuspendedCheckpointStore>().listRecoverable()
           : Future<List<SuspendedCheckpoint>>.value(const []),
       historyFor: (sessionId) => getIt<SessionManager>().getMessages(sessionId),
-      startWake: (sessionId, wakeId) =>
-          getIt<SessionRunOrchestrator>().startBackgroundWake(sessionId, wakeId),
+      startWake: (sessionId, wakeId, attribution) =>
+          getIt<SessionRunOrchestrator>().startBackgroundWake(
+            sessionId,
+            wakeId,
+            attribution,
+          ),
       isSessionBusy: (sessionId) =>
           getIt<SessionRunOrchestrator>().isSessionBusy(sessionId),
       hasQueuedEvents: (sessionId) =>
           getIt<SessionRunOrchestrator>().hasQueuedEvents(sessionId),
+      onScheduledRunClose: closeScheduledRun,
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(
@@ -508,6 +547,20 @@ void setupDI() {
   getIt.registerLazySingleton<CronScheduler>(
     () => CronScheduler(
       runFailureSink: getIt<ScheduleRunFailureNotice>().publish,
+      runFinishedSink:
+          ({
+            required String scheduleId,
+            required String runId,
+            required String sessionId,
+            required bool succeeded,
+          }) {
+            if (!getIt.isRegistered<WorkNotificationProducer>()) return;
+            getIt<WorkNotificationProducer>().onScheduledRunEnded(
+              sessionId: sessionId,
+              runId: runId,
+              succeeded: succeeded,
+            );
+          },
     ),
   );
   getIt.registerLazySingleton<TitleService>(() => TitleService());
@@ -758,6 +811,40 @@ void setupDI() {
       },
     ),
   );
+  getIt.registerLazySingleton<WorkNotificationProducer>(
+    () => WorkNotificationProducer(
+      dispatcher: getIt<NotificationDispatcher>(),
+      hasQueuedEvents: getIt<SessionRunOrchestrator>().hasQueuedEvents,
+      isSessionBusy: getIt<SessionRunOrchestrator>().isSessionBusy,
+      hasRunningBackgroundTasks: (sessionId) =>
+          getIt<ToolBackgroundRegistry>().hasRunningTasksFor(sessionId),
+      hasPendingBackgroundDelivery:
+          getIt<BackgroundResultDeliveryService>().hasPendingDelivery,
+      sessionOrigin: (sessionId) => getIt.isRegistered<PlatformRuntimeBridge>()
+          ? getIt<PlatformRuntimeBridge>().sessionOrigin(sessionId)
+          : null,
+      hasOpenRunWork: (sessionId, runId) => hasOpenRunWorkFor(
+        getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+        sessionId,
+        runId,
+      ),
+      onScheduledRunTerminal:
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+            required bool succeeded,
+          }) => terminalizeScheduledRunRow(
+            persisted: getIt<PersistedRuntimeStateRepository>(),
+            recorder: getIt<CronScheduler>().runRecorder,
+            sessionId: sessionId,
+            scheduleId: scheduleId,
+            runId: runId,
+            succeeded: succeeded,
+            onRunFailed: getIt<ScheduleRunFailureNotice>().publish,
+          ),
+    ),
+  );
   getIt.registerLazySingleton<PlatformRuntimeBridge>(
     () => PlatformRuntimeBridge(
       secretAcquisition: SecretAcquisition(
@@ -792,8 +879,9 @@ void setupDI() {
   getIt.registerLazySingleton<WorkspaceFileContentReader>(
     () => WorkspaceFileContentReader(
       resolveTrustedRoot: (workspaceId) async =>
-          (await getIt<WorkspacePolicyStore>().resolveBinding(workspaceId))
-              ?.canonicalPath,
+          (await getIt<WorkspacePolicyStore>().resolveBinding(
+            workspaceId,
+          ))?.canonicalPath,
       sessionWorkspaceId: (sessionId) =>
           getIt<SessionManager>().getSessionRecord(sessionId)?.workspaceId,
       acceptedDeviceIds: () =>

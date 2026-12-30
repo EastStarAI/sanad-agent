@@ -315,6 +315,9 @@ class CanonicalEventTypes {
   /// Withdrawal of a notification the account may already show.
   static const String notificationWithdraw = 'notification.withdraw';
 
+  /// A visible conversation tells the Agent to cancel its result escalation
+  /// timer and withdraw its result notification.
+
   // ── Provider Runtime (Plan 19) ────────────────────────────────────────
   static const String providerSetupStatus = 'provider.setup_status';
   static const String providerRuntimeCheck = 'provider.runtime_check';

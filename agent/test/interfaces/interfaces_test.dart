@@ -255,13 +255,29 @@ Use the review skill.''',
       ),
     ).thenReturn(null);
     when(mockAgentRunner.canPublishRunEvents).thenReturn(true);
+    // The precommitted-root dispatch extension stamps this field on the
+    // runner; the mocked stream never reads it back.
+    when(mockAgentRunner.rootFreshlyAdmitted = true).thenReturn(true);
+    when(mockAgentRunner.rootFreshlyAdmitted = false).thenReturn(false);
     when(mockAgentRunner.setTurnRequestId(any)).thenReturn(null);
     when(mockAgentRunner.configureUserAttachments(any)).thenReturn(null);
 
     // Stub SessionManager so GatewayManager can persist metrics during tests
     mockSessionDb = MockSessionDB();
     when(mockSessionManager.db).thenReturn(mockSessionDb);
-    when(mockSessionDb.saveSession(any)).thenReturn(null);
+    // Mirror the real save: the row exists from now on, so a later
+    // getSessionRecord for this id returns the saved session even when the
+    // test stubbed it null to simulate a brand-new session.
+    when(mockSessionDb.saveSession(any)).thenAnswer((invocation) {
+      final session =
+          invocation.positionalArguments.single as SessionState;
+      when(
+        (mockSessionManager as dynamic).getSessionRecord(session.sessionId),
+      ).thenAnswer((_) => session);
+      when(mockSessionManager.getSession(session.sessionId)).thenAnswer(
+        (_) => session,
+      );
+    });
     final workspacesByPath = <String, Map<String, dynamic>>{};
     when(
       mockSessionDb.getStoredWorkspaces(),
@@ -317,6 +333,45 @@ Use the review skill.''',
       (mockSessionManager as dynamic).getSessionRecord(any),
     ).thenAnswer(existingSession);
     when(mockSessionManager.getMessages(any)).thenReturn(const []);
+    // Idle admission now commits the root row inside the admission
+    // transaction (card 682 step 2). Mirror the real repository: stamp
+    // identity fields, insert once per (session, request_id), and reuse the
+    // stored row on a repeat instead of inserting again.
+    final committedRoots = <String, Message>{};
+    when(
+      mockSessionManager.appendRootUserMessage(any, any),
+    ).thenAnswer((invocation) {
+      final sessionId = invocation.positionalArguments[0] as String;
+      final candidate = invocation.positionalArguments[1] as Message;
+      final requestId = candidate.metadata?['request_id']?.toString();
+      final hasRequestId = requestId != null && requestId.isNotEmpty;
+      final key = hasRequestId ? '$sessionId\u0000$requestId' : null;
+      final existing = key == null ? null : committedRoots[key];
+      if (existing != null) {
+        return RootUserMessageCommit(
+          message: existing,
+          historyRevision: 1,
+          inserted: false,
+        );
+      }
+      final identity = hasRequestId ? requestId : candidate.content;
+      final committed = candidate.copyWith(
+        metadata: {
+          ...?candidate.metadata,
+          'message_id': 'message-$identity',
+          'turn_id': 'turn-$identity',
+          'input_kind': 'root_turn',
+          'history_status': 'active',
+          'replay_eligible': hasRequestId,
+        },
+      );
+      if (key != null) committedRoots[key] = committed;
+      return RootUserMessageCommit(
+        message: committed,
+        historyRevision: 1,
+        inserted: true,
+      );
+    });
     when(
       mockSessionManager.latestActiveDurableMessage(
         sessionId: anyNamed('sessionId'),

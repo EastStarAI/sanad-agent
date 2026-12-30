@@ -19,7 +19,11 @@ typedef ProcessTreeTerminator =
 
 /// Starts the machine continuation turn of an already delivered entry.
 typedef BackgroundWakeStarter =
-    Future<void> Function(String sessionId, String wakeId);
+    Future<void> Function(
+      String sessionId,
+      String wakeId,
+      WorkNotificationAttribution attribution,
+    );
 
 /// Settles the durable background records left by a daemon that exited.
 ///
@@ -48,6 +52,14 @@ class BackgroundTaskRestartReconciler {
   final BackgroundWakeStarter _startWake;
   final bool Function(String sessionId) _isSessionBusy;
   final bool Function(String sessionId) _hasQueuedEvents;
+  final void Function({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+    required ScheduledRunCloseReason reason,
+    String? activeTurnRunId,
+  })?
+  _onScheduledRunClose;
 
   final List<_SettledRecord> _settled = [];
   final List<BackgroundToolTaskRecord> _wakeNeeded = [];
@@ -64,8 +76,17 @@ class BackgroundTaskRestartReconciler {
     required BackgroundWakeStarter startWake,
     required bool Function(String sessionId) isSessionBusy,
     required bool Function(String sessionId) hasQueuedEvents,
+    void Function({
+      required String sessionId,
+      required String scheduleId,
+      required String runId,
+      required ScheduledRunCloseReason reason,
+      String? activeTurnRunId,
+    })?
+    onScheduledRunClose,
     ProcessTreeTerminator terminate = ProcessTreeController.terminatePersisted,
-  }) : _repository = repository,
+  }) : _onScheduledRunClose = onScheduledRunClose,
+       _repository = repository,
        _delivery = delivery,
        _activeWorkItemFor = activeWorkItemFor,
        _listSuspendedCheckpoints = listSuspendedCheckpoints,
@@ -102,6 +123,12 @@ class BackgroundTaskRestartReconciler {
               _wakeNeeded.add(record);
             }
           }
+          // Crash between the entry append and the covered close (or a
+          // user stop that never woke): no wake will carry this run, so
+          // close it covered now instead of leaving it running forever.
+          // The close table itself ignores already-closed runs and runs
+          // whose other work is still open.
+          if (record.stoppedByUser) _closeCovered(record);
           continue;
         }
         if (record.status.isTerminal) {
@@ -258,13 +285,36 @@ class BackgroundTaskRestartReconciler {
     }
   }
 
+  /// Asks for a covered close of a restored scheduled task's run; the
+  /// close table decides (open work, active turn, already closed).
+  void _closeCovered(BackgroundToolTaskRecord record) {
+    final attribution = record.attribution;
+    if (attribution == null || !attribution.isScheduled) return;
+    _onScheduledRunClose?.call(
+      sessionId: record.sessionId,
+      scheduleId: attribution.scheduleId ?? '',
+      runId: attribution.scheduleRunId ?? '',
+      reason: ScheduledRunCloseReason.covered,
+    );
+  }
+
   Future<void> _wakeIfIdle(BackgroundToolTaskRecord record) async {
     try {
-      if (_isSessionBusy(record.sessionId)) return;
-      if (_hasQueuedEvents(record.sessionId)) return;
+      if (_isSessionBusy(record.sessionId) ||
+          _hasQueuedEvents(record.sessionId)) {
+        // Another turn will read this entry instead of a wake carrying the
+        // run: ask for a covered close; the table defers to that turn's
+        // end when it carries this run.
+        _closeCovered(record);
+        return;
+      }
       await _startWake(
         record.sessionId,
         'background-wake:${record.taskId}',
+        // The stored origin decides: known attribution (e.g. the exact
+        // scheduled run) rides the wake so its end still decides exactly
+        // once; a task restored without attribution stays silent.
+        record.attribution ?? WorkNotificationAttribution.user.silenced(),
       );
     } catch (error) {
       _logger.warning(
@@ -354,23 +404,35 @@ class BackgroundTaskRestartReconciler {
 
   /// The live-task shape the delivery owner reads: identity and arguments.
   /// Nothing here owns a process or a cancellation; the task is already dead.
-  BackgroundToolTask _carrier(BackgroundToolTaskRecord record) =>
-      BackgroundToolTask(
-        taskId: record.taskId,
+  BackgroundToolTask _carrier(BackgroundToolTaskRecord record) {
+    // Replay carrier: the stored attribution when the record knows the
+    // origin, otherwise silenced so a restart never re-announces what it
+    // cannot attribute. The durable cancel reason rides along so a user
+    // stop recovered here is still a stop, never a fresh completed task.
+    final attribution =
+        record.attribution ?? WorkNotificationAttribution.user.silenced();
+    return BackgroundToolTask(
+      taskId: record.taskId,
+      sessionId: record.sessionId,
+      toolCallId: record.toolCallId,
+      toolName: record.toolName,
+      runId: record.runId,
+      generation: record.generation,
+      cancellationScope: RunCancellationScope(
         sessionId: record.sessionId,
-        toolCallId: record.toolCallId,
-        toolName: record.toolName,
         runId: record.runId,
+        workItemId: null,
         generation: record.generation,
-        cancellationScope: RunCancellationScope(
-          sessionId: record.sessionId,
-          runId: record.runId,
-          workItemId: null,
-          generation: record.generation,
-        ),
-        startedAt: record.createdAt,
-        arguments: _argumentsFor(record),
-      );
+        attribution: attribution,
+        restoredReason: RunCancellationReason.values
+            .where((reason) => reason.name == record.cancelReason)
+            .firstOrNull,
+      ),
+      attribution: attribution,
+      startedAt: record.createdAt,
+      arguments: _argumentsFor(record),
+    );
+  }
 
   /// The call's input arguments from the durable conversation, so the entry
   /// keeps its command line. The record stores no arguments of its own.

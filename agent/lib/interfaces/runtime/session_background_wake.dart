@@ -76,7 +76,11 @@ extension SessionBackgroundWake on SessionRunOrchestrator {
   ///
   /// The result is already in history as a machine-origin entry, so the turn
   /// continues the conversation without committing a user root.
-  Future<void> startBackgroundWake(String sessionId, String wakeId) async {
+  Future<void> startBackgroundWake(
+    String sessionId,
+    String wakeId,
+    WorkNotificationAttribution attribution,
+  ) async {
     final event = GatewayEvent(
       sessionId: sessionId,
       platformId: 'background',
@@ -86,7 +90,13 @@ extension SessionBackgroundWake on SessionRunOrchestrator {
       sessionId: sessionId,
       message: '',
       requestId: wakeId,
-      metadata: const {'machine_continuation': true},
+      metadata: {
+        'machine_continuation': true,
+        // The wake is the originating work continuing: a CLI or scheduled
+        // origin (or a silenced replay) decides its end-of-work notification
+        // from this same value, never from the fresh wake surface.
+        ...attribution.metadata(),
+      },
     );
     await _sendAdmission.admitImmediate(
       event: event,

@@ -688,6 +688,34 @@ class SocketConversationRepository
   }
 
   @override
+  Future<List<CanonicalEvent>> openSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+  ) {
+    return _clientFor(agent).openSessionHistory(sessionId);
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+    String anchorEventId,
+  ) {
+    return _clientFor(agent).openAnchoredSessionHistory(
+      sessionId,
+      anchorEventId,
+    );
+  }
+
+  @override
+  Future<void> reportConversationOpened(
+    DeviceConfig agent,
+    String sessionId,
+  ) {
+    return _clientFor(agent).reportConversationOpened(sessionId);
+  }
+
+  @override
   Future<void> querySessionHistory(
     DeviceConfig agent,
     String sessionId,

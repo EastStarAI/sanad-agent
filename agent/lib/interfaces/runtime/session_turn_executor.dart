@@ -16,20 +16,23 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/precommitted_root_dispatch.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
-import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_history_projection.dart';
+import 'package:sanad_agent/interfaces/runtime/work_turn_notification.dart';
 
 export 'active_run.dart';
 
@@ -71,7 +74,7 @@ class SessionTurnExecutor {
   late final TurnEventPublisher _events = TurnEventPublisher(
     emitResponse: emitResponse,
     ownsRun: ownsRun,
-    captureContextUsage: _captureContextUsage,
+    captureContextUsage: captureContextUsage,
   );
 
   /// Owns the model title of a session: it starts on the admitted turn's first
@@ -197,7 +200,14 @@ class SessionTurnExecutor {
     final incomingRunner = agentRunner;
     AgentRunner? resolvedRunner;
     ActiveRun? activeRun;
+    WorkNotificationOutcome? workOutcome;
 
+    final turnAttribution = WorkNotificationAttribution.resolve(
+      eventMetadata: event.metadata,
+      requestMetadata: turnRequest.metadata,
+      cronPlatform: event.platformId == 'cron',
+      runId: event.runId,
+    );
     try {
       final AgentRunner agentRunner = resolvedRunner =
           incomingRunner ?? getIt<AgentRunner>(param1: event.sessionId);
@@ -219,6 +229,13 @@ class SessionTurnExecutor {
         completer: Completer<void>(),
         agentRunner: agentRunner,
         turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
+        // The one origin resolution for this work: it rides the run scope
+        // into every background task the turn starts, wake included.
+        attribution: turnAttribution,
+      );
+      notifyWorkTurnStarted(
+        sessionId: event.sessionId,
+        attribution: turnAttribution,
       );
       final owner = activeRun;
       Message? committedRoot;
@@ -497,7 +514,7 @@ class SessionTurnExecutor {
       }
 
       final contextUsageWatch = trace?.begin();
-      final contextUsage = await _captureContextUsage(
+      final contextUsage = await captureContextUsage(
         sessionId: event.sessionId,
         agentRunner: agentRunner,
       );
@@ -609,10 +626,11 @@ class SessionTurnExecutor {
           runId: activeRun.runId,
         );
       }
+      workOutcome = WorkNotificationOutcome.completed;
     } on RuntimeRecoveryRequired {
       final agentRunner = resolvedRunner!;
       if (activeRun != null && ownsRun(activeRun)) {
-        _persistPartialAnswer(event.sessionId, activeRun);
+        persistPartialAnswer(event.sessionId, activeRun);
         onRecoveryRequired(
           event,
           turnRequest,
@@ -629,6 +647,16 @@ class SessionTurnExecutor {
         if (snapshotRunId == null || snapshotRunId == activeRun.runId) {
           sessionManager.clearInFlightSnapshot(event.sessionId);
         }
+      }
+      if (activeRun != null &&
+          !activeRun.stopRequested &&
+          ownsRun(activeRun) &&
+          getIt.isRegistered<RuntimeRecoveryService>() &&
+          (getIt<RuntimeRecoveryService>()
+                  .activeNotice(event.sessionId)
+                  ?.awaitsIntervention ??
+              false)) {
+        workOutcome = WorkNotificationOutcome.failed;
       }
     } on RuntimeTurnFailed catch (failure) {
       if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
@@ -659,7 +687,14 @@ class SessionTurnExecutor {
             sessionManager.clearInFlightSnapshot(event.sessionId);
           }
         },
-        onTurnClosed: onTurnClosed,
+        onTurnClosed: () async {
+          await onTurnClosed?.call();
+          notifyWorkTurnEnded(
+            event: event,
+            turnRequest: turnRequest,
+            outcome: WorkNotificationOutcome.failed,
+          );
+        },
       );
     } on ThinkingSelectionException catch (e) {
       if (activeRun == null || !ownsRun(activeRun)) {
@@ -766,6 +801,9 @@ class SessionTurnExecutor {
           agentRunner,
           activeRun.workItemId,
         );
+        if (!activeRun.stopRequested) {
+          workOutcome = WorkNotificationOutcome.failed;
+        }
         return;
       }
       // A fresh turn that fails outside the engine's typed recovery (before
@@ -797,12 +835,13 @@ class SessionTurnExecutor {
       Map<String, dynamic>? contextUsageOnError;
       int? contextTokensOnError;
       if (agentRunner != null) {
-        contextUsageOnError = await _captureContextUsage(
+        contextUsageOnError = await captureContextUsage(
           sessionId: event.sessionId,
           agentRunner: agentRunner,
         );
         contextTokensOnError = await agentRunner.getContextTokens();
         if (!ownsRun(activeRun!)) return;
+        workOutcome = WorkNotificationOutcome.failed;
         final errorMetadata = <String, dynamic>{
           ...?sessionManager.getSessionMetadata(event.sessionId),
           if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
@@ -864,38 +903,28 @@ class SessionTurnExecutor {
         // retiring runner that can no longer flush its queue.
         if (wasOwner) {
           await onTurnComplete();
+          if (workOutcome != null) {
+            notifyWorkTurnEnded(
+              event: event,
+              turnRequest: turnRequest,
+              outcome: workOutcome,
+            );
+          }
+        } else if (workOutcome == null && activeRun.stopRequested) {
+          // A user Stop invalidated this run, so it can never be the
+          // owner here; report the stop outside the owner branch, once.
+          // The notification compares run ids, so a newer turn already
+          // active in this session keeps its own state untouched.
+          notifyWorkTurnEnded(
+            event: event,
+            turnRequest: turnRequest,
+            outcome: WorkNotificationOutcome.stopped,
+          );
         }
       } else if (resolvedRunner == null) {
         await onTurnComplete();
       }
     }
-  }
-
-  Future<Map<String, dynamic>?> _captureContextUsage({
-    required String sessionId,
-    required AgentRunner agentRunner,
-  }) async {
-    final snapshot = await agentRunner.getContextUsageSnapshot();
-    if (snapshot == null) return null;
-    final sessionManager = getIt<SessionManager>();
-    sessionManager.saveSessionMetadata(sessionId, {
-      ...?sessionManager.getSessionMetadata(sessionId),
-      'context_usage': snapshot,
-    });
-    agentRunner.attachMetadataToLastAssistantMessage({
-      'usage': agentRunner.lastUsage,
-      'context_usage': snapshot,
-      if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
-      if (agentRunner.activeModelDisplay != null)
-        'model_display': agentRunner.activeModelDisplay,
-      if (agentRunner.activeProvider != null)
-        'provider': agentRunner.activeProvider,
-      if (agentRunner.activeProviderInstanceId != null)
-        'provider_instance_id': agentRunner.activeProviderInstanceId,
-      if (snapshot['context_window_tokens'] != null)
-        'context_tokens': snapshot['context_window_tokens'],
-    });
-    return snapshot;
   }
 
   PendingSteerDeliveryCommit commitPendingSteerDelivery({
@@ -920,35 +949,6 @@ class SessionTurnExecutor {
 
   String? _findLatestDurableTurnId(String sessionId) =>
       getIt<SessionManager>().latestActiveTurnId(sessionId);
-
-  /// Persists the streamed partial answer of a failed run as an interrupted
-  /// assistant segment before the recovery notice owns the session.
-  ///
-  /// The in-flight projection is memory-only and is released when the turn
-  /// parks, so without this the carrying turn would lose text the user already
-  /// saw. Only this run's own content projection is captured.
-  void _persistPartialAnswer(String sessionId, ActiveRun activeRun) {
-    final snapshot = getIt<SessionManager>().getInFlightSnapshot(sessionId);
-    if (snapshot == null) return;
-    // The user-visible answer surface shares the thought_stream projection;
-    // pure reasoning is a separate stream and is never an answer.
-    if (snapshot['type'] != CanonicalEventTypes.thoughtStream) return;
-    if (snapshot['run_id']?.toString() != activeRun.runId) return;
-    final content = snapshot['content'];
-    if (content is! String || content.trim().isEmpty) return;
-    getIt<SessionManager>().saveSessionHistory(sessionId, [
-      ...getIt<SessionManager>().getMessages(sessionId),
-      Message(
-        role: MessageRole.assistant,
-        content: content,
-        metadata: {
-          'interrupted': true,
-          'run_id': activeRun.runId,
-          if (activeRun.turnId != null) 'turn_id': activeRun.turnId,
-        },
-      ),
-    ]);
-  }
 
   Message? _findDurableMessage({
     required String sessionId,

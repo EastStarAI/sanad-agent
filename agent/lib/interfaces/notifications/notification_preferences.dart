@@ -30,6 +30,7 @@ final class ClientNotificationPreferences {
   const ClientNotificationPreferences({
     this.enabled = true,
     this.mutedKinds = const <String>{},
+    this.enabledKinds = const <String>{},
     this.urgencyCeilings = const <String, NotificationUrgency>{},
   });
 
@@ -40,11 +41,30 @@ final class ClientNotificationPreferences {
   /// The declaration token a Client sends for a kind it turned off.
   static const String offToken = 'off';
 
+  /// The declaration token a Client sends for a default-off kind it turned on.
+  static const String onToken = 'on';
+
+  /// Removed kind tokens whose stored off choice still applies to [failed].
+  static const Set<String> _failedAliases = <String>{
+    'blocked',
+    'provider_quota',
+  };
+
+  /// Removed Client-only kinds that are ignored rather than rejected.
+  static const Set<String> _removedKinds = <String>{
+    'connection_lost',
+    'auth_required',
+  };
+
   /// The global switch.
   final bool enabled;
 
   /// Kind values the device turned off.
   final Set<String> mutedKinds;
+
+  /// Kind values the device explicitly turned on, for kinds whose product
+  /// default is off.
+  final Set<String> enabledKinds;
 
   /// Kind value to the loudest urgency that device accepts. Only values below
   /// [NotificationUrgency.high] are ever stored.
@@ -52,7 +72,9 @@ final class ClientNotificationPreferences {
 
   /// Whether this device accepts a notification of [kind] at all.
   bool allowsKind(NotificationKind kind) =>
-      enabled && !mutedKinds.contains(kind.value);
+      enabled &&
+      !mutedKinds.contains(kind.value) &&
+      (kind.isEnabledByDefault || enabledKinds.contains(kind.value));
 
   /// The loudest urgency this device accepts for [kind].
   ///
@@ -85,27 +107,44 @@ final class ClientNotificationPreferences {
     if (raw is! Map) return null;
     final enabled = _readEnabled(raw['enabled']) ?? true;
     final muted = <String>{};
+    final explicitlyEnabled = <String>{};
     final ceilings = <String, NotificationUrgency>{};
     final kinds = raw['kinds'];
     if (kinds is Map) {
       for (final entry in kinds.entries) {
-        final kind = NotificationKind.tryParse(entry.key);
+        final rawKey = entry.key?.toString().trim() ?? '';
+        if (_removedKinds.contains(rawKey)) continue;
+        final targetValue = _failedAliases.contains(rawKey)
+            ? NotificationKind.failed.value
+            : rawKey;
+        final kind = NotificationKind.tryParse(targetValue);
         if (kind == null) continue;
         final token = entry.value;
         if (token == false || _isOffToken(token)) {
           muted.add(kind.value);
           continue;
         }
+        if (token == true || _isOnToken(token)) {
+          if (!kind.isEnabledByDefault) explicitlyEnabled.add(kind.value);
+          continue;
+        }
         final urgency = _readUrgency(token);
-        // `high` is the product default, so declaring it is the same as saying
-        // nothing; a louder token is not a user choice and is ignored.
-        if (urgency == null || urgency == NotificationUrgency.high) continue;
+        // `high` is the product default for a normal kind, so declaring it is
+        // the same as saying nothing; a louder token is not a user choice and
+        // is ignored. Any readable declaration of a default-off kind is an
+        // explicit choice to receive it.
+        if (urgency == null) continue;
+        if (!kind.isEnabledByDefault) explicitlyEnabled.add(kind.value);
+        if (urgency == NotificationUrgency.high) continue;
         ceilings[kind.value] = urgency;
       }
     }
     return ClientNotificationPreferences(
       enabled: enabled,
       mutedKinds: Set<String>.unmodifiable(muted),
+      enabledKinds: Set<String>.unmodifiable(
+        explicitlyEnabled.where((value) => !muted.contains(value)),
+      ),
       // Off wins: a kind this device muted never keeps a ceiling, whatever the
       // declaration carried for it.
       urgencyCeilings: Map<String, NotificationUrgency>.unmodifiable(
@@ -125,6 +164,9 @@ final class ClientNotificationPreferences {
         'enabled': enabled,
         'kinds': <String, String>{
           for (final kind in mutedKinds) kind: offToken,
+          for (final kind in enabledKinds)
+            if (!mutedKinds.contains(kind) && !urgencyCeilings.containsKey(kind))
+              kind: onToken,
           for (final entry in urgencyCeilings.entries)
             if (!mutedKinds.contains(entry.key)) entry.key: entry.value.wireName,
         },
@@ -143,6 +185,11 @@ final class ClientNotificationPreferences {
   static bool _isOffToken(Object? value) {
     if (value is! String) return false;
     return value.trim().toLowerCase() == offToken;
+  }
+
+  static bool _isOnToken(Object? value) {
+    if (value is! String) return false;
+    return value.trim().toLowerCase() == onToken;
   }
 
   static NotificationUrgency? _readUrgency(Object? value) {
