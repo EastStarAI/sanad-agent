@@ -163,7 +163,13 @@ This contract applies to `client/lib/features/notifications/`.
   escalation timer and withdraws the result account-wide, not the asks. A
   no-read focus/restore uses the smallest history request only when this
   Client knows a pending result; pagination, background refresh, and
-  reconnect reads never carry the field. A result shows once per device:
+  reconnect reads never carry the field. A result this Client silenced
+  because its conversation was open in front stays pending here, so
+  leaving that conversation for another one or page inside the app (window
+  still visible) reports it the same way and cancels the escalation
+  everywhere; backgrounding or losing focus sends nothing. Sending a real
+  user message from any Client cancels the conversation's pending results
+  on the Agent side likewise, asks untouched. A result shows once per device:
   the bounded seen-event memory (the existing durable store, cleared on
   logout/account switch) also dedupes results across origin, escalation,
   and replay, leaving ask handling unchanged.

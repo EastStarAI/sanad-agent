@@ -114,6 +114,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<DeviceState>? _attentionDeviceSubscription;
   String? _lastVisibleSessionId;
   bool _windowWasVisible = false;
+  NotificationPresence _lastPresence = NotificationPresence.none;
   StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
   String? _attentionAgentId;
   String _attentionPendingFingerprint = '';
@@ -473,44 +474,55 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(transport.reportVisibleSession(sessionId));
   }
 
-  /// Handles a focus/restore with no history read.
+  /// Handles a focus/restore with no history read, and leaving a
+  /// conversation inside the app (card 727 (b)).
   ///
-  /// Explicit navigation marks its normal history read, so this path only
-  /// runs when the same conversation becomes visible again and this Client
-  /// already holds a pending result for it. Without a pending result it sends
-  /// nothing; it never opens a connection for the marker.
+  /// Explicit navigation marks its normal history read, so the focus path
+  /// only runs when the same conversation becomes visible again and this
+  /// Client already holds a pending result for it. The leaving path runs
+  /// when the visible session changes (another conversation, or no
+  /// conversation surface) while the window stays visible: the reply that
+  /// arrived while it was open in front was seen, so the smallest history
+  /// read cancels its escalation everywhere. Losing window visibility is
+  /// not leaving — background, tray and screen lock send nothing.
+  /// Without a pending result both paths send nothing; neither opens a
+  /// connection for the marker.
   Future<void> _notifyConversationOpenedFallback(
     NotificationPresence presence,
   ) async {
+    final previous = _lastPresence;
+    _lastPresence = presence;
     final visible = presence.windowVisible ? presence.sessionId : null;
-    if (visible == null || visible.isEmpty) {
+    final showsSession = visible != null && visible.isNotEmpty;
+    final sameSession = showsSession && visible == _lastVisibleSessionId;
+    final becameVisible = showsSession && !_windowWasVisible;
+    if (showsSession) {
+      _lastVisibleSessionId = visible;
+      _windowWasVisible = true;
+    } else {
       _windowWasVisible = false;
-      return;
     }
-    final sameSession = visible == _lastVisibleSessionId;
-    final becameVisible = !_windowWasVisible;
-    _lastVisibleSessionId = visible;
-    _windowWasVisible = true;
-    if (!sameSession || !becameVisible) return;
+    final left = seenReplyLeftSession(previous: previous, current: presence);
+    final toReport = left ?? (sameSession && becameVisible ? visible : null);
+    if (toReport == null) return;
     final service = _service;
-    if (service == null || !service.hasPendingResult(visible)) return;
-    final agent = _agentForSession(visible);
+    if (service == null || !service.hasPendingResult(toReport)) return;
+    final agent = _agentForSession(toReport);
     if (agent == null) return;
     if (!getIt<DeviceConnectionCoordinator>().isTransportReadyForAgent(agent)) {
       return;
     }
-    if (!mounted ||
-        !_presence.presence.windowVisible ||
-        _presence.presence.sessionId != visible) {
+    if (!mounted) return;
+    // The became-visible path only reports a conversation still in front
+    // when the read is actually sent; a leaving report has already left.
+    if (left == null &&
+        (!_presence.presence.windowVisible ||
+            _presence.presence.sessionId != toReport)) {
       return;
     }
     try {
-      await _conversations.reportConversationOpened(agent, visible);
-      if (mounted &&
-          _presence.presence.windowVisible &&
-          _presence.presence.sessionId == visible) {
-        service.clearPendingResult(visible);
-      }
+      await _conversations.reportConversationOpened(agent, toReport);
+      service.clearPendingResult(toReport);
     } catch (error) {
       _logger.fine('could not report opened conversation: $error');
     }
@@ -946,6 +958,21 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
     child: widget.child,
   );
+}
+
+/// The session [current] proves the user left inside the app, if any.
+///
+/// Leaving is a visible session replaced by another session — or by no
+/// conversation surface — while the window stays visible. Losing window
+/// visibility (background, tray, screen lock) never counts: the user did
+/// not act in the app, so a pending escalation must still reach them.
+String? seenReplyLeftSession({
+  required NotificationPresence previous,
+  required NotificationPresence current,
+}) {
+  final left = previous.windowVisible ? previous.sessionId : null;
+  if (left == null || left.isEmpty || !current.windowVisible) return null;
+  return current.sessionId == left ? null : left;
 }
 
 class _PendingOpen {

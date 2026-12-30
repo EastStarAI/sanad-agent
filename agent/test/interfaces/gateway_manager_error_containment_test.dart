@@ -6,6 +6,11 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
+import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -20,6 +25,7 @@ void main() {
   });
 
   _familyEventTests();
+  _seenReplyTests();
 
   test(
     'one command failure is contained and later commands are still handled',
@@ -158,6 +164,146 @@ void main() {
   );
 }
 
+/// Card 727 (a): a real user message admitted from a Client cancels the
+/// pending result escalation of that conversation; one from any other
+/// family (a schedule, a sub-agent, a machine continuation) never does.
+void _seenReplyTests() {
+  const desktop = '11111111-1111-4111-8111-111111111111';
+  const origin = OriginContext(
+    platformFamily: PlatformFamily.sanadClient,
+    transport: PlatformTransport.local,
+    platformId: 'local-daemon',
+    sessionId: 'session-seen',
+    clientInstanceId: desktop,
+  );
+
+  late _SeenHarness harness;
+
+  setUp(() {
+    harness = _SeenHarness(desktop);
+    GetIt.I.registerSingleton<NotificationDispatcher>(harness.dispatcher);
+    harness.dispatcher.onResultCreated(
+      result: const NotificationAsk(
+        sessionId: 'session-seen',
+        requestId: 'turn-1',
+        eventId: 'evt-turn-1',
+        kind: NotificationKind.completed,
+        excerpt: 'done',
+      ),
+      origin: origin,
+    );
+  });
+
+  tearDown(() async {
+    await GetIt.I.unregister<NotificationDispatcher>();
+  });
+
+  Future<void> sendFrom(PlatformFamily family) async {
+    final orchestrator = _RecordingOrchestrator();
+    GetIt.I.registerSingleton<SessionRunOrchestrator>(orchestrator);
+    addTearDown(() async {
+      await GetIt.I.unregister<SessionRunOrchestrator>();
+    });
+    final platform = _RecordingPlatform(family: family);
+    final gateway = GatewayManager()..registerPlatform(platform);
+    addTearDown(gateway.stop);
+    await gateway.start();
+    platform.add(_event('session-seen', requestId: 'req-seen'));
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(orchestrator.handledSessions, ['session-seen']);
+  }
+
+  test('a Client user message cancels the result timer and withdraws', () async {
+    expect(harness.timers.started, hasLength(1));
+
+    await sendFrom(PlatformFamily.sanadClient);
+
+    expect(harness.timers.started.single.cancelled, isTrue);
+    expect(harness.dispatcher.pendingCount, 0);
+    expect(
+      harness.withdrawals.where(
+        (w) => w.eventType == 'notification.withdraw',
+      ),
+      hasLength(1),
+    );
+  });
+
+  test('a non-Client message leaves the result to escalate', () async {
+    await sendFrom(PlatformFamily.cli);
+
+    expect(harness.timers.started.single.cancelled, isFalse);
+    expect(harness.dispatcher.pendingCount, 1);
+    expect(harness.withdrawals, isEmpty);
+    harness.timers.fireAll();
+    expect(harness.dispatches, hasLength(2));
+  });
+}
+
+final class _SeenTimer implements NotificationTimer {
+  _SeenTimer(this.onFire);
+  final void Function() onFire;
+  bool cancelled = false;
+  bool fired = false;
+  @override
+  void cancel() => cancelled = true;
+}
+
+final class _SeenTimers {
+  final List<_SeenTimer> started = [];
+  NotificationTimer create(Duration _, void Function() onFire) {
+    final timer = _SeenTimer(onFire);
+    started.add(timer);
+    return timer;
+  }
+
+  void fireAll() {
+    for (final timer in List<_SeenTimer>.from(started)) {
+      if (timer.cancelled || timer.fired) continue;
+      timer.fired = true;
+      timer.onFire();
+    }
+  }
+}
+
+final class _SeenPresence implements NotificationTargetPresence {
+  _SeenPresence(this.attached);
+  final String attached;
+  @override
+  bool isInstanceAttached(String clientInstanceId) =>
+      clientInstanceId.toLowerCase() == attached;
+}
+
+final class _SeenHarness {
+  _SeenHarness(String desktop) {
+    dispatcher = NotificationDispatcher(
+      sink: instructions.add,
+      presence: _SeenPresence(desktop),
+      profiles: ClientInstanceProfiles(),
+      timerFactory: timers.create,
+      now: () => DateTime.utc(2026, 11, 13, 10),
+    );
+  }
+
+  final List<NotificationInstructionMessage> instructions = [];
+  final _SeenTimers timers = _SeenTimers();
+  late final NotificationDispatcher dispatcher;
+
+  List<NotificationInstructionMessage> get dispatches => instructions
+      .where((i) => i.eventType == 'notification.dispatch')
+      .toList(growable: false);
+  List<NotificationInstructionMessage> get withdrawals => instructions
+      .where((i) => i.eventType == 'notification.withdraw')
+      .toList(growable: false);
+}
+
+final class _RecordingOrchestrator extends SessionRunOrchestrator {
+  final List<String> handledSessions = [];
+  @override
+  Future<void> handleEvent(GatewayEvent event) async {
+    handledSessions.add(event.sessionId);
+  }
+}
+
 // Plan 83 live D2: a family event must reach every Sanad client platform.
 void _familyEventTests() {
   test('publishFamilyEvent reaches every Sanad client platform', () async {
@@ -223,10 +369,12 @@ class _RecordingPlatform extends BasePlatform {
   _RecordingPlatform({
     this.id = 'recording-platform',
     this.transport = PlatformTransport.local,
+    this.family = PlatformFamily.sanadClient,
   });
 
   final String id;
   final PlatformTransport transport;
+  final PlatformFamily family;
   final StreamController<GatewayEvent> _events =
       StreamController<GatewayEvent>();
   final List<GatewayResponse> responses = [];
@@ -234,7 +382,8 @@ class _RecordingPlatform extends BasePlatform {
   void add(GatewayEvent event) => _events.add(event);
 
   @override
-  PlatformDescriptor get descriptor => PlatformDescriptor.sanadClient(
+  PlatformDescriptor get descriptor => PlatformDescriptor(
+    platformFamily: family,
     transport: transport,
     platformInstanceId: id,
   );

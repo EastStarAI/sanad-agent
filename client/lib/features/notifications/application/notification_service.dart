@@ -380,6 +380,13 @@ class NotificationService {
     );
 
     if (!decision.shouldDisplay) {
+      // A result this device silenced because its conversation is in front
+      // of the user is still pending: leaving that conversation inside the
+      // app is what cancels its escalation everywhere (card 727 (b)).
+      if (decision.outcome == NotificationDisplayOutcome.suppressedOnScreen &&
+          payload.kind.isResult) {
+        _pendingResultSessions.add(payload.sessionId);
+      }
       _logger.fine('notification not raised: ${decision.reason}');
       return decision;
     }

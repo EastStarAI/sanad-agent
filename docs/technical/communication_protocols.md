@@ -1896,11 +1896,20 @@ When a conversation becomes visible again with no history read (a window
 focus/restore), the Client sends the smallest existing history request
 (`limit: 1`, still `get_session_history`) with the same field, and only when
 that Client already knows a pending result for the conversation; otherwise it
-sends nothing and never reconnects just to send it. An older Agent ignores
+sends nothing and never reconnects just to send it. The same smallest read,
+with the same field, reports a reply seen in the open conversation when the
+user leaves that conversation for another conversation or page inside the
+app while the window stays visible — again only when this Client knows a
+pending result for the conversation it left, including one it silenced
+because the conversation was in front. Going to the background, losing
+window focus, locking the screen, or closing the app is not leaving and
+sends nothing. An older Agent ignores
 the additive field; an older Client sends unmarked reads, which never cancel
 a result and are never an error. The Agent cancels the result escalation
 timers for that conversation and withdraws its result notifications; an open
-conversation never withdraws or cancels an ask (§7.5, §7.9).
+conversation never withdraws or cancels an ask (§7.5, §7.9). Sending a real
+user message in a conversation from a Client cancels its pending results the
+same way, on the Agent side with no field at all (§7.5).
 
 ### 7.2 Payload
 
@@ -2136,7 +2145,17 @@ sets and their placeholders agree; retired kinds have no copy keys.
    any device of the same account (§7.1): the opening travels as the optional
    `conversation_opened` field on the history read, and the Agent applies
    that to `completed`, `failed`, `scheduled_result`, and
-   `background_task_done` only, never to an ask. A disabled conversation switch, conversation deletion, or daemon disposal withdraws
+   `background_task_done` only, never to an ask. The same cancellation
+   (card 727) happens when the user sends a real message in that conversation
+   from any Client — the Agent applies it at admission of that message, so
+   an older Client profits too — and when a Client that silenced the result
+   because the conversation was open in front leaves that conversation for
+   another conversation or page inside the app, reported with the smallest
+   history read (§7.1). Conversations started by a schedule or a sub-agent,
+   a machine-made message (a background result, hook output), an automatic
+   resume, and merely backgrounding the app, losing focus, locking the
+   screen, or closing it never count as seen. If the conversation stays
+   open with no action, the escalation still goes out. A disabled conversation switch, conversation deletion, or daemon disposal withdraws
    every notification for that conversation.
 
 "Provably attached" means the instance holds local membership in the Agent, or

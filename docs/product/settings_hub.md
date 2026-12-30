@@ -39,7 +39,11 @@ The primary color defaults to **Blue**, the Sanad accent: `0xFF2563EB` on the li
 Settings → Notifications states the platform's notification permission and owns
 the global plus per-kind switches. Every Agent-owned kind is on by default; a
 kind the user turns off is silenced on this Client but never cancels the Agent's
-escalation to their other devices.
+escalation to their other devices. Acting in a conversation proves its reply
+was seen: sending a message in it, or leaving it for another conversation or
+page inside the app after the reply arrived while it was open, cancels the
+pending "work finished" escalation on every device; merely backgrounding
+the app still lets it arrive.
 
 Desktop shows a native OS notification for an ask that is still news. The browser
 Client follows the same rules with one extra condition: **on iPhone and iPad, web

@@ -939,6 +939,32 @@ void main() {
       expect(adapter.shown, hasLength(1));
     });
 
+    testWidgets('a result silenced by the open conversation stays pending', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      presence = const NotificationPresence(
+        windowVisible: true,
+        deviceId: 'd1',
+        sessionId: 's1',
+      );
+
+      // An ask silenced on screen is not a pending result.
+      await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_mine)));
+      expect(service.hasPendingResult('s1'), isFalse);
+
+      final decision = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.suppressedOnScreen);
+      expect(adapter.shown, isEmpty);
+      expect(
+        service.hasPendingResult('s1'),
+        isTrue,
+        reason: 'leaving the open conversation must still be able to cancel '
+            'the escalation this device silenced',
+      );
+    });
+
     testWidgets('a result shown before a restart stays silent and the seen memory is bounded', (tester) async {
       final seen = <String>{'evt-0', for (var i = 1; i < 128; i++) 'evt-$i', 'result-1'};
       await mount(tester, clientInstanceId: _mine, seenEventIds: seen);

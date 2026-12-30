@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/data/repositories/conversati
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -103,8 +104,10 @@ class _FakeAuthRepository implements IAuthRepository {
 }
 
 class _FakeDeviceCubit extends Fake implements DeviceCubit {
+  DeviceState currentState = const DeviceNoActive();
+
   @override
-  DeviceState get state => const DeviceNoActive();
+  DeviceState get state => currentState;
 
   @override
   Stream<DeviceState> get stream => const Stream.empty();
@@ -128,6 +131,7 @@ Map<String, dynamic> _dispatch({
   String eventId = 'ask-1',
   String requestId = 'r1',
   String step = 'origin',
+  String kind = 'permission_request',
   Map<String, dynamic> target = const <String, dynamic>{'scope': 'account'},
 }) {
   return <String, dynamic>{
@@ -142,7 +146,7 @@ Map<String, dynamic> _dispatch({
         'step': step,
         'event_id': eventId,
         'request_id': requestId,
-        'kind': 'permission_request',
+        'kind': kind,
         'urgency': 'high',
         'title': 'Approve',
         'body': 'Run ls',
@@ -268,5 +272,72 @@ void main() {
       hasLength(1),
       reason: 'the restarted desktop must not ring again for the same ask',
     );
+  });
+
+  // Card 727 (b): a reply that arrived while its conversation was open in
+  // front is cancelled everywhere when the user leaves that conversation
+  // for another page inside the app — but not by the window merely losing
+  // focus, and never when nothing is pending.
+  group('seen reply on leaving the conversation', () {
+    DeviceConfig agent() => DeviceConfig(id: 'agent-1', name: 'Agent', hardwareId: 'device-a');
+
+    Future<void> showConversation(WidgetTester tester) async {
+      device.currentState = DeviceActive(activeAgent: agent(), agents: [agent()]);
+      cache.setActiveDevice('agent-1');
+      local.setConnected(true);
+      cloud.setConnected(true);
+      await mountBridge(tester);
+      presence.setWindowVisible(true);
+      presence.reportConversationSurface(deviceId: 'device-a', sessionId: 's1');
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> arriveWhileOpen(WidgetTester tester) async {
+      local.debugEmitEvent(
+        _dispatch(eventId: 'result-1', kind: 'completed', step: 'origin'),
+      );
+      await tester.pumpAndSettle();
+      expect(adapter.shown, isEmpty, reason: 'the open conversation stays silent');
+      expect(conversations.reportedOpenedSessionIds, isEmpty, reason: 'staying open with no action reports nothing');
+    }
+
+    testWidgets('leaving for another page reports the seen reply', (tester) async {
+      await showConversation(tester);
+      await arriveWhileOpen(tester);
+
+      presence.clearConversationSurface();
+      await tester.pumpAndSettle();
+
+      expect(conversations.reportedOpenedSessionIds, ['s1']);
+    });
+
+    testWidgets('leaving for another conversation reports the seen reply', (tester) async {
+      await showConversation(tester);
+      await arriveWhileOpen(tester);
+
+      presence.reportConversationSurface(deviceId: 'device-a', sessionId: 's2');
+      await tester.pumpAndSettle();
+
+      expect(conversations.reportedOpenedSessionIds, ['s1']);
+    });
+
+    testWidgets('losing focus does not report the seen reply', (tester) async {
+      await showConversation(tester);
+      await arriveWhileOpen(tester);
+
+      presence.setWindowVisible(false);
+      await tester.pumpAndSettle();
+
+      expect(conversations.reportedOpenedSessionIds, isEmpty);
+    });
+
+    testWidgets('leaving without a pending result sends nothing', (tester) async {
+      await showConversation(tester);
+
+      presence.clearConversationSurface();
+      await tester.pumpAndSettle();
+
+      expect(conversations.reportedOpenedSessionIds, isEmpty);
+    });
   });
 }
