@@ -115,9 +115,11 @@ Message? persistStoppedPartialAnswer(String sessionId, ActiveRun activeRun) {
   return persisted.isEmpty ? null : persisted.last;
 }
 
-/// True when this turn already committed this run and model step's answer, so a
-/// stop arriving after its commit keeps that row instead of storing a second
-/// copy; the committed row is found anywhere in the turn, not only at the end.
+/// True when this turn already holds the assistant row of this run and model
+/// step, so Stop stores nothing: the projection may still carry that step's
+/// text (progress plus answer), and the committed row already owns it. Without
+/// a model step id the content decides. The row is found anywhere in the turn,
+/// not only at the end.
 bool _alreadyCommittedAnswer(
   List<Message> history, {
   required String runId,
@@ -128,13 +130,14 @@ bool _alreadyCommittedAnswer(
     final message = history[index];
     if (message.role == MessageRole.user) break;
     if (message.role != MessageRole.assistant) continue;
-    if (message.content != content) continue;
     if (message.metadata?['run_id']?.toString() != runId) continue;
-    if (modelStepId != null &&
-        message.metadata?['model_step_id']?.toString() != modelStepId) {
+    if (modelStepId == null) {
+      if (message.content == content) return true;
       continue;
     }
-    return true;
+    if (message.metadata?['model_step_id']?.toString() == modelStepId) {
+      return true;
+    }
   }
   return false;
 }

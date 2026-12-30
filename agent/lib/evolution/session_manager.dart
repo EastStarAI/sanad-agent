@@ -462,12 +462,6 @@ class SessionManager {
       } else {
         _cacheHistory(sessionId, revision, persisted);
       }
-      // A model step that committed its assistant row has no answer in flight:
-      // retire the memory-only projection so a late Stop never stores the text
-      // it already committed.
-      if (messages.isNotEmpty && messages.last.role == MessageRole.assistant) {
-        clearInFlightSnapshot(sessionId);
-      }
     }
   }
 

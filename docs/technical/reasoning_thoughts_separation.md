@@ -236,8 +236,9 @@ localized sentence `replyStoppedHere`. It is a statement, not a control: no
 background, hover, pressed state, tooltip, or focus stop. The rest of the
 bubble is unchanged, and the line appears only when the event carries the
 typed stopped mark. Whatever text the user saw on the screen when they pressed
-Stop, streamed progress or commentary included, is what that stopped answer
-keeps.
+Stop, streamed progress or commentary included, stays with the reply: in the
+committed row of that model step when it already exists, otherwise in the
+stopped row Stop stores.
 
 ### Stream labels
 

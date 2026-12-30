@@ -23,6 +23,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
@@ -43,6 +44,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -253,6 +255,7 @@ void main() {
 
     sessions = SessionManager();
     getIt.registerSingleton<SessionManager>(sessions);
+    getIt.registerSingleton<AuthManager>(AuthManager());
     getIt.registerSingleton<Config>(Config());
     getIt.registerSingleton<RuntimeRecoveryService>(
       RuntimeRecoveryService(repo, ProviderRateLimiter())
@@ -797,6 +800,43 @@ void main() {
       preamble: adapter.expectedAnswer,
       cancelled: true,
     );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'a Client that loads the history while a single view_image runs still '
+      'gets the full visible text', () async {
+    const callId = 'call-view-inflight';
+    adapter
+      ..answerChars = 8
+      ..deltaChars = 4
+      ..toolCall = ToolCall(
+        id: callId,
+        name: 'view_image',
+        arguments: const {},
+      );
+    const sessionId = 's-view-inflight';
+    final bridge = SanadProtocolBridge();
+    unawaited(runTurn(sessionId, 'req-view-inflight', 'look at the image'));
+    await waitForToolStart(viewTool);
+
+    Map<String, dynamic>? emitted;
+    await bridge.handleCommand({
+      'command': 'get_session_history',
+      'payload': {
+        'request_id': 'req-history-inflight',
+        'session_id': sessionId,
+      },
+    }, (envelope) async => emitted = envelope);
+    final payload = Map<String, dynamic>.from(emitted!['payload'] as Map);
+    final inFlight = payload['in_flight'] as Map?;
+    expect(
+      inFlight?['content'],
+      adapter.expectedAnswer,
+      reason: 'history load shows the streamed preamble while view_image runs',
+    );
+
+    await orchestrator.requestStop(sessionId);
+    await waitForIdle(sessionId);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test(

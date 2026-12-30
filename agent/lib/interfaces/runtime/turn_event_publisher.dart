@@ -80,6 +80,7 @@ class TurnEventPublisher {
         : null;
     if (isStart) {
       onResetFullContent();
+      sessionManager.clearInFlightSnapshot(event.sessionId);
       final contextUsage = await captureContextUsage(
         sessionId: event.sessionId,
         agentRunner: owner.agentRunner,
