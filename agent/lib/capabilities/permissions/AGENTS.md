@@ -19,8 +19,9 @@ This contract applies to `agent/lib/capabilities/permissions/`.
 
 ## Resume
 - Reapply the persisted decision before invoking the gated tool during resume.
-- An answered ask authorizes only the same tool call, in the canonical real directory it was asked for, exactly once; it never becomes a session or workspace grant, so a second identical call asks again. A directory that cannot be determined asks again and never allows.
-- A stored denial always wins over the answered permission, whichever order they arrive in.
+- An answered ask keeps a broader workspace or session choice through the same decision owner as the live path; its one-shot covers the waiting call only. It is bound to that tool, all of its arguments and the exact canonical execution root captured at the ask and compared with the real root at consumption, and is spent exactly once.
+- A changed, deleted or undeterminable root, or an older stored request without the captured root and arguments, asks again; never fall back to a parent or display path.
+- A stored denial always wins over the answered permission, in either arrival order, and is read last in the same synchronous boundary that spends the one-shot.
 - Resume through the normal runtime and canonical platform path; do not create an ad-hoc execution or delivery side channel.
 - Denial and late/already-resolved responses remain authoritative and must not execute the tool.
 
