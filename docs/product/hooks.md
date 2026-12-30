@@ -348,15 +348,16 @@ omitted.
 
 ## Run a hook in one conversation only
 
-There is no separate conversation level yet: hooks live only in the general and
-workspace files. To serve one conversation, put the hook in the general
-`<Agent Home>/settings.json` and make its command check the `session_id` in the
-JSON it receives on standard input. The configured hook is invoked in every
-conversation that matches `compact`, but the command inside the check runs only
-for the chosen id.
+Start a conversation from the command line with the hooks it should run
+beside the general and workspace hooks:
 
-Find the full conversation id with `sanad session list`. Merge the hook group
-below into `hooks.SessionStart` without replacing existing settings or hooks:
+```bash
+sanad run --settings hooks.json \
+  --execution-root "$PWD" "Summarize this repository"
+```
+
+`hooks.json` holds only a `hooks` object, in the same shape as the settings
+files above:
 
 ```json
 {
@@ -367,7 +368,7 @@ below into `hooks.SessionStart` without replacing existing settings or hooks:
         "hooks": [
           {
             "type": "command",
-            "command": "I=$(cat); case \"$I\" in *'\"session_id\":\"11111111-1111-1111-1111-111111111111\"'*) printf '%s\\n' 'Hook ran' ;; esac",
+            "command": "printf '%s\\n' 'Hook ran'",
             "timeout": 30
           }
         ]
@@ -377,14 +378,16 @@ below into `hooks.SessionStart` without replacing existing settings or hooks:
 }
 ```
 
-To check the example, pipe `{"session_id":"11111111-1111-1111-1111-111111111111"}`
-into the shell command (use the decoded `command` value, not the JSON escapes).
-It prints `Hook ran`. Change the id in the input and run it again; it prints
-nothing. Use compact JSON (no spaces around `:`), as Sanad does. Once verified,
-replace the example id and `printf` with your id and command.
-
-When the conversation is finished, remove the entry from
-`<Agent Home>/settings.json` and keep the rest of the file.
+The file is checked before the turn starts: malformed JSON, any top-level
+key beside `hooks`, an unsupported event or entry, or a file with no hook
+entries stops the command with an error instead of running without the
+hook. On success the command prints one line with the number of loaded
+conversation hooks (suppressed by `--quiet`). The hooks are stored with
+that conversation: continuing it later with `sanad run --session <id>`
+runs them again, continuing with `--settings <other-file>` replaces them,
+and `{"hooks": {}}` clears them. Deleting the conversation removes them,
+and a forked conversation starts without them. They survive an Agent
+restart, and the commands themselves are never shown to Clients.
 
 This example is for macOS and Linux, where hooks run with `sh -c`. On Windows,
 hooks run with `cmd.exe`, which does not accept this shell syntax.

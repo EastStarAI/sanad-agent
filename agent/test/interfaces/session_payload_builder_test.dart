@@ -35,6 +35,28 @@ void main() {
     },
   );
 
+  test('session payload never projects conversation hook commands', () {
+    const hooks = {
+      'hooks': {
+        'SessionStart': [
+          {
+            'hooks': [
+              {'type': 'command', 'command': 'echo secret-command'},
+            ],
+          },
+        ],
+      },
+    };
+    final payload = buildSessionPayload(
+      session: session(),
+      sessionMetadata: const {'conversation_hooks': hooks, 'model': 'model-1'},
+      metadataOverrides: const {'conversation_hooks': hooks},
+    );
+
+    expect(payload['metadata'], isNot(contains('conversation_hooks')));
+    expect(payload.toString(), isNot(contains('echo secret-command')));
+  });
+
   test('session payload encodes local instants as UTC with Z', () {
     final local = DateTime(2026, 11, 13, 14, 50, 20);
     final localSession = SessionState(

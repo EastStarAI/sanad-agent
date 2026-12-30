@@ -1,4 +1,6 @@
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/models/message.dart';
@@ -77,7 +79,7 @@ class CanonicalToAgent {
         thinkingMode: payload['thinking_mode'] as String?,
         requestId: payload['request_id'] as String?,
         deliveryIntent: deliveryIntent,
-        metadata: _turnMetadata(payload),
+        metadata: _turnMetadata(payload, platformId),
       );
       return GatewayEvent(
         sessionId: sessionId,
@@ -103,7 +105,7 @@ class CanonicalToAgent {
         requestId: payload['request_id'] as String?,
         deliveryIntent: deliveryIntent,
         metadata: {
-          ..._turnMetadata(payload),
+          ..._turnMetadata(payload, platformId),
           if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
         },
       );
@@ -184,19 +186,32 @@ class CanonicalToAgent {
     return List<String>.unmodifiable(ids);
   }
 
-  static Map<String, dynamic> _turnMetadata(Map<String, dynamic> payload) {
+  static Map<String, dynamic> _turnMetadata(
+    Map<String, dynamic> payload,
+    String platformId,
+  ) {
     final rawSessionMetadata = payload['session_metadata'];
     final sessionMetadata = rawSessionMetadata is Map
         ? Map<String, dynamic>.from(rawSessionMetadata)
         : <String, dynamic>{};
+    final authority = CommandAuthority.fromStamped(
+      payload[CommandAuthority.payloadKey],
+    );
+    // Conversation hooks are set only by an admitted local CLI run
+    // (Task 720): the platform is assigned by the receiving transport and
+    // the authority was overwritten at ingress, so a cloud payload cannot
+    // pass by forging either the marker or the reserved key. The turn
+    // orchestrator re-checks the same gate and re-validates the document.
+    final admitted =
+        platformId == 'local_gateway' &&
+        authority.isOwner &&
+        sessionMetadata[runCommandTurnMetadataKey] == true;
+    if (!admitted) sessionMetadata.remove(conversationHooksMetadataKey);
     // The promoted-batch marker is daemon-owned; a client never sets it.
-    return CommandAuthority.stampTurnMetadata(
-      {
+    return CommandAuthority.stampTurnMetadata({
         ...sessionMetadata,
         if (payload['platform_tools'] != null)
           'platform_tools': payload['platform_tools'],
-      },
-      CommandAuthority.fromStamped(payload[CommandAuthority.payloadKey]),
-    )..remove(compactionCancelPromotedKey);
+    }, authority)..remove(compactionCancelPromotedKey);
   }
 }

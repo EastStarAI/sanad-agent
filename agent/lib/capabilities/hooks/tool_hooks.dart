@@ -39,6 +39,7 @@ class ToolHookService {
     HookSettingsLoader? loader,
     HookCommandRunner? commandRunner,
     String? Function(String sessionId)? workspacePathFor,
+    Map<String, dynamic>? Function(String sessionId)? conversationHooksFor,
     String? userHomeDirectory,
     Logger? logger,
   }) : _logger = logger ?? Logger('SessionStartHooks'),
@@ -47,6 +48,7 @@ class ToolHookService {
            HookSettingsLoader(settingsStore: settingsStore, logger: logger),
        _commandRunner = commandRunner ?? HookCommandRunner(logger: logger),
        _workspacePathFor = workspacePathFor,
+       _conversationHooksFor = conversationHooksFor,
        _userHomeDirectory = userHomeDirectory;
 
   static const String preToolLabel = '[PreToolUse hook output]';
@@ -59,6 +61,7 @@ class ToolHookService {
   final HookSettingsLoader _loader;
   final HookCommandRunner _commandRunner;
   final String? Function(String sessionId)? _workspacePathFor;
+  final Map<String, dynamic>? Function(String sessionId)? _conversationHooksFor;
   final String? _userHomeDirectory;
 
   /// Runs the matching PreToolUse commands in order before the tool (and
@@ -203,6 +206,7 @@ class ToolHookService {
     final groups = await _loader.loadCached(
       event,
       workspacePath: workspacePath.isEmpty ? null : workspacePath,
+      conversationDocument: _conversationHooksFor?.call(sessionId),
     );
     return [
       for (final group in groups)

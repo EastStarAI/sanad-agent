@@ -454,6 +454,190 @@ void main() {
       expect(await runFuture, 0);
     });
 
+    group('--settings conversation hooks', () {
+      const twoHookDocument = {
+        'hooks': {
+          'SessionStart': [
+            {
+              'hooks': [
+                {'type': 'command', 'command': 'echo one'},
+              ],
+            },
+          ],
+          'Stop': [
+            {
+              'hooks': [
+                {'type': 'command', 'command': 'echo two'},
+              ],
+            },
+          ],
+        },
+      };
+
+      File writeSettings(String content) {
+        final dir = Directory.systemTemp.createTempSync('run-settings-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/settings.json')
+          ..writeAsStringSync(content);
+        return file;
+      }
+
+      Future<Map<String, dynamic>> answerCapabilities({
+        required bool supported,
+      }) async {
+        await mockSocket.waitForSentMessages(1);
+        final envelope =
+            jsonDecode(mockSocket.sentMessages.first) as Map<String, dynamic>;
+        expect(envelope['type'], 'get_capabilities');
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'capabilities',
+            'request_id': envelope['request_id'],
+            'payload': {
+              'capabilities': {if (supported) 'conversation_hooks_v1': true},
+            },
+          }),
+        );
+        return envelope;
+      }
+
+      Future<Map<String, dynamic>> nextThinkPayload() async {
+        await mockSocket.waitForSentMessages(2);
+        final envelope =
+            jsonDecode(mockSocket.sentMessages[1]) as Map<String, dynamic>;
+        expect(envelope['command'], 'think');
+        return envelope['payload'] as Map<String, dynamic>;
+      }
+
+      void completeThink(Map<String, dynamic> payload) {
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': payload['session_id'],
+            'event': {
+              'type': 'turn_complete',
+              'session_id': payload['session_id'],
+              'payload': {'text': 'Done'},
+            },
+          }),
+        );
+      }
+
+      SanadCommandRunner commandRunner() => SanadCommandRunner(
+        stdoutSink: stdoutBuffer,
+        stderrSink: stderrBuffer,
+        client: client,
+        stdinReader: () async => null,
+      );
+
+      test(
+        'sends the validated document and announces the hook count',
+        () async {
+          final file = writeSettings(jsonEncode(twoHookDocument));
+          final runFuture = _runTargeted(commandRunner(), [
+            'run',
+            'hi',
+            '--settings',
+            file.path,
+          ]);
+          await answerCapabilities(supported: true);
+          final payload = await nextThinkPayload();
+
+          final sessionMetadata =
+              payload['session_metadata'] as Map<String, dynamic>;
+          expect(sessionMetadata['conversation_hooks'], twoHookDocument);
+          expect(sessionMetadata['run_command'], isTrue);
+
+          completeThink(payload);
+          expect(await runFuture, 0);
+          expect(stderrBuffer.toString(), contains('2 conversation hook(s)'));
+        },
+      );
+
+      test('sends an empty hooks object as the clear document', () async {
+        final file = writeSettings('{"hooks": {}}');
+        final runFuture = _runTargeted(commandRunner(), [
+          'run',
+          'hi',
+          '--settings',
+          file.path,
+        ]);
+        await answerCapabilities(supported: true);
+        final payload = await nextThinkPayload();
+
+        expect(
+          (payload['session_metadata'] as Map)['conversation_hooks'],
+          const {'hooks': <String, dynamic>{}},
+        );
+        completeThink(payload);
+        expect(await runFuture, 0);
+        expect(stderrBuffer.toString(), contains('0 conversation hook(s)'));
+      });
+
+      test('suppresses the hook count line with --quiet', () async {
+        final file = writeSettings(jsonEncode(twoHookDocument));
+        final runFuture = _runTargeted(commandRunner(), [
+          'run',
+          'hi',
+          '--quiet',
+          '--settings',
+          file.path,
+        ]);
+        await answerCapabilities(supported: true);
+        final payload = await nextThinkPayload();
+        completeThink(payload);
+
+        expect(await runFuture, 0);
+        expect(
+          stderrBuffer.toString(),
+          isNot(contains('conversation hook(s)')),
+        );
+      });
+
+      test('fails with exit 2 and dispatches nothing when the Agent lacks '
+          'the capability', () async {
+        final file = writeSettings(jsonEncode(twoHookDocument));
+        final runFuture = _runTargeted(commandRunner(), [
+          'run',
+          'hi',
+          '--settings',
+          file.path,
+        ]);
+        await answerCapabilities(supported: false);
+
+        expect(await runFuture, 2);
+        expect(mockSocket.sentMessages, hasLength(1));
+        expect(stderrBuffer.toString(), contains('--settings'));
+        expect(stderrBuffer.toString(), contains('conversation_hooks_v1'));
+      });
+
+      for (final (name, content) in <(String, String)>[
+        ('an extra top-level key', '{"hooks": {}, "theme": "dark"}'),
+        ('malformed JSON', '{not json'),
+        ('an unsupported event', '{"hooks": {"Bogus": []}}'),
+        ('an empty file', '   '),
+        ('a document without hooks', '{}'),
+        (
+          'an unsupported entry type',
+          '{"hooks": {"Stop": [{"hooks": [{"type": "prompt", "command": "x"}]}]}}',
+        ),
+      ]) {
+        test('fails with exit 2 and dispatches nothing for $name', () async {
+          final file = writeSettings(content);
+          final exitCode = await _runTargeted(commandRunner(), [
+            'run',
+            'hi',
+            '--settings',
+            file.path,
+          ]);
+
+          expect(exitCode, 2, reason: content);
+          expect(mockSocket.sentMessages, isEmpty, reason: content);
+          expect(stderrBuffer.toString(), contains('--settings'));
+        });
+      }
+    });
+
     test(
       'dispatches the catalog-only route default thinking when unflagged',
       () async {
@@ -608,7 +792,9 @@ void main() {
       expect(exitCode, 0);
     });
 
-    test('a pinned session without route flags dispatches the session route', () async {
+    test(
+      'a pinned session without route flags dispatches the session route',
+      () async {
       final outDir = Directory.systemTemp.createTempSync('sanad-run-out-');
       addTearDown(() {
         if (outDir.existsSync()) outDir.deleteSync(recursive: true);
@@ -723,9 +909,12 @@ void main() {
       } finally {
         afterDb.dispose();
       }
-    });
+      },
+    );
 
-    test('a pinned session with an unavailable stored route fails before dispatch', () async {
+    test(
+      'a pinned session with an unavailable stored route fails before dispatch',
+      () async {
       final db = AgentStateDatabase.atPath(getSanadStateHome());
       try {
         ProviderInstanceRepository(db).createInstance(
@@ -773,7 +962,8 @@ void main() {
       expect(stderrBuffer.toString(), contains('retired-provider'));
       expect(stderrBuffer.toString(), contains('--provider'));
       expect(mockSocket.sentMessages, isEmpty);
-    });
+      },
+    );
   });
 
   group('Unix Pipe & Stdin Reader', () {
@@ -1648,7 +1838,10 @@ void main() {
         await pumpEventQueue();
 
         expect(mockSocket.sentMessages.length, 1);
-        expect(stderrBuffer.toString(), contains('Elicitation request elicit-run-3'));
+        expect(
+          stderrBuffer.toString(),
+          contains('Elicitation request elicit-run-3'),
+        );
 
         mockSocket.emitFromServer(
           jsonEncode({
@@ -2102,10 +2295,8 @@ void main() {
       },
     );
 
-    test(
-      'exits 1 at once on a failed_turn with one bounded provider-primary '
-      'reason line',
-      () async {
+    test('exits 1 at once on a failed_turn with one bounded provider-primary '
+        'reason line', () async {
         final runner = SanadCommandRunner(
           stdoutSink: stdoutBuffer,
           stderrSink: stderrBuffer,
@@ -2176,8 +2367,7 @@ void main() {
           isEmpty,
           reason: 'a closed failed turn already owns no active work',
         );
-      },
-    );
+    });
 
     test('returns exit code 1 for a terminal fatal runtime notice', () async {
       final runner = SanadCommandRunner(
@@ -2594,10 +2784,7 @@ void main() {
             'home-token',
           );
           _writeOwnerOnly(
-            p.join(
-              defaultHome.path,
-              LocalGatewayEndpointRecord.relativePath,
-            ),
+            p.join(defaultHome.path, LocalGatewayEndpointRecord.relativePath),
             jsonEncode({
               'schema': LocalGatewayEndpointRecord.schemaVersion,
               'home_id': sanadHomeIdentity(defaultHome.path),

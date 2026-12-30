@@ -222,6 +222,44 @@ void main() {
       expect(env['payload']['code'], RemoteCliErrorCodes.payloadTooLarge);
     });
 
+    test('rejects --settings argv from the remote relay', () async {
+      await handler.handleExecute(
+        CanonicalEvent(
+          type: RemoteCliCommands.execute,
+          payload: const {
+            'request_id': 'req-remote-settings',
+            'argv': ['run', '--settings', 'hooks.json', 'hi'],
+          },
+        ),
+        emitEnvelope,
+      );
+
+      expect(emittedEnvelopes, hasLength(1));
+      final env = emittedEnvelopes.first;
+      expect(env['type'], 'error');
+      expect(env['payload']['code'], RemoteCliErrorCodes.invalidRequest);
+      expect(env['payload']['message'], contains('--settings'));
+    });
+
+    test('rejects --settings=<file> argv from the remote relay', () async {
+      await handler.handleExecute(
+        CanonicalEvent(
+          type: RemoteCliCommands.execute,
+          payload: const {
+            'request_id': 'req-remote-settings-eq',
+            'argv': ['run', '--settings=hooks.json', 'hi'],
+          },
+        ),
+        emitEnvelope,
+      );
+
+      expect(emittedEnvelopes, hasLength(1));
+      expect(
+        emittedEnvelopes.first['payload']['code'],
+        RemoteCliErrorCodes.invalidRequest,
+      );
+    });
+
     test('accepts request targeting registered device ID when hardware ID differs', () async {
       final customHandler = RemoteCliCommandHandler(
         bridge: bridge,

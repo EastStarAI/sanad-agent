@@ -20,7 +20,9 @@ Map<String, dynamic> buildSessionPayload({
   final persistedMetadata = sessionMetadata == null
       ? <String, dynamic>{}
       : Map<String, dynamic>.from(sessionMetadata);
-  final mergedMetadata = {...persistedMetadata, ...?metadataOverrides};
+  final mergedMetadata = {...persistedMetadata, ...?metadataOverrides}
+    // Command text is executable authority: never project it (Task 720).
+    ..remove('conversation_hooks');
   if (persistedMetadata.containsKey('allow_all_tools')) {
     final allowAllTools =
         persistedMetadata['allow_all_tools'] == true ||

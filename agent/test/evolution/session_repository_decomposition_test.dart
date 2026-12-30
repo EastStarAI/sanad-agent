@@ -79,6 +79,41 @@ void main() {
     expect(repo.getWorkspaceByPath('/path/to/decomp')?['id'], ws['id']);
   });
 
+  test('deleting a session removes its conversation hooks with the row', () {
+    final messages = SessionMessageRepository(state);
+    final repo = SessionRepository(state, messages);
+    repo.saveSession(
+      SessionState(
+        sessionId: 'decomp-hooks-delete',
+        model: 'model-decomp',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    repo.saveSessionMetadata('decomp-hooks-delete', {
+      'conversation_hooks': {
+        'hooks': {
+          'SessionStart': [
+            {
+              'hooks': [
+                {'type': 'command', 'command': 'echo deleted'},
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      repo.getSessionMetadata('decomp-hooks-delete'),
+      contains('conversation_hooks'),
+    );
+
+    repo.deleteSession('decomp-hooks-delete');
+
+    expect(repo.getSessionRecord('decomp-hooks-delete'), isNull);
+    expect(repo.getSessionMetadata('decomp-hooks-delete'), isNull);
+  });
+
   test('SessionMessageRepository performs message append, history projection, and tool call lookup directly', () {
     final repo = SessionMessageRepository(state);
     final sessions = SessionRepository(state, repo);
@@ -202,6 +237,20 @@ void main() {
       ),
     );
 
+    sessions.saveSessionMetadata('decomp-parent', {
+      'conversation_hooks': {
+        'hooks': {
+          'SessionStart': [
+            {
+              'hooks': [
+                {'type': 'command', 'command': 'echo parent-only'},
+              ],
+            },
+          ],
+        },
+      },
+    });
+
     final rootMsg = Message(
       role: MessageRole.user,
       content: 'Hello initial root',
@@ -234,6 +283,11 @@ void main() {
     expect(forkResult.outcome, SessionForkOutcome.accepted);
     expect(forkResult.child, isNotNull);
     expect(forkResult.child!.parentSessionId, 'decomp-parent');
+    // Task 720: a fork does not inherit conversation hooks.
+    expect(
+      sessions.getSessionMetadata(forkResult.child!.sessionId),
+      isNot(contains('conversation_hooks')),
+    );
 
     final replacementUser = Message(
       role: MessageRole.user,

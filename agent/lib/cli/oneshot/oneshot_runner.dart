@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
+
 import '../../core/sanad_home/runtime_ownership.dart';
 import '../../core/sanad_home/sanad_home_identity.dart';
 import '../../interfaces/models/agent_turn_request.dart';
@@ -27,6 +29,10 @@ import '../workspace/cli_workspace_state.dart';
 import '../workspace/workspace_locator.dart';
 import 'oneshot_elicitation.dart';
 import 'oneshot_pending_interventions.dart';
+import 'oneshot_result.dart';
+import 'conversation_hooks_settings.dart';
+
+export 'oneshot_result.dart';
 
 /// Signature for reading piped input from standard input.
 typedef StdinReader = Future<String?> Function();
@@ -80,59 +86,6 @@ Future<String?> defaultStdinReader() async {
   }
 }
 
-/// Represents the structured outcome of a one-shot execution turn.
-class OneshotResult {
-  final int exitCode;
-  final String text;
-  final List<Map<String, dynamic>> toolExecutions;
-  final Map<String, dynamic>? usage;
-  final String? model;
-  final String? provider;
-
-  /// Configured provider instance that dispatched the turn, beside the
-  /// adapter label in [provider].
-  final String? providerInstanceId;
-  final String sessionId;
-  final String? error;
-
-  /// Stable machine-readable reason for [error], when the failure has one.
-  ///
-  /// Endpoint resolution reports its own codes (`home_runtime_missing`,
-  /// `home_runtime_foreign`, `home_runtime_stale`, `home_runtime_unhealthy`,
-  /// `home_identity_mismatch`, `token_not_found`, `token_permissions`,
-  /// `token_bound_to_other_home`, …), so a consumer can branch on the code
-  /// instead of parsing English prose. Absent when no code applies.
-  final String? errorCode;
-
-  const OneshotResult({
-    required this.exitCode,
-    required this.text,
-    this.toolExecutions = const [],
-    this.usage,
-    this.model,
-    this.provider,
-    this.providerInstanceId,
-    required this.sessionId,
-    this.error,
-    this.errorCode,
-  });
-
-  bool get isSuccess => exitCode == 0;
-
-  Map<String, dynamic> toJson() => {
-    'session_id': sessionId,
-    'text': text,
-    'tool_executions': toolExecutions,
-    'exit_code': exitCode,
-    if (usage != null) 'usage': usage,
-    if (model != null) 'model': model,
-    if (provider != null) 'provider': provider,
-    if (providerInstanceId != null) 'provider_instance_id': providerInstanceId,
-    if (error != null) 'error': error,
-    if (errorCode != null) 'error_code': errorCode,
-  };
-}
-
 /// Headless runner that executes one-shot reasoning turns and Unix pipe workflows.
 class OneshotRunner {
   final _logger = Logger('OneshotRunner');
@@ -184,6 +137,7 @@ class OneshotRunner {
     String? executionRoot,
     void Function(RunLifecycleEvent event)? eventSink,
     bool readStdin = true,
+    Map<String, dynamic>? conversationHooks,
   }) async {
     final effectiveReconnectTimeout =
         reconnectTimeout ?? defaultReconnectTimeout;
@@ -421,6 +375,49 @@ class OneshotRunner {
           return 1;
         }
       }
+    }
+
+    // Conversation hooks (Task 720): a gateway Agent without the
+    // capability would ignore the reserved key and run silently without
+    // the requested hooks, so refuse before dispatch. The in-process
+    // standalone runtime is this same build and needs no query.
+    if (conversationHooks != null &&
+        activeClient is LocalGatewayCliClient) {
+      var supported = false;
+      try {
+        final capabilities = await activeClient.getCapabilities();
+        supported = conversationHooksCapabilitySupported(capabilities);
+      } catch (_) {
+        supported = false;
+      }
+      if (!supported) {
+        const message =
+            'Error: This Sanad Agent does not support --settings conversation '
+            'hooks (missing conversation_hooks_v1 capability); no turn was '
+            'dispatched.';
+        err.writeln(message);
+        await coordinator.recordTerminal(
+          exitCode: 2,
+          status: 'failed',
+          error: message,
+        );
+        await coordinator.drain();
+        emitJsonResult(
+          OneshotResult(
+            exitCode: 2,
+            text: '',
+            sessionId: effectiveSessionId,
+            error: message,
+          ),
+        );
+        return 2;
+      }
+    }
+    if (conversationHooks != null && !quiet) {
+      err.writeln(
+        'Loaded ${countConversationHookCommands(conversationHooks)} '
+        'conversation hook(s) for this conversation.',
+      );
     }
 
     // 3. Track events and stream output
@@ -1317,6 +1314,7 @@ class OneshotRunner {
           'execution_root': ?effectiveExecutionRoot,
           if (automaticallyApproveTools) 'allow_all_tools': true,
           runCommandTurnMetadataKey: true,
+          'conversation_hooks': ?conversationHooks,
         },
       );
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
@@ -21,6 +22,23 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
 import 'local_workspace_runtime_service.dart';
+
+/// Typed refusal for a conversation hooks document that an admitted local
+/// CLI turn carried but that fails strict validation (Task 720). The turn
+/// executor projects [code] as the refusal's `error_code` before any model
+/// call.
+class InvalidConversationHooksException implements Exception {
+  const InvalidConversationHooksException(this.message);
+
+  static const String refusalCode = 'invalid_conversation_hooks';
+
+  final String message;
+
+  String get code => refusalCode;
+
+  @override
+  String toString() => 'Invalid conversation hooks: $message';
+}
 
 /// Coordinates runtime-rich turn requests before they reach the core agent.
 ///
@@ -45,9 +63,67 @@ class LocalRuntimeOrchestrator {
   final RuntimeContextBuilder _runtimeContextBuilder;
   late final ExecutionTargetResolver _targetResolver;
 
+  /// The conversation hooks document [request] may set (Task 720), or null
+  /// when the turn carries none or the admission gate fails. The gate rests
+  /// on facts the Agent itself assigned: the delivery [platformId] of the
+  /// turn (never a payload field) must be the local gateway or the
+  /// in-process standalone CLI, and the ingress-stamped `command_authority`
+  /// (overwritten by the receiving transport) must be owner; the
+  /// `run_command` marker is then required inside that boundary. A document
+  /// on an admitted turn is re-validated strictly and refused with
+  /// [InvalidConversationHooksException] when invalid.
+  Map<String, dynamic>? admittedConversationHooks(
+    AgentTurnRequest request, {
+    String? platformId,
+  }) {
+    if (!request.metadata.containsKey(conversationHooksMetadataKey)) {
+      return null;
+    }
+    final admittedPlatform =
+        platformId == 'local_gateway' || platformId == 'standalone_cli';
+    final admitted =
+        admittedPlatform &&
+        CommandAuthority.fromStamped(
+          request.metadata[CommandAuthority.payloadKey],
+        ).isOwner &&
+        request.metadata[runCommandTurnMetadataKey] == true;
+    if (!admitted) return null;
+    try {
+      return validateConversationHooksDocument(
+        request.metadata[conversationHooksMetadataKey],
+      );
+    } on FormatException catch (e) {
+      throw InvalidConversationHooksException(e.message);
+    }
+  }
+
+  /// The session metadata one admitted turn persists: a fresh turn builds
+  /// it through the admission gate, a resumed turn keeps the stored
+  /// metadata unless this admitted run replaces the conversation hooks
+  /// before the stream starts (Task 720).
+  Future<Map<String, dynamic>> buildTurnSessionMetadata({
+    required String sessionId,
+    required String platformId,
+    required AgentTurnRequest request,
+    required bool isResume,
+  }) async {
+    var metadata = isResume
+        ? (getIt.isRegistered<SessionManager>()
+                  ? getIt<SessionManager>().getSessionMetadata(sessionId)
+                  : null) ??
+              const <String, dynamic>{}
+        : await buildSessionMetadata(request, platformId: platformId);
+    final admitted = admittedConversationHooks(request, platformId: platformId);
+    if (admitted != null) {
+      metadata = {...metadata, conversationHooksMetadataKey: admitted};
+    }
+    return metadata;
+  }
+
   Future<Map<String, dynamic>> buildSessionMetadata(
-    AgentTurnRequest request,
-  ) async {
+    AgentTurnRequest request, {
+    String? platformId,
+  }) async {
     // Neither marker persists with the session's turn metadata: the runner
     // consumes the daemon-owned one, and the run marker only seeds a new
     // conversation's switch at creation, so a turn never rewrites the durable
@@ -55,6 +131,21 @@ class LocalRuntimeOrchestrator {
     final metadata = Map<String, dynamic>.from(request.toMetadata())
       ..remove(compactionCancelPromotedKey)
       ..remove(runCommandTurnMetadataKey);
+    // The reserved hooks key survives only through the local-CLI admission
+    // gate; every other turn's copy is stripped before it can be persisted.
+    // A turn without the key leaves the stored document untouched (the
+    // executor merges this map over the stored metadata).
+    if (metadata.containsKey(conversationHooksMetadataKey)) {
+      final admitted = admittedConversationHooks(
+        request,
+        platformId: platformId,
+      );
+      if (admitted != null) {
+        metadata[conversationHooksMetadataKey] = admitted;
+      } else {
+        metadata.remove(conversationHooksMetadataKey);
+      }
+    }
     final existingSessionMetadata = getIt.isRegistered<SessionManager>()
         ? getIt<SessionManager>().getSessionMetadata(request.sessionId)
         : null;

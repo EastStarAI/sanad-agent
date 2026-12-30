@@ -1,8 +1,8 @@
 ---
 title: "720: Conversation hooks from sanad run --settings (Card 720)"
 description: "Let a local sanad run attach a hooks document to one conversation with --settings <file>, keep it with that conversation, run it with the general and workspace hooks in one loader, and fail clearly on any mismatch instead of running without the hook."
-status: in_progress
-current_gate: "G1"
+status: done
+current_gate: "G3"
 base_branch: main
 merge_into: main
 size: M
@@ -83,68 +83,78 @@ cloud gateway needs no change.
 ### G0 — Contract and approval
 - [x] Design choices D1–D5 closed as written above; owner confirmed the
       behaviour on card 730.
-- [ ] Record the capability key, reserved metadata key, exit codes, and typed
+- [x] Record the capability key, reserved metadata key, exit codes, and typed
       refusal in the owning technical doc before implementation.
-- [ ] Confirm `650f0cf2c` remains the hook baseline on the implementation
+- [x] Confirm `650f0cf2c` remains the hook baseline on the implementation
       branch.
 
 ### G1 — Implementation
-- [ ] CLI: `run_command.dart`/`oneshot_runner.dart` add `--settings`, read the
+- [x] CLI: `run_command.dart`/`oneshot_runner.dart` add `--settings`, read the
       file, strict-validate with the one parser, send
       `session_metadata.conversation_hooks`.
-- [ ] CLI preflight: `conversation_hooks_v1` capability check before dispatch;
+- [x] CLI preflight: `conversation_hooks_v1` capability check before dispatch;
       absent → clear stderr error and exit 2, no turn.
-- [ ] Agent: advertise `conversation_hooks_v1`; admit the reserved key only
+- [x] Agent: advertise `conversation_hooks_v1`; admit the reserved key only
       for local CLI runs; reject/replace malformed documents; persist in
       session metadata on creation and on resume replacement.
-- [ ] Agent: filter `conversation_hooks` from `buildSessionPayload` and from
+- [x] Agent: filter `conversation_hooks` from `buildSessionPayload` and from
       all non-CLI turn metadata; reject `--settings` in the remote CLI handler.
-- [ ] Loader: join general → workspace → conversation in `HookSettingsLoader`
+- [x] Loader: join general → workspace → conversation in `HookSettingsLoader`
       and all four services without extending the stat-cached base.
-- [ ] Docs: `docs/product/hooks.md` (replace the manual session-id workaround),
+- [x] Docs: `docs/product/hooks.md` (replace the manual session-id workaround),
       `docs/technical/session_start_hooks.md`, and the CLI architecture page.
 
 ### G2 — Verification
-- [ ] CLI tests: valid file sent as document; extra top-level key, malformed
+- [x] CLI tests: valid file sent as document; extra top-level key, malformed
       JSON, unsupported event/entry, empty file fail exit 2 with no dispatch;
       old Agent capability refusal; old CLI usage exit 64.
-- [ ] Agent tests: stored at creation, kept across `--session` without the
+- [x] Agent tests: stored at creation, kept across `--session` without the
       flag, replaced with it, cleared with an empty `hooks` object; delete
       removes; fork does not inherit; restart reads back.
-- [ ] Safety tests: chat/steer/queued/replay/scheduled/sub-agent/cloud turn
+- [x] Safety tests: chat/steer/queued/replay/scheduled/sub-agent/cloud turn
       metadata cannot set or change hooks; remote CLI `--settings` refused;
       session payload never contains `conversation_hooks`.
-- [ ] Loader tests: order general → workspace → conversation; one parser;
+- [x] Loader tests: order general → workspace → conversation; one parser;
       cached base reused with no conversation hooks; change visible on next
       event without restart.
-- [ ] Analyzer, affected suites, and guards pass.
+- [x] Analyzer, affected suites, and guards pass.
 
 ### G3 — Delivery
-- [ ] Local commit without attribution lines; no push.
-- [ ] Task file updated with actual size and timing.
+- [x] Local commit without attribution lines; no push.
+- [x] Task file updated with actual size and timing.
 
 ## Acceptance Criteria
 
-- [ ] Given a valid hooks file and a new conversation, `sanad run --settings`
+- [x] Given a valid hooks file and a new conversation, `sanad run --settings`
       runs the matching hook on that conversation's events, in general →
       workspace → conversation order.
-- [ ] Given a later `sanad run --session <id>` without `--settings`, the stored
+- [x] Given a later `sanad run --session <id>` without `--settings`, the stored
       hooks still apply; with `--settings`, the new document replaces them.
-- [ ] Given a missing capability or an invalid file, the command fails clearly
+- [x] Given a missing capability or an invalid file, the command fails clearly
       and no turn runs without the hook.
-- [ ] Given a chat/steer/replay/scheduled/sub-agent/cloud message, it cannot
+- [x] Given a chat/steer/replay/scheduled/sub-agent/cloud message, it cannot
       set, replace, or clear conversation hooks.
-- [ ] Deleting a conversation removes its hooks; forking does not copy them;
+- [x] Deleting a conversation removes its hooks; forking does not copy them;
       an Agent restart keeps them.
-- [ ] The hooks document never appears in session payloads or the cloud
+- [x] The hooks document never appears in session payloads or the cloud
       gateway's contract.
 
 ## Definition of Done
 
-- [ ] Analyzer, focused CLI/Agent/hook tests, and guards pass.
-- [ ] Product, technical, and CLI docs updated in the same change.
-- [ ] No schema migration and no cloud-gateway change.
-- [ ] Committed locally without attribution lines; no push.
+- [x] Analyzer, focused CLI/Agent/hook tests, and guards pass.
+- [x] Product, technical, and CLI docs updated in the same change.
+- [x] No schema migration and no cloud-gateway change.
+- [x] Committed locally without attribution lines; no push.
+
+Actual size: ~1,640 changed lines against the 420-line estimate — product
+`agent/lib` ~565 changed lines plus two new CLI owner files (107 lines),
+tests ~820, docs and contracts the rest. The growth is the three-layer
+admission gate (gateway translator, runtime orchestrator, turn executor
+resume path), the strict document validator, the four hook-service loader
+seats with their `di_hooks` wiring, and the `OneshotResult` extraction that
+keeps the allowlisted `oneshot_runner.dart` inside its size ratchet
+(1450 → 1448 recorded). Timing values are filled by the coordinator at
+landing per the timing contract.
 
 ## Timing
 

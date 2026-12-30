@@ -28,6 +28,7 @@ class TurnHookService {
     HookSettingsLoader? loader,
     HookCommandRunner? commandRunner,
     String? Function(String sessionId)? workspacePathFor,
+    Map<String, dynamic>? Function(String sessionId)? conversationHooksFor,
     String? userHomeDirectory,
     void Function(String sessionId, Message message)? onEntryAppended,
     Logger? logger,
@@ -37,6 +38,7 @@ class TurnHookService {
            HookSettingsLoader(settingsStore: settingsStore, logger: logger),
        _commandRunner = commandRunner ?? HookCommandRunner(logger: logger),
        _workspacePathFor = workspacePathFor,
+       _conversationHooksFor = conversationHooksFor,
        _userHomeDirectory = userHomeDirectory,
        _onEntryAppended = onEntryAppended;
 
@@ -47,6 +49,7 @@ class TurnHookService {
   final HookSettingsLoader _loader;
   final HookCommandRunner _commandRunner;
   final String? Function(String sessionId)? _workspacePathFor;
+  final Map<String, dynamic>? Function(String sessionId)? _conversationHooksFor;
   final String? _userHomeDirectory;
 
   /// Publishes each committed entry live, exactly like SessionStart
@@ -127,7 +130,9 @@ class TurnHookService {
       }
       return null;
     } catch (_) {
-      _logger.warning('${event.wireName} hook skipped after an unexpected error.');
+      _logger.warning(
+        '${event.wireName} hook skipped after an unexpected error.',
+      );
       return null;
     }
   }
@@ -174,7 +179,9 @@ class TurnHookService {
       await appendEntry(message);
       _onEntryAppended?.call(sessionId, message);
     } catch (_) {
-      _logger.warning('${event.wireName} hook skipped after an unexpected error.');
+      _logger.warning(
+        '${event.wireName} hook skipped after an unexpected error.',
+      );
       return null;
     }
     _stopContinuations[sessionId] = count + 1;
@@ -223,7 +230,9 @@ class TurnHookService {
       if (texts.isEmpty || !_open(cancellationScope)) return null;
       return _bounded(texts.join('\n\n'));
     } catch (_) {
-      _logger.warning('${event.wireName} hook skipped after an unexpected error.');
+      _logger.warning(
+        '${event.wireName} hook skipped after an unexpected error.',
+      );
       return null;
     }
   }
@@ -236,6 +245,7 @@ class TurnHookService {
     final groups = await _loader.loadCached(
       event,
       workspacePath: workspacePath.isEmpty ? null : workspacePath,
+      conversationDocument: _conversationHooksFor?.call(sessionId),
     );
     return [for (final group in groups) ...group.commands];
   }

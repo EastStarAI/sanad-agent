@@ -159,6 +159,135 @@ abstract final class HooksConfig {
   static const int maxOutputChars = 50000;
 }
 
+/// Reserved session-metadata key carrying one conversation's validated
+/// `{"hooks": ...}` document (Task 720). It is set only by an admitted local
+/// CLI run, stored beside the conversation, and never projected to Clients.
+const String conversationHooksMetadataKey = 'conversation_hooks';
+
+/// Strictly validates a conversation hooks document: exactly the top-level
+/// key `hooks`, supported events only, and every group and entry inside the
+/// shapes [HookSettingsLoader.parseDocument] accepts. `{"hooks": {}}` is the
+/// one valid empty document (it clears a conversation's hooks); any other
+/// document that yields no hook entry is refused. Throws [FormatException]
+/// with a value-free reason (never hook command text).
+Map<String, dynamic> validateConversationHooksDocument(Object? value) {
+  FormatException fail(String reason) =>
+      FormatException('Invalid conversation hooks document: $reason.');
+
+  if (value is! Map) {
+    throw fail('the top level must be a JSON object with only "hooks"');
+  }
+  final document = <String, dynamic>{};
+  for (final entry in value.entries) {
+    final key = entry.key;
+    if (key is! String) throw fail('top-level keys must be strings');
+    document[key] = entry.value;
+  }
+  if (document.keys.any((key) => key != 'hooks')) {
+    throw fail('only the top-level key "hooks" is accepted');
+  }
+  if (!document.containsKey('hooks')) {
+    throw fail('"hooks" is required');
+  }
+  final rawHooks = document['hooks'];
+  if (rawHooks is! Map) throw fail('"hooks" must be an object');
+  if (rawHooks.isEmpty) return {'hooks': <String, dynamic>{}};
+
+  for (final eventEntry in rawHooks.entries) {
+    final eventName = eventEntry.key;
+    if (eventName is! String || HookEvent.fromWireName(eventName) == null) {
+      throw fail('unsupported hook event "${eventEntry.key}"');
+    }
+    final event = HookEvent.fromWireName(eventName)!;
+    final rawGroups = eventEntry.value;
+    if (rawGroups is! List || rawGroups.isEmpty) {
+      throw fail('the ${event.wireName} value must be a non-empty list');
+    }
+    for (final rawGroup in rawGroups) {
+      if (rawGroup is! Map) {
+        throw fail('a ${event.wireName} group must be an object');
+      }
+      for (final key in rawGroup.keys) {
+        if (key != 'matcher' && key != 'hooks') {
+          throw fail('a ${event.wireName} group has an unknown field');
+        }
+      }
+      if (rawGroup.containsKey('matcher')) {
+        final matcher = rawGroup['matcher'];
+        if (matcher is! String) {
+          throw fail('a ${event.wireName} matcher must be a string');
+        }
+        if (event == HookEvent.contextThreshold) {
+          final trimmed = matcher.trim();
+          final percent = RegExp(r'^\d+$').hasMatch(trimmed)
+              ? int.tryParse(trimmed)
+              : null;
+          if (percent == null || percent < 1 || percent > 99) {
+            throw fail(
+              'a ContextThreshold matcher must be one whole percentage '
+              'from 1 to 99',
+            );
+          }
+        }
+      } else if (event == HookEvent.contextThreshold) {
+        throw fail(
+          'a ContextThreshold matcher must be one whole percentage '
+          'from 1 to 99',
+        );
+      }
+      final rawEntries = rawGroup['hooks'];
+      if (rawEntries is! List || rawEntries.isEmpty) {
+        throw fail(
+          'a ${event.wireName} group must carry a non-empty hooks list',
+        );
+      }
+      for (final rawEntry in rawEntries) {
+        if (rawEntry is! Map) throw fail('a hook entry must be an object');
+        for (final key in rawEntry.keys) {
+          if (key != 'type' && key != 'command' && key != 'timeout') {
+            throw fail('a hook entry has an unknown field');
+          }
+        }
+        if (rawEntry['type'] != 'command') {
+          throw fail('a hook entry type must be "command"');
+        }
+        final command = rawEntry['command'];
+        if (command is! String || command.trim().isEmpty) {
+          throw fail('a hook entry needs a non-empty command');
+        }
+        if (rawEntry.containsKey('timeout')) {
+          final timeout = rawEntry['timeout'];
+          if (timeout is! num ||
+              !timeout.isFinite ||
+              timeout <= 0 ||
+              (timeout * 1000).round() <= 0) {
+            throw fail('a hook entry timeout must be a positive number');
+          }
+        }
+      }
+    }
+  }
+  if (countConversationHookCommands(document) == 0) {
+    throw fail('it contains no hook entries');
+  }
+  return document;
+}
+
+/// The number of hook entries a validated conversation document carries,
+/// across every supported event, through the one parser.
+int countConversationHookCommands(Map<String, dynamic> document) {
+  var count = 0;
+  for (final event in HookEvent.values) {
+    for (final group in HookSettingsLoader.parseDocument(
+      document,
+      event: event,
+    )) {
+      count += group.commands.length;
+    }
+  }
+  return count;
+}
+
 /// Compatibility name for the existing config vocabulary.
 typedef SessionStartHookConfig = HooksConfig;
 
@@ -174,11 +303,13 @@ class HookSettingsLoader {
   final Map<String, _CachedGroups> _cache = {};
 
   /// Reads the Agent settings first, then the workspace settings when a
-  /// workspace path is present, for one event. A malformed document is
-  /// skipped with one warning; the other level still contributes hooks.
+  /// workspace path is present, then the conversation document when one is
+  /// stored for the session, for one event. A malformed document is skipped
+  /// with one warning; the other levels still contribute hooks.
   Future<List<HookGroup>> load({
     String? workspacePath,
     HookEvent event = HookEvent.sessionStart,
+    Map<String, dynamic>? conversationDocument,
   }) async {
     final groups = <HookGroup>[];
     try {
@@ -204,6 +335,11 @@ class HookSettingsLoader {
         );
       }
     }
+    if (conversationDocument != null) {
+      groups.addAll(
+        parseDocument(conversationDocument, logger: _logger, event: event),
+      );
+    }
     return groups;
   }
 
@@ -214,19 +350,29 @@ class HookSettingsLoader {
   Future<List<HookGroup>> loadCached(
     HookEvent event, {
     String? workspacePath,
+    Map<String, dynamic>? conversationDocument,
   }) async {
     final key = '${event.wireName}|${workspacePath?.trim() ?? ''}';
     final cached = _cache[key];
+    final List<HookGroup> base;
     if (cached != null && _stampsUnchanged(cached.stamps)) {
-      return cached.groups;
-    }
-    final groups = await load(workspacePath: workspacePath, event: event);
+      base = cached.groups;
+    } else {
+      base = await load(workspacePath: workspacePath, event: event);
     final paths = await _documentPaths(workspacePath);
     _cache[key] = _CachedGroups(
-      groups: groups,
+        groups: base,
       stamps: {for (final path in paths) path: _stamp(path)},
     );
-    return groups;
+    }
+    // The stat-cached base keeps its key and stamps; conversation groups are
+    // parsed fresh through the same parser, so a replaced document applies
+    // at the next matching event with no new read and no invalidation.
+    if (conversationDocument == null) return base;
+    return [
+      ...base,
+      ...parseDocument(conversationDocument, logger: _logger, event: event),
+    ];
   }
 
   /// Parses `hooks.<event>` from one settings document.
