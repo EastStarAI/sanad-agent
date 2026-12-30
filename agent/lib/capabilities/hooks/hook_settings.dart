@@ -1,65 +1,161 @@
+import 'dart:io';
+
 import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
 
+import '../../core/constants.dart';
+import '../../engine/compaction/compaction_enums.dart';
 import '../mcp/sanad_settings_store.dart';
+import '../mcp/workspace_settings_home.dart';
 
-/// The hook event supported by this phase.
+/// The hook events supported by this phase. Later phases add their event
+/// here; the parser, loader, and command runner are already event-generic.
 enum HookEvent {
-  sessionStart('SessionStart');
+  sessionStart('SessionStart'),
+  preCompact('PreCompact'),
+  contextThreshold('ContextThreshold'),
+  preToolUse('PreToolUse'),
+  postToolUse('PostToolUse'),
+  postToolUseFailure('PostToolUseFailure');
 
   const HookEvent(this.wireName);
   final String wireName;
+
+  static HookEvent? fromWireName(String name) {
+    for (final event in HookEvent.values) {
+      if (event.wireName == name) return event;
+    }
+    return null;
+  }
 }
 
 /// Why a SessionStart hook is running.
 enum HookSource { startup, resume, compact }
 
-/// One command hook entry from a SessionStart group.
+/// Why a compaction is running, as a PreCompact matcher sees it: a manual
+/// compaction is `manual`; automatic and overflow-recovery compactions are
+/// both `auto`.
+enum PreCompactTrigger {
+  manual,
+  auto;
+
+  static PreCompactTrigger fromCompaction(CompactionTrigger trigger) =>
+      switch (trigger) {
+        CompactionTrigger.manual => PreCompactTrigger.manual,
+        CompactionTrigger.auto ||
+        CompactionTrigger.overflow => PreCompactTrigger.auto,
+      };
+}
+
+/// One command hook entry from a hook group.
 class HookCommand {
   const HookCommand({
     required this.command,
-    this.timeoutMs = SessionStartHookConfig.defaultTimeoutSeconds * 1000,
+    this.timeoutMs = HooksConfig.defaultTimeoutSeconds * 1000,
   });
 
   final String command;
   final int timeoutMs;
 }
 
-/// One SessionStart group: an optional matcher and its command entries.
-class HookGroup {
-  const HookGroup({required this.matchers, required this.commands});
+/// Claude Code tool names accepted as aliases for Sanad's own tool names,
+/// so a copied Claude Code tool hook matches the same tool here.
+const Map<String, String> hookToolAliases = {
+  'Bash': 'shell_execute',
+  'Read': 'file_read',
+  'Write': 'file_write',
+  'Edit': 'file_edit',
+  'Glob': 'search_glob',
+  'Grep': 'search_grep',
+  'WebFetch': 'web_fetch',
+  'WebSearch': 'web_search',
+  'Task': 'delegate_task',
+};
 
-  /// Sources this group matches; `null` matches all sources.
+/// One hook group: the event it belongs to, its matcher, and its commands.
+///
+/// Exactly one matcher shape is set per event: [matchers] for SessionStart
+/// sources, [triggerMatchers] for PreCompact triggers,
+/// [thresholdPercent] for ContextThreshold, and [toolMatchers] for the tool
+/// events. A null matcher matches everything for that event.
+class HookGroup {
+  const HookGroup({
+    required this.commands,
+    this.event = HookEvent.sessionStart,
+    this.matchers,
+    this.triggerMatchers,
+    this.thresholdPercent,
+    this.toolMatchers,
+  });
+
+  final HookEvent event;
   final Set<HookSource>? matchers;
+  final Set<PreCompactTrigger>? triggerMatchers;
+  final int? thresholdPercent;
+
+  /// Raw matcher tokens for the tool events (a trailing `*` is a prefix),
+  /// or null to match every tool.
+  final List<String>? toolMatchers;
   final List<HookCommand> commands;
 
-  bool matches(HookSource source) => matchers == null || matchers!.contains(source);
+  bool matches(HookSource source) =>
+      matchers == null || matchers!.contains(source);
+
+  bool matchesTrigger(PreCompactTrigger trigger) =>
+      triggerMatchers == null || triggerMatchers!.contains(trigger);
+
+  /// Whether a tool-event matcher token matches [toolName]: the Sanad name
+  /// exactly, its Claude Code alias, or either with a trailing-`*` prefix.
+  /// MCP tools match by their full name.
+  bool matchesTool(String toolName) {
+    final patterns = toolMatchers;
+    if (patterns == null) return true;
+    for (final pattern in patterns) {
+      final aliased = hookToolAliases[pattern] ?? pattern;
+      final isPrefix = pattern.endsWith('*');
+      final prefix = isPrefix
+          ? pattern.substring(0, pattern.length - 1)
+          : pattern;
+      if (toolName == pattern ||
+          toolName == aliased ||
+          (isPrefix && toolName.startsWith(prefix))) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
-abstract final class SessionStartHookConfig {
+abstract final class HooksConfig {
   static const int defaultTimeoutSeconds = 60;
   static const int maxOutputChars = 50000;
 }
 
-/// Parses the `hooks.SessionStart` settings shape and loads it from the two
-/// Home-owned settings documents.
-class SessionStartHookLoader {
-  SessionStartHookLoader({
-    SanadSettingsStore? settingsStore,
-    Logger? logger,
-  }) : _settingsStore = settingsStore ?? const SanadSettingsStore(),
-       _logger = logger ?? Logger('SessionStartHooks');
+/// Compatibility name for the existing config vocabulary.
+typedef SessionStartHookConfig = HooksConfig;
+
+/// Parses the `hooks.<Event>` settings shape and loads it from the two
+/// Home-owned settings documents. One parser serves every supported event.
+class HookSettingsLoader {
+  HookSettingsLoader({SanadSettingsStore? settingsStore, Logger? logger})
+    : _settingsStore = settingsStore ?? const SanadSettingsStore(),
+      _logger = logger ?? Logger('SessionStartHooks');
 
   final SanadSettingsStore _settingsStore;
   final Logger _logger;
+  final Map<String, _CachedGroups> _cache = {};
 
   /// Reads the Agent settings first, then the workspace settings when a
-  /// workspace path is present. A malformed document is skipped with one
-  /// warning; the other level still contributes hooks.
-  Future<List<HookGroup>> load({String? workspacePath}) async {
+  /// workspace path is present, for one event. A malformed document is
+  /// skipped with one warning; the other level still contributes hooks.
+  Future<List<HookGroup>> load({
+    String? workspacePath,
+    HookEvent event = HookEvent.sessionStart,
+  }) async {
     final groups = <HookGroup>[];
     try {
       final document = await _settingsStore.readAgentSettingsDocument();
-      groups.addAll(parseDocument(document, logger: _logger));
+      groups.addAll(parseDocument(document, logger: _logger, event: event));
     } catch (_) {
       _logger.warning(
         'Hook settings skipped: the general settings document is not valid '
@@ -72,7 +168,7 @@ class SessionStartHookLoader {
         final document = await _settingsStore.readWorkspaceSettingsDocument(
           path,
         );
-        groups.addAll(parseDocument(document, logger: _logger));
+        groups.addAll(parseDocument(document, logger: _logger, event: event));
       } catch (_) {
         _logger.warning(
           'Hook settings skipped: the workspace settings document is not '
@@ -83,13 +179,38 @@ class SessionStartHookLoader {
     return groups;
   }
 
-  /// Parses `hooks.SessionStart` from one settings document.
+  /// A cached [load] for seats checked on every model step: the settings
+  /// documents are re-read only when a cheap `stat` shows one changed (or
+  /// appeared/disappeared), so an unconfigured turn costs two stats, never
+  /// a read and parse per step.
+  Future<List<HookGroup>> loadCached(
+    HookEvent event, {
+    String? workspacePath,
+  }) async {
+    final key = '${event.wireName}|${workspacePath?.trim() ?? ''}';
+    final cached = _cache[key];
+    if (cached != null && _stampsUnchanged(cached.stamps)) {
+      return cached.groups;
+    }
+    final groups = await load(workspacePath: workspacePath, event: event);
+    final paths = await _documentPaths(workspacePath);
+    _cache[key] = _CachedGroups(
+      groups: groups,
+      stamps: {for (final path in paths) path: _stamp(path)},
+    );
+    return groups;
+  }
+
+  /// Parses `hooks.<event>` from one settings document.
   ///
-  /// Unknown events, unknown fields, and malformed entries are skipped with
-  /// one warning each; valid entries in the same document still run.
+  /// Supported events other than [event] are ignored silently (they belong
+  /// to another seat). Unknown events, unknown fields, and malformed
+  /// entries are skipped with one warning each; valid entries in the same
+  /// document still run.
   static List<HookGroup> parseDocument(
     Map<String, dynamic> document, {
     Logger? logger,
+    HookEvent event = HookEvent.sessionStart,
   }) {
     final log = logger ?? Logger('SessionStartHooks');
     final rawHooks = document['hooks'];
@@ -101,63 +222,75 @@ class SessionStartHookLoader {
     final groups = <HookGroup>[];
     for (final eventEntry in rawHooks.entries) {
       final eventName = eventEntry.key.toString();
-      if (eventName != HookEvent.sessionStart.wireName) {
+      final parsedEvent = HookEvent.fromWireName(eventName);
+      if (parsedEvent == null) {
         log.warning('Hook settings skipped an unsupported hook event.');
         continue;
       }
+      if (parsedEvent != event) continue;
       final rawGroups = eventEntry.value;
       if (rawGroups is! List) {
         log.warning(
-          'Hook settings skipped SessionStart: the event value must be a '
-          'list.',
+          'Hook settings skipped ${event.wireName}: the event value must be '
+          'a list.',
         );
         continue;
       }
       for (final rawGroup in rawGroups) {
-        final group = _parseGroup(rawGroup, log);
+        final group = _parseGroup(rawGroup, log, event);
         if (group != null) groups.add(group);
       }
     }
     return groups;
   }
 
-  static HookGroup? _parseGroup(Object? rawGroup, Logger log) {
+  static HookGroup? _parseGroup(Object? rawGroup, Logger log, HookEvent event) {
     if (rawGroup is! Map) {
-      log.warning('Hook settings skipped a malformed SessionStart group.');
+      log.warning('Hook settings skipped a malformed ${event.wireName} group.');
       return null;
     }
     const allowed = {'matcher', 'hooks'};
     if (rawGroup.keys.any((key) => !allowed.contains(key.toString()))) {
-      log.warning('Hook settings skipped a SessionStart group with an '
-          'unknown field.');
+      log.warning(
+        'Hook settings skipped a ${event.wireName} group with an unknown '
+        'field.',
+      );
       return null;
     }
     Set<HookSource>? matchers;
-    if (rawGroup.containsKey('matcher')) {
-      final rawMatcher = rawGroup['matcher'];
-      if (rawMatcher is! String) {
-        log.warning('Hook settings skipped a SessionStart group with a '
-            'malformed matcher.');
-        return null;
-      }
-      final tokens = rawMatcher
-          .split('|')
-          .map((token) => token.trim())
-          .where((token) => token.isNotEmpty)
-          .toList(growable: false);
-      if (tokens.isNotEmpty && !tokens.contains('*')) {
-        final matched = <HookSource>{};
-        for (final token in tokens) {
-          for (final source in HookSource.values) {
-            if (source.name == token) matched.add(source);
-          }
+    Set<PreCompactTrigger>? triggerMatchers;
+    int? thresholdPercent;
+    List<String>? toolMatchers;
+    switch (event) {
+      case HookEvent.sessionStart:
+        matchers = _parseSourceMatcher(rawGroup, log);
+        if (rawGroup.containsKey('matcher') && matchers == _invalidMatcher) {
+          return null;
         }
-        matchers = matched;
-      }
+      case HookEvent.preCompact:
+        triggerMatchers = _parseTriggerMatcher(rawGroup, log);
+        if (rawGroup.containsKey('matcher') &&
+            triggerMatchers == _invalidTriggers) {
+          return null;
+        }
+      case HookEvent.contextThreshold:
+        thresholdPercent = _parseThresholdMatcher(rawGroup, log);
+        if (thresholdPercent == null) return null;
+      case HookEvent.preToolUse ||
+          HookEvent.postToolUse ||
+          HookEvent.postToolUseFailure:
+        toolMatchers = _parseToolMatcher(rawGroup, log, event);
+        if (rawGroup.containsKey('matcher') &&
+            toolMatchers != null &&
+            toolMatchers.isEmpty) {
+          return null;
+        }
     }
     final rawHooks = rawGroup['hooks'];
     if (rawHooks is! List || rawHooks.isEmpty) {
-      log.warning('Hook settings skipped a SessionStart group without hooks.');
+      log.warning(
+        'Hook settings skipped a ${event.wireName} group without hooks.',
+      );
       return null;
     }
     final commands = <HookCommand>[];
@@ -166,8 +299,114 @@ class SessionStartHookLoader {
       if (command != null) commands.add(command);
     }
     if (commands.isEmpty) return null;
-    return HookGroup(matchers: matchers, commands: commands);
+    return HookGroup(
+      event: event,
+      matchers: matchers,
+      triggerMatchers: triggerMatchers,
+      thresholdPercent: thresholdPercent,
+      toolMatchers: toolMatchers,
+      commands: commands,
+    );
   }
+
+  static const _invalidMatcher = <HookSource>{};
+  static const _invalidTriggers = <PreCompactTrigger>{};
+
+  /// SessionStart matcher: omitted/empty/`*` matches every source; unknown
+  /// tokens simply match no source.
+  static Set<HookSource>? _parseSourceMatcher(Map rawGroup, Logger log) {
+    if (!rawGroup.containsKey('matcher')) return null;
+    final rawMatcher = rawGroup['matcher'];
+    if (rawMatcher is! String) {
+      log.warning(
+        'Hook settings skipped a SessionStart group with a malformed '
+        'matcher.',
+      );
+      return _invalidMatcher;
+    }
+    final tokens = _matcherTokens(rawMatcher);
+    if (tokens.isEmpty || tokens.contains('*')) return null;
+    final matched = <HookSource>{};
+    for (final token in tokens) {
+      for (final source in HookSource.values) {
+        if (source.name == token) matched.add(source);
+      }
+    }
+    return matched;
+  }
+
+  /// PreCompact matcher: omitted/empty/`*` matches every trigger; unknown
+  /// tokens simply match no trigger.
+  static Set<PreCompactTrigger>? _parseTriggerMatcher(
+    Map rawGroup,
+    Logger log,
+  ) {
+    if (!rawGroup.containsKey('matcher')) return null;
+    final rawMatcher = rawGroup['matcher'];
+    if (rawMatcher is! String) {
+      log.warning(
+        'Hook settings skipped a PreCompact group with a malformed matcher.',
+      );
+      return _invalidTriggers;
+    }
+    final tokens = _matcherTokens(rawMatcher);
+    if (tokens.isEmpty || tokens.contains('*')) return null;
+    final matched = <PreCompactTrigger>{};
+    for (final token in tokens) {
+      for (final trigger in PreCompactTrigger.values) {
+        if (trigger.name == token) matched.add(trigger);
+      }
+    }
+    return matched;
+  }
+
+  /// ContextThreshold matcher: exactly one whole percentage from 1 to 99.
+  /// Anything else (omitted, empty, `*`, joined values, decimals, out of
+  /// range, non-string) skips the group with one warning.
+  static int? _parseThresholdMatcher(Map rawGroup, Logger log) {
+    final rawMatcher = rawGroup['matcher'];
+    final trimmed = rawMatcher is String ? rawMatcher.trim() : null;
+    final value = trimmed == null || !RegExp(r'^\d+$').hasMatch(trimmed)
+        ? null
+        : int.tryParse(trimmed);
+    if (value == null || value < 1 || value > 99) {
+      log.warning(
+        'Hook settings skipped a ContextThreshold group: its matcher must '
+        'be one whole percentage from 1 to 99.',
+      );
+      return null;
+    }
+    return value;
+  }
+
+  /// Tool-event matcher: omitted/empty/`*` matches every tool; otherwise
+  /// the `|`-joined tokens are kept verbatim (Sanad names, Claude Code
+  /// aliases, MCP full names, trailing-`*` prefixes). A non-string matcher
+  /// skips the group.
+  static List<String>? _parseToolMatcher(
+    Map rawGroup,
+    Logger log,
+    HookEvent event,
+  ) {
+    if (!rawGroup.containsKey('matcher')) return null;
+    final rawMatcher = rawGroup['matcher'];
+    if (rawMatcher is! String) {
+      log.warning(
+        'Hook settings skipped a ${event.wireName} group with a malformed '
+        'matcher.',
+      );
+      return const [];
+    }
+    final tokens = _matcherTokens(rawMatcher);
+    if (tokens.isEmpty || tokens.contains('*')) return null;
+    return tokens;
+  }
+
+  static List<String> _matcherTokens(String matcher) => matcher
+      .split('|')
+      .map((token) => token.trim())
+      .where((token) => token.isNotEmpty)
+      .toList(growable: false);
 
   static HookCommand? _parseCommand(Object? rawHook, Logger log) {
     if (rawHook is! Map) {
@@ -180,8 +419,9 @@ class SessionStartHookLoader {
       return null;
     }
     if (rawHook['type'] != 'command') {
-      log.warning('Hook settings skipped a hook entry with an unsupported '
-          'type.');
+      log.warning(
+        'Hook settings skipped a hook entry with an unsupported type.',
+      );
       return null;
     }
     final rawCommand = rawHook['command'];
@@ -189,21 +429,78 @@ class SessionStartHookLoader {
       log.warning('Hook settings skipped a hook entry without a command.');
       return null;
     }
-    var timeoutMs = SessionStartHookConfig.defaultTimeoutSeconds * 1000;
+    var timeoutMs = HooksConfig.defaultTimeoutSeconds * 1000;
     if (rawHook.containsKey('timeout')) {
       final rawTimeout = rawHook['timeout'];
       if (rawTimeout is! num || !rawTimeout.isFinite || rawTimeout <= 0) {
-        log.warning('Hook settings skipped a hook entry with a malformed '
-            'timeout.');
+        log.warning(
+          'Hook settings skipped a hook entry with a malformed timeout.',
+        );
         return null;
       }
       timeoutMs = (rawTimeout * 1000).round();
       if (timeoutMs <= 0) {
-        log.warning('Hook settings skipped a hook entry with a malformed '
-            'timeout.');
+        log.warning(
+          'Hook settings skipped a hook entry with a malformed timeout.',
+        );
         return null;
       }
     }
     return HookCommand(command: rawCommand, timeoutMs: timeoutMs);
   }
+
+  String _resolvedHome() {
+    final configured = _settingsStore.homeDirectoryPath?.trim() ?? '';
+    return configured.isNotEmpty ? configured : getSanadHome();
+  }
+
+  Future<List<String>> _documentPaths(String? workspacePath) async {
+    final home = _resolvedHome();
+    final paths = <String>[
+      p.join(home, WorkspaceSettingsHome.settingsDocumentName),
+    ];
+    final path = workspacePath?.trim() ?? '';
+    if (path.isNotEmpty) {
+      try {
+        final workspaceHome =
+            _settingsStore.workspaceSettingsHome ??
+            WorkspaceSettingsHome(homeDirectoryPath: home);
+        final relative = await workspaceHome.relativeDirectory(path);
+        paths.add(
+          p.join(home, relative, WorkspaceSettingsHome.settingsDocumentName),
+        );
+      } catch (_) {
+        // The cache stays conservative: an unresolvable workspace document
+        // is simply always re-read through the general stamp below.
+      }
+    }
+    return paths;
+  }
+
+  static String _stamp(String path) {
+    try {
+      final stat = File(path).statSync();
+      if (stat.type == FileSystemEntityType.notFound) return 'missing';
+      return '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+    } catch (_) {
+      return 'error';
+    }
+  }
+
+  static bool _stampsUnchanged(Map<String, String> stamps) {
+    for (final entry in stamps.entries) {
+      if (_stamp(entry.key) != entry.value) return false;
+    }
+    return true;
+  }
+}
+
+/// Compatibility name for the existing loader vocabulary.
+typedef SessionStartHookLoader = HookSettingsLoader;
+
+class _CachedGroups {
+  const _CachedGroups({required this.groups, required this.stamps});
+
+  final List<HookGroup> groups;
+  final Map<String, String> stamps;
 }

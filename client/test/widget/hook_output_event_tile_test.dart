@@ -19,7 +19,11 @@ void main() {
     'received_at': '2026-12-28T10:00:00.000Z',
   };
 
-  CanonicalEvent hookEvent({String text = content}) => mapper.mapLiveEvent({
+  CanonicalEvent hookEvent({
+    String text = content,
+    String eventName = 'SessionStart',
+    String source = 'compact',
+  }) => mapper.mapLiveEvent({
     'event': 'hook_output',
     'payload': {
       'session_id': 's1',
@@ -27,9 +31,13 @@ void main() {
       'timestamp': '2026-12-28T10:00:00.000Z',
       'message_id': messageId,
       'origin_kind': 'hook',
-      'hook_event': 'SessionStart',
-      'hook_source': 'compact',
-      'metadata': metadata,
+      'hook_event': eventName,
+      'hook_source': source,
+      'metadata': {
+        ...metadata,
+        'hook_event': eventName,
+        'hook_source': source,
+      },
     },
   })!;
 
@@ -190,6 +198,20 @@ void main() {
       Directionality.of(tester.element(find.byType(ToolRowLayout))),
       TextDirection.rtl,
     );
+  });
+
+  testWidgets('a ContextThreshold hook_output still shows its own row', (
+    tester,
+  ) async {
+    final event = hookEvent(eventName: 'ContextThreshold', source: '70');
+    expect(event.isHookOutput, isTrue);
+    expect(event.hookEvent, 'ContextThreshold');
+    expect(event.hookSource, '70');
+
+    await tester.pumpWidget(host(event));
+    expect(find.byIcon(Icons.phishing_rounded), findsOneWidget);
+    expect(hookTitle(tester), 'Hook: ContextThreshold 70');
+    expect(find.text(content), findsNothing);
   });
 
   test('hook output stays its own row between consecutive tool groups', () {

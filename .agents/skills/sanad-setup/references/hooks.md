@@ -1,7 +1,10 @@
-# SessionStart hooks
+# Hooks
 
 Use this reference when the user wants a command to run automatically when a
-conversation starts, resumes, or compacts, or when they ask to change, test, or
+conversation starts, resumes, or compacts, before a compaction
+(`PreCompact`), when context use reaches a chosen percentage
+(`ContextThreshold`), around a tool call (`PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`), or when they ask to change, test, or
 remove such a hook. Hooks are configured in JSON; there is no settings screen
 for them.
 
@@ -19,6 +22,46 @@ that output as context. It is not a user message and does not change title,
 unread state, notifications, or user-message count. Startup and resume run at
 most once per conversation for the life of the Agent process; compact runs
 after each completed compaction. Hooks do not run for sub-agent tasks.
+
+Two more events use the same group shape:
+
+- `PreCompact` runs before every compaction (automatic, overflow recovery, or
+  manual). `matcher` is `manual`, `auto` (overflow counts as `auto`), both
+  joined with `|`, or omitted/`""`/`"*"` for both. Its stdout becomes
+  additional instructions for the model writing the summary, appended after
+  the fixed summary rules. It never appears in the conversation and cannot
+  block a compaction: failure, timeout, empty output, or Stop simply means
+  no extra instructions (Stop still cancels the compaction like any Stop).
+  It runs once per compaction, not again on a retry of the same one. Stdin
+  carries `trigger` (`manual` or `auto`) instead of `source`.
+- `ContextThreshold` runs when the measured context use reaches the matcher's
+  whole percentage (1–99, written like `"70"`) of the model window, at the
+  boundary before a model request that does not compact. Anything else as a
+  matcher (`"70%"`, `"70.5"`, `"*"`, omitted, `0`, `100`) skips that group with
+  a warning. Its stdout becomes one collapsed `ContextThreshold` hook entry
+  for the next request, at most once per threshold until the next completed
+  compaction (also after an Agent restart). Stdin carries `threshold` and
+  rounded `used_percent`.
+- `PreToolUse` runs before a tool and before its permission question. It can
+  only refuse: exit code `2` (stderr is the reason) or a JSON
+  `hookSpecificOutput.permissionDecision` of `"deny"` (with
+  `permissionDecisionReason`) blocks the call with a normal failed tool
+  result naming the hook and reason, and no permission question appears.
+  `"allow"`/`"ask"` are ignored with a warning — a hook never grants a
+  permission. Any other failure or timeout does not block. A JSON
+  `additionalContext` is added to the tool's own result.
+- `PostToolUse` runs after a tool succeeds; `PostToolUseFailure` after it
+  fails on its own (never for a user/hook refusal or on Stop). Their stdout
+  is added to that tool's own result under a neutral label, never as its
+  own conversation entry; parallel calls each carry only their own note.
+  Tool hooks also run for sub-agent tools. A background tool's Post hooks
+  run at its real end only when that end is delivered through the same
+  execution path; an end delivered only as a background result does not
+  run them. Stdin for the tool events carries `tool_name` and `tool_input`,
+  plus bounded `tool_response` for the Post events; secret-shaped values
+  and the log-hidden `view_image` path are redacted before the command
+  sees them. With no tool hook configured, a tool call reads no settings
+  file and starts no process.
 
 ## Find the settings file
 
@@ -70,10 +113,17 @@ not asked to change.
 }
 ```
 
-- `matcher` is optional. Omit it, use `""`, or use `"*"` for all conditions.
-  Otherwise use `startup`, `resume`, `compact`, or pipe-separated combinations
-  such as `"startup|resume"`. Only known condition names match; an unknown
-  token matches nothing.
+- For `SessionStart`, `matcher` is optional. Omit it, use `""`, or use `"*"`
+  for all conditions. Otherwise use `startup`, `resume`, `compact`, or
+  pipe-separated combinations such as `"startup|resume"`. Only known
+  condition names match; an unknown token matches nothing. For `PreCompact`
+  use `manual`/`auto` the same way; for `ContextThreshold` use one whole
+  percentage string as described above. For the tool events, `matcher`
+  names tools: Sanad names (`shell_execute`, `file_read`, …), Claude Code
+  aliases of the same tools (`Bash`, `Read`, `Write`, `Edit`, `Glob`,
+  `Grep`, `WebFetch`, `WebSearch`, `Task`), MCP full names, a trailing `*`
+  prefix, or pipe-separated combinations; omitted/`""`/`"*"` matches every
+  tool.
 - Each group needs `hooks`: a non-empty list of entries.
 - Each entry accepts only `type` (`"command"`), `command` (non-empty string),
   and optional `timeout` (positive number of seconds, default `60`).
@@ -91,7 +141,7 @@ usually outside the selected workspace, so `file_read`, `file_write`, and
 1. Read the existing file with `file_read`; if it is missing, treat it as `{}`.
    Keep the original text so you can restore it if validation fails.
 2. Parse the existing JSON carefully and merge only the needed
-   `hooks.SessionStart` addition. Preserve unrelated keys, other events, and
+   `hooks.<Event>` addition. Preserve unrelated keys, other events, and
    existing hooks.
 3. Write the merged JSON with `file_edit` when an exact insertion is safe, or
    `file_write` with the complete merged document.
@@ -114,13 +164,18 @@ from its environment.
 
 - Working directory: the workspace root, or the user's home folder when the
   conversation has no workspace.
-- Standard input: one JSON object with `session_id`, `cwd`, `hook_event_name`
-  (`"SessionStart"`), and `source` (`"startup"`, `"resume"`, or `"compact"`).
+- Standard input: one JSON object with `session_id`, `cwd`, and
+  `hook_event_name`, plus `source` for `SessionStart`, `trigger` for
+  `PreCompact`, `threshold`/`used_percent` for `ContextThreshold`, or
+  `tool_name`/`tool_input` (plus bounded `tool_response` after the tool)
+  for the tool events.
 - Environment: the user's shell environment minus Sanad's own credentials; no
   Sanad user secrets. Stdin is closed after the JSON.
 - Output: stdout after trimming. If it is a JSON object, only
   `hookSpecificOutput.additionalContext` (a string) is used; other fields are
-  ignored. Otherwise stdout is plain text. Stderr is ignored.
+  ignored (except `permissionDecision`/`permissionDecisionReason` for
+  `PreToolUse`). Otherwise stdout is plain text. Stderr is ignored, except
+  as the `PreToolUse` exit-`2` refusal reason.
 - Failures: a nonzero exit, timeout, cancellation, or start failure adds no
   output and logs one warning without the command's output. Exit `0` with empty
   stdout adds nothing.
@@ -175,6 +230,20 @@ in the general and workspace files.
      fresh Agent process (reopening one after restart).
    - `compact`: a completed manual compact or automatic compaction in that
      conversation.
+   - `PreCompact`: the next compaction's summary follows the guidance; there
+     is no conversation row to look for. Never force a compaction just to
+     test. Verify the command and matcher by hand instead, and say plainly
+     that the summary effect needs a real compaction.
+   - `ContextThreshold`: a real request whose measured context use reaches
+     the percentage shows one `ContextThreshold` row; it does not fire again
+     until after a completed compaction. Never force context growth just to
+     test.
+   - Tool events: there is no row to look for. A `PreToolUse` refusal shows
+     as that tool's failed result naming the hook; `PostToolUse` /
+     `PostToolUseFailure` text appears under its label inside that tool's
+     own result. Check the built-in tests
+     (`test/capabilities/hooks/tool_hooks_test.dart`) rather than forcing
+     refusals in a live conversation.
 4. If a row labelled `SessionStart hook output` with the expected condition
    appears in the conversation, expand it to confirm the text. If no row
    appears, check that the JSON parses, the matcher covers the condition, the
@@ -187,8 +256,8 @@ and do not trigger an automatic compaction on a live conversation.
 
 ## Remove or disable
 
-Read the file, remove only the requested entry or group from
-`hooks.SessionStart`, keep every unrelated key, event, and hook untouched, write
-it with the same approval path, validate JSON, and read it back. Remove
-`SessionStart` only when you removed its last group; leave unrelated event keys
+Read the file, remove only the requested entry or group from its
+`hooks.<Event>` list, keep every unrelated key, event, and hook untouched,
+write it with the same approval path, validate JSON, and read it back. Remove
+the event key only when you removed its last group; leave unrelated event keys
 alone. The change takes effect on the next matching condition without restart.

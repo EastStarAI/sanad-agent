@@ -1,6 +1,6 @@
 ---
 name: sanad-setup
-description: Set up, configure, and personalize Sanad Agent on a device. Use when the user asks to install or update Sanad, complete first-run setup, configure Sanad settings, write or repair user and memory records, prepare the agent's own browser profile and dedicated Google account, choose connectors or add an MCP server, configure SessionStart hooks, install skills, or verify that newly configured tools are available.
+description: Set up, configure, and personalize Sanad Agent on a device. Use when the user asks to install or update Sanad, complete first-run setup, configure Sanad settings, write or repair user and memory records, prepare the agent's own browser profile and dedicated Google account, choose connectors or add an MCP server, configure hooks, install skills, or verify that newly configured tools are available.
 ---
 
 <!-- TODO(sanad-setup): review this skill after issue 546 (connectors) merges; remove this line after reviewing the Connectors and MCP sections and the referenced docs. -->
@@ -154,13 +154,19 @@ Home's `mcp_config.json` stores metadata and opaque secret references only.
 - A stored secret is shown only as `configured`. Never print a secret value,
   a bearer token, or a secret-bearing argument back to the conversation.
 
-## SessionStart hooks
+## Hooks
 
 Hooks are user-configured commands that run when a conversation starts,
-resumes, or compacts. They run automatically without an approval card and add
-nonempty output as one collapsed conversation entry. There is no settings screen:
-edit `hooks.SessionStart` in Agent Home's `settings.json` or
-`workspaces/<workspace-id>/settings.json`.
+resumes, or compacts (`SessionStart`), before a compaction (`PreCompact`,
+whose output guides the summary model and never appears in the conversation),
+when context use reaches a chosen whole percentage (`ContextThreshold`),
+and around tool calls (`PreToolUse` can only refuse a call before its
+permission question; `PostToolUse`/`PostToolUseFailure` notes append to
+that tool's own result). They run automatically without an approval card;
+`SessionStart` and `ContextThreshold` add nonempty output as one collapsed
+conversation entry.
+There is no settings screen: edit `hooks.<Event>` in Agent Home's
+`settings.json` or `workspaces/<workspace-id>/settings.json`.
 
 - Before writing, show the exact command, event and matcher, level, and target
   file. Get a clear yes; an ordinary file approval does not replace this consent.
@@ -237,7 +243,7 @@ matches the installed version (same release tag as `sanad --version`) from
 - `docs/technical/tool_groups.md` — group storage and enforcement.
 - `docs/technical/sanad_cli_architecture.md` — CLI and daemon boundary.
 - `docs/product/settings_hub.md` — Capabilities page and Connectors tab.
-- `docs/product/hooks.md` — SessionStart hook format, levels, conditions,
+- `docs/product/hooks.md` — hook format, levels, events and matchers,
   output, and limits.
 - `docs/qa_maintenance/bundled_product_skills_qa.md` — bundled skill lifecycle.
 
@@ -245,8 +251,8 @@ Bundled procedural references:
 
 - [references/mcp-setup.md](references/mcp-setup.md) — daemon MCP commands,
   secret handling, and known pitfalls.
-- [references/hooks.md](references/hooks.md) — SessionStart hook settings
-  merge, approval path, command contract, testing, and removal.
+- [references/hooks.md](references/hooks.md) — hook settings merge,
+  approval path, command contract, testing, and removal.
 - [references/playbooks/README.md](references/playbooks/README.md) — reusable
   platform walkthrough template.
 - [references/playbooks/firecrawl.md](references/playbooks/firecrawl.md) —

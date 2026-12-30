@@ -1,29 +1,43 @@
 ---
-title: "SessionStart Hook Architecture"
-description: "Owner boundaries, settings loading, command execution, compaction seats, and durable machine-entry delivery for configured SessionStart hooks."
+title: "Hooks Architecture"
+description: "Owner boundaries, settings loading, command execution, compaction seats, tool-event seats, and durable machine-entry delivery for configured SessionStart, PreCompact, ContextThreshold, and tool hooks."
 ---
 
-# SessionStart Hook Architecture
+# Hooks Architecture
 
-Owner: Task 953. This page records the technical contract behind the
-user-facing [SessionStart Hooks](../product/hooks.md) page. Runtime laws remain
+Owner: Task 953 (SessionStart), extended by card 717 (PreCompact,
+ContextThreshold) and card 718 (tool events). This page records the technical contract behind the
+user-facing [Hooks](../product/hooks.md) page. Runtime laws remain
 in `agent/lib/capabilities/AGENTS.md` and the local contracts under `agent/`.
 
 ## 1. Ownership boundaries
 
-- `agent/lib/capabilities/hooks/hook_settings.dart` owns the `SessionStart`
-  settings vocabulary (`HookEvent`, `HookSource`, `HookGroup`, `HookCommand`),
-  the parser, and the two-level loader. The default timeout is 60 seconds and
-  the combined output cap is 50,000 characters.
+- `agent/lib/capabilities/hooks/hook_settings.dart` owns the settings
+  vocabulary (`HookEvent`, `HookSource`, `PreCompactTrigger`, `HookGroup`,
+  `HookCommand`), the one parser for every supported event, and the two-level
+  loader. The default timeout is 60 seconds and the combined output cap is
+  50,000 characters. `SessionStartHookLoader`/`SessionStartHookConfig` remain
+  as compatibility names for `HookSettingsLoader`/`HooksConfig`.
 - `agent/lib/capabilities/hooks/hook_command_runner.dart` runs one command
   through the shared shell launcher (`ShellCommandLaunch`), the Direct
   environment policy (`ChildProcessPurpose.hook`), its own process tree, and
   the active cancellation scope. It owns the stdout capture limit (1,000,000
   characters) and the JSON/plain-text parsing rule.
+- `agent/lib/capabilities/hooks/tool_hooks.dart` owns the tool events
+  (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`): matcher selection
+  through `HookGroup.matchesTool`, the refuse-only PreToolUse decision
+  reading, stdin sanitization, and the bounded combined output. It has no
+  history writer: `ToolCallRunner` appends its text to the tool's own
+  result. One process-wide `ToolHookService` singleton is registered in
+  `agent/lib/core/di.dart` beside `SessionStartHookService`, sharing its
+  workspace resolver.
 - `agent/lib/capabilities/hooks/session_start_hooks.dart` owns the
-  once-per-conversation turn gate, source matching, stdin payload, command
-  sequencing, combined-output truncation, and the machine-origin `Message`
-  plus its live `hook_output` canonical copy.
+  once-per-conversation turn gate, source/trigger matching, stdin payloads,
+  command sequencing, combined-output truncation, the machine-origin
+  `Message` plus its live `hook_output` canonical copy, the per-compaction
+  PreCompact result cache, and the once-per-threshold ContextThreshold claim
+  derivation. `ContextThresholdHookHost` is the separate runner surface for
+  the threshold seat.
 - `agent/lib/core/di.dart` registers one process-wide `SessionStartHookService`
   singleton. It resolves a conversation's workspace path from session
   metadata (`workspace_path`, `execution_root`, then the registered workspace
@@ -46,23 +60,52 @@ Hooks are loaded on demand for each event from the two Home-owned documents:
 that migration strips `hooks` before writing the Home copy. A hooks-only legacy
 document produces no Home document. No hook path reads project settings, so
 project-folder hooks never run. Existing settings writers keep unknown
-top-level keys such as `hooks` through their read-modify-write updates.
+top-level keys such as `hooks` through their read-modify-write updates. The
+loader resolves the workspace document through that same owner, so on an
+unmigrated workspace its one-time migration may read the project file before
+stripping `hooks`; that migration stays with its existing owner and hook
+loading deliberately does not bypass it (a hooks-only legacy document still
+produces no executable hooks).
 
 Parsing rules:
 
-- Only `hooks.SessionStart` is supported; every other event key is skipped with
-  one warning.
+- Supported events are `hooks.SessionStart`, `hooks.PreCompact`,
+  `hooks.ContextThreshold`, `hooks.PreToolUse`, `hooks.PostToolUse`, and
+  `hooks.PostToolUseFailure`. Parsing one event ignores the other supported
+  events silently; every other event key is skipped with one warning.
 - Each group accepts only `matcher` and `hooks`; `hooks` must be a non-empty
   list. Each entry accepts only `type`, `command`, and optional `timeout`.
 - `type` must be `command`; `command` must be a non-empty string.
-- `matcher` is an optional string split on `|` with trimmed tokens. An omitted,
-  empty, or `*` matcher matches all sources. Tokens are matched case-sensitively
-  against `startup`, `resume`, and `compact`; unknown tokens match no source.
+- `SessionStart` matcher: an optional string split on `|` with trimmed tokens.
+  An omitted, empty, or `*` matcher matches all sources. Tokens are matched
+  case-sensitively against `startup`, `resume`, and `compact`; unknown tokens
+  match no source.
+- `PreCompact` matcher: same token rules against `manual` and `auto`; omitted,
+  empty, or `*` matches both triggers.
+- Tool-event matcher: an optional string split on `|`; omitted, empty, or
+  `*` matches every tool. Tokens are Sanad tool names verbatim (MCP tools
+  by full name), Claude Code aliases (`Bash`, `Read`, `Write`, `Edit`,
+  `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Task`) resolving through
+  `hookToolAliases`, or either with a trailing `*` as a prefix. A
+  non-string matcher skips the group with one warning. A trailing-`*`
+  prefix applies to the token as written and is not alias-expanded, so
+  `Web*` matches no Sanad tool today.
+- `ContextThreshold` matcher: required, one whole percentage from 1 to 99 as a
+  string (`"70"`). Anything else — omitted, empty, `*`, joined, decimal,
+  out of range, or non-string — skips the group with one warning.
 - `timeout` must be a finite positive number of seconds and is converted to
   milliseconds. The default is 60 seconds.
 - Unknown events, unknown fields, and malformed groups or entries are skipped
   with one warning each; remaining valid entries still parse. A malformed JSON
   document at one level warns once and the other level still contributes.
+
+`ContextThreshold` seats run before model requests, so their load goes through
+`HookSettingsLoader.loadCached`: parsed groups are reused while a cheap
+`stat` (mtime + size) of both settings documents is unchanged, and re-read
+only when a document changes. No configured hook therefore costs file stats,
+never a read and parse, per model step. The tool-event seats use the same
+cached load per tool call, so with nothing configured a tool call reads no
+file and starts no process. One file stat per tool call is accepted.
 
 ## 3. Conditions and runner seats
 
@@ -97,16 +140,125 @@ Parsing rules:
   30-second automatic-compaction cooldown, so the request right after it does
   not trigger another automatic compaction.
 
+- **PreCompact:** `CompactionCoordinator.runCompaction` is the single seat
+  for every trigger. After the durable claim (and `onClaimed`), before
+  `buildCandidate`, it calls the hook service once with the compaction's
+  generated id and the trigger mapped by `PreCompactTrigger.fromCompaction`
+  (`manual` stays manual; `auto` and `overflow` are `auto`). The bounded
+  combined output is carried on the engine request as
+  `preCompactInstructions` (`withPreCompactInstructions`) and appended by
+  `CompactionSummaryPrompt.buildJsonInstruction` after the fixed summary
+  rules, with the final-requirement line repeated last; every provider pass
+  (full, repair, chunked recovery) and the legacy fixture prompt receive it.
+  It is not a conversation entry. The service caches the result by compaction
+  id (bounded to the last 64), so a retry of the same compaction never runs
+  the commands again. Failure, timeout, or empty output yield no
+  instructions and never block the compaction. A scope closed by Stop during
+  the hook finalizes the claimed compaction as cancelled before any summary
+  pass: by design (user decision), Stop during a PreCompact command cancels
+  the compaction itself, not only the hook. Before attaching, the coordinator
+  bounds the text against the summary request: at most 10,000 characters and
+  at most 5% of the measured effective input budget
+  (`CompactionSummaryPrompt.additionalInstructionsFit`). Text over either
+  bound is dropped whole with one warning and the compaction runs with the
+  fixed prompt alone, so hook output can never make recovery fail on a small
+  window. Chunked recovery likewise ignores the text entirely (fixed prompt
+  alone, one warning) so it can neither push a chunk below its minimum budget
+  nor raise the chunk count; the normal one-request path keeps the text,
+  including when that request falls back to recovery for size. When selection
+  declines or the claim is refused, no hook runs.
+- **ContextThreshold:** `RunnerCompactionOrchestrator.maybeRunPreflightCompaction`
+  is the seat, at the two branches where measured pressure declines automatic
+  compaction (`below_threshold` and the post-compaction cooldown). The
+  measured share is `estimatedRequestTokens / windowTokens` from the same
+  `RequestPressureSnapshot` that decided against compacting. The runner host
+  (`RunnerSessionStartHookHost.runContextThresholdHooks`) passes the loaded
+  history and a lazy latest-boundary resolver: the service checks the cached
+  settings first and resolves the boundary at most once, only after a
+  threshold is reached, so a model step with no ContextThreshold hook
+  configured (or none reached) performs no database read at all. When
+  resolved, `CompactionBoundaryRepository.findLatestCompletedAtForSession`
+  reads only the latest completed row's `completed_at` (`LIMIT 1`), never
+  every completed compaction. A threshold is
+  already fired when the stored history holds a `ContextThreshold` hook
+  entry for it whose `received_at` is not before that completion time —
+  derived from stored history, no schema change — or when the process-local
+  claim set already holds `session|threshold|lastCompaction`, which also
+  stops a failing or empty hook from re-running every step. That in-process
+  claim is the only record for a hook that produced no entry, so by design
+  (user decision) a silent or failing threshold command may run once more
+  after an Agent restart before compacting; nonempty output persists its
+  claim in history and never re-runs. Matching
+  thresholds run ascending, one entry each. Because the entry is appended
+  while the prospective request is already built,
+  `RunnerContextProjector.prepareProviderHistory` rebuilds the effective
+  history when the declined-compaction boundary grew `host.history`, so the
+  entry reaches that very request.
+
+- **Tool events:** `ToolCallRunner.run` is the single seat for every tool
+  execution path (sequential, parallel, single-call resume, and the
+  sub-agent `sendMessage` loop, which shares the runner), so sub-agent
+  tools run the same hooks. After a call resolves to a real tool and
+  before `executeResult` — where the permission question lives — the
+  PreToolUse seat runs the matching commands in order. A call routed
+  through the `tool_call` bridge — explicitly or as a directly emitted
+  deferred name — is matched and described to all three events with its
+  real target name and target input, once per call under the original call
+  id; a matcher naming `tool_call` itself matches nothing on that path.
+  Exit code 2 (reason:
+  bounded stderr) or a JSON `permissionDecision` of `deny` (reason:
+  `permissionDecisionReason`) replaces the result with a failed
+  `permissionDenied` tool result naming the hook and the reason; the tool
+  never runs and no permission question is shown. `allow`/`ask` log one
+  warning (`a hook never grants a permission`) and change nothing; any
+  other failure or timeout does not block. Stop during a PreToolUse hook
+  cancels the call before execution. After execution, the Post seat runs
+  `PostToolUse` on success or `PostToolUseFailure` on failure for the same
+  call, appending bounded text to that call's own typed result under
+  `[PreToolUse hook output]`, `[PostToolUse hook output]`, or
+  `[PostToolUseFailure hook output]` (PreToolUse `additionalContext`
+  appends on either outcome). Appending a text block preserves image
+  blocks, the error flag, and the error code, and the shared output guard
+  still bounds the result before checkpoint, history, and events.
+  Parallel calls stay parallel: each call's hooks run inside its own
+  `run`, in command order, and the coordinator still commits results in
+  call order with no extra entries. Exclusions: a hook refusal, a
+  user/policy refusal (`permissionDenied`), a Stop-closed scope, rejected
+  or forced calls that never ran a tool, and unknown tools run no Post
+  seat. A call moved to the background mid-flight (`movedTask` without a
+  claimed task) runs no Post seat at the move; when its real end is
+  delivered through the same `run` path (a claimed resumed task), the seat
+  runs there. An end delivered only as a background result, and a deferred
+  result replaced by the coordinator after `run`, run no Post seat, and a
+  deferred result also receives no PreToolUse `additionalContext`, so its
+  envelope stays parseable. Two further current behaviours a user can
+  notice: a claimed background task cancelled through its own task scope
+  while the caller's scope stays open still runs the PostToolUseFailure
+  seat, and a `delegate_task` sub-agent session carries no workspace
+  metadata, so workspace-level tool hooks are skipped for its tools
+  (general-file hooks still run).
+
 All matching commands run in group order across the general then workspace
 documents, and in file order within a document. Every matching command still
-runs if an earlier one fails; only successful non-empty outputs are combined,
-joined with a blank line, then bounded to 50,000 characters with the visible
+runs if an earlier one fails (a PreToolUse refusal stops its seat);
+only successful non-empty outputs are combined, joined with a blank line,
+then bounded to 50,000 characters with the visible
 note `... [hook output truncated: N characters omitted] ...`.
 
 ## 4. Command execution boundary
 
-The runner receives a stdin JSON object with `session_id`, `cwd`,
-`hook_event_name` (always `SessionStart`), and `source`. Working directory is
+The runner receives a stdin JSON object with `session_id`, `cwd`, and
+`hook_event_name`, plus `source` for `SessionStart`, `trigger`
+(`manual`/`auto`) for `PreCompact`, `threshold` plus rounded
+`used_percent` for `ContextThreshold`, and `tool_name` plus `tool_input`
+for the tool events, with bounded `tool_response` added for the Post
+events. `tool_input` is the runner's event projection (the log-hidden
+`view_image` path already redacted) passed through
+`SecretsRedactor.redactMap`, which hides opaque values under sensitive
+field names (`api_key`, `token`, `password`, `Authorization`, …) as well
+as secret-shaped strings; `tool_response` passes through
+`SecretsRedactor.redact` and is bounded to the combined-output cap.
+Working directory is
 the canonical workspace folder when it exists, otherwise the user's home
 folder; without either, the hook is skipped with one warning.
 
@@ -132,6 +284,12 @@ trimmed stdout starts with `{`, it is decoded as JSON: an object's string
 object yields no output. Invalid JSON beginning with `{` falls back to plain
 text. All other stdout is used as trimmed plain text.
 
+`HookCommandResult` also carries the natural `exitCode`, bounded stderr
+(50,000 characters, never logged), the JSON `additionalContext`
+(distinguishing it from plain text, which PreToolUse ignores), and
+`permissionDecision`/`permissionDecisionReason` when present. Only the
+PreToolUse seat reads the decision fields and the exit-2 stderr.
+
 ## 5. Machine entry, model projection, and wire protocol
 
 A non-empty result becomes one `Message` with `role: user` on the wire but
@@ -139,8 +297,10 @@ marked as machine origin, never as a user input:
 
 - `message_id: hook:<uuid>`
 - `origin_kind: hook`
-- `hook_event: SessionStart`
-- `hook_source: startup | resume | compact`
+- `hook_event: SessionStart | ContextThreshold`
+- `hook_source: startup | resume | compact`, or the threshold percentage as a
+  string for `ContextThreshold` (which also carries `hook_threshold` as an
+  integer for the restart derivation)
 - `received_at` UTC ISO-8601, and `replay_eligible` false on the durable
   identity projection.
 
