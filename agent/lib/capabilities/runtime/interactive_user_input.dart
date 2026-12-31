@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -26,7 +29,9 @@ class InteractiveInputCancelled implements Exception {
 /// (`system_ask_user`, `system_request_secret`): persists the durable
 /// checkpoint first, waits for the client decision through the runtime
 /// bridge, and leaves an answered checkpoint for the result transaction to
-/// remove. Only an unanswered wait is removed here when the wait ends.
+/// remove. Only an unanswered wait is removed here when the wait ends; a
+/// wait ended by its deadline instead claims its timed-out decision into
+/// the checkpoint (see the `finally` below).
 ///
 /// There is no built-in time limit: the card waits until the user answers,
 /// closes it, or the call is stopped. A `timeout_ms` the model gave is the
@@ -102,6 +107,23 @@ class InteractiveUserInput {
     );
     // A waiting card never holds the session queue.
     _tasks?.markAwaitingUserForCall(toolContext.sessionId, toolCallId);
+    // Beside-the-conversation Notification hook: fired, never awaited, with
+    // a generic message that carries no question or secret content.
+    if (getIt.isRegistered<LifecycleHookService>()) {
+      final isSecret =
+          toolName == InteractiveRequestAnswer.secretRequestToolName;
+      unawaited(
+        getIt<LifecycleHookService>().runNotification(
+          sessionId: toolContext.sessionId,
+          kind: isSecret
+              ? LifecycleHookService.kindSecret
+              : LifecycleHookService.kindQuestion,
+          message: isSecret
+              ? 'Waiting for a secret.'
+              : 'Waiting for an answer to a question.',
+        ),
+      );
+    }
 
     // A stopped call or an elapsed task deadline cancels this scope; the card
     // is then resolved as cancelled instead of waiting forever.
@@ -119,13 +141,14 @@ class InteractiveUserInput {
       );
     }
     var answered = false;
+    var timedOut = false;
     try {
       final decision = await _bridge.requestToolPermission(
         sessionId: toolContext.sessionId,
         payload: payload,
       );
       if (decision['cancelled'] == true) {
-        final timedOut = scope?.reason == RunCancellationReason.timeout;
+        timedOut = scope?.reason == RunCancellationReason.timeout;
         throw InteractiveInputCancelled(
           scope?.reason == RunCancellationReason.assistantStop
               ? InteractiveRequestAnswer.forCancel(
@@ -146,7 +169,24 @@ class InteractiveUserInput {
     } finally {
       cancellationHandle?.release();
       if (!answered) {
-        await checkpointStore.deleteUnresolvedByRequestId(requestId);
+        if (timedOut) {
+          // One status-checked write settles answer-or-timeout: only an
+          // awaiting row with no stored decision becomes decision_ready, so
+          // an answer that won the same moment keeps its row and a later
+          // answer cannot claim this one. The result transaction removes
+          // the settled checkpoint on the live path; a stop between this
+          // write and that delivery leaves startup resume to tell the model
+          // the time ran out, exactly once.
+          await checkpointStore.claimDecision(
+            requestId: requestId,
+            status: 'decision_ready',
+            resolvedDecision: InteractiveRequestAnswer.timedOutDecision(
+              toolName,
+            ),
+          );
+        } else {
+          await checkpointStore.deleteUnresolvedByRequestId(requestId);
+        }
       }
     }
   }

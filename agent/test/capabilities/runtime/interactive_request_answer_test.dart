@@ -968,6 +968,7 @@ void main() {
     late SuspendedResumeService service;
     String? capturedForcedOutput;
     bool? capturedForcedIsError;
+    ToolResultErrorCode? capturedForcedErrorCode;
 
     setUp(() async {
       await getIt.reset();
@@ -975,6 +976,7 @@ void main() {
       getIt.allowReassignment = true;
       capturedForcedOutput = null;
       capturedForcedIsError = null;
+      capturedForcedErrorCode = null;
 
       stateDb = AgentStateDatabase.inMemory();
       repo = PersistedRuntimeStateRepository(stateDb.db);
@@ -1033,6 +1035,9 @@ void main() {
             invocation.namedArguments[#forcedOutput] as String?;
         capturedForcedIsError =
             invocation.namedArguments[#forcedIsError] as bool?;
+        capturedForcedErrorCode =
+            invocation.namedArguments[#forcedErrorCode]
+                as ToolResultErrorCode?;
         yield 'continued';
       });
       when(runner.endAuthoritativeRun(any)).thenReturn(null);
@@ -1197,7 +1202,7 @@ void main() {
       });
     }
 
-    test('a stored timeout decision does not resume', () async {
+    test('a stored timeout decision resumes as the timed-out answer', () async {
       const decision = {'cancelled': true, 'outcome': 'timed_out'};
       await seed(
         toolName: 'system_ask_user',
@@ -1214,8 +1219,10 @@ void main() {
         decision: decision,
         emitResponse: (_) async {},
       );
-      expect(resumed, isFalse);
-      expect(capturedForcedOutput, isNull);
+      expect(resumed, isTrue);
+      expect(capturedForcedOutput, contains('timed out'));
+      expect(capturedForcedIsError, isTrue);
+      expect(capturedForcedErrorCode, ToolResultErrorCode.timedOut);
     });
 
     test('the background entry is byte-identical to the live and restored '
@@ -1296,7 +1303,7 @@ void main() {
           isCompacting: (_) => false,
           hasQueued: (_) => false,
           drainQueue: (_) {},
-          startWake: (_, _) async {},
+          startWake: (_, _, _) async {},
           retryAfterCompaction: (_, _) {},
         );
         delivery.onTaskSettled(
@@ -1406,7 +1413,7 @@ void main() {
         isCompacting: (_) => false,
         hasQueued: (_) => false,
         drainQueue: (_) {},
-        startWake: (_, _) async {},
+        startWake: (_, _, _) async {},
         retryAfterCompaction: (_, _) {},
       );
       final registry = ToolBackgroundRegistry(

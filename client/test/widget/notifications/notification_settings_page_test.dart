@@ -162,20 +162,24 @@ void main() {
     expect(find.byKey(const ValueKey('notification_permission_request_btn')), findsNothing);
   });
 
-  testWidgets('keeps every kind enabled by default', (tester) async {
+  testWidgets('shows six kinds with background task done off by default', (tester) async {
     final adapter = _FakeAdapter();
     final cubit = await makeCubit(tester, adapter);
 
     await tester.pumpWidget(_wrap(cubit, const NotificationsPage()));
     await tester.pumpAndSettle();
 
+    expect(NotificationKind.values, hasLength(6));
     for (final kind in NotificationKind.values) {
       expect(
         find.byKey(ValueKey('notification_kind_${kind.wire}_toggle')),
         findsOneWidget,
         reason: 'every kind has its own switch',
       );
-      expect(cubit.state.isKindEnabled(kind), isTrue);
+      expect(
+        cubit.state.isKindEnabled(kind),
+        kind != NotificationKind.backgroundTaskDone,
+      );
     }
   });
 
@@ -214,7 +218,7 @@ void main() {
 
     expect(cubit.state.preferences.enabled, isFalse);
     final tile = tester.widget<SwitchListTile>(
-      find.byKey(ValueKey('notification_kind_${NotificationKind.blocked.wire}_toggle')),
+      find.byKey(ValueKey('notification_kind_${NotificationKind.failed.wire}_toggle')),
     );
     expect(tile.onChanged, isNull, reason: 'a disabled global switch cannot be bypassed');
   });

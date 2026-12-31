@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
+import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
 import '../../evolution/db/message_history_identity.dart';
 import '../../core/models/user_attachment.dart';
+import '../../core/utils/turn_stage_trace.dart';
 import '../../evolution/attachments/attachment_store.dart';
 import '../../evolution/compaction/model_projection_builder.dart';
 import '../../evolution/memory/file_memory_store.dart';
@@ -99,26 +101,66 @@ class RunnerContextProjector {
   Future<List<Message>> prepareProviderHistory({
     String? runtimeSystemPrompt,
   }) async {
+    final trace = TurnStageTrace.current;
+    final buildWatch = trace?.begin();
     var effectiveHistory = buildEffectiveHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
     );
     effectiveHistory = await host.pluginManager.runPreExecution(
       effectiveHistory,
     );
+    trace?.noteSummaryPart(
+      'first_model_send',
+      'sql_decode_project',
+      buildWatch?.finish(),
+    );
+    final preflightWatch = trace?.begin();
+    final historyLengthBeforePreflight = host.history.length;
     try {
       if (await host.maybeRunPreflightCompaction(
         runtimeSystemPrompt: runtimeSystemPrompt,
         prospectiveHistory: effectiveHistory,
       )) {
+        trace?.noteSummaryPart(
+          'first_model_send',
+          'preflight_compaction',
+          preflightWatch?.finish(),
+        );
         // A steer sent during the compaction belongs to the first request
         // after it, not to an extra request after the answer.
-        host.deliverPendingSteersAtCompactionBoundary();
+        final delivered = host.deliverPendingSteersAtCompactionBoundary();
+        if (host case final TurnHookHost hookHost when delivered > 0) {
+          await hookHost.runPendingUserPromptSubmitHooks();
+        }
+        final rebuildWatch = trace?.begin();
         effectiveHistory = buildEffectiveHistory(
           runtimeSystemPrompt: runtimeSystemPrompt,
         );
         effectiveHistory = await host.pluginManager.runPreExecution(
           effectiveHistory,
         );
+        trace?.noteSummaryPart(
+          'first_model_send',
+          'sql_decode_project',
+          rebuildWatch?.finish(),
+        );
+      } else {
+        trace?.noteSummaryPart(
+          'first_model_send',
+          'preflight_compaction',
+          preflightWatch?.finish(),
+        );
+        if (host.history.length != historyLengthBeforePreflight) {
+          // A hook appended a machine entry at the declined-compaction
+          // boundary (ContextThreshold): rebuild so the entry reaches
+          // this request instead of only the following one.
+          effectiveHistory = buildEffectiveHistory(
+            runtimeSystemPrompt: runtimeSystemPrompt,
+          );
+          effectiveHistory = await host.pluginManager.runPreExecution(
+            effectiveHistory,
+          );
+        }
       }
     } on LocalAttachmentFailure catch (error) {
       final routing = host.turnRoute.resolveTurnRouting();
@@ -128,7 +170,14 @@ class RunnerContextProjector {
         modelId: routing.model,
       );
     }
-    return _projectUserAttachments(effectiveHistory);
+    final projectWatch = trace?.begin();
+    final projected = await _projectUserAttachments(effectiveHistory);
+    trace?.noteSummaryPart(
+      'first_model_send',
+      'sql_decode_project',
+      projectWatch?.finish(),
+    );
+    return projected;
   }
 
   /// Projects agent-local attachments into provider-visible content.
@@ -258,6 +307,7 @@ class RunnerContextProjector {
   List<Message> _requestConversation(List<Message> messages) {
     final withoutPending = _withoutPendingPrecommittedRoots(messages)
         .map(wrapMachineOriginForModel)
+        .map(wrapStoppedReplyForModel)
         .toList(growable: false);
     if (!withoutPending.any(MessageHistoryIdentity.isDisplayOnlyFailedTurn)) {
       return withoutPending;
@@ -267,6 +317,20 @@ class RunnerContextProjector {
           (message) => !MessageHistoryIdentity.isDisplayOnlyFailedTurn(message),
         )
         .toList(growable: false);
+  }
+
+  /// A reply the user stopped keeps the text they saw in the model's history;
+  /// one short sentence tells the model the answer ends there because the user
+  /// stopped it. Request-only: the stored row keeps the plain text.
+  static Message wrapStoppedReplyForModel(Message message) {
+    if (!MessageHistoryIdentity.isStoppedReply(message)) return message;
+    final content = message.content ?? '';
+    if (content.contains(MessageHistoryIdentity.stoppedReplyModelNote)) {
+      return message;
+    }
+    return message.copyWith(
+      content: '$content\n\n${MessageHistoryIdentity.stoppedReplyModelNote}',
+    );
   }
 
   /// A background result is untrusted tool output for the model, never a user

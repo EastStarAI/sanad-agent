@@ -89,6 +89,7 @@ const Set<String> clientCliRelayLongValueOptions = {
   'run-as-user',
   'scope',
   'session',
+  'settings',
   'skill',
   // Registered alias of `--sub-path`.
   'sub',

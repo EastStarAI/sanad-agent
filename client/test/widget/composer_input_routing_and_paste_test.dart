@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/composer_slash_commands_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -19,6 +20,7 @@ import 'package:sanad_client/features/conversations/presentation/controllers/sla
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_paste_capture.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
+import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
@@ -113,6 +115,9 @@ class _FakeClipboardReader extends Fake implements ClipboardReader {
 
 class _FakeSessionMessagesCubit extends Cubit<SessionMessagesState> implements SessionMessagesCubit {
   _FakeSessionMessagesCubit() : super(const SessionMessagesState());
+
+  @override
+  Stream<RecoveredDraftAttachments> get recoveredDraftAttachments => const Stream.empty();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -422,6 +427,40 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump();
     }
+
+    testWidgets('driver press_key Cmd+V routes clipboard image to attachment exactly once', (
+      tester,
+    ) async {
+      final imageBytes = Uint8List.fromList([9, 8, 7]);
+      final fakeReader = _FakeClipboardReader([
+        _FakeItemReader(
+          files: {Formats.png: imageBytes},
+          suggestedName: 'screenshot.png',
+        ),
+      ]);
+
+      await pumpComposer(
+        tester,
+        activeAgent: localAgent,
+        readClipboard: () async => fakeReader,
+      );
+
+      focusNode.requestFocus();
+      await tester.pump();
+
+      dispatchSyntheticKeyPress('v', {'meta'});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(inputCubit.state.draftAttachments, hasLength(1));
+      expect(inputCubit.state.draftAttachments.single.name, 'screenshot.png');
+      expect(
+        inputCubit.state.draftAttachments.single.source,
+        DraftAttachmentSource.paste,
+      );
+      expect(chatController.text, isEmpty);
+      expect(chatController.fileTokensByMarker, isEmpty);
+    });
 
     testWidgets('Cmd+V key event routes clipboard image to attachment exactly once', (tester) async {
       final imageBytes = Uint8List.fromList([9, 8, 7]);

@@ -76,8 +76,10 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
   /// Freedesktop icon used when the session has no themed icon of its own.
   static const String linuxIconName = 'dialog-information';
 
-  /// The launcher icon Android uses for a notification this Client raises.
-  static const String androidIconName = '@mipmap/ic_launcher';
+  /// The white Sanad mark Android uses as the small icon of every
+  /// notification this Client raises (never the launcher icon: Android keeps
+  /// only its alpha, leaving an empty disc).
+  static const String androidIconName = '@drawable/ic_stat_sanad';
 
   /// The runner's channel; accessibility already answers on it.
   static const MethodChannel _permissionsChannel = MethodChannel('com.eaststarai.sanad/permissions');
@@ -303,7 +305,12 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
   }
 
   void _handleResponse(NotificationResponse response) {
-    _onResponse?.call(responseFrom(response));
+    final mapped = responseFrom(response);
+    // The Android plugin fallback carries no proof of source, so its action
+    // only opens the conversation; approval buttons are never offered there.
+    _onResponse?.call(
+      _isAndroid ? NotificationPlatformResponse(payload: mapped.payload) : mapped,
+    );
   }
 
   @override
@@ -629,15 +636,6 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
       category: AndroidNotificationCategory.message,
       groupKey: request.threadId,
       tag: request.tag,
-      actions: <AndroidNotificationAction>[
-        for (final action in request.actions)
-          AndroidNotificationAction(
-            action.id,
-            action.label,
-            showsUserInterface: true,
-            cancelNotification: true,
-          ),
-      ],
     );
   }
 

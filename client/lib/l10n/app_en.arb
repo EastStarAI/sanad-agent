@@ -76,10 +76,25 @@
   "retry": "Retry",
   "send": "Send",
   "composerSendTooltip": "Send message",
-  "composerSendSteerTooltip": "Press Enter to steer • Ctrl/Cmd+Enter to queue",
+  "composerSendHintIdle": "Enter: send message\nShift+Enter: new line",
+  "composerSendHintSteer": "Enter: steer the reply\n{modifier}+Enter: add to queue\nShift+Enter: new line",
+  "@composerSendHintSteer": {
+    "placeholders": {
+      "modifier": {
+        "type": "String"
+      }
+    }
+  },
+  "composerSendBlockedUnavailableAttachments": "Remove unavailable files to send",
+  "composerKeyModifierMac": "Cmd",
+  "composerKeyModifierCtrl": "Ctrl",
   "composerStopTooltip": "Stop response",
   "composerStoppingTooltip": "Stopping response",
   "stop": "Stop",
+  "replyStoppedHere": "You stopped the reply here",
+  "@replyStoppedHere": {
+    "description": "Quiet line under a reply the user stopped; the reply above is the part already shown."
+  },
   "sendToBackground": "Send to background",
   "cancelToolCall": "Cancel this tool call",
   "backgroundChipLabel": "Background",
@@ -375,6 +390,8 @@
   "mcpConnection": "Connection",
   "mcpConnectionSucceeded": "Connection succeeded",
   "mcpConnectionFailed": "Connection failed",
+  "mcpSecretArgumentRequired": "Enter the secret value again.",
+  "mcpSecretFlagValueRequired": "Enter the secret value again as --flag=value.",
   "mcpServerTimedOut": "The server did not respond in time. Try again.",
   "mcpSignInUnusable": "This server's sign-in information can't be used. Sign in again or check the server address.",
   "mcpAuthStateNotRequired": "Not required",
@@ -2487,8 +2504,8 @@
   "fileOperationFailed": "File Operation Failed",
   "unknownErrorOccurred": "Unknown error occurred.",
   "fileDirectoryListing": "Directory Listing",
-  "rawViewMode": "Raw",
-  "markdownViewMode": "MD",
+  "markdownRenderedViewTooltip": "Rendered view",
+  "markdownCodeViewTooltip": "Code view",
   "fileChangesApplied": "Changes applied:",
   "fileContentLabel": "File Content:",
   "fileSizeCharacters": "File size: {count} characters.",
@@ -2814,6 +2831,7 @@
   "runtimeTitleToolRuntime": "Tool execution failed",
   "runtimeTitleLocalRuntime": "Runtime error",
   "runtimeTitleStorageFull": "Storage full",
+  "runtimeTitleEmptyReply": "Empty reply",
   "runtimeTitleWithProvider": "{provider} {title}",
   "@runtimeTitleWithProvider": {
     "placeholders": {
@@ -2841,6 +2859,7 @@
   "runtimeHintToolRuntime": "A tool failed while it was running.",
   "runtimeHintLocalRuntime": "The local runtime hit an error.",
   "runtimeHintStorageFull": "Free disk space, then retry.",
+  "runtimeHintEmptyReply": "The model returned an empty reply.",
   "changeProvider": "Change Provider",
   "changeModelOrProvider": "Change model or provider",
   "deviceSelector": "Device selector",
@@ -3125,7 +3144,7 @@
   "createWorkspace": "Create workspace",
   "devicesThisDevice": "This device",
   "notifications": "Notifications",
-  "notificationsSubtitle": "Alerts when a session needs you.",
+  "notificationsSubtitle": "Alerts when a conversation needs you or its work finishes.",
   "notificationsPermission": "System permission",
   "notificationsPermissionGrantedBody": "Sanad can show notifications.",
   "notificationsPermissionNotAskedBody": "Sanad has not asked for notification permission yet. Turn it on when you are ready.",
@@ -3181,28 +3200,20 @@
   "notificationsWebRetry": "Try again",
   "notificationsWebDisable": "Turn off browser notifications",
   "notificationsAllow": "Allow notifications",
-  "notificationsAllowSubtitle": "Show a notification when a session needs you.",
+  "notificationsAllowSubtitle": "Show a notification when a conversation needs you or its work finishes.",
   "notificationsKinds": "Notify me about",
   "notificationsKindPermissionRequest": "Permission requests",
   "notificationsKindUserQuestion": "Questions",
-  "notificationsKindBlocked": "Blocked sessions",
-  "notificationsKindFailed": "Failed runs",
-  "notificationsKindCompleted": "Completed runs",
-  "notificationsKindBackgroundTaskDone": "Background tasks",
+  "notificationsKindCompleted": "Work finished",
+  "notificationsKindFailed": "Work stopped",
   "notificationsKindScheduledResult": "Scheduled results",
-  "notificationsKindProviderQuota": "Provider limits",
-  "notificationsKindConnectionLost": "Lost connection",
-  "notificationsKindAuthRequired": "Sign-in required",
+  "notificationsKindBackgroundTaskDone": "Background tasks",
   "notificationPermissionRequestTitle": "Approval needed",
   "notificationUserQuestionTitle": "Answer needed",
-  "notificationBlockedTitle": "Session blocked",
-  "notificationFailedTitle": "Run failed",
-  "notificationCompletedTitle": "Run finished",
+  "notificationCompletedTitle": "Work finished",
+  "notificationFailedTitle": "Work stopped",
+  "notificationScheduledResultTitle": "Scheduled result",
   "notificationBackgroundTaskDoneTitle": "Background task finished",
-  "notificationScheduledResultTitle": "Schedule produced a result",
-  "notificationProviderQuotaTitle": "Provider limit reached",
-  "notificationConnectionLostTitle": "Connection lost",
-  "notificationAuthRequiredTitle": "Sign-in required",
   "@notificationPermissionRequestBody": {
     "placeholders": {
       "ask": {
@@ -3218,50 +3229,11 @@
     }
   },
   "notificationPermissionRequestBody": "Approval requested: {ask}",
-  "notificationUserQuestionBody": "{ask}",
-  "notificationBlockedBody": "A session cannot continue without you.",
-  "@notificationFailedBody": {
-    "placeholders": {
-      "ask": {
-        "type": "String"
-      }
-    }
-  },
-  "notificationFailedBody": "{ask}",
-  "@notificationCompletedBody": {
-    "placeholders": {
-      "ask": {
-        "type": "String"
-      }
-    }
-  },
-  "notificationCompletedBody": "{ask}",
-  "@notificationBackgroundTaskDoneBody": {
-    "placeholders": {
-      "ask": {
-        "type": "String"
-      }
-    }
-  },
-  "notificationBackgroundTaskDoneBody": "{ask}",
-  "@notificationScheduledResultBody": {
-    "placeholders": {
-      "ask": {
-        "type": "String"
-      }
-    }
-  },
-  "notificationScheduledResultBody": "{ask}",
-  "@notificationProviderQuotaBody": {
-    "placeholders": {
-      "ask": {
-        "type": "String"
-      }
-    }
-  },
-  "notificationProviderQuotaBody": "{ask}",
-  "notificationConnectionLostBody": "Sanad can no longer reach the agent.",
-  "notificationAuthRequiredBody": "Sign in again to keep receiving updates.",
+  "notificationUserQuestionBody": "Answer requested: {ask}",
+  "notificationCompletedBody": "The work finished with nothing left running.",
+  "notificationFailedBody": "The work stopped after an error or reached a provider limit.",
+  "notificationScheduledResultBody": "The scheduled task ended.",
+  "notificationBackgroundTaskDoneBody": "A background task finished while the work continues.",
   "notificationActionOpen": "Open",
   "notificationActionAllowOnce": "Allow once",
   "notificationActionAllowSession": "Allow for this session",

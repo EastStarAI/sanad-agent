@@ -17,7 +17,9 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_files_header.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_resize_handle.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -540,7 +542,14 @@ void main() {
 
       final field = tester.widget<TextField>(find.byKey(searchKey));
       final decoration = field.decoration!;
-      expect(decoration.filled, isTrue, reason: 'the search field is filled');
+      final bodySmall = Theme.of(screen).textTheme.bodySmall;
+        expect(
+          decoration.hintStyle,
+          TextStyle(fontSize: bodySmall?.fontSize),
+          reason: 'only the hint size changes; Material still owns its color',
+        );
+        expect(field.style, isNull, reason: 'typed input keeps its previous style');
+        expect(decoration.filled, isTrue, reason: 'the search field is filled');
       expect(decoration.fillColor, scheme.onSurface.withValues(alpha: 0.06));
       expect(decoration.hintText, l10n.rightPanelFilesSearchHint);
       expect(decoration.hintText, isNot(contains('?')));
@@ -658,5 +667,74 @@ void main() {
     ], reason: 'no duplicate file tab is created');
     expect(panel.activeTab, RightPanelTab.file('a.dart'));
     expect(find.byType(FileViewerTab), findsOneWidget);
+  });
+
+  testWidgets('empty Files at the default dock width keeps the file side at its minimum', (tester) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', const []);
+    await pumpTab(tester, size: const Size(380, 600));
+    expect(
+      tester.getSize(find.byKey(const Key('right_panel_file_pane'))).width,
+      RightPanelFileTreeWidths.fileMinimum,
+      reason: 'the hint keeps its readable width even before a file opens',
+    );
+    expect(
+      tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width,
+      380 - RightPanelResizeHandle.width - RightPanelFileTreeWidths.fileMinimum,
+    );
+  });
+
+  for (final (locale, rtl) in locales) {
+    testWidgets('legacy tree width and divider drag preserve the file (${locale.languageCode})', (tester) async {
+      transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', const []);
+      const tab = RightPanelTab.file('lib/a.dart');
+      final pane = find.byKey(const Key('right_panel_file_pane'));
+      final divider = find.byKey(const Key('right_panel_tree_resize_handle'));
+      panel.setTreeWidth(790); // The previous maximum of an 800 px panel.
+      await pumpTab(tester, locale: locale, tab: tab);
+      expect(tester.getSize(pane).width, 200);
+      expect(panel.treeWidth, 790, reason: 'layout clamps the effective width, not the stored preference');
+      panel.setTreeWidth(180);
+      await tester.pumpAndSettle();
+      await tester.drag(divider, Offset(rtl ? 580 : -580, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, 200);
+
+      tester.view.physicalSize = const Size(340, 600);
+      await tester.pumpAndSettle();
+      expect(divider, findsNothing);
+      expect(find.byType(FileViewerTab), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // Card 515 p4 probe, kept as a guard: with an Arabic basename and a long
+  // Arabic folder path, the name stays whole while free space remains and
+  // only the folders truncate. (Not reproduced as a defect in a widget
+  // test: ar/en transition widths were identical; see REPORT.md.)
+  testWidgets('Arabic file name is not cut while space is free', (tester) async {
+    const arBase = 'ملف-الاختبار-الطويل-جداا.dart';
+    const arFolder = 'مجلد-طويل-جدا-للمشروع-العربي';
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 400, child: FilesHeaderPath(path: '$arFolder/$arBase')),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final folderParagraph = tester.renderObject<RenderParagraph>(
+      find.byKey(const Key('right_panel_files_header_folders')),
+    );
+    final nameParagraph = tester.renderObject<RenderParagraph>(
+      find.byKey(const Key('right_panel_files_header_name')),
+    );
+    expect(nameParagraph.didExceedMaxLines, isFalse, reason: 'Arabic file name stays readable');
+    expect(folderParagraph.didExceedMaxLines, isTrue, reason: 'folders yield first');
   });
 }

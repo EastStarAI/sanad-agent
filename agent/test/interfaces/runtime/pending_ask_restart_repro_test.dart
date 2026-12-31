@@ -80,6 +80,7 @@ void main() {
     String toolName = 'system_ask_user',
     bool withCheckpoint = true,
     String checkpointStatus = 'awaiting_permission',
+    bool stoppedSibling = false,
   }) async {
     sessionManager.saveSessionHistory(sessionId, [
       Message(
@@ -149,6 +150,10 @@ void main() {
           'owner_generation': 1,
           'checkpoint_kind': AgentRunner.checkpointKindAfterToolResult,
           'currently_executing_tools': [toolCallId],
+          if (stoppedSibling)
+            'completed_tool_results': {
+              'command-call': 'Interrupted; outcome unknown.',
+            },
           'tool_replay_safety': {toolCallId: false},
           'tool_started_at': {toolCallId: now.toIso8601String()},
         },
@@ -209,20 +214,34 @@ void main() {
     },
   );
 
-  test('restored interactive wait stays answerable after restart', () async {
-    await seedKilledMidAsk();
-    final orchestrator = SessionRunOrchestrator();
-    await orchestrator.restorePersistedState();
-
-    // The pending question stays discoverable for clients after restart.
-    final pending = await checkpointStore.getByRequestId(requestId);
-    expect(pending?.toolName, 'system_ask_user');
-    expect(pending?.sessionId, sessionId);
-    expect(
-      (pending?.permissionPayload['questions'] as List?)?.length,
-      greaterThan(0),
+  for (final stoppedSibling in [false, true]) {
+    test(
+      'restored question accepts one answer ${stoppedSibling ? 'with an interrupted sibling' : 'when alone'}',
+      () async {
+        await seedKilledMidAsk(stoppedSibling: stoppedSibling);
+        await SessionRunOrchestrator().restorePersistedState();
+        expect(
+          persisted.findWorkItem(workItemId)?.state,
+          SessionWorkState.waiting,
+        );
+        expect(
+          (await checkpointStore.getByRequestId(requestId))?.status,
+          'awaiting_permission',
+        );
+        Future<bool> answer(String value) => checkpointStore.claimDecision(
+          requestId: requestId,
+          status: 'decision_ready',
+          resolvedDecision: {'answer': value},
+        );
+        expect(await answer('staging'), isTrue);
+        expect(await answer('production'), isFalse);
+        expect(
+          (await checkpointStore.getByRequestId(requestId))?.resolvedDecision,
+          {'answer': 'staging'},
+        );
+      },
     );
-  });
+  }
 
   test(
     'abrupt kill while claiming the wait does not terminalize the pending ask',

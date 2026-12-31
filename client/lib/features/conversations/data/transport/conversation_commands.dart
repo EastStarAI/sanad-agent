@@ -224,18 +224,23 @@ class ConversationCommands {
   Future<String?> deleteQueuedMessage({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   }) async {
     if (!_gateway.isConnected) return null;
-    final commandRequestId = generateConversationRequestId();
+    final effectiveCommandRequestId =
+        commandRequestId ?? generateConversationRequestId();
     _gateway.sendCommand(
       command: 'session.queued_message_delete',
       payload: {
         'session_id': sessionId,
         'request_id': requestId,
-        'command_request_id': commandRequestId,
+        'command_request_id': effectiveCommandRequestId,
+        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty)
+          'recovery_owner_token': recoveryOwnerToken,
       },
     );
-    return commandRequestId;
+    return effectiveCommandRequestId;
   }
 
   Future<String?> cancelPendingSteer({
@@ -628,6 +633,8 @@ class ConversationCommands {
   Future<SessionQueryResult> getSessions({SessionQueryRequest? query}) async {
     final requestId = generateConversationRequestId();
     final pendingStateSeq = _conversationStore.pendingRequestSeq;
+    final backgroundVersion = _conversationStore.backgroundTaskSummaries.version;
+    final backgroundEpoch = _conversationStore.backgroundTaskSummaries.epoch;
     final result = await _gateway.request(
       command: 'get_sessions',
       payload: {'request_id': requestId, ...?query?.toJson()},
@@ -639,6 +646,11 @@ class ConversationCommands {
       final payload = result['payload'] as Map<String, dynamic>? ?? result;
       final sessions = payload['sessions'] as List? ?? [];
       final deviceId = result['device_id'] as String?;
+      final isFullList =
+          query == null ||
+          (((query.workspaceId?.trim().isEmpty) ?? true) && !query.unscopedOnly && query.cursor == null);
+      final openSessionId = _conversationStore.currentSessionId;
+      final listedSessionIds = <String>{};
       final mappedSessions = sessions.map((session) {
         final sessionMap = Map<String, dynamic>.from(session as Map);
         if (deviceId != null && sessionMap['device_id'] == null) {
@@ -646,15 +658,29 @@ class ConversationCommands {
         }
         final sessionId = (sessionMap['session_id'] ?? sessionMap['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _conversationStore.hydrateSessionState(
-            sessionMap,
-            sessionId: sessionId,
-            source: ExecutionApplySource.reconciliation,
-            pendingStateSeq: pendingStateSeq,
-          );
+          listedSessionIds.add(sessionId);
+          if (_conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch) {
+            if (_conversationStore.backgroundTaskSummaries.versionFor(sessionId) <= backgroundVersion) {
+              _conversationStore.applyBackgroundTaskSummary(
+                sessionId,
+                sessionMap['background_tasks'],
+                notify: false,
+              );
+            }
+            _conversationStore.hydrateSessionState(
+              sessionMap,
+              sessionId: sessionId,
+              source: ExecutionApplySource.reconciliation,
+              pendingStateSeq: pendingStateSeq,
+              applyExecution: sessionId != openSessionId,
+            );
+          }
         }
         return Session.fromJson(sessionMap);
       }).toList();
+      if (isFullList && _conversationStore.backgroundTaskSummaries.epoch == backgroundEpoch) {
+        _conversationStore.clearStaleSessionStateNotIn(listedSessionIds);
+      }
 
       return SessionQueryResult(
         sessions: mappedSessions,
@@ -805,13 +831,21 @@ class ConversationCommands {
     String sessionId, {
     String? anchorEventId,
     HistoryHydrationIntent intent = HistoryHydrationIntent.navigate,
+    bool markConversationOpened = false,
   }) => _history.loadSessionHistory(
     sessionId,
     anchorEventId: anchorEventId,
     intent: intent,
+    markConversationOpened: markConversationOpened,
   );
 
-  Future<void> querySessionHistory(String sessionId) => _history.querySessionHistory(sessionId);
+  Future<void> querySessionHistory(
+    String sessionId, {
+    bool conversationOpened = false,
+  }) => _history.querySessionHistory(
+    sessionId,
+    conversationOpened: conversationOpened,
+  );
 
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(
     String sessionId,

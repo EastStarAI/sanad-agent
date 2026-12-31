@@ -105,7 +105,7 @@ Each resource (workspace section, conversation page) carries a `ConversationReso
 
 A `staleError` resource recovers without a user tap. `ConversationCacheRepository.refreshStaleResources` refreshes, once each, only the resources still in `staleError` (workspace list first, then sections) when the device is known to answer again: after any successful sidebar fetch for that device (workspace list, section first page, or next page), after a default session-list publication (for example the reconnect re-sync), and when `SessionCubit` sees the active device come back Online. A proven-ready resynchronization also recovers stale workspace resources independently of the default publication. A resource that is not stale or is already refreshing issues no request, and only successes trigger recovery, so a failing device never loops. This publication/recovery path is error-only; a `ready` section is never refreshed by it.
 
-The unscoped section additionally has its own resume/reconnect revalidation, independent of the corpus-wide publication. `ConversationResynchronizationSource.resynchronizations` (implemented by `ConversationClientRegistryImpl` and exposed through `SocketConversationRepository`) emits for every proven-ready device resynchronization trigger: the transport becoming ready for that device, and the device re-announcing Online while transport is ready. List success never suppresses a later Online re-announce; cross-trigger coalescing within one connection episode is deferred. After a device has been admitted to the unscoped section (the cold-start fan-out or any earlier unscoped first-page request), each event revalidates that section only with one bounded, scoped first-page query (`unscoped_only: true`, limit 6, no cursor). A pre-admission event is ignored so cold start still issues exactly one unscoped request. An in-flight unscoped request coalesces a second resynchronization into zero extra requests. A failed revalidation keeps its cached rows, ends in `staleError` with the existing retry surface, and the next resynchronization retries and recovers. Workspace sections keep their existing admission, expand, and error-only stale recovery. This cache revalidation is independent of the conversation client's concurrent open-conversation tail refresh; both are triggered by the same resynchronization, and the default session-list request remains for legacy/no-cache hydration and client store side effects. A scoped section refresh invalidates only its own query identity, so it never discards the default session-list snapshot or another in-flight query; reconnect and local mutations keep full snapshot invalidation and supersession.
+The unscoped section additionally has its own resume/reconnect revalidation, independent of the corpus-wide publication. `ConversationResynchronizationSource.resynchronizations` (implemented by `ConversationClientRegistryImpl` and exposed through `SocketConversationRepository`) emits for every proven-ready device resynchronization trigger: the transport becoming ready for that device, and the device re-announcing Online while transport is ready. List success never suppresses a later Online re-announce; cross-trigger coalescing within one connection episode is deferred. After a device has been admitted to the unscoped section (the cold-start fan-out or any earlier unscoped first-page request), each event revalidates that section only with one bounded, scoped first-page query (`unscoped_only: true`, limit 6, no cursor). A pre-admission event is ignored so cold start still issues exactly one unscoped request. The mobile/web resume path after 30 seconds targets only the shown device's session list and open tail and does not emit this sidebar resynchronization event, so an admitted unscoped section adds no request on resume. An in-flight unscoped request coalesces a second resynchronization into zero extra requests. A failed revalidation keeps its cached rows, ends in `staleError` with the existing retry surface, and the next resynchronization retries and recovers. Workspace sections keep their existing admission, expand, and error-only stale recovery. This cache revalidation is independent of the conversation client's concurrent open-conversation tail refresh; both are triggered by the same resynchronization, and the default session-list request remains for legacy/no-cache hydration and client store side effects. A scoped section refresh invalidates only its own query identity, so it never discards the default session-list snapshot or another in-flight query; reconnect and local mutations keep full snapshot invalidation and supersession.
 
 This implements stale-while-revalidate: the UI renders the memory/persistent snapshot immediately, then the store refreshes in the background. A resource containing cached rows is always treated as `refreshing`, even if an older lifecycle marker says `notLoaded`; loading indicators must never replace non-empty cached rows.
 
@@ -286,9 +286,13 @@ reconciles that projection, and delivery deduplicates into the durable root
 row's own attachment grid. Lifecycle-first `delivery_mode: user_row` delivery
 keeps the existing transient row, delivered metadata, and attachment grid visible
 until the canonical root row replaces it by raw request identity, with no
-blank frame and no duplicate after canonical arrival. Those descriptors never
-enter an editable draft, and Delete/Stop recovery restores text only; returning
-recovered files to the composer is out of scope for Plan 622.
+blank frame and no duplicate after canonical arrival. Those pending-steer
+descriptors never enter an editable draft. Delete/Stop/claimed-restart recovery
+restores the recovered text to the persisted draft and returns its staged files
+to the composer draft scope from the Agent's existing attachment media route as
+transient bytes (not cached in the draft snapshot, like any other draft
+attachment): they append after attached files, content-deduplicate, and a file
+whose bytes can no longer be read stays named in the rail as unavailable.
 
 History hydration is authoritative for the session's pending set: every
 hydration replaces the session's local pending-steer records, dropping any
@@ -322,6 +326,11 @@ matches either its live claim map or the draft's persisted
 `stopRecoveryClaimIds` entry. A losing client never sees or applies the text.
 The winning client clears its claim metadata only after draft persistence and
 recovery acknowledgement succeed.
+
+The same claim-required `daemon_restart` payload is produced by a stop
+initiated outside the Client (CLI stop, Retry, Edit, runtime stop); an open
+Client claims it immediately and a closed Client on its next history
+hydration, through the same apply/acknowledge path.
 
 ## 11. Compaction lifecycle projection (Plan 53)
 

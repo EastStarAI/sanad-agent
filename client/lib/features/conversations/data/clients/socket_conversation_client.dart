@@ -148,6 +148,13 @@ class SocketConversationClient
   @override
   void invalidatePendingSnapshots() => _store.invalidatePendingSnapshots();
 
+  /// Marks state learned over the previous connection epoch stale; the next
+  /// list row, live event, or tail reply settles it.
+  void markConnectionChanged() {
+    _store.markConnectionChanged();
+    _sessionsOwner.invalidate();
+  }
+
   @override
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => _store.currentRouteSnapshots;
 
@@ -264,8 +271,17 @@ class SocketConversationClient
   }
 
   @override
-  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) =>
-      _commands!.deleteQueuedMessage(requestId: requestId, sessionId: sessionId);
+  Future<String?> deleteQueuedMessage({
+    required String requestId,
+    required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) => _commands!.deleteQueuedMessage(
+    requestId: requestId,
+    sessionId: sessionId,
+    commandRequestId: commandRequestId,
+    recoveryOwnerToken: recoveryOwnerToken,
+  );
 
   @override
   Future<String?> cancelPendingSteer({
@@ -590,6 +606,34 @@ class SocketConversationClient
   }
 
   @override
+  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) {
+    return _commands!.loadSessionHistory(
+      sessionId,
+      markConversationOpened: true,
+    );
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    String sessionId,
+    String anchorEventId,
+  ) {
+    return _commands!.loadSessionHistory(
+      sessionId,
+      anchorEventId: anchorEventId,
+      markConversationOpened: true,
+    );
+  }
+
+  @override
+  Future<void> reportConversationOpened(String sessionId) {
+    return _commands!.querySessionHistory(
+      sessionId,
+      conversationOpened: true,
+    );
+  }
+
+  @override
   Future<void> querySessionHistory(String sessionId) {
     return _commands!.querySessionHistory(sessionId);
   }
@@ -745,19 +789,24 @@ class SocketConversationClient
         return;
       }
       final sessions = payload['sessions'] as List? ?? [];
+      final openSessionId = _store.currentSessionId;
+      final listedSessionIds = <String>{};
       final mapped = sessions.map((session) {
         final sessionPayload = Map<String, dynamic>.from(session as Map);
         final sessionId = (sessionPayload['session_id'] ?? sessionPayload['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _store.applyBackgroundTaskSummary(sessionId, sessionPayload['background_tasks']);
+          listedSessionIds.add(sessionId);
+          _store.applyBackgroundTaskSummary(sessionId, sessionPayload['background_tasks'], notify: false);
           _store.hydrateSessionState(
             sessionPayload,
             sessionId: sessionId,
             source: ExecutionApplySource.reconciliation,
+            applyExecution: sessionId != openSessionId,
           );
         }
         return Session.fromJson(sessionPayload);
       }).toList();
+      _store.clearStaleSessionStateNotIn(listedSessionIds);
       _resyncCoordinator.markSessionsResolved(mapped);
       _sessionsOwner.applySessionsList(
         sessions: mapped,

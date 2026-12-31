@@ -295,6 +295,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    final sendCheckpoint = AdapterSendCheckpoint.begin();
     final resolvedModel = resolveModel(modelOverride);
     _validateImageSupportIfNeeded(
       history,
@@ -348,6 +349,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
       options: options,
       adapterSharedClient: client,
     );
+    sendCheckpoint.finishBeforeSend();
     late http.StreamedResponse response;
     try {
       response = await transport.send(request, operation: 'generateStream');

@@ -28,7 +28,7 @@ class UpdateCommand extends SanadCommand {
       executablePath: Platform.resolvedExecutable,
       isSourceManaged: AppConfig.isSourceRun,
     );
-    final result = await service.update();
+    var result = await service.update();
     print(result.message ?? result.status.wireName);
     if (result.availableVersion != null) {
       print('Available Version: ${result.availableVersion}');
@@ -37,9 +37,18 @@ class UpdateCommand extends SanadCommand {
       print(trustFailureRecoveryGuidance(Platform.operatingSystem));
     }
     if (Platform.isWindows && result.stagedPath != null) {
-      await service.scheduleWindowsReplacement(result);
-      await Process.run(Platform.resolvedExecutable, ['service', 'stop']);
-      print('The verified update will be applied after Sanad exits.');
+      final scheduled = await service.scheduleWindowsReplacement(result);
+      if (scheduled) {
+        await Process.run(Platform.resolvedExecutable, ['service', 'stop']);
+        print('The verified update will be applied after Sanad exits.');
+      } else {
+        result = result.copyWith(
+          status: AgentUpdateStatus.scheduleFailed,
+          message:
+              'Verified replacement could not be scheduled; the running agent was kept.',
+        );
+        print(result.message);
+      }
     }
     return result.isSuccess ? 0 : 1;
   }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/auth/domain/auth_refresh_result.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -21,6 +22,10 @@ class SocketAuthRecoveryCoordinator {
   static const resumeDebounce = Duration(milliseconds: 500);
   static const authFailureCooldown = Duration(seconds: 2);
 
+  /// A mobile/web return from at least this much real background runs the
+  /// connection's existing re-sync once when its socket is still reused.
+  static const backgroundResumeThreshold = Duration(seconds: 30);
+
   /// Recoverable rejections tolerated before the Client stops retrying and
   /// keeps the cached surface until the next lifecycle signal. This bound never
   /// ends the session; a revoked family is still reported by the refresh
@@ -30,6 +35,12 @@ class SocketAuthRecoveryCoordinator {
   final AuthService authService;
   final SanadSocketService socketService;
 
+  /// Runs the conversation registry's existing list + open-tail re-sync once
+  /// for the shown device when [socketService.reconnect] reuses a live
+  /// connection. It never treats an unanswered list as a dead transport.
+  final Future<void> Function()? resynchronizeOnReusedConnection;
+
+  final DateTime Function() _now;
   final _stateController = StreamController<SessionRecoveryState>.broadcast();
   Stream<SessionRecoveryState> get states => _stateController.stream;
 
@@ -37,6 +48,7 @@ class SocketAuthRecoveryCoordinator {
   StreamSubscription<SocketLifecycleState>? _lifecycleSubscription;
   Future<void>? _recoveryFuture;
   Timer? _resumeDebounceTimer;
+  DateTime? _backgroundedAt;
   DateTime? _lastAuthRecoveryAt;
   int _recoverableRejections = 0;
   bool _terminating = false;
@@ -45,9 +57,11 @@ class SocketAuthRecoveryCoordinator {
   SocketAuthRecoveryCoordinator({
     required this.authService,
     required this.socketService,
+    this.resynchronizeOnReusedConnection,
     this.recoveryCooldown = authFailureCooldown,
     this.recoverableRejectionLimit = maxRecoverableRejections,
-  });
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   /// Minimum spacing between recoverable recovery attempts.
   final Duration recoveryCooldown;
@@ -71,15 +85,37 @@ class SocketAuthRecoveryCoordinator {
     });
   }
 
+  /// Tracks real mobile/web background intervals and reports the elapsed
+  /// absence on return. Desktop hidden returns report nothing; its local
+  /// connection does not die while the window is hidden.
+  void onLifecycleState(
+    AppLifecycleState state, {
+    required bool isMobile,
+    required bool isWeb,
+  }) {
+    if (state == AppLifecycleState.resumed) {
+      final backgroundedAt = _backgroundedAt;
+      _backgroundedAt = null;
+      if (backgroundedAt == null || (!isMobile && !isWeb)) return;
+      onAppResumed(backgroundedFor: _now().difference(backgroundedAt));
+      return;
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      _backgroundedAt ??= _now();
+    }
+  }
+
   /// Called when the app becomes active. Re-authenticating the socket also
   /// triggers the existing authoritative device/session/history hydration
   /// listeners after `auth_success`.
-  void onAppResumed() {
+  void onAppResumed({Duration backgroundedFor = Duration.zero}) {
     if (_disposed || _terminating || !authService.isAuthenticated) return;
     _lastAuthRecoveryAt = null;
     _resumeDebounceTimer?.cancel();
     _resumeDebounceTimer = Timer(resumeDebounce, () {
-      unawaited(reconnectForResume().catchError((_) {}));
+      unawaited(reconnectForResume(backgroundedFor: backgroundedFor).catchError((_) {}));
     });
   }
 
@@ -88,7 +124,7 @@ class SocketAuthRecoveryCoordinator {
   /// A resume that starts with a credential the Gateway will reject is a
   /// guaranteed failed handshake, so the renewal is proactive; a credential
   /// that is still fresh is left alone and its refresh token is not rotated.
-  Future<void> reconnectForResume() async {
+  Future<void> reconnectForResume({Duration backgroundedFor = Duration.zero}) async {
     if (_disposed || _terminating || !authService.isAuthenticated) return;
     _emit(SessionRecoveryState.reconnecting);
     final refresh = await authService.ensureFreshAccessToken();
@@ -100,11 +136,21 @@ class SocketAuthRecoveryCoordinator {
     if (refresh?.isSuccess == true) {
       socketService.setAccessToken(refresh!.accessToken);
     }
+    bool reused;
     try {
-      await socketService.reconnect();
+      reused = await socketService.reconnect();
     } catch (_) {
       // Keep cached state and credentials. Socket.IO/native reachability will
       // provide a later retry signal when connectivity returns.
+      _emit(SessionRecoveryState.stale);
+      return;
+    }
+    if (!reused || backgroundedFor < backgroundResumeThreshold) return;
+    final resynchronize = resynchronizeOnReusedConnection;
+    if (resynchronize == null) return;
+    try {
+      await resynchronize();
+    } catch (_) {
       _emit(SessionRecoveryState.stale);
     }
   }

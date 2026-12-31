@@ -38,7 +38,6 @@ class SanadAgentApp extends StatefulWidget {
 
 class _SanadAgentAppState extends State<SanadAgentApp> with WidgetsBindingObserver {
   late final ConversationCachePersistor _conversationCachePersistor;
-  bool _wasBackgrounded = false;
   static const _pasteEventChannel = MethodChannel('com.eaststarai.sanad/pasteEvents');
 
   @override
@@ -75,17 +74,12 @@ class _SanadAgentAppState extends State<SanadAgentApp> with WidgetsBindingObserv
     // while its transport is already dead, so lifecycle ordering is diagnosed
     // from this line.
     Logger('app.lifecycle').info('app.lifecycle state=${state.name}');
-    if (state == AppLifecycleState.resumed) {
-      if (_wasBackgrounded) {
-        _wasBackgrounded = false;
-        if (AppPlatform.isMobile || AppPlatform.isWeb) {
-          appCtrl.onAppResumed();
-        }
-      }
-      return;
-    }
+    appCtrl.onAppLifecycleState(
+      state,
+      isMobile: AppPlatform.isMobile,
+      isWeb: AppPlatform.isWeb,
+    );
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached || state == AppLifecycleState.hidden) {
-      _wasBackgrounded = true;
       unawaited(_conversationCachePersistor.flush());
     }
   }

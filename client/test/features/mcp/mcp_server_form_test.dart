@@ -13,6 +13,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_screen.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_form_fields.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../mocks/mock_socket_service.dart';
@@ -541,6 +542,388 @@ void main() {
   });
 
   testWidgets(
+    'changing the program empties stored secret fields and Test asks for '
+    'the value in both languages',
+    (tester) async {
+      client = McpRuntimeClient(
+        connectionCoordinator: coordinator,
+        defaultDevice: () => device,
+        commandClient: _SecretRequiredCommandClient(coordinator),
+      );
+      final config = McpServerConfig(
+        name: 'progcli',
+        transport: McpTransportType.stdio,
+        command: 'myserver',
+        args: const ['serve', '--api-key', '<secret>'],
+        secretEnvConfigured: const {'API_TOKEN'},
+      );
+      List<String> fieldTexts() => tester
+          .widgetList<TextFormField>(find.byType(TextFormField))
+          .map((field) => field.controller?.text ?? '')
+          .toList();
+
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        final l10n = await AppLocalizations.delegate.load(locale);
+        await pumpForm(tester, initialConfig: config, locale: locale);
+        await tester.scrollUntilVisible(
+          find.text(l10n.mcpEnvVariables),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+        expect(fieldTexts(), contains('<secret>'));
+
+        await tester.enterText(
+          find.byKey(const Key('mcp_form_command_input')),
+          'otherserver',
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text(l10n.mcpEnvVariables),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(l10n.mcpConfiguredEnterReplacement),
+          findsNothing,
+          reason: 'the env secret no longer reads as configured for $locale',
+        );
+        expect(find.text(l10n.mcpValueLabel), findsWidgets);
+        expect(fieldTexts(), isNot(contains('<secret>')));
+        expect(fieldTexts(), contains('API_TOKEN'));
+
+        final testButton = find.byKey(const Key('mcp_form_test_btn'));
+        await tester.scrollUntilVisible(
+          testButton,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(testButton);
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.mcpSecretArgumentRequired), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    },
+  );
+
+  List<String> fieldTextsOf(WidgetTester tester) => tester
+      .widgetList<TextFormField>(find.byType(TextFormField))
+      .map((field) => field.controller?.text ?? '')
+      .toList();
+
+  testWidgets('deleting a cleared stored env row sends its removal', (
+    tester,
+  ) async {
+    final commands = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commands,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'progcli',
+        transport: McpTransportType.stdio,
+        command: 'myserver',
+        secretEnvConfigured: const {'API_TOKEN'},
+      ),
+    );
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_command_input')),
+      'otherserver',
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text(l10n.mcpEnvVariables),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(fieldTextsOf(tester), contains('API_TOKEN'));
+    await tester.tap(find.byTooltip(l10n.mcpRemoveRow));
+    await tester.pumpAndSettle();
+
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+    final secrets = Map<String, dynamic>.from(
+      commands.payloads.last['secrets'] as Map,
+    );
+    expect(secrets['remove_secret_env'], contains('API_TOKEN'));
+  });
+
+  testWidgets('a cleared argument secret keeps its empty slot in the draft', (
+    tester,
+  ) async {
+    final commands = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commands,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'progcli',
+        transport: McpTransportType.stdio,
+        command: 'myserver',
+        args: const ['serve', '--api-key', '<secret>', '--verbose'],
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_command_input')),
+      'otherserver',
+    );
+    await tester.pumpAndSettle();
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(testButton);
+    await tester.pumpAndSettle();
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+    final config = Map<String, dynamic>.from(
+      commands.payloads.last['config'] as Map,
+    );
+    expect(config['args'], ['serve', '--api-key', '', '--verbose']);
+  });
+
+  testWidgets(
+    'a launcher argument change clears stored secrets and putting the '
+    'command back restores them',
+    (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpForm(
+        tester,
+        initialConfig: McpServerConfig(
+          name: 'launchcli',
+          transport: McpTransportType.stdio,
+          command: 'npx',
+          args: const ['pkg@1', '--api-key', '<secret>'],
+          secretEnvConfigured: const {'API_TOKEN'},
+        ),
+      );
+      Finder fieldWith(String text) => find.byWidgetPredicate(
+        (widget) =>
+            widget is TextFormField && widget.controller?.text == text,
+      );
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpEnvVariables),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('<secret>'));
+
+      await tester.enterText(fieldWith('pkg@1'), 'pkg@2');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsNothing);
+      expect(fieldTextsOf(tester), isNot(contains('<secret>')));
+
+      await tester.enterText(fieldWith('pkg@2'), 'pkg@1');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('<secret>'));
+
+      final command = find.byKey(const Key('mcp_form_command_input'));
+      await tester.enterText(command, 'uvx');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsNothing);
+      await tester.enterText(command, 'npx');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('<secret>'));
+    },
+  );
+
+  testWidgets(
+    'switching the server type there and back keeps remote header '
+    'secrets configured',
+    (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpForm(
+        tester,
+        initialConfig: McpServerConfig(
+          name: 'remotehdr',
+          serverUrl: 'https://example.test/mcp',
+          authType: McpAuthType.customHeaders,
+          secretHeadersConfigured: const {'X-Key'},
+        ),
+      );
+      await tester.tap(find.text(l10n.mcpLocalCommand));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('mcp_form_command_input')),
+        'myserver',
+      );
+      await tester.pumpAndSettle();
+      final segment = find.byKey(const Key('mcp_form_segment_btn'));
+      await tester.ensureVisible(segment);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: segment, matching: find.text(l10n.mcpRemoteServer)),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpConfiguredEnterReplacement),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      expect(fieldTextsOf(tester), contains('X-Key'));
+    },
+  );
+
+  testWidgets(
+    'removing or pasting launcher arguments refreshes the stored-secret '
+    'marks at once',
+    (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      McpServerConfig launchConfig() => McpServerConfig(
+        name: 'launchcli',
+        transport: McpTransportType.stdio,
+        command: 'npx',
+        args: const ['pkg@1', '--api-key', '<secret>'],
+        secretEnvConfigured: const {'API_TOKEN'},
+      );
+
+      await pumpForm(tester, initialConfig: launchConfig());
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpEnvVariables),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      final removeFirst = find.byTooltip(l10n.mcpRemoveArgument).first;
+      await tester.scrollUntilVisible(
+        removeFirst,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(removeFirst);
+      await tester.pumpAndSettle();
+      await tester.tap(removeFirst);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.mcpConfiguredEnterReplacement),
+        findsNothing,
+        reason: 'removing a launcher argument is a program change',
+      );
+      expect(fieldTextsOf(tester), isNot(contains('<secret>')));
+      await tester.pumpWidget(const SizedBox());
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.getData') {
+              return {'text': 'pkg@2 --api-key <secret>'};
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await pumpForm(tester, initialConfig: launchConfig());
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpEnvVariables),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.mcpConfiguredEnterReplacement), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text(l10n.mcpPaste),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text(l10n.mcpPaste));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.mcpPaste));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.mcpConfiguredEnterReplacement),
+        findsNothing,
+        reason: 'pasting launcher arguments is a program change',
+      );
+      expect(fieldTextsOf(tester), isNot(contains('<secret>')));
+    },
+  );
+
+  testWidgets(
+    'switching a local connector to remote tests without the hidden '
+    'local secret',
+    (tester) async {
+      final commands = _RecordingCommandClient(coordinator);
+      client = McpRuntimeClient(
+        connectionCoordinator: coordinator,
+        defaultDevice: () => device,
+        commandClient: commands,
+      );
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpForm(
+        tester,
+        initialConfig: McpServerConfig(
+          name: 'switchcli',
+          transport: McpTransportType.stdio,
+          command: 'myserver',
+          args: const ['serve', '--api-key', '<secret>'],
+          secretEnvConfigured: const {'API_TOKEN'},
+        ),
+      );
+      final segment = find.byKey(const Key('mcp_form_segment_btn'));
+      await tester.ensureVisible(segment);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: segment, matching: find.text(l10n.mcpRemoteServer)),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('mcp_form_url_input')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('mcp_form_url_input')),
+        'https://example.test/mcp',
+      );
+      await tester.pumpAndSettle();
+      final testButton = find.byKey(const Key('mcp_form_test_btn'));
+      await tester.scrollUntilVisible(
+        testButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(testButton);
+      await tester.pumpAndSettle();
+      await tester.tap(testButton);
+      await tester.pumpAndSettle();
+      expect(commands.commands, contains('inspect_mcp_server'));
+      final config = Map<String, dynamic>.from(
+        commands.payloads.last['config'] as Map,
+      );
+      expect(config['url'], 'https://example.test/mcp');
+      expect(config['env'], isNull);
+      expect(find.text(l10n.mcpSecretArgumentRequired), findsNothing);
+    },
+  );
+
+  testWidgets(
     'argument rows and required fields show ARB copy in both languages',
     (tester) async {
     for (final locale in const [Locale('en'), Locale('ar')]) {
@@ -571,6 +954,131 @@ void main() {
     }
     },
   );
+
+  testWidgets('machine-text fields stay LTR in Arabic; name/description automatic', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final name = TextEditingController();
+    final description = TextEditingController();
+    final url = TextEditingController();
+    final command = TextEditingController(text: '/tmp/tools/server.py');
+    final bearer = TextEditingController();
+    final oauthId = TextEditingController();
+    final oauthSecret = TextEditingController();
+    final args = [TextEditingController(text: '--port')];
+    final env = [McpKeyValueRowState(key: 'API_TOKEN', value: 'x')];
+    final headers = [McpKeyValueRowState(key: 'X-Key', value: 'y')];
+    addTearDown(() {
+      for (final c in [
+        name, description, url, command, bearer, oauthId, oauthSecret,
+        ...args,
+      ]) {
+        c.dispose();
+      }
+      for (final r in [...env, ...headers]) {
+        r.dispose();
+      }
+    });
+
+    Future<void> pumpFields(
+      McpServerFormType type, {
+      McpAuthType auth = McpAuthType.none,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: McpServerFormFields(
+                name: name,
+                description: description,
+                url: url,
+                command: command,
+                bearer: bearer,
+                oauthClientId: oauthId,
+                oauthClientSecret: oauthSecret,
+                args: args,
+                env: env,
+                headers: headers,
+                serverType: type,
+                authType: auth,
+                transport: McpTransportType.auto,
+                isEditing: false,
+                bearerConfigured: false,
+                oauthConfigured: false,
+                removeBearer: false,
+                obscureBearer: false,
+                obscureOAuthSecret: false,
+                onServerTypeChanged: (_) {},
+                onTransportChanged: (_) {},
+                onAuthTypeChanged: (_) {},
+                onRemoveBearer: () {},
+                onToggleObscureBearer: () {},
+                onToggleObscureOAuthSecret: () {},
+                onPasteArguments: () {},
+                onAddArgument: () {},
+                onRemoveArgument: (_) {},
+                onAddEnvRow: () {},
+                onAddHeaderRow: () {},
+                onRowSecretToggled: (_) {},
+                onRowRemoved: (_) {},
+                onFieldChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    List<TextDirection?> fieldDirections() => tester
+        .widgetList<TextFormField>(find.byType(TextFormField))
+        .map(
+          (f) => tester
+              .widget<EditableText>(
+                find
+                    .descendant(
+                      of: find.byWidget(f),
+                      matching: find.byType(EditableText),
+                    )
+                    .first,
+              )
+              .textDirection,
+        )
+        .toList();
+
+    // Remote: name, description, URL, header key, header value.
+    await pumpFields(
+      McpServerFormType.remote,
+      auth: McpAuthType.customHeaders,
+    );
+    var dirs = fieldDirections();
+    expect(dirs[0], isNull, reason: 'name keeps automatic direction');
+    expect(dirs[1], isNull, reason: 'description keeps automatic direction');
+    expect(
+      dirs.sublist(2),
+      everyElement(TextDirection.ltr),
+      reason: 'URL/header fields are LTR: $dirs',
+    );
+
+    // Local: name, description, command, argument, env key, env value.
+    await pumpFields(McpServerFormType.stdio);
+    dirs = fieldDirections();
+    expect(dirs[0], isNull, reason: 'name keeps automatic direction');
+    expect(dirs[1], isNull, reason: 'description keeps automatic direction');
+    expect(
+      dirs.sublist(2),
+      everyElement(TextDirection.ltr),
+      reason: 'command/argument/env fields are LTR: $dirs',
+    );
+  });
 }
 
 /// Answers a successful test and records the save the form sends.
@@ -664,6 +1172,30 @@ class _OAuthAnswerCommandClient extends DeviceCommandClient {
     'error': 'provider refused',
     'authorization_url': 'javascript:alert(1)',
   };
+}
+
+/// Refuses an inspection the way the daemon does when a changed program
+/// has no secret value for a stored field.
+class _SecretRequiredCommandClient extends DeviceCommandClient {
+  _SecretRequiredCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async {
+    throw DeviceCommandException(
+      'A secret value for API_TOKEN is required; enter it again.',
+      code: 'secret_argument_required',
+      command: command,
+    );
+  }
 }
 
 /// Simulates a command timeout matching [DeviceCommandClient].

@@ -5,6 +5,7 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_session_usage.dart';
@@ -281,9 +282,14 @@ class WorkspaceMcpCoordinator {
       (entry) => entry.name.trim().toLowerCase() == serverKey,
     );
     final existing = existingIndex >= 0 ? servers[existingIndex] : null;
-    if (existing != null) {
-      server = _boundToStored(existing, server, normalizedConfig);
-    }
+    server = existing != null
+        ? bindMcpDraftToStored(
+            existing,
+            server,
+            normalizedConfig,
+            secretMutations: secretMutations,
+          )
+        : bindMcpSecretArguments(server);
     // Only a completed flow names a binding, and it is applied after the
     // identity binding so a fresh grant always belongs to the new address.
     if (approvedOAuthResourceUrl != null) {
@@ -515,7 +521,9 @@ class WorkspaceMcpCoordinator {
     if (preview.revision != previewRevision) {
       throw StateError('Advanced JSON no longer matches the reviewed preview.');
     }
-    final candidate = preview.servers.single;
+    // The commit parses the input itself; the preview it was reviewed
+    // against is a redacted projection and never supplies saved values.
+    final candidate = codec.previewImport(input).servers.single;
     return saveMcpServer(
       scope: scope,
       workspaceId: workspaceId,
@@ -720,12 +728,14 @@ class WorkspaceMcpCoordinator {
       _stripOAuthResourceBinding(draft);
       server = McpServerConfig.fromJson({'name': serverName, ...draft});
       _requireNoSecretRefs(server);
-      if (existing != null) {
-        server = _boundToStored(existing, server, {
-          'name': serverName,
-          ...draft,
-        });
-      }
+      server = existing != null
+          ? bindMcpDraftToStored(
+              existing,
+              server,
+              {'name': serverName, ...draft},
+              secretMutations: secretMutations,
+            )
+          : bindMcpSecretArguments(server);
       final transientBearer = secretMutations['bearer_token'];
       const McpConfigCodec().validate(
         server,
@@ -819,89 +829,6 @@ class WorkspaceMcpCoordinator {
     if (oauth is Map) {
       json['oauth'] = Map<String, dynamic>.from(oauth)..remove('resourceUrl');
     }
-  }
-
-  /// Whether [draft] still names the connector stored as [stored].  ///
-  /// Identity is the resource address, a stated token address, the transport,
-  /// and the kind of sign-in. Credentials and daemon-owned OAuth state belong
-  /// to that identity, so any difference means a different connector. An
-  /// omitted token address is inherited; an explicitly null one is a change.
-  bool _sameConnectorIdentity(
-    McpServerConfig stored,
-    McpServerConfig draft,
-    Map<String, dynamic> json,
-  ) {
-    final oauth = json['oauth'];
-    final statesTokenUrl = json.containsKey('oauthTokenUrl') ||
-        (oauth is Map && oauth.containsKey('tokenUrl'));
-    return stored.serverUrl == draft.serverUrl &&
-        stored.command == draft.command &&
-        (!statesTokenUrl || stored.oauthTokenUrl == draft.oauthTokenUrl) &&
-        stored.transport == draft.transport &&
-        stored.authType == draft.authType;
-  }
-
-  /// [draft] bound to the connector stored as [stored].
-  ///
-  /// Stored credentials and omitted OAuth fields belong to the identity above:
-  /// they are inherited only while it is unchanged. A changed identity keeps
-  /// the draft's own settings and fresh completion metadata but never the
-  /// stored references or omitted grant state; the caller cleans what is left
-  /// unreferenced. A stored HTTPS connector is refused when the draft says HTTP.
-  McpServerConfig _boundToStored(
-    McpServerConfig stored,
-    McpServerConfig draft,
-    Map<String, dynamic> json,
-  ) {
-    _requireNoSchemeDowngrade(stored, draft);
-    final oauth = json['oauth'];
-    bool states(String field) =>
-        json.containsKey(field == 'tokenExpiry'
-            ? field
-            : 'oauth${field[0].toUpperCase()}${field.substring(1)}') ||
-        (oauth is Map &&
-            (oauth.containsKey(field) ||
-                (field == 'authUrl' && oauth.containsKey('authorizationUrl'))));
-    T? inherit<T>(String field, T? storedValue) =>
-        states(field) ? null : storedValue;
-    final bound = _sameConnectorIdentity(stored, draft, json)
-        ? draft.copyWith(
-            bearerTokenRef: stored.bearerTokenRef,
-            secretEnv: {...stored.secretEnv, ...draft.secretEnv},
-            secretHeaders: {...stored.secretHeaders, ...draft.secretHeaders},
-            oauthClientSecretRef: stored.oauthClientSecretRef,
-            oauthAccessTokenRef: stored.oauthAccessTokenRef,
-            oauthRefreshTokenRef: stored.oauthRefreshTokenRef,
-            oauthResourceUrl: inherit('resourceUrl', stored.oauthResourceUrl),
-            oauthClientId: inherit('clientId', stored.oauthClientId),
-            oauthAuthUrl: inherit('authUrl', stored.oauthAuthUrl),
-            oauthTokenUrl: inherit('tokenUrl', stored.oauthTokenUrl),
-            oauthGrantedScopes: inherit('grantedScopes', stored.oauthGrantedScopes),
-            oauthTokenEndpointAuthMethod: inherit('tokenEndpointAuthMethod', stored.oauthTokenEndpointAuthMethod),
-            oauthResourceIndicatorsSupported: inherit('resourceIndicatorsSupported', stored.oauthResourceIndicatorsSupported),
-            tokenExpiry: inherit('tokenExpiry', stored.tokenExpiry),
-          )
-        : draft;
-    return bound.copyWith(
-      // Per-server preferences follow the name, not the connector identity.
-      toolSelection: json.containsKey('toolSelection') ? null : stored.toolSelection,
-      protocolEra: json.containsKey('protocolEra') ? null : stored.protocolEra,
-    );
-  }
-
-  /// Refuses a draft that would move a stored HTTPS connector to plain HTTP.
-  void _requireNoSchemeDowngrade(
-    McpServerConfig stored,
-    McpServerConfig draft,
-  ) {
-    if (Uri.tryParse(stored.serverUrl)?.scheme != 'https' ||
-        Uri.tryParse(draft.serverUrl)?.scheme != 'http') {
-      return;
-    }
-    throw const FormatException(
-      'An HTTPS connector cannot be changed to HTTP. Remove it and add the '
-      'plain-HTTP address as a new server.',
-    );
   }
 
   Map<String, dynamic> _encodeMcpServerEntry({

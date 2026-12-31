@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
+import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
@@ -59,6 +64,17 @@ class _CancellingSummarizer implements CompactionSummarizer {
   Future<String> summarize({required String prompt}) async {
     calls++;
     scope.invalidate();
+    return _delegate.summarize(prompt: prompt);
+  }
+}
+
+class _CapturingSummarizer implements CompactionSummarizer {
+  final prompts = <String>[];
+  final _delegate = StructuredCompactionSummarizer();
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    prompts.add(prompt);
     return _delegate.summarize(prompt: prompt);
   }
 }
@@ -1492,5 +1508,265 @@ void main() {
       lifecycle.where((event) => event.status == CompactionStatus.completed).toList(),
       hasLength(2),
     );
+  });
+
+  group('PreCompact hooks', () {
+    late Directory temp;
+    late Directory workspace;
+    late SanadSettingsStore store;
+    late _CapturingSummarizer capturing;
+
+    setUp(() async {
+      temp = await Directory.systemTemp.createTemp('precompact-coordinator-');
+      workspace = Directory('${temp.path}/workspace')..createSync();
+      final home = Directory('${temp.path}/home')..createSync();
+      store = SanadSettingsStore(homeDirectoryPath: home.path);
+      capturing = _CapturingSummarizer();
+      coordinator = CompactionCoordinator(
+        engine: ContextCompactionEngine(summarizer: capturing),
+        boundaries: boundaries,
+        activation: activation,
+        projectionBuilder: ModelProjectionBuilder(
+          sessions: sessions,
+          boundaries: boundaries,
+        ),
+        onLifecycleEvent: lifecycle.add,
+      );
+      getIt.allowReassignment = true;
+      if (getIt.isRegistered<SessionStartHookService>()) {
+        await getIt.unregister<SessionStartHookService>();
+      }
+      getIt.registerSingleton<SessionStartHookService>(
+        SessionStartHookService(
+          settingsStore: store,
+          workspacePathFor: (_) => workspace.path,
+          userHomeDirectory: workspace.path,
+        ),
+      );
+    });
+
+    tearDown(() async {
+      if (getIt.isRegistered<SessionStartHookService>()) {
+        await getIt.unregister<SessionStartHookService>();
+      }
+      await temp.delete(recursive: true);
+    });
+
+    Future<void> savePreCompact(String command, {num? timeout}) =>
+        store.saveAgentSettingsDocument({
+          'hooks': {
+            'PreCompact': [
+              {
+                'hooks': [
+                  {
+                    'type': 'command',
+                    'command': command,
+                    'timeout': ?timeout,
+                  },
+                ],
+              },
+            ],
+          },
+        });
+
+    for (final trigger in CompactionTrigger.values) {
+      test(
+        'summary request contains the hook instructions for ${trigger.name}',
+        () async {
+          await savePreCompact('printf PRECOMPACT-INSTRUCTIONS');
+          sessions.replaceMessages(
+            'session-a',
+            _heavyTimeline().map((entry) => entry.message).toList(),
+          );
+
+          final outcome = await coordinator.runCompaction(
+            request: requestFor(
+              sessionId: 'session-a',
+              timeline: _heavyTimeline(),
+              trigger: trigger,
+              compactionId: 'cmp-precompact-${trigger.name}',
+            ),
+            force: true,
+          );
+
+          expect(outcome?.status, CompactionStatus.completed);
+          final prompt = capturing.prompts.join('\n');
+          expect(prompt, contains('PRECOMPACT-INSTRUCTIONS'));
+          expect(
+            prompt.indexOf('Do not use any tool calls'),
+            lessThan(prompt.indexOf('PRECOMPACT-INSTRUCTIONS')),
+            reason: 'hook instructions follow the fixed summary rules',
+          );
+        },
+      );
+    }
+
+    test('oversized PreCompact instructions are dropped with one warning '
+        'on a small window and compaction completes', () async {
+      final warnings = <LogRecord>[];
+      final subscription = Logger('CompactionCoordinator').onRecord
+          .listen(warnings.add);
+      addTearDown(subscription.cancel);
+      await savePreCompact("printf 'y%.0s' \$(seq 1 9000)");
+      sessions.replaceMessages(
+        'session-a',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+
+      final outcome = await coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-a',
+          timeline: _heavyTimeline(),
+          trigger: CompactionTrigger.manual,
+          compactionId: 'cmp-precompact-oversized-share',
+        ),
+        force: true,
+      );
+
+      expect(outcome?.status, CompactionStatus.completed);
+      final prompt = capturing.prompts.join('\n');
+      expect(prompt, contains('FINAL REQUIREMENT'));
+      expect(prompt, isNot(contains('yyyyyyyyyyyyyyyyyyyy')));
+      expect(
+        warnings.where(
+          (record) =>
+              record.level >= Level.WARNING &&
+              record.message.contains('PreCompact'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('PreCompact instructions over the character cap are dropped '
+        'with one warning and compaction completes', () async {
+      final warnings = <LogRecord>[];
+      final subscription = Logger('CompactionCoordinator').onRecord
+          .listen(warnings.add);
+      addTearDown(subscription.cancel);
+      await savePreCompact("printf 'y%.0s' \$(seq 1 20000)");
+      sessions.replaceMessages(
+        'session-a',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+
+      final outcome = await coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-a',
+          timeline: _heavyTimeline(),
+          trigger: CompactionTrigger.manual,
+          contextWindowTokens: 1000000,
+          compactionId: 'cmp-precompact-oversized-chars',
+        ),
+        force: true,
+      );
+
+      expect(outcome?.status, CompactionStatus.completed);
+      final prompt = capturing.prompts.join('\n');
+      expect(prompt, contains('FINAL REQUIREMENT'));
+      expect(prompt, isNot(contains('yyyyyyyyyyyyyyyyyyyy')));
+      expect(
+        warnings.where(
+          (record) =>
+              record.level >= Level.WARNING &&
+              record.message.contains('PreCompact'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('a failing or timing-out PreCompact hook does not stop the '
+        'compaction', () async {
+      await savePreCompact("printf hidden-output; exit 7");
+      sessions.replaceMessages(
+        'session-a',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+      var outcome = await coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-a',
+          timeline: _heavyTimeline(),
+          trigger: CompactionTrigger.auto,
+          compactionId: 'cmp-precompact-fail',
+        ),
+        force: true,
+      );
+      expect(outcome?.status, CompactionStatus.completed);
+      expect(capturing.prompts.join('\n'), isNot(contains('hidden-output')));
+
+      capturing.prompts.clear();
+      sessions.replaceMessages(
+        'session-b',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+      await savePreCompact('sleep 3; printf LATE-MARKER', timeout: 0.2);
+      final canonicalB = ModelProjectionBuilder(
+        sessions: sessions,
+        boundaries: boundaries,
+      ).loadCanonicalTimeline('session-b');
+      outcome = await coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-b',
+          timeline: [
+            for (final entry in canonicalB.messages)
+              IndexedConversationMessage(
+                rowId: entry.rowId,
+                message: entry.message,
+              ),
+          ],
+          trigger: CompactionTrigger.auto,
+          compactionId: 'cmp-precompact-timeout',
+        ),
+        force: true,
+      );
+      expect(
+        outcome?.status,
+        CompactionStatus.completed,
+        reason: '${outcome?.failureReason} ${outcome?.failureStage} '
+            '${outcome?.failureCause}',
+      );
+      expect(capturing.prompts.join('\n'), isNot(contains('LATE-MARKER')));
+    });
+
+    test('Stop during a PreCompact hook cancels the compaction before any '
+        'summary pass', () async {
+      final ready = File('${temp.path}/ready');
+      await savePreCompact(
+        "printf ready > '${ready.path}'; sleep 3; printf late",
+        timeout: 10,
+      );
+      sessions.replaceMessages(
+        'session-a',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+      final scope = RunCancellationScope(
+        sessionId: 'session-a',
+        runId: 'run-a',
+        workItemId: 'work-a',
+        generation: 1,
+      );
+      final running = coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-a',
+          timeline: _heavyTimeline(),
+          trigger: CompactionTrigger.manual,
+          compactionId: 'cmp-precompact-stop',
+          providerRequestOptions: LLMRequestOptions(
+            sessionId: 'session-a',
+            cancellationScope: scope,
+          ),
+        ),
+        force: true,
+      );
+      for (var i = 0; i < 300 && !ready.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(ready.existsSync(), isTrue, reason: 'PreCompact hook never ran');
+      scope.invalidate();
+      final outcome = await running;
+
+      expect(outcome?.status, CompactionStatus.cancelled);
+      expect(capturing.prompts, isEmpty);
+      expect(boundaries.findLatestCompletedForSession('session-a'), isNull);
+    });
   });
 }

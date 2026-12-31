@@ -4,7 +4,7 @@ Read on demand when coordinating a release card, a hotfix, CI/hosting load, or t
 
 ## Release card
 
-A release card is only a pointer into the existing authorized release path and CI rules (D14/D17, `sanad-pull-request-lifecycle`); it creates no new trigger, tag, or hierarchy.
+A release card is only a pointer into the existing authorized release path and CI rules (D14/D17, `sanad-pull-request-lifecycle`); it creates no new trigger, tag, or hierarchy. A release build starts only after the owner's remarks are finished and the complete macOS suite is green on the final commit; after that only a repair that blocks publication enters.
 
 ## Hotfix path
 

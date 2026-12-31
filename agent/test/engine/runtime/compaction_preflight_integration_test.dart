@@ -3680,4 +3680,161 @@ compaction:
     expect(beforeSystem.content, contains('Provider: openai'));
     expect(afterSystem.content, beforeSystem.content);
   });
+
+  test(
+    'ContextThreshold fires once at the pre-request boundary, not twice '
+    'after a restart, and again after a completed compaction',
+    () async {
+      const sessionId = 'session-threshold';
+      final now = DateTime.utc(2026, 9, 1);
+      sessions.saveSession(
+        SessionState(
+          sessionId: sessionId,
+          providerId: 'provider-1',
+          model: 'gpt-4o',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      sessions.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'small request'),
+      ]);
+      final workspace = Directory('${sanadHome.path}/workspace')..createSync();
+      final store = SanadSettingsStore(homeDirectoryPath: sanadHome.path);
+      await store.saveAgentSettingsDocument({
+        'hooks': {
+          'ContextThreshold': [
+            {
+              'matcher': '70',
+              'hooks': [
+                {
+                  'type': 'command',
+                  'command':
+                      "printf x >> '${sanadHome.path}/thr-counter'; "
+                      'printf threshold-fired',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      SessionStartHookService freshService() => SessionStartHookService(
+        settingsStore: store,
+        workspacePathFor: (_) => workspace.path,
+        userHomeDirectory: workspace.path,
+      );
+      getIt.allowReassignment = true;
+      getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+      getIt.registerSingleton<SessionStartHookService>(freshService());
+      final adapter = _PreflightAdapter(
+        contextLimit: 100_000,
+        wireMeasurement: WireInputMeasurement(
+          estimatedTokens: 75_000,
+          stableMaterialFingerprint: 'stable-route',
+          inputItemFingerprints: const ['small-request'],
+        ),
+      );
+      (getIt<AgentRuntimeService>() as _FakeRuntimeService).turnAdapter =
+          adapter;
+      AgentRunner runnerFor() => AgentRunner(
+        adapter,
+        ToolsRegistry(),
+        sessionManager,
+        existingSessionId: sessionId,
+      );
+      List<Message> thresholdEntries() => sessions
+          .getMessages(sessionId)
+          .where(
+            (message) =>
+                MessageHistoryIdentity.isHookOutput(message) &&
+                message.metadata?['hook_event'] == 'ContextThreshold',
+          )
+          .toList();
+
+      final firstRunner = runnerFor();
+      final history = await firstRunner.debugPrepareProviderHistory();
+      expect(thresholdEntries(), hasLength(1));
+      expect(
+        history.any(
+          (message) =>
+              (message.content ?? '').contains(
+                '[ContextThreshold hook output: 70]',
+              ) &&
+              (message.content ?? '').contains('threshold-fired'),
+        ),
+        isTrue,
+        reason: 'the entry reaches the very next request',
+      );
+      expect(boundaries.listCompletedForSession(sessionId), isEmpty);
+
+      await firstRunner.debugPrepareProviderHistory();
+      expect(thresholdEntries(), hasLength(1), reason: 'once per threshold');
+
+      // A restarted Agent: fresh runner and hook service, stored history
+      // alone must prove the threshold already fired.
+      getIt.registerSingleton<SessionStartHookService>(freshService());
+      final restartedRunner = runnerFor();
+      await restartedRunner.debugPrepareProviderHistory();
+      expect(
+        thresholdEntries(),
+        hasLength(1),
+        reason: 'not twice after a restart',
+      );
+
+      // A completed compaction re-arms the same threshold. The stored
+      // history grows past the manual no-op floor first, keeping the
+      // threshold entry itself.
+      sessions.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: rearm threshold'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+        thresholdEntries().single,
+      ]);
+      final revision = getIt<SessionHistoryRevisionRepository>().read(
+        sessionId,
+      )!;
+      final timeline = getIt<ModelProjectionBuilder>().loadCanonicalTimeline(
+        sessionId,
+      );
+      final outcome = await coordinator.runCompaction(
+        request: CompactionEngineRequest(
+          compactionId: 'cmp-threshold-rearm',
+          sessionId: sessionId,
+          trigger: CompactionTrigger.manual,
+          sourceRevision: revision.toCompactionRevision(),
+          routeSignature: getIt<AgentRuntimeService>().resolveSignature(
+            providerId: 'provider-1',
+            modelId: 'gpt-4o',
+          ),
+          contextWindowTokens: 100_000,
+          timeline: [
+            for (final entry in timeline.messages)
+              IndexedConversationMessage(
+                rowId: entry.rowId,
+                message: entry.message,
+              ),
+          ],
+          systemPrompt: 'system',
+          runtimeContext: '',
+          toolSchemas: const [],
+          targetRequestTokens: 100,
+        ),
+        force: true,
+      );
+      expect(outcome?.status, CompactionStatus.completed);
+
+      await runnerFor().debugPrepareProviderHistory();
+      expect(
+        thresholdEntries(),
+        hasLength(2),
+        reason: 'the threshold fires again after a compaction',
+      );
+      expect(
+        File('${sanadHome.path}/thr-counter').readAsStringSync(),
+        'xx',
+        reason: 'the hook command itself ran again after the compaction',
+      );
+    },
+  );
 }

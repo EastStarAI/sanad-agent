@@ -54,11 +54,12 @@ class _BarrierRuntimeOrchestrator extends LocalRuntimeOrchestrator {
 
   @override
   Future<Map<String, dynamic>> buildSessionMetadata(
-    AgentTurnRequest request,
-  ) async {
+    AgentTurnRequest request, {
+    String? platformId,
+  }) async {
     if (!entered.isCompleted) entered.complete();
     await release.future;
-    return super.buildSessionMetadata(request);
+    return super.buildSessionMetadata(request, platformId: platformId);
   }
 }
 

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
@@ -51,6 +52,10 @@ Map<String, dynamic> buildCommandMutationErrorEnvelope({
       payload: {
         'request_id': requestId,
         if (error is WorkspaceCommandException) 'code': error.code,
+        if (error is McpSecretArgumentRequiredException)
+          'code': error.writtenAsFlagValue
+              ? mcpSecretFlagValueRequiredCode
+              : mcpSecretArgumentRequiredCode,
         'message': 'Failed to $action: ${commandErrorMessage(error)}',
       },
     ),

@@ -41,12 +41,12 @@ The active daemon can safely participate in its own source update:
 7. Request the controlled restart:
 
    ```bash
-   sanad-dev restart agent --timeout 60
+   sanad-dev restart agent --timeout 120
    ```
 
-   The default timeout is 60 seconds. The daemon drains every active session before returning its single success response. For a tool-origin request, `sanad-dev` forwards the requester session/tool-call identity; after the response, the coordinator waits for that exact `shell_execute` result to persist in an `after_tool_result` checkpoint before the child exits. A timeout without `--force` returns failure and leaves the daemon running. Never replace a rejected safe restart with a process kill.
+   The default timeout is 120 seconds (two minutes): the daemon drains every active session, freezes new tool starts and provider requests, and stops commands still running at that deadline with an interrupted unknown outcome before returning its single success response. For a tool-origin request, `sanad-dev` forwards the requester session/tool-call identity; after the response, the coordinator waits for that exact `shell_execute` result to persist in an `after_tool_result` checkpoint before the child exits. A timeout without `--force` only refuses when a blocker no deadline can stop remains, and leaves the daemon running. Never replace a rejected safe restart with a process kill.
 
-   When invoking this command through `shell_execute`, set the tool's own `timeout_ms` above the restart timeout plus transport overhead (for example, at least 70000 for `--timeout 60`) so the wrapper does not cancel the request just before the daemon responds.
+   When invoking this command through `shell_execute`, set the tool's own `timeout_ms` above the restart timeout plus transport overhead (for example, at least 130000 for the default 120) so the wrapper does not cancel the request just before the daemon responds.
 8. Startup recovery reclaims the same durable turn under the updated source. After the turn reconnects, check status and bounded logs, then repeat the focused behavioral verification:
 
    ```bash
@@ -63,7 +63,7 @@ Live mode supports more than deploying a completed patch. The recovered turn loa
 1. Capture the failing tool result or bounded logs.
 2. Read the owning source and contracts, then make the smallest repair.
 3. Analyze and run focused tests before applying the change.
-4. Request `sanad-dev restart agent --timeout 60` with `shell_execute.timeout_ms: 70000` or higher; let the restart tool result reach its durable checkpoint.
+4. Request `sanad-dev restart agent` with `shell_execute.timeout_ms: 130000` or higher; let the restart tool result reach its durable checkpoint.
 5. Continue in the restored turn, retry the repaired tool, and verify its real result.
 
 For a stubborn runtime bug, add one temporary structured log flag, analyze/test, restart through the same checkpoint-safe path, reproduce the behavior, and read a bounded post-restart log window. Fix the first violated ownership boundary, add regression coverage, remove the temporary logs, and restart/verify again in the same durable turn.
@@ -201,12 +201,12 @@ sanad-dev logs client -n 50
 sanad-dev logs agent -n 50
 sanad-dev restart client
 sanad-dev reload client
-sanad-dev restart agent --timeout 60
-sanad-dev restart agent --timeout 60 --force
+sanad-dev restart agent --timeout 120
+sanad-dev restart agent --timeout 120 --force
 sanad-dev stop
 ```
 
-Agent restart accepts `--timeout <seconds>` from 1 through 3600 and defaults to 60. `--force` does not skip the wait; it permits process exit only after the selected timeout expires and the single response is flushed. Use force only when the user explicitly accepts that executing non-idempotent tools may recover with unknown outcomes.
+Agent restart accepts `--timeout <seconds>` from 1 through 3600 and defaults to 120. `--force` does not skip the wait; it permits process exit only after the selected timeout expires and the single response is flushed. Use force only when the user explicitly accepts that executing non-idempotent tools may recover with unknown outcomes.
 
 Client restart/reload reuses and validates the matched live Flutter process's launch profile. If it reports a missing profile, worktree mismatch, or gateway mismatch, stop and diagnose discovery; never bypass the guard with the primary VM port or a direct global `flutter attach`.
 
@@ -231,7 +231,7 @@ Before invoking source handoff:
 
 ### Live Verification Environments
 
-Run live checks only on designated test environments, from their own worktrees, with an explicit `--home`; never on a task worktree, the primary user home, or a scratch home. Create no new environment without the user's approval. Start an agent/client pair together and never run two builds at once. Prefer the lightest restart that proves the change: reload client < restart client < restart agent < stop/run, and use a full start only when dependencies changed.
+Run live checks only on designated test environments, from their own worktrees, with an explicit `--home`; never on a task worktree, the primary user home, or a scratch home. Create no new environment without the user's approval. Start an agent/client pair together and never run two builds at once. Prefer the lightest restart that proves the change: reload client < restart client < restart agent < stop/run, and use a full start only when dependencies changed. On delegated writer and planner tasks, never start a runtime, an environment, or a copy of the app with any Home, even a temporary one; list what only a live run can prove in the report for the live test.
 
 ### Manual Runtime Overrides
 
@@ -243,7 +243,7 @@ Use this procedure when a disconnect, reconnect, restart, race, or device switch
 
 1. Choose one unique temporary flag, such as `Debug1`, for the investigation.
 2. Add compact structured logs at each suspected ownership boundary. Log state identity, resource counts, lifecycle phase, and routing identity; never log secrets or full payloads.
-3. Run the relevant analyzer, then apply the code with `sanad-dev restart client` or the safe `sanad-dev restart agent --timeout 60` flow.
+3. Run the relevant analyzer, then apply the code with `sanad-dev restart client` or the safe `sanad-dev restart agent` flow.
 4. Reproduce the exact user sequence.
 5. Read bounded, flag-filtered windows from both processes when relevant:
 

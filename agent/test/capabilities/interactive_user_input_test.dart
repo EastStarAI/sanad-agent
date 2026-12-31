@@ -68,6 +68,25 @@ class _MemoryCheckpointStore extends SuspendedCheckpointStore {
   Future<void> deleteByRequestId(String requestId) async {
     byRequestId.remove(requestId);
   }
+
+  @override
+  Future<bool> claimDecision({
+    required String requestId,
+    required String status,
+    Map<String, dynamic>? resolvedDecision,
+  }) async {
+    final checkpoint = byRequestId[requestId];
+    if (checkpoint == null ||
+        checkpoint.status != 'awaiting_permission' ||
+        checkpoint.resolvedDecision != null) {
+      return false;
+    }
+    byRequestId[requestId] = checkpoint.copyWith(
+      status: status,
+      resolvedDecision: resolvedDecision,
+    );
+    return true;
+  }
 }
 
 void main() {
@@ -100,7 +119,7 @@ void main() {
     fields: const {'questions': []},
   );
 
-  test('a cancelled scope ends the card as cancelled and removes it', () async {
+  test('a timed-out scope settles the card as a stored timeout', () async {
     final scope = RunCancellationScope(
       sessionId: 'card-session',
       runId: 'run-card',
@@ -114,7 +133,9 @@ void main() {
 
     await expectLater(asking, throwsA(isA<InteractiveInputCancelled>()));
     expect(bridge.cancelledRequestIds, hasLength(1));
-    expect(checkpoints.byRequestId, isEmpty);
+    final settled = checkpoints.byRequestId.values.single;
+    expect(settled.status, 'decision_ready');
+    expect(settled.resolvedDecision?['outcome'], 'timed_out');
   });
 
   for (final toolName in ['system_ask_user', 'system_request_secret']) {

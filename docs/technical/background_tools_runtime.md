@@ -14,7 +14,12 @@ contract as it is now, with the restart rules in one place.
   id. `BackgroundToolTaskRepository` is its only writer.
 - `ToolBackgroundRegistry` is the daemon-wide owner of the live tasks: each
   moved call's still-running future, its own `RunCancellationScope`, and its
-  hold on the session's busy projection. A call that stays in the foreground
+  hold on the session's busy projection. The hold belongs to a call while it
+  is still its turn's foreground work: a call started with `background: true`
+  never takes it, and a move releases it (an approval resume never retakes it
+  for a moved task), so a moved command leaves the session as free as a
+  background start and a message steers the running turn or starts one at once
+  when the session is idle. A call that stays in the foreground
   writes no record. When a moved task's process starts later (for example after
   a late permission answer or `background: true`), the registry persists the
   fingerprint to `background_tool_tasks` as soon as it arrives and skips
@@ -30,7 +35,21 @@ contract as it is now, with the restart rules in one place.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
-  round. The entry's message id is `background:<taskId>`. When an active turn
+  round. The entry's message id is `background:<taskId>`. One exception: a
+  task the user stopped (`cancel_reason = 'userStop'`, written with the
+  terminal record and known in memory from the settlement's cancellation
+  scope) is appended exactly like every other entry but earns no wake — the
+  model reads it with the next request, whatever starts that request, and a
+  message already queued is still drained. A model stop of its own task, a
+  self finish, a failure and a timeout keep their wake, and a round mixing a
+  user stop with any of those still wakes once. The winner between a natural
+  end and a stop is decided where the execution ends, not from the scope
+  reason read at settlement: a shell command that already exited on its own
+  keeps its result, its label and its wake even when Stop is pressed while
+  its output still drains (`background_terminal_status.dart`). A daemon
+  restart in the short moment between the press and the terminal record
+  still settles the row as interrupted and wakes, as before; the durable
+  cause only covers a restart after that record. When an active turn
   settles a task after the runner's last flush check, the turn's close hook
   (`SessionTurnExecutor` releases the run before the orchestrator's
   `onTurnComplete`/`onTurnClosed`) retries the kept delivery once after the
@@ -112,14 +131,21 @@ the wire shapes live in §4.7 of
   and `background_runtime_ms`. A restored terminal record with no pending
   delivery answers from the record and claims no runtime.
 - `BackgroundTaskSummaryPublisher` (`interfaces/runtime/`) publishes a
-  session's new counts (`{running, awaiting}`) on the family channel as `session.background_tasks_changed`
-  whenever a committed `background_tool_tasks` write changes them;
-  the repository reports each committed write, and an unchanged count (a
-  deadline or fingerprint rewrite, the `delivered` transition) publishes
-  nothing. Ending the last task publishes zeros, so the Client can clear its
-  indicator.
+  session's current summary
+  (`{running, awaiting, awaiting_tool_call_ids?}`) on the family channel as
+  `session.background_tasks_changed` whenever a committed
+  `background_tool_tasks` write changes its counts or awaiting identities; the
+  repository reports each committed write, and an unchanged summary (a deadline
+  or fingerprint rewrite, the `delivered` transition) publishes nothing. Ending
+  the last task publishes zeros, so the Client can clear its indicator. A
+  successful count is remembered for deduplication only after the family event
+  hand-over returns; a failed hand-over propagates instead of being swallowed
+  and the next session change publishes again, with no timer or polling.
 - `sessions_list` rows carry the same summary, read by one grouped query for
-  the whole page, and omit it when both counts are zero.
+  the whole page, and omit it when both counts are zero. A tail
+  `session_history` runtime-state reply also carries the same summary for its
+  one session with both counts always present, including zeros; an older Agent
+  omits it, which leaves the Client summary unchanged.
 
 ## Restart
 
@@ -157,6 +183,16 @@ The registry is empty after a restart; the durable records are the only truth.
    wake are started without being awaited: startup never waits for a provider.
    A session whose existing entry was never processed (no later assistant
    message) is woken once, and only while it is idle with no queued events.
+
+When a controlled restart freeze expires with a command still running, the
+daemon stops it before the process exits (`RunCancellationReason.restart`). The
+command's result reports `agent_interrupted`: the command was interrupted
+because the agent restarted after the restart freeze expired, its outcome is
+unknown, and it must be checked before it is run again. That result is recorded
+like any other interrupted result and the command is never re-run automatically;
+the background task settlement above is unchanged. A tool call the freeze held
+and never started is not a background task: it becomes a plain "did not run"
+result on the turn's tool-result checkpoint instead.
 
 Nothing is adopted or reattached: no PID is revived, no command is re-run from
 a record, and no process is signalled without the fingerprint's start
@@ -312,9 +348,11 @@ through `BackgroundTasksProjection`, which gates the per-task work on a cheap
 change signal: the background-relevant events compared by identity plus the
 session's waiting list compared by value, so a streamed text delta re-projects
 nothing while both live transitions update the row immediately. When the Agent
-advertises `background_tools_v1.task_source`, the tab and the status pill instead
-read the Agent list once through `BackgroundTaskSourceCubit`
-(`get_background_tasks`, keyset page of 10) and the history-only projection is
+advertises `background_tools_v1.task_source`, an on-screen tab reads the Agent
+list through `BackgroundTaskSourceCubit` (`get_background_tasks`, keyset page
+of 10): on opening, on a live counts event for the shown conversation, and on
+a re-established connection while open. A closed tab reads nothing on a
+conversation change, live event or reconnect. The history-only projection is
 only the fallback for an older Agent. A list-change refresh keeps every page
 already loaded: it re-reads enough rows to cover what the list currently shows
 (capped at the Agent's 50-row page), follows the cursor only while more loaded
@@ -331,8 +369,8 @@ same `ConversationPermissionCard` answerable in place (card keyed
 `waiting_request_item_<id>`, shared `WaitingCardFrame`, reveal target keyed
 `waiting_request_<id>`); tapping the item header closes the sheet first and
 reveals the timeline card through `PendingCardRevealController`. The summary
-under the sheet title states the running and waiting counts from the
-same `BackgroundTasksView` the status pill reads, as two icon-and-text parts
+under the sheet title states the running and waiting counts from the tab's
+`BackgroundTasksView`, as two icon-and-text parts
 (`background_tasks_summary_running` with the layers icon,
 `background_tasks_summary_waiting` with the raised-hand icon) separated only
 by a gap and wrapping on a narrow panel in the text direction's order; a part
@@ -377,13 +415,21 @@ answer or cancel that never left the Client (the Agent is unreachable) removes
 nothing and shows one "not sent" message, so the pending request stays in
 sight. A finished task leaves both sections and stays in the conversation.
 
-The same `BackgroundTasksView` feeds the tab, its summary, and the status
-indicator the
-activity bar shows beside the elapsed timer: it renders one compact pill of
+The same `BackgroundTasksView` feeds the tab and its summary. The status
+indicator the activity bar shows beside the elapsed timer does not read the
+tab's list: it takes its running and awaiting counts from the one summary
+store (`sessions_list` rows and `session.background_tasks_changed`), and joins
+them with the waiting cards the Client holds. A held card matches an awaiting
+task by the Agent's `awaiting_tool_call_ids` tool-call identity, so a card whose
+background row is outside the loaded history still counts once; a loaded
+background task also matches its held card by request id or tool-call id. A
+card without an Agent identity falls back to counting held cards that do not
+belong to a loaded background task plus the summary's awaiting count. The
+indicator renders one compact pill of
 non-zero icon-plus-count pairs (layers icon + running count, raised-hand icon +
 waiting count), carries the full localized sentence ("N running in the
 background", "M waiting for you") in semantics and tooltip instead of visible
-text, counts an unheld waiting task like a waiting card, keeps the bar visible
+text, keeps the bar visible
 while the Agent is idle, and opens this tab. When the Agent is idle and the
 waiting count is positive, the bar shows the leading raised-hand icon and
 localized \"Waiting for you\" label beside the pill; a background-only idle bar
@@ -402,7 +448,46 @@ shows the same working pulse as a running turn; a waiting question or
 permission keeps its own indicator first, a running conversation stays as
 today, and a session from an older Agent never pulses. Each Agent-reported
 session summary is stored per session beside the execution snapshot so the
-pulse and the list stay in step.
+pulse and the list stay in step. Both the correlated `get_sessions` reply
+(`ConversationCommands.getSessions`) and an uncorrelated `sessions_list` event
+apply the row's summary, including an omitted summary as zero, so a reconnect
+or cold start clears a count whose live zero event was missed. Within one
+connection epoch, an answer older than a live summary received meanwhile is
+discarded through the store's version guard; changing epoch clears the version
+map and the epoch guard rejects every earlier-epoch answer.
+
+A count or running execution state learned over a lost connection stays visible
+marked stale for its old connection epoch instead of being reset or emitting an
+idle frame. Connection loss, replacement, transport-scope change, Agent
+re-announcement, and resume advance the device's connection epoch. Current-epoch
+`get_sessions` rows and uncorrelated `sessions_list` rows settle non-open
+sessions, even at a lower revision than the old-epoch snapshot; the open
+conversation keeps its running line and Stop and is settled by its own tail
+reply rather than a list row. That tail reply carries the session's current
+`background_tasks` summary with zero counts included, so an open conversation
+outside the first page clears its old count (2 to 0) without a third request;
+an older Agent omits the field and changes nothing, and a live count newer than
+the tail request wins over the reply. After a full unfiltered list reply (no workspace
+filter, unscoped flag, or cursor), old-epoch state for sessions that are
+neither listed nor open is cleared with no extra request. An old-epoch live
+bool, list reply, or tail can never overwrite current-epoch state, and there is
+no `get_background_tasks` fallback or timer/polling on reconnect or on opening a
+conversation.
+
+On mobile and web, a return from real background (`paused`, `detached`, or
+`hidden` observed once by `SocketAuthRecoveryCoordinator.onLifecycleState`,
+which absorbs the former resume gate) after at least 30 seconds
+(`SocketAuthRecoveryCoordinator.backgroundResumeThreshold`) checks the socket
+as usual through `reconnect()`. When that reuses the live connection, the
+registry resolves the shown device and runs only that conversation client's
+existing two-request re-sync - the session list and the open conversation's
+tail, nothing else - after marking its epoch stale; an admitted sidebar section
+and a visible tasks tab add no request. An unanswered list never treats the
+transport as dead and never disconnects or connects: the socket ping timeout
+owns a dead transport. A reconnect that opens a new connection itself does not
+also run the resume re-sync, so only that connection's two requests are issued.
+Desktop lifecycle returns report no background interval and keep their existing
+behavior; there is no repeating timer or polling.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An

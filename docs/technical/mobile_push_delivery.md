@@ -189,6 +189,8 @@ Importance is a product default, not a guarantee. The system settings win: a use
 who lowers a channel, enables Do Not Disturb, or silences Focus is never
 overridden, and the Client does not attempt to detect or bypass those states.
 
+Every Android notification carries the white Sanad mark (`@drawable/ic_stat_sanad`, a 24dp vector built from the paths in `docs/assets/brand/sanad-mark.svg`) as its small icon — the local plugin's initialized icon, the native ask copy's icon, and Firebase's `default_notification_icon` for messages the system shows while the Client is closed — because the coloured launcher icon keeps only its alpha there and renders as an empty disc.
+
 ## The foreground rule
 
 While the app is running, the Client decides; the payload never decides for it.
@@ -319,9 +321,11 @@ data-only message. It carries only matching identity (`sanad_instruction`,
 - Local ask presentation never gates on "push is active". Before showing a
   local ask on mobile, `NotificationService` reads delivered asks (bounded to
   ~400 ms); a match via `DeliveredPushAsk.matches` skips the post, while a read
-  error or timeout shows anyway. Durable bounded ask event-id dedupe
-  (`notifications_seen_ask_event_ids`, cleared on logout/account switch)
-  prevents dismissed asks from re-notifying after restart. On iOS, locally
+  error or timeout shows anyway. Durable bounded event-id dedupe
+  (`notifications_seen_event_ids`, cleared on logout/account switch; the
+  legacy ask-only key is read once and migrated) prevents dismissed asks and
+  already-shown results from re-notifying after restart, so a result alerts
+  once per device and the origin does not alert again at escalation. On iOS, locally
   posted ask copies carry `sanad_local_ask = "1"` so `willPresent` presents
   once across resume without re-emitting a consumed event id, and plugin
   fallback ask taps convert `userInfo["payload"]` into a canonical
@@ -480,10 +484,12 @@ command; no new authorization path exists for mobile.
   ask-copy `PendingIntent`s, compared in constant time and never logged); a
   missing or wrong secret takes no action and at most reaches the push path's
   plain `open`, while an Allow/Deny press with the right secret cancels its own
-  `(tag, 0)` entry at once. Plugin fallback intents (`SELECT_NOTIFICATION` with
-  `payload`/`actionId` and no `sanad_envelope`) still reach the plugin
-  untouched because its `PendingIntent`s cannot carry this secret; moving
-  plugin fallback decisions off the exported activity remains tracked.
+  `(tag, 0)` entry at once. Plugin fallback intents without `sanad_envelope`
+  still reach the plugin unchanged. The fallback offers no approval buttons.
+  In a running Client, Dart ignores the action and can only request navigation;
+  a cold fallback tap launches the app but does not open the conversation.
+  Legacy foreground-action intents can still dismiss a tray entry in the
+  plugin before Dart sees them; they cannot answer an ask.
 - **Early token & sign-out status:** An `onNewToken` callback fired before the
   first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
   SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal
@@ -544,8 +550,9 @@ reason it was not executed, and the platform owner.
 
 - Cross-device notification is a hosted capability. A local-only Agent reaches
   only the Clients attached to its machine.
-- No kind ships silent. A user lowers an individual kind in Settings or in the
-  system settings; the product default is banner and sound.
+- Every enabled kind defaults to banner and sound. The five normal kinds start
+  enabled; `background_task_done` is off by default and must be opted in. A user
+  lowers an individual kind in Settings or in the system settings.
 - iOS Focus, Notification Summary, and per-app settings can silence a delivery.
   The Client documents what it cannot bypass instead of working around it.
 - **Withdraw on iOS:** the Client cancels the entries it presented itself
@@ -554,7 +561,10 @@ reason it was not executed, and the platform owner.
   system painted while the app was not running is removed by the silent
   withdrawal push above, and authoritative reconciliation removes resolved asks
   on open/resume (its own replay proof or the device's own loaded open-ask
-  snapshot). Opening an unanswered conversation never removes its ask.
+  snapshot). Opening a conversation never removes an unanswered ask; explicit
+  navigation marks its history request with `conversation_opened`
+  (communication_protocols.md §7.1) so the Agent withdraws completed, failed,
+  scheduled-result, and background-task-done notifications.
   Apple does not guarantee silent-push delivery (throttling, Low Power Mode, or
   a force-quit app), so authoritative reconciliation on open/resume is the
   fallback, not the push alone.

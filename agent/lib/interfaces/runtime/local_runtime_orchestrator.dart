@@ -1,12 +1,16 @@
 import 'dart:async';
 
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
+import 'package:sanad_agent/evolution/db/conversation_hooks_repository.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/capabilities/runtime/execution_target_resolver.dart';
 import 'package:sanad_agent/capabilities/runtime/folder_missing_reason.dart';
@@ -20,6 +24,23 @@ import 'package:sanad_agent/interfaces/notifications/session_notification_switch
 
 import 'local_workspace_runtime_service.dart';
 
+/// Typed refusal for a conversation hooks document that an admitted local
+/// CLI turn carried but that fails strict validation (Task 720). The turn
+/// executor projects [code] as the refusal's `error_code` before any model
+/// call.
+class InvalidConversationHooksException implements Exception {
+  const InvalidConversationHooksException(this.message);
+
+  static const String refusalCode = 'invalid_conversation_hooks';
+
+  final String message;
+
+  String get code => refusalCode;
+
+  @override
+  String toString() => 'Invalid conversation hooks: $message';
+}
+
 /// Coordinates runtime-rich turn requests before they reach the core agent.
 ///
 /// This layer deliberately sits between the Sanad transport contract and the
@@ -30,7 +51,9 @@ class LocalRuntimeOrchestrator {
     this._workspaceRuntimeService,
     this._runtimeCatalog, {
     RuntimeContextBuilder? runtimeContextBuilder,
-  }) : _runtimeContextBuilder =
+    ConversationHooksRepository? conversationHooksRepository,
+  }) : _conversationHooksRepository = conversationHooksRepository,
+       _runtimeContextBuilder =
            runtimeContextBuilder ?? const RuntimeContextBuilder() {
     _targetResolver = ExecutionTargetResolver(
       workspaceRuntimeService: _workspaceRuntimeService,
@@ -40,19 +63,100 @@ class LocalRuntimeOrchestrator {
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final LocalRuntimeCatalog _runtimeCatalog;
+  final ConversationHooksRepository? _conversationHooksRepository;
+
+  /// The hooks-table owner: injected in production wiring, otherwise the
+  /// shared state behind the registered [SessionManager]. Null only where
+  /// no session store exists, where admission simply writes nowhere.
+  ConversationHooksRepository? get _hooksRepository =>
+      _conversationHooksRepository ??
+      (getIt.isRegistered<SessionManager>()
+          ? ConversationHooksRepository(getIt<SessionManager>().db.state)
+          : null);
   final RuntimeContextBuilder _runtimeContextBuilder;
   late final ExecutionTargetResolver _targetResolver;
 
+  /// The conversation hooks document [request] may set (Task 720), or null
+  /// when the turn carries none or the admission gate fails. The gate rests
+  /// on facts the Agent itself assigned: the delivery [platformId] of the
+  /// turn (never a payload field) must be the local gateway or the
+  /// in-process standalone CLI, and the ingress-stamped `command_authority`
+  /// (overwritten by the receiving transport) must be owner; the
+  /// `run_command` marker is then required inside that boundary. A document
+  /// on an admitted turn is re-validated strictly and refused with
+  /// [InvalidConversationHooksException] when invalid.
+  Map<String, dynamic>? admittedConversationHooks(
+    AgentTurnRequest request, {
+    String? platformId,
+  }) {
+    if (!request.metadata.containsKey(conversationHooksMetadataKey)) {
+      return null;
+    }
+    final admittedPlatform =
+        platformId == 'local_gateway' || platformId == 'standalone_cli';
+    final admitted =
+        admittedPlatform &&
+        CommandAuthority.fromStamped(
+          request.metadata[CommandAuthority.payloadKey],
+        ).isOwner &&
+        request.metadata[runCommandTurnMetadataKey] == true;
+    if (!admitted) return null;
+    try {
+      return validateConversationHooksDocument(
+        request.metadata[conversationHooksMetadataKey],
+      );
+    } on FormatException catch (e) {
+      throw InvalidConversationHooksException(e.message);
+    }
+  }
+
+  /// The session metadata one admitted turn persists (Task 720): the one
+  /// admission run. An admitted document is taken off the turn here and
+  /// written to the `conversation_hooks` table (`{"hooks": {}}` clears the
+  /// row); it never enters the returned metadata. A non-admitted turn
+  /// writes nothing and leaves any stored row untouched.
+  Future<Map<String, dynamic>> buildTurnSessionMetadata({
+    required String sessionId,
+    required String platformId,
+    required AgentTurnRequest request,
+    required bool isResume,
+  }) async {
+    final metadata = isResume
+        ? (getIt.isRegistered<SessionManager>()
+                  ? getIt<SessionManager>().getSessionMetadata(sessionId)
+                  : null) ??
+              const <String, dynamic>{}
+        : await buildSessionMetadata(request, platformId: platformId);
+    final admitted = admittedConversationHooks(request, platformId: platformId);
+    if (admitted != null) {
+      final repository = _hooksRepository;
+      if (repository != null) {
+        if (admitted['hooks'] is Map && (admitted['hooks'] as Map).isEmpty) {
+          repository.clear(sessionId);
+        } else {
+          repository.replace(sessionId, admitted);
+        }
+      }
+    }
+    return metadata;
+  }
+
   Future<Map<String, dynamic>> buildSessionMetadata(
-    AgentTurnRequest request,
-  ) async {
+    AgentTurnRequest request, {
+    String? platformId,
+  }) async {
     // Neither marker persists with the session's turn metadata: the runner
     // consumes the daemon-owned one, and the run marker only seeds a new
     // conversation's switch at creation, so a turn never rewrites the durable
     // choice of the conversation it continues.
+    // The ingress hooks key is taken out at admission and goes nowhere
+    // else: it never enters persisted turn metadata. The single admission
+    // run in [buildTurnSessionMetadata] writes the validated document to
+    // the hooks table instead.
     final metadata = Map<String, dynamic>.from(request.toMetadata())
       ..remove(compactionCancelPromotedKey)
-      ..remove(runCommandTurnMetadataKey);
+      ..remove(runCommandTurnMetadataKey)
+      ..remove(conversationHooksMetadataKey);
     final existingSessionMetadata = getIt.isRegistered<SessionManager>()
         ? getIt<SessionManager>().getSessionMetadata(request.sessionId)
         : null;
@@ -161,7 +265,30 @@ class LocalRuntimeOrchestrator {
     void Function()? onSteerContinuation,
     FutureOr<void> Function(String thought)? onThoughtDelta,
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
+    bool Function()? beforeModelRequest,
   }) {
+    // A restored machine wake that crashed mid-step carries the same
+    // durable checkpoint as a normal resumed turn: route it through the
+    // resume path so checkpoint repair pairs every tool call before the
+    // next model request. A live wake has no checkpoint and streams below.
+    if (request.metadata['machine_continuation'] == true &&
+        getIt.isRegistered<PersistedRuntimeStateRepository>() &&
+        ContinuationCheckpointCoordinator.hasRestorableCheckpoint(
+          getIt<PersistedRuntimeStateRepository>()
+                  .findActiveWorkItem(request.sessionId)
+                  ?.continuationMetadata ??
+              const {},
+        )) {
+      return resumeTurn(
+        agentRunner: agentRunner,
+        request: request,
+        onToolEvent: onToolEvent,
+        onSteerContinuation: onSteerContinuation,
+        onThoughtDelta: onThoughtDelta,
+        onReasoningDelta: onReasoningDelta,
+        beforeModelRequest: beforeModelRequest,
+      );
+    }
     final trace = TurnStageTrace.current;
     agentRunner.setTurnRequestId(request.requestId);
     _armPromotedContinuation(agentRunner, request);
@@ -212,6 +339,9 @@ class LocalRuntimeOrchestrator {
           watch: contextWatch,
           fields: {'has_context': runtimeContext != null},
         );
+        if (beforeModelRequest != null && !beforeModelRequest()) {
+          return Stream<String>.empty();
+        }
         // A machine wake continues the conversation from the entry already in
         // history: it must not commit an empty user root for its empty text.
         if (request.metadata['machine_continuation'] == true) {
@@ -240,6 +370,7 @@ class LocalRuntimeOrchestrator {
     void Function()? onSteerContinuation,
     FutureOr<void> Function(String thought)? onThoughtDelta,
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
+    bool Function()? beforeModelRequest,
   }) {
     agentRunner.setTurnRequestId(request.requestId);
     _armPromotedContinuation(agentRunner, request);
@@ -253,6 +384,9 @@ class LocalRuntimeOrchestrator {
       return Stream.fromFuture(
         buildRuntimeContext(request, registry: agentRunner.registry),
       ).asyncExpand((runtimeContext) {
+        if (beforeModelRequest != null && !beforeModelRequest()) {
+          return Stream<String>.empty();
+        }
         final effectiveProviderId = request.effectiveProviderInstanceId;
         if (runtimeContext == null &&
             effectiveProviderId == null &&

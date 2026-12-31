@@ -102,7 +102,7 @@ void main() {
         'one warning each while valid hooks still parse', () {
       final groups = SessionStartHookLoader.parseDocument({
         'hooks': {
-          'PreToolUse': [
+          'BogusEvent': [
             _commandGroup('unknown-event'),
           ],
           'SessionStart': [
@@ -208,6 +208,229 @@ void main() {
         hasLength(1),
       );
     });
+
+    group('conversation hooks document', () {
+      const validDocument = {
+        'hooks': {
+          'SessionStart': [
+            {
+              'hooks': [
+                {'type': 'command', 'command': 'echo conversation'},
+              ],
+            },
+          ],
+          'PreToolUse': [
+            {
+              'hooks': [
+                {'type': 'command', 'command': 'echo tool'},
+                {'type': 'command', 'command': 'echo tool-2', 'timeout': 5},
+              ],
+            },
+          ],
+        },
+      };
+
+      test('validates a strict hooks-only document and counts its entries', () {
+        expect(
+          validateConversationHooksDocument(validDocument),
+          validDocument,
+        );
+        expect(countConversationHookCommands(validDocument), 3);
+        expect(
+          validateConversationHooksDocument(const {'hooks': {}}),
+          const {'hooks': {}},
+        );
+        expect(countConversationHookCommands(const {'hooks': {}}), 0);
+      });
+
+      test('rejects every non-strict shape', () {
+        const invalid = <Object?>[
+          null,
+          'hooks',
+          <String, dynamic>{},
+          {
+            'hooks': {},
+            'extra': true,
+          },
+          {'hooks': 'nope'},
+          {
+            'hooks': {
+              'BogusEvent': [
+                {
+                  'hooks': [
+                    {'type': 'command', 'command': 'echo x'},
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            'hooks': {
+              'SessionStart': [
+                {
+                  'hooks': [
+                    {'type': 'prompt', 'command': 'echo x'},
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            'hooks': {
+              'SessionStart': [
+                {
+                  'unexpected': true,
+                  'hooks': [
+                    {'type': 'command', 'command': 'echo x'},
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            'hooks': {
+              'SessionStart': [
+                {
+                  'hooks': [
+                    {'type': 'command', 'command': ''},
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            'hooks': {
+              'SessionStart': [
+                {
+                  'hooks': [
+                    {'type': 'command', 'command': 'echo x', 'timeout': 0},
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            'hooks': {
+              'ContextThreshold': [
+                {
+                  'matcher': 'later',
+                  'hooks': [
+                    {'type': 'command', 'command': 'echo x'},
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            // An unknown SessionStart matcher token would silently never
+            // match any source; strict validation refuses it.
+            'hooks': {
+              'SessionStart': [
+                {
+                  'matcher': 'bogus-source',
+                  'hooks': [
+                    {'type': 'command', 'command': 'echo x'},
+                  ],
+                },
+              ],
+            },
+          },
+        ];
+        for (final document in invalid) {
+          expect(
+            () => validateConversationHooksDocument(document),
+            throwsFormatException,
+            reason: '$document',
+          );
+        }
+      });
+
+      test('loads general then workspace then conversation in order', () async {
+        final temp = await Directory.systemTemp.createTemp('hooks-conv-');
+        addTearDown(() => temp.delete(recursive: true));
+        final home = Directory('${temp.path}/home')..createSync();
+        final workspace = Directory('${temp.path}/workspace')..createSync();
+        final store = SanadSettingsStore(homeDirectoryPath: home.path);
+        await store.saveAgentSettingsDocument(
+          _document([_commandGroup('general-1')]),
+        );
+        await store.saveWorkspaceSettingsDocument(
+          workspace.path,
+          _document([_commandGroup('workspace-1')]),
+        );
+
+        final loader = SessionStartHookLoader(
+          settingsStore: store,
+          logger: logger,
+        );
+        final groups = await loader.load(
+          workspacePath: workspace.path,
+          conversationDocument: validDocument,
+        );
+        expect(
+          groups.expand((group) => group.commands).map((c) => c.command),
+          ['general-1', 'workspace-1', 'echo conversation'],
+        );
+      });
+
+      test('cached base is reused while a changed conversation applies at '
+          'the next event', () async {
+        final temp = await Directory.systemTemp.createTemp('hooks-cache-');
+        addTearDown(() => temp.delete(recursive: true));
+        final home = Directory('${temp.path}/home')..createSync();
+        final workspace = Directory('${temp.path}/workspace')..createSync();
+        final store = SanadSettingsStore(homeDirectoryPath: home.path);
+        await store.saveAgentSettingsDocument(
+          _document([_commandGroup('general-1')]),
+        );
+
+        final loader = SessionStartHookLoader(
+          settingsStore: store,
+          logger: logger,
+        );
+        List<String> commandsOf(List<HookGroup> groups) => [
+          for (final group in groups)
+            for (final command in group.commands) command.command,
+        ];
+
+        final first = await loader.loadCached(
+          HookEvent.sessionStart,
+          workspacePath: workspace.path,
+          conversationDocument: validDocument,
+        );
+        expect(commandsOf(first), ['general-1', 'echo conversation']);
+
+        final replaced = await loader.loadCached(
+          HookEvent.sessionStart,
+          workspacePath: workspace.path,
+          conversationDocument: const {
+            'hooks': {
+              'SessionStart': [
+                {
+                  'hooks': [
+                    {'type': 'command', 'command': 'echo replaced'},
+                  ],
+                },
+              ],
+            },
+          },
+        );
+        expect(commandsOf(replaced), ['general-1', 'echo replaced']);
+
+        final cleared = await loader.loadCached(
+          HookEvent.sessionStart,
+          workspacePath: workspace.path,
+          conversationDocument: const {'hooks': {}},
+        );
+        expect(commandsOf(cleared), ['general-1']);
+
+        final noConversation = await loader.loadCached(
+          HookEvent.sessionStart,
+          workspacePath: workspace.path,
+        );
+        expect(commandsOf(noConversation), ['general-1']);
+      });
+    });
   });
 
   group('SessionStart hook service', () {
@@ -243,11 +466,13 @@ void main() {
       SanadSettingsStore? settings,
       HookCommandRunner? runner,
       String? Function(String sessionId)? workspacePathFor,
+      Map<String, dynamic>? Function(String sessionId)? conversationHooksFor,
       void Function(String sessionId, Message)? onEntryAppended,
     }) => SessionStartHookService(
       settingsStore: settings ?? store,
       commandRunner: runner,
       workspacePathFor: workspacePathFor,
+      conversationHooksFor: conversationHooksFor,
       userHomeDirectory: home.path,
       onEntryAppended: onEntryAppended,
       logger: logger,
@@ -296,6 +521,33 @@ void main() {
       final liveMetadata = live.payload['metadata'] as Map;
       expect(liveMetadata['message_id'], message.metadata?['message_id']);
       expect(liveMetadata['origin_kind'], 'hook');
+    });
+
+    test('runs conversation hooks after general and workspace hooks', () async {
+      await store.saveAgentSettingsDocument(
+        _document([_commandGroup('printf general')]),
+      );
+      await store.saveWorkspaceSettingsDocument(
+        workspace.path,
+        _document([_commandGroup('printf workspace')]),
+      );
+
+      await service(
+        workspacePathFor: (_) => workspace.path,
+        conversationHooksFor: (_) => _document([
+          _commandGroup('printf conversation'),
+        ]),
+      ).runForTurn(
+        sessionId: 'session-conversation-hooks',
+        source: HookSource.startup,
+        appendEntry: append,
+      );
+
+      expect(appended, hasLength(1));
+      expect(
+        appended.single.content,
+        'general\n\nworkspace\n\nconversation',
+      );
     });
 
     test('passes the documented stdin, workspace cwd, and shell environment '

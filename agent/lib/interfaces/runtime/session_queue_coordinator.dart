@@ -4,11 +4,13 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'conversation_hooks_gate.dart';
 import 'promoted_batch_continuation.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
@@ -78,6 +80,12 @@ class SessionQueueCoordinator {
 
   Iterable<String> get sessionIds => _pendingEvents.keys;
 
+  /// Resolves the request identity this Send uses for its stored root and work.
+  String effectiveRequestId(GatewayEvent event, AgentTurnRequest request) =>
+      request.requestId ??
+      event.runId ??
+      'run_${DateTime.now().millisecondsSinceEpoch}';
+
   /// Inserts one durable work item and, for the ordinary path, installs its
   /// in-memory FIFO entry.
   ///
@@ -92,6 +100,8 @@ class SessionQueueCoordinator {
     TurnStageTrace? trace,
     AgentStateTransaction? transaction,
     bool aheadOfQueue = false,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     final item = aheadOfQueue &&
             state == SessionWorkState.queued &&
@@ -106,6 +116,7 @@ class SessionQueueCoordinator {
             request,
             state,
             transaction: transaction,
+            onAdmittedRunning: onAdmittedRunning,
           );
     final admittedState = item?.state ?? state;
     if (transaction == null && admittedState == SessionWorkState.queued) {
@@ -310,6 +321,8 @@ class SessionQueueCoordinator {
     AgentTurnRequest request,
     SessionWorkState state, {
     AgentStateTransaction? transaction,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     final repo = _getPersistedState();
     if (repo == null) return null;
@@ -325,6 +338,7 @@ class SessionQueueCoordinator {
         workspaceId: arguments.workspaceId,
         payload: arguments.payload,
         attempt: arguments.attempt,
+        onAdmittedRunning: onAdmittedRunning,
       );
     }
     return repo.workItems.enqueueWorkItem(
@@ -354,18 +368,28 @@ class SessionQueueCoordinator {
     return (
       workItemId:
           'work_${DateTime.now().millisecondsSinceEpoch}_${javaRandInt()}',
-      requestId:
-          request.requestId ??
-          event.runId ??
-          'run_${DateTime.now().millisecondsSinceEpoch}',
+      requestId: effectiveRequestId(event, request),
       providerInstanceId: request.effectiveProviderInstanceId,
       modelId: request.model,
       workspaceId: request.effectiveWorkspaceId,
       payload: _secretsRedactor.redactMap({
         'message': event.message.content,
-        'eventMetadata': event.metadata,
+        // A queued row never retains a conversation hooks document: busy
+        // settings turns are refused at admission, and any forged copy is
+        // scrubbed here before the envelope is stored (Task 720).
+        'eventMetadata': scrubConversationHooksFromEventMetadata(
+          event.metadata,
+        ),
         'runId': event.runId,
         'thinkingMode': request.thinkingMode,
+        // Request-only markers the event never carried (background wake):
+        // stored here so startup recovery rebuilds the same turn instead of
+        // dropping to an empty, unattributed request.
+        if (request.metadata['machine_continuation'] == true)
+          'machine_continuation': true,
+        if (request.metadata[workNotificationAttributionMetadataKey] != null)
+          workNotificationAttributionMetadataKey:
+              request.metadata[workNotificationAttributionMetadataKey],
       }),
       attempt: 0,
     );

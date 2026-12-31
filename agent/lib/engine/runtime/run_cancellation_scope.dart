@@ -1,10 +1,19 @@
 import 'dart:async';
 
+import 'work_notification_attribution.dart';
+
 /// Why an active run entered cancellation.
 ///
 /// `assistantStop` is the model ending one of its own background tasks; the
 /// other reasons keep their existing wording and state.
-enum RunCancellationReason { userStop, timeout, shutdown, superseded, assistantStop }
+enum RunCancellationReason {
+  userStop,
+  timeout,
+  shutdown,
+  superseded,
+  assistantStop,
+  restart,
+}
 
 /// Lifecycle of a run-scoped cancellation owner.
 enum RunCancellationState {
@@ -100,6 +109,15 @@ class RunCancellationScope {
   /// The reservation identity, present only for standalone compaction.
   final String? compactionId;
 
+  /// Who started this work and whether it may notify, carried from the turn or
+  /// restored from a durable background task record.
+  final WorkNotificationAttribution attribution;
+
+  /// A cause already known when a record-only carrier is restored after a
+  /// restart, so the durable user-stop decision is never lost while the scope
+  /// is still inactive.
+  final RunCancellationReason? restoredReason;
+
   RunCancellationState _state = RunCancellationState.active;
   bool _publicationOpen = true;
   RunCancellationReason? _reason;
@@ -117,6 +135,8 @@ class RunCancellationScope {
     required this.runId,
     required this.workItemId,
     required this.generation,
+    this.attribution = WorkNotificationAttribution.user,
+    this.restoredReason,
   }) : compactionId = null;
 
   RunCancellationScope.manualCompaction({
@@ -125,10 +145,12 @@ class RunCancellationScope {
   }) : runId = compactionId,
        compactionId = compactionId,
        workItemId = null,
-       generation = 0;
+       generation = 0,
+       attribution = WorkNotificationAttribution.user,
+       restoredReason = null;
 
   RunCancellationState get state => _state;
-  RunCancellationReason? get reason => _reason;
+  RunCancellationReason? get reason => _reason ?? restoredReason;
   RunCancellationReport? get report => _report;
 
   /// Completes when publication is invalidated or cancel starts.

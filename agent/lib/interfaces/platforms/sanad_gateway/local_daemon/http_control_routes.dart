@@ -263,6 +263,8 @@ class LocalDaemonHttpControlRoutes {
         requesterToolCallId: request.headers.value(
           'x-sanad-requester-tool-call-id',
         ),
+        // A permanent handoff keeps its present rejection at the deadline.
+        stopToolsAtFreezeDeadline: !permanent,
       );
       try {
         await _writeJsonResponse(
@@ -327,6 +329,8 @@ class LocalDaemonHttpControlRoutes {
       }
       final preparation = await coordinator.prepareRestart(
         timeout: Duration(seconds: timeoutSeconds),
+        // A resumable pause keeps its present rejection at the deadline.
+        stopToolsAtFreezeDeadline: false,
       );
       try {
         await _writeJsonResponse(

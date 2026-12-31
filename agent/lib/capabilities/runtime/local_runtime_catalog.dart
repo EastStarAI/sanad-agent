@@ -334,6 +334,7 @@ class LocalRuntimeCatalog {
       watch: toolsWatch,
       fields: {'tools': allowedTools.length},
     );
+    trace?.notePreparationPart('tools_mcp', toolsWatch?.finish());
     return allowedTools;
   }
 

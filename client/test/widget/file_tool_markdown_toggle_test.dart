@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/file_tool_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/code_content_view.dart';
+import 'package:sanad_client/shared/widgets/markdown_view_switch.dart';
 
 void main() {
   testWidgets('Markdown file reads default to rendered MD and switch to Raw', (
@@ -19,50 +20,29 @@ void main() {
       ),
     );
 
-    expect(find.byKey(const Key('file_read_raw_toggle')), findsOneWidget);
-    expect(find.byKey(const Key('file_read_md_toggle')), findsOneWidget);
+    expect(find.byType(MarkdownViewSwitch), findsOneWidget);
+    expect(tester.getSize(find.byType(MarkdownViewSwitch)), const Size(52, 24));
+    expect(tester.widget<MarkdownViewSwitch>(find.byType(MarkdownViewSwitch)).showMarkdown, isTrue);
     expect(find.byKey(const Key('file_read_markdown_body')), findsOneWidget);
     expect(find.byKey(const Key('file_read_raw_body')), findsNothing);
     expect(find.text('Guide'), findsOneWidget);
-    final switchWidget = tester.widget<SegmentedButton<bool>>(
-      find.byType(SegmentedButton<bool>),
-    );
-    expect(switchWidget.selected, {true});
     expect(
       tester.getSize(find.byKey(const Key('file_read_content_viewport'))).height,
       350,
     );
-    final selectedShape = switchWidget.style?.shape?.resolve({
-      WidgetState.selected,
-    });
-    expect(
-      (selectedShape as RoundedRectangleBorder).borderRadius,
-      BorderRadius.circular(8),
-    );
-    final colorScheme = Theme.of(
-      tester.element(find.byType(SegmentedButton<bool>)),
-    ).colorScheme;
-    expect(
-      switchWidget.style?.backgroundColor?.resolve({WidgetState.selected}),
-      colorScheme.primary.withValues(alpha: 0.2),
-    );
-    expect(
-      switchWidget.style?.side?.resolve({WidgetState.selected})?.color,
-      colorScheme.onSurface.withValues(alpha: 0.05),
-    );
 
-    await tester.tap(find.byKey(const Key('file_read_raw_toggle')));
+    await tester.tap(find.byKey(const Key('view_mode_code_btn')));
     await tester.pump();
 
     expect(find.byKey(const Key('file_read_markdown_body')), findsNothing);
     expect(find.byKey(const Key('file_read_raw_body')), findsOneWidget);
-    expect(tester.widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>)).selected, {false});
+    expect(tester.widget<MarkdownViewSwitch>(find.byType(MarkdownViewSwitch)).showMarkdown, isFalse);
     expect(
       tester.getSize(find.byKey(const Key('file_read_content_viewport'))).height,
       350,
     );
 
-    await tester.tap(find.byKey(const Key('file_read_md_toggle')));
+    await tester.tap(find.byKey(const Key('view_mode_rendered_btn')));
     await tester.pump();
 
     expect(find.byKey(const Key('file_read_markdown_body')), findsOneWidget);
@@ -77,7 +57,7 @@ void main() {
       _event(path: 'lib/example.dart', content: 'void main() {}\n// end'),
     );
 
-    expect(find.byType(SegmentedButton<bool>), findsNothing);
+    expect(find.byType(MarkdownViewSwitch), findsNothing);
     expect(find.byKey(const Key('file_read_markdown_body')), findsNothing);
     expect(find.byKey(const Key('file_read_raw_body')), findsOneWidget);
     expect(find.byType(CodeContentView), findsOneWidget);

@@ -768,6 +768,50 @@ void main() {
     await sessionCubit.close();
   });
 
+  test('the history read following an Agent switch carries the opening intent', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final sessionCubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+    );
+    final messagesCubit = SessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final otherAgent = DeviceConfig(id: 'agent-2', name: 'Other', isOnline: true);
+    final otherSession = Session(
+      id: 'session-2',
+      title: 'Other session',
+      deviceId: otherAgent.id,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    await sessionCubit.selectSession(otherSession);
+    await Future<void>.delayed(Duration.zero);
+    client.openedHistorySessionIds.clear();
+    client.loadedHistorySessionIds.clear();
+
+    agentCubit.registerClient(otherAgent.id, client);
+    agentCubit.emitState(
+      DeviceActive(activeAgent: otherAgent, agents: [agent, otherAgent]),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      client.openedHistorySessionIds,
+      [otherSession.id],
+      reason: 'the read that presents the conversation after the switch '
+          'must carry the opening marker, not a plain load',
+    );
+    await messagesCubit.close();
+    await sessionCubit.close();
+  });
+
   test('SessionMessagesCubit coalesces older loads and preserves history on failure', () async {
     socket.setConnected(true);
     client.historyHasMoreValue = true;
@@ -2027,6 +2071,101 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(cubit.state.agentSessions[agent.id]?.single.title, 'Renamed locally');
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
+  test('session_updated named by the cloud device id updates the local list row', () async {
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    final aliasAgent = DeviceConfig(
+      id: agent.id,
+      name: 'SanadAgent',
+      isOnline: true,
+      metadata: const {'cloud_device_id': 'cloud-1'},
+    );
+    agentCubit.emitState(DeviceActive(activeAgent: aliasAgent, agents: [aliasAgent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(cubit.state.agentSessions[agent.id]?.single.title, 'First session');
+
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': 'cloud-1',
+      'payload': {
+        'session_id': session.id,
+        'title': 'Cloud Named Title',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.agentSessions[agent.id]?.single.title, 'Cloud Named Title');
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
+  test('session_updated by cloud id updates the selected header absent from the list', () async {
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    final aliasAgent = DeviceConfig(
+      id: agent.id,
+      name: 'SanadAgent',
+      isOnline: true,
+      metadata: const {'cloud_device_id': 'cloud-1'},
+    );
+    agentCubit.emitState(DeviceActive(activeAgent: aliasAgent, agents: [aliasAgent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final placeholder = Session(
+      id: 'delegated-absent',
+      deviceId: agent.id,
+      title: 'first words of the opener',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    cubit.markSessionSelectedSync(placeholder);
+
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': 'cloud-1',
+      'payload': {
+        'session_id': placeholder.id,
+        'title': 'Generated Title',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.selectedSession?.title, 'Generated Title');
+    // Not shown in the loaded pages: no phantom row is inserted.
+    expect(
+      cubit.state.agentSessions[agent.id]?.any((s) => s.id == placeholder.id),
+      isNot(isTrue),
+    );
 
     resolver.dispose();
     await cubit.close();
@@ -3335,6 +3474,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   int getSessionsCalls = 0;
   String? activatedSessionId;
   final List<String> loadedHistorySessionIds = [];
+  final List<String> openedHistorySessionIds = [];
   final List<String> loadedOlderHistorySessionIds = [];
   bool historyHasMoreValue = false;
   String? historyNextCursorValue;
@@ -3480,7 +3620,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }) async {}
 
   @override
-  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) async => null;
+  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId, String? commandRequestId, String? recoveryOwnerToken}) async => null;
 
   @override
   Future<String?> cancelPendingSteer({
@@ -3642,6 +3782,24 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String sessionId,
     String anchorEventId,
   ) => loadSessionHistory(sessionId);
+
+  @override
+  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) {
+    openedHistorySessionIds.add(sessionId);
+    return loadSessionHistory(sessionId);
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    String sessionId,
+    String anchorEventId,
+  ) {
+    openedHistorySessionIds.add(sessionId);
+    return loadAnchoredSessionHistory(sessionId, anchorEventId);
+  }
+
+  @override
+  Future<void> reportConversationOpened(String sessionId) async {}
 
   @override
   Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) async {

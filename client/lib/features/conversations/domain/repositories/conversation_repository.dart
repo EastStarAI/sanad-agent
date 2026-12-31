@@ -187,6 +187,8 @@ abstract class ConversationRepository {
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   });
   Future<String?> cancelPendingSteer(
     DeviceConfig agent, {
@@ -352,6 +354,26 @@ abstract class ConversationRepository {
     DeviceConfig agent,
     String sessionId,
   );
+
+  /// Explicit foreground navigation through the one existing history request.
+  Future<List<CanonicalEvent>> openSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+  ) => loadSessionHistory(agent, sessionId);
+
+  /// Anchored explicit foreground navigation, carrying the same marker.
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+    String anchorEventId,
+  ) => loadAnchoredSessionHistory(agent, sessionId, anchorEventId);
+
+  /// No-read restore fallback for a conversation known to hold a pending
+  /// result; the default is a no-op.
+  Future<void> reportConversationOpened(
+    DeviceConfig agent,
+    String sessionId,
+  ) async {}
 
   /// The Agent's own background task list for one session (Task 927); `null`
   /// on an Agent without `background_tools_v1.task_source` or a failed read.

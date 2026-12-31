@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../../core/models/message.dart';
+import '../../attachments/attachment_store.dart';
 import '../../models/session_execution_snapshot.dart';
 import '../../models/suspended_checkpoint.dart';
 import '../../models/stop_recovery_outcome.dart';
@@ -53,6 +54,7 @@ class SessionExecutionStateCoordinator {
     required SessionWorkItemRepository workItems,
     required SessionExecutionSnapshotRepository snapshots,
     PendingInputRepository? pendingInputs,
+    AttachmentStore? attachmentStore,
   }) : _state = state,
        _workItems = workItems,
        _snapshots = snapshots,
@@ -65,6 +67,7 @@ class SessionExecutionStateCoordinator {
       state: state,
       workItems: workItems,
       pendingInputs: pendingInputs,
+      attachmentStore: attachmentStore,
       recomputeExecution: _recomputeInTransaction,
     );
     _claims = SuspendedDecisionClaims(
@@ -106,41 +109,31 @@ class SessionExecutionStateCoordinator {
   QueueMutationResult deleteQueuedMessage({
     required String sessionId,
     required String requestId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   }) {
-    final result = _state.transaction((tx) {
-      final target = _workItems.findByRequestId(
-        sessionId,
-        requestId,
-        transaction: tx,
-      );
-      if (target == null) {
-        return const QueueMutationResult(QueueMutationOutcome.notFound);
-      }
-      if (target.state == SessionWorkState.cancelled) {
-        return const QueueMutationResult(QueueMutationOutcome.alreadyRemoved);
-      }
-      if (target.state != SessionWorkState.queued) {
-        return const QueueMutationResult(QueueMutationOutcome.alreadyProcessed);
-      }
-      _workItems.cancelQueuedWorkItem(sessionId, requestId, transaction: tx);
-      final execution = _recomputeInTransaction(sessionId, tx);
-      return QueueMutationResult(
-        QueueMutationOutcome.deleted,
-        execution: execution,
-      );
-    });
-    final execution = result.execution;
+    final capture = _stopDraftRecovery.captureQueuedMessageDelete(
+      sessionId: sessionId,
+      targetRequestId: requestId,
+      commandRequestId: commandRequestId ?? requestId,
+      recoveryOwnerToken: recoveryOwnerToken,
+    );
+    final execution = capture.execution;
     if (execution != null) _publish(execution);
-    return result;
+    return QueueMutationResult(
+      capture.outcome,
+      execution: execution,
+      recoveryOutcome: capture.recoveryOutcome,
+    );
   }
 
   /// Exposes the extracted atomic Stop/pending-delete recovery capture owner.
   StopDraftRecoveryCapture get stopDraftRecovery => _stopDraftRecovery;
 
-  StopRecoveryOutcome captureStopRecovery({
+  StopRecoveryOutcome? captureStopRecovery({
     required String sessionId,
     required String stopRequestId,
-    required String recoveryOwnerToken,
+    String? recoveryOwnerToken,
   }) => _stopDraftRecovery.capture(
     sessionId: sessionId,
     stopRequestId: stopRequestId,
@@ -214,6 +207,8 @@ class SessionExecutionStateCoordinator {
     String? workspaceId,
     Map<String, dynamic> payload = const {},
     int attempt = 0,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) {
     SessionExecutionMutation<SessionWorkItem> admit({
       required bool forceQueued,
@@ -245,6 +240,9 @@ class SessionExecutionStateCoordinator {
             );
           }
           item = claimed;
+          // Runs on the admission transaction so an idle Send stores the
+          // running owner and its root message as one commit.
+          onAdmittedRunning?.call(tx, item);
         }
         return SessionExecutionMutation(
           value: item,

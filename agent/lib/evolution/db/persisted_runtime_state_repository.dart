@@ -65,12 +65,16 @@ class PersistedRuntimeStateRepository {
        _attachmentStore = attachmentStore {
     _workItems = SessionWorkItemRepository(state);
     _executionSnapshots = SessionExecutionSnapshotRepository(state);
-    _pendingInputs = PendingInputRepository(state);
+    _pendingInputs = PendingInputRepository(
+      state,
+      attachmentStore: _attachmentStore,
+    );
     _executionState = SessionExecutionStateCoordinator(
       state: state,
       workItems: _workItems,
       snapshots: _executionSnapshots,
       pendingInputs: _pendingInputs,
+      attachmentStore: _attachmentStore,
     );
     _notices = RuntimeNoticeRepository(_db);
     _suspendedCheckpoints = SuspendedCheckpointRepository(state);
@@ -377,6 +381,8 @@ class PersistedRuntimeStateRepository {
     String? workspaceId,
     Map<String, dynamic> payload = const {},
     int attempt = 0,
+    void Function(AgentStateTransaction transaction, SessionWorkItem item)?
+    onAdmittedRunning,
   }) => _executionState
       .admitWorkItem(
         workItemId: workItemId,
@@ -387,6 +393,7 @@ class PersistedRuntimeStateRepository {
         workspaceId: workspaceId,
         payload: payload,
         attempt: attempt,
+        onAdmittedRunning: onAdmittedRunning,
       )
       .value;
 
@@ -530,6 +537,18 @@ class PersistedRuntimeStateRepository {
   void deleteSuspendedCheckpointsWithResultInHistory() {
     _suspendedCheckpoints.deleteWithResultInHistoryNow();
   }
+
+  /// The one status-checked settlement write for a suspended decision:
+  /// only an `awaiting_permission` row with no stored decision moves.
+  bool claimSuspendedCheckpointDecision({
+    required String requestId,
+    required String status,
+    Map<String, dynamic>? resolvedDecision,
+  }) => _suspendedCheckpoints.claimSuspendedCheckpointDecision(
+    requestId: requestId,
+    status: status,
+    resolvedDecision: resolvedDecision,
+  );
 
   SuspendedDecisionClaim? claimSuspendedDecision({
     required SuspendedCheckpoint checkpoint,

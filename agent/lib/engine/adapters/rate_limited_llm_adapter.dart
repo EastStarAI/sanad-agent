@@ -4,6 +4,7 @@ import '../../capabilities/models/tool_schema.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/message.dart';
 import '../../core/provider_runtime/provider_rate_limiter.dart';
+import '../../core/utils/turn_stage_trace.dart';
 import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'llm_adapter.dart';
 import 'llm_request_options.dart';
@@ -111,7 +112,13 @@ class RateLimitedLLMAdapter
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    final limiterWatch = TurnStageTrace.current?.begin();
     await _acquire(options);
+    TurnStageTrace.current?.noteSummaryPart(
+      'first_model_send',
+      'limiter_dump',
+      limiterWatch?.finish(),
+    );
     yield* _inner.generateStream(
       history,
       tools: tools,

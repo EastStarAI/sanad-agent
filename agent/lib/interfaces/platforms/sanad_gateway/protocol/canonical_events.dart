@@ -315,6 +315,9 @@ class CanonicalEventTypes {
   /// Withdrawal of a notification the account may already show.
   static const String notificationWithdraw = 'notification.withdraw';
 
+  /// A visible conversation tells the Agent to cancel its result escalation
+  /// timer and withdraw its result notification.
+
   // ── Provider Runtime (Plan 19) ────────────────────────────────────────
   static const String providerSetupStatus = 'provider.setup_status';
   static const String providerRuntimeCheck = 'provider.runtime_check';
@@ -586,6 +589,11 @@ abstract final class BackgroundTaskSourceWire {
   static const String summaryKey = 'background_tasks';
   static const String running = 'running';
   static const String awaiting = 'awaiting';
+
+  /// The tool-call identities of awaiting tasks, so a Client can match a held
+  /// waiting card whose history row is outside the loaded window. Additive:
+  /// omitted when there is no awaiting task identity.
+  static const String awaitingToolCallIds = 'awaiting_tool_call_ids';
 
   /// The list reply's two arrays, and the finished page's cursor pair.
   static const String liveKey = 'live';

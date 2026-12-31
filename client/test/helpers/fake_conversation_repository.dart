@@ -24,11 +24,16 @@ import 'package:sanad_client/features/conversations/domain/models/stop_draft_rec
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
 class FakeConversationRepository
-    implements ConversationRepository, AttachmentSendRepository, AttachmentReplayRepository {
+    implements
+        ConversationRepository,
+        AttachmentSendRepository,
+        AttachmentReplayRepository,
+        ConversationResynchronizationSource {
   bool transportReady = true;
   final Map<String, List<Session>> _sessionsByAgentId = {};
   final Map<String, List<CanonicalEvent>> _messagesByAgentId = {};
@@ -64,8 +69,14 @@ class FakeConversationRepository
   AgentBackgroundTaskList? backgroundTaskListResponse;
   Map<String, AgentBackgroundTaskList> backgroundTaskListResponseByCursor = {};
   final StreamController<String> _backgroundTasksChangedController = StreamController.broadcast();
+  final StreamController<DeviceConfig> _resynchronizationsController = StreamController.broadcast();
 
   void emitBackgroundTasksChanged(String sessionId) => _backgroundTasksChangedController.add(sessionId);
+
+  @override
+  Stream<DeviceConfig> get resynchronizations => _resynchronizationsController.stream;
+
+  void emitResynchronized(DeviceConfig agent) => _resynchronizationsController.add(agent);
 
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);
@@ -86,6 +97,8 @@ class FakeConversationRepository
 
   final List<String> activatedSessionIds = [];
   final List<String> loadedHistorySessionIds = [];
+  final List<String> openedHistorySessionIds = [];
+  final List<String> reportedOpenedSessionIds = [];
   final List<String> loadedOlderHistorySessionIds = [];
   final List<String> loadedNewerHistorySessionIds = [];
   final List<(String sessionId, String eventId)> loadedAnchorRequests = [];
@@ -115,6 +128,9 @@ class FakeConversationRepository
   final List<Map<String, String?>> cancelPendingSteerRequests = [];
   bool cancelPendingSteerDisconnected = false;
   Future<void> Function(Map<String, String?> request)? beforeCancelPendingSteer;
+  final List<Map<String, String?>> deleteQueuedMessageRequests = [];
+  bool deleteQueuedMessageDisconnected = false;
+  Future<void> Function(Map<String, String?> request)? beforeDeleteQueuedMessage;
   Future<void> Function(DeviceConfig agent, String sessionId)? onLoadSessionHistory;
   final List<Map<String, String>> sendPendingSteerNowRequests = [];
   bool sendPendingSteerNowDisconnected = false;
@@ -444,7 +460,21 @@ class FakeConversationRepository
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
-  }) async => 'delete-$requestId';
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) async {
+    final request = <String, String?>{
+      'device_id': agent.id,
+      'request_id': requestId,
+      'session_id': sessionId,
+      'command_request_id': commandRequestId,
+      'recovery_owner_token': recoveryOwnerToken,
+    };
+    deleteQueuedMessageRequests.add(request);
+    await beforeDeleteQueuedMessage?.call(request);
+    if (deleteQueuedMessageDisconnected) return null;
+    return commandRequestId ?? 'delete-$requestId';
+  }
 
   @override
   Future<String?> cancelPendingSteer(
@@ -997,6 +1027,36 @@ class FakeConversationRepository
     loadedHistorySessionIds.add(sessionId);
     await onLoadSessionHistory?.call(agent, sessionId);
     return const [];
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+  ) {
+    openedHistorySessionIds.add(sessionId);
+    // An opening read is still a history load: delegate so subclass load
+    // overrides (gates, failure switches) and the loaded-history record
+    // observe it exactly once, as the real repository's read does.
+    return loadSessionHistory(agent, sessionId);
+  }
+
+  @override
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+    String anchorEventId,
+  ) {
+    openedHistorySessionIds.add(sessionId);
+    return loadAnchoredSessionHistory(agent, sessionId, anchorEventId);
+  }
+
+  @override
+  Future<void> reportConversationOpened(
+    DeviceConfig agent,
+    String sessionId,
+  ) async {
+    reportedOpenedSessionIds.add(sessionId);
   }
 
   @override

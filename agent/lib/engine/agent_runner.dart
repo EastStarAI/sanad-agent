@@ -9,7 +9,6 @@ import '../core/models/user_attachment.dart';
 import '../core/models/tool_execution_result.dart';
 import '../core/models/agent_response.dart';
 import '../core/models/llm_usage_snapshot.dart';
-import 'runtime/tool_result_message.dart';
 import '../capabilities/registry/tools_registry.dart';
 import '../capabilities/models/tool_schema.dart';
 import '../capabilities/tools/memory_tool.dart';
@@ -43,6 +42,7 @@ import 'runtime/steer_coordinator.dart' as steer_lib;
 import 'runtime/runner_pending_steer_bridge.dart';
 import 'runtime/runner_session_start_hook_host.dart';
 import 'runtime/runner_steer_callbacks.dart';
+import 'runtime/runner_tool_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
 import 'runtime/machine_entry_appender.dart';
@@ -98,10 +98,16 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   final AttachmentStore? _attachmentStore;
   @override
   late final FileMemoryStore memoryStore;
+
+  /// True only for a delegate_task sub-agent runner: its final-answer seat
+  /// runs SubagentStop instead of Stop, and its task is not a user prompt.
+  @override
+  bool isSubAgentRunner = false;
   @override
   late final String sessionId;
 
-  late final RunnerAdmissionGate _admissionGate = RunnerAdmissionGate();
+  @override
+  late final RunnerAdmissionGate admissionGate = RunnerAdmissionGate();
   late final RunnerRecoveryCoordinator _recoveryCoordinator =
       RunnerRecoveryCoordinator(this, logger: _logger);
   late final RunnerCompactionOrchestrator _compactionOrchestrator =
@@ -120,18 +126,18 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   int _currentTurnStartIndex = 0;
   bool _allowManualAmbiguousToolRecovery = false;
 
-  bool get stopRequested => _admissionGate.stopRequested;
-  bool get providerRequestInFlight => _admissionGate.providerRequestInFlight;
+  bool get stopRequested => admissionGate.stopRequested;
+  bool get providerRequestInFlight => admissionGate.providerRequestInFlight;
 
   void markProviderResponseTerminalCommitted() {
-    _admissionGate.markProviderResponseTerminalCommitted(
+    admissionGate.markProviderResponseTerminalCommitted(
       checkpointCoordinator: _checkpointCoordinator,
       checkpointCtx: _checkpointCtx,
     );
   }
 
   void _settleProviderRequest() {
-    _admissionGate.settleProviderRequest(
+    admissionGate.settleProviderRequest(
       checkpointCoordinator: _checkpointCoordinator,
       checkpointCtx: _checkpointCtx,
     );
@@ -145,15 +151,15 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }
 
   void beginControlledRestartDrain() =>
-      _admissionGate.beginControlledRestartDrain();
+      admissionGate.beginControlledRestartDrain();
 
   void cancelControlledRestartDrain() =>
-      _admissionGate.cancelControlledRestartDrain();
+      admissionGate.cancelControlledRestartDrain();
 
   /// Atomically claims permission to invoke the provider after any restart
   /// drain has been released.
   Future<bool> _claimProviderRequestAfterRestartDrain() =>
-      _admissionGate.claimProviderRequestAfterRestartDrain(
+      admissionGate.claimProviderRequestAfterRestartDrain(
         persistInFlightCheckpoint: () => _checkpointCoordinator.saveCheckpoint(
           ctx: _checkpointCtx,
           checkpointKind: ContinuationCheckpointCoordinator
@@ -167,19 +173,19 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   static const checkpointKindAfterToolResult =
       ContinuationCheckpointCoordinator.checkpointKindAfterToolResult;
 
-  void requestStop() => _admissionGate.requestStop();
+  void requestStop() => admissionGate.requestStop();
 
   void attachCancellationScope(RunCancellationScope scope) =>
-      _admissionGate.attachCancellationScope(scope);
+      admissionGate.attachCancellationScope(scope);
 
   void detachCancellationScope(RunCancellationScope scope) =>
-      _admissionGate.detachCancellationScope(scope);
+      admissionGate.detachCancellationScope(scope);
 
-  bool get canPublishRunEvents => _admissionGate.canPublishRunEvents;
+  bool get canPublishRunEvents => admissionGate.canPublishRunEvents;
 
   @override
   RunCancellationScope? get cancellationScope =>
-      _admissionGate.cancellationScope;
+      admissionGate.cancellationScope;
 
   /// Three-tier context assembler responsible for building the single system
   /// message sent to the LLM on every turn.
@@ -277,11 +283,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     } else {
       _turnCapabilityProfile = null;
     }
-    trace?.stage(
-      'capability',
-      watch: capabilityWatch,
-      fields: {'resolved': _turnCapabilityProfile != null},
-    );
+    recordRootCapabilityTrace(trace, capabilityWatch, _turnCapabilityProfile != null);
   }
 
   @override
@@ -350,7 +352,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     _authoritativeRunId = null;
     _authoritativeWorkItemId = null;
     _authoritativeGeneration = null;
-    _admissionGate.clearCancellationScope();
+    admissionGate.clearCancellationScope();
     _pendingSteerBridge.clear();
     _onRootMessageCommitted = null;
     _activeProviderInstanceId = null;
@@ -538,6 +540,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       pluginManager: pluginManager,
       checkpointCoordinator: _checkpointCoordinator,
       deferredToolResultResolver: _deferredToolResultResolver,
+      toolStartFreeze: admissionGate.toolStartFreeze,
     );
     _steerCoordinator = steer_lib.SteerCoordinator(sessionId: sessionId);
   }
@@ -586,28 +589,20 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }
 
   int _appendOrReuseUserMessage(Message userMessage, String? requestId) {
-    final existingIndex = _persistedUserMessageIndex(requestId);
+    final existingIndex = persistedUserMessageIndex(requestId);
     if (existingIndex != -1) return existingIndex;
     history.add(userMessage);
     return history.length - 1;
   }
 
-  int _persistedUserMessageIndex(String? requestId) {
-    if (requestId == null || requestId.isEmpty || history.isEmpty) return -1;
-    for (var index = history.length - 1; index >= 0; index--) {
-      final message = history[index];
-      if (message.role == MessageRole.user &&
-          message.metadata?['request_id']?.toString() == requestId) {
-        return index;
-      }
-    }
-    return -1;
-  }
 
   /// Commits one root user input before any live event exposes it to clients.
   /// Re-entry with the same request id reuses the durable row without notifying
   /// plugins or mutating history a second time.
   List<UserAttachment> _pendingUserAttachments = const [];
+
+  @override
+  bool rootFreshlyAdmitted = false;
 
   void configureUserAttachments(List<UserAttachment> attachments) {
     _pendingUserAttachments = List<UserAttachment>.unmodifiable(attachments);
@@ -622,9 +617,14 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     final trace = TurnStageTrace.current;
     final attachments = _pendingUserAttachments;
     _pendingUserAttachments = const [];
+    final precommittedRoot = takePrecommittedRoot();
+    rootFreshlyAdmitted = rootFreshlyAdmitted && precommittedRoot != null;
     _reloadPersistedHistory();
     releaseOrphanedPrecommittedRoots();
-    var index = _persistedUserMessageIndex(requestId);
+    var index = persistedUserMessageIndex(requestId);
+    if (index == -1 && precommittedRoot != null) {
+      index = precommittedRootIndex(precommittedRoot);
+    }
     if (index != -1) index = preparePrecommittedRootForDispatch(index, requestId);
     if (index == -1) {
       final candidate = Message(
@@ -662,8 +662,9 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
           },
         );
         recordAppendRootTrace(trace, appendWatch, inserted: true, attachments: attachments.length);
+        recordRootCommitTrace(trace);
         _reloadPersistedHistory();
-        index = _persistedUserMessageIndex(requestId);
+        index = persistedUserMessageIndex(requestId);
         if (index >= 0 && index < history.length) {
           final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(history[index]);
@@ -679,14 +680,21 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         if (commit.inserted) {
           history.add(commit.message);
           index = history.length - 1;
+          recordRootCommitTrace(trace);
           final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(commit.message);
           recordNotifyMessageTrace(trace, notifyWatch);
         } else {
           _reloadPersistedHistory();
-          index = _persistedUserMessageIndex(requestId);
+          index = persistedUserMessageIndex(requestId);
         }
       }
+    } else if (precommittedRoot != null) {
+      // The root row was stored with idle admission; the plugin still hears
+      // this message once, at dispatch.
+      final notifyWatch = trace?.begin();
+      await pluginManager.notifyMessage(history[index]);
+      recordNotifyMessageTrace(trace, notifyWatch);
     }
     if (index != -1 &&
         attachments.isNotEmpty &&
@@ -699,6 +707,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         'Committed user message is missing from session history.',
       );
     }
+    recordRootCommitTrace(trace);
     _currentTurnStartIndex = index;
     return history[index];
   }
@@ -736,7 +745,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }) => _toolExecutionCoordinator.executeToolCalls(
     toolCalls,
     parallel: parallel,
-    callbacks: _RunnerToolCallbacks(this),
+    callbacks: RunnerToolCallbacks(this),
     ctx: _checkpointCtx,
     cancellationScope: cancellationScope,
     onToolEvent: onToolEvent,
@@ -761,7 +770,8 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     DateTime? receivedAt,
   }) async {
     _turnRoute.failedProviderIds.clear();
-    _admissionGate.resetStopRequested();
+    admissionGate.resetStopRequested();
+    resetStopHookContinuations();
     memoryStore.resetConsolidationFailures();
     _metricsTracker = MetricsTracker(startTime: receivedAt);
     final effectiveRequestId = requestId ?? _turnRoute.turnRequestId;
@@ -1028,6 +1038,17 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     effectiveHistory,
   );
 
+  Future<Message> _continueResponse(
+    String? runtimeSystemPrompt,
+    ResponseContinuationCoordinator continuation,
+  ) {
+    _settleProviderRequest();
+    return _getNextResponse(
+      runtimeSystemPrompt: runtimeSystemPrompt,
+      continuation: continuation,
+    );
+  }
+
   Future<Message> _getNextResponse({
     String? runtimeSystemPrompt,
     bool preserveModelStepId = false,
@@ -1044,6 +1065,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
     final tools = registry.payloadSchemas;
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
+    await runPendingUserPromptSubmitHooks();
 
     final applyLeakInstruction = continuation.takeLeakInstruction();
     var effectiveHistory = await continuation.withLeakInstructionFrom(
@@ -1156,8 +1178,8 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
             ),
           );
         } finally {
-          if (_admissionGate.stopRequested) {
-            _admissionGate.providerRequestInFlight = false;
+          if (admissionGate.stopRequested) {
+            admissionGate.providerRequestInFlight = false;
           }
         }
         _lastSuccessfulLlmRoute = LLMRouteSnapshot(
@@ -1291,11 +1313,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       },
     );
     if (continuation.claimLeakRetryFor(responseMessage)) {
-      _settleProviderRequest();
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+      return _continueResponse(runtimeSystemPrompt, continuation);
     }
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);
@@ -1310,17 +1328,14 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       await _toolExecutionCoordinator.executeToolCalls(
         toolCalls,
         parallel: shouldParallelizeToolBatch(toolCalls),
-        callbacks: _RunnerToolCallbacks(this),
+        callbacks: RunnerToolCallbacks(this),
         ctx: _checkpointCtx,
         cancellationScope: cancellationScope,
       );
       if (!continuation.claimMalformedToolContinuation(toolCalls)) {
         _recoveryCoordinator.throwMalformedToolCallsExhausted();
       }
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+      return _continueResponse(runtimeSystemPrompt, continuation);
     }
 
     if (_steerCoordinator.hasPendingSteers) {
@@ -1330,22 +1345,27 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         callbacks,
       );
       if (delivered > 0) {
-        return await _getNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          continuation: continuation,
-        );
+        return _continueResponse(runtimeSystemPrompt, continuation);
       }
     }
 
-    if (responseMessage.finishReason == LLMFinishReason.incomplete &&
-        continuation.claimIncompleteContinuation()) {
-      _settleProviderRequest();
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+    if (_recoveryCoordinator.continueAfterReply(
+      continuation,
+      responseMessage,
+    )) {
+      return _continueResponse(runtimeSystemPrompt, continuation);
     }
 
+    // Stop seat (non-streaming path): a blocking hook continues this turn.
+    if (!admissionGate.stopRequested) {
+      final stopReason = await claimStopContinuationHooks(
+        finishReason: responseMessage.finishReason,
+      );
+      if (stopReason != null) {
+        _settleProviderRequest();
+        return _continueResponse(runtimeSystemPrompt, continuation);
+      }
+    }
     if (_authoritativeRunId == null) {
       markProviderResponseTerminalCommitted();
     }
@@ -1586,6 +1606,14 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   @override
   void saveHistory() => _saveHistory();
 
+  /// Saves history after a tool result row, checkpointed to that call.
+  void saveHistoryAfterToolResult(String? toolCallId) =>
+      _saveHistory(toolCallId);
+
+  /// Image support of the turn capability profile admitted for this turn.
+  RouteImageSupport get turnImageSupport =>
+      _turnCapabilityProfile?.imageSupport ?? RouteImageSupport.unknown;
+
   @override
   String? latestPersistedMessageId() =>
       sessionManager.latestActiveMessageId(sessionId);
@@ -1678,7 +1706,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       _toolExecutionCoordinator;
 
   @override
-  ToolExecutionCallbacks get toolCallbacks => _RunnerToolCallbacks(this);
+  ToolExecutionCallbacks get toolCallbacks => RunnerToolCallbacks(this);
 
   @override
   int get currentTurnStartIndex => _currentTurnStartIndex;
@@ -1694,9 +1722,6 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }
 
   // --- RunnerContextHost & RunnerStreamHost ---
-
-  @override
-  RunnerAdmissionGate get admissionGate => _admissionGate;
 
   @override
   RunnerRecoveryCoordinator get recoveryCoordinator => _recoveryCoordinator;
@@ -1776,84 +1801,3 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   );
 }
 
-/// Bridges [ToolExecutionCoordinator] history mutations back to the runner
-/// so the coordinator never owns a history list.
-class _RunnerToolCallbacks
-    implements ToolExecutionCallbacks, TypedToolExecutionCallbacks {
-  final AgentRunner _runner;
-
-  _RunnerToolCallbacks(this._runner);
-
-  @override
-  Future<void> addToolMessage(
-    ToolCall toolCall,
-    String result, {
-    required bool isError,
-    DateTime? startedAt,
-    DateTime? terminalAt,
-    int? runtimeMs,
-  }) => addTypedToolMessage(
-    toolCall,
-    ToolExecutionResult.text(
-      result,
-      isError: isError,
-      errorCode: isError ? ToolResultErrorCode.executionFailed : null,
-    ),
-    startedAt: startedAt,
-    terminalAt: terminalAt,
-    runtimeMs: runtimeMs,
-  );
-
-  @override
-  Future<void> addTypedToolMessage(
-    ToolCall toolCall,
-    ToolExecutionResult result, {
-    DateTime? startedAt,
-    DateTime? terminalAt,
-    int? runtimeMs,
-    Map<String, dynamic>? background,
-  }) async {
-    final toolMessage = buildToolResultMessage(
-      sessionManager: _runner.sessionManager,
-      sessionId: _runner.sessionId,
-      toolCall: toolCall,
-      result: result,
-      runId: _runner._authoritativeRunId,
-      modelStepId: _runner.currentModelStepId,
-      startedAt: startedAt,
-      terminalAt: terminalAt,
-      runtimeMs: runtimeMs,
-      background: background,
-    );
-    _runner.history.add(toolMessage);
-    await _runner.pluginManager.notifyMessage(
-      toolMessage.copyWith(clearToolResult: true),
-    );
-    _runner._saveHistory(toolCall.id);
-  }
-
-  @override
-  bool isToolMessagePresent(String toolCallId) {
-    return _runner.history.any(
-      (m) => m.role == MessageRole.tool && m.toolCallId == toolCallId,
-    );
-  }
-
-  @override
-  void saveHistory() => _runner._saveHistory();
-
-  @override
-  int currentHistoryLength() => _runner.history.length;
-
-  @override
-  void applyPendingSteerToToolResults(int numToolCalls) {
-    _runner._steerCoordinator.applyPendingSteerToToolResults(
-      numToolCalls,
-      RunnerSteerCallbacks(_runner),
-    );
-  }
-
-  @override
-  RouteImageSupport currentImageSupport() =>
-      _runner._turnCapabilityProfile?.imageSupport ?? RouteImageSupport.unknown;
-}

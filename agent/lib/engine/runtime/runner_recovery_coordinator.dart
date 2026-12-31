@@ -204,6 +204,8 @@ class RunnerRecoveryCoordinator {
       case RuntimeFailureReason.storageFull:
         return 'The local disk is full, so this request could not be saved. '
             'Free disk space, then retry.';
+      case RuntimeFailureReason.emptyReply:
+        return 'The model returned an empty reply. Retry to continue.';
       case RuntimeFailureReason.unknown:
         return 'An unexpected error occurred while contacting $p.';
     }
@@ -301,7 +303,46 @@ class RunnerRecoveryCoordinator {
     );
   }
 
-  /// Closes the turn when repeated malformed rounds exhausted the budget.
+  /// Returns whether a non-stream reply needs another provider request:
+  /// incomplete and empty length continuations keep their own budget, and an
+  /// empty reply gets its bounded repeats before the failure card ends the turn.
+  bool continueAfterReply(
+    ResponseContinuationCoordinator continuation,
+    Message reply,
+  ) {
+    if (ResponseContinuationCoordinator.claimsContinuationBudget(reply) &&
+        continuation.claimIncompleteContinuation()) {
+      return true;
+    }
+    switch (continuation.claimEmptyReply(reply)) {
+      case EmptyReplyDecision.retry:
+        return true;
+      case EmptyReplyDecision.exhausted:
+        failEmptyReply(systemTurn: false);
+        return false;
+      case EmptyReplyDecision.none:
+        return false;
+    }
+  }
+
+  /// Ends the turn after the bounded empty-reply repeats are spent: a user
+  /// turn parks on the retryable failure card and a system-started turn ends
+  /// quietly without one.
+  void failEmptyReply({required bool systemTurn}) {
+    if (systemTurn) return;
+    const reason = RuntimeFailureReason.emptyReply;
+    _recoveryService?.reportFailure(
+      sessionId: host.sessionId,
+      reason: reason,
+      providerInstanceId: host.turnRoute.activeProviderInstanceId,
+      requestId: host.turnRoute.turnRequestId,
+      forceBlocked: true,
+      runId: host.authoritativeRunId,
+    );
+    throw RuntimeRecoveryRequired(host.sessionId, reason);
+  }
+
+  /// Closes the turn when repeated malformed rounds exhaust the budget.
   Never throwMalformedToolCallsExhausted() => _throwTurnFailed(
     recovery: _recoveryService,
     providerInstanceId: host.turnRoute.activeProviderInstanceId,
@@ -596,7 +637,10 @@ class RunnerRecoveryCoordinator {
               }
               host.compactionOrchestrator.noteCompactionCompleted();
               host.refreshCanonicalHistoryAfterCompaction();
-              host.deliverPendingSteersAtCompactionBoundary();
+              final delivered = host.deliverPendingSteersAtCompactionBoundary();
+              if (host case final TurnHookHost hookHost when delivered > 0) {
+                await hookHost.runPendingUserPromptSubmitHooks();
+              }
               return true;
             }
             if (outcome?.status == CompactionStatus.cancelled) {

@@ -12,9 +12,11 @@ import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import '../../evolution/db/suspended_checkpoint_repository.dart';
 import 'background_entry_handoff.dart';
+import 'background_terminal_status.dart';
 import 'background_tool_task.dart';
 import 'run_cancellation_scope.dart';
 import 'session_busy_projection.dart';
+import 'work_notification_attribution.dart';
 
 export 'background_tool_task.dart';
 
@@ -80,6 +82,7 @@ class ToolBackgroundRegistry {
     bool startedInBackground = false,
     bool allowMove = true,
     List<String> notes = const [],
+    WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
   }) {
     final task = BackgroundToolTask(
       taskId: _uuid.v4(),
@@ -93,7 +96,9 @@ class ToolBackgroundRegistry {
         runId: runId,
         workItemId: workItemId,
         generation: generation,
+        attribution: attribution,
       ),
+      attribution: attribution,
       startedAt: startedAt ?? _clock(),
       arguments: toolCall.arguments,
       startedInBackground: startedInBackground,
@@ -124,28 +129,34 @@ class ToolBackgroundRegistry {
       );
       status = updated?.status ?? BackgroundToolTaskStatus.running;
     }
-    final task = BackgroundToolTask(
-      taskId: record.taskId,
-      sessionId: record.sessionId,
-      toolCallId: record.toolCallId,
-      toolName: record.toolName,
-      runId: record.runId,
-      generation: record.generation,
-      cancellationScope: RunCancellationScope(
-        sessionId: record.sessionId,
-        runId: record.runId,
-        workItemId: null,
-        generation: record.generation,
-      ),
-      startedAt: record.createdAt,
-      arguments: arguments,
-      // Restored background approvals run detached from any turn work item.
-      startedInBackground: true,
-    )
-      ..movedAt = record.movedAt ?? record.createdAt
-      ..deadlineAt = record.deadlineAt
-      ..status = status
-      ..waitPhase = BackgroundToolWaitPhase.settling;
+    final attribution =
+        record.attribution ?? WorkNotificationAttribution.user.silenced();
+    final task =
+        BackgroundToolTask(
+            taskId: record.taskId,
+            sessionId: record.sessionId,
+            toolCallId: record.toolCallId,
+            toolName: record.toolName,
+            runId: record.runId,
+            generation: record.generation,
+            cancellationScope: RunCancellationScope(
+              sessionId: record.sessionId,
+              runId: record.runId,
+              workItemId: null,
+              generation: record.generation,
+              attribution: attribution,
+              restoredReason: record.restoredCancelReason,
+            ),
+            attribution: attribution,
+            startedAt: record.createdAt,
+            arguments: arguments,
+            // Restored background approvals run detached from any turn work item.
+            startedInBackground: true,
+          )
+          ..movedAt = record.movedAt ?? record.createdAt
+          ..deadlineAt = record.deadlineAt
+          ..status = status
+          ..waitPhase = BackgroundToolWaitPhase.settling;
     if (record.processFingerprint != null) {
       task.lastProgress = {'process': record.processFingerprint};
       _persistedFingerprints[record.taskId] = record.processFingerprint!;
@@ -273,11 +284,12 @@ class ToolBackgroundRegistry {
   }
 
   /// Ends one approval wait on the task itself: back to running, holding the
-  /// queue again, and the durable row follows.
+  /// queue again while it is still the turn's foreground call, and the durable
+  /// row follows.
   void _resumeAfterApproval(BackgroundToolTask task) {
     if (task.status != BackgroundToolTaskStatus.awaitingUser) return;
     task.status = BackgroundToolTaskStatus.running;
-    if (!task.startedInBackground && !task.holdsQueue) {
+    if (!task.startedInBackground && !task.isMoved && !task.holdsQueue) {
       task.holdsQueue = true;
       _busySessions.holdTask(task.sessionId);
     }
@@ -380,6 +392,7 @@ class ToolBackgroundRegistry {
     final cancelled = _repository.cancelWaitingTaskWithRequest(
       sessionId,
       toolCallId,
+      cancelReason: reason.name,
     );
     if (cancelled == null) return false;
     _rememberCancelledWait(cancelled.requestId, sessionId);
@@ -407,8 +420,9 @@ class ToolBackgroundRegistry {
     return true;
   }
 
-  bool hasRunningTasksFor(String sessionId) =>
-      _busySessions.hasTaskHold(sessionId);
+  bool hasRunningTasksFor(String sessionId) => tasksFor(
+    sessionId,
+  ).any((t) => t.status == BackgroundToolTaskStatus.running);
 
   /// The task started waiting for the user: it stops holding the queue (an
   /// interactive card never blocks the next message) without being cancelled.
@@ -520,6 +534,7 @@ class ToolBackgroundRegistry {
       startedInBackground: allowMove && effectiveOptions.startsInBackground,
       allowMove: allowMove,
       notes: effectiveOptions.notes,
+      attribution: runScope.attribution,
     );
     final runHandle = runScope.register(
       'background_task:${task.taskId}',
@@ -670,7 +685,11 @@ class ToolBackgroundRegistry {
         _fingerprintWriteFailures.remove(task.taskId);
         return;
       }
-      _recordFingerprintWriteFailure(task.taskId, fingerprint, 'task not found');
+      _recordFingerprintWriteFailure(
+        task.taskId,
+        fingerprint,
+        'task not found',
+      );
     } catch (error) {
       _recordFingerprintWriteFailure(task.taskId, fingerprint, error);
     }
@@ -741,6 +760,7 @@ class ToolBackgroundRegistry {
         movedAt: movedAt,
         deadlineAt: deadlineAt,
         processFingerprint: fingerprint,
+        attribution: task.attribution.isDefaultUser ? null : task.attribution,
         createdAt: movedAt,
         updatedAt: movedAt,
       ),
@@ -753,6 +773,9 @@ class ToolBackgroundRegistry {
       ..movedAt = movedAt
       ..deadlineAt = deadlineAt
       ..future = future;
+    // The call is no longer its turn's foreground call, so it must leave the
+    // session as free as a call the model started in the background.
+    _releaseHold(task);
     unawaited(
       future.then(
         (result) => _settle(task, result),
@@ -825,7 +848,7 @@ class ToolBackgroundRegistry {
   ) async {
     flushPendingTerminalWrites();
     if (task.status.isTerminal) return;
-    final status = _terminalStatus(task, result);
+    final status = backgroundTerminalStatus(task, result);
     task.status = status;
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
@@ -908,30 +931,17 @@ class ToolBackgroundRegistry {
         taskId: taskId,
         to: write.status,
         processFingerprint: write.processFingerprint,
+        // The stop's cause rides the terminal write (restart-safe).
+        cancelReason: write.status == BackgroundToolTaskStatus.cancelled
+            ? write.task.cancellationScope.reason?.name
+            : null,
       );
       return true;
     } catch (_) {
       return false;
     }
   }
-
-  static BackgroundToolTaskStatus _terminalStatus(
-    BackgroundToolTask task,
-    ToolExecutionResult result,
-  ) {
-    if (result.errorCode == ToolResultErrorCode.timedOut ||
-        task.cancellationScope.reason == RunCancellationReason.timeout) {
-      return BackgroundToolTaskStatus.timedOut;
-    }
-    if (task.cancellationScope.reason != null) {
-      return BackgroundToolTaskStatus.cancelled;
-    }
-    return result.isError
-        ? BackgroundToolTaskStatus.error
-        : BackgroundToolTaskStatus.done;
-  }
 }
-
 
 /// Marker that a move request (the timer or the Client) won the race.
 class _MovedByRequest {

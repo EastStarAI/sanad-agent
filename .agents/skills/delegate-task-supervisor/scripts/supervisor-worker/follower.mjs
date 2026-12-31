@@ -124,21 +124,6 @@ export function createFollower(ctx) {
       ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
       ...(outcome.warning ? { warning: outcome.warning } : {}),
     };
-    ctx.transition(task, outcome.status, {
-      finishedAt,
-      stateSince: finishedAt,
-      cause: outcome.cause ?? null,
-      follow,
-      resultSource: follow.resultSource,
-      note: outcome.note ?? null,
-      pid: null,
-      // Always written, so a stale artifact-based result can never survive a
-      // daemon-session verdict: the follow owns the visible result from here.
-      result: digest ?? null,
-      requestId: null,
-      intervention: null,
-      error: outcome.error ?? null,
-    });
     const attemptNumber = state.attempt ?? 1;
     // The daemon projection is the route this attempt actually ran on; bind it
     // to the attempt only when it belongs to the same session, so a replacement
@@ -148,6 +133,8 @@ export function createFollower(ctx) {
       ? routeEnd(state.route)
       : null;
     const attemptDigest = settledRoute ? { ...(digest ?? {}), ...settledRoute } : digest;
+    // Persist the follow verdict and attempt history together so readers never
+    // see a settled task without its final attempt.
     state.attempts = [
       ...(state.attempts ?? []).filter((entry) => entry.attempt !== attemptNumber),
       {
@@ -164,12 +151,26 @@ export function createFollower(ctx) {
         followed: true,
       },
     ];
+    ctx.transition(task, outcome.status, {
+      finishedAt,
+      stateSince: finishedAt,
+      cause: outcome.cause ?? null,
+      follow,
+      resultSource: follow.resultSource,
+      note: outcome.note ?? null,
+      pid: null,
+      // Always written, so a stale artifact-based result can never survive a
+      // daemon-session verdict: the follow owns the visible result from here.
+      result: digest ?? null,
+      requestId: null,
+      intervention: null,
+      error: outcome.error ?? null,
+    });
     ctx.recordRouteChange(task, {
       attempt: attemptNumber,
       digest: attemptDigest,
       finishedAt,
     });
-    ctx.persist();
     ctx.checkRunCompletion();
     ctx.launchAvailable();
   };

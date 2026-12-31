@@ -60,11 +60,19 @@ orchestrator.
 
 Normal admission reads the session record once and carries that metadata through
 workspace fallback, routing, title ownership, and queue admission. It does not
-hydrate message rows for those decisions. After durable work admission, the
-runner accepts the root user message through the idempotent append transaction;
-the live user echo therefore still uses the committed message/turn/request
-identity, while retries with the same raw request id reuse that row. Queued and
-steer paths retain their own ordering and aggregate-commit ownership.
+hydrate message rows for those decisions. An idle Send with a text or attachment
+root commits the durable running work item, root user row, and staged
+attachment claim in one admission transaction and publishes the canonical user
+echo before runner construction and preparation; the runner reuses that stored
+row by identity without a second append or history read, and notifies plugins
+once at dispatch. The live user echo uses the committed
+message/turn/request identity, while retries with the same raw request id reuse
+that row without re-notifying plugins when the root already exists. Restart
+recovery suppresses a duplicate echo through the admitted running work item's
+persisted `eventMetadata` `root_precommitted` marker, stamped only inside the
+admission transaction when the root commits; a Send that queues never writes
+that marker. Queued and steer paths retain their own ordering and
+aggregate-commit ownership.
 
 Final delivery follows a successful idempotent terminal commit for the exact
 owner. Automatic failover is bounded to one model invocation: every instance
@@ -212,8 +220,22 @@ the exact waiting/blocked work owner to `resuming` in that transaction. The
 continuation adopts a normal `ActiveRun`, so Stop cancels execution and blocks
 late publication while concurrent message input follows Steer. If the process
 exits before consuming the decision, startup reclaims the stored unrun decision
-once. A denied permission or question answer remains `decision_ready` with its
-stored decision; before an allowed permission can execute its external tool,
+once. One identity rule governs an allowed permission answer: the waiting
+call's identity is its session, call, tool, hash of all arguments, canonical
+execution root (a known no-root state for a conversation without a project
+folder, never equal to a real root), and for a tool with a working directory
+its resolved directory found the way that tool resolves it, captured at the
+ask and computed again when the answer is used. A different, unknown or
+older-request identity (including an unknown, deleted or changed root, a
+given root that cannot be resolved, or shell_execute without a root) asks
+again and stores no scope. Only an equal identity resolves everything that
+needs await first (a policy resolution awaits every binding before reading
+any row), then without any await in between reads the applicable session and
+workspace denials, stops on a denial, otherwise spends the answer once and
+stores any broader workspace or session choice as the live path does; without
+a root that choice falls back to the session. A denied
+permission or question answer remains `decision_ready` with its stored
+decision; before an allowed permission can execute its external tool,
 `PermissionManager` marks `executing_tool`, so a later crash records unknown or
 interrupted outcome rather than replaying the side effect. Current checkpoints
 never write `approved`/`denied`: startup retires legacy `approved` as started
@@ -334,7 +356,18 @@ on every result-saving path, including while a background task row is live; an
 unresolved wait is preserved. Startup removes any checkpoint whose result is
 already in history before reconciliation or recovery, so an older crash's
 leftover answer is never resumed again. Only a cancelled unanswered wait uses
-the status-checked unresolved delete.
+the status-checked unresolved delete. A wait that ends by its time limit
+instead settles through the same status-checked claim the answer uses
+(`awaiting_permission` with no stored decision becomes `decision_ready`
+carrying the timed-out decision): the result transaction removes that row on
+the live path, a stop between the claim and the delivery leaves startup
+resume to deliver the timed-out outcome exactly once, and a question or
+secret whose durable task deadline passed while the Agent was off is settled
+the same way at startup. Whichever of answer or time limit claims the row
+first owns it; the loser changes nothing. Recovered timeouts also use the
+permission-resolution event to close the card on Clients. A Client that missed
+the startup broadcast gets `ALREADY_RESOLVED` and a resolution event when it
+tries to answer the same recently settled request.
 
 An unresolved suspended checkpoint that matches every currently executing tool
 call is authoritative evidence that the turn is waiting for user input.

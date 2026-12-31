@@ -116,6 +116,41 @@ void main() {
     socket.clearCaptured();
   }
 
+  test('an older sessions list does not restore a pulse cleared by a live event', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session.background_tasks_changed',
+      'payload': {
+        'session_id': 'session-1',
+        'background_tasks': {'running': 1, 'awaiting': 0},
+      },
+    });
+    final future = client.getSessions();
+    final request = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').single;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session.background_tasks_changed',
+      'payload': {
+        'session_id': 'session-1',
+        'background_tasks': {'running': 0, 'awaiting': 0},
+      },
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'sessions_list',
+      'request_id': requestIdOf(request),
+      'payload': {
+        'request_id': requestIdOf(request),
+        'sessions': [
+          {'id': 'session-1', 'title': 'Stopped', 'background_tasks': {'running': 1}},
+        ],
+      },
+    });
+    await future;
+    expect(client.currentAttentionStates['session-1']?.backgroundSummary.running, 0);
+    expect(client.currentAttentionStates['session-1']?.showsBackgroundPulse ?? false, isFalse);
+  });
+
   test('sendMessage waits for the daemon user event and sends think command', () async {
     await client.sendMessage('hello', sessionId: 'session-1', workspaceId: 'workspace-1');
 
@@ -895,6 +930,43 @@ void main() {
 
     expect((await first).sessions.single.id, 'session-shared-request');
     expect((await second).sessions.single.id, 'session-shared-request');
+  });
+
+  test('opening A then B sends one marked history request each and nothing else', () async {
+    socket.clearCaptured();
+    // Warm up the one-time capability fetch the first load triggers, so the
+    // count below measures only what opening each conversation sends.
+    final warmup = client.loadSessionHistory('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await warmup;
+    socket.clearCaptured();
+    for (final sessionId in ['session-a', 'session-b']) {
+      final open = client.openSessionHistory(sessionId);
+      await Future<void>.delayed(Duration.zero);
+      replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+      await open;
+    }
+
+    // The same number of requests as plain history loads: the opening marker
+    // rides the request that is sent anyway, never a second command.
+    expect(socket.capturedCommands, hasLength(2));
+    expect(commandsNamed('notification.conversation_opened'), isEmpty);
+    for (final command in commandsNamed('get_session_history')) {
+      expect((command['payload'] as Map)['conversation_opened'], isTrue);
+    }
+
+    socket.clearCaptured();
+    final plain = client.loadSessionHistory('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await plain;
+    expect(socket.capturedCommands, hasLength(1));
+    expect(
+      (commandsNamed('get_session_history').single['payload'] as Map)['conversation_opened'],
+      isNull,
+      reason: 'background refresh and reconnect reads carry no opening marker',
+    );
   });
 
   test('open conversation history is issued before any session-list reply', () async {

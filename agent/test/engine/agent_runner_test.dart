@@ -1921,15 +1921,20 @@ void main() {
         );
         final runner = AgentRunner(adapter, registry, sessionManager);
 
-        final response = await runner.sendMessage('Continue');
+        Object? caught;
+        try {
+          await runner.sendMessage('Continue');
+        } catch (error) {
+          caught = error;
+        }
 
-        expect(response.finishReason, LLMFinishReason.incomplete);
+        expect(caught, isA<RuntimeRecoveryRequired>());
         expect(adapter.histories, hasLength(4));
         expect(
           runner.history.where(
             (message) => message.role == MessageRole.assistant,
           ),
-          hasLength(4),
+          isEmpty,
         );
       },
     );
@@ -3003,7 +3008,7 @@ void main() {
           .findTasksForSession(runner.sessionId)
           .single;
       expect(record.status, BackgroundToolTaskStatus.running);
-      expect(background.hasRunningTasksFor(runner.sessionId), isTrue);
+      expect(background.task(record.taskId)?.isMoved, isTrue);
 
       gate.complete(ToolExecutionResult.text('real late result'));
       await background.task(record.taskId)!.settled.future;

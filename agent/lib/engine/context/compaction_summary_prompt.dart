@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
@@ -11,6 +12,38 @@ abstract final class CompactionSummaryPrompt {
   CompactionSummaryPrompt._();
 
   static const int defaultMaxPromptTokens = 24_000;
+
+  /// Bounds for hook-supplied additional summary instructions (PreCompact
+  /// output): at most [maxAdditionalInstructionsChars] characters and at
+  /// most [maxAdditionalShare] of the summary request's token budget. Text
+  /// over either bound is dropped whole, never truncated, so the fixed
+  /// prompt alone carries the compaction.
+  static const int maxAdditionalInstructionsChars = 10_000;
+  static const double maxAdditionalShare = 0.05;
+
+  static bool additionalInstructionsFit(String text, int budgetTokens) {
+    if (text.length > maxAdditionalInstructionsChars) return false;
+    final allowance = (budgetTokens * maxAdditionalShare).floor();
+    return CompactionTokenEstimator.estimateText(text) <= allowance;
+  }
+
+  static final Logger _logger = Logger('CompactionSummaryPrompt');
+
+  /// Warns once that hook-supplied additional instructions are not used by
+  /// chunked recovery, which works with the fixed prompt alone so the text
+  /// can neither push a chunk below its minimum budget nor add chunks.
+  static void warnAdditionalDroppedForRecovery(
+    String? additionalInstructions,
+  ) {
+    if (additionalInstructions == null || additionalInstructions.isEmpty) {
+      return;
+    }
+    _logger.warning(
+      'PreCompact instructions are not used in chunked recovery; recovery '
+      'continues with the fixed prompt alone.',
+    );
+  }
+
   static const SecretsRedactor _redactor = SecretsRedactor();
 
   static const allowedKeys = <String>{
@@ -71,6 +104,7 @@ abstract final class CompactionSummaryPrompt {
     List<String> missingFields = const [],
     List<CompactionSummaryFieldMismatch> typeMismatches = const [],
     bool partial = false,
+    String? additionalInstructions,
   }) {
     // A type mismatch names only allowlisted keys and JSON type names, never
     // provider text (Task 118b D3).
@@ -83,14 +117,25 @@ abstract final class CompactionSummaryPrompt {
     final scope = partial
         ? 'Summarize only the supplied contiguous conversation span as a partial checkpoint.'
         : 'Summarize the entire conversation visible before this message as one rolling internal checkpoint.';
-    return '''
+    final base =
+        '''
 $scope Preserve the conversation's primary language. Preserve paths, URLs, UUIDs, hashes, ports, numbers, error text, tool outcomes, active constraints, and pending asks literally when needed for continuation. Do not use any tool calls even though the normal tool list remains available. Return only the final JSON object, with no Markdown, reasoning, or surrounding text. Keep it within about two pages of reading.$repair
 
 The JSON schema version is ${CompactionInternalSummary.schemaVersion}. Use exactly these keys. Every value except schemaVersion is a single JSON string, never an object or an array: write lists as separate lines inside that string, for example "filesAndPaths": "agent/lib/a.dart\\nagent/lib/b.dart".
 ${jsonEncode({'schemaVersion': CompactionInternalSummary.schemaVersion, 'currentGoal': 'goal being pursued now', 'latestUserRequest': 'latest user request that still requires continuation', 'successCriteria': 'observable success criteria, or none', 'constraints': 'active constraints and user preferences, or none', 'completedWork': 'completed work and verified results, or none', 'activeState': 'current state and in-progress work', 'criticalContext': 'facts that must not be lost', 'decisions': 'key decisions and rationale, or none', 'blockers': 'blockers, errors, and unresolved questions, or none', 'filesAndPaths': 'relevant files, symbols, identifiers, and external state, or none', 'pendingAsks': 'pending user asks, or none', 'remainingWork': 'remaining work and safest next action'})}
 FINAL REQUIREMENT: Do not use any tool calls; return only the final JSON object.
 '''
-        .trim();
+            .trim();
+    final extra = additionalInstructions?.trim() ?? '';
+    if (extra.isEmpty) return base;
+    // PreCompact hook output is user-configured guidance for this summary
+    // pass only. It follows the fixed rules above, which stay in force;
+    // the repeated final requirement keeps the output contract last.
+    return '$base\n\nAdditional instructions from a PreCompact hook follow. '
+        'Follow them only where they do not conflict with the fixed rules '
+        'above:\n$extra\n'
+        'FINAL REQUIREMENT: Do not use any tool calls; return only the '
+        'final JSON object.';
   }
 
   /// Test-only bounded fixture prompt. Production never reserializes history.
@@ -99,15 +144,21 @@ FINAL REQUIREMENT: Do not use any tool calls; return only the final JSON object.
     CompactionInternalSummary? previousSummary,
     int maxPromptTokens = defaultMaxPromptTokens,
     int maxPasses = 4,
+    String? additionalInstructions,
   }) {
     if (sourceMessages.isEmpty) {
       return [
-        build(sourceMessages: sourceMessages, previousSummary: previousSummary),
+        build(
+          sourceMessages: sourceMessages,
+          previousSummary: previousSummary,
+          additionalInstructions: additionalInstructions,
+        ),
       ];
     }
     final full = build(
       sourceMessages: sourceMessages,
       previousSummary: previousSummary,
+      additionalInstructions: additionalInstructions,
     );
     if (CompactionTokenEstimator.estimateText(full) <= maxPromptTokens) {
       return [full];
@@ -129,6 +180,7 @@ FINAL REQUIREMENT: Do not use any tool calls; return only the final JSON object.
             (i + chunkSize).clamp(0, sourceMessages.length),
           ),
           previousSummary: i == 0 ? previousSummary : null,
+          additionalInstructions: additionalInstructions,
         ),
       );
     }
@@ -138,9 +190,12 @@ FINAL REQUIREMENT: Do not use any tool calls; return only the final JSON object.
   static String build({
     required List<IndexedConversationMessage> sourceMessages,
     CompactionInternalSummary? previousSummary,
+    String? additionalInstructions,
   }) {
     final buffer = StringBuffer()
-      ..writeln(buildJsonInstruction())
+      ..writeln(
+        buildJsonInstruction(additionalInstructions: additionalInstructions),
+      )
       ..writeln();
     if (previousSummary != null) {
       buffer

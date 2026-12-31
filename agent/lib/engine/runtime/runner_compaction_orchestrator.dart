@@ -121,6 +121,23 @@ class RunnerCompactionOrchestrator {
 
   RunnerCompactionOrchestrator(this.host);
 
+  /// Offers the measured context use to ContextThreshold hooks at the
+  /// pre-request boundary where automatic compaction was just declined, so
+  /// a threshold entry reaches this very request. Hosts without the hook
+  /// surface (and turns with no measured pressure) skip at no cost; the
+  /// hook service itself only stats the settings documents per step.
+  Future<void> _runContextThresholdHooks(
+    RequestPressureSnapshot pressure,
+  ) async {
+    if (host is! ContextThresholdHookHost) return;
+    final window = pressure.windowTokens;
+    if (window <= 0) return;
+    final usedPercent = pressure.estimatedRequestTokens * 100 / window;
+    await (host as ContextThresholdHookHost).runContextThresholdHooks(
+      usedPercent: usedPercent,
+    );
+  }
+
   /// Records one completed compaction for the automatic-compaction cooldown.
   void noteCompactionCompleted() {
     lastCompactionCompletedAt = DateTime.now().toUtc();
@@ -610,6 +627,7 @@ class RunnerCompactionOrchestrator {
       lastPreflightPressure = pressure;
       if (!pressure.exceedsThreshold) {
         _logPressureDecision(pressure, 'below_threshold');
+        await _runContextThresholdHooks(pressure);
         return false;
       }
       final withinCooldown =
@@ -619,6 +637,7 @@ class RunnerCompactionOrchestrator {
       if (withinCooldown &&
           pressure.estimatedRequestTokens <= pressure.effectiveInputBudget) {
         _logPressureDecision(pressure, 'cooldown');
+        await _runContextThresholdHooks(pressure);
         return false;
       }
       _logPressureDecision(pressure, 'compact');

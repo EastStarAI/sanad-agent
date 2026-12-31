@@ -7,6 +7,9 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/deferred_tool_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/engine/runtime/tool_start_freeze.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 
@@ -58,7 +61,8 @@ class ControlledRestartCheckpointResult {
 /// Manages controlled daemon restart draining, safe checkpoint polling,
 /// and interrupted provider request cancellation across sessions.
 class SessionRestartCheckpointManager {
-  static const controlledRestartCheckpointTimeout = Duration(minutes: 1);
+  static const controlledRestartCheckpointTimeout = Duration(minutes: 2);
+  static const restartToolSettlementTimeout = Duration(seconds: 10);
   static const providerRestartCancellationTimeout = Duration(seconds: 5);
   static const controlledRestartCheckpointPollInterval = Duration(
     milliseconds: 25,
@@ -173,12 +177,20 @@ class SessionRestartCheckpointManager {
                 .toList(growable: false);
         final awaitingForSession =
             awaitingInteractiveTools[sessionId] ?? const <String>{};
+        // A durable answer or approval wait is left out per call: it neither
+        // blocks the restart nor joins a running sibling's cancellation.
+        final awaitingCalls = executingTools
+            .where(awaitingForSession.contains)
+            .toList(growable: false);
+        final runningTools = executingTools
+            .where((toolCallId) => !awaitingForSession.contains(toolCallId))
+            .toList(growable: false);
         final isDurableInteractiveWait =
             (item.state == SessionWorkState.running ||
                 item.state == SessionWorkState.waiting) &&
             !providerRequestInFlight &&
-            executingTools.isNotEmpty &&
-            executingTools.every(awaitingForSession.contains);
+            awaitingCalls.isNotEmpty &&
+            runningTools.isEmpty;
         if (isDurableInteractiveWait) {
           continue;
         }
@@ -192,12 +204,12 @@ class SessionRestartCheckpointManager {
                 hasValidDeferredResult(requesterToolCallId));
         if (!recognizedCheckpoint ||
             providerRequestInFlight ||
-            executingTools.isNotEmpty ||
+            runningTools.isNotEmpty ||
             !requesterCompletionSafe) {
           blockers.add(
             ControlledRestartBlocker(
               sessionId: sessionId,
-              toolCallIds: executingTools,
+              toolCallIds: runningTools,
               checkpointRecognized: recognizedCheckpoint,
               providerRequestInFlight: providerRequestInFlight,
               workItemId: item.workItemId,
@@ -216,6 +228,128 @@ class SessionRestartCheckpointManager {
       }
       await Future<void>.delayed(pollInterval);
     }
+  }
+
+  /// Stops the tools a restart freeze deadline found running and releases every
+  /// held tool start as a durable "did not run" result.
+  ///
+  /// A stopped command reports an interrupted unknown outcome, so the model
+  /// checks whether it took effect before running it again; it is never re-run.
+  /// Completes once the affected tool batches committed their results and
+  /// checkpoint, bounded by [timeout]. The requester's own session is skipped:
+  /// its batch settles only after its restart tool result returns.
+  Future<void> quiesceToolsForRestart({
+    Iterable<ControlledRestartBlocker> stopBlockers = const [],
+    String? requesterSessionId,
+    Duration timeout = restartToolSettlementTimeout,
+  }) async {
+    final stoppedBySession = <String, Set<String>>{};
+    for (final blocker in stopBlockers) {
+      for (final toolCallId in blocker.toolCallIds) {
+        await _interruptRunningToolForRestart(blocker.sessionId, toolCallId);
+        (stoppedBySession[blocker.sessionId] ??= <String>{}).add(toolCallId);
+      }
+    }
+    final durableWaitSessions = await _sessionsWithDurableWait();
+    final waits = <Future<void>>[];
+    for (final activeRun in turnExecutor.activeRuns.values.toList()) {
+      if (!turnExecutor.ownsRun(activeRun)) continue;
+      final freeze = activeRun.agentRunner.admissionGate.toolStartFreeze;
+      freeze.release(ToolStartAdmission.notRun);
+      if (activeRun.sessionId == requesterSessionId) continue;
+      if (durableWaitSessions.contains(activeRun.sessionId)) {
+        // Never wait for the parked wait itself: only the commands this
+        // restart stopped must reach their durable result before it exits.
+        final stopped = stoppedBySession[activeRun.sessionId];
+        if (stopped != null && stopped.isNotEmpty) {
+          waits.add(_waitForToolResults(activeRun.sessionId, stopped, timeout));
+        }
+        continue;
+      }
+      waits.add(freeze.waitForBatchesSettled());
+    }
+    if (waits.isEmpty || timeout <= Duration.zero) return;
+    try {
+      await Future.wait(waits).timeout(timeout);
+    } on TimeoutException {
+      _logger.warning(
+        'Restart tool settlement exceeded the deadline for ${waits.length} '
+        'session(s); continuing with the restart.',
+      );
+    }
+  }
+
+  /// Sessions whose in-flight tool batch holds a call waiting durably for an
+  /// answer or approval, so a restart leaves that wait out per call.
+  Future<Set<String>> _sessionsWithDurableWait() async {
+    final awaiting = <String, Set<String>>{};
+    for (final checkpoint in await listAwaitingSuspensions()) {
+      awaiting
+          .putIfAbsent(checkpoint.sessionId, () => <String>{})
+          .add(checkpoint.toolCallId);
+    }
+    final parked = <String>{};
+    final store = getPersistedState();
+    if (awaiting.isEmpty || store == null) return parked;
+    for (final entry in awaiting.entries) {
+      final item = store.findActiveWorkItem(entry.key);
+      if (item == null) continue;
+      final metadata = item.continuationMetadata;
+      final completed = metadata['completed_tool_results'] as Map? ?? const {};
+      final deferred = metadata['deferred_tool_results'] as Map? ?? const {};
+      final executing = List<String>.from(
+        metadata['currently_executing_tools'] as List? ?? const [],
+      );
+      if (executing.any(
+        (toolCallId) =>
+            !completed.containsKey(toolCallId) &&
+            !deferred.containsKey(toolCallId) &&
+            entry.value.contains(toolCallId),
+      )) {
+        parked.add(entry.key);
+      }
+    }
+    return parked;
+  }
+
+  /// Waits, bounded by [timeout], for [toolCallIds] to reach the durable
+  /// tool-result checkpoint of the session's active work item.
+  Future<void> _waitForToolResults(
+    String sessionId,
+    Set<String> toolCallIds,
+    Duration timeout,
+  ) async {
+    final elapsed = Stopwatch()..start();
+    while (elapsed.elapsed < timeout) {
+      final metadata =
+          getPersistedState()?.findActiveWorkItem(sessionId)
+              ?.continuationMetadata ??
+          const <String, dynamic>{};
+      final completed = metadata['completed_tool_results'] as Map? ?? const {};
+      final deferred = metadata['deferred_tool_results'] as Map? ?? const {};
+      if (toolCallIds.every(
+        (toolCallId) =>
+            completed.containsKey(toolCallId) ||
+            deferred.containsKey(toolCallId),
+      )) {
+        return;
+      }
+      await Future<void>.delayed(controlledRestartCheckpointPollInterval);
+    }
+  }
+
+  /// Cancels one running tool through the background registry, so its result
+  /// states that the command was interrupted with an unknown outcome.
+  Future<void> _interruptRunningToolForRestart(
+    String sessionId,
+    String toolCallId,
+  ) async {
+    final registry = getIt.isRegistered<ToolBackgroundRegistry>()
+        ? getIt<ToolBackgroundRegistry>()
+        : null;
+    final task = registry?.taskForToolCall(sessionId, toolCallId);
+    if (registry == null || task == null) return;
+    await registry.cancel(task.taskId, reason: RunCancellationReason.restart);
   }
 
   Future<void> interruptProviderRequestsForRestart(

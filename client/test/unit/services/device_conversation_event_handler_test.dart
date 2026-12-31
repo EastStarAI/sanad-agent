@@ -281,6 +281,46 @@ void main() {
     expect(store.isCurrentConversationProcessing, isFalse);
   });
 
+  test('stopped shows the answer text the user saw as a stopped reply', () async {
+    handler.handleIncomingEvent(
+      _envelope('thought_stream', {
+        'content': 'partial answer',
+        'session_id': 'session-1',
+        'run_id': 'run-1',
+        'model_step_id': 'step-1',
+      }),
+    );
+    handler.handleIncomingEvent(
+      _envelope('stopped', {
+        'session_id': 'session-1',
+        'run_id': 'run-1',
+        'model_step_id': 'step-1',
+        'stopped_reply': {
+          'content': 'partial answer',
+          'message_id': 'msg-stopped',
+          'turn_id': 'turn-1',
+          'run_id': 'run-1',
+          'model_step_id': 'step-1',
+          'history_status': 'active',
+          'timestamp': '2026-12-30T10:00:00Z',
+        },
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      store.currentMessages.where((event) => event.kind == EventKind.thinking),
+      isEmpty,
+      reason: 'the running stream row is replaced by the stored stopped reply',
+    );
+    final reply = store.currentMessages.last;
+    expect(reply.kind, EventKind.finalAnswer);
+    expect(reply.text, 'partial answer');
+    expect(reply.isStoppedReply, isTrue);
+    expect(reply.messageId, 'msg-stopped');
+    expect(reply.turnId, 'turn-1');
+  });
+
   test('stopped keeps the pending cards its payload names as background-owned', () {
     handler.handleIncomingEvent(
       _envelope('tool_permission_request', {

@@ -28,12 +28,14 @@ import 'session_send_admission_coordinator.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 import 'session_recovery_send_router.dart';
+import 'resume_suspended_result.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
 import 'session_restart_checkpoint_manager.dart';
 import 'session_stop_coordinator.dart';
 import 'session_metadata_resolver.dart';
 import 'session_creation_projector.dart';
+import 'conversation_hooks_gate.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_compact_admission.dart';
 import 'manual_compaction_reservation.dart';
@@ -53,14 +55,13 @@ export 'session_startup_recovery_coordinator.dart'
 export 'suspended_run.dart' show SuspendedRun;
 
 part 'session_background_wake.dart';
+part 'session_idle_send_launch.dart';
 
 class SessionRunOrchestrator implements SessionQueueProviderOverride {
   // Restart timeouts are owned by the restart checkpoint manager; the stop
   // cleanup timeout is owned by SessionStopCoordinator (a test may shorten it).
   static const controlledRestartCheckpointTimeout =
       SessionRestartCheckpointManager.controlledRestartCheckpointTimeout;
-  static const providerRestartCancellationTimeout =
-      SessionRestartCheckpointManager.providerRestartCancellationTimeout;
   static const controlledRestartCheckpointPollInterval =
       SessionRestartCheckpointManager.controlledRestartCheckpointPollInterval;
   final Duration runStopCleanupTimeout;
@@ -269,11 +270,13 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
+    String? recoveryOwnerToken,
   }) {
     _pendingSteerCommands.deleteQueuedMessage(
       sessionId: sessionId,
       targetRequestId: targetRequestId,
       commandRequestId: commandRequestId,
+      recoveryOwnerToken: recoveryOwnerToken,
     );
   }
 
@@ -632,6 +635,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     Iterable<ControlledRestartBlocker> blockers,
   ) => _restartManager.interruptProviderRequestsForRestart(blockers);
 
+  /// Stops tools a restart deadline found running; held starts report not run.
+  Future<void> quiesceToolsForRestart({
+    Iterable<ControlledRestartBlocker> stopBlockers = const [],
+    String? requesterSessionId,
+  }) => _restartManager.quiesceToolsForRestart(
+    stopBlockers: stopBlockers,
+    requesterSessionId: requesterSessionId,
+  );
+
   /// Stops all daemon-owned work before a controlled restart. Each session is
   /// stopped through [requestStop], so a subclass override still applies.
   Future<void> requestStopAll({bool preserveInteractiveWaits = false}) =>
@@ -761,13 +773,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           _steerAdmission.attachmentIdsFor(event, turnRequest);
       final steerActionable = steerRequestId != null &&
           (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty);
+      if (conversationHooksBlockedByCompaction(_compactingSessionOwners[event.sessionId], event.platformId, turnRequest)) {
+        _outcomePublisher.conversationHooksBusyRejected(event, requestId: steerRequestId);
+        return;
+      }
       if (_steerAdmission.admitAutoUnderManualOwner(
-        event: event,
-        turnRequest: turnRequest,
+        event: event, turnRequest: turnRequest,
         owner: _compactingSessionOwners[event.sessionId],
-        notice: activeRecoveryNotice,
-        draining: _controlledRestartDraining,
-        sessionManager: sessionManager,
+        notice: activeRecoveryNotice, draining: _controlledRestartDraining, sessionManager: sessionManager,
       )) {
         return;
       }
@@ -790,6 +803,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             _queueCoordinator.hasQueuedEvents(event.sessionId),
       );
       recordAdmissionTrace(trace, admissionWatch, disposition);
+      if (conversationHooksBlocked(disposition, event.platformId, turnRequest)) {
+        _outcomePublisher.conversationHooksBusyRejected(event, requestId: steerRequestId);
+        return;
+      }
       if (disposition == SessionInputDisposition.rejectSteerOnly) {
         _outcomePublisher.steerRejected(
           event: event,
@@ -1020,10 +1037,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       );
     }
 
-    final agentRunner = TurnStageTrace.runIfActive(
-      trace,
-      () => getIt<AgentRunner>(param1: event.sessionId),
-    );
     final receivedAt = DateTime.now();
     final liveTurnRequest = turnRequest.copyWith(
       metadata: {
@@ -1031,29 +1044,22 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         'received_at': receivedAt.toUtc().toIso8601String(),
       },
     );
-    await _sendAdmission.admitImmediate(
+    await _launchIdleSend(
       event: event,
-      request: liveTurnRequest,
+      turnRequest: liveTurnRequest,
       receivedAt: receivedAt,
       trace: trace,
-      startTurn: (workItemId) => TurnStageTrace.runIfActive(
-        trace,
-        () => _runTurn(
-          event: event,
-          turnRequest: liveTurnRequest,
-          agentRunner: agentRunner,
-          workItemId: workItemId,
-        ),
-      ),
     );
   }
 
   Future<void> _runTurn({
     required GatewayEvent event,
     required AgentTurnRequest turnRequest,
-    required AgentRunner agentRunner,
+    AgentRunner? agentRunner,
     bool isResume = false,
     String? workItemId,
+    String? runId,
+    Message? precommittedRoot,
   }) async {
     await _turnExecutor.runTurn(
       event: event,
@@ -1061,6 +1067,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       agentRunner: agentRunner,
       isResume: isResume,
       workItemId: workItemId,
+      turnRunId: runId,
+      precommittedRoot: precommittedRoot,
       onRecoveryRequired: _handleRecoveryRequired,
       onTurnComplete: () => _notifyTurnComplete(event.sessionId),
       onTurnClosed: () => _notifyTurnClosed(event.sessionId),
@@ -1263,12 +1271,4 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _turnExecutor.activeRuns.clear();
     _responseController.close();
   }
-}
-
-enum ResumeSuspendedResult {
-  claimed,
-  alreadyResuming,
-  missing,
-  restartDraining,
-  unsafeCheckpoint,
 }

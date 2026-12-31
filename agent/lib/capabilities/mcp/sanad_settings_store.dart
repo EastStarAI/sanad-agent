@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 
+import 'mcp_runtime_support.dart';
 import 'mcp_secret_store.dart';
 import 'mcp_server_config.dart';
 import 'workspace_settings_home.dart';
@@ -61,8 +62,11 @@ class SanadSettingsStore {
   Future<Map<String, dynamic>> readUserMcpConfigDocument() =>
       _readAndMigrateMcpDocument(_userConnectorDocument());
 
-  Future<void> saveUserMcpConfigDocument(Map<String, dynamic> document) =>
-      _userConnectorDocument().write(document);
+  Future<void> saveUserMcpConfigDocument(Map<String, dynamic> document) async {
+    await _userConnectorDocument().write(
+      await _vaultDocumentSecretArguments(document),
+    );
+  }
 
   Future<Map<String, dynamic>> readWorkspaceMcpConfigDocument(
     String workspacePath,
@@ -76,10 +80,94 @@ class SanadSettingsStore {
   Future<void> saveWorkspaceMcpConfigDocument(
     String workspacePath,
     Map<String, dynamic> document,
-  ) => _workspaceDocument(
-    workspacePath,
-    WorkspaceSettingsHome.connectorDocumentName,
-  ).write(document);
+  ) async {
+    await _workspaceDocument(
+      workspacePath,
+      WorkspaceSettingsHome.connectorDocumentName,
+    ).write(await _vaultDocumentSecretArguments(document));
+  }
+
+  /// The document with every recognised secret argument vaulted, so no
+  /// plain value reaches the file, a temporary file, or a copy of it. The
+  /// same owner-respecting vaulting the read migration applies makes the
+  /// first write already redacted; legacy plaintext is migrated on read
+  /// exactly as before.
+  Future<Map<String, dynamic>> _vaultDocumentSecretArguments(
+    Map<String, dynamic> document,
+  ) async {
+    final rootKey = document.containsKey('mcpServers')
+        ? 'mcpServers'
+        : document.containsKey('mcp_servers')
+        ? 'mcp_servers'
+        : null;
+    if (rootKey == null) return document;
+    final root = document[rootKey];
+    if (root is! Map) return document;
+    final servers = <String, dynamic>{};
+    for (final entry in root.entries) {
+      if (entry.value is! Map) {
+        servers[entry.key.toString()] = entry.value;
+        continue;
+      }
+      final server = Map<String, dynamic>.from(entry.value as Map);
+      await _vaultSecretArguments(server);
+      servers[entry.key.toString()] = server;
+    }
+    return {...document, rootKey: servers};
+  }
+
+  /// Vaults the recognised secret-flag values of one server entry in
+  /// place, honouring inline ownership: a token owned by its own inline
+  /// flag is never consumed as the value of a bare flag before it.
+  Future<bool> _vaultSecretArguments(Map<String, dynamic> server) async {
+    var changed = false;
+    final args = _stringList(server['args']).toList(growable: false);
+    final secretArgs = _indexedStringMap(server['secretArgs']);
+    for (var index = 0; index < args.length; index++) {
+      final token = args[index];
+      final eq = token.indexOf('=');
+      final flag = (eq < 0 ? token : token.substring(0, eq)).toLowerCase();
+      if (!mcpSecretArgumentFlags.contains(flag)) continue;
+      if (eq >= 0) {
+        final rawValue = token.substring(eq + 1);
+        if (rawValue.isEmpty ||
+            rawValue == '<secret>' ||
+            McpSecretStore.isReference(rawValue)) {
+          continue;
+        }
+        secretArgs[index] = await _secrets.put(
+          rawValue,
+          existingRef: secretArgs[index],
+        );
+        args[index] = '${token.substring(0, eq)}=<secret>';
+        changed = true;
+        continue;
+      }
+      if (index + 1 >= args.length) continue;
+      final valueIndex = index + 1;
+      if (ownsMcpArgumentValue(args[valueIndex])) continue;
+      final rawValue = args[valueIndex];
+      if (rawValue.isEmpty ||
+          rawValue == '<secret>' ||
+          McpSecretStore.isReference(rawValue)) {
+        continue;
+      }
+      secretArgs[valueIndex] = await _secrets.put(
+        rawValue,
+        existingRef: secretArgs[valueIndex],
+      );
+      args[valueIndex] = '<secret>';
+      changed = true;
+    }
+    if (args.isNotEmpty) server['args'] = args;
+    if (secretArgs.isNotEmpty) {
+      server['secretArgs'] = {
+        for (final item in secretArgs.entries)
+          item.key.toString(): item.value,
+      };
+    }
+    return changed;
+  }
 
   /// The agent-level settings document at the root of the Agent Home.
   ///
@@ -352,7 +440,11 @@ class SanadSettingsStore {
       if (value == null) {
         throw StateError('MCP secret argument ${entry.key} is unavailable.');
       }
-      resolved[entry.key] = value;
+      final token = resolved[entry.key];
+      final eq = token.indexOf('=');
+      resolved[entry.key] = eq > 0 && token.startsWith('-')
+          ? '${token.substring(0, eq + 1)}$value'
+          : value;
     }
     return resolved;
   }
@@ -471,31 +563,7 @@ class SanadSettingsStore {
       }
       if (secretEnv.isNotEmpty) server['secretEnv'] = secretEnv;
 
-      final args = _stringList(server['args']).toList(growable: false);
-      final secretArgs = _indexedStringMap(server['secretArgs']);
-      for (var index = 0; index < args.length - 1; index++) {
-        if (!_secretArgumentFlags.contains(args[index].toLowerCase())) continue;
-        final valueIndex = index + 1;
-        final rawValue = args[valueIndex];
-        if (rawValue.isEmpty ||
-            rawValue == '<secret>' ||
-            McpSecretStore.isReference(rawValue)) {
-          continue;
-        }
-        secretArgs[valueIndex] = await _secrets.put(
-          rawValue,
-          existingRef: secretArgs[valueIndex],
-        );
-        args[valueIndex] = '<secret>';
-        changed = true;
-      }
-      if (args.isNotEmpty) server['args'] = args;
-      if (secretArgs.isNotEmpty) {
-        server['secretArgs'] = {
-          for (final item in secretArgs.entries)
-            item.key.toString(): item.value,
-        };
-      }
+      if (await _vaultSecretArguments(server)) changed = true;
 
       migrated[entry.key.toString()] = server;
     }
@@ -615,18 +683,6 @@ class SanadSettingsStore {
     }
     return result;
   }
-
-  static const _secretArgumentFlags = {
-    '--api-key',
-    '--apikey',
-    '--api_key',
-    '--token',
-    '--access-token',
-    '--access_token',
-    '--client-secret',
-    '--client_secret',
-    '--password',
-  };
 
   static final RegExp _likelySecretKey = RegExp(
     r'(token|secret|password|passwd|api[_-]?key|credential)',

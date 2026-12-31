@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_process
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/stores/background_task_summary_store.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_connection_epoch.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
@@ -21,30 +22,13 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_route_registry.dart';
+import 'package:sanad_client/features/conversations/domain/stores/retained_session_history.dart';
 
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/domain/stores/stream_delta_order_gate.dart';
-
-class _RetainedSessionHistory {
-  final List<CanonicalEvent> messages;
-  final bool hasMore;
-  final String? nextCursor;
-  final bool hasNewer;
-  final String? nextNewerCursor;
-  final int? displayedHistoryGeneration;
-
-  const _RetainedSessionHistory({
-    required this.messages,
-    required this.hasMore,
-    required this.nextCursor,
-    required this.hasNewer,
-    required this.nextNewerCursor,
-    required this.displayedHistoryGeneration,
-  });
-}
 
 class DeviceConversationStore {
   static const int _maxRetainedSessionHistories = 2;
@@ -79,6 +63,10 @@ class DeviceConversationStore {
   final PendingSuspendedRequestRegistry _pendingSuspendedRegistry = PendingSuspendedRequestRegistry();
   late final PendingCardLifecycle _pendingCards = PendingCardLifecycle(_pendingSuspendedRegistry);
   final BackgroundTaskSummaryStore backgroundTaskSummaries = BackgroundTaskSummaryStore();
+  late final ConversationConnectionEpoch _connectionEpoch = ConversationConnectionEpoch(
+    summaries: backgroundTaskSummaries,
+    executions: _executionRegistry,
+  );
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
   late final PendingSteerProjection _pendingSteerProjection = PendingSteerProjection(
@@ -97,8 +85,8 @@ class DeviceConversationStore {
   /// from disk has no proven provenance, so it reads as unknown and must be
   /// revalidated before any row is retained across a reconcile.
   int? _displayedHistoryGeneration;
-  final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
-      LinkedHashMap<String, _RetainedSessionHistory>();
+  final LinkedHashMap<String, RetainedSessionHistory> _retainedSessionHistories =
+      LinkedHashMap<String, RetainedSessionHistory>();
 
   /// The live-only typed refusals each session retains in its timeline.
   final RefusedTurnRetention _refusedTurns = RefusedTurnRetention();
@@ -248,8 +236,25 @@ class DeviceConversationStore {
 
   /// Applies one session's Agent-reported background counts, from a
   /// `sessions_list` row or a `session.background_tasks_changed` event.
-  void applyBackgroundTaskSummary(String sessionId, dynamic raw) {
-    if (backgroundTaskSummaries.apply(sessionId, raw)) _emitAttention();
+  void applyBackgroundTaskSummary(String sessionId, dynamic raw, {bool notify = true}) {
+    if (backgroundTaskSummaries.apply(sessionId, raw, notify: notify)) _emitAttention();
+  }
+
+  /// Marks counts and execution snapshots from the previous connection epoch
+  /// stale without clearing them; the next authoritative reply settles them.
+  void markConnectionChanged() => _connectionEpoch.markConnectionChanged();
+
+  /// Clears stale-epoch state for sessions a full list reply did not name,
+  /// keeping the open conversation until its own tail reply arrives.
+  void clearStaleSessionStateNotIn(Iterable<String> listedSessionIds) {
+    final keep = {...listedSessionIds, if (_currentSessionId case final id?) id};
+    final cleared = _connectionEpoch.clearStaleExcept(keep);
+    if (cleared.executions) {
+      final before = processingSnapshot;
+      _syncProcessingProjection();
+      _emitProcessingIfChanged(before);
+    }
+    if (cleared.summaries || cleared.executions) _emitAttention();
   }
 
   /// Drops loaded pending-ask snapshots so only a fresh authoritative reply can
@@ -299,7 +304,7 @@ class DeviceConversationStore {
       return;
     }
     _retainedSessionHistories.remove(sessionId);
-    _retainedSessionHistories[sessionId] = _RetainedSessionHistory(
+    _retainedSessionHistories[sessionId] = RetainedSessionHistory(
       messages: List<CanonicalEvent>.from(_conversation.events),
       hasMore: _historyHasMore,
       nextCursor: _historyNextCursor,
@@ -786,12 +791,15 @@ class DeviceConversationStore {
     ExecutionApplySource source = ExecutionApplySource.hydration,
     int? pendingStateSeq,
     Iterable<CanonicalEvent>? pendingAuthorityEvents,
+    bool applyExecution = true,
   }) {
-    final executionPayload = payload['execution_snapshot'];
-    hydrateExecutionSnapshot(
-      executionPayload is Map ? Map<String, dynamic>.from(executionPayload) : null,
-      sessionId: sessionId, source: source,
-    );
+    if (applyExecution) {
+      final executionPayload = payload['execution_snapshot'];
+      hydrateExecutionSnapshot(
+        executionPayload is Map ? Map<String, dynamic>.from(executionPayload) : null,
+        sessionId: sessionId, source: source,
+      );
+    }
 
     final rawRoute = payload['route_snapshot'];
     final routePayload = rawRoute is Map

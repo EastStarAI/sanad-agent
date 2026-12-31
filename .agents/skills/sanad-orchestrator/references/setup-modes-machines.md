@@ -4,7 +4,7 @@ Read on demand when creating or restructuring the private coordinator checklist,
 
 ## Private checklist
 
-The coordinator keeps one private checklist outside the public repository. Generic standing rules live in `sanad-orchestrator` and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it". Owner-changeable operating choices (for example the plan merge method) live in the checklist's Decisions in force; a permanent generic rule lives in this skill, and a decision is never moved into the skill (D54). The owner's language and reply preferences (for example replying in Arabic) live in the checklist's user section.
+The coordinator keeps one private checklist outside the public repository. Generic standing rules live in `sanad-orchestrator` and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it". Owner-changeable operating choices (for example the plan merge method) live in the checklist's Decisions in force; a permanent generic rule lives in this skill, and a decision is never moved into the skill (D54). The owner's language and reply preferences (for example replying in Arabic) live in the checklist's user section. The checklist may point to a second local file of rarely needed machine facts, read on demand.
 
 ## Work-state modes
 
@@ -14,6 +14,14 @@ Read the mode as directed in the [skill intro](../SKILL.md).
 - In `local` mode it keeps both: active tasks, the queue, owner waits, and work decisions live in the checklist, and task detail lives in the local work-items folder.
 
 The owner's two commands are the same in both modes: update the checklist before compaction, and read `../SKILL.md` and the checklist after it. In `local` mode only the tracker operations of `../SKILL.md` §2 are substituted through the mapping in `sanad-planner` ("Work-state mode"); its rules still hold, and that mapping owns the switch between modes.
+
+## Fallback account contract
+
+For a shared account or no assignees, use own-tag cards and a final `Role — TAG` comment line, nothing after. Use the registry machine code (4 uppercase chars), `-`, then `PLNR` or `CRD1`. The watcher matches case-insensitively, skips signed comments and wakes on unsigned owner comments on your cards.
+
+## Watcher setup
+
+In `tracker`, the checklist command starts the push watcher (webhook → raw inbox → local filter). No polling or login autostart. Start its guard; restart both if either ends (`delegate-task-supervisor`). Catch up once on start; read the watcher summary.
 
 ## Several machines
 

@@ -319,6 +319,27 @@ void main() {
     expect(find.text('Search indexed documents'), findsOneWidget);
   });
 
+  testWidgets(
+    'an expanded card keeps its tools after a reload whose snapshot '
+    'carries no server ids',
+    (tester) async {
+      localSocket.omitIds = true;
+      await pumpManagement(tester);
+      await expandServer(tester);
+      expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(1));
+      expect(find.text('search'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Disable tool search'));
+      await _pumpFrames(tester);
+
+      expect(localSocket.commandsNamed('save_mcp_server'), hasLength(1));
+      expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(2));
+      expect(find.text('search'), findsOneWidget);
+      expect(find.text('Search indexed documents'), findsOneWidget);
+      expect(find.text('0 tools'), findsNothing);
+    },
+  );
+
   testWidgets('card, expansion, server toggle, and tools expose semantics', (
     tester,
   ) async {
@@ -381,6 +402,7 @@ Future<void> _pumpFrames(WidgetTester tester) async {
 
 class _McpManagementSocket extends FakeSanadSocketService {
   bool inspectError = false;
+  bool omitIds = false;
 
   List<Map<String, dynamic>> commandsNamed(String command) =>
       capturedCommands.where((entry) => entry['command'] == command).toList(growable: false);
@@ -443,6 +465,7 @@ class _McpManagementSocket extends FakeSanadSocketService {
     if (command == 'list_mcp_servers' || command == 'save_mcp_server' || command == 'save_advanced_mcp_server') {
       return _snapshotPayload(
         workspaceId: request['workspace_id']?.toString(),
+        omitIds: omitIds,
       );
     }
     if (command == 'inspect_mcp_server') {
@@ -499,12 +522,15 @@ class _McpManagementSocket extends FakeSanadSocketService {
   }
 }
 
-Map<String, dynamic> _snapshotPayload({String? workspaceId}) {
+Map<String, dynamic> _snapshotPayload({
+  String? workspaceId,
+  bool omitIds = false,
+}) {
   final deviceEntry = {
     'name': 'demo-server',
     'source': 'global',
     'config': {
-      'id': 'device-server',
+      if (!omitIds) 'id': 'device-server',
       'name': 'demo-server',
       'url': 'https://example.test/mcp',
       'authType': 'bearer',
@@ -516,7 +542,7 @@ Map<String, dynamic> _snapshotPayload({String? workspaceId}) {
     'source': 'workspace',
     'workspace_id': '/workspace',
     'config': {
-      'id': 'workspace-server',
+      if (!omitIds) 'id': 'workspace-server',
       'name': 'demo-server',
       'url': 'https://workspace.example.test/mcp',
     },

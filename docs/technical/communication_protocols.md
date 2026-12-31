@@ -595,8 +595,18 @@ runtime mints one `event_id` before GatewayManager fan-out, and local and cloud
 copies retain that same identity and payload.
 
 A tail or anchored `session_history` contains `execution_snapshot`; an `older`
-page intentionally omits all runtime-only projections. Every row in a paginated
-`sessions_list` contains its own `execution_snapshot`. A session with no
+page intentionally omits all runtime-only projections. The same runtime-state
+reply also carries `background_tasks`, using the same summary shape and parser
+as a `sessions_list` row (`running`, `awaiting`, optional
+`awaiting_tool_call_ids`). A current Agent always includes both counts on that
+reply, including `{running: 0, awaiting: 0}` when no task remains live, so an
+open conversation outside the first list page settles without a third request.
+An older Agent omits the field and the Client leaves its retained summary
+unchanged. The Client applies the reply summary only in its connection epoch
+and only when no newer summary was applied since the request started. The Agent
+reads only live task statuses and tool-call IDs through the session/status index;
+older and newer cursor pages do not run that lookup.
+Every row in a paginated `sessions_list` contains its own `execution_snapshot`. A session with no
 persisted snapshot row is represented explicitly as `idle/revision=0`, with
 null work/request identities and the Unix epoch as its stable virtual timestamp.
 Missing terminal, in-flight, or runtime-notice events must not be interpreted as
@@ -1024,8 +1034,27 @@ pending -> recovered
   session's persisted draft (deduping by request id across restart), works while
   another conversation or no conversation is selected, updates only the target
   persisted draft, and never mutates the currently selected composer. Recovery
-  restores text only; additional attachment descriptors are informational and
-  never restore files to the composer or re-admit them.
+  additionally publishes the outcome's staged `attachments` once to the target
+  session's composer scope through the existing attachment admission; a file
+  that cannot be read stays named there and is never sent.
+
+- `session.queued_message_delete` uses the same recovery path: current Clients
+  send the additive optional `recovery_owner_token` after flushing a persisted
+  owner marker, and only a still-queued ordinary message deleted with a
+  non-empty token persists, in the same transaction that cancels it, a
+  `pending_delete` outcome whose single `queued` item carries the deleted text
+  and additive staged `attachments` metadata; after commit the daemon publishes
+  `session.queued_message_delete_result` and then `session.stop_draft_recovery`,
+  so the owning Client restores the text and files to that session's draft
+  exactly once and acknowledges by token. A message that already began running
+  answers `already_processed` and restores nothing, an already-removed message
+  answers `already_removed`, already-promoted batch work captures nothing, and
+  a token-less delete from an older Client deletes as before with no outcome,
+  while an older daemon ignores the unknown token field and deletes as before.
+  A current Client merges an owned recovery with the shown session's current
+  editor text (including edits still inside its debounced draft save) before
+  acknowledging, and its draft saves preserve the recovery owner markers, so
+  typed text and recovered text/files land together exactly once.
 
 #### Atomic send-now promotion (Plan 566)
 
@@ -1181,15 +1210,27 @@ cancels their non-terminal promoted work item and releases the batch's
 they stay visible history rather than returning to the composer.
 
 Every recovery item may carry an additive `attachments` array describing the
-still-staged files of its admission (`attachment_id`, `safe_name`, `mime_type`,
-`kind`, `byte_size`) ordered by `created_at` then `attachment_id`; text-only
-items omit the field. Stop, `pending_delete`, and `daemon_restart` outcomes
-include those descriptors for pending and queued inputs, and recovered pending
-rows keep their `attachment_ids` across `recovered`. Recovery snapshots never
-claim staged rows, never resend input, restore text only to the owning target
-draft, and never restore attachment files to the composer; older clients safely
-ignore the additive field. One-use recovery grants and composer restored-file
-previews remain a separate follow-up.
+still-staged files of its admission (`attachment_id`, `media_id`, `sha256`,
+`safe_name`, `mime_type`, `kind`, `byte_size`) ordered by `created_at` then
+`attachment_id`; text-only items omit the field. Stop, `pending_delete`, and
+`daemon_restart` outcomes include those descriptors for pending and queued
+inputs, and recovered pending rows keep their `attachment_ids` across
+`recovered`. The `media_id` and `sha256` are the staged row's public media
+identity and digest, emitted only while the Agent's `AttachmentStore` still
+finds the stored payload (a payload removed at a restart leaves the named
+descriptor without media identity, so no doomed media read is sent); the owning
+client reads the same bytes back through the existing attachment media route
+and re-admits them with the next message; no new Client/Agent request is
+introduced. Recovery never claims staged rows and never resends input; the
+owning client checks attachment policy and content duplicates from the
+descriptor before reading any bytes, restores the recovered files beside the
+recovered text (append only, content-deduplicated, original order), keeps a
+file that is not taken or whose bytes can no longer be read named in its own
+composer scope as unavailable (visible when the user returns to that
+conversation) instead of dropping it, cancels an in-flight read when the draft
+is discarded or the conversation deleted, and explains on Send and Enter that
+an unavailable file must be removed before sending. Older clients safely ignore
+the additive field.
 
 The originating client prepends the recovered text to the existing draft once,
 without auto-send or extra blank lines, persists the session draft first, and
@@ -1262,6 +1303,18 @@ Only the direct response to the winning connection contains them. An
 unacknowledged `pending_delete` or `user_stop` outcome returned by history
 carries its item text and never the owner token; only the Client whose
 persisted marker matches the request id and token applies and acknowledges it.
+
+An outside stop — CLI stop, `session.turn_replay` Retry/Edit, or
+`session.runtime_stop` — has no initiating Client owner token. It captures the
+same pre-barrier pending steers and queued work keyed by its stop command
+request id as a `daemon_restart` outcome with `claim_required = true`, and the
+claim flow above applies unchanged: an open Client claims it at once, a closed
+Client claims it after the next history hydration, and a stop with nothing to
+return writes no outcome or event. Mixed queued messages and pending steers
+are returned in receipt order. A Retry/Edit replay still replaces its targeted
+turn as before; recovered items return to the composer draft and never join
+the replacement. A Client Stop carrying `recovery_owner_token` remains
+`user_stop`.
 
 ### 4.6. Refused and blocked sends
 
@@ -1542,20 +1595,27 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
     and its delivered answer names the stored fields, never what the user typed.
 - **Live counts signal (Agent → Client, Task 927):** every committed change to a
   session's `background_tool_tasks` rows (a task moves, waits, resumes, ends, is
-  cancelled or is removed) publishes, only when the counts changed, one
+  cancelled or is removed) publishes, only when the summary changed, one
   `session.background_tasks_changed` event on the same family channel as the conversation's
   other events:
   ```json
-  {"session_id": "uuid", "background_tasks": {"running": 1, "awaiting": 0}}
+  {"session_id": "uuid", "background_tasks": {"running": 1, "awaiting": 1,
+   "awaiting_tool_call_ids": ["call-1"]}}
   ```
   It always carries both counts, so the last task ending publishes
   `{"running": 0, "awaiting": 0}` and the Client clears the count; a deadline,
-  fingerprint or `delivered` rewrite changes no count and publishes nothing.
+  fingerprint or `delivered` rewrite changes no summary and publishes nothing.
+  `awaiting_tool_call_ids` is additive and present only when an awaiting task
+  has a non-empty `tool_call_id`; it carries the Agent's task identity so the
+  Client can match a held waiting card whose history row is outside the loaded
+  window. The publisher records a summary for deduplication only after the
+  family event hand-over succeeds; a failed hand-over propagates and the next
+  session change republishes it, with no timer.
   An older Client ignores the event rather than treating it as conversation activity.
 - **`sessions_list` rows (Task 927):** each session row carries the same
-  `background_tasks` summary, read in one query for the whole page, and omits
-  the field when both counts are zero, so a session with no background task
-  answers exactly as before.
+  `background_tasks` summary (including `awaiting_tool_call_ids`), read in one
+  query for the whole page, and omits the field when both counts are zero, so a
+  session with no background task answers exactly as before.
 
 ## 5. Runtime-Owned Suspension Flow (Permissions & Ask User)
 
@@ -1704,6 +1764,8 @@ A model step begins before each LLM invocation. Deltas merge only within that st
 
 `tool_use` also carries the `model_step_id` that produced the call and closes that thought projection as completed. An active-run `stopped` event carries `run_id + model_step_id`, plus `kept_request_ids` when it keeps the cards of background-owned calls; the client removes only that unfinished projection. Recovery-only Stop may omit `model_step_id` and must preserve every stored thought because it has no active model projection to cancel.
 
+A user's Stop also keeps the part of the answer already shown: the Agent stores it as one assistant message marked `stopped: true` and names that row in the same `stopped` payload as `stopped_reply` (its `content` plus the row's `message_id`, `turn_id`, `run_id`, `model_step_id`, and `timestamp`). The Client renders those fields as a stopped `final_answer` row, and `get_session_history` projects the same stored row as `final_answer` carrying `metadata: {stopped: true}`. An older Client ignores the additive field and shows the text as an ordinary reply, and an older Agent sends no field so the row keeps its previous shape.
+
 A terminal `tool_result` is published only after its durable owner transaction
 commits. In addition to `completed`, `failed`, and explicit user `cancelled`, a
 shell may end as `timed_out` or `interrupted`. Live delivery and
@@ -1816,12 +1878,29 @@ either transport receives them through the path it already uses.
 | `notification.dispatch` | One step of the delivery policy: raise (or re-address) the notification. |
 | `notification.withdraw` | The ask is over: remove the notification wherever it is shown. |
 
-Dedupe is **not** on the envelope `event_id`. An ask is escalated by a second
-dispatch, so each step is its own canonical event; the notification identity is
-`payload.notification.event_id`, which is the canonical `event_id` of the
-`tool_permission_request` that raised the ask and is therefore stable across
-local, cloud, and push copies. A Client shows one notification per
-`notification.event_id` and replaces it in place on a later step.
+Dedupe is **not** on the envelope `event_id`. A notification is escalated by a
+second dispatch, so each step is its own canonical event; the notification
+identity is `payload.notification.event_id`, which is the canonical `event_id`
+of the `tool_permission_request` that raised an ask, or a deterministic id for
+a finished-work notification, and is therefore stable across local, cloud, and
+push copies. A Client shows one notification per `notification.event_id` on
+that device: a later step carrying the same identity (the 90-second escalation
+reaching the origin device, or a replay after a restart) is a duplicate and
+does not raise another banner or sound. Asks keep their Allow/Deny actions.
+
+There is no standalone opened command. Explicit foreground navigation carries
+one optional `conversation_opened: true` field on the `get_session_history`
+request that is sent anyway, and travels that request's existing authorised
+path. Pagination, background refresh, and reconnect reads never carry it.
+When a conversation becomes visible again with no history read (a window
+focus/restore), the Client sends the smallest existing history request
+(`limit: 1`, still `get_session_history`) with the same field, and only when
+that Client already knows a pending result for the conversation; otherwise it
+sends nothing and never reconnects just to send it. An older Agent ignores
+the additive field; an older Client sends unmarked reads, which never cancel
+a result and are never an error. The Agent cancels the result escalation
+timers for that conversation and withdraws its result notifications; an open
+conversation never withdraws or cancels an ask (§7.5, §7.9).
 
 ### 7.2 Payload
 
@@ -1899,23 +1978,79 @@ A withdrawal carries no copy:
 ### 7.3 Kinds and urgency
 
 Kinds are Agent-owned; `urgency` is an attribute of a kind, not a second
-taxonomy. Every kind defaults to `high`: banner and sound, no kind silent. A
-user lowers an individual kind; the product default does not.
+taxonomy. The taxonomy has exactly six kinds in Settings order:
 
-| Kind | Meaning |
-|---|---|
-| `permission_request` | The run is blocked on an execution decision. |
-| `user_question` | The run is blocked on an answer or a requested form. |
-| `blocked` | The session cannot proceed without human intervention. |
-| `failed` | The run ended in a final failure. |
-| `completed` | The requested result exists. |
-| `background_task_done` | A background task or terminal command finished. |
-| `scheduled_result` | A scheduled run produced a result. |
-| `provider_quota` | The selected provider is exhausted or rate-limited. |
+| Kind | Meaning | Product default |
+|---|---|---|
+| `permission_request` | The run is blocked on an execution decision. | On, `high` |
+| `user_question` | The run is blocked on an answer or a requested secret/form. | On, `high` |
+| `completed` | A turn reached its final reply and no queued, running, or pending work continues. | On, `high` |
+| `failed` | The run ended in a terminal error or exhausted provider limit. | On, `high` |
+| `scheduled_result` | A scheduled run ended normally. | On, `high` |
+| `background_task_done` | One background task settled while other work continues. | **Off**, `high` when enabled |
 
-`connection_lost` and `auth_required` exist in the same vocabulary and are
-**Client-owned**: a Client raises them locally for a condition only it can
-observe, and they never traverse the relay.
+Every enabled kind defaults to `high`: banner and sound. A user lowers an
+individual kind; the product default does not. `background_task_done` is the
+exception at the enable level: it is off by default on both the Agent and the
+Client, so an unregistered or older Client that never declares it receives
+none, and a user must opt in explicitly.
+
+No kind is Client-owned. The retired `blocked` and `provider_quota` tokens fold
+into `failed`; the retired Client-only `connection_lost` and `auth_required`
+kinds are removed from the taxonomy, Settings, and copy.
+
+**What never notifies.** A turn stopped by the user (Stop), a `sanad run` CLI
+turn, and a sub-agent delegated inside a turn never notify. A scheduled turn
+notifies only through its own run decision (below), never as ordinary
+`completed`. `completed` is emitted only when no queued
+work, active turn, running background task, or pending background delivery
+remains; a `background_task_done` is emitted only while work continues and is
+not emitted when the user stopped the task. A command started in the
+background or moved there still counts as running background work for
+`completed` even though it holds no queue, so while a never-ending command (a
+development server) runs, replies of that conversation raise no "work
+finished" notification. A conversation muted by its
+per-conversation switch (§7.13) produces no instruction and no timer. A visible
+conversation suppresses the banner locally on the device showing it, but never
+affects another device or the escalation.
+
+The exclusions travel with the work, not with the surface that happens to
+finish it. One attribution value — who started the work (user, `sanad run`
+CLI, or scheduled) and whether it may notify — is resolved when the turn
+starts and carried by the run's cancellation scope into every background
+task the turn moves, its durable `background_tool_tasks` record, the
+settlement announcement, and the wake turn a settled task starts. A CLI or
+scheduled origin therefore stays excluded at settlement and at the wake
+reply, including after a restart restores the task. `background_task_done`
+addresses only devices that explicitly opted into the kind at every step —
+the origin step, the escalation step, and an origin-less dispatch alike; an
+unregistered, older, or defaulted device is never addressed for it. A
+scheduled run that the user stops produces no notification and no failure
+accounting; a run that leaves a background task notifies exactly once, from
+its final outcome when that task settles. Re-delivery after a daemon restart
+never announces again: replayed settlements and wakes carry the silenced
+attribution, while the durable cancel reason still marks a user stop.
+
+A scheduled run's end is decided, not observed. The attribution carries the
+exact schedule run id stamped at dispatch, and the run's result is the
+outcome of the LAST turn carrying that id — the run's own turn or the wake
+turn of its background task. That turn answered: `scheduled_result`, even
+when a background command failed before it (the reply itself reports it).
+That turn ended by an error, or its work could not start: `failed`. There is
+no task-state-to-kind mapping: a task's status never decides the kind, it
+only answers whether work of the run is still open — an undelivered task of
+the exact run defers the decision to the next carrying turn. Scoping by run
+id keeps two runs in one conversation independent. A dispatch that throws
+before any turn exists (including a workspace that is gone before work can
+start) terminalizes the run as `failed` through the same finish path. When a
+task's result is read inside another turn instead of its own wake — or
+inside a queued turn, or after the user stopped the task — no turn carries
+the run id again, so the run closes silently as succeeded and never stays
+running. After a restart between a task's end and its wake, the run is still
+open while a stored task or pending wake carries its id, startup recovery
+never closes such a run as interrupted, and the wake decides exactly once; a
+run with nothing open cut by the restart keeps the interrupted behaviour,
+and a run already terminal before the restart never announces again.
 
 ### 7.4 Locale registration and copy
 
@@ -1951,9 +2086,15 @@ facts through `origin_client` before a cloud Client's locale or
 `notification_capable: false` has any effect.
 
 Client localization keys that carry the same sentences are named
-`notification<Kind><Title|Body>` and `notificationAction<Label>`. The Agent copy
-parity test asserts that the two key sets and their placeholders agree, and
-records the keys the Client has not authored yet.
+`notification<Kind><Title|Body>` and `notificationAction<Label>`. The six kinds
+author `notificationPermissionRequestTitle/Body`,
+`notificationUserQuestionTitle/Body`, `notificationCompletedTitle/Body`,
+`notificationFailedTitle/Body`, `notificationScheduledResultTitle/Body`, and
+`notificationBackgroundTaskDoneTitle/Body`; the actions author
+`notificationActionAllowOnce`, `notificationActionAllowSession`,
+`notificationActionDeny`, `notificationActionAnswer`, and
+`notificationActionOpen`. The Agent copy parity test asserts that the two key
+sets and their placeholders agree; retired kinds have no copy keys.
 
 ### 7.5 Delivery policy
 
@@ -1964,29 +2105,39 @@ records the keys the Client has not authored yet.
 2. **Origin first.** If that instance is provably attached and can notify, send
    one `notification.dispatch` with `step: "origin"` and
    `target: { scope: "client_instance" }`, then arm exactly one escalation timer
-   keyed by `session_id + request_id`.
+   keyed by `session_id + request_id`. Asks and finished-work notifications share
+   this delivery path.
 3. **Immediate fan-out.** If the origin is missing, belongs to another platform
    family (the standalone CLI, Telegram, WhatsApp, a scheduled run), declared
    itself unable to notify, or is attached by no route, send one dispatch with
    `step: "immediate"` and `target: { scope: "account" }` and arm no timer.
 4. **Escalation.** After 90 seconds the timer sends one dispatch with
    `step: "escalation"` and `target: { scope: "account" }`, including the origin.
-   A second escalation for the same ask never happens.
-5. **Cancellation.** Resolution, or a request ending by cancel, timeout, or
-   conversation deletion, cancels the timer and sends `notification.withdraw`
-   once. A terminal session state (`idle` or `stopping`) withdraws only asks
-   whose request is no longer open: a question, permission, or secret moved to
-   the background keeps its durable `awaiting_permission` checkpoint, so turn
-   end, Stop of the turn, or a new turn neither cancels its timer nor withdraws
-   its notification, and the 90-second escalation still arrives once. Its own
-   answer, cancel, timeout, or conversation deletion withdraws it, including
-   after an Agent restart where the request is restored from its checkpoint;
-   that withdrawal uses the request's real kind (`user_question` for a question
-   or secret, `permission_request` for a permission). A database error while
-   looking up whether a request is still open logs one line and keeps that ask
-   instead of breaking the snapshot listener.
-   Nothing is dispatched after a resolution, even if a late creation arrives
-   for the same ask.
+   A second escalation for the same identity never happens.
+5. **Cancellation.** For an ask, resolution, or a request ending by cancel,
+   timeout, or conversation deletion, cancels the timer and sends
+   `notification.withdraw` once. A terminal session state (`idle` or `stopping`)
+   withdraws only asks whose request is no longer open: a question, permission,
+   or secret moved to the background keeps its durable `awaiting_permission`
+   checkpoint, so turn end, Stop of the turn, or a new turn neither cancels its
+   timer nor withdraws its notification, and the 90-second escalation still
+   arrives once. Its own answer, cancel, timeout, or conversation deletion
+   withdraws it, including after an Agent restart where the request is restored
+   from its checkpoint; that withdrawal uses the request's real kind
+   (`user_question` for a question or secret, `permission_request` for a
+   permission). A database error while looking up whether a request is still
+   open logs one line and keeps that ask instead of breaking the snapshot
+   listener. Nothing is dispatched after a resolution, even if a late creation
+   arrives for the same ask.
+
+   A finished-work notification (every kind other than the two asks) is never
+   withdrawn by a terminal turn state. Its timer is cancelled and the
+   notification is withdrawn account-wide when the conversation is opened on
+   any device of the same account (§7.1): the opening travels as the optional
+   `conversation_opened` field on the history read, and the Agent applies
+   that to `completed`, `failed`, `scheduled_result`, and
+   `background_task_done` only, never to an ask. A disabled conversation switch, conversation deletion, or daemon disposal withdraws
+   every notification for that conversation.
 
 "Provably attached" means the instance holds local membership in the Agent, or
 it appears in a **fresh** `cloud_delivery_interest` recipient set. A stale,
@@ -2126,11 +2277,20 @@ transport for a device it cannot reach.
   (`session_id:kind@request_id`), shared by a pushed and a locally presented
   ask; a withdrawal naming no request id cancels nothing rather than the shared
   prefix.
-- When a conversation becomes visible (opened from the list or a tap, or already
-  open on resume), the Client removes that conversation's delivered ask
-  notifications through the existing delivered-ask channel. It compares no
-  pending state, because the open conversation shows the ask card itself;
-  another conversation's ask, and result notifications, stay.
+- When the user opens a conversation (from the list or a tap), explicit
+  navigation marks the history request sent anyway with `conversation_opened`
+  (§7.1); opening on any device of the same account is the authorised signal,
+  with no separate origin or device check. A focus/restore of the already
+  visible conversation with no history read sends the smallest history
+  request only when this Client knows a pending result for it. The Agent
+  cancels and withdraws that conversation's finished-work notifications
+  account-wide; the Client removes a result when the resulting
+  `notification.withdraw` arrives. Opening a
+  conversation never withdraws an unanswered ask, because the conversation shows
+  its answerable card. While the conversation is visible on that device, the
+  display policy suppresses any matching incoming notification before display:
+  an ask requires its session and pending request, and a result requires only
+  the visibly mounted conversation.
 - Raise the OS notification locally on desktop. Desktop never uses a push
   provider: both the local and the cloud route deliver the event to a running
   Client, which raises the notification itself.
@@ -2151,10 +2311,15 @@ preferences file and nothing else holds it: `NSUserDefaults` on macOS and iOS,
 the application's registry-backed file on Windows, a file under the user's local
 share directory on Linux, `SharedPreferences` on Android, and `localStorage` on
 the web. Keys are `notifications_enabled` (global switch),
-`notifications_kinds_disabled` (kind tokens turned off), and
+`notifications_kinds_disabled` (kind tokens turned off),
+`notifications_kinds_enabled` (default-off kinds explicitly turned on), and
 `notifications_kinds_urgency` (`kind:urgency` entries the user lowered). Only
-deliberate changes are stored, so a kind the Agent adds later starts enabled
-instead of arriving silent.
+deliberate changes are stored, so a kind the Agent adds later starts at its
+product default instead of arriving silent: normal kinds start enabled, while
+`background_task_done` starts off and needs an explicit opt-in. Legacy stored
+`blocked` and `provider_quota` off choices migrate to `failed`; stored
+`connection_lost` and `auth_required` choices are ignored because those kinds
+are retired.
 
 **Declaration on the wire.** A Client declares its choices in its own
 authenticated registration envelope — the local `client.hello`, and the client
@@ -2164,13 +2329,19 @@ hosted service ignores these `app_authenticate` fields):
 ```json
 "notifications": {
   "enabled": true,
-  "kinds": {"completed": "off", "failed": "normal"}
+  "kinds": {
+    "completed": "off",
+    "failed": "normal",
+    "background_task_done": "on"
+  }
 }
 ```
 
-- `kinds` carries only a deliberate choice: `off` for a muted kind, and the
-  lower urgency token (`low` or `normal`) for a kind the user quietened.
-  `high` is the product default and is therefore absent by construction.
+- `kinds` carries only a deliberate choice: `off` for a muted kind, `on` to
+  enable a default-off kind, and the lower urgency token (`low` or `normal`) for
+  a kind the user quietened. `high` is the product default and is therefore
+  absent by construction. An untouched `background_task_done` is absent, which
+  means off; an explicit off for it is also absent.
 - A kind appears **once**, and `off` wins. A Client stores its off choice and its
   ceiling separately so that unmuting restores the ceiling, so both can be true
   for one kind at the same time; the declaration states only the off token then.
@@ -2179,12 +2350,12 @@ hosted service ignores these `app_authenticate` fields):
   product default instead of a stale urgency.
 - An absent key is not a reset. A well-formed but empty declaration is: it
   restores the product default for that instance.
-- An unknown kind token is kept as a typed token so a newer Client is not
-  stripped of its choice; an unreadable urgency token or mute value is ignored
-  rather than guessed.
+- An unknown kind token is ignored rather than guessed; `blocked` and
+  `provider_quota` fold into `failed`, and retired Client-owned kinds are
+  ignored. An unreadable urgency token or mute value is ignored as well.
 - The Agent holds the declaration per Client instance id in memory. Nothing is
   persisted: a reconnecting Client re-declares, and an unregistered device is
-  treated as the product default.
+  treated as the product default, where `background_task_done` is off.
 
 **Applying it.** `NotificationDispatcher` applies the target device's
 declaration at the step that names that device:
@@ -2347,13 +2518,14 @@ projection.
 
 - off suppresses every notification instruction for that conversation on every
   route (local, cloud, push) and arms no escalation timer;
-- off also withdraws asks already shown for the conversation through the
-  existing withdrawal instruction, with reason `notifications_disabled`; the
-  Client withdraws by session and event id, so the reason is informational.
-  The withdrawal is derived from the ask's suspended checkpoint when this
-  process no longer remembers it (after a restart), so a notification shown
-  before the restart is still withdrawn on every device that got it, and an
-  ordinary checkpoint stays awaiting an answer. An MCP elicitation's request
+- off also withdraws every notification already shown for the conversation
+  through the existing withdrawal instruction, with reason
+  `notifications_disabled`; the Client withdraws by session and event id, so the
+  reason is informational. Live result notifications are withdrawn from the
+  Agent's own pending set. Ask withdrawals are derived from the ask's suspended
+  checkpoint when this process no longer remembers it (after a restart), so a
+  notification shown before the restart is still withdrawn on every device that
+  got it, and an ordinary checkpoint stays awaiting an answer. An MCP elicitation's request
   lives only in memory, so it keeps just its withdrawal identity in a
   `notification_pending` checkpoint: recovery never lists that status, so the
   interrupted call is not answerable. The identity is stored before the

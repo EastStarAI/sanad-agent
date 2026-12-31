@@ -370,11 +370,27 @@ class RuntimeWorkSchema {
         deadline_at TEXT,
         process_fingerprint TEXT,
         result_message_id TEXT,
+        cancel_reason TEXT,
+        work_attribution TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
       );
     ''');
+    // Who stopped a cancelled task (engine cancellation-reason name), so the
+    // delivery owner still knows after a restart and writes no wake for a
+    // user stop.
+    safeAddColumn(
+      db,
+      'ALTER TABLE background_tool_tasks ADD COLUMN cancel_reason TEXT',
+    );
+    // The originating work's attribution (JSON: origin, schedule identity,
+    // notify eligibility), so settlement, wake, and restart keep the CLI or
+    // schedule exclusion instead of losing it across the move.
+    safeAddColumn(
+      db,
+      'ALTER TABLE background_tool_tasks ADD COLUMN work_attribution TEXT',
+    );
     db.execute('''
       CREATE INDEX IF NOT EXISTS idx_background_tool_tasks_session
       ON background_tool_tasks(session_id, status);

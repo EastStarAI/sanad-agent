@@ -69,13 +69,21 @@ class _FakeAdapter implements NotificationPlatformAdapter {
 
 void main() {
   group('NotificationPreferences', () {
-    test('enables every kind by default', () {
+    test('enables every kind except background task done by default', () {
       const preferences = NotificationPreferences();
 
       for (final kind in NotificationKind.values) {
-        expect(preferences.isKindEnabled(kind), isTrue, reason: '${kind.wire} ships enabled');
+        expect(
+          preferences.isKindEnabled(kind),
+          kind != NotificationKind.backgroundTaskDone,
+          reason: '${kind.wire} follows its product default',
+        );
       }
       expect(preferences.allows(NotificationKind.permissionRequest), isTrue);
+      expect(
+        preferences.allows(NotificationKind.backgroundTaskDone),
+        isFalse,
+      );
     });
 
     test('a disabled kind is recorded and everything else stays enabled', () {
@@ -118,7 +126,40 @@ void main() {
 
       expect(store.read().enabled, isTrue);
       expect(store.read().kindOverrides, isEmpty);
+      expect(store.read().isKindEnabled(NotificationKind.backgroundTaskDone), isFalse);
       expect(store.wasPermissionRequested, isFalse);
+    });
+
+    test('legacy stored off tokens keep failed off and removed kinds do not break loading', () async {
+      for (final legacy in <String>['blocked', 'provider_quota', 'failed']) {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          NotificationPreferencesStore.disabledKindsKey: <String>[legacy],
+        });
+        final store = NotificationPreferencesStore(await SharedPreferences.getInstance());
+        expect(store.read().isKindEnabled(NotificationKind.failed), isFalse);
+      }
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        NotificationPreferencesStore.disabledKindsKey: <String>[
+          'connection_lost',
+          'auth_required',
+        ],
+      });
+      final store = NotificationPreferencesStore(await SharedPreferences.getInstance());
+      expect(store.read().isKindEnabled(NotificationKind.failed), isTrue);
+    });
+
+    test('explicitly enabled background task done survives a restart', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final raw = await SharedPreferences.getInstance();
+      final store = NotificationPreferencesStore(raw);
+      await store.write(
+        const NotificationPreferences().withKind(
+          NotificationKind.backgroundTaskDone,
+          true,
+        ),
+      );
+
+      expect(store.read().isKindEnabled(NotificationKind.backgroundTaskDone), isTrue);
     });
 
     test('round-trips the global switch and disabled kinds', () async {
@@ -127,17 +168,17 @@ void main() {
       final store = NotificationPreferencesStore(preferences);
 
       await store.write(
-        const NotificationPreferences().withEnabled(false).withKind(NotificationKind.blocked, false),
+        const NotificationPreferences().withEnabled(false).withKind(NotificationKind.failed, false),
       );
       await store.markPermissionRequested();
 
       final restored = store.read();
       expect(restored.enabled, isFalse);
-      expect(restored.isKindEnabled(NotificationKind.blocked), isFalse);
+      expect(restored.isKindEnabled(NotificationKind.failed), isFalse);
       expect(store.wasPermissionRequested, isTrue);
       expect(
         preferences.getStringList(NotificationPreferencesStore.disabledKindsKey),
-        <String>['blocked'],
+        <String>['failed'],
       );
     });
   });

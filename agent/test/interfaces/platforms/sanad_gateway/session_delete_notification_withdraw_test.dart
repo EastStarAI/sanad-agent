@@ -162,6 +162,54 @@ void main() {
       expect(notification['request_id'], 'req-stale');
     },
   );
+
+  test('a marked history request withdraws a pending result and an unmarked one does not', () async {
+    final sessionId = sessions.createSession('model').sessionId;
+    final handler = SessionQueryHandler(
+      sessionManager: sessions,
+      bridge: _EnvelopeBridge(),
+      notifications: dispatcher,
+    );
+    dispatcher.onResultCreated(
+      result: NotificationAsk(
+        sessionId: sessionId,
+        requestId: 'result-1',
+        eventId: NotificationAsk.eventIdFor(sessionId, 'result-1'),
+        kind: NotificationKind.completed,
+        excerpt: '',
+      ),
+    );
+    instructions.clear();
+
+    final unmarked = await handler.buildHistoryEnvelopeAsync(
+      CanonicalEvent(
+        type: CanonicalEventTypes.getSessionHistory,
+        sessionId: sessionId,
+        payload: const {'request_id': 'hist-1', 'limit': 100},
+      ),
+    );
+    expect((unmarked['payload'] as Map)['error'], isNull);
+    expect(instructions, isEmpty);
+
+    final marked = await handler.buildHistoryEnvelopeAsync(
+      CanonicalEvent(
+        type: CanonicalEventTypes.getSessionHistory,
+        sessionId: sessionId,
+        payload: const {
+          'request_id': 'hist-2',
+          'limit': 1,
+          'conversation_opened': true,
+        },
+      ),
+    );
+    expect((marked['payload'] as Map)['error'], isNull);
+    final withdraw = instructions.single;
+    expect(withdraw.eventType, CanonicalEventTypes.notificationWithdraw);
+    expect(
+      (withdraw.payload['notification'] as Map)['reason'],
+      'conversation_opened',
+    );
+  });
 }
 
 final class _NoPresence implements NotificationTargetPresence {

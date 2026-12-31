@@ -77,7 +77,7 @@ class CanonicalToAgent {
         thinkingMode: payload['thinking_mode'] as String?,
         requestId: payload['request_id'] as String?,
         deliveryIntent: deliveryIntent,
-        metadata: _turnMetadata(payload),
+        metadata: _turnMetadata(payload, platformId),
       );
       return GatewayEvent(
         sessionId: sessionId,
@@ -103,7 +103,7 @@ class CanonicalToAgent {
         requestId: payload['request_id'] as String?,
         deliveryIntent: deliveryIntent,
         metadata: {
-          ..._turnMetadata(payload),
+          ..._turnMetadata(payload, platformId),
           if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
         },
       );
@@ -184,19 +184,28 @@ class CanonicalToAgent {
     return List<String>.unmodifiable(ids);
   }
 
-  static Map<String, dynamic> _turnMetadata(Map<String, dynamic> payload) {
+  static Map<String, dynamic> _turnMetadata(
+    Map<String, dynamic> payload,
+    String platformId,
+  ) {
     final rawSessionMetadata = payload['session_metadata'];
     final sessionMetadata = rawSessionMetadata is Map
         ? Map<String, dynamic>.from(rawSessionMetadata)
         : <String, dynamic>{};
+    final authority = CommandAuthority.fromStamped(
+      payload[CommandAuthority.payloadKey],
+    );
+    // Conversation hooks (Task 720): the ingress key rides the turn only
+    // to admission, which admits it solely for an owner local CLI run
+    // (platform assigned by the receiving transport, authority overwritten
+    // at ingress) and writes the validated document to the hooks table —
+    // never back into session metadata. A forged copy elsewhere is taken
+    // out at admission and the turn proceeds without hooks.
     // The promoted-batch marker is daemon-owned; a client never sets it.
-    return CommandAuthority.stampTurnMetadata(
-      {
+    return CommandAuthority.stampTurnMetadata({
         ...sessionMetadata,
         if (payload['platform_tools'] != null)
           'platform_tools': payload['platform_tools'],
-      },
-      CommandAuthority.fromStamped(payload[CommandAuthority.payloadKey]),
-    )..remove(compactionCancelPromotedKey);
+    }, authority)..remove(compactionCancelPromotedKey);
   }
 }

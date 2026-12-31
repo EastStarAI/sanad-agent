@@ -18,3 +18,8 @@
 # redacted: the task commit and the squash commit that published it.
 22dcc03744286f17b48d8b315738dd9e035d3e57:agent/test/core/provider_runtime/runtime_failure_reason_test.dart:generic-api-key:516
 dbf57a484f201ae958605f31a02fd28454fe4fd6:agent/test/core/provider_runtime/runtime_failure_reason_test.dart:generic-api-key:537
+
+# Made-up values in the first version of the tool hook redaction test; the
+# current version uses plain words that the scan does not take for keys.
+2aa7bad47bf4202015729bfcf34ad61fa5db07eb:agent/test/capabilities/hooks/tool_hooks_test.dart:generic-api-key:354
+2aa7bad47bf4202015729bfcf34ad61fa5db07eb:agent/test/capabilities/hooks/tool_hooks_test.dart:generic-api-key:384

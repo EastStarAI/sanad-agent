@@ -13,8 +13,12 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import 'composer_helpers.dart';
+
+/// Single-line separator used when a multi-line hint becomes an a11y label.
+const String _lineBreak = '\n';
 
 /// Trail action: stop, acceptance, voice, or send, in that precedence.
 class ComposerSendStopButton extends StatelessWidget {
@@ -25,7 +29,8 @@ class ComposerSendStopButton extends StatelessWidget {
   final void Function({
     MessageDeliveryIntent intent,
     SendLatencyStamp? sendStamp,
-  }) onSendAttempt;
+  })
+  onSendAttempt;
   final VoidCallback? onStop;
   final Color dimTextColor;
 
@@ -64,6 +69,7 @@ class ComposerSendStopButton extends StatelessWidget {
       final cubit = maybeInputCubit(context);
       return cubit != null && cubit.state.draftAttachments.isNotEmpty;
     }
+
     if (isDictating && dictation != null) {
       final settled = await dictation.sendWhenSettled();
       if (!context.mounted) return;
@@ -97,11 +103,7 @@ class ComposerSendStopButton extends StatelessWidget {
     final dictating = dictation?.state.isActive ?? false;
     final awaitingTranscript = dictation?.state.awaitingSend ?? false;
     final canSend =
-        !awaitingTranscript &&
-        agentSlice.isOnline &&
-        (hasContent || dictating) &&
-        attachmentsReady &&
-        hasWorkspace;
+        !awaitingTranscript && agentSlice.isOnline && (hasContent || dictating) && attachmentsReady && hasWorkspace;
 
     final executionSnapshot = inputSlice.executionSnapshot;
     final isStopping = executionSnapshot?.isStopping ?? false;
@@ -134,7 +136,8 @@ class ComposerSendStopButton extends StatelessWidget {
         width: 32,
         height: 32,
         child: Tooltip(
-          message: AppLocalizations.of(context)?.dictationAwaitingTranscriptTooltip ??
+          message:
+              AppLocalizations.of(context)?.dictationAwaitingTranscriptTooltip ??
               AppLocalizations.of(context)!.pressToStop,
           child: Material(
             color: Theme.of(context).colorScheme.onSurface,
@@ -243,30 +246,58 @@ class ComposerSendStopButton extends StatelessWidget {
       );
     }
 
+    final l10n = AppLocalizations.of(context)!;
+    final hint = _sendHint(
+      l10n,
+      executing: executionSnapshot?.isExecuting == true,
+      hasUnavailableAttachment: attachments.any((attachment) => attachment.isUnavailable),
+    );
     return SizedBox(
       width: 32,
       height: 32,
-      child: IconButton(
-        key: const Key('send_message_btn'),
-        tooltip: executionSnapshot?.isExecuting == true
-            ? AppLocalizations.of(context)!.composerSendSteerTooltip
-            : AppLocalizations.of(context)!.composerSendTooltip,
-        onPressed: canSend
-            ? () => _send(context, isDictating: dictating)
-            : null,
-        style: IconButton.styleFrom(
-          backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
-          disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          padding: EdgeInsets.zero,
-        ),
-        icon: Icon(
-          Icons.arrow_upward_rounded,
-          size: 16,
-          color: canSend ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
+      child: Tooltip(
+        message: hint,
+        excludeFromSemantics: true,
+        child: IconButton(
+          key: const Key('send_message_btn'),
+          onPressed: canSend ? () => _send(context, isDictating: dictating) : null,
+          style: IconButton.styleFrom(
+            backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
+            disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            padding: EdgeInsets.zero,
+          ),
+          icon: Icon(
+            Icons.arrow_upward_rounded,
+            semanticLabel: hint.replaceAll(_lineBreak, ', '),
+            size: 16,
+            color: canSend ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
+          ),
         ),
       ),
     );
   }
-}
 
+  /// The send button's hint: one line per keyboard shortcut the composer
+  /// really handles - Enter submits (it steers while a reply runs), Shift+Enter
+  /// inserts a newline and Cmd/Ctrl+Enter queues the message. A phone has no
+  /// keyboard, so it keeps the short text. While an unavailable file blocks
+  /// sending, the hint adds the line that tells the user to remove it.
+  String _sendHint(
+    AppLocalizations l10n, {
+    required bool executing,
+    bool hasUnavailableAttachment = false,
+  }) {
+    final String base;
+    if (AppPlatform.isMobile) {
+      base = l10n.composerSendTooltip;
+    } else if (!executing) {
+      base = l10n.composerSendHintIdle;
+    } else {
+      final modifier = AppPlatform.isMacOS ? l10n.composerKeyModifierMac : l10n.composerKeyModifierCtrl;
+      base = l10n.composerSendHintSteer(modifier);
+    }
+    if (!hasUnavailableAttachment) return base;
+    return '$base$_lineBreak${l10n.composerSendBlockedUnavailableAttachments}';
+  }
+}

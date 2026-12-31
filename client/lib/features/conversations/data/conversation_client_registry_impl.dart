@@ -41,6 +41,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
 
       if (!_connectionCoordinator.isTransportReadyForAgent(config)) {
         client.invalidatePendingSnapshots();
+        client.markConnectionChanged();
         _lastConnectedState[config.id] = false;
         continue;
       }
@@ -52,6 +53,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       final scopeChanged = currentScope != null && currentScope != endpoint.scope;
       if (scopeChanged) {
         client.invalidatePendingSnapshots();
+        client.markConnectionChanged();
       }
       final becameConnected = !wasConnected && isNowConnected;
 
@@ -60,7 +62,10 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
         _scopeByAgentId[config.id] = endpoint.scope;
         _lastConnectedState[config.id] = isNowConnected;
 
-        if (isNowConnected) _synchronize(client);
+        if (isNowConnected) {
+          client.markConnectionChanged();
+          _synchronize(client);
+        }
       } else {
         _lastConnectedState[config.id] = isNowConnected;
       }
@@ -73,6 +78,21 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       client.synchronizeAfterReconnect().catchError((Object error) {
         // Reconnect reconciliation is best-effort; retained snapshots
         // remain visible until the next successful synchronization.
+      }),
+    );
+  }
+
+  @override
+  Future<void> resynchronizeAfterResume({required String agentId}) async {
+    final client = _clientsByAgentId[agentId];
+    if (client == null || !_connectionCoordinator.isTransportReadyForAgent(client.config) || !client.isConnected) {
+      return;
+    }
+    client.markConnectionChanged();
+    unawaited(
+      client.synchronizeAfterReconnect().catchError((Object error) {
+        // Resume reconciliation is best-effort; the ping timeout and the usual
+        // reconnect re-sync remain the dead-transport path.
       }),
     );
   }
@@ -93,6 +113,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     if (wasOnline != false || !agent.isOnline) return;
     final client = _clientsByAgentId[agent.id];
     if (client == null || !_connectionCoordinator.isTransportReadyForAgent(agent)) return;
+    client.markConnectionChanged();
     _synchronize(client);
   }
 

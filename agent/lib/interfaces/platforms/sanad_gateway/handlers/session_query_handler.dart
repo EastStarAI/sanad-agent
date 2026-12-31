@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/hooks/lifecycle_hooks.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_usage/provider_usage_service.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
@@ -58,6 +61,7 @@ class SessionQueryHandler {
   final SessionHistoryProjector _historyProjector;
   final SessionSearchExecutor? _searchExecutor;
   final ProviderUsageService? _usageService;
+  final LifecycleHookService? _sessionEndHooks;
   final SessionRuntimeProjection _runtimeProjection;
   final NotificationDispatcher? _notifications;
 
@@ -79,6 +83,7 @@ class SessionQueryHandler {
     SessionSearchExecutor? searchExecutor,
     PlatformRuntimeBridge? runtimeBridge,
     ProviderUsageService? usageService,
+    LifecycleHookService? sessionEndHooks,
     NotificationDispatcher? notifications,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
@@ -94,6 +99,7 @@ class SessionQueryHandler {
        _searchExecutor = searchExecutor,
        _runtimeBridge = runtimeBridge,
        _usageService = usageService,
+       _sessionEndHooks = sessionEndHooks,
        _notifications = notifications,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
@@ -154,6 +160,10 @@ class SessionQueryHandler {
     CanonicalEvent event,
   ) async {
     final envelope = buildHistoryEnvelope(event);
+    final openedEnvelope = envelope['payload'];
+    if (openedEnvelope is Map && openedEnvelope['error'] == null) {
+      _notifyConversationOpened(event);
+    }
     if (event.payload['include_usage'] != true) return envelope;
     final payload = envelope['payload'];
     if (payload is! Map) return envelope;
@@ -177,6 +187,23 @@ class SessionQueryHandler {
         'provider_usage': usage,
       },
     };
+  }
+
+  /// Cancels result notifications when an explicit foreground navigation
+  /// carries the history request's `conversation_opened` marker.
+  ///
+  /// The marker travels on the same already-authorized history request, so it
+  /// inherits that path's transport authorization; opening on any device of
+  /// the account withdraws pending results.
+  void _notifyConversationOpened(CanonicalEvent event) {
+    if (event.payload['conversation_opened'] != true) return;
+    final dispatcher = _notifications;
+    if (dispatcher == null) return;
+    final sessionId =
+        (event.sessionId ?? event.payload['session_id']?.toString())?.trim();
+    if (sessionId == null || sessionId.isEmpty) return;
+    if (_sessionManager.getSessionRecord(sessionId) == null) return;
+    dispatcher.onConversationOpened(sessionId);
   }
 
   Map<String, dynamic> _buildHistoryErrorEnvelope(
@@ -315,6 +342,9 @@ class SessionQueryHandler {
         ? 'newer'
         : 'older';
     final includesRuntimeState = cursor == null;
+    final backgroundSummary = includesRuntimeState
+        ? _persistedState?.backgroundTasks.unfinishedSummaryForSession(sessionId)
+        : null;
     final isTailPage = pageKind == 'tail';
     final requestId = event.payload['request_id'] as String?;
     final baseTime =
@@ -409,6 +439,12 @@ class SessionQueryHandler {
             'execution_snapshot': _runtimeProjection
                 .executionSnapshot(sessionId)
                 .toPayload(),
+            if (backgroundSummary != null)
+              BackgroundTaskSummary.key: BackgroundTaskSummary.counts(
+                backgroundSummary.running,
+                backgroundSummary.awaiting,
+                awaitingToolCallIds: backgroundSummary.awaitingToolCallIds,
+              ),
             if (session != null)
               ..._runtimeProjection.sessionPayloadFor(
                 session: session,
@@ -503,6 +539,11 @@ class SessionQueryHandler {
             result.sessions.map((session) => session.sessionId),
           ) ??
           const <String, ({int running, int awaiting})>{};
+      final awaitingToolCallIds =
+          _persistedState?.backgroundTasks.unfinishedAwaitingToolCallIdsBySession(
+            result.sessions.map((session) => session.sessionId),
+          ) ??
+          const <String, List<String>>{};
 
       final serializedSessions = result.sessions.map((session) {
         final runtimeNotice = _runtimeRecovery?.activeNotice(session.sessionId);
@@ -527,7 +568,12 @@ class SessionQueryHandler {
         final counts = backgroundCounts[session.sessionId];
         final summary = counts == null
             ? null
-            : BackgroundTaskSummary.whenLive(counts.running, counts.awaiting);
+            : BackgroundTaskSummary.whenLive(
+                counts.running,
+                counts.awaiting,
+                awaitingToolCallIds:
+                    awaitingToolCallIds[session.sessionId] ?? const <String>[],
+              );
         if (summary != null) payload[BackgroundTaskSummary.key] = summary;
         return payload;
       }).toList();
@@ -843,6 +889,16 @@ class SessionQueryHandler {
     // request among them (a card moved to the background) keeps its
     // notification.
     final unresolvedAsks = notifiableSessionAsks(_sessionManager, sessionId);
+    // SessionEnd hook beside the deletion: fired (workspace resolved sync
+    // on the call), never awaited, output ignored, so it cannot block or
+    // fail the deletion. An Agent restart or shutdown never reaches here.
+    unawaited(
+      _sessionEndHooks?.runSessionEnd(
+            sessionId: sessionId,
+            reason: LifecycleHookService.reasonDelete,
+          ) ??
+          Future<void>.value(),
+    );
     _sessionManager.deleteSession(sessionId);
     _notifications?.onSessionTerminal(
       sessionId,

@@ -49,6 +49,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/resume_suspended_result.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
 
@@ -327,7 +328,10 @@ void main() {
     }
   });
 
-  void insertTask(String taskId) {
+  void insertTask(
+    String taskId, {
+    BackgroundToolTaskStatus status = BackgroundToolTaskStatus.done,
+  }) {
     runtime.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
         taskId: taskId,
@@ -336,7 +340,7 @@ void main() {
         toolName: 'shell',
         runId: 'run-1',
         generation: 1,
-        status: BackgroundToolTaskStatus.done,
+        status: status,
         movedAt: DateTime.utc(2026, 12, 23),
         createdAt: DateTime.utc(2026, 12, 23),
         updatedAt: DateTime.utc(2026, 12, 23),
@@ -356,7 +360,7 @@ void main() {
     drainQueue: orchestrator.drainNextQueuedEvent,
     startWake: wake
         ? orchestrator.startBackgroundWake
-        : (_, _) async => fail('an active turn must not start a wake'),
+        : (_, _, _) async => fail('an active turn must not start a wake'),
     retryAfterCompaction: (_, _) {},
     publishFamilyEvent: published.add,
   );
@@ -510,6 +514,39 @@ void main() {
       );
     },
   );
+
+  test('the next user request reads one idle stop before its question', () async {
+    insertTask('task-1', status: BackgroundToolTaskStatus.cancelled);
+    final stopped = task('task-1');
+    await stopped.cancellationScope.cancel(
+      reason: RunCancellationReason.userStop,
+    );
+    delivery = deliveryFor(wake: true);
+    delivery!.onTaskSettled(
+      stopped,
+      ToolExecutionResult.text('Stopped on request.', isError: true),
+      BackgroundToolTaskStatus.cancelled,
+    );
+    await delivery!.retry(sessionId);
+    expect(adapter.providerRequests, isEmpty);
+    expectOneOwedRowDelivered();
+
+    await orchestrator.handleEvent(think('req-next', 'next question'));
+    await waitFor(() => adapter.providerRequests.isNotEmpty);
+    final request = adapter.providerRequests.single;
+    const stopText = 'task-1 cancelled by the user';
+    expect(
+      stopText.allMatches(request.map((message) => message.content).join('\n')),
+      hasLength(1),
+    );
+    expect(
+      request.take(request.length - 1).any(
+        (message) => message.content?.contains(stopText) ?? false,
+      ),
+      isTrue,
+    );
+    expect(request.last.content, 'next question');
+  });
 
   test(
     'a result settling during a foreground tool run waits for the tool rows',

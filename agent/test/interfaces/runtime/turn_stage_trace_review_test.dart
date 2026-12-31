@@ -585,13 +585,13 @@ void main() {
           final orderedMilestones = [
             'intake',
             'admission',
-            'ctor',
+            'append_root',
             'enqueue',
+            'echo',
+            'ctor',
             'attachments_admission',
             'mcp_server',
-            'append_root',
             'notify_message',
-            'echo',
             'terminal_commit',
             'terminal_emit',
           ];
@@ -608,9 +608,9 @@ void main() {
           expect(group.first.$1, equals('intake'));
           expect(group.first.$2['at_ms'], equals('0.00'));
           expect(byStage['admission']!.single['ms'], equals('3.00'));
+          expect(byStage['append_root']!.single['ms'], equals('4.00'));
           expect(byStage['enqueue']!.single['ms'], equals('4.00'));
           expect(byStage['mcp_server']!.single['ms'], equals('2.00'));
-          expect(byStage['append_root']!.single['ms'], equals('5.00'));
           expect(byStage['notify_message']!.single['ms'], equals('6.00'));
           expect(group.map((item) => item.$2['request']).toSet(), hasLength(1));
           final durable = harness.sessions.getMessages(harness.sessionId);
@@ -619,6 +619,75 @@ void main() {
           );
           expect(committedUser.metadata?['request_id'], equals(requestId));
           expect(committedUser.attachments, hasLength(1));
+        } finally {
+          TurnStageTrace.debugClockFactory = previousClock;
+          await capture.dispose();
+          await harness.dispose();
+        }
+      },
+    );
+
+    test(
+      'slow preparation emits one first_model_send summary with named parts',
+      () async {
+        final harness = await TurnTraceTestHarness.create(
+          traceEnabled: true,
+          controlled: true,
+          mcpServerCount: 1,
+          mcpDelay: Duration.zero,
+          adapter: TurnTraceTestAdapter.withSendBoundary('SLOW_ANSWER'),
+        );
+        final capture = TurnTraceTestLogCapture();
+        final previousClock = TurnStageTrace.debugClockFactory;
+        try {
+          var now = Duration.zero;
+          TurnStageTrace.debugClockFactory = () => () => now;
+          var advanced = false;
+          harness.mcpManager.onConnect = () {
+            if (advanced) return;
+            advanced = true;
+            now += const Duration(milliseconds: 700);
+          };
+          await harness.orchestrator.handleEvent(
+            harness.buildEvent(requestId: 'req-slow-root'),
+          );
+          await Future<void>.delayed(Duration.zero);
+          final parsed = _parseLines(capture.lines);
+          _expectContiguousSequenceAndMonotonicAt(parsed);
+          // The root is committed with admission, so preparation after it
+          // belongs to the first-model-send summary and a fast root_commit
+          // emits no summary line.
+          expect(
+            parsed.where((entry) => entry.$1 == 'root_commit'),
+            isEmpty,
+          );
+          final sendLines = parsed
+              .where((entry) => entry.$1 == 'first_model_send')
+              .toList();
+          expect(sendLines, hasLength(1));
+          final fields = sendLines.single.$2;
+          expect(
+            double.parse(fields['ms']!),
+            greaterThan(
+              TurnStageTrace.summaryThreshold.inMilliseconds.toDouble(),
+            ),
+          );
+          for (final part in [
+            'ctor',
+            'metadata',
+            'tools_mcp',
+            'instructions',
+            'skills',
+            'capability',
+            'reload',
+            'notify_hooks',
+            'build_encode',
+            'file_ms',
+            'isolate_ms',
+          ]) {
+            expect(fields.containsKey(part), isTrue, reason: part);
+          }
+          expect(capture.lines.join('\n'), isNot(contains('SENTINEL')));
         } finally {
           TurnStageTrace.debugClockFactory = previousClock;
           await capture.dispose();

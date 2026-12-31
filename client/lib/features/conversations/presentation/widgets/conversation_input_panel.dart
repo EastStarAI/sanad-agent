@@ -90,6 +90,23 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   StreamSubscription? _draftCleanupSubscription;
   bool _isSettingDraftText = false;
   bool _hasUnsavedDraftChanges = false;
+
+  /// Editor access registered with the messages cubit so a stop-draft
+  /// recovery for the shown session merges with the current editor text
+  /// (including edits still inside the save debounce) before it is
+  /// acknowledged; applying a merged text cancels the pending save.
+  String? _currentEditorText(String sessionId) =>
+      widget.sessionId == sessionId ? _chatController.exportPlainText() : null;
+
+  void _applyEditorText(String sessionId, String text) {
+    if (!mounted || widget.sessionId != sessionId) return;
+    _draftSaveDebouncer?.cancel();
+    _setComposerText(text);
+    _hasUnsavedDraftChanges = false;
+  }
+
+  late final String? Function(String sessionId) _recoveryEditorText = _currentEditorText;
+  late final void Function(String sessionId, String text) _applyRecoveryText = _applyEditorText;
   bool _isRestoringDraftContext = false;
   final Set<String> _runtimeActionsInFlight = <String>{};
   String? _boundDeviceId;
@@ -113,6 +130,10 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
       },
     );
     _chatController.addListener(_handleComposerChanged);
+    _inputCubit.messagesCubit.interventionCoordinator.registerStopRecoveryEditor(
+      currentText: _recoveryEditorText,
+      applyText: _applyRecoveryText,
+    );
     _initDraftBinding();
     _focusNewConversationComposer();
   }
@@ -154,6 +175,10 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     if (_hasUnsavedDraftChanges) {
       _saveDraftNow();
     }
+    _inputCubit.messagesCubit.interventionCoordinator.unregisterStopRecoveryEditor(
+      currentText: _recoveryEditorText,
+      applyText: _applyRecoveryText,
+    );
     _chatController.removeListener(_handleComposerChanged);
     unawaited(_draftCleanupSubscription?.cancel());
     _chatFocusNode.dispose();
@@ -273,6 +298,10 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     if (_inputCubit.state.draftAttachments.any(
       (attachment) => attachment.status != DraftAttachmentStatus.ready,
     )) {
+      if (_inputCubit.state.draftAttachments.any((attachment) => attachment.isUnavailable)) {
+        final message = AppLocalizations.of(context)?.composerSendBlockedUnavailableAttachments;
+        if (message != null) _showValidationError(message);
+      }
       return;
     }
     if (!_validateSelections(agentSlice, inputSlice)) return;
@@ -477,23 +506,39 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     if (sessionId != null && sessionId.isNotEmpty) {
       final existing = repo.sessionDraft(deviceId, sessionId);
+      // Editing through copyWith keeps the stop-recovery metadata (owner
+      // markers, applied ids, claims) the existing draft carries: a plain
+      // edit must never erase the marker that owns a recovery still in
+      // flight, nor the record that one was already applied.
       repo.setSessionDraft(
         deviceId,
         sessionId,
-        ConversationDraft(
-          text: text,
-          workspaceId: existing?.workspaceId,
-          providerId: preserveBoundContext
-              ? existing?.providerId
-              : inputState.nextMessageProviderId ?? existing?.providerId,
-          model: preserveBoundContext ? existing?.model : inputState.nextMessageModel ?? existing?.model,
-          thinkingMode: preserveBoundContext
-              ? existing?.thinkingMode
-              : _inputCubit.explicitNextMessageThinkingMode ?? existing?.thinkingMode,
-          permissionMode: preserveBoundContext ? existing?.permissionMode : inputState.permissionMode.name,
-          pendingRequestId: null,
-          updatedAt: DateTime.now().toUtc(),
-        ),
+        existing != null
+            ? existing.copyWith(
+                text: text,
+                providerId: preserveBoundContext
+                    ? existing.providerId
+                    : (inputState.nextMessageProviderId ?? existing.providerId),
+                model: preserveBoundContext
+                    ? existing.model
+                    : (inputState.nextMessageModel ?? existing.model),
+                thinkingMode: preserveBoundContext
+                    ? existing.thinkingMode
+                    : (_inputCubit.explicitNextMessageThinkingMode ?? existing.thinkingMode),
+                permissionMode: preserveBoundContext ? existing.permissionMode : inputState.permissionMode.name,
+                clearPendingRequest: true,
+                updatedAt: DateTime.now().toUtc(),
+              )
+            : ConversationDraft(
+                text: text,
+                workspaceId: null,
+                providerId: preserveBoundContext ? null : inputState.nextMessageProviderId,
+                model: preserveBoundContext ? null : inputState.nextMessageModel,
+                thinkingMode: preserveBoundContext ? null : _inputCubit.explicitNextMessageThinkingMode,
+                permissionMode: preserveBoundContext ? null : inputState.permissionMode.name,
+                pendingRequestId: null,
+                updatedAt: DateTime.now().toUtc(),
+              ),
       );
     } else {
       if (preserveBoundContext) {

@@ -260,10 +260,27 @@ The macOS Dart AOT executable is signed with Hardened Runtime and only
 for runtime stubs. The release workflow supplies the contract version through
 `SANAD_AGENT_VERSION`; compiled releases do not retain a hardcoded `1.0.0`
 identity. On Windows, verified bytes are staged beside the installed executable. The
-updater writes an owned PowerShell replacement file and waits for its explicit
-acceptance marker before the daemon may stop. The replacement preserves a
-rollback executable, reinstalls the user Scheduled Task from the replacement,
-and, on start failure, restores and reinstalls the previous executable. The
+updater writes an owned PowerShell replacement file as UTF-8 with a BOM, using
+`-LiteralPath` only with Windows PowerShell 5.1 parameter-set members (the
+runtime marker parent uses `Split-Path -LiteralPath` without `-Parent`, which
+that set does not accept). The script carries the running Agent's
+effective `SANAD_HOME` and service instance, safely PowerShell-escaped, into
+both `service install` paths; a default installation keeps the same values. It
+is started through WMI `Win32_Process.Create` so it runs outside the packaged
+launcher's kill-on-close job object, and waits for its explicit acceptance
+marker before the daemon may stop. One random attempt id names the script,
+ready and go paths of each schedule, so no earlier attempt can release this
+worker. After its ready marker the worker touches nothing until the Agent
+writes that attempt's commit (`go`) file by writing a temporary name and
+renaming it; it exits untouched on the short bound or requester cleanup, and
+the Agent publishes go only when it accepts the schedule. The script path is
+quoted as a Windows command-line argument and
+encoded before it is embedded in the WMI PowerShell command; a launch that fails
+answers `schedule_failed` and leaves the running Agent untouched, including the
+CLI `sanad update` path. The replacement script holds the update lock while it
+runs, preserves a rollback executable, reinstalls the user Scheduled Task from
+the replacement, and, on start failure, restores and reinstalls the previous
+executable. The
 single verified Windows Agent artifact carries a SHA-256-bound native launcher
 in its PE overlay. `service install` extracts that launcher to a hash-versioned
 file beside `sanad.exe`, rejects a missing or non-GUI launcher in packaged
@@ -281,7 +298,24 @@ records a typed local result (`started`, `replacement_failed`,
 `rollback_completed`, or
 `rollback_start_failed`) and removes staged scripts/files on terminal paths.
 The Client still decides success only from authenticated target-version health
-and a ready local WebSocket.
+and a ready local WebSocket. When a running-Agent update does not become
+target-version healthy within the bounded wait, one shared held-lock guard
+applies to every path that starts, bootstraps, renames or deletes, including a
+stopped Agent and a retry, and a held update lock always wins. A result file
+written for this update proves the replacement finished; a stale result file is
+ignored. Each probe, version command, start, and health wait is capped by the
+time left to the one deadline; no start or restore runs once it has passed.
+Old scripts from Agents 1.0.28-1.0.30 may still be in their 120 s swap loop
+without a lock: Windows therefore uses one elapsed deadline just past that loop,
+measured from the start of the whole recovery including version-command time.
+When that deadline passes without proof the old worker ended (a result file for
+this update), recovery stops without deleting, renaming, or restoring anything.
+If health disappears and only the intact old executable remains, the Client
+tries to start it within that same deadline, without touching the files. With
+completion proof and time remaining, a failed update can restore the rollback. Restoring the
+previous dictation runtime together with the executable after a late health
+answer and the short console flash before the hidden window applies remain out
+of scope.
 
 Runtime refresh follows the same transaction. The extracted-tree verification
 normalizes host-reported relative paths to `/` before comparing them with the

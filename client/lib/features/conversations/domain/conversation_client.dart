@@ -85,6 +85,8 @@ abstract class ConversationClient {
   Future<String?> deleteQueuedMessage({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   });
   Future<String?> cancelPendingSteer({
     required String requestId,
@@ -211,6 +213,22 @@ abstract class ConversationClient {
   Future<void> deleteFolder({required String path});
   Future<List<CanonicalEvent>> loadSessionHistory(String sessionId);
 
+  /// Explicit foreground navigation: marks the existing history read so the
+  /// Agent can withdraw pending results for this conversation. An older Agent
+  /// ignores the optional field.
+  Future<List<CanonicalEvent>> openSessionHistory(String sessionId) =>
+      loadSessionHistory(sessionId);
+
+  /// Anchored explicit foreground navigation, sharing the same optional field.
+  Future<List<CanonicalEvent>> openAnchoredSessionHistory(
+    String sessionId,
+    String anchorEventId,
+  ) => loadAnchoredSessionHistory(sessionId, anchorEventId);
+
+  /// A no-read foreground restore of a conversation with a known pending
+  /// result: the smallest history request, carrying only the open marker.
+  Future<void> reportConversationOpened(String sessionId) async {}
+
   Future<void> querySessionHistory(String sessionId);
 
   Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) => loadSessionHistory(sessionId);
@@ -294,6 +312,7 @@ abstract class ConversationClientRegistry {
 abstract class ManagedConversationClientRegistry
     implements ConversationClientRegistry, ConversationResynchronizationSource {
   void retainClientsFor(List<DeviceConfig> agents);
+  Future<void> resynchronizeAfterResume({required String agentId});
   void clear();
   void dispose();
 }

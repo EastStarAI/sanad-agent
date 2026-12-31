@@ -392,6 +392,7 @@ class _RecordingRestartCoordinator extends DaemonRestartCoordinator {
         SessionRunOrchestrator.controlledRestartCheckpointTimeout,
     String? requesterSessionId,
     String? requesterToolCallId,
+    bool stopToolsAtFreezeDeadline = true,
   }) async {
     requestedForce = force;
     return DaemonRestartPreparation(

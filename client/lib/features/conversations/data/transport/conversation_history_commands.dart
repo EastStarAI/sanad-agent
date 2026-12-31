@@ -71,6 +71,7 @@ class ConversationHistoryCommands {
     String sessionId, {
     String? anchorEventId,
     HistoryHydrationIntent intent = HistoryHydrationIntent.navigate,
+    bool markConversationOpened = false,
   }) async {
     final generation = ++_historyHydrationGeneration;
     final reconcilingTail =
@@ -91,6 +92,8 @@ class ConversationHistoryCommands {
     };
 
     final pendingStateSeq = _conversationStore.pendingRequestSeq;
+    final backgroundVersion = _conversationStore.backgroundTaskSummaries.version;
+    final backgroundEpoch = _conversationStore.backgroundTaskSummaries.epoch;
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
       command: 'get_session_history',
@@ -99,6 +102,9 @@ class ConversationHistoryCommands {
         'session_id': sessionId,
         'limit': 100,
         if (anchorEventId != null) 'anchor_event_id': anchorEventId,
+        if (markConversationOpened &&
+            intent == HistoryHydrationIntent.navigate)
+          'conversation_opened': true,
       },
       requestId: requestId,
     );
@@ -112,6 +118,16 @@ class ConversationHistoryCommands {
         result['payload'] as Map? ?? {},
       );
       _throwHistoryError(result);
+      final backgroundSummaries = _conversationStore.backgroundTaskSummaries;
+      if (payload.containsKey('background_tasks') &&
+          backgroundSummaries.epoch == backgroundEpoch &&
+          backgroundSummaries.versionFor(sessionId) <= backgroundVersion) {
+        _conversationStore.applyBackgroundTaskSummary(
+          sessionId,
+          payload['background_tasks'],
+          notify: false,
+        );
+      }
       final messagesData = payload['messages'] as List? ?? [];
       final queuedMessagesData = payload['queued_messages'] as List? ?? [];
       final pendingSteersData = payload['pending_steers'] as List? ?? [];
@@ -633,7 +649,10 @@ class ConversationHistoryCommands {
   ///
   /// Used by callers that only need the reply on the event stream, such as the
   /// notification ask registry; the conversation store is left untouched.
-  Future<void> querySessionHistory(String sessionId) async {
+  Future<void> querySessionHistory(
+    String sessionId, {
+    bool conversationOpened = false,
+  }) async {
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
       command: 'get_session_history',
@@ -641,6 +660,7 @@ class ConversationHistoryCommands {
         'request_id': requestId,
         'session_id': sessionId,
         'limit': 1,
+        if (conversationOpened) 'conversation_opened': true,
       },
       requestId: requestId,
     );

@@ -263,6 +263,9 @@ class SessionManager {
             'chars': info.chars,
           },
         );
+        if (traceStage == 'reload_history') {
+          trace.notePreparationPart('reload', watch?.finish());
+        }
       }
     }
     final record = _db.getSessionRecord(sessionId);

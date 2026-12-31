@@ -90,8 +90,15 @@ class SecretsRedactor {
     r'"(api[_-]?key|apikey|secret|token|password|access[_-]?token|refresh[_-]?token|authorization)"\s*:\s*(?:"(?:[^"\\]|\\.)*"|[^",}]{4,})',
     caseSensitive: false,
   );
+  // The one field-name rule: exact credential names plus the suffix
+  // families (`*_secret`, `*_token`, `*_password`), so `client_secret`
+  // hides while counters such as `max_tokens` / `input_tokens` (plural)
+  // stay visible. Pagination fields (`page_token`, `next_page_token`,
+  // `continuation_token`, `sync_token`) also stay visible: an opaque sync
+  // cursor is not a credential in this vocabulary. Free-text values are
+  // not scanned by field name.
   static final RegExp _sensitiveFieldName = RegExp(
-    r'^(authorization|proxy-authorization|x-api-key|x-goog-api-key|x-amz-security-token|api[_-]?key|apikey|secret|secrets|token|password|access[_-]?token|refresh[_-]?token)$',
+    r'^(?!page_token$|next_page_token$|continuation_token$|sync_token$)(authorization|proxy-authorization|x-api-key|x-goog-api-key|x-amz-security-token|api[_-]?key|apikey|secret|secrets|token|password|access[_-]?token|refresh[_-]?token|.*secret|.*_token|.*_password)$',
     caseSensitive: false,
   );
 

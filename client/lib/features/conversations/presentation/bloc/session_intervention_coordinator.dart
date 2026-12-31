@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
@@ -16,6 +18,7 @@ import 'package:sanad_client/features/conversations/domain/repositories/conversa
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
 /// Encapsulates turn intervention, steer, stop/recovery, turn replay, fork,
@@ -42,9 +45,46 @@ class SessionInterventionCoordinator {
   final DeviceWorkspace? Function(DeviceConfig) selectedWorkspaceForAgent;
   final bool Function()? getSupportsPendingSteerSendNow;
   final bool Function()? getSupportsBackgroundTools;
+  final Capability Function(String agentId)? getCapability;
+  final void Function(RecoveredDraftAttachments recovered) publishRecoveredDraftAttachments;
+
+  /// The live composer editor, registered by the input panel while it shows
+  /// a session: its current text for that session (including edits whose
+  /// debounced draft save has not fired yet), and the sink that replaces
+  /// the editor text with a merged recovery. Both stay null when no panel
+  /// is showing the session, and recovery then merges with the persisted
+  /// draft only.
+  String? Function(String sessionId)? currentEditorTextForSession;
+  void Function(String sessionId, String text)? applyEditorTextForSession;
+
+  /// Registers the live composer editor's text access so a stop-draft
+  /// recovery for the shown session merges with the current editor text
+  /// (including edits not yet debounce-saved) before it is acknowledged.
+  void registerStopRecoveryEditor({
+    required String? Function(String sessionId) currentText,
+    required void Function(String sessionId, String text) applyText,
+  }) {
+    currentEditorTextForSession = currentText;
+    applyEditorTextForSession = applyText;
+  }
+
+  /// Drops a registration made by [registerStopRecoveryEditor], unless a
+  /// newer editor has already replaced it.
+  void unregisterStopRecoveryEditor({
+    required String? Function(String sessionId) currentText,
+    required void Function(String sessionId, String text) applyText,
+  }) {
+    if (identical(currentEditorTextForSession, currentText)) {
+      currentEditorTextForSession = null;
+    }
+    if (identical(applyEditorTextForSession, applyText)) {
+      applyEditorTextForSession = null;
+    }
+  }
 
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
+  final Set<String> _queuedDeletesFlushing = {};
 
   /// Stop-recovery acknowledgments currently in flight.
   ///
@@ -169,6 +209,8 @@ class SessionInterventionCoordinator {
     required this.selectedWorkspaceForAgent,
     this.getSupportsPendingSteerSendNow,
     this.getSupportsBackgroundTools,
+    this.getCapability,
+    required this.publishRecoveredDraftAttachments,
   });
 
   Future<void> steerMessage(String text, {required String requestId}) async {
@@ -201,17 +243,47 @@ class SessionInterventionCoordinator {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || requestId.isEmpty) return;
+    if (getState().queuedMutationRequestIds.contains(requestId) || !_queuedDeletesFlushing.add(requestId)) return;
+    final commandRequestId = const Uuid().v4();
+    final recoveryOwnerToken = const Uuid().v4();
+    final cache = sessionCubit.conversationCacheRepository;
+    try {
+      await cache?.markStopRecoveryPendingAndFlush(
+        agent.id,
+        sessionId,
+        commandRequestId,
+        ownerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      return;
+    } finally {
+      _queuedDeletesFlushing.remove(requestId);
+    }
     emit(
       getState().copyWith(
         queuedMutationRequestIds: {...getState().queuedMutationRequestIds, requestId},
       ),
     );
-    final operationId = await conversationRepository.deleteQueuedMessage(
-      agent,
-      requestId: requestId,
-      sessionId: sessionId,
-    );
+    String? operationId;
+    try {
+      operationId = await conversationRepository.deleteQueuedMessage(
+        agent,
+        requestId: requestId,
+        sessionId: sessionId,
+        commandRequestId: commandRequestId,
+        recoveryOwnerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      operationId = null;
+    }
     if (operationId == null) {
+      try {
+        await cache?.unmarkStopRecoveryPendingAndFlush(
+          agent.id,
+          sessionId,
+          commandRequestId,
+        );
+      } catch (_) {}
       emit(
         getState().copyWith(
           queuedMutationRequestIds: {...getState().queuedMutationRequestIds}..remove(requestId),
@@ -435,16 +507,64 @@ class SessionInterventionCoordinator {
       }
     } else {
       try {
-        final changed = await cache.prependStopRecoveryAndFlush(
-          agent.id,
-          recovery.sessionId,
-          stopRequestId: recovery.stopRequestId,
-          texts: recovery.inputs.map((input) => input.text),
-          requestIds: recovery.inputs.map((input) => input.requestId),
-        );
-        if (!changed) {
-          _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
-          return;
+        // When the panel is showing this session, merge with the current
+        // editor text first — synchronously, so neither the panel's pending
+        // debounced save nor the acknowledgment below can overtake the
+        // merge: store the editor text preserving recovery metadata,
+        // prepend onto it, hand the merged text back to the editor (which
+        // cancels its pending save), and only then flush and acknowledge.
+        final editorText = currentEditorTextForSession?.call(recovery.sessionId);
+        final bool changed;
+        if (editorText != null) {
+          final current =
+              cache.sessionDraft(agent.id, recovery.sessionId) ??
+              ConversationDraft.empty();
+          cache.setSessionDraft(
+            agent.id,
+            recovery.sessionId,
+            current.copyWith(text: editorText),
+          );
+          changed = cache.prependStopRecovery(
+            agent.id,
+            recovery.sessionId,
+            stopRequestId: recovery.stopRequestId,
+            texts: recovery.inputs.map((input) => input.text),
+            requestIds: recovery.inputs.map((input) => input.requestId),
+          );
+          if (!changed) {
+            _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+            return;
+          }
+          final merged = cache.sessionDraft(agent.id, recovery.sessionId)?.text;
+          if (merged != null) {
+            applyEditorTextForSession?.call(recovery.sessionId, merged);
+          }
+          await cache.flushStopRecoveryDraft();
+        } else {
+          changed = await cache.prependStopRecoveryAndFlush(
+            agent.id,
+            recovery.sessionId,
+            stopRequestId: recovery.stopRequestId,
+            texts: recovery.inputs.map((input) => input.text),
+            requestIds: recovery.inputs.map((input) => input.requestId),
+          );
+          if (!changed) {
+            _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+            return;
+          }
+        }
+        final recoveredFiles = [
+          for (final input in recovery.inputs) ...input.attachments,
+        ];
+        if (recoveredFiles.isNotEmpty) {
+          publishRecoveredDraftAttachments(
+            RecoveredDraftAttachments(
+              agentId: agent.id,
+              sessionId: recovery.sessionId,
+              capability: getCapability?.call(agent.id) ?? const Capability(),
+              attachments: recoveredFiles,
+            ),
+          );
         }
       } catch (_) {
         _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);

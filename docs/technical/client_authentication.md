@@ -229,6 +229,14 @@ ends the session. A foreground resume renews an access credential that is within
 resume does not start with a handshake that is already guaranteed to fail; a
 still-fresh credential is not rotated.
 
+Lifecycle returns are observed once by the auth recovery coordinator. Desktop
+hidden returns report no background interval. On mobile and web, a real
+background absence of at least 30 seconds reconnects through the socket
+controller; when that reuses the live connection, only the shown device's
+session-list and open-conversation tail refresh run (two requests, no sidebar or
+tasks-tab fan-out). An unanswered list never disconnects or replaces the live
+connection; the socket ping timeout owns a dead transport.
+
 The connection controller owns exactly one attempt at a time and stamps each
 attempt with the access-credential revision it was built from. An attempt whose
 credential was replaced while it was authenticating can never become the live

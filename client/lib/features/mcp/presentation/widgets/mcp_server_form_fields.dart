@@ -164,6 +164,7 @@ class McpServerFormFields extends StatelessWidget {
       key: const Key('mcp_form_url_input'),
       hint: 'https://example.com/mcp',
       prefixIcon: const Icon(Icons.link),
+      textDirection: TextDirection.ltr,
       required: true,
       validator: (value) {
         final uri = Uri.tryParse(value?.trim() ?? '');
@@ -316,6 +317,7 @@ class McpServerFormFields extends StatelessWidget {
       key: const Key('mcp_form_command_input'),
       hint: AppLocalizations.of(context)!.mcpBinaryHint,
       prefixIcon: const Icon(Icons.terminal_outlined),
+      textDirection: TextDirection.ltr,
       required: true,
     ),
     const SizedBox(height: 24),
@@ -357,6 +359,7 @@ class McpServerFormFields extends StatelessWidget {
                 AppLocalizations.of(context)!.mcpArgumentNumber(entry.key + 1),
                 hint: AppLocalizations.of(context)!.mcpArgsHint,
                 prefixIcon: const Icon(Icons.code_outlined),
+                textDirection: TextDirection.ltr,
                 isDense: true,
               ),
             ),
@@ -415,6 +418,7 @@ class McpServerFormFields extends StatelessWidget {
                     AppLocalizations.of(context)!.mcpKeyLabel,
                     hint: 'KEY_NAME',
                     prefixIcon: const Icon(Icons.label_outline, size: 18),
+                    textDirection: TextDirection.ltr,
                     isDense: true,
                     required: row.value.text.isNotEmpty || row.configured,
                   ),
@@ -432,6 +436,7 @@ class McpServerFormFields extends StatelessWidget {
                       row.secret ? Icons.lock_outline : Icons.text_fields_outlined,
                       size: 18,
                     ),
+                    textDirection: TextDirection.ltr,
                     isDense: true,
                     obscure: row.secret,
                   ),
@@ -514,6 +519,7 @@ class McpServerFormFields extends StatelessWidget {
     int maxLines = 1,
     Widget? prefixIcon,
     Widget? suffixIcon,
+    TextDirection? textDirection,
     String? Function(String?)? validator,
   }) => TextFormField(
     cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
@@ -522,6 +528,7 @@ class McpServerFormFields extends StatelessWidget {
     controller: controller,
     enabled: enabled,
     obscureText: obscure,
+    textDirection: textDirection,
     maxLines: obscure ? 1 : maxLines,
     decoration: InputDecoration(
       labelText: label,
@@ -563,6 +570,11 @@ class McpKeyValueRowState {
   final TextEditingController value;
   bool secret;
   bool configured;
+
+  /// The stored secret was emptied for a changed program: deleting this
+  /// row still submits its removal even though it no longer reads as
+  /// configured.
+  bool clearedStoredSecret = false;
   bool removed = false;
 
   void dispose() {
@@ -570,4 +582,222 @@ class McpKeyValueRowState {
     key.dispose();
     value.dispose();
   }
+}
+
+/// The plain (non-secret) values of [rows], keyed as typed.
+Map<String, String> mcpPlainRowValues(List<McpKeyValueRowState> rows) => {
+  for (final row in rows)
+    if (!row.removed && !row.secret && row.key.text.trim().isNotEmpty)
+      row.key.text.trim(): row.value.text,
+};
+
+/// The entered secret values of [rows], keyed as typed. A configured row
+/// with no replacement text contributes nothing.
+Map<String, String> mcpSecretRowValues(List<McpKeyValueRowState> rows) => {
+  for (final row in rows)
+    if (!row.removed &&
+        row.secret &&
+        row.key.text.trim().isNotEmpty &&
+        row.value.text.isNotEmpty)
+      row.key.text.trim(): row.value.text,
+};
+
+/// The secret mutations one form draft submits: entered replacements,
+/// explicit removals of configured rows, and the bearer/OAuth secrets.
+Map<String, dynamic> mcpSecretMutations({
+  required McpAuthType authType,
+  required TextEditingController bearer,
+  required bool removeBearer,
+  required List<McpKeyValueRowState> env,
+  required List<McpKeyValueRowState> headers,
+  required TextEditingController oauthClientSecret,
+}) {
+  final secretEnv = mcpSecretRowValues(env);
+  final secretHeaders = mcpSecretRowValues(headers);
+  return {
+    if (authType == McpAuthType.bearer && bearer.text.isNotEmpty)
+      'bearer_token': bearer.text,
+    if (removeBearer) 'remove_bearer': true,
+    if (secretEnv.isNotEmpty) 'secret_env': secretEnv,
+    if (secretHeaders.isNotEmpty) 'secret_headers': secretHeaders,
+    if (env.any((row) => row.removed && (row.configured || row.clearedStoredSecret)))
+      'remove_secret_env': [
+        for (final row in env)
+          if (row.removed && (row.configured || row.clearedStoredSecret))
+            row.key.text.trim(),
+      ],
+    if (headers.any((row) => row.removed && row.configured))
+      'remove_secret_headers': [
+        for (final row in headers)
+          if (row.removed && row.configured) row.key.text.trim(),
+      ],
+    if (authType == McpAuthType.oauth && oauthClientSecret.text.isNotEmpty)
+      'oauth': {'client_secret': oauthClientSecret.text},
+  };
+}
+
+/// Empties every stored-secret marker of the local command: configured
+/// environment rows stop reading as configured (remembering the stored
+/// secret so deleting the row still removes it) and `<secret>` argument
+/// placeholders clear (an inline `--flag=<secret>` keeps its flag), so a
+/// changed program asks for each value again instead of carrying the old
+/// secret to the new program. Remote header rows are not a local
+/// program's secrets and keep their marks.
+void clearStoredSecretsForNewProgram({
+  required List<McpKeyValueRowState> env,
+  required List<TextEditingController> args,
+}) {
+  for (final row in env) {
+    if (row.configured) {
+      row.configured = false;
+      row.clearedStoredSecret = true;
+    }
+  }
+  for (final arg in args) {
+    final value = arg.text.trim();
+    if (value == '<secret>') {
+      arg.text = '';
+    } else if (value.endsWith('=<secret>')) {
+      arg.text = value.substring(0, value.length - '<secret>'.length);
+    }
+  }
+}
+
+/// Splits pasted [text] into argument slots on whitespace, keeping
+/// single- or double-quoted spans together and stripping their quotes.
+List<String> parseMcpPastedArguments(String text) => RegExp(
+  r'''(?:[^\s"']+|"[^"]*"|'[^']*')+''',
+).allMatches(text).map(
+  (match) => match.group(0)!.replaceAll(RegExp(r'''^["']|["']$'''), ''),
+).toList(growable: false);
+
+/// Applies one program-change transition to the stored-secret marks and
+/// returns the new cleared state: clears when [programChanged] newly
+/// holds, restores when it newly stops holding, and otherwise leaves
+/// every mark untouched.
+bool refreshStoredSecretMarks({
+  required bool programChanged,
+  required bool cleared,
+  required List<McpKeyValueRowState> env,
+  required List<TextEditingController> args,
+  required List<String> initialArgs,
+}) {
+  if (programChanged == cleared) return cleared;
+  if (programChanged) {
+    clearStoredSecretsForNewProgram(env: env, args: args);
+  } else {
+    restoreStoredSecretMarks(env: env, args: args, initialArgs: initialArgs);
+  }
+  return programChanged;
+}
+
+/// Restores the stored-secret marks [clearStoredSecretsForNewProgram]
+/// emptied, for the fields still empty: a program typed and put back is
+/// the saved program again, so its secrets are configured as before.
+void restoreStoredSecretMarks({
+  required List<McpKeyValueRowState> env,
+  required List<TextEditingController> args,
+  required List<String> initialArgs,
+}) {
+  for (final row in env) {
+    if (row.clearedStoredSecret && !row.removed && row.value.text.isEmpty) {
+      row.configured = true;
+      row.clearedStoredSecret = false;
+    }
+  }
+  for (var i = 0; i < args.length && i < initialArgs.length; i++) {
+    final original = initialArgs[i];
+    final current = args[i].text.trim();
+    if (original == '<secret>' && current.isEmpty) {
+      args[i].text = original;
+    } else if (original.endsWith('=<secret>') &&
+        current ==
+            original.substring(0, original.length - '<secret>'.length)) {
+      args[i].text = original;
+    }
+  }
+}
+
+/// The draft's argument slots as typed: interior empty slots keep their
+/// position (a cleared secret value stays where it was, so the following
+/// argument never shifts into its place); trailing empty rows drop, as
+/// they only await typing.
+List<String> mcpDraftArgs(List<TextEditingController> args) {
+  final values = args.map((arg) => arg.text.trim()).toList(growable: true);
+  while (values.isNotEmpty && values.last.isEmpty) {
+    values.removeLast();
+  }
+  return values;
+}
+
+/// Whether [command] launches its program from the argument list, the
+/// same launcher and interpreter set the agent treats as program
+/// identity: for these, an argument edit is a program change.
+bool mcpCommandIsLauncher(String command) {
+  var executable = command.trim().split(RegExp(r'[/\\]')).last.toLowerCase();
+  if (executable.endsWith('.exe')) {
+    executable = executable.substring(0, executable.length - 4);
+  }
+  return _mcpLauncherExecutables.contains(executable) ||
+      RegExp(r'^python\d*(\.\d+)*$').hasMatch(executable);
+}
+
+const _mcpLauncherExecutables = {
+  'bash',
+  'bun',
+  'bunx',
+  'cmd',
+  'deno',
+  'docker',
+  'env',
+  'node',
+  'npm',
+  'npx',
+  'pipx',
+  'pnpm',
+  'podman',
+  'powershell',
+  'pwsh',
+  'py',
+  'sh',
+  'uv',
+  'uvx',
+  'yarn',
+  'zsh',
+};
+
+/// Whether the draft runs another program than [initial]: a different
+/// command, or — for a launcher — a different argument list. Cleared
+/// secret slots compare equal to their saved placeholders, so putting
+/// the program back reads as the saved program again.
+bool mcpProgramChanged({
+  required String command,
+  required List<TextEditingController> args,
+  required McpServerConfig initial,
+}) {
+  if (command.trim() != (initial.command ?? '').trim()) return true;
+  if (!mcpCommandIsLauncher(command)) return false;
+  List<String> normalized(Iterable<String> values) {
+    final result = values
+        .map(
+          (value) => value == '<secret>'
+              ? ''
+              : value.endsWith('=<secret>')
+              ? value.substring(0, value.length - '<secret>'.length)
+              : value,
+        )
+        .toList(growable: true);
+    while (result.isNotEmpty && result.last.isEmpty) {
+      result.removeLast();
+    }
+    return result;
+  }
+
+  final current = normalized(args.map((arg) => arg.text.trim()));
+  final expected = normalized(initial.args);
+  if (current.length != expected.length) return true;
+  for (var i = 0; i < current.length; i++) {
+    if (current[i] != expected[i]) return true;
+  }
+  return false;
 }

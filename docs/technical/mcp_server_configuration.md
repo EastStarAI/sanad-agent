@@ -336,6 +336,9 @@ admission, and answers `connector_authorization_missing` when there is nothing s
 
 If the custom-server form cannot start OAuth, it shows a localized message in the inspection panel
 without the endpoint or provider details. A new authorization attempt clears the previous result.
+In the Arabic interface the form's machine-text fields (command, arguments, environment names and
+values, remote URL and header names and values) always write left to right, while their labels,
+hints, and icons and the name and description fields keep the automatic direction.
 
 A client draft carries no vault reference. Save and Test refuse one - `bearerTokenRef`,
 OAuth access/refresh/client-secret references, or a secret argument, environment
@@ -345,16 +348,85 @@ mutation values.
 
 Stored credentials and omitted OAuth fields are inherited from the stored entry
 only while the connector identity is unchanged: resource address, stated token
-address, transport, and kind of sign-in must match. An omitted token address is
-inherited; a stated address is compared using the parsed value, including legacy
-aliases. Explicitly clearing a stored address detaches the credentials. A changed
-identity keeps the draft's own settings and completion metadata - a newly
-discovered token address, scopes,
+address, transport, kind of sign-in, and the executed program must match. The
+program is the command plus the **whole argument list** for known launchers
+and interpreters (for example `npx`, `uvx`, `bunx`, `pnpm`, `node`, Python,
+`docker`, and shells). Any argument change, including a package version,
+requires entering stored argument secrets again; a description-only edit
+keeps them. For a direct executable, ordinary argument edits do not change
+program identity. An omitted token address is inherited; a stated address is compared
+using the parsed value, including legacy aliases. Explicitly clearing a stored
+address detaches the credentials. A changed identity keeps the draft's own
+settings and completion metadata - a newly discovered token address, scopes,
 expiry, and the fresh secret written by the completion - but never the stored
 references or grant state the draft omitted; references no other document names
 are cleaned after the write. The stored client identity and endpoints therefore
 survive an ordinary partial save and do not follow a different connector. A
 stored HTTPS connector is refused when the draft says HTTP.
+
+Stored secret arguments keep their reference across an ordinary edit under the
+same identity binding. The redacted `<secret>` placeholder follows its flag,
+not its position: the n-th occurrence of a flag keeps the n-th stored secret of
+that flag when the draft still holds the placeholder there, so ordinary
+arguments added, removed, or reordered before it change only the index.
+`--flag <secret>` and `--flag=<secret>` are the same flag for this matching
+in either direction, duplicates keep their order across mixed forms, and
+the inline stored form keeps its reference at the token itself, resolved
+back to `--flag=<value>` only when the command runs. Each stored reference
+has exactly one owner — its inline flag, the bare flag before it, or its
+position — so an inline secret never rebinds to a preceding bare flag or to
+a positional argument when the flag name is edited away. A secret argument with
+no flag keeps its reference only at an unchanged index. A removed flag, a
+newly typed value in either form, or an empty value drops the old reference,
+and a save cleans it once no document names it; a newly
+typed `--flag=value` under a recognized credential flag is vaulted by the
+same owner-respecting function that redacts `--flag value` on read. A
+recognized credential flag is not consumed as the previous flag's value, and
+that function now runs before the first write of a save, so a recognised
+secret value never reaches the file, a temporary file, or a copy of it
+(flags the daemon does not recognize stay as typed; marking an arbitrary
+argument secret is a separate feature). One redaction hides recognised
+values everywhere they could leave: Advanced JSON preview answers carry
+only placeholders in `config.args` and `diff` while the commit re-parses
+the input itself, export strips the `secretArgs` metadata and redacts
+values, launch failures become bounded messages before any retry, log, or
+answer, and the error sanitizer hides space-separated and inline flag
+values alike. A placeholder with no stored secret is never saved or sent as a
+value: Save and Test refuse it asking for the value again, naming the flag
+only in its known form without an `=` value and otherwise the argument
+index, and never echoing a value. The same refusal covers every stored
+secret when the program changes: naming another program (a different
+command, or for a launcher or interpreter a different argument list) makes
+Save and Test refuse a stored secret environment value or secret argument
+for which the draft enters no new value and removes no field, naming the
+environment key, flag, or argument index and writing nothing; entering a
+new value saves that program with the new secret, removing the field
+outright (for an environment row, its explicit removal mutation) lets the
+change proceed without it, and an ordinary edit of the same program
+(name, description, or an ordinary option) keeps the stored secrets as
+before. An empty plain environment value is no replacement, and a flag
+token shifted into a cleared argument slot is never taken as its value.
+A stored argument secret is matched to the draft by its owning flag's
+name and occurrence, never by index: removing or moving another argument
+after the program change still refuses while the flag stands without a
+value, and removing the flag removes its secret. An explicit inline
+`--flag=<value>` is a replacement even when the value begins with `-`
+(also when a bare flag is converted in place); a separate dash-leading
+token still refuses, under the bounded `secret_flag_value_required` code
+whose localized copy asks for the `--flag=<value>` form without echoing
+the token. A draft that switches the connector to a remote transport
+carries none of the local-only fields, so Test and Save of the remote
+form never ask for a hidden local secret and the secret is not carried
+over.
+The client empties the stored-secret fields when the program changes (the
+command, or a launcher's arguments), keeps a cleared argument's slot so
+later arguments do not shift into it, restores the marks when the program
+is put back, and leaves remote header secrets untouched, so the form
+asks for the value instead of still reading as configured. The refusal carries the bounded code
+`secret_argument_required`, which the client renders as its own localized
+"enter the secret value again" copy on Save and Test instead of the raw
+daemon message. Stale `secretArgs` keys outside the argument list are
+ignored rather than failing the bind.
 
 A saved sign-in is attached only to the address it was given for. The OAuth
 completion records the exact resource URI approved by the flow with the grant
@@ -642,7 +714,7 @@ The primary flow is:
 4. Review detected transport, authentication state, discovered tools, and selected tools.
 5. Save through one daemon mutation authority.
 
-Edit uses the same draft and review flow. Stored secrets are represented as `configured`; their values are never returned. Replacement and removal are explicit secret mutations. Remote confirmation fingerprints bind secret mutations through a process-salted digest, so changing a secret after preview invalidates the ticket without exposing the secret or a reusable unsalted hash.
+Edit uses the same draft and review flow. Stored secrets are represented as `configured`; their values are never returned. Replacement and removal are explicit secret mutations. Remote confirmation fingerprints are opaque: the whole reviewed intent (configuration including argument values, scope, and secret mutations) is hashed with a process-salted digest kept on the Agent, and only that hash leaves it, so changing anything after preview invalidates the ticket without exposing a value or a reusable unsalted hash.
 
 The management page is card-first. Enabled state, connection health, authentication state, tool count, and scope are separate fields. Raw JSON is not a permanent pane.
 

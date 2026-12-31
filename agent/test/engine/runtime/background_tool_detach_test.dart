@@ -284,7 +284,16 @@ void main() {
       BackgroundToolTaskStatus.cancelled,
     )));
     expect(record.processFingerprint?['pid'], 4242);
-    expect(background.hasRunningTasksFor(sessionId), isTrue);
+    expect(
+      background.task(record.taskId)!.holdsQueue,
+      isFalse,
+      reason: 'a move releases the queue hold, like a background start',
+    );
+    expect(
+      background.hasRunningTasksFor(sessionId),
+      isTrue,
+      reason: 'the moved call is still running work, so no completed yet',
+    );
     final firstEntry = callbacks.results['call-bg']!;
     expect(firstEntry, startsWith('partial line\n'));
     expect(firstEntry, contains('Still running in the background as task '));
@@ -458,7 +467,11 @@ void main() {
       persisted.backgroundTasks.findTask(second.taskId)!.status,
       BackgroundToolTaskStatus.running,
     );
-    expect(background.hasRunningTasksFor(sessionId), isTrue);
+    expect(
+      background.hasRunningTasksFor(sessionId),
+      isTrue,
+      reason: 'the sibling moved task is still running work',
+    );
     expect(secondGate.isCompleted, isFalse);
   });
 
@@ -472,7 +485,11 @@ void main() {
     );
 
     expect(task.holdsQueue, isFalse);
-    expect(background.hasRunningTasksFor(sessionId), isFalse);
+    expect(
+      background.hasRunningTasksFor(sessionId),
+      isTrue,
+      reason: 'no queue hold, but the work has not ended',
+    );
   });
 
   test('a task waiting for the user releases its hold', () {
@@ -502,7 +519,11 @@ void main() {
     background.releaseQueueHoldForSession(sessionId);
 
     expect(task.holdsQueue, isFalse);
-    expect(background.hasRunningTasksFor(sessionId), isFalse);
+    expect(
+      background.hasRunningTasksFor(sessionId),
+      isTrue,
+      reason: 'Send now frees the queue; the task still runs',
+    );
     expect(task.cancellationScope.reason, isNull);
     expect(background.task(task.taskId), same(task));
   });

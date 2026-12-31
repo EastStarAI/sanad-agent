@@ -1236,7 +1236,7 @@ void main() {
           isCompacting: (_) => false,
           hasQueued: (_) => false,
           drainQueue: (_) {},
-          startWake: (_, _) async {},
+          startWake: (_, _, _) async {},
           retryAfterCompaction: (_, _) {},
         );
         final reconciler = BackgroundTaskRestartReconciler(
@@ -1245,7 +1245,7 @@ void main() {
           activeWorkItemFor: repo.findActiveWorkItem,
           listSuspendedCheckpoints: checkpointStore.listRecoverable,
           historyFor: (_) => appender.rows,
-          startWake: (_, _) async {},
+          startWake: (_, _, _) async {},
           isSessionBusy: (_) => false,
           hasQueuedEvents: (_) => false,
         );
@@ -1451,7 +1451,7 @@ void main() {
         isCompacting: (_) => false,
         hasQueued: (_) => false,
         drainQueue: (_) {},
-        startWake: (_, _) async {},
+        startWake: (_, _, _) async {},
         retryAfterCompaction: (_, _) {},
       );
       final reconciler = BackgroundTaskRestartReconciler(
@@ -1466,7 +1466,7 @@ void main() {
             content: 'real committed result',
           ),
         ],
-        startWake: (_, _) async {},
+        startWake: (_, _, _) async {},
         isSessionBusy: (_) => false,
         hasQueuedEvents: (_) => false,
       );

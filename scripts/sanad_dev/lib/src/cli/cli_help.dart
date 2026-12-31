@@ -128,7 +128,7 @@ void printUsage() {
   );
   print('  --fix                     Apply doctor safe stale-record repairs.');
   print(
-    '  --timeout <seconds>       Agent restart safety timeout (default: 60).',
+    '  --timeout <seconds>       Agent restart freeze timeout (default: 120).',
   );
   print(
     '  --force                   Force restart, cancel work for stop agent/all, or allow a forced reclaim in takeover.',

@@ -9,6 +9,10 @@ import 'package:sanad_agent/engine/runtime/background_entry_handoff.dart';
 import 'package:sanad_agent/engine/runtime/background_tool_task.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
+
+export 'package:sanad_agent/engine/runtime/work_notification_attribution.dart'
+    show WorkNotificationAttribution, ScheduledRunCloseReason;
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -40,10 +44,29 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   final bool Function(String sessionId) _isCompacting;
   final bool Function(String sessionId) _hasQueued;
   final void Function(String sessionId) _drainQueue;
-  final Future<void> Function(String sessionId, String wakeId) _startWake;
+  final Future<void> Function(
+    String sessionId,
+    String wakeId,
+    WorkNotificationAttribution attribution,
+  )
+  _startWake;
   final void Function(String sessionId, void Function() retry)
   _retryAfterCompaction;
   final void Function(CanonicalEvent event)? _publishFamilyEvent;
+  final void Function({
+    required String sessionId,
+    required String taskId,
+    required WorkNotificationAttribution attribution,
+  })?
+  _onTaskSettledNotification;
+  final void Function({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+    required ScheduledRunCloseReason reason,
+    String? activeTurnRunId,
+  })?
+  _onScheduledRunClose;
   final Logger _logger = Logger('BackgroundResultDelivery');
 
   final Map<String, List<_PendingResult>> _pending = {};
@@ -60,10 +83,29 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required bool Function(String sessionId) isCompacting,
     required bool Function(String sessionId) hasQueued,
     required void Function(String sessionId) drainQueue,
-    required Future<void> Function(String sessionId, String wakeId) startWake,
+    required Future<void> Function(
+      String sessionId,
+      String wakeId,
+      WorkNotificationAttribution attribution,
+    )
+    startWake,
     required void Function(String sessionId, void Function() retry)
     retryAfterCompaction,
     void Function(CanonicalEvent event)? publishFamilyEvent,
+    void Function({
+      required String sessionId,
+      required String taskId,
+      required WorkNotificationAttribution attribution,
+    })?
+    onTaskSettledNotification,
+    void Function({
+      required String sessionId,
+      required String scheduleId,
+      required String runId,
+      required ScheduledRunCloseReason reason,
+      String? activeTurnRunId,
+    })?
+    onScheduledRunClose,
   }) : _repository = repository,
        _serialize = serializeOperation,
        _runnerFor = runnerFor,
@@ -74,7 +116,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
        _drainQueue = drainQueue,
        _startWake = startWake,
        _retryAfterCompaction = retryAfterCompaction,
-       _publishFamilyEvent = publishFamilyEvent;
+       _publishFamilyEvent = publishFamilyEvent,
+       _onTaskSettledNotification = onTaskSettledNotification,
+       _onScheduledRunClose = onScheduledRunClose;
 
   @override
   void onTaskSettled(
@@ -88,13 +132,31 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     if (!status.isTerminal || status == BackgroundToolTaskStatus.delivered) {
       return;
     }
+    final stoppedByUser =
+        status == BackgroundToolTaskStatus.cancelled &&
+        task.cancellationScope.reason == RunCancellationReason.userStop;
     _pending
         .putIfAbsent(task.sessionId, () => [])
         .removeWhere((pending) => pending.task.taskId == task.taskId);
     _pending
         .putIfAbsent(task.sessionId, () => [])
-        .add(_PendingResult(task, result, status, runtime));
+        .add(
+          _PendingResult(
+            task,
+            result,
+            status,
+            runtime,
+            stoppedByUser: stoppedByUser,
+          ),
+        );
     _schedule(task.sessionId, followUp: true);
+    if (!stoppedByUser) {
+      _onTaskSettledNotification?.call(
+        sessionId: task.sessionId,
+        taskId: task.taskId,
+        attribution: task.attribution,
+      );
+    }
   }
 
   /// Whether a settled task still waits for its row or for the turn's safe
@@ -166,11 +228,19 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     try {
       while (true) {
         String? wakeId;
+        var wakeAttribution = WorkNotificationAttribution.user;
+        final scheduledDelivered = <WorkNotificationAttribution>[];
+        var deliveredIdle = false;
         while (true) {
           final wake = await _serialize(
             sessionId,
             () => _deliverInChain(sessionId),
           );
+          if (wake != null) deliveredIdle = true;
+          scheduledDelivered.addAll(wake?.scheduledAttributions ?? const []);
+          if (wakeId == null && wake?.wakeId != null) {
+            wakeAttribution = wake!.attribution;
+          }
           wakeId ??= wake?.wakeId;
           // A round without a delivery made no progress: whatever stayed
           // pending was deferred for compaction or postponed by an error, and
@@ -178,7 +248,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           if (wake == null) break;
           if (_pending[sessionId]?.isEmpty ?? true) break;
         }
-        if (wakeId != null) await _wake(sessionId, wakeId);
+        if (deliveredIdle) {
+          await _wake(sessionId, wakeId, wakeAttribution, scheduledDelivered);
+        }
         if (!_followUp.remove(sessionId)) break;
       }
     } finally {
@@ -190,18 +262,50 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     }
   }
 
-  Future<void> _wake(String sessionId, String wakeId) async {
+  /// [wakeId] is null when every entry this round delivered was a user stop:
+  /// the entries are in history for the next request, whatever starts it,
+  /// but no turn of their own — a message already waiting is still drained.
+  Future<void> _wake(
+    String sessionId,
+    String? wakeId,
+    WorkNotificationAttribution attribution,
+    List<WorkNotificationAttribution> scheduledDelivered,
+  ) async {
+    // Every scheduled run delivered this round closes through the one
+    // table as covered; the wake's own run is passed as the active turn's
+    // run id, so the table leaves it for the wake turn's end to decide.
+    void coverExcept(String? carriedRunId) {
+      for (final scheduled in scheduledDelivered) {
+        _onScheduledRunClose?.call(
+          sessionId: sessionId,
+          scheduleId: scheduled.scheduleId ?? '',
+          runId: scheduled.scheduleRunId ?? '',
+          reason: ScheduledRunCloseReason.covered,
+          activeTurnRunId: carriedRunId,
+        );
+      }
+    }
+
     if (_isSessionBusy(sessionId)) {
       // A turn already started while the entries were written; its next
       // request reads them from history, so no second wake is started.
+      coverExcept(null);
       _drainQueue(sessionId);
       return;
     }
     if (_hasQueued(sessionId)) {
+      coverExcept(null);
       _drainQueue(sessionId);
       return;
     }
-    await _startWake(sessionId, wakeId);
+    if (wakeId == null) {
+      // Every entry was a user stop: no wake carries any run, so each
+      // delivered scheduled run still closes through the table.
+      coverExcept(null);
+      return;
+    }
+    coverExcept(attribution.scheduleRunId);
+    await _startWake(sessionId, wakeId, attribution);
   }
 
   Future<_WakeRequest?> _deliverInChain(String sessionId) async {
@@ -238,6 +342,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final active = _activeRunnerFor(sessionId);
     final idleRunner = active == null ? _runnerFor(sessionId) : null;
     String? wakeId;
+    var wakeAttribution = WorkNotificationAttribution.user;
+    final scheduledAttributions = <WorkNotificationAttribution>[];
+    var deliveredIdle = false;
     for (final item in deliverable) {
       final message = _secondEntry(item);
       try {
@@ -248,6 +355,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
               _markDelivered(item.record.taskId, message);
               _removePending(sessionId, item.pending);
               _publishEntry(sessionId, message);
+              // Delivered inside the active turn: no wake will carry this
+              // run, so its row closes covered by that turn's outcome.
+              _coverScheduled(sessionId, _itemAttribution(item));
             },
           );
           continue;
@@ -256,14 +366,37 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         _removePending(sessionId, item.pending);
         _markDelivered(item.record.taskId, message);
         _publishEntry(sessionId, message);
-        wakeId ??= _wakeId(item);
+        deliveredIdle = true;
+        // A user stop is written like every other entry but earns no wake:
+        // the cause is known in memory from the settlement and, after a
+        // restart, from the record's cancel reason. A model stop, a self
+        // finish, a failure and a timeout all keep their wake.
+        final itemAttribution = _itemAttribution(item);
+        if (!item.pending.stoppedByUser && !item.record.stoppedByUser) {
+          if (wakeId == null) wakeAttribution = itemAttribution;
+          wakeId ??= _wakeId(item);
+          if (itemAttribution.isScheduled) {
+            scheduledAttributions.add(itemAttribution);
+          }
+        } else {
+          // A user stop earns no wake, but its scheduled run must not
+          // close yet: a finished sibling in this same batch may still
+          // wake the run, and only the wake's own run id tells the close
+          // table to defer. Collect it like the finished items; _wake
+          // decides every collected run after the loop.
+          if (itemAttribution.isScheduled) {
+            scheduledAttributions.add(itemAttribution);
+          }
+        }
       } catch (error) {
         _logger.warning(
           'Second entry for task ${item.record.taskId} is postponed: $error',
         );
       }
     }
-    return wakeId == null ? null : _WakeRequest(wakeId);
+    return deliveredIdle
+        ? _WakeRequest(wakeId, wakeAttribution, scheduledAttributions)
+        : null;
   }
 
   void _removePending(String sessionId, _PendingResult pending) {
@@ -487,14 +620,40 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final flat = value.replaceAll(RegExp(r'\s+'), ' ').trim();
     return InteractiveRequestAnswer.boundedRequestText(flat, limit: 200);
   }
+
+  /// The attribution of one delivered item: the live task's own when it
+  /// knows more than the default, else the stored record's.
+  WorkNotificationAttribution _itemAttribution(_Deliverable item) =>
+      item.pending.task.attribution.isDefaultUser
+      ? (item.record.attribution ?? item.pending.task.attribution)
+      : item.pending.task.attribution;
+
+  /// Asks for a covered close of one delivered item's scheduled run; the
+  /// close table (open work, active turn, already closed) decides.
+  void _coverScheduled(String sessionId, WorkNotificationAttribution attribution) {
+    if (!attribution.isScheduled) return;
+    _onScheduledRunClose?.call(
+      sessionId: sessionId,
+      scheduleId: attribution.scheduleId ?? '',
+      runId: attribution.scheduleRunId ?? '',
+      reason: ScheduledRunCloseReason.covered,
+    );
+  }
 }
 
 class _PendingResult {
-  const _PendingResult(this.task, this.result, this.status, this.runtime);
+  const _PendingResult(this.task, this.result, this.status, this.runtime, {
+    this.stoppedByUser = false,
+  });
 
   final BackgroundToolTask task;
   final ToolExecutionResult result;
   final BackgroundToolTaskStatus status;
+
+  /// Whether the user stopped this task, known at the settlement from its
+  /// cancellation scope. A record-only carrier (a restart) has no scope
+  /// reason; the durable record's `cancel_reason` covers that path.
+  final bool stoppedByUser;
 
   /// The call's whole run, handed over by the settlement; null for a
   /// record-only carrier whose live start is gone.
@@ -509,7 +668,17 @@ class _Deliverable {
 }
 
 class _WakeRequest {
-  const _WakeRequest(this.wakeId);
+  const _WakeRequest(this.wakeId, this.attribution, this.scheduledAttributions);
 
-  final String wakeId;
+  /// Null when the round delivered idle entries but every one was a user
+  /// stop: history is written, and only a waiting queue still drains.
+  final String? wakeId;
+
+  /// The origin of the work whose task this wake continues, so the wake
+  /// turn decides notifications from the same value as the settlement.
+  final WorkNotificationAttribution attribution;
+
+  /// Scheduled runs this round delivered idle: if the wake is discarded or
+  /// carries another run, these close covered by the turn that reads them.
+  final List<WorkNotificationAttribution> scheduledAttributions;
 }

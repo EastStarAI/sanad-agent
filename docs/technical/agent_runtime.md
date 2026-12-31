@@ -236,8 +236,20 @@ about twelve words, an echo of the prompt's own examples, and an unparseable
 structured fragment are all rejected; an echo is accepted only when the user's
 own opener says exactly that text. A rejected or empty reply is never written,
 so the placeholder stays eligible rather than being finalized under a guessed
-name. The request keeps the 30-second Future timeout, the 500-token output
-bound, and the 80-character storage cap; the opener bound and the storage cap
+name. The request keeps the 30-second Future timeout and the 80-character
+storage cap. Its thinking plan comes from the route's own catalogue: the off
+option when one exists, otherwise the lowest ladder level the route supports,
+resolved through `RouteCapabilityResolver` — never a model-name table. The
+output bound is 500 tokens only when thinking is provably off for the request;
+whenever thinking may run (lowest level, a token-budget directive, or no
+catalogue evidence behind the provider default) the bound leaves reasoning
+room (4096, or the budget plus 1024), because thinking tokens count against
+the same ceiling and a small bound can return reasoning with no text at all.
+When a reply nevertheless carries reasoning but no text (or ends at the length
+cut), the same attempt retries once with thinking switched off in a form the
+route's codec carries (the catalogue's own off option, else the off sibling of
+the directive family just sent — never when thinking was already off) under a roomy
+bound, inside the one charged gate attempt. The opener bound and the storage cap
 truncate without splitting a surrogate pair. If a structured HTTP 400 response
 explicitly rejects the protocol's output-token field, the service records that
 capability for the route (provider instance, model, and protocol) so it
@@ -358,6 +370,27 @@ The temporary ladder is seeded once on an automatic resume and dropped for
 any other class: a usage-window or rate-limit wait, a manual Retry, a new
 message or a model-not-found failure starts at zero.
 
+An empty provider reply—no text, no tool call, no media answer, no tool result,
+and neither supplied provider state nor a terminal refusal classification—
+can trigger up to two immediate provider requests in the same turn. Each uses
+normal context projection, including pre-execution plugins, and retains any
+one-shot leak corrective instruction. The projected payload may change, but
+an empty-reply repeat does not add a user message or rerun a completed tool.
+A clean stream with no events counts as empty. The empty reply is never stored;
+reasoning deltas already streamed still reach the Client, and its usage still
+counts toward the turn totals. `ResponseContinuationCoordinator` owns that bounded allowance and
+the shared media/provider-state check used by both retry and persistence. A
+reply with text or a tool call resets the next request's allowance, and Stop,
+restart drain, and provider waits still apply to repeats. When the third empty
+reply exhausts it, the turn parks on the ordinary retryable failure card
+(reason `emptyReply`, wire `empty_reply`, blocked, Retry only) with no second
+waiting ladder and no automatic failover; Retry and `sanad session retry`
+resume at the last provider step without resending the user message or
+rerunning completed tools. An empty `length` reply shares the incomplete
+continuation budget, and an empty reply after that budget also ends on the
+failure card. A system-started turn repeats the same way but ends quietly
+without a card.
+
 To achieve runtime hardening and durable state, the local agent daemon uses SQLite as a first-class state machine:
 
 ### 5.1. Session Work Items Table
@@ -405,6 +438,38 @@ any need for artificial active-row ordering. In-memory busy/suspended maps are
 only projections: `running`, `resuming`, `waiting`, or `blocked` durable work
 also makes the session busy. If another connection wins the active-row race,
 admission retries as queued rather than exposing a SQLite uniqueness error.
+
+An idle Send with a text or attachment root commits its running work item, the
+root user row, and any staged attachment claim in that same admission
+transaction, then publishes the canonical user-message echo before runner
+construction, preparation, and provider execution. The stored root carries the
+running item's effective request id, including the generated id when the Send
+omits an optional one, so restart recovery matches the row instead of appending
+a duplicate. The turn reuses that root row by identity, appends nothing, saves
+no extra history, and notifies plugins once at dispatch; only the admitted
+running work item carries `root_precommitted: true` in its persisted
+`eventMetadata` (stamped inside the admission transaction once the root
+commits), never the input event, so a Send that queues behind another owner
+cannot suppress its later live echo after restart. The stored row itself stays
+unflagged. An existing durable root
+without a work item is reused without a second plugin notification. A
+root-store or attachment failure rolls back ownership, the row, and the echo,
+invalidates any optimistic history snapshot, and surfaces the failure for
+retry. Runner construction happens inside `SessionTurnExecutor.runTurn`'s
+existing try/catch: a construction failure keeps the visible root, cancels the
+owned work item, and closes the turn with the existing typed `turn_failed`
+response. Stop while preparation is held leaves the stored root in place, sends
+no model request, and emits the ordinary stopped outcome. Right before the
+first model request, the executor checks run ownership, the session row, and
+the running/resuming work item once; a conversation deleted during preparation
+ends quietly like a stopped turn with no provider request and no error
+response. The released provider request bytes
+remain pinned to the pre-change main baseline in
+`agent/test/interfaces/runtime/fixtures/idle_send_request_main_baseline.json`
+by `agent/test/interfaces/runtime/idle_send_root_before_preparation_test.dart`.
+That test pins skill discovery to its harness temp home (only the seeded
+workspace skill), so the pinned bytes never depend on skills installed under
+the developer's real home.
 An unexpected platform command Future is contained by `GatewayManager`, which
 returns one controlled command error while keeping the daemon event loop live.
 During Stop, an expected recovery transition surfaced by stream cancellation is
@@ -629,14 +694,19 @@ still cancelled and their `root_precommitted` markers are released.
 
 The resulting draft-recovery payload is durable and keyed by the Stop request
 id. Each recovered item may carry an additive `attachments` array of the
-still-staged files linked by its admission id (`attachment_id`, `safe_name`,
-`mime_type`, `kind`, `byte_size`), ordered by `created_at` then `attachment_id`;
-only `status = 'staged'` rows are offered, text-only items omit the field, and
-recovered pending rows keep their `attachment_ids`. Stop, `pending_delete`,
-`reconcileAfterRestart`, and recovered-item append all read this metadata
-through `recoveryAttachmentsForAdmission`; recovery never claims staged rows,
-never resends input, and leaves one-use recovery grants and composer
-restored-file previews to a separate follow-up. It remains available after
+still-staged files linked by its admission id (`attachment_id`, `media_id`,
+`sha256`, `safe_name`, `mime_type`, `kind`, `byte_size`), ordered by
+`created_at` then `attachment_id`; only `status = 'staged'` rows are offered,
+text-only items omit the field, and recovered pending rows keep their
+`attachment_ids`. `media_id` and `sha256` are emitted only while the configured
+`AttachmentStore` still finds the staged payload; a payload removed at a
+restart keeps the named descriptor without media identity so the owning client
+never starts a doomed read. When present they let the owning client fetch the
+same bytes through the existing attachment media route, which already serves
+staged rows by media identity. Stop, `pending_delete`, `reconcileAfterRestart`,
+and recovered-item append all read this metadata through
+`recoveryAttachmentsForAdmission`; recovery never claims staged rows and never
+resends input. It remains available after
 transport loss or daemon restart until the initiating client acknowledges that
 the recovered text was persisted to the session draft. Outcome replay and
 acknowledgement are idempotent. The daemon never auto-sends recovered text, and
@@ -685,6 +755,16 @@ id before sending the command, so a client restart can still recognize its own
 winning response. Draft flush precedes acknowledgement; acknowledgement clears
 the durable text while retaining an idempotent timestamped outcome, and is
 accepted only with the winning claimant id.
+
+Stops without a Client owner token — CLI stop, `session.turn_replay`
+Retry/Edit, and `session.runtime_stop` — capture their pre-barrier pending
+steers and queued work under the same `daemon_restart` outcome with
+`claim_required = true`, keyed by their stop request id (the replay command
+request id for Retry/Edit); a first-writer claim applies the ordinary claim
+flow, and a stop that captured no item writes no outcome. Retry/Edit still
+replaces the targeted turn with the replay message alone, and recovered items
+return to the composer rather than that replacement. A Client Stop with
+`recovery_owner_token` stays `user_stop`.
 
 Checkpoint metadata currently supports two explicit resume anchors:
 
@@ -803,7 +883,9 @@ Session history is projected in two owners behind the handler. `handlers/session
 | `RunnerRecoveryCoordinator` | provider error classification, retry budget, automatic failover with capability-profile re-resolve, redacted recovery notices, image, provider-history-projection and thinking rejection notices, contained overflow compaction, thinking-route revalidation on failover and retry wake | ~595 |
 | `RunnerContextProjector` | multi-tier context assembly, pre-execution plugins, effective history projection with its active compaction boundary omitting pending `root_precommitted` roots, agent-local image attachment projection for routes without image input (files are left to the adapter wire discloser) | ~271 |
 | `RunnerResumeCoordinator` | checkpoint restore on resume, ambiguous interrupted tools, automatic unknown-outcome neutralization, pending tool-batch replay | ~196 |
-| `RunnerAdmissionGate` | provider admission, in-flight state, atomic restart drain, stop state, cancellation scope lifecycle | ~96 |
+| `RunnerAdmissionGate` | provider admission, in-flight state, atomic restart drain, tool-start freeze delegation, stop state, cancellation scope lifecycle | 107 |
+| `ToolStartFreeze` | holds every new tool start of a run while a controlled restart drains, releases held starts as plain "did not run" results or lets them start when the restart is cancelled, and tracks in-flight tool batches so the restart can wait for their results | 156 |
+| `ToolCallRunner` | one tool call: start/completion events, background-task move, result shaping, tool context, and history row | 415 |
 | `RunnerCompactionOrchestrator` | preflight compaction threshold/timeline/seed, cooldown and per-run breaker, pending and confirmed input baselines with wire proof, post-boundary usage reconciliation, dispatch reservations and missing-usage finalization | ~641 |
 
 Collaborators read live state through `CheckpointContext` and mutate history via `ToolExecutionCallbacks` / `SteerCallbacks`, or through the runner's `Runner*Host` interfaces — they never hold a `history` reference or create a parallel source of truth. `ToolEventCallback` is the single tool-event contract (with optional timing fields) shared by the host and the coordinators. The per-attempt `DispatchedReservation` and turn-scoped `StreamReservationHolder` types live in `post_boundary_usage_reservation.dart` and are shared by the host's non-stream loop, the stream coordinator and the compaction orchestrator. The host keeps the non-stream dispatch loop, request options with thinking-field suppression, and compaction request options built by `CompactionRequestFactory`.
@@ -825,7 +907,7 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
 | `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication, charged-only pruned budgets, resolved-provider timeout suppression | 213 |
 | `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving an interactive user-input wait across a managed daemon stop, active-turn/suspended-recovery interruption for send-now, and the shared per-session operation serialization chain used by stop, cancel, and send-now | 657 |
-| `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, interrupted provider-request cancellation | ~291 |
+| `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, stopping commands still running at the two-minute freeze deadline and releasing held tool starts as "did not run", interrupted provider-request cancellation, per-call exclusion of durable answer/approval waits | 425 |
 | `SessionMetadataResolver` | session title, workspace association, and metadata resolution from inbound gateway events | ~128 |
 | `SessionPendingSteerCommandCoordinator` | serialized pending-steer cancel and queued-message delete side effects, runner buffer removal, and outcome publication | 97 |
 | `SessionSteerAdmissionCoordinator` | non-interrupting pending-steer admission, queue-to-steer promotion, runner lifecycle wiring, classified/pending-changed projections, and canonical normal-steer delivered root-row publication | 206 |
@@ -1052,3 +1134,31 @@ time, revision, reason, and cleanup outcome. Late tool completions are consumed
 behind the synchronously closed publication gate and cannot reach checkpoint or
 history writes. Live translation and history hydration expose the same durable
 terminal identity fields.
+
+## Stopped Reply
+
+A user's Stop keeps the part of the answer already shown. Before the
+memory-only in-flight projection is released, `SessionStopCoordinator` stores
+that `thought_stream` text as one assistant message whose metadata carries the
+typed `stopped: true` mark plus `run_id`, `turn_id`, and `model_step_id`
+(`persistStoppedPartialAnswer` in `turn_history_projection.dart`). Nothing is
+stored when no answer text was shown yet, reasoning text is never the answer,
+and a model step that already committed the same answer is stored once. The
+live projection keeps its previous lifetime: a tool's start event clears it, a
+Stop releases it, and nothing has to be retired at commit, so a Client that
+joins or reloads mid-step still sees the streamed text. Stop alone decides: it
+stores nothing when this turn already holds an assistant row of the same run
+and model step, whatever that row's content (the projection can carry progress
+text plus answer there), and without a model step id it compares the content;
+no stopped row is stored while the turn's last tool call still waits for its
+result. The
+next provider request reads that row from history with one request-only
+sentence appended, `MessageHistoryIdentity.stoppedReplyModelNote`.
+
+Two interruptions keep their previous behavior and store nothing: a restart
+(`requestStopAll(preserveInteractiveWaits: true)`) and a send-now
+(`interruptActiveTurn`) only release the in-flight projection. The stored row
+stays the terminal answer of its turn, so history hydration projects it as a
+`final_answer` row carrying `metadata: {stopped: true}`, and the reused
+`stopped` acknowledgement names it as `stopped_reply` for every connected
+Client.

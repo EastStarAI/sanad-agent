@@ -6,6 +6,7 @@ import 'package:args/command_runner.dart';
 import '../../../capabilities/runtime/workspace_path_resolver.dart';
 import '../../artifacts/run_artifacts.dart';
 import '../../client/cli_turn_client.dart';
+import '../../oneshot/conversation_hooks_settings.dart';
 import '../../oneshot/oneshot_runner.dart';
 import '../sanad_command.dart';
 
@@ -45,8 +46,17 @@ class RunCommand extends SanadCommand {
             'Filesystem execution context; may accompany --workspace to target an isolated worktree',
       )
       ..addOption(
+        'settings',
+        help:
+            'JSON file whose "hooks" document is stored with this conversation '
+            'and run beside the general and workspace hooks; {"hooks": {}} '
+            'clears the conversation hooks',
+        valueHelp: 'file',
+      )
+      ..addOption(
         'thinking-mode',
-        help: 'Explicit thinking option id for the route (for example: high, off)',
+        help:
+            'Explicit thinking option id for the route (for example: high, off)',
         allowed: cliThinkingModes,
       )
       ..addOption(
@@ -176,6 +186,26 @@ class RunCommand extends SanadCommand {
       }
     }
 
+    // Conversation hooks are validated locally before any dispatch; the
+    // document (never the path) travels in the turn metadata (Task 720).
+    // An empty/blank --settings value is a present-but-unreadable path and
+    // refuses the same way — it never silently runs without hooks.
+    Map<String, dynamic>? conversationHooks;
+    final settingsPath = getOption('settings');
+    if (settingsPath != null) {
+      try {
+        conversationHooks = loadConversationHooksSettingsFile(settingsPath);
+      } on FormatException catch (e) {
+        stderrSink.writeln('Error: Invalid --settings file: ${e.message}');
+        return 2;
+      } on FileSystemException catch (e) {
+        stderrSink.writeln(
+          'Error: Invalid --settings file "$settingsPath": ${e.message}',
+        );
+        return 2;
+      }
+    }
+
     final streamEvents = getFlag('events');
     final runner =
         runnerOverride ??
@@ -206,6 +236,7 @@ class RunCommand extends SanadCommand {
       eventSink: eventSink,
       readStdin: !getFlag('no-stdin'),
       reconnectTimeout: reconnectTimeout,
+      conversationHooks: conversationHooks,
     );
   }
 

@@ -1,9 +1,11 @@
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/stop_recovery_outcome.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 /// Shapes the canonical events a session command answers with and hands them to
 /// the orchestrator's single response sink.
@@ -170,6 +172,33 @@ class SessionCommandOutcomePublisher {
     );
   }
 
+  /// Emits the typed refusal for a settings-bearing turn that cannot start
+  /// directly (Task 720): modelling its hooks in a queue would retain the
+  /// document in some paths and lose it in others, so the turn is refused
+  /// before anything is queued or stored. The plain sentence is the whole
+  /// user-facing reason; [code] lets the CLI exit 2 on it.
+  void conversationHooksBusyRejected(
+    GatewayEvent event, {
+    required String? requestId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: event.sessionId,
+        platformId: event.platformId,
+        message: Message(
+          role: MessageRole.assistant,
+          content:
+              'This conversation is busy, so --settings hooks were not '
+              'applied and no turn was queued.',
+          metadata: const {'error_code': 'conversation_hooks_busy'},
+        ),
+        isComplete: true,
+        runId: event.runId,
+        requestId: requestId,
+      ),
+    );
+  }
+
   /// Emits one cancelled tool terminal for the live surface, matching the
   /// shape the stop path has always published.
   void toolTerminalCancelled({
@@ -204,12 +233,17 @@ class SessionCommandOutcomePublisher {
   /// [keptRequestIds] names the pending cards the stop kept because the
   /// background still owns their call; it is omitted when empty so an ordinary
   /// stop payload stays byte-identical to the previous wire shape.
+  ///
+  /// [stoppedReply] is the assistant row a user's Stop stored for the part of
+  /// the answer already shown. The same acknowledgement names it, so every
+  /// device renders that text as the stopped reply without another request.
   void stopped({
     required String sessionId,
     String? runId,
     String? turnId,
     String? modelStepId,
     Set<String> keptRequestIds = const {},
+    Message? stoppedReply,
   }) {
     _emit(
       GatewayResponse(
@@ -226,6 +260,8 @@ class SessionCommandOutcomePublisher {
               'model_step_id': ?modelStepId,
               if (keptRequestIds.isNotEmpty)
                 'kept_request_ids': keptRequestIds.toList(),
+              if (stoppedReply != null)
+                'stopped_reply': _stoppedReplyPayload(stoppedReply),
             },
           },
         ),
@@ -236,6 +272,19 @@ class SessionCommandOutcomePublisher {
       ),
     );
   }
+
+  /// The wire projection of the stored stopped reply: the answer text plus the
+  /// identity every other history row carries, so the live row and the reloaded
+  /// one are the same message.
+  static Map<String, dynamic> _stoppedReplyPayload(Message message) => {
+    'content': message.content ?? '',
+    ...MessageHistoryIdentity.wireFields(message),
+    if (message.metadata?['run_id'] != null)
+      'run_id': message.metadata!['run_id'],
+    if (message.metadata?['model_step_id'] != null)
+      'model_step_id': message.metadata!['model_step_id'],
+    'timestamp': WireInstant.encode(DateTime.now()),
+  };
 
   /// Emits one canonical user-message row for a promoted root user message.
   void promotedUserMessage({

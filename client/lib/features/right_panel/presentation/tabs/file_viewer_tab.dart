@@ -63,6 +63,10 @@ class FileViewerEntry {
   int generation = 0;
   Uint8List? imageBytes;
   double scrollOffset = 0;
+
+  /// Rendered-vs-code choice for a Markdown file, kept while its tab stays
+  /// open; the entry is dropped with the tab, so a reopen starts rendered.
+  bool showMarkdown = true;
   final List<String> lines = <String>[];
   StringBuffer? _smallBuffer = StringBuffer();
 
@@ -188,6 +192,15 @@ class FileViewerStore extends ChangeNotifier {
   }
 
   FileViewerEntry entryFor(String path) => _entries.putIfAbsent(path, () => FileViewerEntry(path));
+
+  /// Keeps one open Markdown tab's rendered/code choice until the tab closes
+  /// (its entry is then dropped by [syncOpenPaths]).
+  void setShowMarkdown(String path, bool value) {
+    final entry = entryFor(path);
+    if (entry.showMarkdown == value) return;
+    entry.showMarkdown = value;
+    _notify();
+  }
 
   void ensureLoaded(String path, {bool notifyStart = true}) {
     final entry = entryFor(path);
@@ -498,6 +511,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
             (_scrollController ??= ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll)),
         highlightCache: _highlightCache,
         smallContent: entry.smallContent,
+        showMarkdown: entry.showMarkdown,
       );
       if (sheetController == null) return view;
       return NotificationListener<ScrollNotification>(

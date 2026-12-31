@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -40,7 +41,12 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/conversation_hooks_repository.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_fork_commit_repository.dart';
+import 'package:sanad_agent/evolution/db/session_message_repository.dart';
+import 'package:sanad_agent/evolution/db/session_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -237,13 +243,14 @@ void main() {
     String requestId, {
     String message = 'hi',
     String? executionRoot,
+    Map<String, dynamic> extraMetadata = const {},
   }) => AgentTurnRequest(
     sessionId: sessionId,
     message: message,
     providerInstanceId: providerId,
     model: modelId,
     requestId: requestId,
-    metadata: {'execution_root': ?executionRoot},
+    metadata: {'execution_root': ?executionRoot, ...extraMetadata},
   );
 
   GatewayEvent think(
@@ -251,9 +258,11 @@ void main() {
     String requestId, {
     String message = 'hi',
     String? executionRoot,
+    String platformId = 'client',
+    Map<String, dynamic> extraMetadata = const {},
   }) => GatewayEvent(
     sessionId: sessionId,
-    platformId: 'client',
+    platformId: platformId,
     message: Message(role: MessageRole.user, content: message),
     runId: requestId,
     turnRequest: request(
@@ -261,6 +270,7 @@ void main() {
       requestId,
       message: message,
       executionRoot: executionRoot,
+      extraMetadata: extraMetadata,
     ),
   );
 
@@ -465,6 +475,357 @@ void main() {
       );
     },
   );
+
+  group('conversation hooks (Task 720)', () {
+    const validDocument = {
+      'hooks': {
+        'SessionStart': [
+          {
+            'hooks': [
+              {'type': 'command', 'command': 'echo conversation'},
+            ],
+          },
+        ],
+      },
+    };
+    const replacementDocument = {
+      'hooks': {
+        'Stop': [
+          {
+            'hooks': [
+              {'type': 'command', 'command': 'echo replaced'},
+            ],
+          },
+        ],
+      },
+    };
+
+    Map<String, dynamic> cliMetadata(Object? document) => {
+      'run_command': true,
+      CommandAuthority.payloadKey: 'owner',
+      'conversation_hooks': document,
+    };
+
+    // Round 3: the document lives in its own table, never in metadata.
+    ConversationHooksRepository hooksRepo() =>
+        ConversationHooksRepository(state);
+    Object? storedHooks(String sessionId) =>
+        hooksRepo().documentFor(sessionId);
+
+    test('an invalid admitted document fails the turn with the typed '
+        'invalid_conversation_hooks refusal before any model call', () async {
+      const sessionId = 's-hooks-invalid';
+      await createSession(sessionId);
+
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-invalid',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(const {
+            'hooks': {
+              'SessionStart': [
+                {
+                  'hooks': [
+                    {'type': 'prompt', 'command': 'echo x'},
+                  ],
+                },
+              ],
+            },
+          }),
+        ),
+      );
+      final failed = await terminalFor('req-hooks-invalid');
+
+      expect(
+        failed.message.metadata?['error_code'],
+        'invalid_conversation_hooks',
+      );
+      expect(adapter.calls, 0, reason: 'no model call may run');
+      expect(storedHooks(sessionId), isNull);
+    });
+
+    test('a cloud turn carrying a forged marker and owner stamp cannot '
+        'set hooks', () async {
+      const sessionId = 's-hooks-cloud';
+      await createSession(sessionId);
+
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-cloud',
+          platformId: 'sanad_gateway',
+          extraMetadata: cliMetadata(validDocument),
+        ),
+      );
+      final done = await terminalFor('req-hooks-cloud');
+
+      expect(done.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+      expect(storedHooks(sessionId), isNull);
+    });
+
+    test('hooks are stored at creation, kept without --settings, replaced '
+        'with it, and cleared by an empty hooks object', () async {
+      const sessionId = 's-hooks-lifecycle';
+      await createSession(sessionId);
+
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-set',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(validDocument),
+        ),
+      );
+      await terminalFor('req-hooks-set');
+      expect(storedHooks(sessionId), validDocument);
+
+      // A later run without --settings never changes the stored document.
+      await orchestrator.handleEvent(
+        think(sessionId, 'req-hooks-keep', platformId: 'local_gateway'),
+      );
+      await terminalFor('req-hooks-keep');
+      expect(storedHooks(sessionId), validDocument);
+
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-replace',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(replacementDocument),
+        ),
+      );
+      await terminalFor('req-hooks-replace');
+      expect(storedHooks(sessionId), replacementDocument);
+
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-clear',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(const {'hooks': {}}),
+        ),
+      );
+      await terminalFor('req-hooks-clear');
+      expect(storedHooks(sessionId), isNull, reason: '{} clears the row');
+    });
+
+    test('a document planted in session metadata by a generic write never '
+        'runs: the loader reads only the hooks table', () async {
+      const sessionId = 's-hooks-poison';
+      await createSession(sessionId);
+      // Simulate a pre-upgrade Agent (or any generic metadata write) that
+      // persisted an arbitrary document under the legacy metadata key.
+      sessions.saveSessionMetadata(sessionId, {
+        ...?sessions.getSessionMetadata(sessionId),
+        conversationHooksMetadataKey: validDocument,
+      });
+
+      await orchestrator.handleEvent(
+        think(sessionId, 'req-hooks-poison', platformId: 'local_gateway'),
+      );
+      final done = await terminalFor('req-hooks-poison');
+
+      expect(done.message.content, contains('ok'));
+      expect(storedHooks(sessionId), isNull);
+      expect(
+        sessions.getSessionMetadata(sessionId),
+        isNot(contains('conversation_hooks_admitted_v1')),
+      );
+    });
+
+    test('a settings-bearing turn on a busy conversation is refused before '
+        'anything is queued or stored', () async {
+      const sessionId = 's-hooks-busy';
+      await createSession(sessionId);
+      orchestrator.debugMarkSessionBusy(sessionId);
+      try {
+        await orchestrator.handleEvent(
+          think(
+            sessionId,
+            'req-hooks-busy',
+            platformId: 'local_gateway',
+            extraMetadata: cliMetadata(validDocument),
+          ),
+        );
+        final refused = await terminalFor('req-hooks-busy');
+        expect(
+          refused.message.metadata?['error_code'],
+          'conversation_hooks_busy',
+        );
+      } finally {
+        orchestrator.debugClearSessionBusy(sessionId);
+        orchestrator.debugExitCompactionBarrier(sessionId);
+      }
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-hooks-busy'),
+        isNull,
+      );
+      expect(storedHooks(sessionId), isNull);
+    });
+
+    test('a settings-bearing turn during a running manual compaction is '
+        'refused before anything is written', () async {
+      const sessionId = 's-hooks-compact';
+      await createSession(sessionId);
+      orchestrator.debugEnterCompactionBarrier(sessionId);
+      try {
+        await orchestrator.handleEvent(
+          think(
+            sessionId,
+            'req-hooks-compact',
+            platformId: 'local_gateway',
+            extraMetadata: cliMetadata(validDocument),
+          ),
+        );
+        final refused = await terminalFor('req-hooks-compact');
+        expect(
+          refused.message.metadata?['error_code'],
+          'conversation_hooks_busy',
+        );
+      } finally {
+        orchestrator.debugExitCompactionBarrier(sessionId);
+      }
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-hooks-compact'),
+        isNull,
+      );
+      expect(
+        SessionMessageRepository(state).getMessages(sessionId),
+        isEmpty,
+        reason: 'nothing is written for a refused turn',
+      );
+      expect(storedHooks(sessionId), isNull);
+    });
+
+    test('a compaction reserved after the first check is refused at the '
+        'serialized recheck, writing nothing', () async {
+      const sessionId = 's-hooks-recheck';
+      await createSession(sessionId);
+      // Hold the per-session chain so the Send classifies idle first, then
+      // park it at the serialized admission decision while a manual
+      // compaction reserves the conversation.
+      final gate = Completer<void>();
+      final hold = orchestrator.stopCoordinatorForTesting
+          .serializeSessionOperation<void>(sessionId, () => gate.future);
+      final send = orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-recheck',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(validDocument),
+        ),
+      );
+      await waitUntil(
+        () => classifications('req-hooks-recheck').contains('think'),
+        timeout: const Duration(seconds: 5),
+      );
+      orchestrator.debugEnterCompactionBarrier(sessionId);
+      gate.complete();
+      await hold;
+      await send;
+      orchestrator.debugExitCompactionBarrier(sessionId);
+
+      final refused = await terminalFor('req-hooks-recheck');
+      expect(
+        refused.message.metadata?['error_code'],
+        'conversation_hooks_busy',
+      );
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-hooks-recheck'),
+        isNull,
+      );
+      expect(
+        SessionMessageRepository(state).getMessages(sessionId),
+        isEmpty,
+        reason: 'nothing is written for a refused turn',
+      );
+      expect(storedHooks(sessionId), isNull);
+    });
+
+    test('a restored queued row cannot re-install hooks from its stored '
+        'event metadata', () async {
+      const sessionId = 's-hooks-restore';
+      await createSession(sessionId);
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: 'work-req-hooks-restore',
+          sessionId: sessionId,
+          requestId: 'req-hooks-restore',
+          sequence: 1,
+          state: SessionWorkState.queued,
+          attempt: 0,
+          payload: {
+            'message': 'restored turn',
+            'eventMetadata': {
+              'payload': {
+                'session_metadata': {
+                  conversationHooksMetadataKey: validDocument,
+                },
+              },
+            },
+            'runId': 'req-hooks-restore',
+          },
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+
+      await orchestrator.restorePersistedState();
+      await waitUntil(() => adapter.calls >= 1);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(adapter.calls, greaterThanOrEqualTo(1));
+      expect(storedHooks(sessionId), isNull);
+    });
+
+    test('fork does not inherit installed hooks and delete removes them '
+        'with the session row', () async {
+      const sessionId = 's-hooks-forkdelete';
+      await createSession(sessionId);
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-hooks-forkdelete',
+          platformId: 'local_gateway',
+          extraMetadata: cliMetadata(validDocument),
+        ),
+      );
+      await terminalFor('req-hooks-forkdelete');
+      expect(storedHooks(sessionId), validDocument);
+
+      final messages = SessionMessageRepository(state);
+      final forkCommits = SessionForkCommitRepository(
+        state: state,
+        sessions: SessionRepository(state, messages),
+        messages: messages,
+      );
+      final parentMessages = messages.getMessages(sessionId);
+      final lastIdentity = MessageHistoryIdentity.read(parentMessages.last);
+      final forkResult = forkCommits.commitFork(
+        sourceSessionId: sessionId,
+        requestId: 'fork-req-hooks',
+        targetMessageId: lastIdentity.messageId,
+        targetTurnId: lastIdentity.turnId,
+      );
+      expect(forkResult.outcome, SessionForkOutcome.accepted);
+      expect(
+        hooksRepo().documentFor(forkResult.child!.sessionId),
+        isNull,
+        reason: 'a fork gets no hooks row',
+      );
+      expect(storedHooks(sessionId), validDocument);
+
+      sessions.deleteSession(sessionId);
+      expect(sessions.getSessionRecord(sessionId), isNull);
+      expect(sessions.getSessionMetadata(sessionId), isNull);
+      expect(storedHooks(sessionId), isNull);
+    });
+  });
 
   test('work queued behind a pre-start failure drains in FIFO order', () async {
     const sessionId = 's-g2-fifo';
@@ -1332,10 +1693,8 @@ void main() {
     },
   );
 
-  test(
-    'a folder that vanishes between the checks or after claim still refuses '
-    'typed and a post-claim setup failure closes the owning run',
-    () async {
+  test('a folder that vanishes between the checks or after claim still refuses '
+      'typed and a post-claim setup failure closes the owning run', () async {
       const sessionA = 's-folder-between-probes';
       const requestA = 'req-folder-between-probes';
       const callA = 'call-folder-between-probes';
@@ -1449,8 +1808,7 @@ void main() {
       const requestB = 'req-folder-after-claim';
       const callB = 'call-folder-after-claim';
       const workB = 'work-folder-after-claim';
-      final rootB = Directory('${tempDir.path}/after-claim-root')
-        ..createSync();
+    final rootB = Directory('${tempDir.path}/after-claim-root')..createSync();
       await createSession(sessionB);
       final nowB = DateTime.now().toUtc();
       sessions.saveSessionMetadata(sessionB, {
@@ -1558,8 +1916,7 @@ void main() {
         ),
         isTrue,
       );
-    },
-  );
+  });
 
   test('only the known missing-folder result refuses', () async {
     const sessionId = 's-other-root-error';
