@@ -444,23 +444,30 @@ allowances and reset times through this interface.
 selected-device caption (`On device: {name}`) and two sections. **What Sanad
 uses for each task** lists chat, transcription, read-aloud, web search, image
 generation, realtime (apart from chat), and decisions only when Sanad actually
-uses a decisions model. Unexecutable rows say **Not ready** with no control;
-chosen rows show their model and place badge, and a task with no assignment
-says **Not chosen yet**. Change/Choose opens today's provider surface for chat
-and today's dictation model sheet for transcription (and for the built-in Sanad
-row's **Models** action). The web search row states today's DuckDuckGo or
-Serper readiness without exposing a key, and Change opens today's Web Search
-controls on Device Overview where they sit. **Providers** lists the built-in
-Sanad row first (installed-model count, transcription chip, not removable)
-then stored instances in repository order with place badge, connection state,
-ability chips, and **Manage** opening the existing provider editor; **Add
-provider** opens the existing provider picker even when instances exist. Filter
-chips (All, Chat, Transcription, Speech, Search, Images) narrow the list by
-enabled declared ability without writing anything. The provider auto-failover
-switch stays below the list. Opening the page only reads, and against an older
-Agent answer it renders the chat-only fallback from the old instance list
-instead of an empty catalog. All copy is localized in English and Arabic with
-RTL checked.
+uses a decisions model. Read-aloud, image generation, and realtime show
+**Coming soon** with no control; transcription that is off, unsupported, or
+unavailable shows **Not ready** with the Agent's own reason and no control,
+while other unexecutable rows say **Not ready**; chosen rows show their model
+and, only for **Local server** or **Inside Sanad**, a place badge (cloud rows
+show no place label), and a task with no assignment says **Not chosen yet**.
+Change/Choose opens today's provider surface for chat and today's dictation
+model sheet for transcription (and for the built-in Sanad row's **Models**
+action). The web search row states today's DuckDuckGo or Serper readiness
+without exposing a key, and Change opens Device Overview scrolled to the Web
+Search card where its controls sit. **Providers** lists the built-in Sanad row
+first (installed-model count, transcription chip, not removable) then stored
+instances in repository order with a **Local server** place badge when local
+(cloud entries show no place label), connection state, ability chips, and
+**Manage** opening the existing provider editor; **Add provider**
+opens the existing provider picker even when instances exist. On phone width
+each task and provider row stacks its content above wrapped badges and actions
+by its own available width, and the Providers header stacks its Add action.
+Filter chips (All, Chat, Transcription, Speech, Search, Images) narrow the
+list by enabled declared ability without writing anything. The provider
+auto-failover switch stays below the list. Opening the page only reads, and
+against an older Agent answer it renders the chat-only fallback from the old
+instance list instead of an empty catalog. All copy is localized in English
+and Arabic with RTL checked.
 
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do

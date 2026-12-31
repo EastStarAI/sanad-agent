@@ -15,6 +15,7 @@ class ProviderPageTaskDto {
   final String? modelLabelCode;
   final String? searchProvider;
   final bool searchHasKey;
+  final String? reason;
 
   const ProviderPageTaskDto({
     required this.ability,
@@ -29,27 +30,28 @@ class ProviderPageTaskDto {
     this.modelLabelCode,
     this.searchProvider,
     this.searchHasKey = false,
+    this.reason,
   });
 
   bool get isChosen => state == 'chosen';
   bool get isNotChosen => state == 'not_chosen';
   bool get isNotReady => state == 'not_ready';
 
-  factory ProviderPageTaskDto.fromJson(Map<String, dynamic> json) =>
-      ProviderPageTaskDto(
-        ability: (json['ability'] ?? '').toString(),
-        state: (json['state'] ?? '').toString(),
-        executable: (json['executable'] as bool?) ?? false,
-        providerInstanceId: json['provider_instance_id']?.toString(),
-        providerName: json['provider_name']?.toString(),
-        place: json['place']?.toString(),
-        model: json['model']?.toString(),
-        modelId: json['model_id']?.toString(),
-        modelName: json['model_name']?.toString(),
-        modelLabelCode: json['model_label_code']?.toString(),
-        searchProvider: json['search_provider']?.toString(),
-        searchHasKey: (json['has_key'] as bool?) ?? false,
-      );
+  factory ProviderPageTaskDto.fromJson(Map<String, dynamic> json) => ProviderPageTaskDto(
+    ability: (json['ability'] ?? '').toString(),
+    state: (json['state'] ?? '').toString(),
+    executable: (json['executable'] as bool?) ?? false,
+    providerInstanceId: json['provider_instance_id']?.toString(),
+    providerName: json['provider_name']?.toString(),
+    place: json['place']?.toString(),
+    model: json['model']?.toString(),
+    modelId: json['model_id']?.toString(),
+    modelName: json['model_name']?.toString(),
+    modelLabelCode: json['model_label_code']?.toString(),
+    searchProvider: json['search_provider']?.toString(),
+    searchHasKey: (json['has_key'] as bool?) ?? false,
+    reason: json['reason']?.toString(),
+  );
 }
 
 /// One provider row answered by the Agent page projection.
@@ -79,21 +81,20 @@ class ProviderPageProviderDto {
   bool get isBuiltIn => kind == 'built_in';
   bool get isInstance => kind == 'instance';
 
-  factory ProviderPageProviderDto.fromJson(Map<String, dynamic> json) =>
-      ProviderPageProviderDto(
-        id: (json['id'] ?? '').toString(),
-        kind: (json['kind'] ?? '').toString(),
-        name: (json['name'] ?? '').toString(),
-        templateId: json['template_id']?.toString(),
-        place: json['place']?.toString(),
-        state: (json['state'] ?? '').toString(),
-        installedModels: (json['installed_models'] as num?)?.toInt() ?? 0,
-        chatEnabled: (json['chat_enabled'] as bool?) ?? true,
-        abilities: parseProviderAbilities(
-          json['abilities'],
-          ProviderAbilityStateDto.fromJson,
-        ),
-      );
+  factory ProviderPageProviderDto.fromJson(Map<String, dynamic> json) => ProviderPageProviderDto(
+    id: (json['id'] ?? '').toString(),
+    kind: (json['kind'] ?? '').toString(),
+    name: (json['name'] ?? '').toString(),
+    templateId: json['template_id']?.toString(),
+    place: json['place']?.toString(),
+    state: (json['state'] ?? '').toString(),
+    installedModels: (json['installed_models'] as num?)?.toInt() ?? 0,
+    chatEnabled: (json['chat_enabled'] as bool?) ?? true,
+    abilities: parseProviderAbilities(
+      json['abilities'],
+      ProviderAbilityStateDto.fromJson,
+    ),
+  );
 }
 
 /// The Agent's one-read Models and Providers answer.
@@ -116,9 +117,7 @@ class ProviderPageDto {
 
   factory ProviderPageDto.fromJson(Map<String, dynamic> json) {
     final rawSearch = json['search'];
-    final search = rawSearch is Map
-        ? Map<String, dynamic>.from(rawSearch)
-        : const <String, dynamic>{};
+    final search = rawSearch is Map ? Map<String, dynamic>.from(rawSearch) : const <String, dynamic>{};
     return ProviderPageDto(
       chatOff: (json['chat_off'] as bool?) ?? false,
       tasks: _parseList(json['tasks'], ProviderPageTaskDto.fromJson),
@@ -147,8 +146,7 @@ class ProviderPageDto {
         break;
       }
     }
-    final chatEnabled =
-        defaultInstance != null && defaultInstance.chatEnabled;
+    final chatEnabled = defaultInstance != null && defaultInstance.chatEnabled;
     final model = defaultInstance?.defaultModel?.trim();
     final chatTask = defaultInstance != null && chatEnabled
         ? ProviderPageTaskDto(
@@ -169,8 +167,7 @@ class ProviderPageDto {
       tasks: [chatTask],
       providers: [
         for (final instance in instances)
-          if (instance.id.trim().isNotEmpty &&
-              instance.displayName.trim().isNotEmpty)
+          if (instance.id.trim().isNotEmpty && instance.displayName.trim().isNotEmpty)
             ProviderPageProviderDto(
               id: instance.id,
               kind: 'instance',
@@ -195,9 +192,6 @@ class ProviderPageDto {
     T Function(Map<String, dynamic>) decode,
   ) {
     if (raw is! List) return const [];
-    return raw
-        .whereType<Map>()
-        .map((entry) => decode(Map<String, dynamic>.from(entry)))
-        .toList(growable: false);
+    return raw.whereType<Map>().map((entry) => decode(Map<String, dynamic>.from(entry))).toList(growable: false);
   }
 }

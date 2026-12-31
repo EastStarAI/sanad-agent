@@ -3097,6 +3097,7 @@
   "modelsTaskRealtime": "Realtime",
   "modelsTaskDecisions": "Decisions",
   "modelsNotChosenYet": "Not chosen yet",
+  "modelsComingSoon": "Coming soon",
   "modelsNotReady": "Not ready",
   "modelsFromProvider": "{model} from {provider}",
   "@modelsFromProvider": {
@@ -3133,7 +3134,6 @@
       }
     }
   },
-  "modelsPlaceCloud": "Cloud",
   "modelsPlaceLocal": "Local server",
   "modelsPlaceInsideSanad": "Inside Sanad",
   "modelsProviderSanad": "Sanad",

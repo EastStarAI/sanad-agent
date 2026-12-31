@@ -20,6 +20,9 @@ class ProviderPageSnapshot {
 class ProviderPageClient {
   ProviderPageClient(this._commands);
 
+  /// Optional request flag that opts into the additive `page` projection.
+  static const includePageField = 'include_page';
+
   final DeviceCommandClient _commands;
 
   Future<ProviderPageSnapshot> load(DeviceConfig device) async {
@@ -27,21 +30,19 @@ class ProviderPageClient {
       device: device,
       command: 'provider.instances.list',
       expectedEvent: 'provider.instances.result',
+      payload: const {includePageField: true},
     );
     final rawInstances = payload['instances'];
     final instances = rawInstances is List
         ? rawInstances
               .whereType<Map>()
               .map(
-                (entry) =>
-                    ProviderInstanceDto.fromJson(Map<String, dynamic>.from(entry)),
+                (entry) => ProviderInstanceDto.fromJson(Map<String, dynamic>.from(entry)),
               )
               .toList(growable: false)
         : const <ProviderInstanceDto>[];
     final rawPage = payload['page'];
-    final page = rawPage is Map
-        ? ProviderPageDto.fromJson(Map<String, dynamic>.from(rawPage))
-        : null;
+    final page = rawPage is Map ? ProviderPageDto.fromJson(Map<String, dynamic>.from(rawPage)) : null;
     return ProviderPageSnapshot(instances: instances, page: page);
   }
 }

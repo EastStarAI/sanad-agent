@@ -71,9 +71,7 @@ void main() async {
     File(env.envPath).writeAsStringSync('LLM_MODEL=kimi-k2.7-code\n');
     // Pin the search provider so the joint assertion never depends on the
     // developer machine's .env; the projection still sends no key.
-    final config = Config(
-      environment: const {'WEB_SEARCH_PROVIDER': 'ddg'},
-    );
+    final config = Config(environment: const {'WEB_SEARCH_PROVIDER': 'ddg'});
     final instances = ProviderInstanceService(repo);
     final credentials = ProviderCredentialService(repo, secrets);
     final authSession = ProviderAuthSessionService(
@@ -122,16 +120,22 @@ void main() async {
       makeDefault: true,
     );
 
-    Future<Map<String, dynamic>> listPayload() async => _payloadOf(
+    Future<Map<String, dynamic>> listPayload({
+      bool includePage = false,
+    }) async => _payloadOf(
       await handler.buildInstancesListEnvelope(
         CanonicalEvent(
           type: CanonicalEventTypes.providerInstancesList,
-          payload: {'request_id': 'probe-instances'},
+          payload: {
+            'request_id': 'probe-instances',
+            if (includePage) kProviderInstancesListIncludePageField: true,
+          },
         ),
       ),
     );
 
-    final onList = await listPayload();
+    final legacyOnList = await listPayload();
+    final onList = await listPayload(includePage: true);
     final onProjection = (onList['instances'] as List)
         .cast<Map>()
         .single
@@ -150,7 +154,7 @@ void main() async {
       ),
     );
     final offResult = _payloadOf(offEnvelope);
-    final offList = await listPayload();
+    final offList = await listPayload(includePage: true);
     final offProjection = (offList['instances'] as List)
         .cast<Map>()
         .single
@@ -179,9 +183,7 @@ void main() async {
         'legacy_instance_without_abilities': legacyProjection,
         'page_on': pageOn,
         'page_off': pageOff,
-        'legacy_instances_list_without_page': {
-          'instances': [onProjection],
-        },
+        'legacy_instances_list_without_page': legacyOnList,
         'snapshot_after_chat_off': {
           'default_instance_id': snapshot['default_instance_id'],
           'instances': snapshot['instances'],

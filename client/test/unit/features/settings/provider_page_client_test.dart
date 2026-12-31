@@ -9,6 +9,7 @@ class _StubCommands extends Fake implements DeviceCommandClient {
   _StubCommands(this.payload);
 
   final Map<String, dynamic> payload;
+  final List<Map<String, dynamic>> payloads = [];
 
   @override
   Future<Map<String, dynamic>> request({
@@ -19,7 +20,10 @@ class _StubCommands extends Fake implements DeviceCommandClient {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 10),
     bool Function(Map<String, dynamic> payload)? payloadMatches,
-  }) async => this.payload;
+  }) async {
+    payloads.add(Map<String, dynamic>.from(payload));
+    return this.payload;
+  }
 }
 
 ProviderInstanceDto _instance({
@@ -49,69 +53,78 @@ ProviderInstanceDto _instance({
 
 void main() {
   test('ProviderPageClient reads the additive page and keeps instances', () async {
-    final client = ProviderPageClient(
-      _StubCommands({
-        'instances': [
+    final commands = _StubCommands({
+      'instances': [
+        {
+          'id': 'go',
+          'template_id': 'opencode-go',
+          'display_name': 'OpenCode Go',
+          'protocol': 'openai_compatible',
+          'auth_method': 'api_key',
+          'status': 'ready',
+          'is_default': true,
+          'config_revision': 1,
+          'credential_revision': 1,
+        },
+      ],
+      'page': {
+        'chat_off': true,
+        'tasks': [
           {
-            'id': 'go',
-            'template_id': 'opencode-go',
-            'display_name': 'OpenCode Go',
-            'protocol': 'openai_compatible',
-            'auth_method': 'api_key',
-            'status': 'ready',
-            'is_default': true,
-            'config_revision': 1,
-            'credential_revision': 1,
+            'ability': 'chat',
+            'state': 'not_chosen',
+            'executable': true,
+          },
+          {
+            'ability': 'transcription',
+            'state': 'not_ready',
+            'executable': false,
+            'reason': 'dictation_disabled',
+          },
+          {
+            'ability': 'search',
+            'state': 'chosen',
+            'executable': true,
+            'search_provider': 'serper',
+            'has_key': true,
+            'place': 'cloud',
           },
         ],
-        'page': {
-          'chat_off': true,
-          'tasks': [
-            {
-              'ability': 'chat',
-              'state': 'not_chosen',
-              'executable': true,
-            },
-            {
-              'ability': 'search',
-              'state': 'chosen',
-              'executable': true,
-              'search_provider': 'serper',
-              'has_key': true,
-              'place': 'cloud',
-            },
-          ],
-          'providers': [
-            {
-              'id': 'sanad',
-              'kind': 'built_in',
-              'name': 'Sanad',
-              'place': 'inside_sanad',
-              'state': 'ready',
-              'installed_models': 2,
-              'abilities': [
-                {
-                  'ability': 'transcription',
-                  'enabled': true,
-                  'executable': true,
-                },
-              ],
-            },
-          ],
-          'search': {'provider': 'serper', 'has_key': true},
-          'unknown_future_field': {'ignored': true},
-        },
-      }),
-    );
+        'providers': [
+          {
+            'id': 'sanad',
+            'kind': 'built_in',
+            'name': 'Sanad',
+            'place': 'inside_sanad',
+            'state': 'ready',
+            'installed_models': 2,
+            'abilities': [
+              {
+                'ability': 'transcription',
+                'enabled': true,
+                'executable': true,
+              },
+            ],
+          },
+        ],
+        'search': {'provider': 'serper', 'has_key': true},
+        'unknown_future_field': {'ignored': true},
+      },
+    });
+    final client = ProviderPageClient(commands);
 
     final snapshot = await client.load(
       DeviceConfig(id: 'dev-1', name: 'Mac Desk'),
     );
 
+    expect(commands.payloads, [
+      {ProviderPageClient.includePageField: true},
+    ]);
     expect(snapshot.instances.single.id, 'go');
     final page = snapshot.page!;
     expect(page.chatOff, isTrue);
-    expect(page.tasks, hasLength(2));
+    expect(page.tasks, hasLength(3));
+    expect(page.tasks[1].reason, 'dictation_disabled');
     expect(page.tasks.last.searchProvider, 'serper');
     expect(page.tasks.last.searchHasKey, isTrue);
     expect(page.providers.single.isBuiltIn, isTrue);

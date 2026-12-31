@@ -38,26 +38,25 @@ class _Commands extends Fake implements DeviceCommandClient {
 
 class _Settings extends Fake implements DeviceSettingsClient {
   @override
-  Future<DeviceSettingsSnapshot> load(DeviceConfig device) async =>
-      const DeviceSettingsSnapshot(
-        cloudConnection: ManagedToggleSetting(
-          enabled: true,
-          managedExternally: false,
-        ),
-        computerUse: ManagedToggleSetting(
-          enabled: false,
-          managedExternally: false,
-        ),
-        computerUsePermissionsGranted: true,
-        webSearchProvider: 'ddg',
-        serperConfigured: false,
-        webSearchProviderManagedExternally: false,
-        serperKeyManagedExternally: false,
-        providerAutoFailover: ManagedToggleSetting(
-          enabled: true,
-          managedExternally: false,
-        ),
-      );
+  Future<DeviceSettingsSnapshot> load(DeviceConfig device) async => const DeviceSettingsSnapshot(
+    cloudConnection: ManagedToggleSetting(
+      enabled: true,
+      managedExternally: false,
+    ),
+    computerUse: ManagedToggleSetting(
+      enabled: false,
+      managedExternally: false,
+    ),
+    computerUsePermissionsGranted: true,
+    webSearchProvider: 'ddg',
+    serperConfigured: false,
+    webSearchProviderManagedExternally: false,
+    serperKeyManagedExternally: false,
+    providerAutoFailover: ManagedToggleSetting(
+      enabled: true,
+      managedExternally: false,
+    ),
+  );
 }
 
 Future<void> _loadCairo() async {
@@ -162,7 +161,7 @@ Map<String, dynamic> _pagePayload({
         'state': 'ready',
         'chat_enabled': true,
         'abilities': [
-          {'ability': 'chat', 'enabled': false, 'executable': true},
+          {'ability': 'chat', 'enabled': true, 'executable': true},
           {'ability': 'decisions', 'enabled': true, 'executable': false},
         ],
       },
@@ -192,6 +191,8 @@ Future<void> _renderAndCapture(
   required String chatModel,
   required String whisperModel,
   required String fileName,
+  Size size = const Size(1840, 1480),
+  EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 50, vertical: 45),
 }) async {
   final outputDir = Platform.environment['SANAD_SCREENSHOT_DIR'];
   if (outputDir == null || outputDir.trim().isEmpty) {
@@ -199,7 +200,7 @@ Future<void> _renderAndCapture(
     return;
   }
   await tester.runAsync(_loadCairo);
-  tester.view.physicalSize = const Size(1840, 1480);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
@@ -222,17 +223,14 @@ Future<void> _renderAndCapture(
       supportedLocales: const [Locale('en'), Locale('ar')],
       home: Scaffold(
         body: SizedBox(
-          width: 1840,
-          height: 1480,
+          width: size.width,
+          height: size.height,
           child: RepaintBoundary(
             key: _captureKey,
             child: ColoredBox(
               color: theme.scaffoldBackgroundColor,
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 50,
-                  vertical: 45,
-                ),
+                padding: padding,
                 child: ProvidersPage(
                   device: device,
                   pageClient: ProviderPageClient(
@@ -285,10 +283,39 @@ void main() {
       tester,
       locale: const Locale('ar'),
       deviceName: '\u0645\u0627\u0643 \u0627\u0644\u0645\u0643\u062A\u0628',
-      chatModel:
-          '\u0646\u0645\u0648\u0630\u062C \u0627\u0644\u0645\u062D\u0627\u062F\u062B\u0629 \u0623',
+      chatModel: '\u0646\u0645\u0648\u0630\u062C \u0627\u0644\u0645\u062D\u0627\u062F\u062B\u0629 \u0623',
       whisperModel: 'Whisper \u0639\u0631\u0628\u064A',
       fileName: 'models-and-providers-ar.png',
+    );
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('English 390px phone Models and Providers page screenshot', (
+    tester,
+  ) async {
+    await _renderAndCapture(
+      tester,
+      locale: const Locale('en'),
+      deviceName: 'Mac Desk',
+      chatModel: 'Chat Model A',
+      whisperModel: 'Whisper Arabic',
+      fileName: 'models-and-providers-390-en.png',
+      size: const Size(390, 2000),
+      padding: EdgeInsets.zero,
+    );
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('Arabic 390px phone Models and Providers page screenshot', (
+    tester,
+  ) async {
+    await _renderAndCapture(
+      tester,
+      locale: const Locale('ar'),
+      deviceName: '\u0645\u0627\u0643 \u0627\u0644\u0645\u0643\u062A\u0628',
+      chatModel: '\u0646\u0645\u0648\u0630\u062C \u0627\u0644\u0645\u062D\u0627\u062F\u062B\u0629 \u0623',
+      whisperModel: 'Whisper \u0639\u0631\u0628\u064A',
+      fileName: 'models-and-providers-390-ar.png',
+      size: const Size(390, 2000),
+      padding: EdgeInsets.zero,
     );
   }, timeout: const Timeout(Duration(seconds: 60)));
 }

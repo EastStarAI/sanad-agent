@@ -28,17 +28,6 @@ class ModelsPageKeys {
   static Key providerState(String id) => Key('models_provider_state_$id');
 }
 
-/// Task abilities that the page owns and can label, in rendering order.
-const List<String> modelsPageTaskOrder = [
-  'chat',
-  'transcription',
-  'read_aloud',
-  'search',
-  'image_generation',
-  'realtime',
-  'decisions',
-];
-
 /// Provider ability chips and filter chips offered by the page.
 const List<String> modelsPageFilterAbilities = [
   'chat',
@@ -65,17 +54,10 @@ class ModelsTasksSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final byAbility = <String, ProviderPageTaskDto>{};
-    for (final task in tasks) {
-      if (modelsPageTaskOrder.contains(task.ability) &&
-          !byAbility.containsKey(task.ability)) {
-        byAbility[task.ability] = task;
-      }
-    }
+    final seen = <String>{};
     final rows = <Widget>[];
-    for (final ability in modelsPageTaskOrder) {
-      final task = byAbility[ability];
-      if (task == null) continue;
+    for (final task in tasks) {
+      if (!seen.add(task.ability)) continue;
       final visual = _taskVisual(
         context,
         l10n,
@@ -86,7 +68,7 @@ class ModelsTasksSection extends StatelessWidget {
       );
       if (visual == null) continue;
       if (rows.isNotEmpty) rows.add(_rowDivider(context));
-      rows.add(_TaskRow(ability: ability, visual: visual));
+      rows.add(_TaskRow(ability: task.ability, visual: visual));
     }
     if (rows.isEmpty) return const SizedBox.shrink();
     return Column(
@@ -136,7 +118,7 @@ String? _taskTitle(AppLocalizations l10n, String ability) {
 
 String? _knownPlace(String? place) {
   return switch (place) {
-    'cloud' || 'local' || 'inside_sanad' => place,
+    'local' || 'inside_sanad' => place,
     _ => null,
   };
 }
@@ -158,9 +140,7 @@ _TaskVisual? _taskVisual(
         final model = task.model?.trim() ?? '';
         return _TaskVisual(
           title: title,
-          value: model.isEmpty
-              ? provider
-              : l10n.modelsFromProvider(model, provider),
+          value: model.isEmpty ? provider : l10n.modelsFromProvider(model, provider),
           place: _knownPlace(task.place),
           actionLabel: task.executable ? l10n.modelsActionChange : null,
           onAction: task.executable ? onOpenChat : null,
@@ -202,7 +182,11 @@ _TaskVisual? _taskVisual(
           onAction: onOpenTranscription,
         );
       }
-      return _TaskVisual(title: title, value: l10n.modelsNotReady);
+      final reason = task.reason;
+      return _TaskVisual(
+        title: title,
+        value: reason != null && reason.isNotEmpty ? dictationReasonLabel(l10n, reason) : l10n.modelsNotReady,
+      );
     case 'search':
       final providerName = switch (task.searchProvider) {
         'ddg' => l10n.deviceSearchDuckDuckGo,
@@ -230,9 +214,7 @@ _TaskVisual? _taskVisual(
         final model = task.model?.trim() ?? '';
         return _TaskVisual(
           title: title,
-          value: model.isEmpty
-              ? provider
-              : l10n.modelsFromProvider(model, provider),
+          value: model.isEmpty ? provider : l10n.modelsFromProvider(model, provider),
           place: _knownPlace(task.place),
         );
       }
@@ -245,14 +227,12 @@ _TaskVisual? _taskVisual(
           final model = task.model?.trim() ?? '';
           return _TaskVisual(
             title: title,
-            value: model.isEmpty
-                ? provider
-                : l10n.modelsFromProvider(model, provider),
+            value: model.isEmpty ? provider : l10n.modelsFromProvider(model, provider),
             place: _knownPlace(task.place),
           );
         }
       }
-      return _TaskVisual(title: title, value: l10n.modelsNotReady);
+      return _TaskVisual(title: title, value: l10n.modelsComingSoon);
   }
 }
 
@@ -265,48 +245,92 @@ class _TaskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final titleStyle = theme.textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.w700,
+      color: theme.colorScheme.onSurface,
+    );
+    final valueStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontSize: 15,
+    );
+    final hasAction = visual.actionLabel != null && visual.onAction != null;
+    final hasTrailing = visual.place != null || hasAction;
     return Padding(
       key: ModelsPageKeys.taskRow(ability),
       padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Row(
-        children: [
-          SizedBox(
-            width: _labelColumnWidth(context),
-            child: Text(
-              visual.title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: theme.colorScheme.onSurface,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < _compactRowBreakpoint;
+          if (compact) {
+            return SizedBox(
+              width: double.infinity,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(visual.title, style: titleStyle),
+                  const SizedBox(height: 6),
+                  Text(
+                    visual.value,
+                    key: ModelsPageKeys.taskValue(ability),
+                    style: valueStyle,
+                  ),
+                  if (hasTrailing) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (visual.place != null)
+                          _PlaceBadge(
+                            key: ModelsPageKeys.taskPlace(ability),
+                            place: visual.place!,
+                          ),
+                        if (hasAction)
+                          _ActionButton(
+                            key: ModelsPageKeys.taskAction(ability),
+                            label: visual.actionLabel!,
+                            onPressed: visual.onAction!,
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: 16, end: 16),
-              child: Text(
-                visual.value,
-                key: ModelsPageKeys.taskValue(ability),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontSize: 15,
+            );
+          }
+          return Row(
+            children: [
+              SizedBox(
+                width: _labelColumnWidth(constraints.maxWidth),
+                child: Text(visual.title, style: titleStyle),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 16, end: 16),
+                  child: Text(
+                    visual.value,
+                    key: ModelsPageKeys.taskValue(ability),
+                    style: valueStyle,
+                  ),
                 ),
               ),
-            ),
-          ),
-          if (visual.place != null) ...[
-            _PlaceBadge(
-              key: ModelsPageKeys.taskPlace(ability),
-              place: visual.place!,
-            ),
-            const SizedBox(width: 12),
-          ],
-          if (visual.actionLabel != null && visual.onAction != null)
-            _ActionButton(
-              key: ModelsPageKeys.taskAction(ability),
-              label: visual.actionLabel!,
-              onPressed: visual.onAction!,
-            ),
-        ],
+              if (visual.place != null) ...[
+                _PlaceBadge(
+                  key: ModelsPageKeys.taskPlace(ability),
+                  place: visual.place!,
+                ),
+                const SizedBox(width: 12),
+              ],
+              if (hasAction)
+                _ActionButton(
+                  key: ModelsPageKeys.taskAction(ability),
+                  label: visual.actionLabel!,
+                  onPressed: visual.onAction!,
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -345,8 +369,7 @@ class ModelsProvidersSection extends StatelessWidget {
         : ordered
               .where(
                 (provider) => provider.abilities.any(
-                  (ability) =>
-                      ability.ability == activeFilter && ability.enabled,
+                  (ability) => ability.ability == activeFilter && ability.enabled,
                 ),
               )
               .toList(growable: false);
@@ -356,40 +379,47 @@ class ModelsProvidersSection extends StatelessWidget {
       rows.add(
         _ProviderRow(
           provider: provider,
-          onAction: provider.isBuiltIn
-              ? onModels
-              : () => onManage(provider),
+          onAction: provider.isBuiltIn ? onModels : () => onManage(provider),
         ),
       );
     }
+    final sectionTitle = Text(
+      l10n.modelsSectionProviders,
+      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+    );
+    final addButton = FilledButton(
+      key: ModelsPageKeys.addProvider,
+      onPressed: onAddProvider,
+      style: FilledButton.styleFrom(
+        foregroundColor: Colors.white,
+        backgroundColor: theme.colorScheme.primary,
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      child: Text(l10n.modelsAddProvider),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                l10n.modelsSectionProviders,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            FilledButton(
-              key: ModelsPageKeys.addProvider,
-              onPressed: onAddProvider,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 22,
-                  vertical: 16,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              child: Text(l10n.modelsAddProvider),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 420) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  sectionTitle,
+                  const SizedBox(height: 10),
+                  addButton,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: sectionTitle),
+                addButton,
+              ],
+            );
+          },
         ),
         const SizedBox(height: 12),
         Wrap(
@@ -450,9 +480,7 @@ class _ProviderRow extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final isBuiltIn = provider.isBuiltIn;
-    final name = isBuiltIn
-        ? l10n.modelsProviderSanad
-        : provider.name;
+    final name = isBuiltIn ? l10n.modelsProviderSanad : provider.name;
     final state = isBuiltIn
         ? l10n.modelsInstalledCount(provider.installedModels)
         : _providerStateLabel(l10n, provider.state, provider.place);
@@ -465,49 +493,83 @@ class _ProviderRow extends StatelessWidget {
         abilities.add(ability.ability);
       }
     }
+    final nameStyle = theme.textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.w700,
+      color: theme.colorScheme.onSurface,
+    );
+    final stateStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontSize: 15,
+    );
+    final action = _ActionButton(
+      key: ModelsPageKeys.providerAction(provider.id),
+      label: isBuiltIn ? l10n.modelsActionModels : l10n.modelsActionManage,
+      onPressed: onAction,
+    );
     return Padding(
       key: ModelsPageKeys.providerRow(provider.id),
       padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Row(
-        children: [
-          SizedBox(
-            width: _labelColumnWidth(context),
-            child: Text(
-              name,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: theme.colorScheme.onSurface,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < _compactRowBreakpoint;
+          final chips = [
+            for (final ability in abilities)
+              _AbilityChip(
+                label: _abilityLabel(l10n, ability),
+                ability: ability,
               ),
-            ),
-          ),
-          Text(
-            state,
-            key: ModelsPageKeys.providerState(provider.id),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontSize: 15,
-            ),
-          ),
-          for (final ability in abilities) ...[
-            const SizedBox(width: 8),
-            _AbilityChip(label: _abilityLabel(l10n, ability), ability: ability),
-          ],
-          const Spacer(),
-          if (place != null) ...[
-            _PlaceBadge(
-              key: ModelsPageKeys.providerPlace(provider.id),
-              place: place,
-            ),
-            const SizedBox(width: 12),
-          ],
-          _ActionButton(
-            key: ModelsPageKeys.providerAction(provider.id),
-            label: isBuiltIn
-                ? l10n.modelsActionModels
-                : l10n.modelsActionManage,
-            onPressed: onAction,
-          ),
-        ],
+          ];
+          final badge = place == null
+              ? null
+              : _PlaceBadge(
+                  key: ModelsPageKeys.providerPlace(provider.id),
+                  place: place,
+                );
+          if (compact) {
+            return SizedBox(
+              width: double.infinity,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name, style: nameStyle),
+                  const SizedBox(height: 6),
+                  Text(
+                    state,
+                    key: ModelsPageKeys.providerState(provider.id),
+                    style: stateStyle,
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [...chips, if (badge != null) badge, action],
+                  ),
+                ],
+              ),
+            );
+          }
+          return Row(
+            children: [
+              SizedBox(
+                width: _labelColumnWidth(constraints.maxWidth),
+                child: Text(name, style: nameStyle),
+              ),
+              Text(
+                state,
+                key: ModelsPageKeys.providerState(provider.id),
+                style: stateStyle,
+              ),
+              for (final chip in chips) ...[
+                const SizedBox(width: 8),
+                chip,
+              ],
+              const Spacer(),
+              if (badge != null) ...[badge, const SizedBox(width: 12)],
+              action,
+            ],
+          );
+        },
       ),
     );
   }
@@ -530,9 +592,7 @@ String _providerStateLabel(
   String? place,
 ) {
   if (state == 'ready') {
-    return place == 'local'
-        ? l10n.modelsStateOnDevice
-        : l10n.modelsStateConnected;
+    return place == 'local' ? l10n.modelsStateOnDevice : l10n.modelsStateConnected;
   }
   return switch (state) {
     'needs_auth' => l10n.modelsStateSignIn,
@@ -578,11 +638,6 @@ class _PlaceBadge extends StatelessWidget {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     final (Color background, Color foreground, String label) = switch (place) {
-      'cloud' => (
-        const Color(0xFF1C4278),
-        const Color(0xFF8AB4FF),
-        l10n.modelsPlaceCloud,
-      ),
       'local' => (
         const Color(0xFF45350F),
         const Color(0xFFE5B04F),
@@ -639,15 +694,11 @@ class _FilterChip extends StatelessWidget {
       selectedColor: theme.colorScheme.onSurface,
       backgroundColor: Colors.transparent,
       labelStyle: theme.textTheme.labelMedium?.copyWith(
-        color: selected
-            ? theme.colorScheme.surface
-            : theme.colorScheme.onSurfaceVariant,
+        color: selected ? theme.colorScheme.surface : theme.colorScheme.onSurfaceVariant,
         fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
       ),
       side: BorderSide(
-        color: selected
-            ? theme.colorScheme.onSurface
-            : theme.colorScheme.outline.withValues(alpha: 0.5),
+        color: selected ? theme.colorScheme.onSurface : theme.colorScheme.outline.withValues(alpha: 0.5),
       ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -692,6 +743,7 @@ Widget _rowDivider(BuildContext context) => Divider(
 );
 
 /// The design gives the label/name column about a quarter of a wide page;
-/// narrower windows keep the row usable by shrinking that column.
-double _labelColumnWidth(BuildContext context) =>
-    MediaQuery.sizeOf(context).width >= 1600 ? 380 : 190;
+/// narrower content areas stack the row so every action stays reachable.
+const double _compactRowBreakpoint = 600;
+
+double _labelColumnWidth(double availableWidth) => availableWidth >= 1450 ? 380 : 190;

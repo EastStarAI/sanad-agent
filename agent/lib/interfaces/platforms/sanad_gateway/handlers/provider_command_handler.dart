@@ -15,7 +15,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dar
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_page_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
@@ -26,9 +25,9 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 
 import '../sanad_protocol_bridge.dart';
 import 'provider_ability_command_handler.dart';
+import 'provider_instances_list_command.dart';
 import 'provider_model_projection.dart';
 import 'provider_model_snapshot_command_handler.dart';
-import 'provider_page_dictation_reader.dart';
 import 'provider_usage_command_mapper.dart';
 
 /// Handles provider setup, model selection, credentials, auth, and instance
@@ -81,6 +80,16 @@ class ProviderCommandHandler {
         projectInstanceWithoutCredential: (instance) =>
             _projectInstance(instance, withCredential: false),
         invalidateRuntimeCache: _invalidateRuntimeCache,
+      );
+
+  late final ProviderInstancesListCommandHandler _instancesList =
+      ProviderInstancesListCommandHandler(
+        instances: _instanceService,
+        repository: _repository,
+        abilities: _abilities,
+        bridge: _bridge,
+        projectInstance: _projectInstance,
+        config: _config,
       );
 
   late final ProviderModelSnapshotCommandHandler _modelSnapshots =
@@ -172,25 +181,7 @@ class ProviderCommandHandler {
 
   Future<Map<String, dynamic>> buildInstancesListEnvelope(
     CanonicalEvent event,
-  ) async {
-    final requestId = event.payload['request_id'] as String?;
-
-    final instances = _instanceService.findAll();
-    final list = instances.map(_projectInstance).toList();
-
-    final page = ProviderPageProjection(
-      repository: _repository,
-      abilities: _abilities,
-      config: _config,
-      dictationSnapshot: readDictationSettingsSnapshot(),
-    ).build();
-    return _bridge.buildAgentEventEnvelope(
-      CanonicalEvent(
-        type: CanonicalEventTypes.providerInstancesResult,
-        payload: {'request_id': requestId, 'instances': list, 'page': page},
-      ),
-    );
-  }
+  ) => _instancesList.buildEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceCreateEnvelope(
     CanonicalEvent event,
@@ -593,16 +584,20 @@ class ProviderCommandHandler {
     // Plan 746a: a connection with chat off is left out of the recents
     // projection (never deleted from storage), so the picker cannot offer its
     // models again; they return as soon as chat is on.
-    final recent = ProviderModelProjection.normalizeRecentSelections(
-      recent: _recentService.getRecentSelections(),
-      findInstance: _instanceService.findById,
-    ).where((entry) {
-      final instanceId = entry['instance_id']?.toString() ?? '';
-      final instance = _instanceService.findById(instanceId);
-      if (instance == null) return true;
-      if (!_abilities.chatEnabled(instanceId)) return false;
-      return !_isCachedNonChatModel(instance, entry['model_id']?.toString());
-    }).toList();
+    final recent =
+        ProviderModelProjection.normalizeRecentSelections(
+          recent: _recentService.getRecentSelections(),
+          findInstance: _instanceService.findById,
+        ).where((entry) {
+          final instanceId = entry['instance_id']?.toString() ?? '';
+          final instance = _instanceService.findById(instanceId);
+          if (instance == null) return true;
+          if (!_abilities.chatEnabled(instanceId)) return false;
+          return !_isCachedNonChatModel(
+            instance,
+            entry['model_id']?.toString(),
+          );
+        }).toList();
 
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
@@ -958,14 +953,16 @@ class ProviderCommandHandler {
   Map<String, dynamic> _projectInstance(
     ProviderInstance instance, {
     bool withCredential = true,
+    List<ProviderAbilityState>? states,
   }) => {
     ...instance.toMap(),
     if (withCredential)
       'credential': _credentialService.summary(instance.id).toMap(),
     ...ProviderDiscoveryProjection.of(_repository, instance).toMap(instance),
-    'abilities': _abilityCommands.statesOf(instance),
+    'abilities':
+        states?.map((state) => state.toMap()).toList() ??
+        _abilityCommands.statesOf(instance),
   };
-
 
   void _invalidateRuntimeCache() {
     _agentRuntime?.invalidate();
@@ -987,6 +984,7 @@ class ProviderCommandHandler {
   Future<Map<String, dynamic>> buildUsageResetEnvelope(CanonicalEvent event) =>
       _usageEnvelopes.buildReset(event);
 
-  Future<Map<String, dynamic>> buildUsageSupportEnvelope(CanonicalEvent event) =>
-      _usageEnvelopes.buildSupport(event);
+  Future<Map<String, dynamic>> buildUsageSupportEnvelope(
+    CanonicalEvent event,
+  ) => _usageEnvelopes.buildSupport(event);
 }
