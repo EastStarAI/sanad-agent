@@ -10,18 +10,11 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_instan
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
-import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_done_view.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_widgets.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/device_code_auth_view.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/loopback_auth_view.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_test_notice.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_usage_panel.dart';
-import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'provider_manage_dialogs.dart';
@@ -511,7 +504,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
       cubit.selectInstanceForEdit(latest);
       await cubit.changeSelectedInstanceModel();
       if (!mounted) return;
-      await _showModelDialog(cubit);
+      await showProviderModelDialog(context, cubit, fallbackInstances: _instances);
     } catch (error) {
       if (mounted) setState(() => _actionError = _saveErrorText(error));
     } finally {
@@ -536,7 +529,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
       cubit.selectInstanceForEdit(latest);
       await cubit.reconnectInstance(latest);
       if (!mounted) return;
-      await _showRelinkDialog(cubit);
+      await showProviderRelinkDialog(context, cubit);
     } catch (error) {
       if (mounted) setState(() => _actionError = _saveErrorText(error));
     } finally {
@@ -565,170 +558,6 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
         ),
       );
     }
-  }
-
-  /// Task 1282 relink: the device-code (or loopback) view inside a dialog
-  /// over this same connection. Approval closes it at once — the instance
-  /// keeps its id, its order and its default; no model step runs. Closing
-  /// by hand cancels the running sign-in first.
-  Future<void> _showRelinkDialog(ProviderSetupCubit cubit) {
-    return showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        final l10n = AppLocalizations.of(dialogContext)!;
-        void pop() {
-          if (Navigator.of(dialogContext).canPop()) {
-            Navigator.pop(dialogContext);
-          }
-        }
-
-        void close() {
-          unawaited(cubit.cancelAuth());
-          pop();
-        }
-
-        return Dialog(
-          key: const Key('provider_manage_setup_dialog'),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: BlocProvider<ProviderSetupCubit>.value(
-                value: cubit,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: IconButton(
-                        key: const Key('provider_manage_setup_close'),
-                        tooltip: l10n.close,
-                        icon: const Icon(Icons.close),
-                        onPressed: close,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: BlocListener<ProviderSetupCubit, ProviderSetupState>(
-                        bloc: cubit,
-                        listenWhen: (previous, next) =>
-                            previous.authPollStatus != AuthPollStatus.approved &&
-                            next.authPollStatus == AuthPollStatus.approved,
-                        listener: (_, _) => pop(),
-                        child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
-                          bloc: cubit,
-                          builder: (context, state) {
-                            if (state.status == ProviderSetupStatus.loopback) {
-                              return LoopbackAuthView(onClose: close);
-                            }
-                            return DeviceCodeAuthView(onClose: close);
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  /// Task 1282 model change: the Add provider steps' last step over the
-  /// existing connection. Done saves the chosen model only; Use also makes
-  /// this connection the chat default, exactly as in the steps.
-  Future<void> _showModelDialog(ProviderSetupCubit cubit) {
-    return showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return Dialog(
-          key: const Key('provider_manage_setup_dialog'),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: BlocProvider<ProviderSetupCubit>.value(
-                value: cubit,
-                child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
-                  bloc: cubit,
-                  builder: (context, state) {
-                    final instance = state.selectedInstance;
-                    final template = state.selectedTemplate;
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AddProviderHeader(
-                          title: instance?.displayName ?? '',
-                          success: true,
-                          onClose: () => Navigator.pop(dialogContext),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: SingleChildScrollView(
-                            child: instance == null || template == null
-                                ? const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 48),
-                                    child: Center(child: AppProgressIndicator()),
-                                  )
-                                : AddProviderDoneView(
-                                    cubit: cubit,
-                                    template: template,
-                                    instance: instance,
-                                    tasks: ProviderPageDto.chatOnlyFromInstances(
-                                      state.instances.isEmpty ? _instances : state.instances,
-                                    ).tasks,
-                                    chatInUse: state.instances.any(
-                                      (candidate) => candidate.id == instance.id && candidate.isDefault,
-                                    ),
-                                    modelFailed:
-                                        state.modelDiscoveryStatus == ModelDiscoveryStatus.failed ||
-                                        state.modelDiscoveryStatus == ModelDiscoveryStatus.manual,
-                                    loadingModels: state.modelDiscoveryStatus == ModelDiscoveryStatus.loading,
-                                    onUseChat: () async {
-                                      final selected = cubit.state.selectedModel?.trim();
-                                      if (selected != null &&
-                                          selected.isNotEmpty &&
-                                          instance.defaultModel?.trim() != selected &&
-                                          !await cubit.confirmModel(
-                                            finishSetup: false,
-                                          )) {
-                                        return false;
-                                      }
-                                      return cubit.assignChatDefault(
-                                        instance.id,
-                                      );
-                                    },
-                                    onDone: () async {
-                                      final selected = cubit.state.selectedModel?.trim();
-                                      if (selected != null &&
-                                          selected.isNotEmpty &&
-                                          instance.defaultModel?.trim() != selected &&
-                                          !await cubit.confirmModel(
-                                            finishSetup: false,
-                                          )) {
-                                        return;
-                                      }
-                                      if (dialogContext.mounted) {
-                                        Navigator.pop(dialogContext);
-                                      }
-                                    },
-                                    onManualModelSaved: () {},
-                                    onReloadModels: () => cubit.refreshModels(),
-                                  ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
   }
 
   bool _isAccount(ProviderInstanceDto instance) {

@@ -1985,6 +1985,36 @@ void main() {
       expect(ready?.runtimeReady, isTrue);
     });
 
+    // Moved from provider_setup_flow_test (1282): the suggested unique
+    // name and the duplicate block now live in the connect step.
+    testWidgets('connect step suggests a unique name and blocks duplicates', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [_instance(id: 'g1', templateId: 'groq', displayName: 'Groq')],
+      );
+      await _openSheet(tester, fake: fake);
+      await _openPick(tester, 'groq');
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('add_provider_name_field')))
+            .controller
+            ?.text,
+        'Groq 2',
+      );
+      await tester.enterText(
+        find.byKey(const Key('add_provider_name_field')),
+        'Groq',
+      );
+      await tester.enterText(
+        find.byKey(const Key('add_provider_api_key_field')),
+        'good-key',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+      expect(find.text('This display name is already in use'), findsOneWidget);
+      expect(fake.createCalls, isEmpty);
+    });
+
     testWidgets('transcription-only Done does not end the phone gate', (
       tester,
     ) async {

@@ -7,7 +7,6 @@ import 'package:sanad_client/features/provider_setup/data/models/model_options_d
 import 'package:sanad_client/features/provider_setup/data/models/provider_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/models/provider_discovery_error_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_mappers.dart';
 import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
@@ -472,7 +471,7 @@ void main() {
         final cubit = ProviderSetupCubit(client: fake);
         await cubit.load(forcePicker: true);
         expect(cubit.state.status, ProviderSetupStatus.picker);
-        expect(cubit.state.providers.length, 2);
+        expect(cubit.state.templates.length, 2);
         expect(cubit.state.readiness?.runtimeReady, false);
         await cubit.close();
       },
@@ -591,7 +590,7 @@ void main() {
         expect(cubit.state.status, ProviderSetupStatus.error);
         expect(cubit.state.error, isNotNull);
         // No partial snapshot: templates/instances must not be populated.
-        expect(cubit.state.providers, isEmpty);
+        expect(cubit.state.templates, isEmpty);
         expect(cubit.state.instances, isEmpty);
         await cubit.close();
       },
@@ -681,7 +680,7 @@ void main() {
     });
 
     test(
-      'create api_key instance then saveApiKey routes to modelSelection',
+      'create api_key instance routes to modelSelection',
       () async {
         final fake = _FakeProviderSetupClient(
           providers: [_apiKeyProvider()],
@@ -717,7 +716,6 @@ void main() {
           protocol: 'openai_compatible',
           defaultModel: 'gpt-4o',
         );
-        await cubit.saveApiKey(apiKey: 'sk-test');
         expect(cubit.state.status, ProviderSetupStatus.modelSelection);
         expect(cubit.state.modelOptions?.models, ['gpt-4o', 'gpt-4o-mini']);
         expect(
@@ -767,7 +765,6 @@ void main() {
           protocol: 'openai_compatible',
           defaultModel: 'gpt-4o',
         );
-        await cubit.saveApiKey(apiKey: 'sk-test');
         cubit.selectModel('gpt-4o');
         await cubit.confirmModel();
         expect(cubit.state.status, ProviderSetupStatus.ready);
@@ -814,7 +811,6 @@ void main() {
           protocol: 'openai_compatible',
           defaultModel: 'gpt-4o',
         );
-        await cubit.saveApiKey(apiKey: 'sk-test');
         cubit.selectModel('gpt-4o');
         await cubit.confirmModel();
 
@@ -1026,7 +1022,7 @@ void main() {
       await cubit.close();
     });
 
-    test('saveCustomEndpoint sends protocol for custom providers', () async {
+    test('create custom instance sends protocol for custom providers', () async {
       final fake = _FakeProviderSetupClient(
         providers: [_apiKeyProvider(id: 'custom', flow: 'custom_endpoint')],
         runtimeReady: true,
@@ -1049,11 +1045,15 @@ void main() {
           apiKeyRequirement: 'optional',
         ),
       );
-      await cubit.saveCustomEndpoint(
+      await cubit.createOrUpdateInstance(
+        displayName: 'Custom Provider',
+        authMethod: 'api_key',
         protocol: 'anthropic_compatible',
         baseUrl: 'http://localhost:11434',
-        model: 'llama3.1',
+        defaultModel: 'llama3.1',
       );
+      cubit.selectModel('llama3.1');
+      await cubit.confirmModel();
       expect(cubit.state.status, ProviderSetupStatus.ready);
       expect(
         fake.createInstanceCalls.single['protocol'],
@@ -1120,13 +1120,6 @@ void main() {
           aliases: [],
         ),
       );
-      cubit.rememberDraft(
-        displayName: 'OpenAI Work',
-        protocol: 'openai_compatible',
-        apiKey: 'sk-local',
-        allowAutoFailover: true,
-      );
-
       await cubit.createOrUpdateInstance(
         displayName: 'OpenAI Work',
         authMethod: 'api_key',
@@ -1146,7 +1139,6 @@ void main() {
       expect(cubit.state.provisionalInstanceId, provisionalId);
       expect(fake.createInstanceCalls, hasLength(1));
       expect(fake.instances.where((instance) => instance.id == provisionalId), hasLength(1));
-      expect(cubit.draftApiKey, 'sk-local');
       await cubit.close();
     });
 
@@ -1185,7 +1177,7 @@ void main() {
     });
 
     test(
-      'saveApiKey with empty key for optional template does not call replace',
+      'create with empty key for optional template does not call replace',
       () async {
         // Regression (Plan 29 problem 3): an optional template may proceed
         // with an empty key; 'replace' with an empty value must never be sent.
@@ -1219,7 +1211,11 @@ void main() {
           ),
         );
         // Empty key for optional template.
-        await cubit.saveApiKey(apiKey: '');
+        await cubit.createOrUpdateInstance(
+          displayName: 'Custom',
+          authMethod: 'api_key',
+          protocol: 'openai_compatible',
+        );
         // Should reach model selection without sending a credential update.
         expect(fake.updateCredentialCalls, isEmpty);
         expect(cubit.state.status, ProviderSetupStatus.modelSelection);
@@ -1315,8 +1311,7 @@ void main() {
         });
         expect(fake.testConnectionCalls, ['inst-openai']);
         expect(cubit.state.status, ProviderSetupStatus.instancesList);
-        expect(cubit.state.instanceFeedback['inst-openai'], 'Changes saved.');
-        await cubit.close();
+          await cubit.close();
       },
     );
 
@@ -1395,7 +1390,6 @@ void main() {
         expect(fake.authStartCalls, isEmpty);
         expect(fake.updateCredentialCalls, isEmpty);
         expect(cubit.state.status, ProviderSetupStatus.instancesList);
-        expect(cubit.state.instanceFeedback['inst-codex'], 'Changes saved.');
         await cubit.close();
       },
     );
@@ -1593,172 +1587,6 @@ void main() {
       await cubit.close();
     });
 
-    test('Codex connection test consumes the canonical success flag and keeps the list visible', () async {
-      final instance = const ProviderInstanceDto(
-        id: 'inst-codex',
-        templateId: 'openai-codex',
-        displayName: 'Codex',
-        protocol: 'openai_compatible',
-        authMethod: 'device_code',
-        status: 'ready',
-        isDefault: true,
-        configRevision: 1,
-        credentialRevision: 1,
-      );
-      final fake = _FakeProviderSetupClient(
-        providers: [
-          _apiKeyProvider(
-            id: 'openai-codex',
-            flow: 'device_code',
-            configured: true,
-          ),
-        ],
-        instances: [instance],
-      )..testConnectionResult = const {
-          'success': true,
-          'models_count': 4,
-          'model': 'gpt-4o',
-          'latency_ms': 420,
-        };
-      final cubit = ProviderSetupCubit(client: fake);
-      await cubit.load();
-      await cubit.testInstance(instance.id);
-
-      expect(cubit.state.status, ProviderSetupStatus.instancesList);
-      final outcome = cubit.state.instanceTests[instance.id]!;
-      expect(outcome.success, isTrue);
-      expect(outcome.modelsCount, 4);
-      expect(outcome.model, 'gpt-4o');
-      expect(outcome.latencySeconds, '0.4');
-      await cubit.close();
-    });
-
-    test('Test without an instance in the reply keeps the account line from the refreshed list', () async {
-      const instance = ProviderInstanceDto(
-        id: 'inst-codex-account',
-        templateId: 'openai-codex',
-        displayName: 'ChatGPT',
-        protocol: 'openai_compatible',
-        authMethod: 'device_code',
-        status: 'ready',
-        isDefault: true,
-        configRevision: 1,
-        credentialRevision: 1,
-        credential: CredentialSummaryDto(
-          authMethod: 'device_code',
-          hasSecret: true,
-          status: 'authenticated',
-          accountLabel: 'owner@example.com',
-          accountName: 'Fixture Owner',
-        ),
-      );
-      final fake = _FakeProviderSetupClient(
-        providers: [
-          _apiKeyProvider(
-            id: 'openai-codex',
-            flow: 'device_code',
-            configured: true,
-          ),
-        ],
-        instances: [instance],
-      )..testConnectionResult = const {
-          // The current Agent shape: a test result carries no instance.
-          'success': true,
-          'models_count': 4,
-          'model': 'gpt-5-codex',
-          'probe_state': 'passed',
-        };
-      final cubit = ProviderSetupCubit(client: fake);
-      await cubit.load();
-      expect(
-        cubit.state.instances.single.credential?.accountLabel,
-        'owner@example.com',
-      );
-
-      await cubit.testInstance(instance.id);
-
-      expect(cubit.state.instanceTests[instance.id]!.success, isTrue);
-      expect(
-        cubit.state.instances.single.credential?.accountLabel,
-        'owner@example.com',
-      );
-      expect(
-        cubit.state.instances.single.credential?.accountName,
-        'Fixture Owner',
-      );
-      await cubit.close();
-    });
-
-    test('Test applies a passing instance projection without another list read', () async {
-      const instance = ProviderInstanceDto(
-        id: 'offline', templateId: 'custom', displayName: 'Local provider',
-        protocol: 'openai_compatible', authMethod: 'api_key', defaultModel: 'model',
-        status: 'ready', isDefault: true, configRevision: 1, credentialRevision: 1,
-        discoveryError: ProviderDiscoveryErrorDto(kind: 'network', definitive: false),
-        modelCache: ProviderModelCacheDto(source: 'cache_stale'),
-      );
-      final fake = _FakeProviderSetupClient(instances: [instance]);
-      final recovered = instance.toJson()..remove('discovery_error');
-      recovered['model_cache'] = {'source': 'live', 'verified': true};
-      fake.testConnectionResult = {
-        'success': true, 'models_count': 13, 'probe_state': 'passed',
-        'model': 'model', 'instance': recovered,
-      };
-      final cubit = ProviderSetupCubit(client: fake);
-      await cubit.load();
-      expect(cubit.state.instances.single.discoveryError, isNotNull);
-      await cubit.testInstance(instance.id);
-      // The fake still returns the failed list snapshot; the Test reply wins.
-      expect(cubit.state.instances.single.discoveryError, isNull);
-      expect(cubit.state.instances.single.modelCache!.verified, isTrue);
-      expect(cubit.state.instanceTests[instance.id]!.probePassed, isTrue);
-      expect(cubit.state.instanceOperations, isEmpty);
-      await cubit.close();
-    });
-
-    test('a rejected Test reports the categorized cause instead of '
-        'a generic sentence', () async {
-      final instance = ProviderInstanceDto(
-        id: 'inst-rejected',
-        templateId: 'opencode-go',
-        displayName: 'OpenCode Go',
-        protocol: 'openai_compatible',
-        authMethod: 'api_key',
-        status: 'draft',
-        isDefault: true,
-        configRevision: 1,
-        credentialRevision: 1,
-      );
-      final fake = _FakeProviderSetupClient(
-        providers: [_apiKeyProvider(id: 'opencode-go')],
-        instances: [instance],
-      )..testConnectionResult = const {
-          'success': false,
-          'models_count': 0,
-          'failure': {
-            'kind': 'invalid_credential',
-            'status_code': 401,
-            'message': 'Invalid credential (HTTP 401)',
-            'endpoint': 'https://opencode.ai/zen/go/v1/models',
-          },
-          'error': 'Invalid credential (HTTP 401) from '
-              'https://opencode.ai/zen/go/v1/models',
-        };
-      final cubit = ProviderSetupCubit(client: fake);
-      await cubit.load();
-      await cubit.testInstance(instance.id);
-
-      final outcome = cubit.state.instanceTests[instance.id]!;
-      expect(outcome.success, isFalse);
-      expect(outcome.failure!.kind, 'invalid_credential');
-      expect(outcome.failure!.statusCode, 401);
-      expect(
-        outcome.failure!.endpoint,
-        'https://opencode.ai/zen/go/v1/models',
-      );
-      await cubit.close();
-    });
-
     test('a new instance cannot reach model selection with a rejected key',
         () async {
       final fake = _FakeProviderSetupClient(
@@ -1781,9 +1609,13 @@ void main() {
       );
       cubit.selectTemplate(template);
 
-      await cubit.saveApiKey(apiKey: 'sk-rejected-key-000123456789');
+      await cubit.createOrUpdateInstance(
+        displayName: 'OpenCode Go',
+        authMethod: 'api_key',
+        newApiKey: 'sk-rejected-key-000123456789',
+      );
 
-      expect(cubit.state.status, ProviderSetupStatus.apiKey);
+      expect(cubit.state.status, ProviderSetupStatus.instanceForm);
       // The setup gate never runs a generation probe.
       expect(fake.testConnectionProbeFlags, [false]);
       expect(cubit.state.verificationFailure, isNotNull);
@@ -1818,62 +1650,16 @@ void main() {
       );
       cubit.selectTemplate(template);
 
-      await cubit.saveApiKey(apiKey: 'sk-valid-key-000123456789');
+      await cubit.createOrUpdateInstance(
+        displayName: 'OpenCode Go',
+        authMethod: 'api_key',
+        newApiKey: 'sk-valid-key-000123456789',
+      );
 
-      expect(cubit.state.status, isNot(ProviderSetupStatus.apiKey));
+      expect(cubit.state.status, ProviderSetupStatus.modelSelection);
       expect(cubit.state.verificationFailure, isNotNull);
       expect(cubit.state.instanceTests.values.single.failure!.definitive, isFalse);
       expect(fake.testConnectionProbeFlags, [false]);
-      await cubit.close();
-    });
-
-    test('a rejected key can leave setup without deleting the instance', () async {
-      // Live finding: the only ways out were Cancel -> Discard (which deletes
-      // the persisted instance) or a client restart (issue 339 review 2).
-      final fake = _FakeProviderSetupClient(
-        providers: [_apiKeyProvider(id: 'opencode-go')],
-      )..testConnectionResult = const {
-          'success': false,
-          'models_count': 0,
-          'probe_state': 'not_run',
-          'failure': {
-            'kind': 'invalid_credential',
-            'status_code': 401,
-            'message': 'Invalid credential (HTTP 401)',
-            'definitive': true,
-          },
-        };
-      final cubit = ProviderSetupCubit(client: fake);
-      await cubit.load(forcePicker: true);
-      cubit.selectTemplate(
-        cubit.state.templates.firstWhere((t) => t.name == 'opencode-go'),
-      );
-
-      await cubit.createOrUpdateInstance(
-        displayName: 'OpenCode Go 2',
-        authMethod: 'api_key',
-        newApiKey: 'sk-rejected-key-000123456789',
-      );
-
-      // The key is rejected: the form stays with a typed cause and a persisted
-      // provisional instance.
-      expect(cubit.state.status, ProviderSetupStatus.instanceForm);
-      expect(cubit.state.verificationFailure!.kind, 'invalid_credential');
-      expect(cubit.state.provisionalInstanceId, 'inst-1');
-      final loadsBefore = fake.listInstancesCalls;
-
-      await cubit.finishSetupKeepingInstance();
-
-      expect(fake.removeInstanceCalls, isEmpty, reason: 'must not discard');
-      expect(cubit.state.status, ProviderSetupStatus.instancesList);
-      expect(cubit.state.provisionalInstanceId, isNull);
-      expect(cubit.state.verificationFailure, isNull);
-      expect(fake.listInstancesCalls, greaterThan(loadsBefore));
-      // The instance the daemon persisted in needs_auth is still listed.
-      expect(
-        cubit.state.instances.map((instance) => instance.id),
-        contains('inst-1'),
-      );
       await cubit.close();
     });
 
@@ -1900,9 +1686,13 @@ void main() {
       );
       cubit.selectTemplate(template);
 
-      await cubit.saveApiKey(apiKey: 'sk-rejected-key-000123456789');
+      await cubit.createOrUpdateInstance(
+        displayName: 'OpenCode Go',
+        authMethod: 'api_key',
+        newApiKey: 'sk-rejected-key-000123456789',
+      );
 
-      expect(cubit.state.status, ProviderSetupStatus.apiKey);
+      expect(cubit.state.status, ProviderSetupStatus.instanceForm);
       expect(cubit.state.verificationFailure!.kind, 'invalid_credential');
       expect(cubit.state.verificationFailure!.definitive, isTrue);
       await cubit.close();

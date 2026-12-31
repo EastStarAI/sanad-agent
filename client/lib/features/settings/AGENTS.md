@@ -69,7 +69,7 @@ This contract applies to `client/lib/features/settings/`.
   explicit protocol force flag.
 - Presentation must not call `SanadSocketService` or read agent-owned configuration files.
 - Device MCP and Skills pages show device scope; workspace detail pages must label effective origins and precedence. MCP pages disable mutations and show an English reconnect message when the inspected device is offline.
-- Provider setup embedded in Settings must reuse `ProviderSetupFlow` and its controller rather than implementing a second setup workflow.
+- Provider setup embedded in Settings must reuse the Add provider steps and their controller rather than implementing a second setup workflow: account relink hosts the device-code/loopback sign-in view inside a dialog over the same connection, and model change hosts the steps' Done step, both owned by `provider_manage_dialogs.dart`.
 
 ## Account Sessions and Devices
 - Sessions & Devices is account-scoped and consumes the authenticated Cloud Socket's authoritative account lifecycle projection through one repository/cubit owner; Portal HTTP owns authentication, not lifecycle routes.

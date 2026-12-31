@@ -10,7 +10,7 @@ description: "Snapshot-generation authority, stale-response/clear-device races, 
 Run from `client/` using FVM:
 
 ```sh
-fvm flutter test test/features/provider_setup/bloc/provider_usage_cubit_test.dart test/widget/provider_setup_flow_test.dart test/widget/conversation_input_panel_rebuild_test.dart --reporter expanded
+fvm flutter test test/features/provider_setup/bloc/provider_usage_cubit_test.dart test/widget/add_provider_flow_test.dart test/widget/conversation_input_panel_rebuild_test.dart --reporter expanded
 fvm flutter analyze
 ```
 

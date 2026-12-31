@@ -37,15 +37,12 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       showReadyState: showReadyState,
       readState: () => state,
       emit: emit,
-      clearDraft: _clearDraft,
-      nextSnapshotGeneration: () => ++_snapshotGeneration,
       stopPolling: _stopPolling,
       invalidateModelSelection: _modelSelection.invalidate,
     );
     _instanceOps = ProviderInstanceOperations(
       client: _client,
       agent: agent,
-      snapshots: _snapshot,
       readState: () => state,
       emit: emit,
       startPolling: _startPolling,
@@ -67,35 +64,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   Timer? _pollTimer;
   int _pollGeneration = 0;
   int? _activePollGeneration;
-  int _snapshotGeneration = 0;
-  String? _draftDisplayName;
-  String? _draftBaseUrl;
-  String? _draftApiKey;
-  String? _draftProtocol;
-  bool? _draftAllowAutoFailover;
-
-  String? get draftDisplayName => _draftDisplayName;
-  String? get draftBaseUrl => _draftBaseUrl;
-  String? get draftApiKey => _draftApiKey;
-  String? get draftProtocol => _draftProtocol;
-  bool? get draftAllowAutoFailover => _draftAllowAutoFailover;
-
-  void rememberDraft({
-    required String displayName,
-    required String protocol,
-    required bool allowAutoFailover,
-    String? baseUrl,
-    String? apiKey,
-  }) {
-    _draftDisplayName = displayName;
-    _draftBaseUrl = baseUrl;
-    _draftApiKey = apiKey;
-    _draftProtocol = protocol;
-    _draftAllowAutoFailover = allowAutoFailover;
-  }
-
-  void _clearDraft() => _draftDisplayName = _draftBaseUrl = _draftApiKey =
-      _draftProtocol = _draftAllowAutoFailover = null;
 
   void clearError() {
     if (state.error != null) {
@@ -180,8 +148,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   Future<bool> checkReadiness() => _snapshot.checkReadiness();
 
-  void backToInstances() => _snapshot.backToInstances();
-
   void backToPicker() => _snapshot.backToPicker();
 
   /// Cancels a pending auth session, if any. One owner for the three flows that
@@ -192,18 +158,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     try {
       await _client.authCancel(sessionId: sessionId, agent: agent);
     } catch (_) {}
-  }
-
-  /// Leaves the setup flow without deleting the instance it persisted.
-  ///
-  /// A rejected credential keeps the instance in `needs_auth`, so the list — not
-  /// a destructive Discard — must be a valid exit (issue 339 review 2).
-  Future<void> finishSetupKeepingInstance() async {
-    await _cancelAuthSessionIfAny();
-    _clearDraft();
-    emit(state.copyWith(provisionalInstanceId: null, verificationFailure: null));
-    backToInstances();
-    await load();
   }
 
   Future<void> backToProviderDetails() => _snapshot.backToProviderDetails();
@@ -217,7 +171,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       if (state.instances.isEmpty) {
         backToPicker();
       } else {
-        backToInstances();
+        await load();
       }
       return;
     }
@@ -226,10 +180,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         providerInstanceId: provisionalId,
         agent: agent,
       );
-      _clearDraft();
       await load();
     } catch (_) {
-      _clearDraft();
       await load();
       emit(
         state.copyWith(
@@ -242,7 +194,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   void selectTemplate(ProviderTemplateDto template) {
     if (addFlow) _attempts.begin();
-    _clearDraft();
     emit(
       state.copyWith(
         status: ProviderSetupStatus.instanceForm,
@@ -256,7 +207,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   }
 
   void selectInstanceForEdit(ProviderInstanceDto instance) {
-    _clearDraft();
     final template = state.templates.where((t) => t.name == instance.templateId).firstOrNull;
     emit(
       state.copyWith(
@@ -267,136 +217,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         error: null,
       ),
     );
-  }
-
-  void resumeDraft(ProviderInstanceDto instance) {
-    _clearDraft();
-    final template = state.templates.where((candidate) => candidate.name == instance.templateId).firstOrNull;
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.instanceForm,
-        selectedTemplate: template,
-        selectedInstance: instance,
-        provisionalInstanceId: instance.id,
-        error: null,
-      ),
-    );
-  }
-
-  Future<void> saveApiKey({
-    required String apiKey,
-    String? baseUrl,
-    String? model,
-  }) async {
-    final template = state.selectedTemplate;
-    final instance = state.selectedInstance;
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.saving,
-        error: null,
-        loadingMessage: 'Saving API key...',
-      ),
-    );
-    try {
-      ProviderInstanceDto inst;
-      if (instance != null) {
-        inst = instance;
-        if (baseUrl != null || model != null) {
-          inst = await _client.updateInstance(
-            providerInstanceId: inst.id,
-            baseUrl: baseUrl,
-            defaultModel: model,
-            agent: agent,
-          );
-        }
-      } else if (template != null) {
-        inst = await _client.createInstance(
-          templateId: template.name,
-          displayName: template.displayName,
-          authMethod: 'api_key',
-          baseUrl: baseUrl,
-          defaultModel: model,
-          isDefault: true,
-          agent: agent,
-        );
-      } else {
-        throw StateError('No instance or template selected.');
-      }
-
-      // Only persist a non-empty key via replace. For optional templates the
-      // user may proceed with an empty key — 'No API key' is a valid state
-      // (Plan 29 §6.1, criterion 32). An empty replace is never sent.
-      if (apiKey.trim().isNotEmpty) {
-        await _client.updateCredential(
-          providerInstanceId: inst.id,
-          action: 'replace',
-          apiKey: apiKey,
-          agent: agent,
-        );
-        // A rejected key may never reach model selection with a preset list
-        // presented as if it worked (issue 339).
-        if (await _verifyConnection(inst)) {
-          return _stayOnFormForVerification(
-            inst,
-            status: ProviderSetupStatus.apiKey,
-          );
-        }
-      }
-      emit(state.copyWith(selectedInstance: inst));
-      await _enterModelSelection(inst);
-    } catch (error) {
-      emit(
-        state.copyWith(
-          status: ProviderSetupStatus.apiKey,
-          error: _friendlyError(error, 'Could not save the API key.'),
-        ),
-      );
-    }
-  }
-
-  Future<void> saveCustomEndpoint({
-    required String protocol,
-    required String baseUrl,
-    required String model,
-    String? apiKey,
-  }) async {
-    final template = state.selectedTemplate;
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.saving,
-        error: null,
-        loadingMessage: 'Saving custom endpoint...',
-      ),
-    );
-    try {
-      final inst = await _client.createInstance(
-        templateId: template?.name ?? 'custom',
-        displayName: template?.displayName ?? 'Custom Endpoint',
-        authMethod: 'api_key',
-        protocol: protocol,
-        baseUrl: baseUrl,
-        defaultModel: model,
-        isDefault: true,
-        agent: agent,
-      );
-      if (apiKey != null) {
-        await _client.updateCredential(
-          providerInstanceId: inst.id,
-          action: 'replace',
-          apiKey: apiKey,
-          agent: agent,
-        );
-      }
-      emit(state.copyWith(selectedInstance: inst));
-      await _snapshot.finishSetup();
-    } catch (error) {
-      emit(
-        state.copyWith(
-          status: ProviderSetupStatus.customEndpoint,
-          error: _friendlyError(error, 'Could not save the custom endpoint.'),
-        ),
-      );
-    }
   }
 
   // ── Instance CRUD Actions ──────────────────────────────────────────────
@@ -538,19 +358,13 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
       if (authMethod == 'api_key') {
         if (wasEditingExisting) {
-          _clearDraft();
-          await _refreshInstances(
-            feedback: {instance.id: 'Changes saved.'},
-          );
+          await _refreshInstances();
         } else {
           await _enterModelSelection(instance, token: token);
         }
       } else if (authMethod == 'external' || authMethod == 'device_code' || authMethod == 'loopback') {
         if (wasEditingExisting) {
-          _clearDraft();
-          await _refreshInstances(
-            feedback: {instance.id: 'Changes saved.'},
-          );
+          await _refreshInstances();
         } else {
           await startOAuthAuth(
             providerInstanceId: instance.id,
@@ -630,7 +444,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     try {
       await _client.removeInstance(providerInstanceId: instanceId, agent: agent);
       _attempts.noteDeleted(instanceId);
-      if (_attempts.isCurrentFor(token)) _clearDraft();
       return true;
     } catch (_) {
       _attempts.noteDeleteFailed(instanceId);
@@ -757,8 +570,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     }
   }
 
-  Future<void> testInstance(String instanceId) => _instanceOps.test(instanceId);
-
   /// Keeps the credential form visible with the localized verification error.
   void _stayOnFormForVerification(
     ProviderInstanceDto instance, {
@@ -804,16 +615,14 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     );
   }
 
-  Future<void> removeInstance(String instanceId) => _instanceOps.remove(instanceId);
-
-  Future<void> setInstanceDefault(String instanceId) =>
-      _instanceOps.setDefault(instanceId);
-
-  Future<void> _refreshInstances({
-    required Map<String, String> feedback,
-  }) async {
+  Future<void> _refreshInstances() async {
     final snapshot = await _snapshot.load();
-    _snapshot.emitInstancesList(snapshot, feedback: feedback);
+    _snapshot.emitSnapshot(
+      templates: snapshot.templates,
+      instances: snapshot.instances,
+      readiness: snapshot.readiness,
+      status: ProviderSetupStatus.instancesList,
+    );
   }
 
   // ── OAuth Login Actions ────────────────────────────────────────────────
