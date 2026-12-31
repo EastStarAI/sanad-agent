@@ -8,6 +8,7 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
@@ -213,6 +214,35 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (mounted) await _load();
   }
 
+  Future<void> _openAddProviderSheet() async {
+    final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
+    final tasks = _page?.tasks ?? const <ProviderPageTaskDto>[];
+    final chatTask = tasks.where((task) => task.ability == 'chat').firstOrNull;
+    final chatEmpty =
+        chatTask == null ||
+        !chatTask.isChosen ||
+        (chatTask.providerInstanceId ?? '').trim().isEmpty;
+    final cubit = ProviderSetupCubit(
+      client: client,
+      agent: widget.device,
+      showReadyState: false,
+      addFlow: true,
+    );
+    try {
+      if (!mounted) return;
+      await showAddProviderSheet(
+        context: context,
+        cubit: cubit,
+        deviceName: widget.device.name,
+        makeDefault: chatEmpty,
+        tasks: tasks,
+      );
+    } finally {
+      await cubit.close();
+    }
+    if (mounted) await _load();
+  }
+
   Future<void> _openDictationSheet() async {
     await DictationModelSheet.show(context, device: widget.device);
     if (mounted) await _load();
@@ -276,8 +306,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           activeFilter: _activeFilter,
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
-          onAddProvider: () =>
-              unawaited(_openProviderFlow(forcePicker: true)),
+          onAddProvider: () => unawaited(_openAddProviderSheet()),
           onModels: () => unawaited(_openDictationSheet()),
           onManage: (provider) =>
               unawaited(_openProviderFlow(instanceId: provider.id)),

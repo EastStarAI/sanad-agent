@@ -3,14 +3,13 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/models/provider_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_test_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_selection.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_mappers.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_snapshot.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 
 /// Controls the provider setup flow for multi-instance support and cache management.
@@ -19,16 +18,39 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     required ProviderSetupClient client,
     this.agent,
     this.showReadyState = true,
+    this.addFlow = false,
   }) : _client = client,
-       super(const ProviderSetupState());
+       super(const ProviderSetupState()) {
+    _modelSelection = ProviderModelSelection(
+      client: _client,
+      agent: agent,
+      readState: () => state,
+      emit: emit,
+      isClosed: () => isClosed,
+    );
+    _snapshot = ProviderSetupSnapshotCoordinator(
+      client: _client,
+      agent: agent,
+      showReadyState: showReadyState,
+      readState: () => state,
+      emit: emit,
+      clearDraft: _clearDraft,
+      nextSnapshotGeneration: () => ++_snapshotGeneration,
+    );
+  }
 
   final ProviderSetupClient _client;
   final DeviceConfig? agent;
   final bool showReadyState;
+
+  /// Plan 746c: the three-step Add provider flow owns a provisional instance
+  /// only until Done; failures, expiry and dismissal leave nothing behind.
+  final bool addFlow;
+  late final ProviderModelSelection _modelSelection;
+  late final ProviderSetupSnapshotCoordinator _snapshot;
   Timer? _pollTimer;
   int _pollGeneration = 0;
   int? _activePollGeneration;
-  int _modelDiscoveryGeneration = 0;
   int _snapshotGeneration = 0;
   String? _draftDisplayName;
   String? _draftBaseUrl;
@@ -65,6 +87,38 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     }
   }
 
+  void clearVerificationError() {
+    if (state.error != null ||
+        state.verificationFailure != null ||
+        state.modelDiscoveryError != null) {
+      emit(
+        state.copyWith(
+          error: null,
+          verificationFailure: null,
+          modelDiscoveryError: null,
+        ),
+      );
+    }
+  }
+
+  /// Renames the provisional instance after a typed display-name edit in the
+  /// add flow. Failure keeps the agent's previous name and stays silent.
+  Future<void> renameSelectedInstance(String displayName) async {
+    final instance = state.selectedInstance;
+    final trimmed = displayName.trim();
+    if (instance == null || trimmed.isEmpty || trimmed == instance.displayName) {
+      return;
+    }
+    try {
+      final updated = await _client.renameInstance(
+        providerInstanceId: instance.id,
+        displayName: trimmed,
+        agent: agent,
+      );
+      if (!isClosed) emit(state.copyWith(selectedInstance: updated));
+    } catch (_) {}
+  }
+
   /// Loads provider templates, instances, and current readiness.
   Future<void> load({bool forcePicker = false}) async {
     emit(
@@ -80,14 +134,14 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       // their transport round-trip latencies overlap instead of summing
       // (Windows provider-list path, plan 97g). Readiness ordering is
       // preserved: the snapshot is emitted only after all three succeed.
-      final snapshot = await _loadProviderSnapshot();
+      final snapshot = await _snapshot.load();
       final targetStatus = providerSetupStatusFor(
         instances: snapshot.instances,
         readiness: snapshot.readiness,
         forcePicker: forcePicker,
         showReadyState: showReadyState,
       );
-      _emitSnapshot(
+      _snapshot.emitSnapshot(
         templates: snapshot.templates,
         instances: snapshot.instances,
         readiness: snapshot.readiness,
@@ -115,7 +169,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   void backToInstances() {
     _stopPolling();
-    _modelDiscoveryGeneration++;
+    _modelSelection.invalidate();
     emit(
       state.copyWith(
         status: ProviderSetupStatus.instancesList,
@@ -133,7 +187,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   void backToPicker() {
     _stopPolling();
-    _modelDiscoveryGeneration++;
+    _modelSelection.invalidate();
     _clearDraft();
     emit(
       state.copyWith(
@@ -175,7 +229,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   Future<void> backToProviderDetails() async {
     _stopPolling();
-    _modelDiscoveryGeneration++;
+    _modelSelection.invalidate();
     await _cancelAuthSessionIfAny();
     emit(
       state.copyWith(
@@ -191,7 +245,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   Future<void> discardProvisionalSetup() async {
     _stopPolling();
-    _modelDiscoveryGeneration++;
+    _modelSelection.invalidate();
     await _cancelAuthSessionIfAny();
     final provisionalId = state.provisionalInstanceId;
     if (provisionalId == null) {
@@ -367,7 +421,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         );
       }
       emit(state.copyWith(selectedInstance: inst));
-      await _finishSetup();
+      await _snapshot.finishSetup();
     } catch (error) {
       emit(
         state.copyWith(
@@ -388,8 +442,11 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     String? defaultModel,
     bool? allowAutoFailover,
     bool isDefault = false,
+    bool? makeDefault,
+    Map<String, bool>? abilities,
     String? credentialAction,
     String? newApiKey,
+    bool cleanupProvisionalOnFailure = false,
   }) async {
     final selected = state.selectedInstance;
     final wasEditingExisting = selected != null && state.provisionalInstanceId != selected.id;
@@ -401,13 +458,16 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         loadingMessage: 'Saving provider details...',
       ),
     );
+    ProviderInstanceDto? createdProvisional;
 
     try {
       // The first instance created during onboarding must become the default
       // automatically; otherwise readiness fails with "no default provider
       // instance is set" and the user is stuck on the providers page
       // (Plan 29 §7.2 / criterion 25). Subsequent instances are not default.
-      final shouldMakeDefault = !wasEditingExisting && !isResumingProvisional && state.instances.isEmpty;
+      final shouldMakeDefault =
+          makeDefault ??
+          (!wasEditingExisting && !isResumingProvisional && state.instances.isEmpty);
       final createdNew = selected == null;
       ProviderInstanceDto instance;
       if (selected != null) {
@@ -434,8 +494,10 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           defaultModel: defaultModel,
           allowAutoFailover: allowAutoFailover,
           isDefault: isDefault || shouldMakeDefault,
+          abilities: abilities,
           agent: agent,
         );
+        createdProvisional = instance;
       }
 
       emit(
@@ -456,6 +518,10 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         // (issue 339): the canonical verification runs first, and a failure
         // keeps the key form visible with its sanitized cause.
         if (await _verifyConnection(instance)) {
+          if (cleanupProvisionalOnFailure) {
+            await _discardAfterFailedCredential(instance);
+            return;
+          }
           return _stayOnFormForVerification(instance);
         }
       }
@@ -514,11 +580,38 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             templateId: instance.templateId,
             authMethod: authMethod,
           );
+          if (cleanupProvisionalOnFailure && state.error != null) {
+            await _removeProvisionalBestEffort(instance.id);
+            if (!isClosed) {
+              emit(state.copyWith(
+                selectedInstance: null,
+                provisionalInstanceId: null,
+                operation: null,
+                loadingMessage: null,
+              ));
+            }
+          }
         }
       } else {
         await _enterModelSelection(instance);
       }
     } catch (e) {
+      if (cleanupProvisionalOnFailure && createdProvisional != null) {
+        await _removeProvisionalBestEffort(createdProvisional.id);
+        _clearDraft();
+        if (isClosed) return;
+        emit(
+          state.copyWith(
+            status: ProviderSetupStatus.instanceForm,
+            operation: null,
+            loadingMessage: null,
+            selectedInstance: null,
+            provisionalInstanceId: null,
+            error: _friendlyError(e, 'Could not save provider details.'),
+          ),
+        );
+        return;
+      }
       emit(
         state.copyWith(
           status: ProviderSetupStatus.instanceForm,
@@ -527,6 +620,64 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           error: _friendlyError(e, 'Could not save provider details.'),
         ),
       );
+    }
+  }
+
+  Future<void> _removeProvisionalBestEffort(String instanceId) async {
+    try {
+      await _client.removeInstance(providerInstanceId: instanceId, agent: agent);
+    } catch (_) {}
+    _clearDraft();
+  }
+
+  Future<void> _discardAfterFailedCredential(ProviderInstanceDto instance) async {
+    await _removeProvisionalBestEffort(instance.id);
+    if (isClosed) return;
+    emit(
+      state.copyWith(
+        status: ProviderSetupStatus.instanceForm,
+        operation: null,
+        loadingMessage: null,
+        selectedInstance: null,
+        provisionalInstanceId: null,
+        error: null,
+      ),
+    );
+  }
+
+  /// Plan 746c: removes this add attempt's provisional instance and pending
+  /// sign-in session. Never touches an existing configured instance.
+  Future<void> cleanupProvisional() async {
+    _stopPolling();
+    await _cancelAuthSessionIfAny();
+    final id = state.provisionalInstanceId;
+    if (id != null) {
+      await _removeProvisionalBestEffort(id);
+    }
+    if (isClosed) return;
+    emit(
+      state.copyWith(
+        selectedInstance: null,
+        provisionalInstanceId: null,
+        authSession: null,
+        authPollStatus: null,
+        operation: null,
+        loadingMessage: null,
+        error: null,
+      ),
+    );
+  }
+
+  /// Plan 746c: makes [instanceId] the chat default from the done step.
+  Future<bool> assignChatDefault(String instanceId) async {
+    try {
+      await _client.setInstanceDefault(
+        providerInstanceId: instanceId,
+        agent: agent,
+      );
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -549,7 +700,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       ];
       emit(state.copyWith(
         instances: instances,
-        providers: _mapProviders(state.templates, instances),
+        providers: mapProvidersToCatalog(state.templates, instances),
         instanceTests: {...state.instanceTests, instanceId: result},
         instanceOperations: {...state.instanceOperations}..remove(instanceId),
         verificationFailure: result.failure,
@@ -662,8 +813,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   Future<void> _refreshInstances({
     required Map<String, String> feedback,
   }) async {
-    final snapshot = await _loadProviderSnapshot();
-    final mappedProviders = _mapProviders(snapshot.templates, snapshot.instances);
+    final snapshot = await _snapshot.load();
+    final mappedProviders = mapProvidersToCatalog(snapshot.templates, snapshot.instances);
     emit(
       state.copyWith(
         status: ProviderSetupStatus.instancesList,
@@ -730,6 +881,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         status: authMethod == 'loopback' ? ProviderSetupStatus.loopback : ProviderSetupStatus.deviceCode,
         error: null,
         loadingMessage: 'Starting sign-in...',
+        authPollStatus: null,
         verificationLaunchAttempted: false,
         verificationPageOpened: false,
         verificationLaunchError: null,
@@ -749,17 +901,25 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             error: 'Could not start account sign-in.',
             authSession: session,
             loadingMessage: null,
+            operation: null,
           ),
         );
         return;
       }
-      emit(state.copyWith(authSession: session, loadingMessage: null));
+      emit(
+        state.copyWith(
+          authSession: session,
+          loadingMessage: null,
+          operation: null,
+        ),
+      );
       _startPolling(session.interval ?? 5);
     } catch (error) {
       emit(
         state.copyWith(
           error: _friendlyError(error, 'Could not start account sign-in.'),
           loadingMessage: null,
+          operation: null,
         ),
       );
     }
@@ -797,6 +957,22 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           poll.status == AuthPollStatus.error ||
           poll.status == AuthPollStatus.cancelled) {
         _stopPolling();
+        if (addFlow) {
+          final provisionalId = state.provisionalInstanceId;
+          if (provisionalId != null) {
+            await _removeProvisionalBestEffort(provisionalId);
+          }
+          if (isClosed) return;
+          emit(
+            state.copyWith(
+              provisionalInstanceId: null,
+              selectedInstance: null,
+              authPollStatus: poll.status,
+              error: null,
+            ),
+          );
+          return;
+        }
         if (poll.error != null) {
           emit(state.copyWith(error: _friendlyError(poll.error!, 'Authentication failed.')));
         }
@@ -868,181 +1044,23 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   // ── Model Selection & Caching ──────────────────────────────────────────
 
-  Future<void> _enterModelSelection(ProviderInstanceDto instance) async {
-    final generation = ++_modelDiscoveryGeneration;
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.modelSelection,
-        selectedInstance: instance,
-        modelDiscoveryStatus: ModelDiscoveryStatus.loading,
-        modelDiscoveryError: null,
-        operation: null,
-        loadingMessage: null,
-        error: null,
-      ),
-    );
-    try {
-      await _client.modelRefresh(
-        providerInstanceId: instance.id,
-        manual: false,
-        agent: agent,
-      );
-      if (!_isCurrentModelDiscovery(generation, instance.id)) return;
-      final snapshot = await _client.modelSnapshot(agent: agent);
-      if (!_isCurrentModelDiscovery(generation, instance.id)) return;
-      final cachedInstance = snapshot.instances.where((candidate) => candidate.id == instance.id).firstOrNull;
-      final modelIds = cachedInstance?.models.map((model) => model.id).toList() ?? const <String>[];
-      if (cachedInstance == null || modelIds.isEmpty) {
-        throw StateError('No models were returned by the provider.');
-      }
-      final recommended = cachedInstance.defaultModel ?? instance.defaultModel ?? modelIds.first;
-      emit(
-        state.copyWith(
-          status: ProviderSetupStatus.modelSelection,
-          modelOptions: ModelOptionsDto(
-            providerId: instance.templateId,
-            models: modelIds,
-            selectedModel: recommended,
-            authenticated: true,
-            authType: instance.authMethod,
-            keyEnv: null,
-            source: 'live',
-          ),
-          selectedModel: recommended,
-          modelDiscoveryStatus: ModelDiscoveryStatus.loaded,
-          modelDiscoveryError: null,
-        ),
-      );
-    } catch (error) {
-      if (!_isCurrentModelDiscovery(generation, instance.id)) return;
-      final suggestions = state.selectedTemplate?.fallbackModels ?? const <String>[];
-      emit(
-        state.copyWith(
-          status: ProviderSetupStatus.modelSelection,
-          modelOptions: ModelOptionsDto(
-            providerId: instance.templateId,
-            models: suggestions,
-            selectedModel: null,
-            authenticated: true,
-            authType: instance.authMethod,
-            keyEnv: null,
-            source: 'cached_suggestions',
-          ),
-          selectedModel: null,
-          modelDiscoveryStatus: ModelDiscoveryStatus.failed,
-          modelDiscoveryError: _friendlyError(
-            error,
-            'Could not load models from this provider.',
-          ),
-          error: null,
-        ),
-      );
+  Future<void> _enterModelSelection(ProviderInstanceDto instance) =>
+      _modelSelection.enter(instance);
+
+  void selectModel(String model) => _modelSelection.select(model);
+
+  void startManualModelEntry() => _modelSelection.startManual();
+
+  Future<void> refreshModels() => _modelSelection.refresh();
+
+  Future<void> changeSelectedInstanceModel() => _modelSelection.change();
+
+  Future<bool> confirmModel({bool finishSetup = true}) async {
+    final saved = await _modelSelection.confirm();
+    if (saved && finishSetup) {
+      await _snapshot.finishSetup();
     }
-  }
-
-  bool _isCurrentModelDiscovery(int generation, String instanceId) {
-    return !isClosed &&
-        _modelDiscoveryGeneration == generation &&
-        state.status == ProviderSetupStatus.modelSelection &&
-        state.selectedInstance?.id == instanceId;
-  }
-
-  void selectModel(String model) {
-    emit(state.copyWith(selectedModel: model, error: null));
-  }
-
-  void startManualModelEntry() {
-    emit(
-      state.copyWith(
-        modelDiscoveryStatus: ModelDiscoveryStatus.manual,
-        selectedModel: null,
-        error: null,
-      ),
-    );
-  }
-
-  Future<void> refreshModels() async {
-    final instance = state.selectedInstance;
-    if (instance == null || state.modelDiscoveryStatus == ModelDiscoveryStatus.loading) {
-      return;
-    }
-    await _enterModelSelection(instance);
-  }
-
-  Future<void> changeSelectedInstanceModel() async {
-    final instance = state.selectedInstance;
-    if (instance == null) return;
-    await _enterModelSelection(instance);
-  }
-
-  Future<void> confirmModel() async {
-    final instance = state.selectedInstance;
-    final model = state.selectedModel?.trim();
-    if (instance == null || model == null || model.isEmpty) {
-      emit(state.copyWith(error: 'Enter or select a model first.'));
-      return;
-    }
-    emit(
-      state.copyWith(
-        operation: ProviderSetupOperation.savingModel,
-        error: null,
-        loadingMessage: 'Saving default model...',
-      ),
-    );
-    try {
-      await _client.updateInstance(
-        providerInstanceId: instance.id,
-        defaultModel: model,
-        agent: agent,
-      );
-      await _client.modelRecentRecord(
-        providerInstanceId: instance.id,
-        modelId: model,
-        agent: agent,
-      );
-      emit(state.copyWith(operation: null, loadingMessage: null));
-      await _finishSetup();
-    } catch (error) {
-      emit(
-        state.copyWith(
-          status: ProviderSetupStatus.modelSelection,
-          operation: null,
-          loadingMessage: null,
-          selectedModel: model,
-          error: _friendlyError(error, 'Could not save the default model.'),
-        ),
-      );
-    }
-  }
-
-  Future<void> _finishSetup() async {
-    emit(
-      state.copyWith(
-        operation: ProviderSetupOperation.savingModel,
-        loadingMessage: 'Verifying provider...',
-      ),
-    );
-    try {
-      final snapshot = await _loadProviderSnapshot();
-      _emitSnapshot(
-        templates: snapshot.templates,
-        instances: snapshot.instances,
-        readiness: snapshot.readiness,
-        status: snapshot.readiness.runtimeReady && showReadyState
-            ? ProviderSetupStatus.ready
-            : ProviderSetupStatus.instancesList,
-        error: snapshot.readiness.runtimeReady ? null : (snapshot.readiness.reason ?? 'Default provider is not ready.'),
-      );
-    } catch (error) {
-      emit(
-        state.copyWith(
-          status: ProviderSetupStatus.modelSelection,
-          operation: null,
-          loadingMessage: null,
-          error: _friendlyError(error, 'Could not verify this provider.'),
-        ),
-      );
-    }
+    return saved;
   }
 
   @override
@@ -1051,61 +1069,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     return super.close();
   }
 
-  /// Read all three provider snapshots concurrently and publish only after
-  /// every read settles; never emit a partial snapshot (plan 97g).
-  Future<ProviderSnapshot> _loadProviderSnapshot() async {
-    final (templates, instances, readiness) = await (
-      _client.listTemplates(agent: agent),
-      _client.listInstances(agent: agent),
-      _client.runtimeCheck(agent: agent),
-    ).wait;
-    return ProviderSnapshot(
-      templates: templates,
-      instances: instances,
-      readiness: readiness,
-    );
-  }
-
-
-  List<ProviderDto> _mapProviders(
-    List<ProviderTemplateDto> templates,
-    List<ProviderInstanceDto> instances,
-  ) => mapProvidersToCatalog(templates, instances);
-
   String _friendlyError(Object error, String fallback) =>
       friendlySetupError(error, fallback);
-
-  void _emitSnapshot({
-    required List<ProviderTemplateDto> templates,
-    required List<ProviderInstanceDto> instances,
-    required ProviderReadinessDto readiness,
-    required ProviderSetupStatus status,
-    String? error,
-  }) {
-    _clearDraft();
-    final mappedProviders = _mapProviders(templates, instances);
-
-    emit(
-      state.copyWith(
-        status: status,
-        snapshotGeneration: ++_snapshotGeneration,
-        templates: templates,
-        instances: instances,
-        providers: mappedProviders,
-        activeProvider: readiness.activeProvider,
-        activeModel: readiness.activeModel,
-        readiness: readiness,
-        selectedTemplate: null,
-        selectedInstance: null,
-        provisionalInstanceId: null,
-        authSession: null,
-        authPollStatus: null,
-        operation: null,
-        loadingMessage: null,
-        modelDiscoveryStatus: ModelDiscoveryStatus.idle,
-        modelDiscoveryError: null,
-        error: error,
-      ),
-    );
-  }
 }

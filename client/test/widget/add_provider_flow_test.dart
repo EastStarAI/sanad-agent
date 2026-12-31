@@ -1,0 +1,971 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_state_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
+import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:toastification/toastification.dart';
+
+class _AddFakeClient extends ProviderSetupClient {
+  _AddFakeClient({
+    List<ProviderTemplateDto>? templates,
+    List<ProviderInstanceDto>? instances,
+  }) : templates = templates ?? _templates(),
+       instances = List.of(instances ?? const []);
+
+  List<ProviderTemplateDto> templates;
+  final List<ProviderInstanceDto> instances;
+  final List<Map<String, Object?>> createCalls = [];
+  final List<Map<String, Object?>> updateCalls = [];
+  final List<String> credentialCalls = [];
+  final Map<String, String> secrets = {};
+  final List<String> removedIds = [];
+  final List<String> setDefaultIds = [];
+  final List<String> authStartTemplateIds = [];
+  final List<String> authCancelSessions = [];
+  Object? templatesError;
+  Completer<void>? templatesGate;
+  bool refuseKey = false;
+  bool modelListUnavailable = false;
+  Completer<void>? modelRefreshGate;
+  AuthPollStatus authPollStatus = AuthPollStatus.pending;
+  int _nextId = 1;
+  int _session = 0;
+
+  @override
+  Future<ProviderReadinessDto> setupStatus({DeviceConfig? agent}) async =>
+      const ProviderReadinessDto(hasProvider: false, runtimeReady: false);
+
+  @override
+  Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async =>
+      const ProviderReadinessDto(hasProvider: false, runtimeReady: false);
+
+  @override
+  Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async {
+    final gate = templatesGate;
+    if (gate != null) await gate.future;
+    if (templatesError case final error?) throw error;
+    return templates;
+  }
+
+  @override
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async => List.of(instances);
+
+  @override
+  Future<ProviderInstanceDto> createInstance({
+    required String templateId,
+    required String displayName,
+    required String authMethod,
+    String? protocol,
+    String? baseUrl,
+    String? defaultModel,
+    int? requestsPerMinute,
+    bool? allowAutoFailover,
+    bool isDefault = false,
+    Map<String, bool>? abilities,
+    DeviceConfig? agent,
+  }) async {
+    createCalls.add({
+      'templateId': templateId,
+      'displayName': displayName,
+      'authMethod': authMethod,
+      'protocol': protocol,
+      'baseUrl': baseUrl,
+      'defaultModel': defaultModel,
+      'isDefault': isDefault,
+      'abilities': abilities,
+    });
+    final id = 'inst-${_nextId++}';
+    if (isDefault) {
+      for (var i = 0; i < instances.length; i++) {
+        if (instances[i].isDefault) {
+          instances[i] = _copy(instances[i], isDefault: false);
+        }
+      }
+    }
+    final instance = ProviderInstanceDto(
+      id: id,
+      templateId: templateId,
+      displayName: displayName,
+      protocol: protocol ?? 'openai_compatible',
+      authMethod: authMethod,
+      baseUrl: baseUrl,
+      defaultModel: defaultModel,
+      status: 'ready',
+      isDefault: isDefault,
+      configRevision: 1,
+      credentialRevision: 1,
+      allowAutoFailover: allowAutoFailover ?? true,
+      abilities: [
+        for (final entry in (abilities ?? const {'chat': true}).entries)
+          ProviderAbilityStateDto(
+            ability: entry.key,
+            enabled: entry.value,
+            executable: true,
+            wire: 'chat_completions',
+          ),
+      ],
+    );
+    instances.add(instance);
+    return instance;
+  }
+
+  @override
+  Future<ProviderInstanceDto> updateInstance({
+    required String providerInstanceId,
+    String? displayName,
+    String? defaultModel,
+    String? baseUrl,
+    String? protocol,
+    int? requestsPerMinute,
+    bool? allowAutoFailover,
+    Map<String, bool>? abilities,
+    DeviceConfig? agent,
+  }) async {
+    updateCalls.add({
+      'instance': providerInstanceId,
+      'displayName': displayName,
+      'defaultModel': defaultModel,
+      'baseUrl': baseUrl,
+      'protocol': protocol,
+      'abilities': abilities,
+    });
+    final index = instances.indexWhere((i) => i.id == providerInstanceId);
+    if (index == -1) throw StateError('missing instance $providerInstanceId');
+    final updated = _copy(
+      instances[index],
+      displayName: displayName,
+      defaultModel: defaultModel,
+    );
+    instances[index] = updated;
+    return updated;
+  }
+
+  @override
+  Future<ProviderInstanceDto> renameInstance({
+    required String providerInstanceId,
+    required String displayName,
+    DeviceConfig? agent,
+  }) async {
+    final index = instances.indexWhere((i) => i.id == providerInstanceId);
+    final updated = _copy(instances[index], displayName: displayName);
+    instances[index] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> removeInstance({
+    required String providerInstanceId,
+    DeviceConfig? agent,
+  }) async {
+    removedIds.add(providerInstanceId);
+    secrets.remove(providerInstanceId);
+    instances.removeWhere((i) => i.id == providerInstanceId);
+  }
+
+  @override
+  Future<void> setInstanceDefault({
+    required String providerInstanceId,
+    DeviceConfig? agent,
+  }) async {
+    setDefaultIds.add(providerInstanceId);
+    for (var i = 0; i < instances.length; i++) {
+      instances[i] = _copy(
+        instances[i],
+        isDefault: instances[i].id == providerInstanceId,
+      );
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> testInstanceConnection({
+    required String providerInstanceId,
+    DeviceConfig? agent,
+    bool probe = true,
+  }) async {
+    if (refuseKey) {
+      return const {
+        'success': false,
+        'models_count': 0,
+        'failure': {
+          'kind': 'auth',
+          'status_code': 401,
+          'definitive': true,
+        },
+      };
+    }
+    return const {'success': true, 'models_count': 2, 'probe_state': 'skipped'};
+  }
+
+  @override
+  Future<CredentialSummaryDto> updateCredential({
+    required String providerInstanceId,
+    required String action,
+    String? apiKey,
+    DeviceConfig? agent,
+  }) async {
+    credentialCalls.add('$providerInstanceId:$action:${apiKey ?? ''}');
+    if (apiKey != null) secrets[providerInstanceId] = apiKey;
+    return const CredentialSummaryDto(
+      authMethod: 'api_key',
+      hasSecret: true,
+      status: 'ready',
+    );
+  }
+
+  @override
+  Future<AuthSessionDto> authStart({
+    required String providerId,
+    String? providerInstanceId,
+    String? templateId,
+    String? authMethod,
+    DeviceConfig? agent,
+  }) async {
+    authStartTemplateIds.add('$templateId:${authMethod ?? ''}');
+    return AuthSessionDto(
+      sessionId: 'sess-${++_session}',
+      flow: authMethod == 'loopback' ? 'loopback' : 'deviceCode',
+      userCode: 'KDTM-4821',
+      verificationUri: 'https://example.com/device',
+      interval: 1,
+    );
+  }
+
+  @override
+  Future<AuthPollDto> authPoll({
+    required String sessionId,
+    DeviceConfig? agent,
+  }) async => AuthPollDto(
+    status: authPollStatus,
+    authenticated: authPollStatus == AuthPollStatus.approved,
+  );
+
+  @override
+  Future<AuthPollDto> authSubmit({
+    required String sessionId,
+    required String code,
+    DeviceConfig? agent,
+  }) async => AuthPollDto(status: authPollStatus);
+
+  @override
+  Future<void> authCancel({
+    required String sessionId,
+    DeviceConfig? agent,
+  }) async {
+    authCancelSessions.add(sessionId);
+  }
+
+  @override
+  Future<String> authStatus({
+    required String providerId,
+    String? providerInstanceId,
+    DeviceConfig? agent,
+  }) async => 'missing';
+
+  @override
+  Future<AuthSessionDto> authReconnect({
+    required String providerInstanceId,
+    DeviceConfig? agent,
+  }) async => const AuthSessionDto(error: 'unsupported');
+
+  @override
+  Future<void> authDisconnect({
+    required String providerInstanceId,
+    DeviceConfig? agent,
+  }) async {}
+
+  @override
+  Future<List<ModelOptionsDto>> modelOptions({
+    String? providerId,
+    bool fetchLive = false,
+    DeviceConfig? agent,
+  }) async => const [];
+
+  @override
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    if (modelListUnavailable) {
+      return const ModelCacheSnapshotDto(instances: [], recent: []);
+    }
+    return ModelCacheSnapshotDto(
+      instances: [
+        for (final instance in instances)
+          ModelCacheInstanceDto(
+            id: instance.id,
+            displayName: instance.displayName,
+            defaultModel: instance.defaultModel,
+            status: instance.status,
+            isDefault: instance.isDefault,
+            cacheStatus: 'ready',
+            models: const [
+              ModelCacheModelDto(id: 'llama-4-maverick'),
+              ModelCacheModelDto(id: 'llama-4-scout'),
+            ],
+          ),
+      ],
+      recent: const [],
+    );
+  }
+
+  @override
+  Future<void> modelRefresh({
+    required String providerInstanceId,
+    bool manual = false,
+    DeviceConfig? agent,
+  }) async {
+    final gate = modelRefreshGate;
+    if (gate != null) await gate.future;
+  }
+
+  @override
+  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async => const [];
+
+  @override
+  Future<void> modelRecentRecord({
+    required String providerInstanceId,
+    required String modelId,
+    DeviceConfig? agent,
+  }) async {}
+
+  ProviderInstanceDto _copy(
+    ProviderInstanceDto i, {
+    String? displayName,
+    String? defaultModel,
+    bool? isDefault,
+  }) => ProviderInstanceDto(
+    id: i.id,
+    templateId: i.templateId,
+    displayName: displayName ?? i.displayName,
+    protocol: i.protocol,
+    authMethod: i.authMethod,
+    baseUrl: i.baseUrl,
+    defaultModel: defaultModel ?? i.defaultModel,
+    status: i.status,
+    isDefault: isDefault ?? i.isDefault,
+    configRevision: i.configRevision,
+    credentialRevision: i.credentialRevision,
+    requestsPerMinute: i.requestsPerMinute,
+    allowAutoFailover: i.allowAutoFailover,
+    credential: i.credential,
+    discoveryError: i.discoveryError,
+    modelCache: i.modelCache,
+    abilities: i.abilities,
+  );
+}
+
+ProviderTemplateDto _template({
+  required String name,
+  required String displayName,
+  String authFlow = 'api_key',
+  String? place = 'cloud',
+  bool older = false,
+  String? docsUrl,
+  String? defaultBaseUrl,
+  String apiKeyRequirement = 'required',
+  List<String> fallbackModels = const ['llama-4-maverick', 'llama-4-scout'],
+  List<ProviderAbilityDeclarationDto>? abilities,
+}) => ProviderTemplateDto(
+  name: name,
+  displayName: displayName,
+  description: 'Test template',
+  defaultBaseUrl: defaultBaseUrl,
+  authType: 'api_key',
+  authFlow: authFlow,
+  apiMode: 'chat_completions',
+  docsUrl: docsUrl,
+  supportsModelFetch: true,
+  disconnectable: true,
+  fallbackModels: fallbackModels,
+  aliases: const [],
+  apiKeyRequirement: apiKeyRequirement,
+  authMethods: [if (authFlow != 'api_key') authFlow, 'api_key'],
+  abilities:
+      abilities ??
+      (older
+          ? const []
+          : [
+              const ProviderAbilityDeclarationDto(
+                ability: 'chat',
+                wire: 'chat_completions',
+                executable: true,
+              ),
+            ]),
+  place: place,
+);
+
+List<ProviderTemplateDto> _templates({bool older = false}) => [
+  _template(
+    name: 'groq',
+    displayName: 'Groq',
+    docsUrl: 'https://console.groq.com/docs',
+    place: older ? null : 'cloud',
+    older: older,
+    abilities: older
+        ? const []
+        : const [
+            ProviderAbilityDeclarationDto(
+              ability: 'chat',
+              wire: 'chat_completions',
+              executable: true,
+            ),
+            ProviderAbilityDeclarationDto(ability: 'transcription'),
+          ],
+  ),
+  _template(
+    name: 'openai-codex',
+    displayName: 'ChatGPT',
+    authFlow: 'device_code',
+    place: older ? null : 'cloud',
+    older: older,
+  ),
+  _template(
+    name: 'openrouter',
+    displayName: 'OpenRouter',
+    place: older ? null : 'cloud',
+    older: older,
+  ),
+  _template(
+    name: 'ollama',
+    displayName: 'Ollama (Local)',
+    authFlow: 'custom_endpoint',
+    place: older ? null : 'local',
+    defaultBaseUrl: 'http://localhost:11434',
+    apiKeyRequirement: 'optional',
+    older: older,
+  ),
+  _template(
+    name: 'custom',
+    displayName: 'Custom Provider',
+    authFlow: 'custom_endpoint',
+    place: null,
+    apiKeyRequirement: 'optional',
+    older: older,
+  ),
+];
+
+ProviderInstanceDto _instance({
+  required String id,
+  required String templateId,
+  required String displayName,
+  bool isDefault = false,
+}) => ProviderInstanceDto(
+  id: id,
+  templateId: templateId,
+  displayName: displayName,
+  protocol: 'openai_compatible',
+  authMethod: 'api_key',
+  status: 'ready',
+  isDefault: isDefault,
+  configRevision: 1,
+  credentialRevision: 1,
+);
+
+ProviderPageTaskDto _task(
+  String ability, {
+  String? providerId,
+  String? providerName,
+  String? model,
+  bool chosen = true,
+}) => ProviderPageTaskDto(
+  ability: ability,
+  state: chosen ? 'chosen' : 'not_chosen',
+  executable: true,
+  providerInstanceId: chosen ? providerId : null,
+  providerName: chosen ? providerName : null,
+  model: chosen ? model : null,
+);
+
+Future<void> _wait(WidgetTester tester, {int steps = 6}) async {
+  for (var i = 0; i < steps; i++) {
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+}
+
+Future<void> _openSheet(
+  WidgetTester tester, {
+  required _AddFakeClient fake,
+  bool makeDefault = false,
+  List<ProviderPageTaskDto> tasks = const [],
+  String locale = 'en',
+  double width = 402,
+  double height = 874,
+}) async {
+  tester.view.physicalSize = Size(width, height);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final cubit = ProviderSetupCubit(
+    client: fake,
+    agent: _device(),
+    showReadyState: false,
+    addFlow: true,
+  );
+  addTearDown(cubit.close);
+  await tester.pumpWidget(
+    ToastificationWrapper(
+      child: MaterialApp(
+        theme: AppThemes.dark,
+        locale: Locale(locale),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en'), Locale('ar')],
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              key: const Key('open_add_provider'),
+              onPressed: () => showAddProviderSheet(
+                context: context,
+                cubit: cubit,
+                deviceName: 'Mac',
+                makeDefault: makeDefault,
+                tasks: tasks,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.byKey(const Key('open_add_provider')));
+  await _wait(tester, steps: 10);
+}
+
+DeviceConfig _device() => DeviceConfig(id: 'device-add', name: 'Mac');
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await _wait(tester);
+}
+
+Future<void> _openPick(WidgetTester tester, String templateName) async {
+  final row = find.byKey(Key('add_provider_pick_row_$templateName'));
+  await tester.ensureVisible(row);
+  await tester.pump();
+  await tester.tap(row);
+  await _wait(tester);
+}
+
+void main() {
+  testWidgets('phone opens a sheet; picker shows groups, search, filters and account counts', (tester) async {
+    final fake = _AddFakeClient(
+      instances: [
+        _instance(id: 'g1', templateId: 'groq', displayName: 'Groq'),
+        _instance(id: 'c1', templateId: 'openai-codex', displayName: 'ChatGPT'),
+        _instance(id: 'c2', templateId: 'openai-codex', displayName: 'ChatGPT Work'),
+        _instance(
+          id: 'default',
+          templateId: 'openrouter',
+          displayName: 'OpenRouter',
+          isDefault: true,
+        ),
+      ],
+    );
+    await _openSheet(tester, fake: fake);
+    expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+    expect(find.text('Add provider'), findsOneWidget);
+    expect(find.text('With an account or key'), findsOneWidget);
+    expect(find.text('Local server'), findsOneWidget);
+    expect(find.text('Not in the list'), findsOneWidget);
+    expect(
+      find.text('Chat · With your subscription · You have 2 accounts'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Already added'), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('add_provider_filter_transcription')));
+    await _wait(tester);
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    expect(
+      find.byKey(const Key('add_provider_pick_row_openai-codex')),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('add_provider_pick_row_ollama')), findsNothing);
+    await tester.tap(find.byKey(const Key('add_provider_filter_all')));
+    await _wait(tester);
+
+    await tester.enterText(
+      find.byKey(const Key('add_provider_search_field')),
+      'ollama',
+    );
+    await _wait(tester);
+    expect(find.byKey(const Key('add_provider_pick_row_ollama')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsNothing);
+    await tester.enterText(
+      find.byKey(const Key('add_provider_search_field')),
+      'zzz',
+    );
+    await _wait(tester);
+    expect(find.byKey(const Key('add_provider_pick_empty')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('add_provider_search_field')),
+      '',
+    );
+    await _wait(tester);
+    await _openPick(tester, 'openai-codex');
+    final nameField = tester.widget<TextField>(
+      find.byKey(const Key('add_provider_name_field')),
+    );
+    expect(nameField.controller?.text, 'ChatGPT 2');
+    expect(fake.authStartTemplateIds, ['openai-codex:device_code']);
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+  });
+
+  testWidgets('where-key link appears only for an official provider with docs', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'openrouter');
+    expect(find.text('The name shown to you'), findsOneWidget);
+    expect(find.text('API Key'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_where_key')), findsNothing);
+    await _tap(tester, find.byKey(const Key('add_provider_back')));
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    await _openPick(tester, 'groq');
+    expect(find.byKey(const Key('add_provider_where_key')), findsOneWidget);
+    expect(find.text('Where do I find the key?'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+  });
+
+  testWidgets('local server form sends address, optional key and executable abilities', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'ollama');
+    expect(find.text('Server address'), findsOneWidget);
+    expect(find.text('API Key (optional)'), findsOneWidget);
+    expect(find.text('Ollama (Local) must be running on Mac.'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_where_key')), findsNothing);
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(fake.createCalls.single['templateId'], 'ollama');
+    expect(fake.createCalls.single['authMethod'], 'api_key');
+    expect(fake.createCalls.single['baseUrl'], 'http://localhost:11434');
+    expect(fake.createCalls.single['abilities'], {'chat': true});
+    expect(fake.credentialCalls, isEmpty);
+    expect(find.byKey(const Key('add_provider_connected_icon')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+    expect(fake.updateCalls.last['defaultModel'], 'llama-4-maverick');
+    expect(fake.setDefaultIds, isEmpty);
+  });
+
+  testWidgets('custom address form sends protocol, address and manual model recovery', (tester) async {
+    final fake = _AddFakeClient()..modelListUnavailable = true;
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'custom');
+    expect(find.text('Another address'), findsOneWidget);
+    expect(find.text('Connection method'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('add_provider_name_field')),
+      'Company Server',
+    );
+    await tester.enterText(
+      find.byKey(const Key('add_provider_base_url_field')),
+      'https://llm.example.com/v1',
+    );
+    await tester.tap(find.byKey(const Key('add_provider_protocol_field')));
+    await _wait(tester);
+    await tester.tap(find.text('Compatible with Anthropic').last);
+    await _wait(tester);
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(fake.createCalls.single['baseUrl'], 'https://llm.example.com/v1');
+    expect(fake.createCalls.single['protocol'], 'anthropic_compatible');
+    expect(find.text('The server did not send its model list.'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('add_provider_manual_model_field')),
+      'company-llm-70b',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_use_manual_model')));
+    expect(fake.updateCalls.last['defaultModel'], 'company-llm-70b');
+    expect(find.byKey(const Key('add_provider_done_chat_row')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+  });
+
+  testWidgets('key form validates empty key, refused key keeps input and cleans up, then connects', (tester) async {
+    final fake = _AddFakeClient(
+      instances: [
+        _instance(
+          id: 'default',
+          templateId: 'openrouter',
+          displayName: 'OpenRouter',
+          isDefault: true,
+        ),
+      ],
+    );
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    expect(find.text('API Key'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(fake.createCalls, isEmpty);
+    expect(find.text('Please enter an API key'), findsOneWidget);
+    expect(fake.secrets, isEmpty);
+
+    fake.refuseKey = true;
+    await tester.enterText(
+      find.byKey(const Key('add_provider_api_key_field')),
+      'bad-key',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    final refusal = 'Groq rejected this key. Check it and try again.';
+    expect(find.text(refusal), findsOneWidget);
+    final keyField = tester.widget<TextField>(
+      find.byKey(const Key('add_provider_api_key_field')),
+    );
+    expect(keyField.controller?.text, 'bad-key');
+    expect(fake.instances.where((i) => i.id != 'default'), isEmpty);
+    expect(fake.removedIds, hasLength(1));
+    expect(fake.secrets, isEmpty);
+    expect(fake.instances.single.id, 'default');
+    expect(fake.instances.single.isDefault, isTrue);
+
+    fake.refuseKey = false;
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(find.byKey(const Key('add_provider_connected_icon')), findsOneWidget);
+    expect(fake.credentialCalls.last.endsWith(':bad-key'), isTrue);
+    expect(find.byKey(const Key('add_provider_done_chat_row')), findsOneWidget);
+    expect(
+      find.byKey(const Key('add_provider_done_transcription_row')),
+      findsNothing,
+    );
+    expect(find.text('Chat'), findsOneWidget);
+    expect(find.text('Whisper'), findsNothing);
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+    expect(fake.updateCalls.last['defaultModel'], 'llama-4-maverick');
+    expect(fake.setDefaultIds, isEmpty);
+    expect(fake.instances.firstWhere((i) => i.id == 'default').isDefault, isTrue);
+    expect(fake.instances.last.isDefault, isFalse);
+  });
+
+  testWidgets('Done leaves defaults untouched; Use changes only chat and shows in use', (tester) async {
+    final fake = _AddFakeClient(
+      instances: [
+        _instance(
+          id: 'default',
+          templateId: 'openrouter',
+          displayName: 'OpenRouter',
+          isDefault: true,
+        ),
+      ],
+    );
+    final tasks = [
+      _task(
+        'chat',
+        providerId: 'default',
+        providerName: 'OpenRouter',
+        model: 'deepseek-v4-flash',
+      ),
+      _task('transcription', providerId: 'voice', providerName: 'Voice'),
+    ];
+    await _openSheet(tester, fake: fake, tasks: tasks);
+    await _openPick(tester, 'groq');
+    await tester.enterText(
+      find.byKey(const Key('add_provider_api_key_field')),
+      'good-key',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(find.text('Now: deepseek-v4-flash'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_use_chat')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+    expect(fake.setDefaultIds, ['inst-1']);
+    expect(find.text('In use'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_use_chat')), findsNothing);
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+    expect(fake.setDefaultIds, ['inst-1']);
+  });
+
+  testWidgets('empty chat task takes the new provider and its row says in use', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(
+      tester,
+      fake: fake,
+      makeDefault: true,
+      tasks: [_task('chat', chosen: false)],
+    );
+    await _openPick(tester, 'groq');
+    await tester.enterText(
+      find.byKey(const Key('add_provider_api_key_field')),
+      'good-key',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(fake.createCalls.single['isDefault'], isTrue);
+    expect(find.text('In use'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_use_chat')), findsNothing);
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+  });
+
+  testWidgets('model list failure keeps typed name, reload recovers', (tester) async {
+    final fake = _AddFakeClient()..modelListUnavailable = true;
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(
+      find.byKey(const Key('add_provider_api_key_field')),
+      'good-key',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(find.text('The server did not send its model list.'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('add_provider_manual_model_field')),
+      'typed-model',
+    );
+    final gate = Completer<void>();
+    fake.modelRefreshGate = gate;
+    await _tap(tester, find.byKey(const Key('add_provider_reload_models')));
+    expect(find.byKey(const Key('add_provider_model_reload_progress')), findsOneWidget);
+    var field = tester.widget<TextField>(
+      find.byKey(const Key('add_provider_manual_model_field')),
+    );
+    expect(field.controller?.text, 'typed-model');
+    expect(find.byKey(const Key('add_provider_reload_models')), findsOneWidget);
+    gate.complete();
+    fake.modelRefreshGate = null;
+    await _wait(tester);
+    expect(find.text('The server did not send its model list.'), findsOneWidget);
+    field = tester.widget<TextField>(
+      find.byKey(const Key('add_provider_manual_model_field')),
+    );
+    expect(field.controller?.text, 'typed-model');
+    fake.modelListUnavailable = false;
+    await _tap(tester, find.byKey(const Key('add_provider_reload_models')));
+    expect(find.byKey(const Key('add_provider_done_model_row')), findsOneWidget);
+    expect(find.text('llama-4-maverick'), findsOneWidget);
+  });
+
+  testWidgets('sign-in code copies, expires with the code struck, and New code restarts', (tester) async {
+    String? clipboard;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+    });
+    final fake = _AddFakeClient(
+      instances: [
+        _instance(id: 'c1', templateId: 'openai-codex', displayName: 'ChatGPT'),
+        _instance(id: 'c2', templateId: 'openai-codex', displayName: 'ChatGPT Work'),
+      ],
+    );
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'openai-codex');
+    expect(find.text('KDTM-4821'), findsOneWidget);
+    expect(find.text('Waiting for you to sign in…'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_copy_code')));
+    expect(clipboard, 'KDTM-4821');
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    fake.authPollStatus = AuthPollStatus.expired;
+    await tester.pump(const Duration(seconds: 1));
+    await _wait(tester);
+    expect(find.text('The code has expired.'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_new_code_button')), findsOneWidget);
+    final struck = tester.widget<Text>(
+      find.byKey(const Key('add_provider_device_code')),
+    );
+    expect(struck.style?.decoration, TextDecoration.lineThrough);
+    expect(fake.removedIds, contains('inst-1'));
+    expect(fake.instances.where((i) => i.templateId == 'openai-codex'), hasLength(2));
+
+    fake.authPollStatus = AuthPollStatus.pending;
+    await _tap(tester, find.byKey(const Key('add_provider_new_code_button')));
+    expect(fake.authStartTemplateIds, hasLength(2));
+    expect(find.text('KDTM-4821'), findsOneWidget);
+    expect(find.text('Waiting for you to sign in…'), findsOneWidget);
+    final nameField = tester.widget<TextField>(
+      find.byKey(const Key('add_provider_name_field')),
+    );
+    expect(nameField.controller?.text, 'ChatGPT 2');
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    expect(fake.instances.where((i) => i.templateId == 'openai-codex'), hasLength(2));
+    expect(fake.authCancelSessions, isNotEmpty);
+  });
+
+  testWidgets('closing with X during connect removes the provisional instance and secret', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'openai-codex');
+    expect(fake.instances, hasLength(1));
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    expect(fake.removedIds, ['inst-1']);
+    expect(fake.instances, isEmpty);
+    expect(fake.authCancelSessions, hasLength(1));
+  });
+
+  testWidgets('older Agent templates without place or abilities still complete the flow', (tester) async {
+    final fake = _AddFakeClient(templates: _templates(older: true));
+    await _openSheet(tester, fake: fake);
+    expect(find.text('Local server'), findsOneWidget);
+    expect(find.text('Not in the list'), findsOneWidget);
+    await _openPick(tester, 'groq');
+    await tester.enterText(
+      find.byKey(const Key('add_provider_api_key_field')),
+      'good-key',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(fake.createCalls.single['abilities'], isNull);
+    expect(find.byKey(const Key('add_provider_done_chat_row')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_use_chat')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+    expect(fake.updateCalls.last['defaultModel'], 'llama-4-maverick');
+  });
+
+  testWidgets('initial load failure keeps the surface with Retry, and loading offers progress', (tester) async {
+    final fake = _AddFakeClient()..templatesError = StateError('offline');
+    await _openSheet(tester, fake: fake);
+    expect(find.byKey(const Key('add_provider_load_error')), findsOneWidget);
+    fake.templatesError = null;
+    final gate = Completer<void>();
+    fake.templatesGate = gate;
+    await _tap(tester, find.byKey(const Key('add_provider_retry')));
+    expect(find.byKey(const Key('add_provider_loading')), findsOneWidget);
+    gate.complete();
+    await _wait(tester);
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+  });
+
+  testWidgets('desktop shows a small centered window', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake, width: 1180, height: 900);
+    expect(find.byKey(const Key('add_provider_dialog')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    final size = tester.getSize(
+      find.byKey(const Key('add_provider_dialog_panel')),
+    );
+    expect(size.width, lessThanOrEqualTo(520));
+  });
+
+  testWidgets('Arabic flow at 360 and 402 lays out without overflow', (tester) async {
+    for (final width in [360.0, 402.0]) {
+      final fake = _AddFakeClient();
+      await _openSheet(tester, fake: fake, locale: 'ar', width: width);
+      expect(tester.takeException(), isNull);
+      await _openPick(tester, 'groq');
+      expect(tester.takeException(), isNull);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
+}

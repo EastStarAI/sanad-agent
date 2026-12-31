@@ -1,0 +1,467 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_connect_view.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_done_view.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_pick_view.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_widgets.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/device_code_auth_view.dart'
+    show VerificationPageLauncher;
+import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+
+/// Plan 746c: the three-step Add provider surface. Phone shows it as a bottom
+/// sheet and desktop as a small centered window; both host this one flow.
+class AddProviderFlow extends StatefulWidget {
+  const AddProviderFlow({
+    super.key,
+    required this.cubit,
+    required this.deviceName,
+    required this.makeDefault,
+    required this.tasks,
+    this.autoLoad = true,
+    this.showGrab = false,
+    this.verificationLauncher,
+    this.onCompleted,
+    this.onClose,
+  });
+
+  final ProviderSetupCubit cubit;
+  final String deviceName;
+  final bool makeDefault;
+  final List<ProviderPageTaskDto> tasks;
+  final bool autoLoad;
+  final bool showGrab;
+  final VerificationPageLauncher? verificationLauncher;
+  final VoidCallback? onCompleted;
+  final VoidCallback? onClose;
+
+  @override
+  State<AddProviderFlow> createState() => _AddProviderFlowState();
+}
+
+class _AddProviderFlowState extends State<AddProviderFlow> {
+  ProviderTemplateDto? _template;
+  bool _modelFailureSeen = false;
+  bool _manualModelSaved = false;
+  bool _usedChat = false;
+  bool _completed = false;
+  bool _closing = false;
+  bool _allowPop = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoLoad &&
+        widget.cubit.state.templates.isEmpty &&
+        widget.cubit.state.status != ProviderSetupStatus.loading) {
+      unawaited(widget.cubit.load(forcePicker: true));
+    }
+  }
+
+  void _onStateChanged(BuildContext context, ProviderSetupState next) {
+    if (next.status != ProviderSetupStatus.modelSelection) return;
+    if (next.modelDiscoveryStatus == ModelDiscoveryStatus.failed ||
+        next.modelDiscoveryStatus == ModelDiscoveryStatus.manual) {
+      if (!_modelFailureSeen) {
+        setState(() => _modelFailureSeen = true);
+      }
+    } else if (next.modelDiscoveryStatus == ModelDiscoveryStatus.loaded) {
+      if (_modelFailureSeen || _manualModelSaved) {
+        setState(() {
+          _modelFailureSeen = false;
+          _manualModelSaved = false;
+        });
+      }
+    }
+  }
+
+  void _pickTemplate(ProviderTemplateDto template) {
+    if (_closing) return;
+    setState(() {
+      _template = template;
+      _modelFailureSeen = false;
+      _manualModelSaved = false;
+      _usedChat = false;
+    });
+    final cubit = widget.cubit;
+    cubit.clearVerificationError();
+    cubit.selectTemplate(template);
+    final kind = addProviderConnectKindOf(template);
+    if (kind == AddProviderConnectKind.deviceCode || kind == AddProviderConnectKind.loopback) {
+      final suggested = addProviderSuggestedName(
+        template,
+        cubit.state.instances,
+      );
+      unawaited(
+        startAddProviderOAuth(
+          cubit: cubit,
+          template: template,
+          displayName: suggested,
+          makeDefault: widget.makeDefault,
+        ),
+      );
+    }
+  }
+
+  Future<void> _backToPick() async {
+    if (_closing || widget.cubit.state.status == ProviderSetupStatus.modelSelection) {
+      return;
+    }
+    await widget.cubit.cleanupProvisional();
+    if (!mounted) return;
+    setState(() {
+      _template = null;
+      _modelFailureSeen = false;
+      _manualModelSaved = false;
+      _usedChat = false;
+    });
+  }
+
+  Future<void> _close() async {
+    if (_closing) return;
+    _closing = true;
+    if (!_completed) {
+      await widget.cubit.cleanupProvisional();
+    }
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+  }
+
+  void _leave() {
+    if (!mounted) return;
+    final onClose = widget.onClose;
+    if (onClose != null) {
+      onClose();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  bool _chatInUse(ProviderSetupState state) {
+    if (_usedChat || widget.makeDefault) return true;
+    final instance = state.selectedInstance;
+    if (instance == null) return false;
+    final chat = widget.tasks.where((task) => task.ability == 'chat').firstOrNull;
+    return chat != null && chat.providerInstanceId == instance.id;
+  }
+
+  Future<bool> _useChat() async {
+    final cubit = widget.cubit;
+    final state = cubit.state;
+    if (state.operation == ProviderSetupOperation.savingModel) return false;
+    final instance = state.selectedInstance;
+    if (instance == null) return false;
+    final selected = state.selectedModel?.trim();
+    if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
+      final saved = await cubit.confirmModel(finishSetup: false);
+      if (!saved) return false;
+    }
+    final ok = await cubit.assignChatDefault(instance.id);
+    if (ok && mounted) {
+      setState(() => _usedChat = true);
+    }
+    return ok;
+  }
+
+  Future<void> _finish() async {
+    final cubit = widget.cubit;
+    final state = cubit.state;
+    if (state.operation == ProviderSetupOperation.savingModel) return;
+    final instance = state.selectedInstance;
+    if (instance == null) return;
+    final selected = state.selectedModel?.trim();
+    if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
+      final saved = await cubit.confirmModel(finishSetup: false);
+      if (!saved) return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _completed = true;
+      _allowPop = true;
+    });
+    widget.onCompleted?.call();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+  }
+
+  Future<void> _reloadModels() async {
+    if (widget.cubit.state.modelDiscoveryStatus == ModelDiscoveryStatus.loading) {
+      return;
+    }
+    setState(() {
+      _modelFailureSeen = true;
+      _manualModelSaved = false;
+    });
+    await widget.cubit.refreshModels();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocProvider<ProviderSetupCubit>.value(
+      value: widget.cubit,
+      child: PopScope(
+        canPop: _allowPop,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) unawaited(_close());
+        },
+        child: BlocConsumer<ProviderSetupCubit, ProviderSetupState>(
+          listener: _onStateChanged,
+          builder: (context, state) {
+            final l10n = AppLocalizations.of(context)!;
+            final template = _template;
+            final inModelStep = template != null && state.status == ProviderSetupStatus.modelSelection;
+            final headerTitle = template == null
+                ? l10n.modelsAddProvider
+                : inModelStep
+                ? l10n.addProviderConnectedTitle(
+                    state.selectedInstance?.displayName ?? template.displayName,
+                  )
+                : template.name == 'custom'
+                ? l10n.addProviderOtherAddressTitle
+                : l10n.providerSetupAddTitle(template.displayName);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.showGrab)
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(top: 2, bottom: 10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.outlineVariant,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                AddProviderHeader(
+                  title: headerTitle,
+                  success: inModelStep,
+                  onBack: template == null || inModelStep ? null : _backToPick,
+                  onClose: () => unawaited(_close()),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: _buildBody(context, l10n, state, template),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    AppLocalizations l10n,
+    ProviderSetupState state,
+    ProviderTemplateDto? template,
+  ) {
+    if (template == null) {
+      if (state.templates.isEmpty && state.status == ProviderSetupStatus.loading) {
+        return const Padding(
+          key: Key('add_provider_loading'),
+          padding: EdgeInsets.symmetric(vertical: 48),
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      if (state.templates.isEmpty && state.status == ProviderSetupStatus.error) {
+        return Padding(
+          key: const Key('add_provider_load_error'),
+          padding: const EdgeInsets.symmetric(vertical: 32),
+          child: Column(
+            children: [
+              Text(
+                l10n.providerSetupSomethingWentWrong,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: context.ap.text,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AddProviderPrimaryButton(
+                keyName: 'add_provider_retry',
+                label: l10n.retry,
+                onPressed: () => unawaited(widget.cubit.load(forcePicker: true)),
+              ),
+            ],
+          ),
+        );
+      }
+      return AddProviderPickView(
+        templates: state.templates,
+        instances: state.instances,
+        onSelect: _pickTemplate,
+      );
+    }
+    if (state.status != ProviderSetupStatus.modelSelection) {
+      return AddProviderConnectView(
+        key: ValueKey('add_provider_connect_${template.name}'),
+        cubit: widget.cubit,
+        template: template,
+        instances: state.instances,
+        deviceName: widget.deviceName,
+        makeDefault: widget.makeDefault,
+        verificationLauncher: widget.verificationLauncher,
+      );
+    }
+    final instance = state.selectedInstance;
+    if (instance == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    final discovery = state.modelDiscoveryStatus;
+    if (discovery == ModelDiscoveryStatus.loading && !_modelFailureSeen) {
+      return Padding(
+        key: const Key('add_provider_model_loading'),
+        padding: const EdgeInsets.symmetric(vertical: 44),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 14),
+            Text(
+              l10n.providerSetupLoadingModels,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                color: context.ap.muted,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final modelFailed = !_manualModelSaved && (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
+    return AddProviderDoneView(
+      cubit: widget.cubit,
+      template: template,
+      instance: instance,
+      tasks: widget.tasks,
+      chatInUse: _chatInUse(state),
+      modelFailed: modelFailed,
+      loadingModels: modelFailed && discovery == ModelDiscoveryStatus.loading,
+      onUseChat: _useChat,
+      onDone: _finish,
+      onManualModelSaved: () {
+        if (mounted) setState(() => _manualModelSaved = true);
+      },
+      onReloadModels: _reloadModels,
+    );
+  }
+}
+
+/// Opens the three-step Add provider surface: a phone bottom sheet or a small
+/// centered desktop window, chosen from the available width at call time.
+Future<void> showAddProviderSheet({
+  required BuildContext context,
+  required ProviderSetupCubit cubit,
+  required String deviceName,
+  required bool makeDefault,
+  required List<ProviderPageTaskDto> tasks,
+  VerificationPageLauncher? verificationLauncher,
+  VoidCallback? onCompleted,
+}) async {
+  final screenWidth = MediaQuery.sizeOf(context).width;
+  final isPhone = screenWidth < 600;
+  if (isPhone) {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      enableDrag: false,
+      isDismissible: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final bottomInset = MediaQuery.viewInsetsOf(sheetContext).bottom;
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: Builder(
+            builder: (context) {
+              final theme = Theme.of(context);
+              return Container(
+                key: const Key('add_provider_sheet'),
+                decoration: BoxDecoration(
+                  color: context.ap.sheet,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(26),
+                  ),
+                  border: Border(
+                    top: BorderSide(color: theme.colorScheme.outline),
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                    child: AddProviderFlow(
+                      cubit: cubit,
+                      deviceName: deviceName,
+                      makeDefault: makeDefault,
+                      tasks: tasks,
+                      showGrab: true,
+                      verificationLauncher: verificationLauncher,
+                      onCompleted: onCompleted,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+    return;
+  }
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogContext) {
+      return Dialog(
+        key: const Key('add_provider_dialog'),
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(24),
+        child: Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            final maxHeight = (MediaQuery.sizeOf(context).height - 64).clamp(
+              280.0,
+              840.0,
+            );
+            return Container(
+              key: const Key('add_provider_dialog_panel'),
+              width: 480,
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              decoration: BoxDecoration(
+                color: context.ap.sheet,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: theme.colorScheme.outline),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: AddProviderFlow(
+                  cubit: cubit,
+                  deviceName: deviceName,
+                  makeDefault: makeDefault,
+                  tasks: tasks,
+                  verificationLauncher: verificationLauncher,
+                  onCompleted: onCompleted,
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
+}

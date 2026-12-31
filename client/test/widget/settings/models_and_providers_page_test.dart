@@ -365,7 +365,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('chat Change opens instances list; Add opens picker; Manage opens editor', (
+  testWidgets('chat Change opens instances list; Add opens the add-provider picker; Manage opens editor', (
     tester,
   ) async {
     final setup = FakeProviderSetup(
@@ -386,8 +386,12 @@ void main() {
     await tester.tap(find.byKey(ModelsPageKeys.addProvider));
     await tester.pump();
     await tester.pump();
-    expect(find.byType(ProviderPickerView), findsOneWidget);
-    expect(find.byKey(const Key('provider_card_item_opencode-go')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const Key('add_provider_dialog')), findsOneWidget);
+    expect(
+      find.byKey(const Key('add_provider_pick_row_opencode-go')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Manage opens the existing editor for that instance', (tester) async {

@@ -1,0 +1,580 @@
+import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+
+/// Plan 746c: shared visual pieces of the three-step Add provider surface.
+/// Theme roles carry the approved values in dark mode and keep light mode
+/// readable; only semantic status colours that have no scheme role are fixed.
+class AddProviderPalette {
+  const AddProviderPalette(this.scheme);
+
+  final ColorScheme scheme;
+
+  Color get sheet => scheme.surfaceContainerLow;
+  Color get card => scheme.surfaceContainer;
+  Color get cardBorder => scheme.outline.withValues(alpha: 0.55);
+  Color get field => scheme.surfaceContainer;
+  Color get fieldBorder => scheme.outline;
+  Color get divider => scheme.outline.withValues(alpha: 0.4);
+  Color get primary => scheme.primary;
+  Color get onPrimary => scheme.onPrimary;
+  Color get error => scheme.error;
+  Color get warning => const Color(0xFFF0B95A);
+  Color get success => const Color(0xFF5FD3A4);
+  Color get link => scheme.primary;
+  Color get text => scheme.onSurface;
+  Color get muted => scheme.onSurfaceVariant;
+  Color get chipBackground => scheme.surfaceContainerLow;
+  Color get chipSelected => scheme.onSurface;
+  Color get onChipSelected => scheme.surface;
+}
+
+extension AddProviderPaletteContext on BuildContext {
+  AddProviderPalette get ap => AddProviderPalette(Theme.of(this).colorScheme);
+}
+
+/// Back arrow points to the start side: right in RTL, left in LTR.
+IconData addProviderBackIcon(BuildContext context) =>
+    Directionality.of(context) == TextDirection.rtl ? Icons.arrow_forward : Icons.arrow_back;
+
+/// Row chevron points to the end side: left in RTL, right in LTR.
+IconData addProviderChevronIcon(BuildContext context) =>
+    Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right;
+
+class AddProviderHeader extends StatelessWidget {
+  const AddProviderHeader({
+    super.key,
+    required this.title,
+    required this.onClose,
+    this.onBack,
+    this.success = false,
+  });
+
+  final String title;
+  final VoidCallback onClose;
+  final VoidCallback? onBack;
+  final bool success;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        if (success) ...[
+          Icon(
+            Icons.check_circle,
+            key: const Key('add_provider_connected_icon'),
+            size: 26,
+            color: context.ap.success,
+          ),
+          const SizedBox(width: 10),
+        ] else if (onBack != null) ...[
+          IconButton(
+            key: const Key('add_provider_back'),
+            onPressed: onBack,
+            tooltip: AppLocalizations.of(context)!.back,
+            icon: Icon(addProviderBackIcon(context)),
+            color: context.ap.muted,
+          ),
+          const SizedBox(width: 2),
+        ],
+        Expanded(
+          child: Text(
+            title,
+            key: const Key('add_provider_header_title'),
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: context.ap.text,
+            ),
+          ),
+        ),
+        IconButton(
+          key: const Key('add_provider_close'),
+          onPressed: onClose,
+          tooltip: AppLocalizations.of(context)!.close,
+          icon: const Icon(Icons.close),
+          color: context.ap.muted,
+        ),
+      ],
+    );
+  }
+}
+
+class AddProviderGroupLabel extends StatelessWidget {
+  const AddProviderGroupLabel(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
+      child: Text(
+        text,
+        style: theme.textTheme.bodySmall?.copyWith(
+          fontSize: 12.5,
+          color: context.ap.muted,
+        ),
+      ),
+    );
+  }
+}
+
+class AddProviderNote extends StatelessWidget {
+  const AddProviderNote(
+    this.text, {
+    super.key,
+    this.alignment = TextAlign.start,
+    this.top = 8,
+  });
+
+  final String text;
+  final TextAlign alignment;
+  final double top;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(4, top, 4, 0),
+      child: Text(
+        text,
+        textAlign: alignment,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          fontSize: 12.5,
+          height: 1.6,
+          color: context.ap.muted,
+        ),
+      ),
+    );
+  }
+}
+
+class AddProviderCard extends StatelessWidget {
+  const AddProviderCard({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: context.ap.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.ap.cardBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: children),
+    );
+  }
+}
+
+class AddProviderRow extends StatelessWidget {
+  const AddProviderRow({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+    this.divider = false,
+    this.minHeight = 52,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool divider;
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final content = Container(
+      constraints: BoxConstraints(minHeight: minHeight),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        border: divider ? Border(top: BorderSide(color: context.ap.divider)) : null,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    color: context.ap.text,
+                  ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 12,
+                      color: context.ap.muted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+        ],
+      ),
+    );
+    if (onTap == null) return content;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(onTap: onTap, child: content),
+    );
+  }
+}
+
+class AddProviderChevron extends StatelessWidget {
+  const AddProviderChevron({super.key});
+
+  @override
+  Widget build(BuildContext context) => Icon(
+    addProviderChevronIcon(context),
+    key: const Key('add_provider_chevron'),
+    size: 20,
+    color: context.ap.muted,
+  );
+}
+
+class AddProviderPrimaryButton extends StatelessWidget {
+  const AddProviderPrimaryButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.keyName,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final String? keyName;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.labelLarge?.copyWith(
+      fontSize: 14.5,
+      fontWeight: FontWeight.w500,
+      color: context.ap.onPrimary,
+    );
+    return SizedBox(
+      width: double.infinity,
+      height: 44,
+      child: FilledButton(
+        key: keyName == null ? null : Key(keyName!),
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          backgroundColor: context.ap.primary,
+          foregroundColor: context.ap.onPrimary,
+          disabledBackgroundColor: context.ap.primary.withValues(
+            alpha: 0.5,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          textStyle: style,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class AddProviderLabeledField extends StatelessWidget {
+  const AddProviderLabeledField({
+    super.key,
+    required this.label,
+    required this.child,
+    this.error,
+  });
+
+  final String label;
+  final Widget child;
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 0, 2, 5),
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                color: context.ap.muted,
+              ),
+            ),
+          ),
+          child,
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 0),
+              child: Text(
+                error!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 12.5,
+                  color: context.ap.error,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class AddProviderInput extends StatelessWidget {
+  const AddProviderInput({
+    super.key,
+    required this.controller,
+    this.hint,
+    this.fieldKey,
+    this.obscure = false,
+    this.suffix,
+    this.error = false,
+    this.textAlign,
+    this.dirLtr = false,
+    this.keyboardType,
+    this.onChanged,
+    this.onSubmitted,
+    this.focusNode,
+    this.enabled = true,
+  });
+
+  final TextEditingController controller;
+  final String? hint;
+  final Key? fieldKey;
+  final bool obscure;
+  final Widget? suffix;
+  final bool error;
+  final TextAlign? textAlign;
+  final bool dirLtr;
+  final TextInputType? keyboardType;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final FocusNode? focusNode;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final direction = dirLtr ? TextDirection.ltr : Directionality.of(context);
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: context.ap.field,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: error ? context.ap.error : context.ap.fieldBorder,
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Directionality(
+              textDirection: direction,
+              child: TextField(
+                key: fieldKey,
+                controller: controller,
+                obscureText: obscure,
+                focusNode: focusNode,
+                enabled: enabled,
+                keyboardType: keyboardType,
+                textAlign: textAlign ?? (dirLtr ? TextAlign.right : TextAlign.start),
+                onChanged: onChanged,
+                onSubmitted: onSubmitted,
+                cursorOpacityAnimates: false,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontSize: 14,
+                  color: context.ap.text,
+                ),
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  border: InputBorder.none,
+                  hintText: hint,
+                  hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                    fontSize: 14,
+                    color: context.ap.muted.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (suffix != null) ...[const SizedBox(width: 8), suffix!],
+        ],
+      ),
+    );
+  }
+}
+
+class AddProviderMessageRow extends StatelessWidget {
+  const AddProviderMessageRow({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.color,
+    this.top = 8,
+  });
+
+  final IconData icon;
+  final String text;
+  final Color color;
+  final double top;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(4, top, 4, 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 17, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                color: color,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AddProviderLinkRow extends StatelessWidget {
+  const AddProviderLinkRow({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.onTap,
+    this.keyName,
+  });
+
+  final IconData icon;
+  final String text;
+  final VoidCallback? onTap;
+  final String? keyName;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: InkWell(
+        key: keyName == null ? null : Key(keyName!),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: context.ap.link),
+              const SizedBox(width: 5),
+              Text(
+                text,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: context.ap.link,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class AddProviderChip extends StatelessWidget {
+  const AddProviderChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.chipKey,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Key? chipKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: selected ? context.ap.chipSelected : context.ap.chipBackground,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(9),
+        side: BorderSide(
+          color: selected ? context.ap.chipSelected : theme.colorScheme.outline,
+        ),
+      ),
+      child: InkWell(
+        key: chipKey,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontSize: 12.5,
+              color: selected ? context.ap.onChipSelected : theme.colorScheme.onSurfaceVariant,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Field labels shared by the connect views.
+String addProviderOptionalKeyLabel(AppLocalizations l10n) => l10n.providerSetupApiKeyOptional;
+
+String addProviderFieldLabel(
+  AppLocalizations l10n, {
+  required bool displayName,
+}) => displayName ? l10n.addProviderDisplayNameLabel : l10n.addProviderServerAddress;

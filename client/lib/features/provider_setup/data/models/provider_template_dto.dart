@@ -37,6 +37,10 @@ class ProviderTemplateDto {
   /// Plan 746a: the abilities this template declares. Empty for an older Agent.
   final List<ProviderAbilityDeclarationDto> abilities;
 
+  /// Plan 746c: where the template runs (`local`, `cloud`), or null for the
+  /// user-defined custom template and older Agents.
+  final String? place;
+
   const ProviderTemplateDto({
     required this.name,
     required this.displayName,
@@ -58,6 +62,7 @@ class ProviderTemplateDto {
     this.authMethods = const ['api_key'],
     this.defaultRequestsPerMinute = 0,
     this.abilities = const [],
+    this.place,
   });
 
   /// Whether the answering Agent declares template abilities at all.
@@ -97,6 +102,7 @@ class ProviderTemplateDto {
         json['abilities'],
         ProviderAbilityDeclarationDto.fromJson,
       ),
+      place: json['place']?.toString(),
     );
   }
 
@@ -122,5 +128,6 @@ class ProviderTemplateDto {
     'default_requests_per_minute': defaultRequestsPerMinute,
     if (abilities.isNotEmpty)
       'abilities': abilities.map((e) => e.toJson()).toList(),
+    if (place != null) 'place': place,
   };
 }
