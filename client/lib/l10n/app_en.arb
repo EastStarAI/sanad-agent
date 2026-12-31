@@ -3354,17 +3354,6 @@
       }
     }
   },
-  "providerManageResetInDaysHours": "In {days} d {hours} h",
-  "@providerManageResetInDaysHours": {
-    "placeholders": {
-      "days": {
-        "type": "int"
-      },
-      "hours": {
-        "type": "int"
-      }
-    }
-  },
   "providerManageResetInDate": "On {when}",
   "@providerManageResetInDate": {
     "placeholders": {

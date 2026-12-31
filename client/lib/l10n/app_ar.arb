@@ -1791,7 +1791,6 @@
   "providerManageResetInMinutes": "بعد {count, plural, one{دقيقة} two{دقيقتين} few{{count} دقائق} other{{count} دقيقة}}",
   "providerManageResetInHours": "بعد {count, plural, one{ساعة} two{ساعتين} few{{count} ساعات} other{{count} ساعة}}",
   "providerManageResetInDays": "بعد {count, plural, one{يوم} two{يومين} few{{count} أيام} other{{count} يوماً}}",
-  "providerManageResetInDaysHours": "بعد {days, plural, one{يوم} two{يومين} few{{days} أيام} other{{days} يوماً}} و{hours, plural, one{ساعة} two{ساعتين} few{{hours} ساعات} other{{hours} ساعة}}",
   "providerManageResetInDate": "في {when}",
   "providerManageResetCreditLabelCount": "رصيد إعادة ضبط: {count}",
   "modelsChangeChatTitle": "نموذج المحادثة",

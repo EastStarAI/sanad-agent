@@ -523,4 +523,85 @@ void main() {
     expect(find.byKey(_window('work', 'session')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    testWidgets('reset time is one rounded unit at 360 $locale', (tester) async {
+      final setup = _UsageSetup(instances: instanceJsons());
+      final deltas = [
+        const Duration(hours: 23, minutes: 40),
+        const Duration(hours: 47),
+        const Duration(hours: 71),
+        const Duration(minutes: 59),
+        const Duration(days: 17, hours: 23),
+      ];
+      final providers = <Map<String, dynamic>>[_sanadRow()];
+      for (var i = 0; i < deltas.length; i++) {
+        final id = 'r$i';
+        providers.add(
+          providerJson(
+            id: id,
+            name: 'Reset $id',
+            place: 'cloud',
+            state: 'ready',
+          ),
+        );
+        setup.support[id] = true;
+        setup.results[id] = _avail(id, [_win('session', 50, deltas[i])]);
+      }
+      await pumpModelsPage(
+        tester,
+        payload: _payload(providers),
+        setup: setup,
+        locale: locale,
+        size: const Size(360, 2400),
+      );
+      await _settle(tester);
+      final expected = locale == const Locale('ar')
+          ? ['بعد يوم', 'بعد يومين', 'بعد 3 أيام', 'بعد 59 دقيقة', 'بعد 18 يوماً']
+          : ['In 1 d', 'In 2 d', 'In 3 d', 'In 59 min', 'In 18 d'];
+      for (final text in expected) {
+        expect(find.text(text), findsOneWidget, reason: text);
+      }
+      // One unit only: no combined days+hours remainder anywhere.
+      expect(find.textContaining('23'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('wide row blocks stand in the vertical middle', (tester) async {
+    await pumpModelsPage(
+      tester,
+      payload: _payload(_normalProviders()),
+      setup: _normalSetup(),
+      size: const Size(1100, 2400),
+    );
+    await _settle(tester);
+    for (final id in ['go', 'work']) {
+      final row = tester.getRect(find.byKey(ModelsPageKeys.providerRow(id)));
+      final action = tester.getRect(find.byKey(ModelsPageKeys.providerAction(id)));
+      expect(
+        action.center.dy,
+        closeTo(row.center.dy, 3),
+        reason: '$id action centred',
+      );
+      final usage = tester.getRect(find.byKey(ModelsPageKeys.providerUsage(id)));
+      expect(
+        usage.center.dy,
+        closeTo(row.center.dy, 3),
+        reason: '$id usage centred',
+      );
+    }
+    // The name block is centred too, not pinned to the row top: with three
+    // window lines making the row tall, the name sits well below the top
+    // edge and near the row's vertical middle.
+    final row = tester.getRect(find.byKey(ModelsPageKeys.providerRow('go')));
+    final name = tester.getRect(find.text('OpenCode Go'));
+    expect(name.center.dy - row.top, greaterThan(24));
+    expect(
+      (name.center.dy - row.center.dy).abs(),
+      lessThan(20),
+      reason: 'name block near the vertical middle',
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

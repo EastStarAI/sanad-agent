@@ -669,10 +669,11 @@ class _ProviderRow extends StatelessWidget {
           }
           // Wide: fixed columns every row — name and marks at the start, a
           // fixed middle column for the usage lines, the action at the end.
-          // The place badge joins the name line here, and the ability marks
+          // All three blocks stand in the vertical middle of the row. The
+          // place badge joins the name line here, and the ability marks
           // sit beside the secondary line.
           return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: Column(
