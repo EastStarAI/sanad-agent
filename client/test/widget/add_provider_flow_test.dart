@@ -531,6 +531,7 @@ Future<void> _openSheet(
   double width = 402,
   double height = 874,
   ThemeData? theme,
+  bool closeCubitOnDismiss = false,
 }) async {
   tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
@@ -542,7 +543,9 @@ Future<void> _openSheet(
     showReadyState: false,
     addFlow: true,
   );
-  addTearDown(cubit.close);
+  addTearDown(() async {
+    if (!cubit.isClosed) await cubit.close();
+  });
   await tester.pumpWidget(
     ToastificationWrapper(
       child: MaterialApp(
@@ -554,12 +557,18 @@ Future<void> _openSheet(
           body: Builder(
             builder: (context) => TextButton(
               key: const Key('open_add_provider'),
-              onPressed: () => showAddProviderSheet(
-                context: context,
-                cubit: cubit,
-                deviceName: 'Mac',
-                tasks: tasks,
-              ),
+              onPressed: () async {
+                try {
+                  await showAddProviderSheet(
+                    context: context,
+                    cubit: cubit,
+                    deviceName: 'Mac',
+                    tasks: tasks,
+                  );
+                } finally {
+                  if (closeCubitOnDismiss) await cubit.close();
+                }
+              },
               child: const Text('open'),
             ),
           ),
@@ -1177,9 +1186,9 @@ void main() {
     await _tap(tester, find.byKey(const Key('add_provider_close')));
   });
 
-  testWidgets('X during a gated credential write leaves at once; delete waits for the write', (tester) async {
+  testWidgets('X during a gated credential write leaves at once; delete survives cubit close', (tester) async {
     final fake = _AddFakeClient();
-    await _openSheet(tester, fake: fake);
+    await _openSheet(tester, fake: fake, closeCubitOnDismiss: true);
     await _openPick(tester, 'groq');
     await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
     final gate = Completer<void>();
@@ -1250,17 +1259,17 @@ void main() {
     await tester.enterText(find.byKey(const Key('add_provider_name_field')), 'ChatGPT Freelance');
     await _tap(tester, find.byKey(const Key('add_provider_copy_code')));
     expect(clipboard, 'KDTM-4821');
-    await _wait(tester, steps: 12);
+    expect(fake.renameCalls, contains('inst-1:ChatGPT Freelance'));
+    await tester.enterText(find.byKey(const Key('add_provider_name_field')), 'ChatGPT Consulting');
     fake.authPollStatus = AuthPollStatus.approved;
     await tester.pump(const Duration(seconds: 1));
     await _wait(tester, steps: 12);
-    expect(find.text('Connected ChatGPT Freelance'), findsOneWidget);
-    expect(fake.renameCalls, contains('inst-1:ChatGPT Freelance'));
+    expect(find.text('Connected ChatGPT Consulting'), findsOneWidget);
     await _tap(tester, find.byKey(const Key('add_provider_done_button')));
     await tester.pump(const Duration(milliseconds: 400));
     expect(
       fake.instances.firstWhere((i) => i.id == 'inst-1').displayName,
-      'ChatGPT Freelance',
+      'ChatGPT Consulting',
     );
     await tester.pump(const Duration(seconds: 6));
   });

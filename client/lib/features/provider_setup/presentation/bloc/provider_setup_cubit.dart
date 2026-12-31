@@ -712,7 +712,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     try {
       await write;
     } catch (_) {}
-    if (!isClosed) await _removeProvisionalAttempt(instanceId, token: token);
+    // Settings closes the cubit when the sheet leaves, not when cleanup ends.
+    await _removeProvisionalAttempt(instanceId, token: token);
   }
 
   /// Plan 746c: makes [instanceId] the chat default from the done step. A
