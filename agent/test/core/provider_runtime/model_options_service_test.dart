@@ -240,15 +240,9 @@ LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
         fetchLive: true,
       );
 
-      expect(captured, hasLength(1));
-      expect(
-        captured.single.url.toString(),
-        'https://opencode.ai/inference/openai/v1/models',
-      );
-      expect(captured.single.headers['Authorization'], isNot(contains('go-secret')));
+      expect(captured, isEmpty);
       expect(result.authenticated, isFalse);
-      // Cold catalog (no wire evidence service here): chat-completions only.
-      expect(result.models, ['deepseek-v4.1-flash']);
+      expect(result.models, isEmpty);
     });
 
     test('Zen env fields are ignored; Zen key is never sent to Go', () async {
@@ -263,14 +257,9 @@ OPENCODE_ZEN_MODEL=gpt-image-2.5-sunburst
         'opencode-zen',
         fetchLive: true,
       );
-      expect(captured, hasLength(1));
-      expect(
-        captured.single.url.toString(),
-        'https://opencode.ai/inference/openai/v1/models',
-      );
-      expect(captured.single.headers.containsKey('Authorization'), isFalse);
+      expect(captured, isEmpty);
       expect(result.selectedModel, isNull);
-      expect(result.models, ['deepseek-v4.1-flash']);
+      expect(result.models, isEmpty);
 
       // Direction two: the Zen key from env never reaches a Go request.
       final goEnv = envWith('''
@@ -305,17 +294,11 @@ LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
       expect(captured.single.headers.containsKey('Authorization'), isFalse);
     });
 
-    test('presets are chat-completions only when live fetch is off', () async {
+    test('instance-only Zen stays out of the legacy options list', () async {
       final env = envWith('OPENCODE_API_KEY=zen-secret\n');
-      final result = await zenService(env).optionsFor(
-        'opencode-zen',
-        fetchLive: false,
-      );
-      expect(result.models, [
-        'deepseek-v4.1-flash',
-        'kimi-k3',
-        'minimax-m3',
-      ]);
+      final result = await zenService(env).allOptions();
+      expect(result.map((row) => row['provider_id']), isNot(contains('opencode-zen')));
+      expect(captured, isEmpty);
     });
 
     test('malformed non-Zen live list keeps main parse and fallback', () async {

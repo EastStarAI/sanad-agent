@@ -5,8 +5,6 @@ import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_resolver.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/engine/adapters/codex_models_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
@@ -22,15 +20,11 @@ class ModelOptionsService {
   final http.Client Function() _clientFactory;
   final CodexModelsService _codexModelsService;
 
-  /// Catalog wire evidence for the Zen decision; null is cold.
-  final ModelWireEntryLookup? modelWireLookup;
-
   ModelOptionsService(
     this._env,
     this._resolver, {
     http.Client Function()? clientFactory,
     CodexModelsService? codexModelsService,
-    this.modelWireLookup,
   }) : _clientFactory = clientFactory ?? http.Client.new,
        _codexModelsService = codexModelsService ?? CodexModelsService();
 
@@ -48,6 +42,18 @@ class ModelOptionsService {
           displayName: providerId,
           fallbackModels: const [],
         );
+    if (!profile.genericEnvFallback) {
+      return ModelOptionsResult(
+        providerId: profile.name,
+        models: const [],
+        selectedModel: null,
+        authenticated: false,
+        authType: profile.authType,
+        keyEnv: null,
+        warning: '${profile.displayName} requires a provider instance.',
+        source: 'fallback',
+      );
+    }
     final fallback = profile.fallbackModels;
     final selected = _selectedModelFor(profile);
     final resolution = _resolver.resolve(providerId);
@@ -103,6 +109,7 @@ class ModelOptionsService {
   }) async {
     final results = <Map<String, dynamic>>[];
     for (final profile in ProviderRegistry.profiles) {
+      if (!profile.genericEnvFallback) continue;
       final result = await optionsFor(profile.name, fetchLive: fetchLive);
       results.add(result.toMap());
     }
@@ -110,7 +117,6 @@ class ModelOptionsService {
   }
 
   String? _selectedModelFor(ProviderProfile profile) {
-    if (!profile.genericEnvFallback) return null;
     if (profile.envModelName != null) {
       final v = _env.get(profile.envModelName!);
       if (v.trim().isNotEmpty) return v;
@@ -177,25 +183,7 @@ class ModelOptionsService {
         final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
         final data = decoded['data'] as List?;
         if (data != null) {
-          final List<String> fetched;
-          if (ProviderZenPolicy.isZenProfile(profile)) {
-            fetched = [];
-            for (final raw in data) {
-              if (raw is! Map) continue;
-              final entry = Map<String, dynamic>.from(raw);
-              final id = entry['id']?.toString() ?? '';
-              if (id.trim().isEmpty) continue;
-              final decision = ProviderZenPolicy.decide(
-                template: profile,
-                modelId: id,
-                cachedEntry: entry,
-                lookup: modelWireLookup,
-              );
-              if (decision.allowed) fetched.add(id);
-            }
-          } else {
-            fetched = data.map((m) => (m as Map)['id'] as String).toList();
-          }
+          final fetched = data.map((m) => (m as Map)['id'] as String).toList();
           fetched.sort();
           return fetched;
         }
@@ -231,10 +219,8 @@ class ModelOptionsService {
       final v = _env.get(profile.envBaseUrlName!);
       if (v.trim().isNotEmpty) return v;
     }
-    if (profile.genericEnvFallback) {
-      final generic = _env.get('LLM_BASE_URL');
-      if (generic.trim().isNotEmpty) return generic;
-    }
+    final generic = _env.get('LLM_BASE_URL');
+    if (generic.trim().isNotEmpty) return generic;
     return profile.defaultBaseUrl ?? '';
   }
 }

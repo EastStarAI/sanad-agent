@@ -862,6 +862,8 @@ exact hydrated models.dev entry, with no I/O, and maps its `provider.npm`:
   chat-completions models only (`deepseek-v4.1-flash`, `kimi-k3`,
   `minimax-m3`), so a cold catalog cannot offer a model on the wrong wire;
   Responses/Messages models appear only with their models.dev catalog evidence.
+  Legacy `model.options` makes no Zen request and offers no Zen models;
+  discover them through the added instance instead.
   The instance base is fixed to `https://opencode.ai/inference/openai/v1`:
   another host, the short root, or Go's path is refused before a key is
   attached, and a catalog `provider.api` on another host or Go's path is not
