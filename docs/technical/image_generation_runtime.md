@@ -107,8 +107,9 @@ write authority. A missing or replaced entry is refused as unavailable. The gran
 is read from the conversation's media folder at each turn, so it survives restart
 and compaction; within the generating turn the stored path is added to the turn's
 scope. Without a workspace and without any earlier file, the read tools are
-registered at that moment and offered from the next model step. That turn's
-runtime context was built earlier and still says file tools are unavailable.
+registered at that moment and offered from the next model step. The earlier
+runtime context asks for a workspace only for project files, terminal commands,
+or file tools that are not offered.
 
 The link is ordinary tool-result text: it stays verbatim in the retained tail and
 reaches the compaction summary input, and it is visible wherever the tool result

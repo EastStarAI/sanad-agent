@@ -3,7 +3,6 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/models/message.dart';
 import '../../core/models/persisted_tool_media.dart';
-import '../../core/models/tool_execution_result.dart';
 import '../../core/models/user_attachment.dart';
 import '../../interfaces/notifications/session_notification_switch.dart';
 import '../attachments/attachment_store.dart';
@@ -480,11 +479,7 @@ class SessionForkCommitRepository {
                 child.sessionId,
                 _adoptForkAttachments(
                   childSessionId: child.sessionId,
-                  message: _adoptForkPictureLinks(
-                    sourceSessionId: sourceSessionId,
-                    childSessionId: child.sessionId,
-                    message: rewrittenPrefix[index],
-                  ),
+                  message: rewrittenPrefix[index],
                   promotedAttachmentIds: promotedAttachments,
                 ),
               );
@@ -572,47 +567,6 @@ class SessionForkCommitRepository {
         if (!adopted) throw const _ForkMediaUnavailable();
       }
     }
-  }
-
-  /// Points a copied tool result's generated-picture link at a child-owned
-  /// copy, as copied attachments get child-owned links.
-  Message _adoptForkPictureLinks({
-    required String sourceSessionId,
-    required String childSessionId,
-    required Message message,
-  }) {
-    final store = _toolResultMediaStore?.call();
-    final result = message.toolResult;
-    if (store == null || result == null) return message;
-    var changed = false;
-    String adopt(String text) {
-      final adopted = store.adoptGeneratedLinksSync(
-        sourceSessionId: sourceSessionId,
-        targetSessionId: childSessionId,
-        text: text,
-      );
-      if (adopted == null) throw const _ForkMediaUnavailable();
-      changed = changed || adopted != text;
-      return adopted;
-    }
-
-    final blocks = [
-      for (final block in result.blocks)
-        block is ToolTextBlock
-            ? ToolTextBlock(text: adopt(block.text))
-            : block,
-    ];
-    if (!changed) return message;
-    final content = message.content;
-    return message.copyWith(
-      content: content == null ? null : adopt(content),
-      toolResult: ToolExecutionResult(
-        schemaVersion: result.schemaVersion,
-        blocks: blocks,
-        isError: result.isError,
-        errorCode: result.errorCode,
-      ),
-    );
   }
 
   /// Rewrites copied user attachments to child-owned payloads.

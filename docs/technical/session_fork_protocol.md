@@ -73,12 +73,7 @@ inside the prefix is preserved by rewriting ids consistently. `origin_message_id
 records the source row. Runtime work, notices, and queues are not copied. The
 child starts `idle`.
 
-A copied tool result that links to a generated picture of the source gets a
-child-owned copy of the file and its link is rewritten to that copy, as copied
-attachments get child-owned links. An intact picture that cannot be copied fails
-the fork; a missing or replaced one keeps the source link, which the child is
-refused. Links quoted in other messages or in compaction summaries are not
-rewritten.
+Forks keep displaying generated pictures through existing conversation media; their copied `file://` links still belong to the source and are not admitted in the child.
 
 ## Compaction lifecycle materialization
 

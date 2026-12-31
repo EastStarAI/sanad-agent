@@ -1271,67 +1271,6 @@ void main() {
       },
     );
 
-    test('a fork links its own copy of a generated picture', () async {
-      const parentId = 'session-parent-link';
-      final mediaId = _liveMediaId(parentId, 'call-link');
-      mediaStore.persistVerifiedSync(
-        sessionId: parentId,
-        mediaId: mediaId,
-        bytes: _pngBytes,
-        mimeType: 'image/png',
-        width: 1,
-        height: 1,
-        blockIndex: 1,
-        generated: true,
-      );
-      final parentPath = mediaStore.filePath(parentId, mediaId);
-      final parentLink = Uri.file(parentPath).toString();
-      sessions.saveSession(
-        SessionState(
-          sessionId: parentId,
-          model: 'model-1',
-          title: 'Parent',
-          createdAt: DateTime.utc(2026),
-          updatedAt: DateTime.utc(2026),
-        ),
-      );
-      messages.replaceMessages(parentId, [
-        _assistantWithCall('call-link'),
-        _liveToolImage(
-          'call-link',
-          summary: 'Saved file: $parentLink',
-          image: _pngBlock(),
-        ),
-        Message(
-          role: MessageRole.assistant,
-          content: 'final answer',
-          metadata: {'terminal_work_item_id': 'work-533'},
-        ),
-      ]);
-      final answer = MessageHistoryIdentity.read(
-        messages.getMessages(parentId).last,
-      );
-      final fork =
-          SessionForkCommitRepository(
-            state: state,
-            sessions: sessions,
-            messages: messages,
-            toolResultMediaStore: () => mediaStore,
-          ).commitFork(
-            sourceSessionId: parentId,
-            requestId: 'fork-link-1',
-            targetMessageId: answer.messageId,
-            targetTurnId: answer.turnId,
-          );
-      final childId = fork.child!.sessionId;
-      final childPath = mediaStore.generatedPicturePaths(childId).single;
-      final text = messages.getMessages(childId)[1].toolResult!.displayText;
-      expect(text, contains(Uri.file(childPath).toString()));
-      expect(text, isNot(contains(parentLink)));
-      mediaStore.deleteSessionSync(parentId);
-      expect(File(childPath).readAsBytesSync(), _pngBytes);
-    });
-
     test(
       'a fork of an unpruned image keeps its only copy in the child',
       () async {

@@ -67,7 +67,7 @@ class RuntimeContextBuilder {
   String buildWithoutWorkspace({bool hasAttachmentTools = false}) =>
       hasAttachmentTools
       ? 'No workspace is attached. Available file tools are limited to this conversation\u2019s attachments. For project files or terminal commands, select or create a workspace using the upper-left workspace control.'
-      : 'No workspace is attached, so file and terminal tools are unavailable. If the user requests them, ask them to select an existing workspace or create one from the workspace control in the upper-left corner.';
+      : 'No workspace is attached. For project files, terminal commands, or file tools that are not offered, ask the user to select or create a workspace using the upper-left workspace control.';
 
   Future<String?> build({
     required String workspacePath,
