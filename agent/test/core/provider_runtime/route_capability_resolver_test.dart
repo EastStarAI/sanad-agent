@@ -3,13 +3,17 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:test/test.dart';
+
+import '../../engine/adapters/projection_fixtures.dart';
 
 void main() {
   group('RouteCapabilityResolver.parseDeclaredImageSupport', () {
@@ -1651,6 +1655,363 @@ void main() {
       expect(profile.imageSupport, RouteImageSupport.supported);
       expect(profile.evidenceSource, 'catalog');
       expect(httpCalls, 1, reason: 'Zero HTTP calls during turn admission');
+    });
+  });
+
+  group('ModelInputKinds resolution (Plan 746e)', () {
+    test('catalog fixture: pdf is known-true only where modalities declare it', () {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: goWireModelsDev(),
+      );
+
+      final declared = resolver.resolveInputKindsSync(
+        providerInstanceId: 'opencode-1',
+        modelId: goResponsesModel,
+      );
+      expect(declared.image, InputKindSupport.knownTrue);
+      expect(declared.pdf, InputKindSupport.knownTrue);
+      expect(declared.audio, InputKindSupport.knownFalse);
+      expect(declared.video, InputKindSupport.knownFalse);
+
+      for (final other in [
+        goMessagesModel,
+        goMessagesEffortModel,
+        'responses-without-api',
+        'google-served',
+        deepseek,
+      ]) {
+        final kinds = resolver.resolveInputKindsSync(
+          providerInstanceId: 'opencode-1',
+          modelId: other,
+        );
+        expect(kinds.pdf, InputKindSupport.unknown, reason: other);
+        expect(kinds.authorizes(ProviderInputKind.pdf), isFalse, reason: other);
+      }
+    });
+
+    test('models.dev yields its declared kinds', () async {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      final modelsDev = _catalogWith('deepseek-v4.1-flash', [
+        'text',
+        'image',
+        'audio',
+        'video',
+      ]);
+      await modelsDev.ensureLoaded();
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: modelsDev,
+      );
+
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'opencode-1',
+        modelId: 'deepseek-v4.1-flash',
+      );
+      expect(kinds.image, InputKindSupport.knownTrue);
+      expect(kinds.pdf, InputKindSupport.knownFalse);
+      expect(kinds.audio, InputKindSupport.knownTrue);
+      expect(kinds.video, InputKindSupport.knownTrue);
+    });
+
+    test('an unknown model stays unknown for every kind', () {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['custom-1'] = ProviderInstance(
+        id: 'custom-1',
+        templateId: kCustomProviderTemplateId,
+        displayName: 'Custom One',
+        protocol: 'openai_chat_completions',
+        authMethod: ProviderAuthMethod.apiKey,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: goWireModelsDev(),
+      );
+
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'custom-1',
+        modelId: 'mystery-model',
+      );
+      for (final kind in ProviderInputKind.values) {
+        expect(
+          kinds.of(kind),
+          InputKindSupport.unknown,
+          reason: kind.wireName,
+        );
+      }
+    });
+
+    test('a name containing vision, pdf or image grants nothing', () {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['custom-1'] = ProviderInstance(
+        id: 'custom-1',
+        templateId: kCustomProviderTemplateId,
+        displayName: 'Custom One',
+        protocol: 'openai_chat_completions',
+        authMethod: ProviderAuthMethod.apiKey,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: goWireModelsDev(),
+      );
+
+      for (final name in [
+        'vision-pdf-image-model',
+        'gpt-6-luna-vision-pdf',
+        'pdf',
+        'image-audio-video',
+      ]) {
+        final kinds = resolver.resolveInputKindsSync(
+          providerInstanceId: 'custom-1',
+          modelId: name,
+        );
+        for (final kind in ProviderInputKind.values) {
+          expect(
+            kinds.of(kind),
+            InputKindSupport.unknown,
+            reason: '$name ${kind.wireName}',
+          );
+        }
+      }
+    });
+
+    test('template and instance never change one model\'s catalog kinds', () {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      repo.instances['custom-1'] = ProviderInstance(
+        id: 'custom-1',
+        templateId: kCustomProviderTemplateId,
+        displayName: 'Custom One',
+        protocol: 'openai_chat_completions',
+        authMethod: ProviderAuthMethod.apiKey,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: goWireModelsDev(),
+      );
+
+      final go = resolver.resolveInputKindsSync(
+        providerInstanceId: 'opencode-1',
+        modelId: goResponsesModel,
+      );
+      final custom = resolver.resolveInputKindsSync(
+        providerInstanceId: 'custom-1',
+        modelId: goResponsesModel,
+      );
+      for (final kind in ProviderInputKind.values) {
+        expect(custom.of(kind), go.of(kind), reason: kind.wireName);
+      }
+      expect(custom.pdf, InputKindSupport.knownTrue);
+    });
+
+    test('precedence: explicit override wins over every lower tier', () async {
+      final config = Config(
+        environment: const {},
+        modelAwarePolicy: ModelAwareRuntimePolicy(
+          contextModelLimits: const {},
+          compaction: ModelAwareRuntimePolicy.defaults.compaction,
+          modelCapabilities: {
+            'model-p': const ModelCapabilityOverride(
+              supportsImageInput: false,
+              supportsPdfInput: false,
+              supportsAudioInput: true,
+              supportsVideoInput: false,
+            ),
+          },
+        ),
+      );
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      _cacheModelMetadata(repo, 'model-p', {
+        'modalities': {
+          'input': ['text', 'image', 'pdf', 'audio', 'video'],
+        },
+      });
+      final modelsDev = _catalogWith('model-p', [
+        'text',
+        'image',
+        'pdf',
+        'audio',
+        'video',
+      ]);
+      await modelsDev.ensureLoaded();
+
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        config: config,
+        modelsDevService: modelsDev,
+        curatedDeclarations: const {
+          'model-p': ModelInputKinds(
+            image: InputKindSupport.knownTrue,
+            pdf: InputKindSupport.knownTrue,
+            audio: InputKindSupport.knownFalse,
+            video: InputKindSupport.knownTrue,
+          ),
+        },
+      );
+
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'opencode-1',
+        modelId: 'model-p',
+      );
+      expect(kinds.image, InputKindSupport.knownFalse);
+      expect(kinds.pdf, InputKindSupport.knownFalse);
+      expect(kinds.audio, InputKindSupport.knownTrue);
+      expect(kinds.video, InputKindSupport.knownFalse);
+    });
+
+    test('precedence: curated declaration wins over endpoint and catalog', () async {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      _cacheModelMetadata(repo, 'model-p', {
+        'modalities': {
+          'input': ['text', 'image', 'pdf', 'audio', 'video'],
+        },
+      });
+      final modelsDev = _catalogWith('model-p', [
+        'text',
+        'image',
+        'pdf',
+        'audio',
+        'video',
+      ]);
+      await modelsDev.ensureLoaded();
+
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: modelsDev,
+        curatedDeclarations: const {
+          'model-p': ModelInputKinds(
+            image: InputKindSupport.knownFalse,
+            pdf: InputKindSupport.knownTrue,
+            audio: InputKindSupport.knownTrue,
+          ),
+        },
+      );
+
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'opencode-1',
+        modelId: 'model-p',
+      );
+      expect(kinds.image, InputKindSupport.knownFalse);
+      expect(kinds.pdf, InputKindSupport.knownTrue);
+      expect(kinds.audio, InputKindSupport.knownTrue);
+      expect(kinds.video, InputKindSupport.knownTrue);
+    });
+
+    test('precedence: endpoint metadata wins over catalog', () async {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      _cacheModelMetadata(repo, 'model-p', {
+        'modalities': {
+          'input': ['text', 'pdf'],
+        },
+      });
+      final modelsDev = _catalogWith('model-p', [
+        'text',
+        'image',
+        'pdf',
+        'audio',
+        'video',
+      ]);
+      await modelsDev.ensureLoaded();
+
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: modelsDev,
+      );
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'opencode-1',
+        modelId: 'model-p',
+      );
+      expect(kinds.image, InputKindSupport.knownFalse);
+      expect(kinds.pdf, InputKindSupport.knownTrue);
+      expect(kinds.audio, InputKindSupport.knownFalse);
+      expect(kinds.video, InputKindSupport.knownFalse);
+    });
+  });
+
+  group('canSendPdf (Plan 746e)', () {
+    const pdfKnownTrue = ModelInputKinds(
+      image: InputKindSupport.knownTrue,
+      pdf: InputKindSupport.knownTrue,
+      audio: InputKindSupport.knownFalse,
+      video: InputKindSupport.knownFalse,
+    );
+
+    test('no route is adapted today: false for every wire and destination', () {
+      final wires = <String>{
+        'chat_completions',
+        'codex_responses',
+        'anthropic_messages',
+        'ollama',
+        for (final profile in ProviderRegistry.profiles) profile.apiMode,
+      };
+      const destinations = [
+        goOpenAiApi,
+        goAnthropicApi,
+        'https://api.openai.com/v1',
+        'https://api.anthropic.com/v1',
+      ];
+      for (final wire in wires) {
+        for (final destination in destinations) {
+          expect(
+            canSendPdf(pdfKnownTrue, wire, destination),
+            isFalse,
+            reason: '$wire $destination',
+          );
+        }
+      }
+    });
+
+    test('only known-true authorizes a kind; unknown is never support', () {
+      expect(pdfKnownTrue.authorizes(ProviderInputKind.pdf), isTrue);
+      expect(
+        ModelInputKinds.unknown.authorizes(ProviderInputKind.pdf),
+        isFalse,
+      );
+      const pdfKnownFalse = ModelInputKinds(pdf: InputKindSupport.knownFalse);
+      expect(pdfKnownFalse.authorizes(ProviderInputKind.pdf), isFalse);
+      expect(
+        canSendPdf(
+          ModelInputKinds.unknown,
+          'chat_completions',
+          'https://api.openai.com/v1',
+        ),
+        isFalse,
+      );
+      expect(
+        canSendPdf(
+          pdfKnownFalse,
+          'chat_completions',
+          'https://api.openai.com/v1',
+        ),
+        isFalse,
+      );
+    });
+
+    test('a model declaring pdf does not send until a route is adapted', () {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      final resolver = RouteCapabilityResolver(
+        instances: repo,
+        modelsDevService: goWireModelsDev(),
+      );
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'opencode-1',
+        modelId: goResponsesModel,
+      );
+      expect(kinds.pdf, InputKindSupport.knownTrue);
+      expect(canSendPdf(kinds, 'codex_responses', goOpenAiApi), isFalse);
     });
   });
 }

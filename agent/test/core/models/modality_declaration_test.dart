@@ -1,4 +1,5 @@
 import 'package:sanad_agent/core/models/modality_declaration.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -71,6 +72,88 @@ void main() {
       expect(declaresVisionOrImageModality('image/png'), isTrue);
       expect(declaresVisionOrImageModality('completion'), isFalse);
       expect(declaresVisionOrImageModality('tools'), isFalse);
+    });
+  });
+
+  group('declaresModality for pdf, audio and video', () {
+    test('recognizes the bare modality and MIME subtypes', () {
+      for (final token in ['pdf', 'PDF', ' application/pdf ']) {
+        expect(
+          declaresModality(token, ProviderInputKind.pdf),
+          isTrue,
+          reason: token,
+        );
+      }
+      for (final token in ['audio', 'AUDIO/MPEG', 'audio/wav']) {
+        expect(
+          declaresModality(token, ProviderInputKind.audio),
+          isTrue,
+          reason: token,
+        );
+      }
+      for (final token in ['video', 'video/mp4']) {
+        expect(
+          declaresModality(token, ProviderInputKind.video),
+          isTrue,
+          reason: token,
+        );
+      }
+    });
+
+    test('near matches name no kind', () {
+      expect(declaresModality('pdfx', ProviderInputKind.pdf), isFalse);
+      expect(declaresModality('application/pdfx', ProviderInputKind.pdf), isFalse);
+      expect(declaresModality('image/png', ProviderInputKind.pdf), isFalse);
+      expect(declaresModality('video/mp4', ProviderInputKind.audio), isFalse);
+      expect(declaresModality('audio/wav', ProviderInputKind.video), isFalse);
+      expect(declaresModality('file', ProviderInputKind.pdf), isFalse);
+    });
+  });
+
+  group('declaredInputModalities', () {
+    test('declares every kind a well-formed list names', () {
+      final declared = declaredInputModalities(['text', 'image', 'pdf']);
+      expect(declared, isNotNull);
+      expect(declared!.of(ProviderInputKind.image), isTrue);
+      expect(declared.of(ProviderInputKind.pdf), isTrue);
+      expect(declared.of(ProviderInputKind.audio), isFalse);
+      expect(declared.of(ProviderInputKind.video), isFalse);
+
+      final media = declaredInputModalities([
+        'text',
+        'application/pdf',
+        'audio/wav',
+        'video/mp4',
+      ]);
+      expect(media!.of(ProviderInputKind.image), isFalse);
+      expect(media.of(ProviderInputKind.pdf), isTrue);
+      expect(media.of(ProviderInputKind.audio), isTrue);
+      expect(media.of(ProviderInputKind.video), isTrue);
+    });
+
+    test('a text-only list establishes every kind absent', () {
+      final declared = declaredInputModalities(['text'])!;
+      for (final kind in ProviderInputKind.values) {
+        expect(declared.of(kind), isFalse, reason: kind.wireName);
+      }
+    });
+
+    test('a wildcard leaves unnamed kinds unestablished', () {
+      final wildcard = declaredInputModalities(['text', '*/*'])!;
+      for (final kind in ProviderInputKind.values) {
+        expect(wildcard.of(kind), isNull, reason: kind.wireName);
+      }
+      final named = declaredInputModalities(['*/*', 'audio/wav'])!;
+      expect(named.of(ProviderInputKind.audio), isTrue);
+      expect(named.of(ProviderInputKind.image), isNull);
+      expect(named.of(ProviderInputKind.pdf), isNull);
+      expect(named.of(ProviderInputKind.video), isNull);
+    });
+
+    test('malformed declarations establish nothing', () {
+      expect(declaredInputModalities(null), isNull);
+      expect(declaredInputModalities(['text', 42]), isNull);
+      expect(declaredInputModalities(<Object?>[]), isNull);
     });
   });
 

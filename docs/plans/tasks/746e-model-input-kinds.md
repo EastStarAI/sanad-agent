@@ -46,18 +46,35 @@ badge uses the same model, wire and destination predicate 746f sends with.
 
 ### G0 — Discovery
 
-- [ ] Read the current resolver, `models_dev_service.dart`
+- [x] Read the current resolver, `models_dev_service.dart`
       (`supportsImageInputSync`, the chat filter) and the Client model-list
       widget; record how the OpenCode Go catalog carries `modalities.input`.
+      Record: the resolver resolved image only, in tiers override → cached
+      endpoint metadata → `ModelsDevService.supportsImageInputSync` (with
+      `evidenceSource` naming the tier); `supportsImageInputSync` reads the
+      hydrated models.dev cache (exact model key, then grounded aliases,
+      cross-vendor consensus); the chat filter is
+      `ProviderAbility.mayOfferForChat` in the model-snapshot projection; the
+      Client model list is
+      `client/lib/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart`.
+      The OpenCode Go catalog fixture (`opencode-go.models.<id>` in
+      `agent/test/engine/adapters/projection_fixtures.dart`) carries
+      `modalities: {input: [...], output: [...]}` per model entry, e.g.
+      `['text','image','pdf']`; an entry without `modalities` establishes
+      nothing. The same `modalities.input` shape is read from cached endpoint
+      `model_metadata`.
 
 ### G1 — Resolver and predicate
 
-- [ ] `ModelInputKinds` for one route and model returns image, pdf, audio and
+- [x] `ModelInputKinds` for one route and model returns image, pdf, audio and
       video each as known-true, known-false or unknown, from explicit override,
       curated declaration, endpoint metadata, then models.dev / account catalog
       `modalities.input`.
-- [ ] One exported `canSendPdf(model, wire, destination)` predicate powers the
-      badge and the 746f send path; nothing else may decide it.
+- [x] One exported `canSendPdf(model, wire, destination)` predicate powers the
+      badge and the 746f send path; nothing else may decide it. No route is
+      adapted today, so it answers false for every wire; 746f turns a route on
+      by adding its proven `(wire, destination)` pair to `adaptedPdfRoutes`
+      after its adapter sends the PDF file part.
 
 ### G2 — Badges
 
@@ -66,14 +83,17 @@ badge uses the same model, wire and destination predicate 746f sends with.
 
 ### G3 — Evidence and close
 
-- [ ] Tests: a catalog fixture with `pdf` modalities yields pdf for exactly
+- [x] Tests: a catalog fixture with `pdf` modalities yields pdf for exactly
       those models; models.dev yields its kinds; an unknown model is unknown; a
       name containing "vision", "pdf" or "image" grants nothing; image
       fixtures unchanged; badge and send predicate agree.
 - [ ] en and ar screenshots of the model list badges attached for owner review.
-- [ ] `docs/technical/multimodal_tool_results_and_view_image.md` and the
+- [x] `docs/technical/multimodal_tool_results_and_view_image.md` and the
       provider protocol doc updated.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+Note: the Client model-list projection carries no input-kind field yet; it is
+left to the badge part (G2), which owns the Client field and its rendering.
 
 ## Success test scenario
 
