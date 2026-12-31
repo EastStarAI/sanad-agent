@@ -1,4 +1,5 @@
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
@@ -21,6 +22,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
+import 'package:sanad_client/features/devices/presentation/widgets/local_agent_lifecycle_notice.dart';
+import 'package:sanad_client/features/settings/data/device_agent_update_flow.dart';
+import 'package:sanad_client/features/settings/data/device_control_client.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -1077,8 +1082,10 @@ void main() {
       final text = tester.widget<Text>(find.text(l10n.agentUpdateFailedShort));
       expect(text.maxLines, 1);
       expect(text.overflow, TextOverflow.ellipsis);
-      final row = tester.getRect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')));
-      expect(row.height, lessThan(64), reason: 'compact one-line row height incl. banner padding');
+      final row = tester.getRect(find.byType(CompactNoticeRow));
+      expect(row.height, lessThanOrEqualTo(37), reason: 'no taller than the device selector box');
+      final selector = tester.getRect(find.byKey(const Key('sidebar_device_switcher_btn')));
+      expect(row.width, selector.width, reason: 'same width and side margins as the device selector box');
       final iconCenter = tester.getCenter(find.byIcon(Icons.warning_amber_outlined)).dy;
       final textCenter = tester.getCenter(find.text(l10n.agentUpdateFailedShort)).dy;
       expect((iconCenter - textCenter).abs(), lessThan(4), reason: 'icon and text share the one line');
@@ -1150,6 +1157,225 @@ void main() {
       expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsNothing);
     });
   });
+
+  group('old agent version notice', () {
+    late _FakeDeviceControlClient controlClient;
+    late DeviceConnectionCoordinator oldCoordinator;
+
+    Future<DeviceConfig> seedOldAgent({String? version, bool online = true, DeviceConfig? base}) async {
+      final seeded = (base ?? device).copyWith(
+        hardwareId: 'test-device-id',
+        isOnline: online,
+        metadata: {...device.metadata!, if (version != null) 'version': version},
+      );
+      agentRepository.seedAgents([seeded], activeAgentId: seeded.id);
+      agentCubit.emitState(DeviceActive(activeAgent: seeded, agents: [seeded]));
+      cacheStore.setActiveDevice(seeded.id);
+      return seeded;
+    }
+
+    setUp(() {
+      controlClient = _FakeDeviceControlClient();
+      oldCoordinator = DeviceConnectionCoordinator(
+        cloudSocketService: FakeSanadSocketService(hardwareId: 'test-device-id'),
+        localSocketService: FakeSanadSocketService(hardwareId: 'test-device-id')..setConnected(true),
+        currentDeviceId: 'test-device-id',
+        daemonController: _FailedUpdateDaemon(),
+        expectedVersion: '1.0.23',
+      );
+      getIt
+        ..registerSingleton<DeviceConnectionCoordinator>(oldCoordinator)
+        ..registerSingleton<DeviceAgentUpdateFlow>(DeviceAgentUpdateFlow(controlClient));
+      addTearDown(() async {
+        await getIt.unregister<DeviceConnectionCoordinator>();
+        await getIt.unregister<DeviceAgentUpdateFlow>();
+        oldCoordinator.dispose();
+      });
+    });
+
+    for (final (name, version, online) in <(String, String?, bool)>[
+      ('older', '1.0.16', true),
+      ('equal', '1.0.23', true),
+      ('newer', '1.0.30', true),
+      ('unknown', null, true),
+      ('unparsable', 'garbage', true),
+      ('offline older', '1.0.16', false),
+    ]) {
+      testWidgets('shows the old-version notice only for an online older agent ($name)', (tester) async {
+        await seedOldAgent(version: version, online: online);
+        await pumpSidebar(tester);
+        await tester.pump();
+
+        final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+        if (name == 'older') {
+          expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsOneWidget);
+          expect(find.text(l10n.agentVersionOldShort), findsOneWidget);
+          expect(
+            find.byTooltip('${l10n.agentVersionOlderThanClient('1.0.16', '1.0.23')} ${l10n.pressToUpdateAgent}'),
+            findsWidgets,
+          );
+        } else {
+          expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsNothing, reason: name);
+        }
+      });
+    }
+
+    testWidgets('failed local update wins over the old-version notice', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await oldCoordinator.checkAndStartLocalDaemon();
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsOneWidget);
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsNothing);
+    });
+
+    testWidgets('cancelling the confirmation dialog applies nothing', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('dialog_cancel_update_button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('dialog_cancel_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controlClient.applyCalls, 0);
+    });
+
+    testWidgets('confirming applies exactly once and the notice leaves on the new version', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(controlClient.applyCalls, 1);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      controlClient.applyGate!.complete();
+      controlClient.applyGate = null;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controlClient.applyCalls, 1);
+      // The agent now reports the client version: notice gone.
+      final updated = device.copyWith(
+        hardwareId: 'test-device-id',
+        metadata: {...device.metadata!, 'version': '1.0.23'},
+      );
+      agentRepository.seedAgents([updated], activeAgentId: updated.id);
+      agentCubit.emitState(DeviceActive(activeAgent: updated, agents: [updated]));
+      await tester.pump();
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a failed apply shows the error and leaves the notice', (tester) async {
+      final errors = <String>[];
+      ToastUtils.debugOnShowError = errors.add;
+      addTearDown(() => ToastUtils.debugOnShowError = null);
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyError = StateError('apply failed');
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(controlClient.applyCalls, 1);
+      expect(errors, contains(contains('apply failed')));
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('switching device during the run starts no second run for the new device', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(controlClient.applyCalls, 1);
+
+      final other = DeviceConfig(id: 'device-2', name: 'Other PC', isOnline: true);
+      agentRepository.seedAgents([other], activeAgentId: other.id);
+      agentCubit.emitState(DeviceActive(activeAgent: other, agents: [other]));
+      cacheStore.setActiveDevice(other.id);
+      await tester.pump();
+
+      controlClient.applyGate!.complete();
+      controlClient.applyGate = null;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controlClient.applyCalls, 1);
+      expect(controlClient.appliedDeviceIds, [device.id]);
+      expect(controlClient.checkCalls, 1, reason: 'no run started for the switched-to device');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
+    });
+  });
+}
+
+/// Records update calls for the shared agent-update flow tests.
+class _FakeDeviceControlClient implements DeviceControlClient {
+  int checkCalls = 0;
+  int applyCalls = 0;
+  final appliedDeviceIds = <String>[];
+  Completer<void>? applyGate;
+  Object? applyError;
+
+  @override
+  Future<DeviceUpdateCheckSnapshot> checkForUpdates(DeviceConfig device) async {
+    checkCalls++;
+    return const DeviceUpdateCheckSnapshot(
+      status: 'update_available',
+      currentVersion: '1.0.16',
+      availableVersion: '1.0.23',
+      confirmationToken: 'token',
+      manifestRevision: 'rev-1',
+      manifestFingerprint: 'fp-1',
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyUpdate(DeviceConfig device, {required DeviceUpdateCheckSnapshot check}) async {
+    applyCalls++;
+    appliedDeviceIds.add(device.id);
+    await applyGate?.future;
+    if (applyError != null) throw applyError!;
+    return const <String, dynamic>{};
+  }
+
+  @override
+  Future<DeviceConfig> waitForReconnect({
+    required IDeviceRepository inventory,
+    required String deviceId,
+    String? expectedVersion,
+    Duration timeout = const Duration(minutes: 2),
+    Duration capabilityRefreshTimeout = DeviceCapabilitiesStore.requestTimeout,
+  }) async => DeviceConfig(id: deviceId, name: deviceId);
+
+  @override
+  Future<Map<String, dynamic>> restartAgent(DeviceConfig device, {bool force = false}) async =>
+      const <String, dynamic>{};
 }
 
 /// A running older agent whose begun update fails; the old version stays up.

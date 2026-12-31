@@ -88,6 +88,22 @@ socket is down; on success the notice disappears. Results whose update never
 began carry `updateAttempted == false` and are never claimed as a failed
 update.
 
+When the selected device is online and its reported Agent version (device
+metadata `version`, else the `agentVersion` capability) parses and is older
+than the Client version, the sidebar shows a second compact one-line row
+(`OldAgentVersionNotice`, `agentVersionOldShort`) in the same place and size
+as the failed-update row — never beside it: the failed-update row wins, and
+the connection banner wins over the old-version row, so at most one notice
+shows. Unknown, unparseable, equal, newer, or offline Agents show nothing,
+and a device known source-managed through an update check hides the row. Its
+hover/long-press tooltip names both versions plus **press to update the
+Agent**; the icon button runs the shared `DeviceAgentUpdateFlow` — the same
+check, confirmation dialog, apply, and reconnect wait as the device overview
+page (`_checkForAgentUpdates`/`_applyAgentUpdate` delegate to it) — one run
+at a time per device, with nothing applied before the dialog is confirmed.
+The row stays while an apply fails and leaves once the new version is
+reported.
+
 ### Executable probes
 
 Probes are read-only, bounded, and Home-pinned. The capability probe is the

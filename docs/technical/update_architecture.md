@@ -195,6 +195,12 @@ disappears. A lifecycle result whose update never began (for example an
 auth refusal or an unreachable first install) carries `updateAttempted ==
 false` and is never claimed as a failed update. When no Agent runs after the
 failure, no notice is shown and the existing offline flow stands unchanged.
+Separately, when the selected device is online with a known Agent version
+older than the Client, the sidebar shows an equivalent one-line row
+(`agentVersionOldShort`) whose button runs the same shared update flow as
+the device overview (check, confirmation, apply, reconnect); it yields to
+the failed-update row and to the connection banner, and disappears once the
+new version is reported.
 
 A successful lifecycle result means authenticated health reports the target
 version and the local WebSocket reaches ready. Download, staging, replacement,

@@ -10,6 +10,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/local_agent_lifecycle_notice.dart';
+import 'package:sanad_client/features/settings/data/device_agent_update_flow.dart';
 import 'package:sanad_client/features/settings/data/device_control_client.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -43,6 +44,9 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
 
   final _client = getIt<DeviceSettingsClient>();
   final _runtimeClient = getIt<DeviceControlClient>();
+  late final DeviceAgentUpdateFlow _updateFlow = getIt.isRegistered<DeviceAgentUpdateFlow>()
+      ? getIt<DeviceAgentUpdateFlow>()
+      : DeviceAgentUpdateFlow(_runtimeClient);
   final _coordinator = getIt<DeviceConnectionCoordinator>();
   final _serperKeyController = TextEditingController();
   DeviceSettingsSnapshot? _settings;
@@ -93,7 +97,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
       _error = null;
     });
     try {
-      final result = await _runtimeClient.checkForUpdates(widget.device);
+      final result = await _updateFlow.check(widget.device);
       if (!mounted) return;
       setState(() {
         _updateCheck = result;
@@ -111,72 +115,35 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
 
   Future<void> _applyAgentUpdate() async {
     if (_runtimeBusy || !widget.device.isOnline) return;
-    var check = _updateCheck;
-    if (check == null || !check.updateAvailable) {
-      await _checkForAgentUpdates();
-      check = _updateCheck;
-    }
-    if (!mounted || check == null) return;
-    if (check.sourceManaged) {
-      ToastUtils.showError(
-        context,
-        check.message ?? AppLocalizations.of(context)!.sourceManagedAgent,
-      );
-      return;
-    }
-    if (!check.updateAvailable) {
-      ToastUtils.showSuccess(
-        context,
-        check.message ?? AppLocalizations.of(context)!.deviceUpdateAlreadyLatest,
-      );
-      return;
-    }
-    final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deviceUpdateTitle),
-        content: Text(
-          l10n.deviceUpdateBody(
-            check!.availableVersion ?? '',
-            widget.device.name,
-          ),
-        ),
-        actions: [
-          TextButton(
-            key: const Key('dialog_cancel_update_button'),
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            key: const Key('dialog_confirm_update_button'),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l10n.update),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    setState(() {
-      _runtimeBusy = true;
-      _runtimeStatus = 'Applying update…';
-    });
+    final originDeviceId = widget.device.id;
+    setState(() => _runtimeBusy = true);
     try {
-      await _runtimeClient.applyUpdate(widget.device, check: check);
-      await _runtimeClient.waitForReconnect(
+      final outcome = await _updateFlow.update(
+        context: context,
+        device: widget.device,
         inventory: context.read<DeviceCubit>().agentRepository,
-        deviceId: widget.device.id,
-        expectedVersion: check.availableVersion,
+        knownCheck: _updateCheck,
+        onPhase: (phase) {
+          if (!mounted || widget.device.id != originDeviceId) return;
+          setState(
+            () => _runtimeStatus = phase == DeviceAgentUpdatePhase.checking
+                ? AppLocalizations.of(context)!.checkingForUpdates
+                : 'Applying update…',
+          );
+        },
       );
-      if (!mounted) return;
+      if (!mounted || widget.device.id != originDeviceId) return;
       setState(() {
-        _updateCheck = null;
-        _runtimeStatus = 'Updated to ${check!.availableVersion}.';
+        if (outcome.appliedVersion != null) {
+          _updateCheck = null;
+          _runtimeStatus = 'Updated to ${outcome.appliedVersion}.';
+        } else if (outcome.check != null) {
+          _updateCheck = outcome.check;
+          _runtimeStatus = _checkStatusLabel(outcome.check!);
+        } else {
+          _runtimeStatus = null;
+        }
       });
-      ToastUtils.showSuccess(context, 'Agent updated to ${check.availableVersion}.');
-    } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
     } finally {
       if (mounted) setState(() => _runtimeBusy = false);
     }
@@ -296,9 +263,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   subtitle: Text(
                     l10n.deviceRouteSummary(
                       widget.device.isOnline ? l10n.online : l10n.offline,
-                      route == ConnectionScope.local
-                          ? l10n.deviceLocalConnection
-                          : l10n.deviceSanadGateway,
+                      route == ConnectionScope.local ? l10n.deviceLocalConnection : l10n.deviceSanadGateway,
                     ),
                   ),
                   trailing: widget.isActive
@@ -308,9 +273,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                         )
                       : FilledButton.tonal(
                           key: const Key('device_set_active_btn'),
-                          onPressed: () => context
-                              .read<DeviceCubit>()
-                              .setActiveAgent(widget.device.id),
+                          onPressed: () => context.read<DeviceCubit>().setActiveAgent(widget.device.id),
                           child: Text(l10n.deviceSetActive),
                         ),
                 ),
@@ -320,8 +283,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   value: widget.device.hardwareId ?? widget.device.id,
                 ),
                 BlocSelector<DeviceCapabilitiesCubit, DeviceCapabilitiesState, String?>(
-                  selector: (state) =>
-                      state.getForAgent(widget.device.id).agentVersion,
+                  selector: (state) => state.getForAgent(widget.device.id).agentVersion,
                   builder: (context, capabilityVersion) => DetailRow(
                     key: const Key('device_agent_version_row'),
                     label: l10n.deviceAgentVersion,
@@ -333,9 +295,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                 ),
                 DetailRow(
                   label: l10n.deviceCurrentRoute,
-                  value: route == ConnectionScope.local
-                      ? l10n.deviceRouteLocal
-                      : l10n.deviceRouteCloud,
+                  value: route == ConnectionScope.local ? l10n.deviceRouteLocal : l10n.deviceRouteCloud,
                 ),
                 if (route == ConnectionScope.local) LocalAgentLifecycleNotice(coordinator: _coordinator),
                 if (_runtimeStatus != null) ...[
@@ -415,8 +375,8 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                     subtitle: Text(
                       settings.computerUsePermissionsGranted
                           ? (settings.computerUse.enabled
-                              ? l10n.capabilitiesComputerUseStatusEnabled
-                              : l10n.capabilitiesComputerUseStatusDisabled)
+                                ? l10n.capabilitiesComputerUseStatusEnabled
+                                : l10n.capabilitiesComputerUseStatusDisabled)
                           : l10n.devicePermissionsRequired,
                     ),
                     trailing: TextButton(
@@ -486,9 +446,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                       enabled: !_saving && !settings.serperKeyManagedExternally,
                       decoration: InputDecoration(
                         labelText: l10n.deviceSerperKey,
-                        hintText: settings.serperConfigured
-                            ? l10n.deviceSerperConfigured
-                            : l10n.deviceSerperEnterKey,
+                        hintText: settings.serperConfigured ? l10n.deviceSerperConfigured : l10n.deviceSerperEnterKey,
                         border: const OutlineInputBorder(),
                       ),
                     ),

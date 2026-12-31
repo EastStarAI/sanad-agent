@@ -1,9 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_release_contract/release_contract.dart';
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/settings/data/device_agent_update_flow.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Informational notice for the local agent's last lifecycle outcome.
@@ -126,7 +132,7 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
     final busy = _retrying || widget.coordinator.isUpdatingLocalAgent;
     return Padding(
       key: const Key('sidebar_local_agent_update_failed_notice'),
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Semantics(
         container: true,
         liveRegion: true,
@@ -140,9 +146,9 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
             tooltip: tooltip,
             onPressed: busy ? null : _retryUpdate,
             style: IconButton.styleFrom(
-              minimumSize: const Size(36, 36),
+              minimumSize: const Size(28, 28),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.all(4),
             ),
             iconSize: 16,
             icon: busy
@@ -178,7 +184,7 @@ class CompactNoticeRow extends StatelessWidget {
     return Tooltip(
       message: tooltipMessage,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
           borderRadius: BorderRadius.circular(10),
@@ -200,6 +206,129 @@ class CompactNoticeRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+ReleaseVersion? _tryParseReleaseVersion(String? value) {
+  final trimmed = value?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  try {
+    return ReleaseVersion.parse(trimmed);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Sidebar notice (card 750): the selected device's Agent is older than this
+/// Client. Shown only when the device is online, its version is known
+/// (inventory metadata, then capability — the same lookup the update
+/// reconnect uses) and parses older than the Client version, and no
+/// higher-priority notice owns the slot: the failed-local-update notice and
+/// the connection (stale-error) banner both win. Its button runs the shared
+/// [DeviceAgentUpdateFlow]; the notice leaves when the new version reports.
+class OldAgentVersionNotice extends StatefulWidget {
+  const OldAgentVersionNotice({
+    super.key,
+    required this.device,
+    this.coordinator,
+    this.updateFlow,
+    this.hasStaleError = false,
+  });
+
+  final DeviceConfig device;
+  final DeviceConnectionCoordinator? coordinator;
+  final DeviceAgentUpdateFlow? updateFlow;
+
+  /// The connection banner is showing for this device.
+  final bool hasStaleError;
+
+  @override
+  State<OldAgentVersionNotice> createState() => _OldAgentVersionNoticeState();
+}
+
+class _OldAgentVersionNoticeState extends State<OldAgentVersionNotice> {
+  bool _updating = false;
+
+  Future<void> _runUpdate() async {
+    final flow = widget.updateFlow;
+    if (flow == null || _updating || DeviceAgentUpdateFlow.isRunningFor(widget.device.id)) return;
+    setState(() => _updating = true);
+    try {
+      await flow.update(
+        context: context,
+        device: widget.device,
+        inventory: context.read<DeviceCubit>().agentRepository,
+      );
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final coordinator = widget.coordinator;
+    if (!widget.device.isOnline || widget.hasStaleError || coordinator == null) {
+      return const SizedBox.shrink();
+    }
+    return StreamBuilder<void>(
+      stream: coordinator.changes,
+      builder: (context, _) {
+        // The failed-local-update notice wins over this one.
+        if (coordinator.isLocalCandidate(widget.device) && (coordinator.localAgentLifecycle?.isFailedUpdate ?? false)) {
+          return const SizedBox.shrink();
+        }
+        if (DeviceAgentUpdateFlow.isSourceManagedDevice(widget.device.id)) {
+          return const SizedBox.shrink();
+        }
+        return BlocSelector<DeviceCapabilitiesCubit, DeviceCapabilitiesState, String?>(
+          selector: (state) => state.getForAgent(widget.device.id).agentVersion,
+          builder: (context, capabilityVersion) {
+            final metadataVersion = widget.device.metadata?['version']?.toString().trim();
+            final versionText = (metadataVersion != null && metadataVersion.isNotEmpty)
+                ? metadataVersion
+                : capabilityVersion;
+            final agentVersion = _tryParseReleaseVersion(versionText);
+            final clientVersion = _tryParseReleaseVersion(coordinator.expectedVersion);
+            if (agentVersion == null || clientVersion == null || agentVersion.compareTo(clientVersion) >= 0) {
+              return const SizedBox.shrink();
+            }
+            final theme = Theme.of(context);
+            final l10n = AppLocalizations.of(context)!;
+            final tooltip =
+                '${l10n.agentVersionOlderThanClient(versionText!.trim(), coordinator.expectedVersion)} ${l10n.pressToUpdateAgent}';
+            final busy = _updating || DeviceAgentUpdateFlow.isRunningFor(widget.device.id);
+            return Padding(
+              key: const Key('sidebar_old_agent_version_notice'),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                label: tooltip,
+                child: CompactNoticeRow(
+                  icon: Icon(Icons.warning_amber_outlined, size: 16, color: theme.colorScheme.onSurfaceVariant),
+                  text: l10n.agentVersionOldShort,
+                  tooltipMessage: tooltip,
+                  action: IconButton(
+                    key: const Key('sidebar_old_agent_update_button'),
+                    tooltip: tooltip,
+                    onPressed: busy ? null : _runUpdate,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(28, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.all(4),
+                    ),
+                    iconSize: 16,
+                    icon: busy
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.download, size: 16),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

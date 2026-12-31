@@ -14,6 +14,8 @@ import '../../../../auth/presentation/widgets/user_profile_tile.dart';
 import '../../../../devices/data/device_connection_coordinator.dart';
 import '../../../../devices/domain/models/device_config.dart';
 import '../../../../devices/presentation/widgets/local_agent_lifecycle_notice.dart';
+import '../../../../settings/data/device_agent_update_flow.dart';
+import '../../../../settings/data/device_control_client.dart';
 import '../../../../devices/presentation/bloc/device_cubit.dart';
 import '../../../../devices/presentation/bloc/device_state.dart';
 import '../../../data/repositories/conversation_cache_repository.dart';
@@ -313,6 +315,11 @@ class _SidebarBody extends StatelessWidget {
     final localAgentCoordinator = getIt.isRegistered<DeviceConnectionCoordinator>()
         ? getIt<DeviceConnectionCoordinator>()
         : null;
+    final localAgentUpdateFlow = getIt.isRegistered<DeviceAgentUpdateFlow>()
+        ? getIt<DeviceAgentUpdateFlow>()
+        : getIt.isRegistered<DeviceControlClient>()
+        ? DeviceAgentUpdateFlow(getIt<DeviceControlClient>())
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -323,6 +330,15 @@ class _SidebarBody extends StatelessWidget {
           isDrawerMode: isDrawerMode,
           coordinator: localAgentCoordinator,
           onRetry: () => sidebarCubit.refreshDevice(device),
+        ),
+        BlocSelector<SessionSidebarCubit, SessionSidebarState, bool>(
+          selector: _hasStaleSidebarError,
+          builder: (context, hasStaleError) => OldAgentVersionNotice(
+            device: device,
+            coordinator: localAgentCoordinator,
+            updateFlow: localAgentUpdateFlow,
+            hasStaleError: hasStaleError,
+          ),
         ),
         // The product actions are the fixed top section: they stay visible
         // while the workspace and conversation lists scroll below them.
@@ -439,6 +455,10 @@ class _WorkspaceShellSlice extends Equatable {
   List<Object?> get props => [workspaces, workspacesState, contentRevision, expansion];
 }
 
+bool _hasStaleSidebarError(SessionSidebarState state) =>
+    state.workspacesState == ConversationResourceState.staleError ||
+    state.sectionStates.values.contains(ConversationResourceState.staleError);
+
 SidebarConversationGroup? _groupByWorkspaceId(
   List<SidebarConversationGroup> groups,
   String workspaceId,
@@ -492,9 +512,7 @@ class _SidebarStatusBanner extends StatelessWidget {
             coordinator!.isLocalCandidate(device) &&
             (coordinator!.localAgentLifecycle?.isFailedUpdate ?? false);
         return BlocSelector<SessionSidebarCubit, SessionSidebarState, bool>(
-          selector: (state) =>
-              state.workspacesState == ConversationResourceState.staleError ||
-              state.sectionStates.values.contains(ConversationResourceState.staleError),
+          selector: _hasStaleSidebarError,
           builder: (context, hasStaleError) {
             if (suppressForFailedUpdate) return const SizedBox.shrink();
             if (!hasStaleError && device.isOnline) {
