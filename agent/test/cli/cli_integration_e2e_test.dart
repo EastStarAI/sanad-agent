@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/cli/cli.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
@@ -752,9 +753,20 @@ void main() {
         expect(exitCode, 0);
 
         final out = stdoutBuf.toString();
-        expect(out, contains('claude-3-7-sonnet'));
-        expect(out, contains('gpt-4o'));
-        expect(out, contains('gemini-2.5-pro'));
+        for (final name in ['anthropic', 'openai', 'gemini']) {
+          final profile = ProviderRegistry.profiles.singleWhere(
+            (p) => p.name == name,
+          );
+          expect(
+            out.split('\n'),
+            contains(
+              allOf(
+                contains(profile.displayName),
+                contains(profile.fallbackModels.first),
+              ),
+            ),
+          );
+        }
         expect(out, contains('Switched active model to: gpt-4o'));
         expect(mockReader.promptsShown[2], contains('gpt-4o'));
       });
