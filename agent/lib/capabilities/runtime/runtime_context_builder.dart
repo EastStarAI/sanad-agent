@@ -56,15 +56,12 @@ class RuntimeContextBuilder {
   }) : _pathResolver = pathResolver,
        _skillRegistry = skillRegistry;
 
-  /// Whether [registry] really offers attachment-only file tools this turn:
-  /// a registered `file_read` that needs no workspace. A catalog that
-  /// withheld (or group-disabled) the tools answers false.
+  /// Whether [registry] offers any attachment-only file tool this turn.
   bool hasAttachmentTools(ToolsRegistry? registry) {
     if (registry == null) return false;
-    final spec = registry.getSpec('file_read');
-    return spec != null &&
-        !spec.workspaceRequired &&
-        registry.getTool('file_read') != null;
+    return registry.allSpecs.any(
+      (spec) => spec.source['type'] == 'builtin_attachment',
+    );
   }
 
   String buildWithoutWorkspace({bool hasAttachmentTools = false}) =>

@@ -1238,6 +1238,22 @@ Use the review skill.''');
           ),
         );
 
+        final policy = withAttachments.toolGroupPolicy;
+        withAttachments.applyToolGroupPolicy(
+          policy.withTool('file_read', enabled: false),
+        );
+        expect(withAttachments.getTool('file_read'), isNull);
+        expect(withAttachments.getTool('search_grep'), isNotNull);
+        expect(builder.hasAttachmentTools(withAttachments), isTrue);
+        withAttachments.applyToolGroupPolicy(
+          policy
+              .withTool('file_read', enabled: false)
+              .withTool('search_grep', enabled: false)
+              .withTool('search_glob', enabled: false)
+              .withTool('view_image', enabled: false),
+        );
+        expect(builder.hasAttachmentTools(withAttachments), isFalse);
+
         admittedAttachmentPaths = const [];
         final withoutAttachments = ToolsRegistry();
         withoutAttachments.registerTools(
