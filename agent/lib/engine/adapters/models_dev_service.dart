@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../../core/constants.dart';
 import '../../core/models/modality_declaration.dart';
 import '../../core/models/model_metadata.dart';
+import '../../core/provider_runtime/provider_abilities.dart';
 import '../../core/sanad_home/sanad_home_bootstrap.dart';
 
 class ModelsDevService {
@@ -126,7 +127,14 @@ class ModelsDevService {
 
   /// Synchronous image-input check against existing memory cache without I/O.
   /// Returns `null` if the registry cache has not been loaded yet or model capability is unknown.
-  bool? supportsImageInputSync(String model) {
+  bool? supportsImageInputSync(String model) =>
+      supportsInputKindSync(model, ProviderInputKind.image);
+
+  /// Synchronous tri-state evidence for one input [kind] against the existing
+  /// memory cache without I/O, from the declared `modalities.input`. Returns
+  /// `null` when the registry cache has not been loaded yet or the kind is
+  /// unknown or contradicted.
+  bool? supportsInputKindSync(String model, ProviderInputKind kind) {
     _ensureDiskCacheLoadedSync();
     if (_cache.isEmpty) return null;
 
@@ -140,7 +148,7 @@ class ModelsDevService {
             vendorPrefix.toLowerCase();
         final vendorData = _cache[vendorKey];
         if (vendorData is Map) {
-          final res = _lookupInVendor(vendorData, modelSuffix);
+          final res = _lookupInVendor(vendorData, modelSuffix, kind);
           if (res.hasValue) return res.value;
         }
       }
@@ -153,7 +161,7 @@ class ModelsDevService {
     for (final vendorEntry in _cache.entries) {
       final vendorData = vendorEntry.value;
       if (vendorData is! Map) continue;
-      final res = _lookupInVendor(vendorData, model);
+      final res = _lookupInVendor(vendorData, model, kind);
       if (res.isConflict) {
         // Contradictory grounded model claims in a vendor: another publisher cannot erase ambiguity!
         return null;
@@ -171,13 +179,17 @@ class ModelsDevService {
     return null;
   }
 
-  _VendorLookupResult _lookupInVendor(Map vendorData, String model) {
+  _VendorLookupResult _lookupInVendor(
+    Map vendorData,
+    String model,
+    ProviderInputKind kind,
+  ) {
     final models = vendorData['models'];
     if (models is! Map) return _VendorLookupResult.missing;
 
     // 1. If exact selected ID is present, it is authoritative.
     if (models.containsKey(model)) {
-      final support = _extractImageSupport(models[model]);
+      final support = _extractKindSupport(models[model], kind);
       if (support != null) {
         return _VendorLookupResult.from(support);
       }
@@ -191,7 +203,7 @@ class ModelsDevService {
     final aliasResults = <bool>{};
     for (final alias in aliases) {
       if (alias != model && models.containsKey(alias)) {
-        final support = _extractImageSupport(models[alias]);
+        final support = _extractKindSupport(models[alias], kind);
         if (support != null) {
           aliasResults.add(support);
         }
@@ -208,11 +220,11 @@ class ModelsDevService {
     return _VendorLookupResult.missing;
   }
 
-  static bool? _extractImageSupport(dynamic modelEntry) {
+  static bool? _extractKindSupport(dynamic modelEntry, ProviderInputKind kind) {
     if (modelEntry is! Map) return null;
     final modalities = modelEntry['modalities'];
     if (modalities is! Map) return null;
-    return declaredImageModalitySupport(modalities['input']);
+    return declaredInputKindSupport(modalities['input'], kind);
   }
 
   void _ensureDiskCacheLoadedSync() {
