@@ -30,6 +30,14 @@ void main() {
     }
   });
 
+  const coreExports =
+      'sanad_whisper_load\x00sanad_whisper_free\x00'
+      'sanad_whisper_audio_ctx\x00sanad_whisper_run\x00';
+  const currentExports =
+      '$coreExports'
+      'sanad_whisper_vad_load\x00sanad_whisper_vad_free\x00'
+      'sanad_whisper_vad_reset\x00sanad_whisper_vad_detect\x00';
+
   String shimName() {
     if (Platform.isMacOS) return 'libsanad_whisper.dylib';
     if (Platform.isWindows) return 'sanad_whisper.dll';
@@ -92,11 +100,36 @@ void main() {
   });
 
   group('prepare probe', () {
-    test('a qualified runtime means nothing is started', () async {
+    test(
+      'a pre-VAD shim starts preparation instead of reporting ready',
+      () async {
+        final directory = Directory(
+          '${nativeDirectory().path}/${sanad_dev.nativeRuntimeTag()}',
+        );
+        await directory.create(recursive: true);
+        await File(
+          '${directory.path}/${shimName()}',
+        ).writeAsString(coreExports);
+        final fake = runnerReturning(
+          const sanad_dev.NativeSttPreparationRun(exitCode: 0),
+        );
+        final preparation = await sanad_dev.prepareNativeDictation(
+          temporaryDirectory.path,
+          runner: fake.runner,
+        );
+        await preparation.completion;
+        expect(preparation.state, sanad_dev.NativeSttPreparationState.started);
+        expect(fake.requests, hasLength(1));
+      },
+    );
+
+    test('a current qualified runtime means nothing is started', () async {
       final tag = sanad_dev.nativeRuntimeTag()!;
       final directory = Directory('${nativeDirectory().path}/$tag');
       await directory.create(recursive: true);
-      await File('${directory.path}/${shimName()}').writeAsString('stub');
+      await File(
+        '${directory.path}/${shimName()}',
+      ).writeAsString(currentExports);
 
       final fake = runnerReturning(
         const sanad_dev.NativeSttPreparationRun(exitCode: 0),
@@ -333,7 +366,7 @@ void main() {
       final tag = sanad_dev.nativeRuntimeTag()!;
       final legacy = Directory('${nativeDirectory().path}/macos');
       await legacy.create(recursive: true);
-      await File('${legacy.path}/${shimName()}').writeAsString('stub');
+      await File('${legacy.path}/${shimName()}').writeAsString(currentExports);
 
       final fake = runnerReturning(
         const sanad_dev.NativeSttPreparationRun(exitCode: 0),
@@ -379,8 +412,10 @@ void main() {
       // Detached ownership is the whole point: an attached child either dies
       // with the launcher or holds it open for the length of a build. The shell
       // owns the log, so the output survives this process.
+      final args = Platform.isWindows ? '%*' : r'$*';
       final fvm = await fakeFvm(
-        body: 'echo native_stt_stage=ready\n'
+        body: 'echo $args\n'
+            'echo native_stt_stage=ready\n'
             'echo native_stt_result=ready\n',
       );
 
@@ -394,6 +429,7 @@ void main() {
       // The launcher reports that it started the attempt, not a verdict it
       // cannot observe.
       final log = await waitForLog(preparation.logPath, 'native_stt_result=');
+      expect(log, contains('dart run tool/ensure_native_stt.dart --background'));
       expect(log, contains('native_stt_result=ready'));
       expect(log, contains('attempt started detached'));
       expect(log, isNot(contains('✓ Native dictation runtime is ready')));

@@ -6,6 +6,7 @@ import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
 import 'package:test/test.dart';
 
 import '../../tool/stt_native_archive.dart';
+import '../../tool/stt_native_runtime.dart' show sttRequiredShimExports;
 
 /// The release has to ship the native dictation runtime **with the Agent**, not
 /// in a side artifact the manifest ignores (audit D9).
@@ -352,6 +353,20 @@ void main() {
       ];
     });
 
+    test('launcher and installer require the shim names used by FFI', () {
+      final bindings = File(
+        '$repositoryRoot/agent/lib/infrastructure/stt/whispercpp_bindings.dart',
+      ).readAsStringSync();
+      Set<String> shimNames(String source) => RegExp(
+        r"'(sanad_whisper_\w+)'",
+      ).allMatches(source).map((match) => match[1]!).toSet();
+      // Logging is optional in the bindings, unlike core and streaming VAD.
+      final required = shimNames(bindings)..remove('sanad_whisper_init_log');
+      expect(required, isNotEmpty);
+      expect(sttRequiredShimExports, unorderedEquals(required));
+      expect(shimNames(probe), unorderedEquals(required));
+    });
+
     test('the tool prints the machine keys the launcher reads', () {
       for (final key in [
         'native_stt_stage',
@@ -360,6 +375,18 @@ void main() {
       ]) {
         expect(tool, contains(key), reason: 'the tool must print $key');
         expect(probe, contains(key), reason: 'the launcher must read $key');
+      }
+    });
+
+    test('setup retries stale shims and reports the batch-only result', () {
+      for (final wrapper in wrappers) {
+        final invocations = preparationLines(wrapper).where(
+          (line) => line.contains('dart run tool/ensure_native_stt.dart'),
+        );
+        expect(invocations, hasLength(1));
+        expect(invocations.single, isNot(contains('--background')));
+        expect(wrapper, contains('stale_kept'));
+        expect(wrapper, contains('works, live text needs a rebuild'));
       }
     });
 
