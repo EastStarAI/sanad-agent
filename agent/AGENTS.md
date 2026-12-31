@@ -90,6 +90,7 @@ This contract applies to `agent/`.
 
 ### Provider and Capability Authority
 - The provider runtime is the sole authority for templates, instances, credentials status, model discovery, readiness, defaults, rate limits, and failover policy.
+- Provider abilities use one closed vocabulary (`core/provider_runtime/provider_abilities.dart`); a template declares abilities, only an absent `provider_capability_settings` row means enabled, `provider_instances.is_default` stays the only chat default, and a chat-off instance is refused for chat (never rerouted) while remaining usable for its other abilities.
 - `ProviderRegistry.profiles` declaration order is the setup presentation order for every surface: the CLI wizard, Client onboarding, and Client Settings render `ProviderCatalogService` output as-is. `opencode-go` is declared first on purpose; no surface may re-sort or re-group the catalog.
 - Provider setup is instance-first. Only a successfully verified current revision may be ready or default; metadata/credential changes that invalidate verification demote readiness.
 - Provider verification is daemon-owned: a live model discovery decides whether the configuration is wrong, and an opt-in generation probe against the instance's selected model adds route proof for the Test action. A `/models` listing alone never proves a credential to the user, so no surface may present a preset or fallback model list as verified.

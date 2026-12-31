@@ -64,7 +64,7 @@ upgrade and the downgrade.
 
 ### G0 — Discovery
 
-- [ ] Read `agent/lib/evolution/db/schema/provider_schema.dart`,
+- [x] Read `agent/lib/evolution/db/schema/provider_schema.dart`,
       `agent/lib/engine/adapters/provider_registry.dart`,
       `agent/lib/core/provider_runtime/provider_readiness_service.dart`,
       `agent/lib/core/provider_runtime/runtime_recovery_service.dart`, the
@@ -72,51 +72,51 @@ upgrade and the downgrade.
 
 ### G1 — Vocabulary and declarations
 
-- [ ] Ability and place vocabulary with validation helpers exists once,
+- [x] Ability and place vocabulary with validation helpers exists once,
       including `realtime` and places for chat and dictation; input kinds are
       carried as data.
-- [ ] Curated templates declare abilities and wire binding; chat templates keep
+- [x] Curated templates declare abilities and wire binding; chat templates keep
       today's behavior; the provider list is marked pending the separate review.
-- [ ] Decision-typed models are classified as decisions and excluded from the
+- [x] Decision-typed models are classified as decisions and excluded from the
       chat list; realtime is listed apart from chat as not ready; neither has an
       execution path.
 
 ### G2 — Storage and the chat switch
 
-- [ ] Additive table and its indexes live in the ordered schema module list;
+- [x] Additive table and its indexes live in the ordered schema module list;
       old rows need no backfill.
-- [ ] Chat-off is enforced in pickers, pinned session routes, default
+- [x] Chat-off is enforced in pickers, pinned session routes, default
       selection and failover; turning off the current default asks for a
       replacement or leaves chat unassigned, never a silent reroute.
-- [ ] A chat-off connection still serves its other abilities.
-- [ ] A newer Client hides or disables writes against an older Agent's answer.
+- [x] A chat-off connection still serves its other abilities.
+- [x] A newer Client hides or disables writes against an older Agent's answer.
 
 ### G3 — Wire contract
 
-- [ ] Provider commands and projections carry abilities and per-ability state
+- [x] Provider commands and projections carry abilities and per-ability state
       additively; an absent ability is served as chat; an unknown ability is
       refused with no partial write.
-- [ ] An older Client's chat-only payload leaves newer state intact.
-- [ ] No CLI write command and no eager reconciliation write is added.
+- [x] An older Client's chat-only payload leaves newer state intact.
+- [x] No CLI write command and no eager reconciliation write is added.
 
 ### G4 — Two-way rehearsal and shared gate
 
-- [ ] Upgrade on a real old database: an existing OpenCode Go UUID, key, model
+- [x] Upgrade on a real old database: an existing OpenCode Go UUID, key, model
       cache, chat default, pinned session and dictation/search settings
       survive.
-- [ ] Downgrade: an old Agent opens the same database, ignores the new table,
+- [x] Downgrade: an old Agent opens the same database, ignores the new table,
       keeps legacy chat and settings; its delete/edit followed by a re-upgrade
       leaves no orphan row and no stale default.
-- [ ] Rollback notes: an old Agent ignores the chat-off switch; later-phase
+- [x] Rollback notes: an old Agent ignores the chat-off switch; later-phase
       rollback notes add their own effects as they ship; keep a pre-upgrade
       backup.
-- [ ] One real Client↔Agent contract test file is exported for 746b and 746c;
+- [x] One real Client↔Agent contract test file is exported for 746b and 746c;
       it runs the real producer and consumer, not fixtures alone.
 
 ### G5 — Evidence and close
 
-- [ ] Focused tests cover every invariant and the rehearsal steps above.
-- [ ] `docs/technical/provider_protocol.md` and
+- [x] Focused tests cover every invariant and the rehearsal steps above.
+- [x] `docs/technical/provider_protocol.md` and
       `docs/technical/agent_database_schema.md` updated.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
