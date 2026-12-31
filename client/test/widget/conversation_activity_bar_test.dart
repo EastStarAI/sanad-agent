@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
@@ -278,6 +279,65 @@ void main() {
 
     expect(find.byKey(const Key('conversation_status_bar')), findsNothing);
     expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+  });
+
+  testWidgets('two or more drafts show the attachment count on an idle status bar', (tester) async {
+    final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12));
+    addTearDown(clock.dispose);
+    Widget bar(int? count) => MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: ConversationStatusBar(
+          clock: clock,
+          messages: const [],
+          activityEligible: false,
+          executionSnapshot: null,
+          attachmentCount: count,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(bar(1));
+    expect(find.byKey(const Key('conversation_status_bar')), findsNothing);
+
+    await tester.pumpWidget(bar(3));
+    expect(find.byKey(const Key('conversation_status_bar')), findsOneWidget);
+    expect(find.byKey(const Key('conversation_attachment_count')), findsOneWidget);
+    expect(find.text('3 attachments'), findsOneWidget);
+    expect(find.byIcon(Symbols.attach_file), findsOneWidget);
+  });
+
+  testWidgets('the attachment count sits at the row end and localizes in Arabic', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 700);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationActivityBar(
+            key: const Key('bar_under_test'),
+            random: _FakeRandom(0),
+            attachmentCount: 3,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final count = find.byKey(const Key('conversation_attachment_count'));
+    expect(find.text('3 مرفقات'), findsOneWidget);
+    final barRect = tester.getRect(find.byKey(const Key('bar_under_test')));
+    final activityRect = tester.getRect(find.byKey(const Key('conversation_activity_text')));
+    final countRect = tester.getRect(count);
+    // Reading direction is right to left: the row end is the physical left.
+    expect(countRect.left, greaterThanOrEqualTo(barRect.left));
+    expect(countRect.left, lessThan(activityRect.left));
+    expect(countRect.right, lessThanOrEqualTo(barRect.right));
+    expect(tester.takeException(), isNull);
   });
 
   test('formatElapsed keeps seconds visible across seconds, minutes, and hours', () {
