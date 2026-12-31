@@ -1659,6 +1659,81 @@ void main() {
   });
 
   group('ModelInputKinds resolution (Plan 746e)', () {
+    test('PDF requires an explicit input declaration, not a feature list', () {
+      final repo = _FakeProviderInstanceRepository();
+      repo.instances['opencode-1'] = _opencodeInstance();
+      final resolver = RouteCapabilityResolver(instances: repo);
+      final cases = <(Map<String, Object?>, InputKindSupport)>[
+        (
+          {
+            'architecture': {'modality': 'not-pdf'},
+          },
+          InputKindSupport.unknown,
+        ),
+        (
+          {
+            'architecture': {'modality': 'text->pdf'},
+          },
+          InputKindSupport.knownFalse,
+        ),
+        (
+          {
+            'capabilities': ['tools', 'pdf'],
+          },
+          InputKindSupport.unknown,
+        ),
+        (
+          {
+            'ollama_capabilities': ['completion', 'vision'],
+          },
+          InputKindSupport.unknown,
+        ),
+        (
+          {
+            'ollama_capabilities': ['*'],
+          },
+          InputKindSupport.unknown,
+        ),
+        (
+          {
+            'modalities': {
+              'input': ['text', 'image', '*'],
+            },
+          },
+          InputKindSupport.unknown,
+        ),
+        (
+          {
+            'modalities': {
+              'input': ['text', 'image'],
+            },
+          },
+          InputKindSupport.knownFalse,
+        ),
+        (
+          {
+            'modalities': {
+              'input': ['text', 'pdf'],
+            },
+          },
+          InputKindSupport.knownTrue,
+        ),
+      ];
+      for (final (metadata, expected) in cases) {
+        _cacheModelMetadata(repo, 'model-p', metadata);
+        expect(
+          resolver
+              .resolveInputKindsSync(
+                providerInstanceId: 'opencode-1',
+                modelId: 'model-p',
+              )
+              .pdf,
+          expected,
+          reason: '$metadata',
+        );
+      }
+    });
+
     test('catalog fixture: pdf is known-true only where modalities declare it', () {
       final repo = _FakeProviderInstanceRepository();
       repo.instances['opencode-1'] = _opencodeInstance();

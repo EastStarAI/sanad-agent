@@ -52,7 +52,7 @@ Provider-specific request metadata belongs to the owning template's `defaultHead
 
 ### Provider abilities (Plan 746)
 
-The closed ability, place and model input-kind vocabulary lives once in [`provider_abilities.dart`](../../agent/lib/core/provider_runtime/provider_abilities.dart): abilities `chat`, `decisions`, `transcription`, `read_aloud`, `search`, `image_generation`, `video_generation`, `realtime`; places `inside_sanad`, `local`, `cloud`; input kinds `image`, `pdf`, `audio`, `video`. Input kinds resolve only through `RouteCapabilityResolver` (Plan 746e, `agent/lib/core/provider_runtime/route_capability_resolver.dart`): `ModelInputKinds` answers each kind known-true, known-false or unknown per kind in tiers — explicit `model_capabilities` override, curated exact-model declaration, endpoint metadata, then the models.dev / account catalog `modalities.input` — otherwise unknown. Only known-true authorizes sending a kind, unknown is never support, and a model name, template or instance never decides a kind; image keeps its pre-746e answers. `canSendPdf(model, wire, destination)` is the one predicate for sending a PDF (model declaration and adapted wire and destination); it answers false for every wire today because no adapter sends a PDF file part, and 746f turns one route on by adding its proven wire and destination to `adaptedPdfRoutes` only after that adapter sends the part. `test/guards/provider_ability_vocabulary_guard_test.dart` fails on a second spelling of a distinctive ability or place token in `lib/`.
+The closed ability, place and model input-kind vocabulary lives once in [`provider_abilities.dart`](../../agent/lib/core/provider_runtime/provider_abilities.dart): abilities `chat`, `decisions`, `transcription`, `read_aloud`, `search`, `image_generation`, `video_generation`, `realtime`; places `inside_sanad`, `local`, `cloud`; input kinds `image`, `pdf`, `audio`, `video`. Input kinds resolve only through `RouteCapabilityResolver` (Plan 746e, `agent/lib/core/provider_runtime/route_capability_resolver.dart`): `ModelInputKinds` answers each kind known-true, known-false or unknown per kind in tiers — explicit `model_capabilities` override, curated exact-model declaration, endpoint metadata, then the models.dev / account catalog `modalities.input` — otherwise unknown. Only known-true authorizes sending a kind, unknown is never support, and a model name, template or instance never decides a kind; image keeps its pre-746e answers. `canSendPdf(model, wire, destination)` is the one predicate for sending a PDF (model declaration and adapted wire and destination); it answers false for every wire today because no adapter sends a PDF file part. Once an adapter sends the part, 746f will check known-true PDF support and the proven wire and destination in this predicate. `test/guards/provider_ability_vocabulary_guard_test.dart` fails on a second spelling of a distinctive ability or place token in `lib/`.
 
 Each `ProviderProfile` declares a `List<ProviderAbility> abilities` (default `[chat]`): chat is bound to the template's present `apiMode`, and every other ability is declared without a wire until its own task ships one. `provider.templates.list` carries the declaration additively as `abilities: [{ability, wire?, executable}]`; `executable` is `false` for realtime, decisions and every ability with no shipped provider wire. Only `opencode-go` declares `decisions` beside `chat`, and `custom` declares `chat` only. Decision-typed catalog entries are classified out of the chat list (`ProviderAbility.classifyModelEntry`) and realtime and decisions are listed apart from chat with no execution path. Card 1209 then corrected the template addresses and default/fallback models against each provider's official page (opencode-go, kimi and xai addresses moved; `lm-studio` and `llama-cpp` carry no fixed model — the server's own list is the catalog — and `llama-cpp` stays as a template). Template ids and names never change, and neither do stored connections: a stored instance keeps the address, model, key and id it was created with. Env inference (`Config.resolveProviderName`, `ProviderStateService.resolveActiveProviderId`) is unchanged from the plan branch — the only difference is the removed dead `xai-oauth` branch — so an existing `.env` route keeps its provider, protocol, address, model and key. Current-provider matching keeps the original prefix rule against the current default; only `opencode-go`, `kimi` and `xai` additionally accept their previous address, and only as a full address (host and path equal, via `legacyBaseUrls`), never by prefix.
 
@@ -598,8 +598,8 @@ audio and video — through one owner (`ModelInputKinds`), each kind known-true,
 known-false or unknown. Precedence is per kind: `override`
 (`model_capabilities.<exact-model-id>.supports_image_input`,
 `supports_pdf_input`, `supports_audio_input`, `supports_video_input` in
-`$SANAD_HOME/config.yaml`), then `curated` (a Sanad exact-model declaration in
-`curatedModelInputDeclarations`; no model is declared today), then
+`$SANAD_HOME/config.yaml`), then `curated` (an exact-model declaration
+supplied to the resolver; none ship yet), then
 `endpoint_metadata` (the instance's cached `/models` entry for that exact
 normalized id, accepted only while its `config_revision`/`credential_revision`
 still match the instance), then `catalog` (the exact model's models.dev /
@@ -609,12 +609,13 @@ tier that answered image. Declared lists share one grammar
 (`agent/lib/core/models/modality_declaration.dart`): `image` or any
 `image/<subtype>` token declares image input, `pdf`/`application/pdf` PDF,
 `audio` or `audio/<subtype>` audio, and `video` or `video/<subtype>` video
-(case-insensitively); a list without the kind declares it absent (text-only),
-and malformed or wildcard-only declarations establish neither state. Because a
-text-only declaration is positive evidence, it stops the chain for that kind
-instead of falling through to the catalog; only absent or unusable declarations
-defer to the next tier. `architecture.modality` is read on its input side only,
-so `text->image` never grants image input. No resolved kind is persisted — the
+(case-insensitively). A valid complete list that omits a kind is known-false
+for that kind, even when it names other non-text kinds. Missing or malformed
+lists, or a wildcard without an explicit match, leave the kind unestablished
+and defer to the next evidence. For PDF, audio and video the endpoint must
+name input modalities; generic capability flags and undirected descriptors
+are not input declarations. `architecture.modality` with an arrow is read
+on the input side only, so `text->image` never grants image input. No resolved kind is persisted — the
 answers are recomputed from cached raw declarations at every resolve — so a
 corrected parser takes effect on the next resolve without invalidating the
 model cache.
@@ -624,11 +625,9 @@ PDF: the model's own `ModelInputKinds` answer must be known-true for PDF, `wire`
 must be an adapted wire whose adapter sends a PDF file part, and `destination`
 must be a proven normalized base URL for that wire. The supported-here badge
 (746e G2) and the 746f send path both call it; nothing else may decide it.
-`adaptedPdfRoutes` is empty today, so it answers false for every wire even when
-the model declares PDF; 746f turns a route on by adding its proven
-`(wire, destination)` pair there after its adapter sends the part. The Client
-model-list projection carries no input-kind field yet; the badge part adds it if
-it chooses to.
+It returns false unconditionally today. Once an adapter sends the part, 746f
+will implement the three checks here. The Client model-list projection carries
+no input-kind field yet; that belongs to the badge part.
 
 ### Live default adapter resolution
 

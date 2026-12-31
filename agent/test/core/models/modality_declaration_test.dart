@@ -110,51 +110,12 @@ void main() {
     });
   });
 
-  group('declaredInputModalities', () {
-    test('declares every kind a well-formed list names', () {
-      final declared = declaredInputModalities(['text', 'image', 'pdf']);
-      expect(declared, isNotNull);
-      expect(declared!.of(ProviderInputKind.image), isTrue);
-      expect(declared.of(ProviderInputKind.pdf), isTrue);
-      expect(declared.of(ProviderInputKind.audio), isFalse);
-      expect(declared.of(ProviderInputKind.video), isFalse);
-
-      final media = declaredInputModalities([
-        'text',
-        'application/pdf',
-        'audio/wav',
-        'video/mp4',
-      ]);
-      expect(media!.of(ProviderInputKind.image), isFalse);
-      expect(media.of(ProviderInputKind.pdf), isTrue);
-      expect(media.of(ProviderInputKind.audio), isTrue);
-      expect(media.of(ProviderInputKind.video), isTrue);
-    });
-
-    test('a text-only list establishes every kind absent', () {
-      final declared = declaredInputModalities(['text'])!;
-      for (final kind in ProviderInputKind.values) {
-        expect(declared.of(kind), isFalse, reason: kind.wireName);
-      }
-    });
-
-    test('a wildcard leaves unnamed kinds unestablished', () {
-      final wildcard = declaredInputModalities(['text', '*/*'])!;
-      for (final kind in ProviderInputKind.values) {
-        expect(wildcard.of(kind), isNull, reason: kind.wireName);
-      }
-      final named = declaredInputModalities(['*/*', 'audio/wav'])!;
-      expect(named.of(ProviderInputKind.audio), isTrue);
-      expect(named.of(ProviderInputKind.image), isNull);
-      expect(named.of(ProviderInputKind.pdf), isNull);
-      expect(named.of(ProviderInputKind.video), isNull);
-    });
-
-    test('malformed declarations establish nothing', () {
-      expect(declaredInputModalities(null), isNull);
-      expect(declaredInputModalities(['text', 42]), isNull);
-      expect(declaredInputModalities(<Object?>[]), isNull);
-    });
+  test('input lists distinguish an omitted kind from unknown', () {
+    const pdf = ProviderInputKind.pdf;
+    expect(declaredInputKindSupport(['text', 'image'], pdf), isFalse);
+    expect(declaredInputKindSupport(['text', 'image', '*'], pdf), isNull);
+    expect(declaredInputKindSupport(['*/*', 'application/pdf'], pdf), isTrue);
+    expect(declaredInputKindSupport(['pdf', 42], pdf), isNull);
   });
 
   group('declaredImageModalitySupport', () {

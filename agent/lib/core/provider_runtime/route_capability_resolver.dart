@@ -121,8 +121,7 @@ class RouteCapabilityResolver {
     Config? config,
     ModelsDevService? modelsDevService,
     ThinkingSelectionResolver? thinkingResolver,
-    Map<String, ModelInputKinds> curatedDeclarations =
-        curatedModelInputDeclarations,
+    Map<String, ModelInputKinds> curatedDeclarations = const {},
   }) : _instances = instances,
        _config = config,
        _modelsDevService = modelsDevService,
@@ -217,70 +216,36 @@ class RouteCapabilityResolver {
     return null;
   }
 
-  /// Endpoint-metadata evidence for one input [kind], using the same grammar
-  /// and order as [parseDeclaredImageSupport]. Image keeps that method's
-  /// exact answer; the other kinds read the recognized modality lists.
-  static InputKindSupport parseDeclaredInputKindSupport(
+  /// Image keeps its legacy grammar. Other kinds require explicit input
+  /// modalities, not generic capabilities or an undirected descriptor.
+  static InputKindSupport _parseDeclaredInputKindSupport(
     Map<String, Object?> metadata,
     ProviderInputKind kind,
   ) {
     if (kind == ProviderInputKind.image) {
       return _kindSupportOf(parseDeclaredImageSupport(metadata));
     }
-    if (metadata.isEmpty) return InputKindSupport.unknown;
-
-    final capabilities = metadata['capabilities'];
-    if (capabilities is! Map) {
-      final declared = declaredModalityTokens(capabilities);
-      // Generic features such as ['tools'] are not complete modality evidence.
-      if (declared != null &&
-          declared.any((token) => declaresModality(token, kind))) {
-        return InputKindSupport.knownTrue;
-      }
-    }
-
-    final rawOllamaCaps = metadata['ollama_capabilities'];
-    if (rawOllamaCaps is List && rawOllamaCaps.isNotEmpty) {
-      final declared = declaredModalityTokens(rawOllamaCaps);
-      // A malformed complete-list declaration establishes neither state.
-      if (declared == null) return InputKindSupport.unknown;
-      return declared.any((token) => declaresModality(token, kind))
-          ? InputKindSupport.knownTrue
-          : InputKindSupport.knownFalse;
-    }
-
-    final inputModalities = declaredInputModalities(
-      metadata['input_modalities'],
-    );
-    if (inputModalities != null) {
-      final state = inputModalities.of(kind);
-      if (state != null) return _kindSupportOf(state);
-    }
+    final input = declaredInputKindSupport(metadata['input_modalities'], kind);
+    if (input != null) return _kindSupportOf(input);
 
     final modalities = metadata['modalities'];
-    final declaredModalities = declaredInputModalities(
+    final declared = declaredInputKindSupport(
       modalities is Map ? modalities['input'] : modalities,
+      kind,
     );
-    if (declaredModalities != null) {
-      final state = declaredModalities.of(kind);
-      if (state != null) return _kindSupportOf(state);
-    }
+    if (declared != null) return _kindSupportOf(declared);
 
     final architecture = metadata['architecture'];
-    if (architecture is Map) {
-      final modality = architecture['modality']?.toString().trim().toLowerCase();
-      if (modality != null && modality.isNotEmpty) {
-        final arrow = modality.indexOf('->');
-        if (arrow >= 0) {
-          // Only the input side declares input; `text->image` is output.
-          final declaredInput = declaredInputModalities(
+    final modality = architecture is Map ? architecture['modality'] : null;
+    if (modality is String) {
+      final arrow = modality.indexOf('->');
+      if (arrow >= 0) {
+        return _kindSupportOf(
+          declaredInputKindSupport(
             modality.substring(0, arrow).split('+'),
-          );
-          final state = declaredInput?.of(kind);
-          if (state != null) return _kindSupportOf(state);
-        } else if (modality.contains(kind.wireName)) {
-          return InputKindSupport.knownTrue;
-        }
+            kind,
+          ),
+        );
       }
     }
 
@@ -345,7 +310,7 @@ class RouteCapabilityResolver {
 
     final rawMetadata = metadata();
     if (rawMetadata != null) {
-      final declared = parseDeclaredInputKindSupport(rawMetadata, kind);
+      final declared = _parseDeclaredInputKindSupport(rawMetadata, kind);
       if (declared != InputKindSupport.unknown) {
         return (support: declared, source: 'endpoint_metadata');
       }
@@ -522,46 +487,8 @@ class RouteCapabilityResolver {
   }
 }
 
-/// Sanad's curated per-model input-kind declarations, keyed by exact model id
-/// only. A declaration states a model's own kinds; a template, an instance or a
-/// model name never selects or hints one. No model is declared today: entries
-/// are added only with evidence, and the resolver reads this table as its
-/// curated tier.
-const Map<String, ModelInputKinds> curatedModelInputDeclarations = {};
-
-/// One wire and destination proven to carry a PDF file part.
-///
-/// [wire] is the route's adapted api mode (`chat_completions`,
-/// `codex_responses`, `anthropic_messages`, `ollama`); [destination] is the
-/// normalized base URL the bytes would leave to. Exact match only.
-class AdaptedPdfRoute {
-  final String wire;
-  final String destination;
-
-  const AdaptedPdfRoute({required this.wire, required this.destination});
-}
-
-/// The wires whose adapters send a PDF file part today, with their proven
-/// destinations. Empty: no route is adapted yet, so [canSendPdf] answers false
-/// for every wire.
-///
-/// 746f turns a route on by adding the proven `(wire, destination)` pair here
-/// once that wire's adapter actually sends the PDF file part in the verified
-/// shape; until then every PDF keeps the existing `file://` link.
-const List<AdaptedPdfRoute> adaptedPdfRoutes = [];
-
-/// The one predicate for sending a PDF (Plan 746 D12).
-///
-/// All three must prove support: the model's own [ModelInputKinds] answer is
-/// known-true for PDF, the route's [wire] has an adapted PDF adapter, and the
-/// [destination] is proven for that wire. The supported-here badge (746e G2)
-/// and the send path (746f) both call this; nothing else may decide it. Today
-/// no route is adapted, so it answers false for every wire even when the model
-/// declares PDF.
-bool canSendPdf(ModelInputKinds model, String wire, String destination) {
-  if (!model.authorizes(ProviderInputKind.pdf)) return false;
-  for (final route in adaptedPdfRoutes) {
-    if (route.wire == wire && route.destination == destination) return true;
-  }
-  return false;
-}
+/// The badge and send path share this predicate (Plan 746 D12).
+/// shortcut: no adapter sends PDF today; 746f must check known-true model PDF
+/// support and match the adapted wire and proven normalized destination here.
+bool canSendPdf(ModelInputKinds model, String wire, String destination) =>
+    false;

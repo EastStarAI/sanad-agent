@@ -73,8 +73,8 @@ badge uses the same model, wire and destination predicate 746f sends with.
 - [x] One exported `canSendPdf(model, wire, destination)` predicate powers the
       badge and the 746f send path; nothing else may decide it. No route is
       adapted today, so it answers false for every wire; 746f turns a route on
-      by adding its proven `(wire, destination)` pair to `adaptedPdfRoutes`
-      after its adapter sends the PDF file part.
+      after its adapter sends the PDF file part, by checking model PDF support
+      and the proven `(wire, destination)` pair in this predicate.
 
 ### G2 — Badges
 

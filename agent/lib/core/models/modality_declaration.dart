@@ -61,48 +61,13 @@ bool declaresModality(String token, ProviderInputKind kind) {
   }
 }
 
-/// Tri-state declared input-kind evidence from one modality list.
-///
-/// `true` declares the kind, `false` is a positive declaration without it, and
-/// `null` is no established state (a wildcard kept it unestablished).
-class DeclaredInputModalities {
-  final bool? image;
-  final bool? pdf;
-  final bool? audio;
-  final bool? video;
-
-  const DeclaredInputModalities({
-    this.image,
-    this.pdf,
-    this.audio,
-    this.video,
-  });
-
-  bool? of(ProviderInputKind kind) => switch (kind) {
-    ProviderInputKind.image => image,
-    ProviderInputKind.pdf => pdf,
-    ProviderInputKind.audio => audio,
-    ProviderInputKind.video => video,
-  };
-}
-
-/// Parses one declared modality list into per-kind evidence, or `null` when
-/// [raw] is malformed.
-DeclaredInputModalities? declaredInputModalities(Object? raw) {
+/// True for a match; false for a complete list without one; null for missing,
+/// malformed or wildcard evidence with no match.
+bool? declaredInputKindSupport(Object? raw, ProviderInputKind kind) {
   final tokens = declaredModalityTokens(raw);
   if (tokens == null) return null;
-  final wildcard = tokens.any(_wildcardModalities.contains);
-  bool? state(ProviderInputKind kind) {
-    if (tokens.any((token) => declaresModality(token, kind))) return true;
-    return wildcard ? null : false;
-  }
-
-  return DeclaredInputModalities(
-    image: state(ProviderInputKind.image),
-    pdf: state(ProviderInputKind.pdf),
-    audio: state(ProviderInputKind.audio),
-    video: state(ProviderInputKind.video),
-  );
+  if (tokens.any((token) => declaresModality(token, kind))) return true;
+  return tokens.any(_wildcardModalities.contains) ? null : false;
 }
 
 /// Tri-state image-input evidence from a raw declared modality list.
@@ -111,4 +76,4 @@ DeclaredInputModalities? declaredInputModalities(Object? raw) {
 /// declares modalities without one, and `null` when the declaration is
 /// malformed or wildcard-only.
 bool? declaredImageModalitySupport(Object? raw) =>
-    declaredInputModalities(raw)?.image;
+    declaredInputKindSupport(raw, ProviderInputKind.image);

@@ -224,7 +224,7 @@ class ModelsDevService {
     if (modelEntry is! Map) return null;
     final modalities = modelEntry['modalities'];
     if (modalities is! Map) return null;
-    return declaredInputModalities(modalities['input'])?.of(kind);
+    return declaredInputKindSupport(modalities['input'], kind);
   }
 
   void _ensureDiskCacheLoadedSync() {

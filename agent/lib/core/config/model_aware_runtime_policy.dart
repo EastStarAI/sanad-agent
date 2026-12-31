@@ -29,12 +29,10 @@ class ModelCapabilityOverride {
     this.thinkingControl,
   });
 
+  // Preserve the existing revision tag used by thinking selections.
   String get fingerprint {
     final canonicalPayload = jsonEncode({
       'supports_image_input': supportsImageInput,
-      'supports_pdf_input': supportsPdfInput,
-      'supports_audio_input': supportsAudioInput,
-      'supports_video_input': supportsVideoInput,
       'thinking_control': thinkingControl?.fingerprint,
     });
     return sha256.convert(utf8.encode(canonicalPayload)).toString();
