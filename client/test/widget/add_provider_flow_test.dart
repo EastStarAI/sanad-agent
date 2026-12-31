@@ -2280,6 +2280,30 @@ void main() {
       expect(fake.setDefaultIds, ['inst-1']);
     });
 
+    testWidgets('gate Use then X keeps chat setup open if readiness is unanswered', (tester) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      ProviderReadinessDto? ready;
+      var skips = 0;
+      await pumpGate(
+        tester,
+        fake,
+        onReady: (value) => ready = value,
+        onSkip: () => skips++,
+      );
+      await connectGroq(tester, 'groq');
+      await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+      fake.runtimeCheckFailuresRemaining = 1;
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      expect(skips, 0);
+      expect(ready, isNull);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      expect(ready?.runtimeReady, isTrue);
+      expect(skips, 0);
+      expect(fake.removedIds, isEmpty);
+      expect(fake.createCalls, hasLength(1));
+      expect(fake.setDefaultIds, ['inst-1']);
+    });
+
     // 1283 block 2: X while the Use save is still pending waits for it
     // instead of cleaning up underneath the write.
     testWidgets('review1283 gate X waits for a pending Use save', (

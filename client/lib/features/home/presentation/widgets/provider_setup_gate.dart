@@ -126,8 +126,8 @@ class _ProviderSetupGateState extends State<ProviderSetupGate> {
   }
 
   /// The last step's X (1283): the flow has already waited for any pending
-  /// save. Committed chat routes through readiness — ready to onReady,
-  /// anything else to the skip; unfinished setup skips as before.
+  /// save. A committed connection with no readiness answer stays on the
+  /// step for retry; unfinished setup still skips.
   Future<void> _onHeaderClose(bool committed) async {
     if (!committed) {
       await _onSkipPressed();
@@ -135,10 +135,10 @@ class _ProviderSetupGateState extends State<ProviderSetupGate> {
     }
     final verdict = await _completer.verify();
     if (!mounted) return;
-    if (verdict.outcome == FirstStartChatOutcome.ready) {
-      widget.onReady(verdict.readiness!);
-    } else {
+    if (verdict.outcome == FirstStartChatOutcome.notReady) {
       await _onSkipPressed();
+    } else {
+      _applyVerdict(verdict);
     }
   }
 
