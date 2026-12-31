@@ -61,6 +61,11 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
   void initState() {
     super.initState();
     _updateFlow.addListener(_onFlowChanged);
+    // An outcome the flow retained from before this page presented the
+    // device is history, not news: seed it as already synced so only
+    // outcomes completed from now on are applied. A run already in flight
+    // cleared its retained outcome when it started, so it still syncs.
+    _syncedOutcome = _updateFlow.lastOutcomeFor(widget.device.id);
     unawaited(_load());
   }
 
@@ -70,7 +75,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     if (oldWidget.device.id != widget.device.id) {
       _updateCheck = null;
       _runtimeStatus = null;
-      _syncedOutcome = null;
+      _syncedOutcome = _updateFlow.lastOutcomeFor(widget.device.id);
       unawaited(_load());
     }
   }
@@ -251,15 +256,16 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     final route = _coordinator.resolve(widget.device).scope;
     final updateBusy = _updateFlow.isRunningFor(widget.device.id);
     final updatePhase = _updateFlow.phaseFor(widget.device.id);
-    final statusText =
-        _runtimeStatus ??
-        (updateBusy
-            ? updatePhase == DeviceAgentUpdatePhase.applying
-                  ? 'Applying update…'
-                  : updatePhase == DeviceAgentUpdatePhase.checking
-                  ? l10n.checkingForUpdates
-                  : null
-            : null);
+    // While a run is active its phase text owns the status line; with no
+    // phase yet (dialog open on a cached check) the previous status stays.
+    final phaseStatusText = updateBusy
+        ? updatePhase == DeviceAgentUpdatePhase.applying
+              ? 'Applying update…'
+              : updatePhase == DeviceAgentUpdatePhase.checking
+              ? l10n.checkingForUpdates
+              : null
+        : null;
+    final statusText = phaseStatusText ?? _runtimeStatus;
     return PageFrame(
       title: widget.device.name,
       subtitle: l10n.deviceOverviewSubtitle,
