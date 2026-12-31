@@ -37,8 +37,8 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
     required List<Map<String, dynamic>> instances,
     this.templates = const [],
   }) : instances = [
-          for (final entry in instances) Map<String, dynamic>.from(entry),
-        ];
+         for (final entry in instances) Map<String, dynamic>.from(entry),
+       ];
 
   final List<Map<String, dynamic>> instances;
   final List<ProviderTemplateDto> templates;
@@ -52,6 +52,9 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
   int listCalls = 0;
   final List<String> resetCalls = [];
   bool failLoad = false;
+  bool failRename = false;
+  Completer<void>? authCancelGate;
+  final List<String> authCancelSessions = [];
   bool failUpdate = false;
   bool failAbility = false;
   bool failTest = false;
@@ -67,12 +70,23 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
     {'id': 'm2'},
   ];
 
-  Map<String, dynamic> _instance(String id) =>
-      instances.firstWhere((entry) => entry['id'] == id);
+  Map<String, dynamic> _instance(String id) => instances.firstWhere((entry) => entry['id'] == id);
 
   @override
-  Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async =>
-      templates;
+  Future<void> authCancel({required String sessionId, DeviceConfig? agent}) async {
+    authCancelSessions.add(sessionId);
+    final gate = authCancelGate;
+    if (gate != null) await gate.future;
+  }
+
+  @override
+  Future<AuthPollDto> authPoll({
+    required String sessionId,
+    DeviceConfig? agent,
+  }) async => const AuthPollDto(status: AuthPollStatus.pending);
+
+  @override
+  Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async => templates;
 
   @override
   Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
@@ -83,13 +97,12 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
   }
 
   @override
-  Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async =>
-      const ProviderReadinessDto(
-        hasProvider: true,
-        runtimeReady: true,
-        activeProvider: 'opencode-go',
-        activeModel: 'deepseek-v4.1-flash',
-      );
+  Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async => const ProviderReadinessDto(
+    hasProvider: true,
+    runtimeReady: true,
+    activeProvider: 'opencode-go',
+    activeModel: 'deepseek-v4.1-flash',
+  );
 
   @override
   Future<ProviderInstanceDto> renameInstance({
@@ -97,6 +110,7 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
     required String displayName,
     DeviceConfig? agent,
   }) async {
+    if (failRename) throw StateError('rename rejected');
     renameCalls.add(displayName);
     final row = _instance(providerInstanceId);
     row['display_name'] = displayName;
@@ -285,23 +299,22 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
   }) async {}
 
   @override
-  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async =>
-      ModelCacheSnapshotDto.fromJson({
-        'instances': [
-          for (final row in instances)
-            {
-              'id': row['id'],
-              'display_name': row['display_name'],
-              'default_model': row['default_model'],
-              'status': row['status'],
-              'is_default': row['is_default'] == true,
-              'cache_status': 'fetched',
-              'models': snapshotModels,
-            },
-        ],
-        'recent': const [],
-        'default_instance_id': null,
-      });
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async => ModelCacheSnapshotDto.fromJson({
+    'instances': [
+      for (final row in instances)
+        {
+          'id': row['id'],
+          'display_name': row['display_name'],
+          'default_model': row['default_model'],
+          'status': row['status'],
+          'is_default': row['is_default'] == true,
+          'cache_status': 'fetched',
+          'models': snapshotModels,
+        },
+    ],
+    'recent': const [],
+    'default_instance_id': null,
+  });
 
   @override
   Future<void> modelRecentRecord({
@@ -562,8 +575,7 @@ Future<void> _pump(WidgetTester tester, [int count = 4]) async {
 }
 
 void main() {
-  AppLocalizations l10nOf(WidgetTester tester) =>
-      AppLocalizations.of(tester.element(find.byType(ProviderManagePage)))!;
+  AppLocalizations l10nOf(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProviderManagePage)))!;
 
   testWidgets('Arabic Manage mirrors navigation and uses approved usage copy', (tester) async {
     await pumpManagePage(
@@ -589,8 +601,7 @@ void main() {
     expect(tester.widget<Switch>(toggle).activeThumbColor, Colors.white);
   });
 
-  testWidgets('key shape shows connection, usage rows, settings and actions',
-      (tester) async {
+  testWidgets('key shape shows connection, usage rows, settings and actions', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [_instanceJson()],
@@ -620,9 +631,7 @@ void main() {
       isTrue,
     );
     expect(
-      tester
-          .widget<Switch>(find.byKey(ProviderManageKeys.failoverSwitch))
-          .value,
+      tester.widget<Switch>(find.byKey(ProviderManageKeys.failoverSwitch)).value,
       isTrue,
     );
     expect(find.byKey(ProviderManageKeys.testButton), findsOneWidget);
@@ -639,20 +648,22 @@ void main() {
   testWidgets('transcription-only Manage hides every chat control', (
     tester,
   ) async {
-    final instance = _instanceJson(
-      id: 'dg',
-      name: 'Deepgram',
-      templateId: 'deepgram',
-      defaultModel: null,
-      isDefault: false,
-    )..['abilities'] = [
-      {
-        'ability': 'transcription',
-        'enabled': true,
-        'executable': false,
-        'wire': 'streaming',
-      },
-    ];
+    final instance =
+        _instanceJson(
+            id: 'dg',
+            name: 'Deepgram',
+            templateId: 'deepgram',
+            defaultModel: null,
+            isDefault: false,
+          )
+          ..['abilities'] = [
+            {
+              'ability': 'transcription',
+              'enabled': true,
+              'executable': false,
+              'wire': 'streaming',
+            },
+          ];
     await pumpManagePage(
       tester,
       providerId: 'dg',
@@ -670,9 +681,7 @@ void main() {
     expect(find.byKey(ProviderManageKeys.deleteButton), findsOneWidget);
   });
 
-  testWidgets(
-      'usage bars start and end at the same place for one to four windows',
-      (tester) async {
+  testWidgets('usage bars start and end at the same place for one to four windows', (tester) async {
     for (final count in [1, 2, 3, 4]) {
       await pumpManagePage(
         tester,
@@ -697,8 +706,7 @@ void main() {
     }
   });
 
-  testWidgets('account shape shows plan, e-mail, reconnect and reset credit',
-      (tester) async {
+  testWidgets('account shape shows plan, e-mail, reconnect and reset credit', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [
@@ -729,8 +737,7 @@ void main() {
     expect(find.byKey(ProviderManageKeys.reconnect), findsOneWidget);
     expect(find.byKey(ProviderManageKeys.keyButton), findsNothing);
     expect(find.text(l10n.providerManageNotUsedNow), findsOneWidget);
-    final resetButton =
-        find.byKey(const Key('provider_usage_panel_reset_chatgpt_0'));
+    final resetButton = find.byKey(const Key('provider_usage_panel_reset_chatgpt_0'));
     expect(resetButton, findsOneWidget);
     await tester.tap(resetButton);
     await _pump(tester);
@@ -775,8 +782,7 @@ void main() {
     expect(result.client.resetCalls, hasLength(1));
   });
 
-  testWidgets('address shape shows address, connection type and last failure',
-      (tester) async {
+  testWidgets('address shape shows address, connection type and last failure', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [
@@ -866,8 +872,7 @@ void main() {
     expect(result.client.addressCalls.last['credentialAction'], isNull);
   });
 
-  testWidgets('key dialog replaces key and removes only after confirmation',
-      (tester) async {
+  testWidgets('key dialog replaces key and removes only after confirmation', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [_instanceJson()],
@@ -908,8 +913,7 @@ void main() {
     expect(result.client.credentialCalls.last['action'], 'remove');
   });
 
-  testWidgets('chat switch writes ability and chat off on default asks first',
-      (tester) async {
+  testWidgets('chat switch writes ability and chat off on default asks first', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [
@@ -942,9 +946,7 @@ void main() {
     expect(find.text(l10n.providerManageNotUsedNow), findsOneWidget);
   });
 
-  testWidgets(
-      'chat off default can leave chat unassigned and non-default off toggles directly',
-      (tester) async {
+  testWidgets('chat off default can leave chat unassigned and non-default off toggles directly', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [
@@ -979,9 +981,7 @@ void main() {
     expect(second.client.abilityCalls.single['replacementInstanceId'], isNull);
   });
 
-  testWidgets(
-      'older Agent without abilities keeps chat disabled and page works',
-      (tester) async {
+  testWidgets('older Agent without abilities keeps chat disabled and page works', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [_instanceJson(hasAbilities: false)],
@@ -995,8 +995,7 @@ void main() {
     expect(result.client.abilityCalls, isEmpty);
   });
 
-  testWidgets('default model row opens picker and saves chosen model',
-      (tester) async {
+  testWidgets('default model row opens picker and saves chosen model', (tester) async {
     final result = await pumpManagePage(
       tester,
       instances: [_instanceJson()],
@@ -1008,9 +1007,11 @@ void main() {
       find.byKey(const Key('provider_manage_setup_dialog')),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(const Key('model_option_m2')));
+    await tester.tap(find.byKey(const Key('add_provider_done_model_row')));
+    await _pump(tester, 4);
+    await tester.tap(find.byKey(const Key('add_provider_model_option_m2')));
     await _pump(tester);
-    await tester.tap(find.byKey(const Key('confirm_model_button')));
+    await tester.tap(find.byKey(const Key('add_provider_done_button')));
     await _pump(tester, 10);
     expect(
       result.client.updateCalls.any((call) => call['defaultModel'] == 'm2'),
@@ -1019,23 +1020,18 @@ void main() {
     expect(find.text('m2'), findsOneWidget);
   });
 
-  testWidgets('failed setting save reverts to stored value and says why',
-      (tester) async {
+  testWidgets('failed setting save reverts to stored value and says why', (tester) async {
     final setup = await pumpManagePage(
       tester,
       instances: [_instanceJson()],
       size: const Size(402, 1400),
     );
     final client = setup.client..failUpdate = true;
-    final before = tester
-        .widget<Switch>(find.byKey(ProviderManageKeys.failoverSwitch))
-        .value;
+    final before = tester.widget<Switch>(find.byKey(ProviderManageKeys.failoverSwitch)).value;
     await tester.tap(find.byKey(ProviderManageKeys.failoverSwitch));
     await _pump(tester, 6);
     expect(
-      tester
-          .widget<Switch>(find.byKey(ProviderManageKeys.failoverSwitch))
-          .value,
+      tester.widget<Switch>(find.byKey(ProviderManageKeys.failoverSwitch)).value,
       before,
     );
     expect(find.byKey(ProviderManageKeys.saveError), findsOneWidget);
@@ -1058,9 +1054,7 @@ void main() {
     expect(find.byKey(ProviderManageKeys.saveError), findsOneWidget);
   });
 
-  testWidgets(
-      'Test keeps its verdict and refreshes the account from the list once',
-      (tester) async {
+  testWidgets('Test keeps its verdict and refreshes the account from the list once', (tester) async {
     final account = _instanceJson(
       templateId: 'openai-codex',
       authMethod: 'device_code',
@@ -1118,10 +1112,7 @@ void main() {
       l10n.providerDiscoveryNetwork,
     );
     expect(
-      tester
-          .widget<Text>(find.byKey(ProviderManageKeys.testFailure))
-          .style
-          ?.color,
+      tester.widget<Text>(find.byKey(ProviderManageKeys.testFailure)).style?.color,
       manageWarningColor(
         tester.element(find.byKey(ProviderManageKeys.testFailure)),
       ),
@@ -1138,8 +1129,7 @@ void main() {
     expect(find.text(l10n.providerManageTestFailed), findsOneWidget);
   });
 
-  testWidgets('delete asks first, warns when default and removes on confirm',
-      (tester) async {
+  testWidgets('delete asks first, warns when default and removes on confirm', (tester) async {
     final setup = await pumpManagePage(
       tester,
       instances: [
@@ -1199,13 +1189,107 @@ void main() {
     expect(find.text('Renamed Go'), findsOneWidget);
   });
 
-  testWidgets('loading and load failure offer retry and keep the header',
-      (tester) async {
+  // 1283 block 3: dismissing a running relink with a slow Agent cancels
+  // exactly that session once and waits; the two accounts keep their
+  // order and default, and nothing is deleted.
+  testWidgets('review1283 relink X waits for a slow cancel and keeps both accounts', (tester) async {
+    final setup = await pumpManagePage(
+      tester,
+      instances: [
+        _instanceJson(
+          id: 'a1',
+          name: 'ChatGPT A',
+          templateId: 'openai-codex',
+          authMethod: 'device_code',
+          baseUrl: null,
+          defaultModel: 'gpt-6.2-sol',
+          isDefault: true,
+          chatEnabled: false,
+          accountLabel: 'a@example.com',
+        ),
+        _instanceJson(
+          id: 'a2',
+          name: 'ChatGPT B',
+          templateId: 'openai-codex',
+          authMethod: 'device_code',
+          baseUrl: null,
+          defaultModel: 'gpt-6.2-sol',
+          isDefault: false,
+          chatEnabled: false,
+          accountLabel: 'b@example.com',
+        ),
+      ],
+      providerId: 'a1',
+      size: const Size(402, 1400),
+    );
+    await tester.ensureVisible(find.byKey(ProviderManageKeys.reconnect));
+    await tester.tap(find.byKey(ProviderManageKeys.reconnect));
+    await _pump(tester, 10);
+    expect(find.byKey(const Key('provider_manage_setup_dialog')), findsOneWidget);
+    // An outside tap must not dismiss a running relink.
+    await tester.tapAt(const Offset(10, 10));
+    await _pump(tester, 4);
+    expect(find.byKey(const Key('provider_manage_setup_dialog')), findsOneWidget);
+    expect(setup.client.authCancelSessions, isEmpty);
+
+    final cancelGate = Completer<void>();
+    setup.client.authCancelGate = cancelGate;
+    await tester.tap(find.byKey(const Key('provider_manage_setup_close')));
+    await _pump(tester, 6);
+    // The route stays until the cancellation answers; the cubit is
+    // closed by the page only after the route returns.
+    expect(find.byKey(const Key('provider_manage_setup_dialog')), findsOneWidget);
+    expect(setup.client.authCancelSessions, ['s-cell']);
+    cancelGate.complete();
+    await _pump(tester, 10);
+    expect(find.byKey(const Key('provider_manage_setup_dialog')), findsNothing);
+    await _pump(tester, 6);
+    expect(setup.client.authCancelSessions, ['s-cell']);
+    expect(setup.client.removed, isEmpty);
+    expect(
+      setup.client.instances.map((entry) => entry['id']).toList(),
+      ['a1', 'a2'],
+    );
+    expect(setup.client.instances.first['is_default'], isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  // 1283 replacements 9+10 joined: a failed rename leaves the composer's
+  // names untouched, and deleting the last connection clears them.
+  testWidgets('review1283 failed rename keeps names; deleting last clears them', (tester) async {
+    final setup = await pumpManagePage(
+      tester,
+      instances: [_instanceJson(isDefault: true)],
+      size: const Size(402, 1400),
+    );
+    await setup.usage.ensureProviderDisplayNames(agent: _device);
+    final key = _device.canonicalDeviceKey;
+    expect(setup.usage.state.displayNamesFor(key), {'go': 'OpenCode Go'});
+
+    setup.client.failRename = true;
+    await tester.tap(find.byKey(ProviderManageKeys.rename));
+    await _pump(tester);
+    await tester.enterText(
+      find.byKey(const Key('provider_manage_rename_field')),
+      'Renamed Go',
+    );
+    await tester.tap(find.byKey(const Key('provider_manage_rename_save')));
+    await _pump(tester, 8);
+    expect(setup.usage.state.displayNamesFor(key), {'go': 'OpenCode Go'});
+
+    await tester.tap(find.byKey(ProviderManageKeys.deleteButton));
+    await _pump(tester);
+    await tester.tap(find.byKey(ProviderManageKeys.deleteConfirm));
+    await _pump(tester, 8);
+    expect(setup.client.removed, ['go']);
+    expect(setup.usage.state.displayNamesFor(key), isEmpty);
+  });
+
+  testWidgets('loading and load failure offer retry and keep the header', (tester) async {
     tester.view.physicalSize = const Size(402, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    final client = _FakeManageClient(instances: [_instanceJson()])
-      ..failLoad = true;
+    final client = _FakeManageClient(instances: [_instanceJson()])..failLoad = true;
     final usage = ProviderUsageCubit(client: client, localDeviceId: _device.id);
     addTearDown(usage.close);
     await pumpTestApp(
@@ -1229,8 +1313,7 @@ void main() {
     expect(find.byKey(ProviderManageKeys.connectionCard), findsOneWidget);
   });
 
-  testWidgets('every shape fits at 360, 390, 402 and desktop in en and ar',
-      (tester) async {
+  testWidgets('every shape fits at 360, 390, 402 and desktop in en and ar', (tester) async {
     for (final locale in const [Locale('en'), Locale('ar')]) {
       for (final size in const [
         Size(360, 1500),
@@ -1293,9 +1376,9 @@ void main() {
     }
   });
 
-  testWidgets(
-      'address editor, key, rename, delete and replacement dialogs fit at phone and desktop sizes',
-      (tester) async {
+  testWidgets('address editor, key, rename, delete and replacement dialogs fit at phone and desktop sizes', (
+    tester,
+  ) async {
     for (final locale in const [Locale('en'), Locale('ar')]) {
       for (final size in const [
         Size(360, 900),
@@ -1392,9 +1475,7 @@ void main() {
     }
   });
 
-  testWidgets(
-      'an older Agent without the announcement offers no address edit',
-      (tester) async {
+  testWidgets('an older Agent without the announcement offers no address edit', (tester) async {
     // Legacy handler shape: a templates payload with no capability flag.
     final legacyTemplates = [
       ProviderTemplateDto.fromJson({
@@ -1450,9 +1531,7 @@ void main() {
     expect(result.client.updateCalls, isEmpty);
   });
 
-  testWidgets(
-      'chat replacement offers only ready providers and a refusal keeps the old default',
-      (tester) async {
+  testWidgets('chat replacement offers only ready providers and a refusal keeps the old default', (tester) async {
     final setup = await pumpManagePage(
       tester,
       instances: [
@@ -1501,9 +1580,7 @@ void main() {
     expect(find.byKey(ProviderManageKeys.saveError), findsOneWidget);
   });
 
-  testWidgets(
-      'chat replacement with none ready warns and leaves chat unassigned',
-      (tester) async {
+  testWidgets('chat replacement with none ready warns and leaves chat unassigned', (tester) async {
     final setup = await pumpManagePage(
       tester,
       instances: [
@@ -1536,9 +1613,7 @@ void main() {
     expect(find.text(l10n.providerManageChatUnassigned), findsOneWidget);
   });
 
-  testWidgets(
-      'chat replacement is not offered for a ready row the runtime cannot run',
-      (tester) async {
+  testWidgets('chat replacement is not offered for a ready row the runtime cannot run', (tester) async {
     await pumpManagePage(
       tester,
       instances: [
@@ -1586,8 +1661,7 @@ void main() {
     expect(find.text(l10n.providerManageChatUnassigned), findsOneWidget);
   });
 
-  testWidgets('deleting the only provider says no provider remains',
-      (tester) async {
+  testWidgets('deleting the only provider says no provider remains', (tester) async {
     await pumpManagePage(
       tester,
       instances: [_instanceJson(isDefault: false)],

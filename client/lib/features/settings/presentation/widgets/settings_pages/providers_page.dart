@@ -217,7 +217,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final cubit = ProviderSetupCubit(
       client: client,
       agent: device,
-      showReadyState: false,
       addFlow: true,
     );
     try {

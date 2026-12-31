@@ -31,3 +31,9 @@ e93f47c3892bfc101787116f3d03c893a35c5c4d:agent/test/interfaces/platforms/sanad_g
 # Made-up key value in the first version of the secret record summary test; the
 # current version uses plain words that the scan does not take for keys.
 4d8d1ca99ac8f56f35a70d08a418c5661d73b205:agent/test/core/provider_runtime/secret_record_test.dart:generic-api-key:164
+
+# Made-up key values in the first version of the provider setup cubit tests; the
+# current version uses plain words that the scan does not take for keys.
+d2c4abf65eae75e5eed8579baed4d018155a3010:client/test/unit/bloc/provider_setup_cubit_test.dart:generic-api-key:1615
+d2c4abf65eae75e5eed8579baed4d018155a3010:client/test/unit/bloc/provider_setup_cubit_test.dart:generic-api-key:1656
+d2c4abf65eae75e5eed8579baed4d018155a3010:client/test/unit/bloc/provider_setup_cubit_test.dart:generic-api-key:1692

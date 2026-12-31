@@ -10,12 +10,10 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_instan
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_test_notice.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_usage_panel.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -107,9 +105,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
       } catch (_) {
         templates = const [];
       }
-      final match = instances
-          .where((candidate) => candidate.id == widget.providerId)
-          .firstOrNull;
+      final match = instances.where((candidate) => candidate.id == widget.providerId).firstOrNull;
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -139,9 +135,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
   Future<void> _refreshInstance({ProviderInstanceDto? fallback}) async {
     try {
       final instances = await _client.listInstances(agent: widget.device);
-      final match = instances
-          .where((candidate) => candidate.id == widget.providerId)
-          .firstOrNull;
+      final match = instances.where((candidate) => candidate.id == widget.providerId).firstOrNull;
       if (!mounted) return;
       setState(() {
         _instances = instances;
@@ -194,8 +188,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     }
     return ProviderInstanceDto.fromJson({
       ...updated.toJson(),
-      if (previous.credential != null)
-        'credential': previous.credential!.toJson(),
+      if (previous.credential != null) 'credential': previous.credential!.toJson(),
     });
   }
 
@@ -260,8 +253,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
   }
 
   bool get _canEditAddressTogether =>
-      _templates.isNotEmpty &&
-      _templates.every((t) => t.supportsCombinedAddressCredentialUpdate);
+      _templates.isNotEmpty && _templates.every((t) => t.supportsCombinedAddressCredentialUpdate);
 
   Future<void> _editAddress() async {
     final instance = _instance;
@@ -286,9 +278,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
         providerInstanceId: instance.id,
         baseUrl: result.baseUrl.trim(),
         apiKey: result.apiKey,
-        credentialAction: result.removeKey
-            ? 'remove'
-            : (result.apiKey != null ? 'replace' : null),
+        credentialAction: result.removeKey ? 'remove' : (result.apiKey != null ? 'replace' : null),
         agent: widget.device,
       );
       if (!mounted) return;
@@ -317,10 +307,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     if (!value && instance.isDefault) {
       final choices = _instances
           .where(
-            (other) =>
-                other.id != instance.id &&
-                other.chatEnabled &&
-                other.runtimeReady,
+            (other) => other.id != instance.id && other.chatEnabled && other.runtimeReady,
           )
           .toList(growable: false);
       final choice = await showChatReplacementDialog(
@@ -361,9 +348,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
         _chatUnassigned = result.chatUnassigned;
       });
       final projected = result.instance;
-      final fallback = projected == null
-          ? null
-          : _withCredential(projected, instance);
+      final fallback = projected == null ? null : _withCredential(projected, instance);
       await _refreshInstance(fallback: fallback);
     } catch (error) {
       if (mounted) {
@@ -508,20 +493,17 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final cubit = ProviderSetupCubit(
       client: _client,
       agent: widget.device,
-      showReadyState: false,
     );
     try {
       await cubit.load();
-      final latest = cubit.state.instances
-          .where((candidate) => candidate.id == instance.id)
-          .firstOrNull;
+      final latest = cubit.state.instances.where((candidate) => candidate.id == instance.id).firstOrNull;
       if (latest == null) {
         throw StateError('Provider instance not found.');
       }
       cubit.selectInstanceForEdit(latest);
       await cubit.changeSelectedInstanceModel();
       if (!mounted) return;
-      await _showSetupDialog(cubit, closeOnInstancesList: true);
+      await showProviderModelDialog(context, cubit, fallbackInstances: _instances);
     } catch (error) {
       if (mounted) setState(() => _actionError = _saveErrorText(error));
     } finally {
@@ -538,18 +520,14 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final cubit = ProviderSetupCubit(
       client: _client,
       agent: widget.device,
-      showReadyState: false,
     );
     try {
       await cubit.load();
-      final latest = cubit.state.instances
-          .where((candidate) => candidate.id == instance.id)
-          .firstOrNull ??
-          instance;
+      final latest = cubit.state.instances.where((candidate) => candidate.id == instance.id).firstOrNull ?? instance;
       cubit.selectInstanceForEdit(latest);
       await cubit.reconnectInstance(latest);
       if (!mounted) return;
-      await _showSetupDialog(cubit, closeOnInstancesList: true);
+      await showProviderRelinkDialog(context, cubit);
     } catch (error) {
       if (mounted) setState(() => _actionError = _saveErrorText(error));
     } finally {
@@ -566,8 +544,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final after = _instance;
     if (after != null &&
         after.status == 'ready' &&
-        (before.status != 'ready' ||
-            after.credentialRevision != before.credentialRevision)) {
+        (before.status != 'ready' || after.credentialRevision != before.credentialRevision)) {
       _usageCubit.invalidateInstance(
         agent: widget.device,
         instanceId: widget.providerId,
@@ -581,64 +558,6 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     }
   }
 
-  Future<void> _showSetupDialog(
-    ProviderSetupCubit cubit, {
-    required bool closeOnInstancesList,
-  }) {
-    return showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        final l10n = AppLocalizations.of(dialogContext)!;
-        return Dialog(
-          key: const Key('provider_manage_setup_dialog'),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: IconButton(
-                      key: const Key('provider_manage_setup_close'),
-                      tooltip: l10n.close,
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(dialogContext),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: BlocListener<ProviderSetupCubit, ProviderSetupState>(
-                      bloc: cubit,
-                      listenWhen: (previous, next) =>
-                          closeOnInstancesList &&
-                          previous.status != next.status &&
-                          next.status == ProviderSetupStatus.instancesList,
-                      listener: (_, _) {
-                        if (Navigator.of(dialogContext).canPop()) {
-                          Navigator.pop(dialogContext);
-                        }
-                      },
-                      child: ProviderSetupFlow(
-                        device: widget.device,
-                        showReadyState: false,
-                        autoLoad: false,
-                        cubit: cubit,
-                        client: _client,
-                        usageCubit: _usageCubit,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   bool _isAccount(ProviderInstanceDto instance) {
     return instance.authMethod == 'device_code' ||
         instance.authMethod == 'loopback' ||
@@ -650,15 +569,11 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
       return true;
     }
     for (final template in _templates) {
-      if (template.name == instance.templateId ||
-          template.aliases.contains(instance.templateId)) {
-        return template.authFlow == 'custom_endpoint' ||
-            template.apiKeyRequirement == 'optional';
+      if (template.name == instance.templateId || template.aliases.contains(instance.templateId)) {
+        return template.authFlow == 'custom_endpoint' || template.apiKeyRequirement == 'optional';
       }
     }
-    return instance.templateId == 'ollama' ||
-        instance.templateId == 'lmstudio' ||
-        instance.templateId == 'llama.cpp';
+    return instance.templateId == 'ollama' || instance.templateId == 'lmstudio' || instance.templateId == 'llama.cpp';
   }
 
   @override
@@ -678,9 +593,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   ManageHeader(
-                    title: _instance?.displayName ??
-                        widget.initialName ??
-                        '',
+                    title: _instance?.displayName ?? widget.initialName ?? '',
                     onBack: () => Navigator.of(context).pop(true),
                     onRename: _rename,
                     renameEnabled: _instance != null,
@@ -742,24 +655,16 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final account = _isAccount(instance);
     final addressShape = _isAddressShape(instance);
     final ready = instance.status == 'ready';
-    final planName = usageState
-        .entry(widget.device.id, widget.providerId)
-        ?.result
-        ?.snapshot
-        ?.planName;
+    final planName = usageState.entry(widget.device.id, widget.providerId)?.result?.snapshot?.planName;
     final statusTitle = ready
         ? (account && planName != null && planName.isNotEmpty
-            ? l10n.providerManageConnectedPlan(planName)
-            : l10n.modelsStateConnected)
-        : (instance.status == 'needs_auth'
-            ? l10n.modelsStateSignIn
-            : l10n.modelsStateNotConnected);
+              ? l10n.providerManageConnectedPlan(planName)
+              : l10n.modelsStateConnected)
+        : (instance.status == 'needs_auth' ? l10n.modelsStateSignIn : l10n.modelsStateNotConnected);
     final String statusDetail;
     if (ready) {
       statusDetail = account
-          ? (instance.credential?.accountLabel ??
-              instance.credential?.accountName ??
-              '')
+          ? (instance.credential?.accountLabel ?? instance.credential?.accountName ?? '')
           : l10n.providerManageKeyStored;
     } else if (instance.discoveryError != null) {
       statusDetail = ProviderDiscoveryNotice.messageForFailure(
@@ -771,8 +676,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
           ? l10n.providerUsageAuthRequired
           : l10n.providerManageLastCheckFailed;
     }
-    final showFailureNote = instance.discoveryError != null ||
-        instance.modelCache?.isUnverifiedFallback == true;
+    final showFailureNote = instance.discoveryError != null || instance.modelCache?.isUnverifiedFallback == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -788,8 +692,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
           onEditAddress: _editAddress,
           savingAddress: _savingAddress,
           canEditAddress: _canEditAddressTogether,
-          addressEditUnavailableReason:
-              l10n.providerManageAddressEditUnavailable,
+          addressEditUnavailableReason: l10n.providerManageAddressEditUnavailable,
         ),
         if (showFailureNote)
           Padding(

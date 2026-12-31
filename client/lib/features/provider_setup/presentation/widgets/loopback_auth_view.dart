@@ -12,7 +12,11 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class LoopbackAuthView extends StatelessWidget {
-  const LoopbackAuthView({super.key});
+  const LoopbackAuthView({super.key, this.onClose});
+
+  /// Task 1282 relink host: Back and Cancel close the host dialog instead
+  /// of navigating a setup flow that no longer surrounds this view.
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -70,13 +74,12 @@ class LoopbackAuthView extends StatelessWidget {
           footer: Row(
             children: [
               TextButton(
-                onPressed: () =>
-                    context.read<ProviderSetupCubit>().backToProviderDetails(),
+                onPressed: onClose ?? () => context.read<ProviderSetupCubit>().backToProviderDetails(),
                 child: Text(l10n.providerSetupBack),
               ),
               const Spacer(),
               TextButton.icon(
-                onPressed: () => _cancel(context),
+                onPressed: onClose ?? () => _cancel(context),
                 icon: const Icon(Icons.close),
                 label: Text(l10n.cancel),
               ),

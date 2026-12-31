@@ -16,6 +16,18 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/screens/onboarding_setup_screen.dart';
+import 'package:sanad_client/features/home/presentation/widgets/provider_setup_gate.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:toastification/toastification.dart';
@@ -37,12 +49,18 @@ class _AddFakeClient extends ProviderSetupClient {
   final List<String> setDefaultIds = [];
   final List<String> authStartTemplateIds = [];
   final List<String> authCancelSessions = [];
+
+  /// Task 1282 first-start hosts: readiness follows the fake's default
+  /// chat instance, so Done (or Use) is what turns it ready.
+  bool runtimeReadyFromInstances = false;
+  int runtimeCheckFailuresRemaining = 0;
   Object? templatesError;
   Completer<void>? templatesGate;
   Completer<void>? createGate;
   Completer<void>? testGate;
   Completer<void>? authStartGate;
   Completer<void>? setDefaultGate;
+  bool setDefaultFails = false;
   Completer<void>? credentialGate;
   bool credentialFails = false;
   final List<String> credentialWriteReturns = [];
@@ -66,8 +84,22 @@ class _AddFakeClient extends ProviderSetupClient {
       const ProviderReadinessDto(hasProvider: false, runtimeReady: false);
 
   @override
-  Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async =>
-      const ProviderReadinessDto(hasProvider: false, runtimeReady: false);
+  Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async {
+    if (runtimeCheckFailuresRemaining > 0) {
+      runtimeCheckFailuresRemaining--;
+      throw StateError('connection dropped');
+    }
+    if (!runtimeReadyFromInstances) {
+      return const ProviderReadinessDto(hasProvider: false, runtimeReady: false);
+    }
+    final ready = instances.where((i) => i.isDefault && i.status == 'ready' && i.chatEnabled).firstOrNull;
+    return ProviderReadinessDto(
+      hasProvider: instances.isNotEmpty,
+      runtimeReady: ready != null,
+      activeProvider: ready?.id,
+      activeModel: ready?.defaultModel,
+    );
+  }
 
   @override
   Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async {
@@ -127,15 +159,27 @@ class _AddFakeClient extends ProviderSetupClient {
       configRevision: 1,
       credentialRevision: 1,
       allowAutoFailover: allowAutoFailover ?? true,
-      abilities: [
-        for (final entry in (abilities ?? const {'chat': true}).entries)
-          ProviderAbilityStateDto(
-            ability: entry.key,
-            enabled: entry.value,
-            executable: true,
-            wire: 'chat_completions',
-          ),
-      ],
+      abilities: abilities != null
+          ? [
+              for (final entry in abilities.entries)
+                ProviderAbilityStateDto(
+                  ability: entry.key,
+                  enabled: entry.value,
+                  executable: true,
+                  wire: 'chat_completions',
+                ),
+            ]
+          : [
+              for (final declared
+                  in templates.where((t) => t.name == templateId).firstOrNull?.abilities ??
+                      const <ProviderAbilityDeclarationDto>[])
+                ProviderAbilityStateDto(
+                  ability: declared.ability,
+                  enabled: true,
+                  executable: declared.executable,
+                  wire: declared.wire,
+                ),
+            ],
     );
     instances.add(instance);
     return instance;
@@ -206,6 +250,7 @@ class _AddFakeClient extends ProviderSetupClient {
     setDefaultIds.add(providerInstanceId);
     final gate = setDefaultGate;
     if (gate != null) await gate.future;
+    if (setDefaultFails) throw StateError('set default failed');
     for (var i = 0; i < instances.length; i++) {
       instances[i] = _copy(
         instances[i],
@@ -518,13 +563,14 @@ ProviderInstanceDto _instance({
   required String templateId,
   required String displayName,
   bool isDefault = false,
+  String status = 'ready',
 }) => ProviderInstanceDto(
   id: id,
   templateId: templateId,
   displayName: displayName,
   protocol: 'openai_compatible',
   authMethod: 'api_key',
-  status: 'ready',
+  status: status,
   isDefault: isDefault,
   configRevision: 1,
   credentialRevision: 1,
@@ -561,8 +607,7 @@ Future<void> _openSheet(
   ThemeData? theme,
   bool closeCubitOnDismiss = false,
   bool supportsDictationSourceSelection = false,
-  Future<bool> Function(String providerInstanceId, String mode)?
-  onUseTranscriptionSource,
+  Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource,
 }) async {
   tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
@@ -571,7 +616,6 @@ Future<void> _openSheet(
   final cubit = ProviderSetupCubit(
     client: fake,
     agent: _device(),
-    showReadyState: false,
     addFlow: true,
   );
   addTearDown(() async {
@@ -595,8 +639,7 @@ Future<void> _openSheet(
                     cubit: cubit,
                     deviceName: 'Mac',
                     tasks: tasks,
-                    supportsDictationSourceSelection:
-                        supportsDictationSourceSelection,
+                    supportsDictationSourceSelection: supportsDictationSourceSelection,
                     onUseTranscriptionSource: onUseTranscriptionSource,
                   );
                 } finally {
@@ -629,6 +672,67 @@ Future<void> _openPick(WidgetTester tester, String templateName) async {
   await tester.pump();
   await tester.tap(row);
   await _wait(tester);
+}
+
+// Task 1282 first-start hosts: minimal cubits for the real onboarding
+// screen, mirroring delayed_readiness_startup_test.
+class _FirstStartAuthCubit extends Fake implements AuthCubit {
+  final _controller = StreamController<AuthState>.broadcast();
+  final AuthState _state = AuthUnauthenticated();
+
+  @override
+  AuthState get state => _state;
+
+  @override
+  Stream<AuthState> get stream => _controller.stream;
+}
+
+class _FirstStartGatewayCubit extends Fake implements GatewayConnectionCubit {
+  final _controller = StreamController<GatewayConnectionStatus>.broadcast();
+  GatewayConnectionStatus _state = const GatewayConnectionStatus(
+    localGateway: LocalGatewayStatus.connected,
+    sanadGateway: SanadGatewayStatus.disconnected,
+    isDesktop: true,
+    actions: [],
+    recommendedRoute: '/onboarding',
+  );
+
+  @override
+  GatewayConnectionStatus get state => _state;
+
+  @override
+  Stream<GatewayConnectionStatus> get stream => _controller.stream;
+
+  @override
+  void emit(GatewayConnectionStatus status) {
+    _state = status;
+    _controller.add(status);
+  }
+}
+
+class _FirstStartDeviceCubit extends Fake implements DeviceCubit {
+  final _controller = StreamController<DeviceState>.broadcast();
+  DeviceState _state = const DeviceNoActive();
+
+  @override
+  DeviceState get state => _state;
+
+  @override
+  Stream<DeviceState> get stream => _controller.stream;
+
+  @override
+  void emit(DeviceState state) {
+    _state = state;
+    _controller.add(state);
+  }
+
+  @override
+  Future<List<DeviceConfig>> fetchAgents() async => const [];
+}
+
+class _FirstStartCoordinator extends Fake implements DeviceConnectionCoordinator {
+  @override
+  String get expectedVersion => '1.0.0';
 }
 
 void main() {
@@ -777,7 +881,13 @@ void main() {
         ),
       ],
     );
-    await _openSheet(tester, fake: fake);
+    await _openSheet(
+      tester,
+      fake: fake,
+      tasks: [
+        _task('chat', providerId: 'default', providerName: 'OpenRouter', model: 'm-now'),
+      ],
+    );
     await _openPick(tester, 'groq');
     expect(find.text('API Key'), findsOneWidget);
     await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
@@ -1268,7 +1378,9 @@ void main() {
     expect(fake.secrets, isEmpty);
   });
 
-  testWidgets('Back during a failing gated credential write leaves at once; delete follows the failure', (tester) async {
+  testWidgets('Back during a failing gated credential write leaves at once; delete follows the failure', (
+    tester,
+  ) async {
     final fake = _AddFakeClient()..credentialFails = true;
     await _openSheet(tester, fake: fake);
     await _openPick(tester, 'groq');
@@ -1745,6 +1857,484 @@ void main() {
       expect(sent, ['inst-1:streaming']);
       expect(fake.removedIds, isEmpty);
       expect(fake.instances.any((i) => i.templateId == 'deepgram'), isTrue);
+    });
+  });
+
+  // Task 1282: first start reuses these steps inline. Desktop onboarding
+  // reaches them only after the same runtime check as before, and leaves
+  // only once a chat provider is ready; the phone remote-device gate is
+  // the same host over Home.
+  group('first start hosts (1282)', () {
+    Future<_FirstStartGatewayCubit> pumpOnboarding(
+      WidgetTester tester,
+      _AddFakeClient fake,
+    ) async {
+      final gateway = _FirstStartGatewayCubit();
+      await getIt.reset();
+      getIt.registerSingleton<ProviderSetupClient>(fake);
+      getIt.registerSingleton<DeviceConnectionCoordinator>(
+        _FirstStartCoordinator(),
+      );
+      addTearDown(getIt.reset);
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final router = GoRouter(
+        initialLocation: '/onboarding',
+        routes: [
+          GoRoute(
+            path: '/onboarding',
+            builder: (_, _) => const OnboardingSetupScreen(),
+          ),
+          GoRoute(
+            path: '/home',
+            builder: (_, _) => const Scaffold(body: Text('HOME')),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider<AuthCubit>.value(value: _FirstStartAuthCubit()),
+            BlocProvider<GatewayConnectionCubit>.value(value: gateway),
+            BlocProvider<DeviceCubit>.value(value: _FirstStartDeviceCubit()),
+          ],
+          child: MaterialApp.router(
+            theme: AppThemes.dark,
+            routerConfig: router,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: const [Locale('en'), Locale('ar')],
+          ),
+        ),
+      );
+      await _wait(tester, steps: 20);
+      return gateway;
+    }
+
+    Future<({_FirstStartDeviceCubit device, _FirstStartGatewayCubit gateway})> pumpGate(
+      WidgetTester tester,
+      _AddFakeClient fake, {
+      required ValueChanged<ProviderReadinessDto> onReady,
+      required VoidCallback onSkip,
+    }) async {
+      final deviceCubit = _FirstStartDeviceCubit();
+      final gatewayCubit = _FirstStartGatewayCubit();
+      await getIt.reset();
+      getIt.registerSingleton<ProviderSetupClient>(fake);
+      addTearDown(getIt.reset);
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider<DeviceCubit>.value(value: deviceCubit),
+            BlocProvider<GatewayConnectionCubit>.value(value: gatewayCubit),
+          ],
+          child: MaterialApp(
+            theme: AppThemes.dark,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: const [Locale('en'), Locale('ar')],
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  ProviderSetupGate(
+                    device: DeviceConfig(id: 'phone-device', name: 'Pixel'),
+                    onReady: onReady,
+                    onSkip: onSkip,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await _wait(tester, steps: 20);
+      return (device: deviceCubit, gateway: gatewayCubit);
+    }
+
+    Future<void> connectGroq(WidgetTester tester, String template) async {
+      await _openPick(tester, template);
+      await tester.enterText(
+        find.byKey(const Key('add_provider_api_key_field')),
+        'good-key',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    }
+
+    testWidgets('desktop first start ends at home only when chat is ready', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      await pumpOnboarding(tester, fake);
+      expect(find.byType(AddProviderFlow), findsOneWidget);
+      expect(find.text('HOME'), findsNothing);
+      await connectGroq(tester, 'groq');
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(find.text('HOME'), findsOneWidget);
+    });
+
+    testWidgets('transcription-only Done does not end desktop first start', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      await pumpOnboarding(tester, fake);
+      await connectGroq(tester, 'deepgram');
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(find.text('HOME'), findsNothing);
+      expect(find.byType(OnboardingSetupScreen), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    });
+
+    testWidgets('closing the steps at first start restarts them, never home', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      await pumpOnboarding(tester, fake);
+      // The pick step has no close on desktop (1282 review); closing from
+      // the connect step restarts the steps at pick, never home.
+      await _openPick(tester, 'groq');
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      await _wait(tester, steps: 30);
+      expect(find.text('HOME'), findsNothing);
+      expect(find.byType(OnboardingSetupScreen), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    });
+
+    testWidgets('phone remote-device gate ends only when chat is ready', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      ProviderReadinessDto? ready;
+      await pumpGate(
+        tester,
+        fake,
+        onReady: (value) => ready = value,
+        onSkip: () {},
+      );
+      expect(find.byType(AddProviderFlow), findsOneWidget);
+      await connectGroq(tester, 'groq');
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(ready?.runtimeReady, isTrue);
+    });
+
+    // Moved from provider_setup_flow_test (1282): the suggested unique
+    // name and the duplicate block now live in the connect step.
+    testWidgets('connect step suggests a unique name and blocks duplicates', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [_instance(id: 'g1', templateId: 'groq', displayName: 'Groq')],
+      );
+      await _openSheet(tester, fake: fake);
+      await _openPick(tester, 'groq');
+      expect(
+        tester.widget<TextField>(find.byKey(const Key('add_provider_name_field'))).controller?.text,
+        'Groq 2',
+      );
+      await tester.enterText(
+        find.byKey(const Key('add_provider_name_field')),
+        'Groq',
+      );
+      await tester.enterText(
+        find.byKey(const Key('add_provider_api_key_field')),
+        'good-key',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+      expect(find.text('This display name is already in use'), findsOneWidget);
+      expect(fake.createCalls, isEmpty);
+    });
+
+    testWidgets('transcription-only Done does not end the phone gate', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      ProviderReadinessDto? ready;
+      await pumpGate(
+        tester,
+        fake,
+        onReady: (value) => ready = value,
+        onSkip: () {},
+      );
+      await connectGroq(tester, 'deepgram');
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(ready, isNull);
+      expect(find.byKey(const Key('provider_setup_gate')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    });
+
+    // 1282 review point 1: with no chat model chosen yet, Done takes the
+    // shown model for chat through the Use call (one assign send).
+    testWidgets('review1282 Done without Use takes chat when none is chosen', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [
+          _instance(
+            id: 'old',
+            templateId: 'openrouter',
+            displayName: 'Old',
+            isDefault: true,
+            status: 'error',
+          ),
+        ],
+      )..runtimeReadyFromInstances = true;
+      await pumpOnboarding(tester, fake);
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      expect(find.text('Now: Not chosen yet'), findsOneWidget);
+      expect(find.text('Nothing changes unless you press.'), findsNothing);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(fake.setDefaultIds, ['inst-1']);
+      expect(find.text('HOME'), findsOneWidget);
+    });
+
+    // 1282 review point 1: a failed assign on Done stays on the last step
+    // with the error visible so Done can be pressed again.
+    testWidgets('review1282 Done assign failure stays on the last step', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()
+        ..runtimeReadyFromInstances = true
+        ..setDefaultFails = true;
+      await pumpOnboarding(tester, fake);
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(find.byKey(const Key('add_provider_done_button')), findsOneWidget);
+      expect(find.text('Could not save the provider. Try again.'), findsOneWidget);
+      expect(find.text('HOME'), findsNothing);
+    });
+
+    // 1282 review point 1: when a chat model is already chosen elsewhere,
+    // Done keeps the approved behavior — note shown, no assign send.
+    testWidgets('review1282 Done keeps approved behavior when chat chosen', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [
+          _instance(
+            id: 'default',
+            templateId: 'openrouter',
+            displayName: 'OpenRouter',
+            isDefault: true,
+          ),
+        ],
+      );
+      await _openSheet(
+        tester,
+        fake: fake,
+        tasks: [
+          _task('chat', providerId: 'default', providerName: 'OpenRouter', model: 'm-now'),
+        ],
+      );
+      await _openPick(tester, 'groq');
+      await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+      await _wait(tester, steps: 20);
+      expect(find.text('Nothing changes unless you press.'), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 20);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fake.setDefaultIds, isEmpty);
+      expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    });
+
+    // 1282 review point 2: on the pick step the gate owns the only header
+    // and the only close (its skip); the flow shows no second title.
+    testWidgets('review1282 gate pick step has one title and one close', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      await pumpGate(tester, fake, onReady: (_) {}, onSkip: () {});
+      expect(find.byType(AddProviderFlow), findsOneWidget);
+      expect(find.text('Provider setup required'), findsOneWidget);
+      expect(find.text('Add provider'), findsNothing);
+      expect(find.byKey(const Key('provider_setup_gate_close')), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+    });
+
+    // 1282 review point 2: on later steps only the step header shows (back
+    // arrow + its close), and that close is the gate skip.
+    testWidgets('review1282 gate later steps show only the step header', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      var skips = 0;
+      await pumpGate(tester, fake, onReady: (_) {}, onSkip: () => skips++);
+      await _openPick(tester, 'groq');
+      expect(find.text('Provider setup required'), findsNothing);
+      expect(find.byKey(const Key('provider_setup_gate_close')), findsNothing);
+      expect(find.byKey(const Key('add_provider_back')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_close')), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      await _wait(tester, steps: 20);
+      expect(skips, 1);
+    });
+
+    // 1282 review point 2: desktop first start shows no close on the list
+    // step (it would lead nowhere), but later steps keep theirs.
+    testWidgets('review1282 desktop list step has no close button', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      await pumpOnboarding(tester, fake);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsNothing);
+      await _openPick(tester, 'groq');
+      expect(find.byKey(const Key('add_provider_close')), findsOneWidget);
+    });
+
+    // 1283 block 1: one failed readiness answer after a successful save
+    // keeps the finished step; the reconnect asks again and reaches Home
+    // with exactly one create and one default assignment.
+    testWidgets('review1283 desktop kept step retries readiness on reconnect', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      final gateway = await pumpOnboarding(tester, fake);
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      fake.runtimeCheckFailuresRemaining = 1;
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(find.byKey(const Key('add_provider_done_button')), findsOneWidget);
+      expect(find.text('HOME'), findsNothing);
+      expect(fake.createCalls, hasLength(1));
+      expect(fake.setDefaultIds, ['inst-1']);
+      gateway.emit(
+        const GatewayConnectionStatus(
+          localGateway: LocalGatewayStatus.connected,
+          sanadGateway: SanadGatewayStatus.disconnected,
+          isDesktop: true,
+          actions: [],
+          recommendedRoute: '/onboarding',
+        ),
+      );
+      await _wait(tester, steps: 40);
+      expect(find.text('HOME'), findsOneWidget);
+      expect(fake.createCalls, hasLength(1));
+      expect(fake.setDefaultIds, ['inst-1']);
+    });
+
+    // 1283 block 1 (gate): no answer keeps the finished step; pressing its
+    // Done again asks again and routes through onReady.
+    testWidgets('review1283 gate kept step retries readiness by Done', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      ProviderReadinessDto? ready;
+      var skips = 0;
+      await pumpGate(
+        tester,
+        fake,
+        onReady: (value) => ready = value,
+        onSkip: () => skips++,
+      );
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      fake.runtimeCheckFailuresRemaining = 1;
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(ready, isNull);
+      expect(skips, 0);
+      expect(find.byKey(const Key('add_provider_done_button')), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(ready?.runtimeReady, isTrue);
+      expect(skips, 0);
+      expect(fake.createCalls, hasLength(1));
+      expect(fake.setDefaultIds, ['inst-1']);
+    });
+
+    // 1283 block 2: Use then X on the gate's last step settles through the
+    // readiness check to onReady, never the skip.
+    testWidgets('review1283 gate Use then X routes to onReady', (tester) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      ProviderReadinessDto? ready;
+      var skips = 0;
+      await pumpGate(
+        tester,
+        fake,
+        onReady: (value) => ready = value,
+        onSkip: () => skips++,
+      );
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+      await _wait(tester, steps: 30);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      await _wait(tester, steps: 40);
+      expect(ready?.runtimeReady, isTrue);
+      expect(skips, 0);
+      expect(fake.removedIds, isEmpty);
+      expect(fake.setDefaultIds, ['inst-1']);
+    });
+
+    testWidgets('gate Use then X keeps chat setup open if readiness is unanswered', (tester) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      ProviderReadinessDto? ready;
+      var skips = 0;
+      await pumpGate(
+        tester,
+        fake,
+        onReady: (value) => ready = value,
+        onSkip: () => skips++,
+      );
+      await connectGroq(tester, 'groq');
+      await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+      fake.runtimeCheckFailuresRemaining = 1;
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      expect(skips, 0);
+      expect(ready, isNull);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      expect(ready?.runtimeReady, isTrue);
+      expect(skips, 0);
+      expect(fake.removedIds, isEmpty);
+      expect(fake.createCalls, hasLength(1));
+      expect(fake.setDefaultIds, ['inst-1']);
+    });
+
+    // 1283 block 2: X while the Use save is still pending waits for it
+    // instead of cleaning up underneath the write.
+    testWidgets('review1283 gate X waits for a pending Use save', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      ProviderReadinessDto? ready;
+      var skips = 0;
+      await pumpGate(
+        tester,
+        fake,
+        onReady: (value) => ready = value,
+        onSkip: () => skips++,
+      );
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      final gate = Completer<void>();
+      fake.setDefaultGate = gate;
+      await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+      await tester.tap(find.byKey(const Key('add_provider_close')));
+      await _wait(tester, steps: 20);
+      expect(ready, isNull);
+      expect(skips, 0);
+      expect(fake.removedIds, isEmpty);
+      expect(find.byKey(const Key('provider_setup_gate')), findsOneWidget);
+      gate.complete();
+      await _wait(tester, steps: 40);
+      expect(ready?.runtimeReady, isTrue);
+      expect(skips, 0);
+      expect(fake.removedIds, isEmpty);
+      expect(fake.setDefaultIds, ['inst-1']);
     });
   });
 }

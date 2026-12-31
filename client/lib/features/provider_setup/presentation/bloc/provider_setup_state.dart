@@ -1,10 +1,8 @@
 import 'package:equatable/equatable.dart';
 import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/models/provider_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_discovery_error_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/models/provider_instance_test_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 
@@ -13,12 +11,9 @@ enum ProviderSetupStatus {
   initial,
   loading,
   picker,
-  apiKey,
-  customEndpoint,
   deviceCode,
   loopback,
   modelSelection,
-  saving,
   ready,
   error,
   instancesList,
@@ -40,12 +35,10 @@ const _unset = Object();
 /// Settings, and bounded provider-required overlays.
 class ProviderSetupState extends Equatable {
   final ProviderSetupStatus status;
-  final List<ProviderDto> providers;
   final List<ProviderTemplateDto> templates;
   final List<ProviderInstanceDto> instances;
   final String? activeProvider;
   final String? activeModel;
-  final ProviderDto? selectedProvider;
   final ProviderTemplateDto? selectedTemplate;
   final ProviderInstanceDto? selectedInstance;
   final String? provisionalInstanceId;
@@ -61,11 +54,6 @@ class ProviderSetupState extends Equatable {
   final String? loadingMessage;
   final bool polling;
   final ProviderSetupOperation? operation;
-  final Map<String, String> instanceOperations;
-  final Map<String, String> instanceFeedback;
-
-  /// Latest connection-test outcome per instance id, rendered locally.
-  final Map<String, ProviderInstanceTestResultDto> instanceTests;
 
   /// Typed, sanitized cause of a failed setup verification. Kept beside
   /// [error] because only a typed value can be localized with its cause.
@@ -74,16 +62,13 @@ class ProviderSetupState extends Equatable {
   final bool verificationLaunchAttempted;
   final bool verificationPageOpened;
   final String? verificationLaunchError;
-  final int snapshotGeneration;
 
   const ProviderSetupState({
     this.status = ProviderSetupStatus.initial,
-    this.providers = const [],
     this.templates = const [],
     this.instances = const [],
     this.activeProvider,
     this.activeModel,
-    this.selectedProvider,
     this.selectedTemplate,
     this.selectedInstance,
     this.provisionalInstanceId,
@@ -99,29 +84,21 @@ class ProviderSetupState extends Equatable {
     this.loadingMessage,
     this.polling = false,
     this.operation,
-    this.instanceOperations = const {},
-    this.instanceFeedback = const {},
-    this.instanceTests = const {},
     this.verificationFailure,
     this.provisionalDeleteFailed = false,
     this.verificationLaunchAttempted = false,
     this.verificationPageOpened = false,
     this.verificationLaunchError,
-    this.snapshotGeneration = 0,
   });
 
-  bool get isLoading => status == ProviderSetupStatus.loading || status == ProviderSetupStatus.saving;
-
-  bool get isReady => status == ProviderSetupStatus.ready;
+  bool get isLoading => status == ProviderSetupStatus.loading;
 
   ProviderSetupState copyWith({
     ProviderSetupStatus? status,
-    List<ProviderDto>? providers,
     List<ProviderTemplateDto>? templates,
     List<ProviderInstanceDto>? instances,
     Object? activeProvider = _unset,
     Object? activeModel = _unset,
-    Object? selectedProvider = _unset,
     Object? selectedTemplate = _unset,
     Object? selectedInstance = _unset,
     Object? provisionalInstanceId = _unset,
@@ -137,24 +114,18 @@ class ProviderSetupState extends Equatable {
     Object? loadingMessage = _unset,
     bool? polling,
     Object? operation = _unset,
-    Map<String, String>? instanceOperations,
-    Map<String, String>? instanceFeedback,
-    Map<String, ProviderInstanceTestResultDto>? instanceTests,
     Object? verificationFailure = _unset,
     bool? provisionalDeleteFailed,
     bool? verificationLaunchAttempted,
     bool? verificationPageOpened,
     Object? verificationLaunchError = _unset,
-    int? snapshotGeneration,
   }) {
     return ProviderSetupState(
       status: status ?? this.status,
-      providers: providers ?? this.providers,
       templates: templates ?? this.templates,
       instances: instances ?? this.instances,
       activeProvider: activeProvider == _unset ? this.activeProvider : activeProvider as String?,
       activeModel: activeModel == _unset ? this.activeModel : activeModel as String?,
-      selectedProvider: selectedProvider == _unset ? this.selectedProvider : selectedProvider as ProviderDto?,
       selectedTemplate: selectedTemplate == _unset ? this.selectedTemplate : selectedTemplate as ProviderTemplateDto?,
       selectedInstance: selectedInstance == _unset ? this.selectedInstance : selectedInstance as ProviderInstanceDto?,
       provisionalInstanceId: provisionalInstanceId == _unset
@@ -172,9 +143,6 @@ class ProviderSetupState extends Equatable {
       loadingMessage: loadingMessage == _unset ? this.loadingMessage : loadingMessage as String?,
       polling: polling ?? this.polling,
       operation: operation == _unset ? this.operation : operation as ProviderSetupOperation?,
-      instanceOperations: instanceOperations ?? this.instanceOperations,
-      instanceFeedback: instanceFeedback ?? this.instanceFeedback,
-      instanceTests: instanceTests ?? this.instanceTests,
       verificationFailure: verificationFailure == _unset
           ? this.verificationFailure
           : verificationFailure as ProviderDiscoveryErrorDto?,
@@ -184,19 +152,16 @@ class ProviderSetupState extends Equatable {
       verificationLaunchError: verificationLaunchError == _unset
           ? this.verificationLaunchError
           : verificationLaunchError as String?,
-      snapshotGeneration: snapshotGeneration ?? this.snapshotGeneration,
     );
   }
 
   @override
   List<Object?> get props => [
     status,
-    providers,
     templates,
     instances,
     activeProvider,
     activeModel,
-    selectedProvider,
     selectedTemplate,
     selectedInstance,
     provisionalInstanceId,
@@ -212,15 +177,11 @@ class ProviderSetupState extends Equatable {
     loadingMessage,
     polling,
     operation,
-    instanceOperations,
-    instanceFeedback,
-    instanceTests,
     verificationFailure,
     provisionalDeleteFailed,
     verificationLaunchAttempted,
     verificationPageOpened,
     verificationLaunchError,
-    snapshotGeneration,
   ];
 }
 

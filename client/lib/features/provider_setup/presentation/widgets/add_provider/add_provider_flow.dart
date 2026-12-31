@@ -2,7 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_connect_view.dart';
@@ -28,6 +32,10 @@ class AddProviderFlow extends StatefulWidget {
     this.onCompleted,
     this.onClose,
     this.initialTemplateId,
+    this.hidePickHeader = false,
+    this.hidePickClose = false,
+    this.onHeaderClose,
+    this.onPickStepChanged,
     this.supportsDictationSourceSelection = false,
     this.onUseTranscriptionSource,
   });
@@ -45,14 +53,31 @@ class AddProviderFlow extends StatefulWidget {
   /// from the transcription sheet's Add key row); null opens the picker.
   final String? initialTemplateId;
 
+  /// 1282 review: a host that renders its own header on the pick step (the
+  /// phone gate) hides this flow's pick header entirely; later steps keep
+  /// the step header.
+  final bool hidePickHeader;
+
+  /// 1282 review: hide the pick step's close button (desktop first start:
+  /// closing there would lead nowhere).
+  final bool hidePickClose;
+
+  /// Replaces the header close on every shown header. The flow first
+  /// waits for any pending commit to settle, then calls this with whether
+  /// the attempt committed (the gate routes committed chat through
+  /// readiness and everything else through its skip).
+  final Future<void> Function(bool committed)? onHeaderClose;
+
+  /// Reports pick-step transitions so a host can swap its own header.
+  final ValueChanged<bool>? onPickStepChanged;
+
   /// Task 1277: whether the answering Agent accepts
   /// `selectTranscriptionSource`; without it the last step shows no
   /// transcription row.
   final bool supportsDictationSourceSelection;
 
   /// Sends `selectTranscriptionSource` for one connection (task 1277).
-  final Future<bool> Function(String providerInstanceId, String mode)?
-  onUseTranscriptionSource;
+  final Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource;
 
   @override
   State<AddProviderFlow> createState() => _AddProviderFlowState();
@@ -69,11 +94,13 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _initialTemplatePicked = false;
   bool _allowPop = false;
   bool _deleteFailed = false;
+  bool _doneFailed = false;
   Future<void>? _commitInFlight;
 
   @override
   void initState() {
     super.initState();
+    widget.onPickStepChanged?.call(true);
     if (widget.autoLoad &&
         widget.cubit.state.templates.isEmpty &&
         widget.cubit.state.status != ProviderSetupStatus.loading) {
@@ -119,7 +146,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _manualModelSaved = false;
       _usedChat = false;
       _usedTranscription = false;
+      _doneFailed = false;
     });
+    widget.onPickStepChanged?.call(false);
     final cubit = widget.cubit;
     cubit.clearVerificationError();
     cubit.selectTemplate(template);
@@ -160,7 +189,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _usedChat = false;
       _usedTranscription = false;
       _deleteFailed = false;
+      _doneFailed = false;
     });
+    widget.onPickStepChanged?.call(true);
   }
 
   Future<void> _close() async {
@@ -185,6 +216,21 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     }
     setState(() => _allowPop = true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+  }
+
+  Future<void> _headerClose() async {
+    final handler = widget.onHeaderClose;
+    if (handler == null) {
+      await _close();
+      return;
+    }
+    if (_closing) return;
+    _closing = true;
+    final commit = _commitInFlight;
+    if (commit != null) await commit;
+    _closing = false;
+    if (!mounted) return;
+    await handler(_completed || _usedChat || _usedTranscription);
   }
 
   void _leave() {
@@ -224,7 +270,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     if (instance == null) return false;
     final selected = state.selectedModel?.trim();
     if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
-      final saved = await cubit.confirmModel(finishSetup: false);
+      final saved = await cubit.confirmModel();
       if (!saved) return false;
     }
     final ok = await cubit.assignChatDefault(instance.id);
@@ -249,16 +295,13 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   bool _declaresChat(ProviderTemplateDto template) =>
-      template.abilities.isEmpty ||
-      template.abilities.any((a) => a.ability == 'chat');
+      template.abilities.isEmpty || template.abilities.any((a) => a.ability == 'chat');
 
   bool _transcriptionInUse(ProviderSetupState state) {
     if (_usedTranscription) return true;
     final instance = state.selectedInstance;
     if (instance == null) return false;
-    final task = widget.tasks
-        .where((task) => task.ability == 'transcription')
-        .firstOrNull;
+    final task = widget.tasks.where((task) => task.ability == 'transcription').firstOrNull;
     return task != null && task.providerInstanceId == instance.id;
   }
 
@@ -310,14 +353,28 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     }
     final selected = state.selectedModel?.trim();
     if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
-      final saved = await cubit.confirmModel(finishSetup: false);
+      final saved = await cubit.confirmModel();
       if (!saved) return;
     }
     if (!_usedChat) {
-      // No Use was pressed: Done assigns the default only when this device
-      // currently has none; an occupied slot stays untouched.
-      final assigned = await cubit.assignChatDefaultIfSlotEmpty(instance.id);
-      if (assigned == null) return;
+      // 1282 review: with no chat model chosen yet, Done takes the shown
+      // model for chat through the same call as Use — one assign send, and
+      // a failure stays on this step with the error visible for a retry.
+      // When a chat model is already chosen, Done keeps the approved
+      // behavior: it assigns only when this device has no chat default.
+      final chatTask = widget.tasks.where((task) => task.ability == 'chat').firstOrNull;
+      final chatNotChosen = chatTask == null || chatTask.state != 'chosen';
+      if (chatNotChosen) {
+        final ok = await _useChatNow();
+        if (!ok) {
+          if (mounted) setState(() => _doneFailed = true);
+          return;
+        }
+        if (mounted) setState(() => _doneFailed = false);
+      } else {
+        final assigned = await cubit.assignChatDefaultIfSlotEmpty(instance.id);
+        if (assigned == null) return;
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -379,18 +436,31 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
                       ),
                     ),
                   ),
-                AddProviderHeader(
-                  title: headerTitle,
-                  success: inModelStep,
-                  onBack: template == null || inModelStep ? null : _backToPick,
-                  onClose: () => unawaited(_close()),
-                ),
-                const SizedBox(height: 10),
+                if (!(template == null && widget.hidePickHeader)) ...[
+                  AddProviderHeader(
+                    title: headerTitle,
+                    success: inModelStep,
+                    onBack: template == null || inModelStep ? null : _backToPick,
+                    onClose: () => unawaited(_headerClose()),
+                    showClose: !(template == null && widget.hidePickClose),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 if (_deleteFailed) ...[
                   AddProviderMessageRow(
                     key: const Key('add_provider_delete_failed'),
                     icon: Icons.error_outline,
                     text: l10n.addProviderDeleteFailed,
+                    color: context.ap.error,
+                    top: 0,
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (_doneFailed) ...[
+                  AddProviderMessageRow(
+                    key: const Key('add_provider_done_failed'),
+                    icon: Icons.error_outline,
+                    text: l10n.addProviderSaveFailed,
                     color: context.ap.error,
                     top: 0,
                   ),
@@ -494,21 +564,16 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     // Review 1281 points 2+6: the failure screen also serves a
     // transcription-only template whose key check recorded a
     // non-definitive cause (its discovery status is failed then).
-    final modelFailed =
-        !_manualModelSaved &&
-        (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
+    final modelFailed = !_manualModelSaved && (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
     return AddProviderDoneView(
       cubit: widget.cubit,
       template: template,
       instance: instance,
       tasks: widget.tasks,
       chatInUse: _chatInUse(state),
-      supportsDictationSourceSelection:
-          widget.supportsDictationSourceSelection,
+      supportsDictationSourceSelection: widget.supportsDictationSourceSelection,
       transcriptionInUse: _transcriptionInUse(state),
-      onUseTranscription: widget.onUseTranscriptionSource == null
-          ? null
-          : _useTranscription,
+      onUseTranscription: widget.onUseTranscriptionSource == null ? null : _useTranscription,
       modelFailed: modelFailed,
       loadingModels: modelFailed && discovery == ModelDiscoveryStatus.loading,
       onUseChat: _useChat,
@@ -518,6 +583,94 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       },
       onReloadModels: _reloadModels,
     );
+  }
+}
+
+/// Task 1282 first-start completion, three answers (1283 review): ready,
+/// authoritatively not ready, or no answer at all. Only the middle one may
+/// restart the steps; no answer keeps the finished step so a brief
+/// disconnect after saving can never strand a new user on the picker.
+enum FirstStartChatOutcome { ready, notReady, noAnswer }
+
+class FirstStartChatVerdict {
+  const FirstStartChatVerdict(this.outcome, [this.readiness]);
+  const FirstStartChatVerdict.ready(this.readiness) : outcome = FirstStartChatOutcome.ready;
+  const FirstStartChatVerdict.notReady() : outcome = FirstStartChatOutcome.notReady, readiness = null;
+  const FirstStartChatVerdict.noAnswer() : outcome = FirstStartChatOutcome.noAnswer, readiness = null;
+
+  final FirstStartChatOutcome outcome;
+
+  /// The authoritative readiness answer; present only when ready.
+  final ProviderReadinessDto? readiness;
+}
+
+/// The authoritative readiness answer plus, when the Agent declares
+/// abilities, a ready chat connection. An older Agent declares none and
+/// its `runtime_ready` verdict stands, so first start can never dead-end
+/// on an Agent that predates abilities; a transcription-only connection
+/// never satisfies it. A failed instance list falls back to that same
+/// verdict rather than trapping the user. A failed readiness request is
+/// `noAnswer`, never conflated with an authoritative not-ready.
+Future<FirstStartChatVerdict> firstStartChatReadiness(
+  ProviderSetupClient client, {
+  DeviceConfig? agent,
+}) async {
+  final ProviderReadinessDto readiness;
+  try {
+    readiness = await client.runtimeCheck(agent: agent);
+  } catch (_) {
+    return const FirstStartChatVerdict.noAnswer();
+  }
+  if (!readiness.runtimeReady) return const FirstStartChatVerdict.notReady();
+  final List<ProviderInstanceDto> instances;
+  try {
+    instances = await client.listInstances(agent: agent);
+  } catch (_) {
+    return FirstStartChatVerdict.ready(readiness);
+  }
+  if (!instances.any((instance) => instance.supportsAbilities)) {
+    return FirstStartChatVerdict.ready(readiness);
+  }
+  final chatReady = instances.any(
+    (instance) => instance.status == 'ready' && instance.chatEnabled,
+  );
+  return chatReady ? FirstStartChatVerdict.ready(readiness) : const FirstStartChatVerdict.notReady();
+}
+
+/// The single owner of first-start completion for both hosts (desktop
+/// onboarding, phone gate): one verification in flight at a time, and a
+/// finished step that got no answer stays pending until the reconnect or
+/// the step's own Done button asks again — never a second connection.
+class FirstStartCompletionOwner {
+  FirstStartCompletionOwner({required this.client, this.agent});
+
+  final ProviderSetupClient client;
+  final DeviceConfig? agent;
+  bool _verifying = false;
+  bool _awaitingAnswer = false;
+
+  bool get hasUnansweredStep => _awaitingAnswer;
+
+  Future<FirstStartChatVerdict> verify() async {
+    if (_verifying) {
+      _awaitingAnswer = true;
+      return const FirstStartChatVerdict.noAnswer();
+    }
+    _verifying = true;
+    try {
+      final verdict = await firstStartChatReadiness(client, agent: agent);
+      _awaitingAnswer = verdict.outcome == FirstStartChatOutcome.noAnswer;
+      return verdict;
+    } finally {
+      _verifying = false;
+    }
+  }
+
+  /// After a reconnect: re-ask only when a finished step is still waiting
+  /// for an answer; otherwise there is nothing to do.
+  Future<FirstStartChatVerdict?> retryIfAwaitingAnswer() async {
+    if (!_awaitingAnswer || _verifying) return null;
+    return verify();
   }
 }
 
@@ -532,8 +685,7 @@ Future<void> showAddProviderSheet({
   VoidCallback? onCompleted,
   String? initialTemplateId,
   bool supportsDictationSourceSelection = false,
-  Future<bool> Function(String providerInstanceId, String mode)?
-  onUseTranscriptionSource,
+  Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource,
 }) async {
   final screenWidth = MediaQuery.sizeOf(context).width;
   final isPhone = screenWidth < 600;
