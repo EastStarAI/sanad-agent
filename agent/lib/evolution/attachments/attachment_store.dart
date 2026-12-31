@@ -185,7 +185,10 @@ final class AttachmentStore {
     final mime = _inspectMime(prefix);
     final attachmentId = const Uuid().v4();
     final mediaId = const Uuid().v4();
-    final relativePath = p.join(attachmentId, payloadFileName);
+    final relativePath = p.join(
+      attachmentId,
+      payloadFileNameFor(mimeType: mime, safeName: pending.safeName),
+    );
     final targetDirectory = Directory(p.join(_root.path, attachmentId));
     final target = File(p.join(_root.path, relativePath));
     await _secureDirectory(targetDirectory);
@@ -236,11 +239,73 @@ final class AttachmentStore {
     );
   }
 
+  /// Stored payload name for a newly committed or fork-adopted attachment.
+  ///
+  /// Pictures and PDF take the extension of the verified MIME type; every
+  /// other file takes a lower-case suffix of the safe name only when it is
+  /// `[a-z0-9]{1,10}`. Anything else keeps the plain `payload` name. No other
+  /// part of a user- or model-supplied name ever reaches the stored name.
+  static String payloadFileNameFor({
+    required String mimeType,
+    required String safeName,
+  }) {
+    const verifiedExtensions = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/gif': 'gif',
+      'image/webp': 'webp',
+      'application/pdf': 'pdf',
+    };
+    final verified = verifiedExtensions[mimeType.toLowerCase()];
+    if (verified != null) return '$payloadFileName.$verified';
+    final dot = safeName.lastIndexOf('.');
+    if (dot >= 0) {
+      final extension = safeName.substring(dot + 1).toLowerCase();
+      if (_safeExtensionPattern.hasMatch(extension)) {
+        return '$payloadFileName.$extension';
+      }
+    }
+    return payloadFileName;
+  }
+
+  static final RegExp _safeExtensionPattern = RegExp(r'^[a-z0-9]{1,10}$');
+
+  /// The one owner answering where the payload of [attachmentId] lives under
+  /// [root]: old plain `payload` files and new `payload.<ext>` files alike.
+  ///
+  /// Falls back to the plain name when the directory holds no payload yet, so
+  /// a missing payload keeps today's canonical answer. Returns null only when
+  /// [attachmentId] would escape [root].
+  static String? payloadPathForId(String root, String attachmentId) {
+    final normalizedRoot = p.normalize(root);
+    final directory = p.normalize(p.join(normalizedRoot, attachmentId));
+    if (!p.isWithin(normalizedRoot, directory)) return null;
+    final plain = p.join(directory, payloadFileName);
+    final entity = Directory(directory);
+    if (!entity.existsSync()) return plain;
+    try {
+      final names = entity
+          .listSync()
+          .whereType<File>()
+          .map((file) => p.basename(file.path))
+          .where(
+            (name) =>
+                name == payloadFileName || name.startsWith('$payloadFileName.'),
+          )
+          .toList();
+      if (names.isEmpty || names.contains(payloadFileName)) return plain;
+      names.sort();
+      return p.join(directory, names.first);
+    } on FileSystemException {
+      return plain;
+    }
+  }
+
   /// Resolves the absolute on-disk path for an attachment inside this store.
   ///
   /// The admitted reference is honored only while it is store-relative and
   /// stays inside the store root. A foreign absolute or traversal reference is
-  /// replaced by the canonical payload path derived from the opaque attachment
+  /// replaced by the store owner's payload lookup for the opaque attachment
   /// id, so no caller can project an external path. Returns null only when no
   /// in-store path can be derived at all.
   String? resolveAttachmentPath(UserAttachment attachment) {
@@ -249,10 +314,10 @@ final class AttachmentStore {
       final candidate = p.normalize(p.join(p.dirname(_root.path), reference));
       if (p.isWithin(_root.path, candidate)) return candidate;
     }
-    final canonical = p.normalize(
-      p.join(_root.path, attachment.id, payloadFileName),
-    );
-    return p.isWithin(_root.path, canonical) ? canonical : null;
+    final canonical = payloadPathForId(_root.path, attachment.id);
+    return canonical != null && p.isWithin(_root.path, canonical)
+        ? canonical
+        : null;
   }
 
   /// Whether the staged payload stored at [relativePath] still exists inside
@@ -348,7 +413,10 @@ final class AttachmentStore {
     if (!p.isWithin(_root.path, sourcePath)) return null;
     final attachmentId = const Uuid().v4();
     final mediaId = const Uuid().v4();
-    final relativePath = p.join(attachmentId, payloadFileName);
+    final relativePath = p.join(
+      attachmentId,
+      payloadFileNameFor(mimeType: source.mimeType, safeName: source.safeName),
+    );
     final targetDirectory = Directory(p.join(_root.path, attachmentId));
     try {
       final bytes = File(sourcePath).readAsBytesSync();
