@@ -337,6 +337,24 @@ temporary failure reads that the image could not be loaded right now and offers
 `Retry`, and any other failure keeps the neutral `Image unavailable` state with
 no action. An attached image follows the same three states.
 
+A generated picture (`generate_image`) never sits inside a tool group, has no 72
+pt thumbnail under a group, and is not counted in a group's title; it stands at
+its own place in the timeline outside every group. While the call runs after its
+permission is granted, an empty frame of the shape its `size` argument promised
+(square, portrait or landscape) shows the app's loading ring over a faint border
+with a moving light, and the finished picture replaces it in the same place,
+changing the frame at most once if the result's shape differs. One picture takes
+the width of the reply; several of a run sit together two in a row in call
+order, each appearing when it is ready, and a tap opens the viewer at that
+picture. A failed call shows the localized failure title (`imageGenerationFailed`)
+then its error message outside, with no frame, and under the pictures when
+several share the run; the model-directed 'Ask the user to resolve this
+before trying again.' sentence is not shown as user copy. A call still waiting for
+permission keeps today's tool group presentation and shows no frame. Live and
+history rows look the same.
+
+A `generate_image` picture stands outside every tool group at its own timeline place (`GeneratedPicturesTile` in `client/lib/features/conversations/presentation/widgets/tools/picture_result_tile.dart`): no 72 pt group thumbnail, no group-title count, one picture at reply width and several two in a row in call order, an empty frame of the `size` argument's shape with the app's loading ring while the call runs after its permission gate, the present error message under the pictures with no frame when it fails (with the localized `imageGenerationFailed` title above it and the model-directed follow-up sentence stripped), and the unchanged tool group while permission waits. `view_image`, its group and its thumbnails are untouched.
+
 Activating any picture in a conversation — a `view_image` or screenshot result,
 or an image attached to a message — opens the viewer over the whole window on
 the app's glass background, with the picture fitted to the screen and its

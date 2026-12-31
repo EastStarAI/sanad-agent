@@ -103,7 +103,8 @@ Unlike `view_image` and `system_screenshot`, `generate_image` does not fail
 closed on an unknown or unsupported current-route image-input capability. It
 always returns the typed image block: routes that accept images receive pixels,
 and text-only routes retain the stored image and its Agent media descriptor.
-Client rendering of generated-image rows is not part of this card. The wire codec still
+Client presentation of generated pictures is owned by the section below; any
+generated-specific tool title and copy belong to their own branch. The wire codec still
 enforces route image-input capability before any pixels are sent to a model.
 
 One INFO line is emitted on completion with status, byte count, dimensions,
@@ -131,6 +132,10 @@ and permission denial send nothing and report plain cancellation or denial.
 Provider failover and resumed history never re-dispatch `generate_image`; a
 completed result resolves from its durable media reference and history, never by
 generating again.
+
+## Client presentation of generated pictures
+
+`GeneratedPicturesTile` (`client/lib/features/conversations/presentation/widgets/tools/picture_result_tile.dart`) draws a `generate_image` picture at its own timeline place outside every tool group: no 72 pt group thumbnail, no group-title count, one picture at reply width, several two in a row in call order. While the call runs after its permission gate an empty frame of the `size` argument's shape shows the app's loading ring over a faint border with a moving light, and the finished picture replaces it in place; a failed call shows the localized failure title (`imageGenerationFailed`) above its error message under the pictures with no frame, and the model-directed 'Ask the user to resolve this before trying again.' sentence the Agent appends for refusals is stripped from the shown message; a call awaiting permission stays in the tool group unchanged. The projection marks these items `isGeneratedPictures` and reuses the existing media loader and conversation image catalog.
 
 ## Out of scope for this card
 

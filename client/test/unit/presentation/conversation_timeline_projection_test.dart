@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
@@ -695,7 +696,136 @@ void main() {
       }
     });
   });
+
+  group('generate_image stands outside the tool group', () {
+    test('a generated picture is its own item and leaves the tool group title', () {
+      final items = projectConversationTimeline([
+        _tool('read', 'file_read'),
+        _generateImage('gen-1'),
+        _tool('shell', 'shell_execute'),
+      ]);
+
+      expect(items, hasLength(3));
+      expect(items[0].isToolGroup, isFalse);
+      expect(items[0].event.id, 'read');
+      expect(items[1].isToolGroup, isFalse);
+      expect(items[1].isGeneratedPictures, isTrue);
+      expect(items[1].events.map((event) => event.id), ['gen-1']);
+      expect(items[2].isGeneratedPictures, isFalse);
+      expect(items[2].event.id, 'shell');
+      expect(items.every((item) => item.toolSummary == null), isTrue);
+      expect(items.every((item) => !item.isToolGroup), isTrue);
+    });
+
+    test('consecutive generated pictures share one item in call order', () {
+      final items = projectConversationTimeline([
+        _tool('read', 'file_read'),
+        _generateImage('gen-1'),
+        _generateImage('gen-2', status: EventStatus.running),
+        _generateImage('gen-3'),
+        _tool('shell', 'shell_execute'),
+      ]);
+
+      expect(items, hasLength(3));
+      expect(items[0].events.map((event) => event.id), ['read']);
+      expect(items[1].isGeneratedPictures, isTrue);
+      expect(items[1].events.map((event) => event.id), ['gen-1', 'gen-2', 'gen-3']);
+      expect(items[2].events.map((event) => event.id), ['shell']);
+    });
+
+    test('a failed generated picture stays outside too and keeps its place', () {
+      final items = projectConversationTimeline([
+        _generateImage('gen-1'),
+        _generateImage('gen-2', status: EventStatus.error, error: 'quota reached'),
+        _generateImage('gen-3'),
+      ]);
+
+      expect(items, hasLength(1));
+      expect(items.single.isGeneratedPictures, isTrue);
+      expect(items.single.events.map((event) => event.id), ['gen-1', 'gen-2', 'gen-3']);
+      expect(items.single.events[1].isError, isTrue);
+    });
+
+    test('a generated picture awaiting permission stays in the tool group as today', () {
+      final waiting = _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1');
+      final shell = _tool('shell', 'shell_execute');
+      final items = projectConversationTimeline(
+        [shell, waiting],
+        pendingCards: [_permissionCard('req-1', toolCallId: 'call-gen-1')],
+      );
+
+      expect(items[0].isToolGroup, isTrue);
+      expect(items[0].events.map((event) => event.id), ['shell', 'gen-1']);
+      expect(items.where((item) => item.isGeneratedPictures), isEmpty);
+      expect(items[1].isPendingCards, isTrue);
+
+      final allowed = projectConversationTimeline(
+        [_tool('shell', 'shell_execute'), _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1')],
+        previousItems: items,
+      );
+      expect(allowed.where((item) => item.isGeneratedPictures), hasLength(1));
+    });
+
+    test('history events with a string input project the same as live ones', () {
+      final history = _generateImage('gen-1', rawInput: '{"prompt":"forest","size":"portrait"}');
+      final live = _generateImage('gen-1', input: const {'prompt': 'forest', 'size': 'portrait'});
+
+      final historyItems = projectConversationTimeline([history]);
+      final liveItems = projectConversationTimeline([live]);
+
+      expect(historyItems.single.isGeneratedPictures, isTrue);
+      expect(liveItems.single.isGeneratedPictures, isTrue);
+      expect(historyItems.single.events.single.id, liveItems.single.events.single.id);
+    });
+  });
 }
+
+CanonicalEvent _generateImage(
+  String id, {
+  EventStatus status = EventStatus.done,
+  String? toolCallId,
+  String? error,
+  Map<String, dynamic>? input,
+  String? rawInput,
+}) {
+  return CanonicalEvent(
+    id: id,
+    toolCallId: toolCallId,
+    kind: EventKind.toolCall,
+    status: status,
+    text: error ?? '',
+    tool: {
+      'name': 'generate_image',
+      'input': rawInput ?? input ?? const {'prompt': 'forest', 'size': 'square'},
+      if (status == EventStatus.done) 'output': 'Generated image (1024×1024, image/png, quality low, size square).',
+      if (status == EventStatus.done)
+        'media': {
+          'media_id': 'a' * 64,
+          'name': 'view-image.png',
+          'mime_type': 'image/png',
+          'width': 1024,
+          'height': 1024,
+          'availability': 'available',
+        },
+      if (error != null) 'isError': true,
+    },
+    timestamp: DateTime.utc(2026, 12, 31),
+  );
+}
+
+DeviceSuspendedRequest _permissionCard(String requestId, {required String toolCallId}) => DeviceSuspendedRequest(
+  requestId: requestId,
+  sessionId: 'session-1',
+  toolCallId: toolCallId,
+  toolName: 'generate_image',
+  permissionClass: 'image_generation',
+  scope: 'once',
+  workspaceId: null,
+  workspaceName: null,
+  workspacePath: null,
+  toolInput: const {'prompt': 'forest'},
+  tool: const {},
+);
 
 CanonicalEvent _tool(
   String id,

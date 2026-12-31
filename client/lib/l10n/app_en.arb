@@ -2714,6 +2714,7 @@
   "noOutputReturned": "No output returned.",
   "executingTerminalCommand": "Executing terminal command...",
   "imageInspectionFailed": "Image Inspection Failed",
+  "imageGenerationFailed": "Image generation failed",
   "openViewImagePreview": "Open View Image preview",
   "viewImageUnavailable": "View Image unavailable",
   "imageUnavailable": "Image unavailable",

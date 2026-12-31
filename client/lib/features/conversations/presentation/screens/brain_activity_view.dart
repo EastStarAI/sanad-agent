@@ -19,6 +19,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/complet
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/picture_result_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/turn_replay_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
@@ -769,19 +770,8 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
       _openAnchorIndex = restoredIndex;
       return;
     }
-    final userMessageIndex = _lastUserTimelineItemIndex();
+    final userMessageIndex = lastUserTimelineItemIndex(_timelineItems);
     _openAnchorIndex = userMessageIndex == -1 ? _timelineItems.length - 1 : userMessageIndex;
-  }
-
-  int _lastUserTimelineItemIndex() {
-    for (var index = _timelineItems.length - 1; index >= 0; index--) {
-      if (_timelineItems[index].events.any(
-        (event) => event.kind == EventKind.userMessage,
-      )) {
-        return index;
-      }
-    }
-    return -1;
   }
 
   void _resolveOpeningTailAlignment() {
@@ -1318,6 +1308,12 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
                 viewImageMediaLoader: widget.viewImageMediaLoader,
                 userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
                 onChildToggleExpanded: _expansion.toggleEvent,
+              )
+            : item.isGeneratedPictures
+            ? GeneratedPicturesTile(
+                key: ValueKey('generated-pictures:${item.id}'),
+                events: item.events,
+                viewImageMediaLoader: widget.viewImageMediaLoader,
               )
             : _buildEventTile(item.event),
       ),
