@@ -68,6 +68,10 @@ class ModelAwareRuntimePolicy {
   /// Diagnostic request-dump retention (`diagnostics` in `config.yaml`).
   final RequestDumpRetentionPolicy requestDumpRetention;
 
+  /// Folder of the Egyptian read-aloud helper (`tts.egyptian_helper_dir`).
+  /// `null` means it is not installed.
+  final String? ttsEgyptianHelperDir;
+
   const ModelAwareRuntimePolicy({
     required this.contextModelLimits,
     this.maxLimit,
@@ -75,6 +79,7 @@ class ModelAwareRuntimePolicy {
     required this.compaction,
     this.modelCapabilities = const {},
     this.requestDumpRetention = const RequestDumpRetentionPolicy(),
+    this.ttsEgyptianHelperDir,
   });
 
   ModelCapabilityOverride? capabilityOverrideFor(String modelId) {
@@ -311,7 +316,24 @@ class ModelAwareRuntimePolicy {
       ),
       modelCapabilities: Map.unmodifiable(capabilities),
       requestDumpRetention: _requestDumpRetention(root),
+      ttsEgyptianHelperDir: _ttsEgyptianHelperDir(root),
     );
+  }
+
+  /// Parses `tts.egyptian_helper_dir`: a non-empty string folder, else null.
+  ///
+  /// An invalid value fails the strict loader like every other section, so a
+  /// wrong-shaped `tts` block is reported at startup instead of at exit.
+  static String? _ttsEgyptianHelperDir(Map<String, dynamic> root) {
+    final tts = _optionalMap(root['tts'], 'tts');
+    rejectUnknownKeys(tts, const {'egyptian_helper_dir'}, 'tts');
+    final value = tts['egyptian_helper_dir'];
+    if (value == null) return null;
+    if (value is! String) {
+      throw const FormatException('tts.egyptian_helper_dir must be a string');
+    }
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
   }
 
   /// Parses `context.maxLimit`: `0` disables the cap, a value below

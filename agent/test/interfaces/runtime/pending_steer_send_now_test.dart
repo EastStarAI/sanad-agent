@@ -2575,7 +2575,14 @@ model_capabilities:
       expect(firstRowImages, hasLength(1));
       expect(_decodeWireImagePart(firstRowImages.single), equals(firstBytes));
       final secondParts = _wireContentParts(fileRows[1]);
-      expect(secondParts.where((part) => part['type'] == 'text'), isEmpty);
+      final secondText = secondParts.singleWhere(
+        (part) => part['type'] == 'text',
+      );
+      final secondPath = attachmentStore.resolveAttachmentPath(secondFile)!;
+      expect(
+        (secondText['text'] as String).split('\n').first,
+        '[batch-second.png](${Uri.file(secondPath)})',
+      );
       final secondRowImages = secondParts
           .where((part) => part['type'] == 'image_url')
           .toList(growable: false);

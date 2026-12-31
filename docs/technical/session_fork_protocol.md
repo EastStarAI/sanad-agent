@@ -73,6 +73,8 @@ inside the prefix is preserved by rewriting ids consistently. `origin_message_id
 records the source row. Runtime work, notices, and queues are not copied. The
 child starts `idle`.
 
+Forks keep displaying generated pictures through existing conversation media; their copied `file://` links still belong to the source and are not admitted in the child.
+
 ## Compaction lifecycle materialization
 
 Every terminal compaction operation (`completed` or `failed`) whose timeline

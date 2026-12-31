@@ -1329,4 +1329,42 @@ model_capabilities:
       }
     });
   });
+
+  group('tts.egyptian_helper_dir', () {
+    void writeConfig(String yaml) =>
+        File('${tempSanadHome.path}/config.yaml').writeAsStringSync(yaml);
+
+    test('an absent tts block means no helper folder', () {
+      final config = Config(environment: const {});
+      expect(config.modelAwarePolicy.ttsEgyptianHelperDir, isNull);
+    });
+
+    test('a string folder is trimmed and exposed on the policy', () {
+      writeConfig('tts:\n  egyptian_helper_dir: "  /opt/eghelper  "\n');
+      final config = Config(environment: const {});
+      expect(config.modelAwarePolicy.ttsEgyptianHelperDir, '/opt/eghelper');
+      writeConfig('tts:\n  egyptian_helper_dir: ""\n');
+      expect(
+        Config(environment: const {}).modelAwarePolicy.ttsEgyptianHelperDir,
+        isNull,
+      );
+    });
+
+    test('rejects wrong types and unknown tts keys', () {
+      for (final yaml in [
+        'tts:\n  egyptian_helper_dir: 123\n',
+        'tts:\n  egyptian_helper_dir: true\n',
+        'tts:\n  egyptian_helper_dir:\n    - /opt/eghelper\n',
+        'tts:\n  egyptian_helper_dir: /opt/eghelper\n  bogus: 1\n',
+        'tts: /opt/eghelper\n',
+      ]) {
+        writeConfig(yaml);
+        expect(
+          () => Config(environment: const {}),
+          throwsA(isA<FormatException>()),
+          reason: yaml,
+        );
+      }
+    });
+  });
 }

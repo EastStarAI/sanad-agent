@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'sanad_protocol_bridge.dart';
 import 'delivery_presence_controller.dart';
+import 'handlers/read_aloud_command_handler.dart';
 import 'protocol/authenticated_command_origin.dart';
 import 'protocol/canonical_events.dart';
 import '../../notifications/notification_policy_constants.dart';
@@ -33,6 +35,12 @@ mixin SanadGatewayBehavior {
     CanonicalEventTypes.toolBackgroundRequest,
     CanonicalEventTypes.toolCancelRequest,
   };
+
+  /// The daemon's one read-aloud entry, shared by both transports.
+  ReadAloudCommandHandler? get readAloud =>
+      getIt.isRegistered<ReadAloudCommandHandler>()
+      ? getIt<ReadAloudCommandHandler>()
+      : null;
 
   Logger get logger;
   SanadProtocolBridge get protocolBridge;
@@ -82,11 +90,15 @@ mixin SanadGatewayBehavior {
 
   /// Common logic to process an incoming command.
   /// Returns `true` if the command was handled internally by the protocol bridge.
+  ///
+  /// [localClient] is the socket of a local Client; without it the sender is
+  /// the hosted Client named by the envelope's Gateway-authored origin.
   Future<bool> handleIncomingCommand({
     required Map<String, dynamic> envelope,
     required PlatformRuntimeBridge runtimeBridge,
     required Future<void> Function(Map<String, dynamic>) onResponse,
     AuthenticatedCommandOrigin? authenticatedOrigin,
+    Object? localClient,
   }) async {
     final commandName = envelope['command']?.toString() ?? 'unknown';
     final origin =
@@ -202,6 +214,21 @@ mixin SanadGatewayBehavior {
           payload: payload,
         ),
       );
+    }
+    // Read aloud needs the identity of the sending connection, which the
+    // general protocol bridge does not receive.
+    final readAloud = this.readAloud;
+    if (readAloud != null &&
+        ReadAloudCommandHandler.commands.contains(commandName)) {
+      readAloud.handle(
+        command: commandName,
+        payload: payload,
+        client:
+            localClient ??
+            (instanceId: origin.clientInstanceId?.toLowerCase()),
+        emitEnvelope: onResponse,
+      );
+      return true;
     }
     return protocolBridge.handleCommand(envelope, onResponse);
   }
