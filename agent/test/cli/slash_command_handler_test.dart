@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/cli/cli.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:test/test.dart';
 import '../support/isolated_sanad_test_home.dart';
 
@@ -361,10 +362,13 @@ void main() {
       final result = await handler.handle('/model list');
       expect(result.handled, isTrue);
       final out = stdoutBuf.toString();
-      expect(out, contains('claude-3-7-sonnet'));
-      expect(out, contains('gpt-4o'));
-      expect(out, contains('gemini-2.5-pro'));
-      expect(out, contains('llama3.3:70b'));
+      // Task 1209: the list rows are registry-derived (each profile's first
+      // fallback model), so the expectation reads the same registry instead
+      // of a second hard-coded model list.
+      final anthropic = ProviderRegistry.profiles.singleWhere(
+        (profile) => profile.name == 'anthropic',
+      );
+      expect(out, contains(anthropic.fallbackModels.first));
     });
 
     test(
