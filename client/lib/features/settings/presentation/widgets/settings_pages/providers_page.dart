@@ -327,6 +327,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
       onAddGroqKey: () => unawaited(
         _openAddProviderSheet(initialTemplateId: 'groq'),
       ),
+      showDeepgramAddKey:
+          page != null &&
+          !page.providers.any((provider) => provider.templateId == 'deepgram'),
+      onAddDeepgramKey: () => unawaited(
+        _openAddProviderSheet(initialTemplateId: 'deepgram'),
+      ),
     );
     if (changed && mounted) await _load();
   }

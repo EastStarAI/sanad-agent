@@ -20,6 +20,8 @@ Future<bool> showTranscriptionChangeSheet(
   List<ProviderPageProviderDto> providers = const [],
   bool showGroqAddKey = false,
   VoidCallback? onAddGroqKey,
+  bool showDeepgramAddKey = false,
+  VoidCallback? onAddDeepgramKey,
 }) async {
   final changed = await showModelsChangeSurface<bool>(
     context,
@@ -31,6 +33,8 @@ Future<bool> showTranscriptionChangeSheet(
       providers: providers,
       showGroqAddKey: showGroqAddKey,
       onAddGroqKey: onAddGroqKey,
+      showDeepgramAddKey: showDeepgramAddKey,
+      onAddDeepgramKey: onAddDeepgramKey,
     ),
   );
   return changed ?? false;
@@ -44,6 +48,8 @@ class _TranscriptionChangeSheet extends StatefulWidget {
     required this.providers,
     required this.showGroqAddKey,
     required this.onAddGroqKey,
+    required this.showDeepgramAddKey,
+    required this.onAddDeepgramKey,
   });
 
   final DeviceConfig device;
@@ -56,6 +62,10 @@ class _TranscriptionChangeSheet extends StatefulWidget {
   /// No Groq connection yet: offer adding one instead of a choice.
   final bool showGroqAddKey;
   final VoidCallback? onAddGroqKey;
+
+  /// No Deepgram connection yet: offer adding one instead of a choice.
+  final bool showDeepgramAddKey;
+  final VoidCallback? onAddDeepgramKey;
 
   @override
   State<_TranscriptionChangeSheet> createState() => _TranscriptionChangeSheetState();
@@ -186,7 +196,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     unawaited(widget.cubit.selectModel(option.id, device: widget.device));
   }
 
-  void _selectSource(String providerId) {
+  void _selectSource(String providerId, {String? mode}) {
     if (_pendingSelectId != null || _pendingSourceId != null) return;
     setState(() {
       _pendingSourceId = providerId;
@@ -198,12 +208,16 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
       widget.cubit.selectTranscriptionSource(
         device: widget.device,
         providerId: providerId,
+        mode: mode,
       ),
     );
   }
 
-  void _addGroqKey() {
-    final callback = widget.onAddGroqKey;
+  void _addGroqKey() => _addKey(widget.onAddGroqKey);
+
+  void _addDeepgramKey() => _addKey(widget.onAddDeepgramKey);
+
+  void _addKey(VoidCallback? callback) {
     Navigator.of(context).pop(false);
     if (callback == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => callback());
@@ -216,8 +230,10 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     final l10n = AppLocalizations.of(context)!;
     final source = widget.cubit.state.model.source;
     final used = source != null && source.isCloud && source.providerId == provider.id;
-    final batch = l10n.modelsChangeTranscriptionBatch;
-    final subtitle = used ? [l10n.modelsChangeUsedNow, batch].join(' · ') : batch;
+    final modeText = provider.templateId == 'deepgram'
+        ? l10n.addProviderStreamingTranscriptionSubtitle
+        : l10n.modelsChangeTranscriptionBatch;
+    final subtitle = used ? [l10n.modelsChangeUsedNow, modeText].join(' · ') : modeText;
     return ModelsChangeRow(
       key: ModelsChangeKeys.transcriptionSource(provider.id),
       title: provider.name,
@@ -229,7 +245,12 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
               label: l10n.modelsChangeTranscriptionConnected,
               kind: ModelsChangeChipKind.neutral,
             ),
-      onTap: used ? null : () => _selectSource(provider.id),
+      onTap: used
+          ? null
+          : () => _selectSource(
+              provider.id,
+              mode: provider.templateId == 'deepgram' ? 'streaming' : null,
+            ),
     );
   }
 
@@ -349,6 +370,17 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
                           key: ModelsChangeKeys.transcriptionGroqAddKey,
                           label: l10n.modelsChangeSearchAddKey,
                           onPressed: _addGroqKey,
+                        ),
+                      ),
+                    if (widget.showDeepgramAddKey)
+                      ModelsChangeRow(
+                        key: ModelsChangeKeys.transcriptionSource('deepgram-add-key'),
+                        title: 'Deepgram',
+                        subtitle: l10n.addProviderStreamingTranscriptionSubtitle,
+                        trailing: ModelsChangeActionButton(
+                          key: ModelsChangeKeys.transcriptionDeepgramAddKey,
+                          label: l10n.modelsChangeSearchAddKey,
+                          onPressed: _addDeepgramKey,
                         ),
                       ),
                   ],

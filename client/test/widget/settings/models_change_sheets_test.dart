@@ -99,6 +99,33 @@ const _internalSource = {
   'language': 'ar',
 };
 
+Map<String, dynamic> _pageWithDeepgram() {
+  final page = _pageWithGroq();
+  page['providers'] = [
+    ...(page['providers'] as List),
+    providerJson(
+      id: 'deepgram-1',
+      name: 'Deepgram',
+      templateId: 'deepgram',
+      place: 'cloud',
+      state: 'ready',
+      abilities: const [
+        {'ability': 'transcription', 'enabled': true, 'executable': true},
+      ],
+    ),
+  ];
+  return page;
+}
+
+const _deepgramSource = {
+  'source': 'cloud',
+  'provider_id': 'deepgram-1',
+  'provider_name': 'Deepgram',
+  'place': 'cloud',
+  'mode': 'streaming',
+  'language': 'ar',
+};
+
 const _groqSource = {
   'source': 'cloud',
   'provider_id': 'groq-1',
@@ -762,6 +789,101 @@ void main() {
         find.descendant(
           of: find.byKey(const Key('add_provider_sheet')),
           matching: find.text('Groq'),
+        ),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('Deepgram connected row streams and selects with streaming mode', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithDeepgram()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+
+      final l10n = _l10n(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSource('deepgram-1')),
+          matching: find.text(l10n.addProviderStreamingTranscriptionSubtitle),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('deepgram-1')));
+      await tester.pump();
+      final index = dictation.transport.commands.indexOf('selectTranscriptionSource');
+      expect(dictation.transport.commandPayloads[index], {
+        'source': 'cloud',
+        'provider_id': 'deepgram-1',
+        'mode': 'streaming',
+      });
+      dictation.transport.controller.add(_statusWithSource(_deepgramSource));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+    });
+
+    testWidgets('Deepgram without a connection: Add key opens its key step', (tester) async {
+      final dictation = modelsDictation();
+      final setup = FakeProviderSetup(
+        instances: instanceJsons(),
+        templates: [
+          ...providerTemplates(),
+          const ProviderTemplateDto(
+            name: 'deepgram',
+            displayName: 'Deepgram',
+            description: 'Cloud models',
+            authType: 'api_key',
+            authFlow: 'api_key',
+            apiMode: 'chat_completions',
+            supportsModelFetch: true,
+            disconnectable: true,
+            fallbackModels: [],
+            aliases: [],
+          ),
+        ],
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        setup: setup,
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+
+      final l10n = _l10n(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionDeepgramAddKey),
+          matching: find.text(l10n.modelsChangeSearchAddKey),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSource('deepgram-add-key')),
+          matching: find.text(l10n.addProviderStreamingTranscriptionSubtitle),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionDeepgramAddKey));
+      await _frames(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('add_provider_sheet')),
+          matching: find.text('Deepgram'),
         ),
         findsWidgets,
       );

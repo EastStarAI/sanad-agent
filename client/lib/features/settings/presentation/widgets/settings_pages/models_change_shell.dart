@@ -166,6 +166,9 @@ class ModelsChangeKeys {
   static const Key transcriptionGroqAddKey = Key(
     'models_change_transcription_groq_add_key',
   );
+  static const Key transcriptionDeepgramAddKey = Key(
+    'models_change_transcription_deepgram_add_key',
+  );
   static Key sanadDelete(String id) => Key('models_sanad_delete_$id');
   static Key sanadUsed(String id) => Key('models_sanad_used_$id');
   static Key sanadRow(String id) => Key('models_sanad_row_$id');
