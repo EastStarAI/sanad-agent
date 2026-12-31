@@ -58,9 +58,9 @@ only for unresolved choices and for each bulk-import batch (see "Bulk import").
 ## Estimation
 
 Before work starts, when you shape or schedule a card, set its size class (`S`, `M`, `L`), its
-weight (1, 2, 3, 5, 8, 13), the expected time and a short rationale. Judge by the criteria
-(areas and files touched, unknowns, risks, roles needed, tests), not by a feeling. Compare
-with the anchor tasks first.
+weight (1, 2, 3, 5, 8, 13), the expected time and a short rationale. Judge by the criteria, not by
+a feeling: areas and files touched, unknowns, risk areas (concurrency, security, install, data
+loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
 
 - **Anchors.** Three or four finished tasks, for example weight 1, 3 and 8, each with its
   rationale and actual time, are the fixed comparison for every new estimate. They live in the
@@ -75,7 +75,7 @@ with the anchor tasks first.
   Discussion cards are exempt. In `local` mode they are
   the task file's frontmatter fields (`size`, `weight`, `estimate_time`, `estimate_lines`,
   `estimate_rationale`), as the mapping above says.
-- **Study gate before writing.** The Coordinator looks at the code first, then answers in the card and the writer brief: is the cause proven (seen in code or reproduced); does it touch more than one run state or device; old data, update or security; more than two parts (Agent, Client, server, native code)? Cause unproven, or two or more of the three risk questions yes: a short study (about 15 minutes) before writing; all three risk questions yes: a critic also reads the study before writing. Otherwise: straight to the writer, no study. The study ends with a behaviour table — one row per state (what happens now, what must happen, how it is proven), the riskiest condition, the neighbouring paths that must stay as they are, and the split. The writer's task file takes the table over before writing.
+- **Study gate before writing.** The Coordinator looks at the code first, then answers in the card and the writer brief: is the cause proven (seen in code or reproduced); does it touch more than one run state or device; old data, update or security; more than two parts (Agent, Client, server, native code)? Cause unproven, two or more of the three risk questions yes, or the task may need owner decisions: a short study (about 15 minutes) before writing; all three risk questions yes: a critic also reads the study before writing. Otherwise: straight to the writer, no study. The study ends with a behaviour table — one row per state (what happens now, what must happen, how it is proven), the riskiest condition, the neighbouring paths that must stay as they are, and the split. The writer's task file takes the table over before writing.
 - **Growth re-estimate.** When a card passes twice the median time of its weight, or a second review rejects it, the Coordinator re-estimates before the next round, then splits it, studies it, or cuts the scope; the reason goes on the card. The first estimate stays frozen.
 - **Frozen first estimate.** The first estimate is never edited; a later re-estimate is a separate
   field with its reason (`reestimate_time`, `reestimate_weight`, `reestimate_reason`).
