@@ -44,9 +44,9 @@ Events (daemon → client):
 | `dictation_ready` | `model_id`, `load_ms` | Recognizer loaded, audio accepted |
 | `dictation_partial` | `seq`, `text` | Streaming only: open segment, replaced in place |
 | `dictation_final` | `seq`, `text`, `audio_ms`, `decode_ms` | Terminal text of segment `seq` |
-| `dictation_done` | `segments`, `dropped_chunks` | Session drained; nothing follows |
+| `dictation_done` | `segments`, `dropped_chunks`, `lost_chunks` | Session drained; nothing follows. `dropped_chunks` is the legacy dropped/duplicate total; `lost_chunks` is real lost audio |
 | `stt_download_progress` | `model_id`, `received_bytes`, `total_bytes`, `phase`, `bytes_per_second` | Coalesced install progress; `phase` is `downloading`, `verifying`, or `activating` |
-| `dictation_error` | `code`, `reason`, `message` | Typed failure (including `audio_overflow`); no text is fabricated |
+| `dictation_error` | `code`, `reason`, `message` | Typed failure; no text is fabricated |
 
 `seq` is the replacement key: a partial and its final share the same `seq`, so
 the composer replaces the partial instead of appending, and no text is
@@ -71,23 +71,29 @@ dropping silently:
 - **Client capture queue:** frames captured before `start` leaves the transport
   wait in a FIFO bounded at 4 MiB (about two minutes of 16 kHz mono PCM16LE).
   Overflow stops capture, resets the session with `audio_overflow`, and shows
-  the localized bound. A stop arriving before the transport or `start` exists is
-  latched and sent after `start` with the queued frames, so buffered speech is
-  delivered before the stop.
+  the localized loss notice. A stop arriving before the transport or `start`
+  exists is latched and sent after `dictation_ready` with the queued frames, so
+  buffered speech is delivered before the stop; this Client-side hold works with
+  every Agent version, including one that ignores `stop` before the session.
 - **Agent pre-session buffer:** `dictation_connection.dart` buffers incoming
-  frames before `session.start()` in the same 4 MiB bound. Overflow sends
-  `dictation_error` with code `audio_overflow`, reason
-  `pre_session_buffer_full`, and message `buffered audio exceeded <limit> bytes`,
-  abandons any in-flight model load (disposing the engine and releasing the
-  lease), and logs only byte counts and the limit. A stop that arrives before the
-  recognizer is ready is latched; once ready, the buffered frames flush
-  synchronously into the session and the stop is delivered once, so the session
-  drains once and releases the microphone and lease. Missing/busy model and load
-  failure clear the latch and buffer, publish their typed cause, and never leave
-  an orphan session holding the lease.
-- **Engine queue:** the engine queue holds 200 chunks; drops are counted and
-  reach the client as `dictation_done.dropped_chunks`, which surfaces the same
-  `audio_overflow` notice instead of `no_speech`. A transport refusal at its own
+  frames before `session.start()` in the same 4 MiB bound. A full buffer keeps
+  the buffered take and transcribes it; frames that do not fit are counted as
+  lost chunks (logging only byte counts and the limit) and never throw the
+  session away. Before handing the take to the engine, the connection joins it
+  into bounded 64 KiB frames, so even a 4 MiB take (at most 64 frames) cannot
+  overflow the engine's 200-chunk queue; order is kept and live audio follows
+  the flushed take. A stop that arrives before the recognizer is ready is
+  latched; once ready, the buffered take flushes into the session and the stop
+  is delivered once, so the session drains once and releases the microphone and
+  lease. Missing/busy model, load failure and cancel clear the latch and buffer,
+  publish their typed cause, release the lease, and close the transport so the
+  hosted relay's next press is never answered `dictation_busy`.
+- **Engine queue:** the engine queue holds 200 chunks; drops are counted as real
+  loss and reach the client in `dictation_done.lost_chunks`. The Client surfaces
+  the localized loss notice (`Some audio was lost, so the text may be
+  incomplete.`) while keeping the transcript instead of `no_speech`. Hosted
+  relay duplicate frames also count in the legacy `dropped_chunks` metric, but
+  they are no loss and never surface a notice. A transport refusal at its own
   bound keeps `session_limit` as its typed cause.
 
 ### Session lifetime
@@ -651,8 +657,8 @@ inside the session's `start`, and a `SttException` there is caught at the
 dictation connection boundary: the lease is released, the failed engine is
 disposed, `stt_status` is published with `ready: false` and
 `reason: engine_load_failed`, and `dictation_error` carries the same code. The
-daemon keeps running and the connection keeps answering — a `status` command
-right after the failure is served normally.
+daemon keeps running, and the failed start closes its transport so the next
+press opens a fresh channel instead of leaving a hosted relay session wedged.
 
 This is the same contract a missing runtime already had (`native_runtime_missing`,
 `native_runtime_install_failed`, `native_runtime_prepare_failed`): a device that

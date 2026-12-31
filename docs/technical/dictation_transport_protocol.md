@@ -148,7 +148,7 @@ Events (daemon → Client):
 | `dictation_ready` | `model_id`, `load_ms` | Recognizer loaded; audio is accepted from now on |
 | `dictation_partial` | `seq`, `text` | Streaming only: mutable segment text, replacing its own range |
 | `dictation_final` | `seq`, `text`, `audio_ms`, `decode_ms` | Terminal text of that segment |
-| `dictation_done` | `segments`, `dropped_chunks` | Session drained; nothing follows |
+| `dictation_done` | `segments`, `dropped_chunks`, `lost_chunks` | Session drained; nothing follows. `dropped_chunks` is the legacy dropped/duplicate count; `lost_chunks` counts real lost audio |
 | `dictation_error` | `code`, `message`, `reason?` | Typed failure; no text is fabricated |
 
 `seq` inside these events is the **transcript segment index** owned by the
@@ -489,9 +489,11 @@ route, and a repeat or regression is `sequence_conflict`, which closes the route
 The daemon enforces contiguity because it owns the transcript: a forwarded frame
 whose `seq` skips a value ends the session as
 `dictation_error.code = "audio_gap"` instead of emitting a transcript with a hole
-in it, and exact duplicates are dropped and counted in `dropped_chunks`, which
-`dictation_done` already reports. A gap therefore fails closed once, at the owner
-of the text, and no layer ever fabricates continuity.
+in it, and exact duplicates are dropped and counted in the legacy
+`dropped_chunks` metric; duplicates are not loss and never appear in
+`dictation_done.lost_chunks`, which carries real lost audio (engine queue drops
+and pre-session loss). A gap therefore fails closed once, at the owner of the
+text, and no layer ever fabricates continuity.
 
 Enforcement is atomic and shared. Ownership, ordering, the byte cap, and the rate
 bucket are enforced through the existing registry and limiter, so the result is

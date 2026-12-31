@@ -83,6 +83,7 @@ that arrives before the recognizer exists.
 - [ ] Live evidence on a cold model: the first word spoken right after the press
       is in the text; a stop before ready yields one transcript; the microphone
       and lease are released.
+- Deferred after merge (review round 1 findings 6, 9, 11; no 746g change): mobile backgrounding does not stop/cancel DictationCubit; cancel/restart while the first transport resolution is pending can write a stale transport; whisper.cpp past five minutes drops samples without reporting dropped chunks.
 
 ### G4 — Close
 
