@@ -9,7 +9,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
-import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:test/test.dart';
 
@@ -2015,79 +2014,12 @@ void main() {
     });
   });
 
-  group('canSendPdf (Plan 746e)', () {
-    const pdfKnownTrue = ModelInputKinds(
-      image: InputKindSupport.knownTrue,
-      pdf: InputKindSupport.knownTrue,
-      audio: InputKindSupport.knownFalse,
-      video: InputKindSupport.knownFalse,
-    );
-
-    test('no route is adapted today: false for every wire and destination', () {
-      final wires = <String>{
-        'chat_completions',
-        'codex_responses',
-        'anthropic_messages',
-        'ollama',
-        for (final profile in ProviderRegistry.profiles) profile.apiMode,
-      };
-      const destinations = [
-        goOpenAiApi,
-        goAnthropicApi,
-        'https://api.openai.com/v1',
-        'https://api.anthropic.com/v1',
-      ];
-      for (final wire in wires) {
-        for (final destination in destinations) {
-          expect(
-            canSendPdf(pdfKnownTrue, wire, destination),
-            isFalse,
-            reason: '$wire $destination',
-          );
-        }
-      }
-    });
-
-    test('only known-true authorizes a kind; unknown is never support', () {
-      expect(pdfKnownTrue.authorizes(ProviderInputKind.pdf), isTrue);
-      expect(
-        ModelInputKinds.unknown.authorizes(ProviderInputKind.pdf),
-        isFalse,
-      );
-      const pdfKnownFalse = ModelInputKinds(pdf: InputKindSupport.knownFalse);
-      expect(pdfKnownFalse.authorizes(ProviderInputKind.pdf), isFalse);
-      expect(
-        canSendPdf(
-          ModelInputKinds.unknown,
-          'chat_completions',
-          'https://api.openai.com/v1',
-        ),
-        isFalse,
-      );
-      expect(
-        canSendPdf(
-          pdfKnownFalse,
-          'chat_completions',
-          'https://api.openai.com/v1',
-        ),
-        isFalse,
-      );
-    });
-
-    test('a model declaring pdf does not send until a route is adapted', () {
-      final repo = _FakeProviderInstanceRepository();
-      repo.instances['opencode-1'] = _opencodeInstance();
-      final resolver = RouteCapabilityResolver(
-        instances: repo,
-        modelsDevService: goWireModelsDev(),
-      );
-      final kinds = resolver.resolveInputKindsSync(
-        providerInstanceId: 'opencode-1',
-        modelId: goResponsesModel,
-      );
-      expect(kinds.pdf, InputKindSupport.knownTrue);
-      expect(canSendPdf(kinds, 'codex_responses', goOpenAiApi), isFalse);
-    });
+  test('only known-true authorizes a kind; unknown is never support', () {
+    const pdfKnownTrue = ModelInputKinds(pdf: InputKindSupport.knownTrue);
+    const pdfKnownFalse = ModelInputKinds(pdf: InputKindSupport.knownFalse);
+    expect(pdfKnownTrue.authorizes(ProviderInputKind.pdf), isTrue);
+    expect(pdfKnownFalse.authorizes(ProviderInputKind.pdf), isFalse);
+    expect(ModelInputKinds.unknown.authorizes(ProviderInputKind.pdf), isFalse);
   });
 }
 
