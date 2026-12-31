@@ -77,6 +77,42 @@ class ProviderRegistry {
       // is pending its separate review.
       abilities: [ProviderAbility.chat, ProviderAbility.decisions],
     ),
+    // opencode-zen (task 1301, card 765) — Zen is OpenCode's pay-per-use
+    // Console service beside Go's monthly plan: a separate template with its
+    // own key instances at the pay-as-you-go base. Chat only, routed per
+    // model through the same catalog wire as Go; the catalog's image, video,
+    // speech, transcription, realtime, decision and embedding models are
+    // not declared abilities yet. Declared right after Go (task 1301's own
+    // place in this list).
+    ProviderProfile(
+      name: 'opencode-zen',
+      displayName: 'OpenCode Zen',
+      description: 'Pay per use — OpenCode Console models, charged per request',
+      defaultBaseUrl: 'https://opencode.ai/inference/openai/v1',
+      envApiKeyName: 'OPENCODE_API_KEY',
+      envModelName: 'OPENCODE_ZEN_MODEL',
+      envBaseUrlName: 'OPENCODE_ZEN_BASE_URL',
+      authType: 'api_key',
+      apiMode: 'chat_completions',
+      thinkingPolicyId: 'openai_chat_effort',
+      catalogModelWire: true,
+      aliases: ['opencode_zen', 'zen'],
+      // First entry is the default model: a chat-completions model the
+      // current Zen catalog lists, chosen because pay-per-use billing makes
+      // a low-cost flash model the safe default (task 1301).
+      fallbackModels: [
+        'deepseek-v4.1-flash',
+        'kimi-k3',
+        'minimax-m3',
+        'gpt-6-luna',
+        'claude-haiku-5-5',
+        'claude-sonnet-5-6',
+      ],
+      docsUrl: 'https://opencode.ai/auth',
+      apiKeyRequirement: ApiKeyRequirement.required,
+      authMethods: [ProviderAuthMethod.apiKey],
+      abilities: [ProviderAbility.chat],
+    ),
     // codex
     ProviderProfile(
       name: 'openai-codex',

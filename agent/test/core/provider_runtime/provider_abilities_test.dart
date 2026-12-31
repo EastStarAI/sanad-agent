@@ -69,7 +69,10 @@ void main() {
 
     test('live catalog types decide the chat list: chat, decision, embedding', () {
       // The live OpenCode Go catalog carries type "chat", "decision" or
-      // "embedding" on each entry; an entry without a type stays chat.
+      // "embedding" on each entry; the live OpenCode Zen catalog additionally
+      // carries "image", "video", "speech", "transcription" and "realtime"
+      // (saved catalog, task 1301). Only "chat" is offered for chat; an entry
+      // without a type stays chat.
       expect(
         ProviderAbility.classifyModelEntry(const {'id': 'm', 'type': 'chat'}),
         ProviderAbility.chat,
@@ -101,6 +104,43 @@ void main() {
         }),
         isNull,
       );
+      // Task 1301: Zen non-chat types never enter the chat list.
+      for (final type in [
+        'image',
+        'video',
+        'speech',
+        'transcription',
+        'realtime',
+      ]) {
+        expect(
+          ProviderAbility.classifyModelEntry({'id': 'm', 'type': type}),
+          isNull,
+          reason: type,
+        );
+      }
+      // Task 1301: a chat model on a wire Sanad has no adapter for
+      // (generate-content / interactions) is not offered; the three wired
+      // families are.
+      expect(
+        ProviderAbility.classifyModelEntry(const {
+          'id': 'm',
+          'type': 'chat',
+          'recommended_api': 'interactions',
+          'api': {'generate-content': {}, 'interactions': {}},
+        }),
+        isNull,
+      );
+      for (final api in ['chat-completions', 'responses', 'messages']) {
+        expect(
+          ProviderAbility.classifyModelEntry({
+            'id': 'm',
+            'type': 'chat',
+            'recommended_api': api,
+          }),
+          ProviderAbility.chat,
+          reason: api,
+        );
+      }
     });
 
     test('one shared rule says what may be offered for chat', () {
@@ -115,6 +155,21 @@ void main() {
         isFalse,
       );
       expect(offered(const {'value': 'e', 'type': 'embedding'}), isFalse);
+      // Task 1301: Zen image/video/speech/transcription/realtime catalog
+      // entries and unwired chat entries are never offered for chat.
+      for (final type in ['image', 'video', 'speech', 'transcription', 'realtime']) {
+        expect(offered({'value': 'x', 'type': type}), isFalse, reason: type);
+      }
+      expect(
+        offered(const {
+          'value': 'x',
+          'model_metadata': {
+            'type': 'chat',
+            'recommended_api': 'interactions',
+          },
+        }),
+        isFalse,
+      );
       // The rule has no in-use exemption: a saved route is not offered again.
       expect(
         ProviderAbility.nonChatKindOf(const {'value': 'd', 'type': 'decision'}),

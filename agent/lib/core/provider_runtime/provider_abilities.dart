@@ -40,7 +40,9 @@ enum ProviderAbility {
 
   /// The declared catalog `type` of one model entry: the cached
   /// `model_metadata.type` when the entry carries metadata, else its own
-  /// `type`. Live OpenCode Go entries carry `chat`, `decision` or `embedding`.
+  /// `type`. Live OpenCode Go entries carry `chat`, `decision` or
+  /// `embedding`; live OpenCode Zen entries additionally carry `image`,
+  /// `video`, `speech`, `transcription` and `realtime` (task 1301).
   static String? catalogTypeOf(Map<String, dynamic> entry) {
     final metadata = entry['model_metadata'];
     final source = metadata is Map ? metadata : entry;
@@ -54,24 +56,64 @@ enum ProviderAbility {
 
   /// Classifies one account/catalog model entry (D5: the declaration, never a
   /// model name). A declared decision type is `decisions`; an entry with no
-  /// type stays chat; a non-chat type Sanad has no ability for (`embedding`)
-  /// returns null so it is never offered as chat. Data only: no execution path
-  /// is created here.
+  /// type stays chat; any other declared non-chat type (`embedding`,
+  /// `image`, `video`, `speech`, `transcription`, `realtime`, …) returns
+  /// null so it is never offered as chat. A chat entry that declares a wire
+  /// family Sanad has no adapter for (the OpenCode catalog shape:
+  /// `recommended_api` / `api` families outside chat-completions, responses
+  /// and messages) likewise returns null (task 1301). Data only: no
+  /// execution path is created here.
   static ProviderAbility? classifyModelEntry(Map<String, dynamic> entry) {
     final type = catalogTypeOf(entry);
-    if (type == null) return ProviderAbility.chat;
-    if (_decisionCatalogTypes.contains(type)) return ProviderAbility.decisions;
-    if (_nonChatCatalogTypes.contains(type)) return null;
+    if (type != null) {
+      if (_decisionCatalogTypes.contains(type)) {
+        return ProviderAbility.decisions;
+      }
+      if (type != 'chat') return null;
+    }
+    if (!_declaresOfferedWire(entry)) return null;
     return ProviderAbility.chat;
   }
+
+  /// Whether [entry]'s declared wire family is one Sanad routes today:
+  /// chat-completions, responses or messages. Only the OpenCode catalog
+  /// shape (`recommended_api`, else the `api` family keys) declares a wire
+  /// here; an entry declaring none keeps the chat offer it had before.
+  static bool _declaresOfferedWire(Map<String, dynamic> entry) {
+    final source = _catalogSourceOf(entry);
+    final recommended = source['recommended_api'];
+    if (recommended is String && recommended.trim().isNotEmpty) {
+      return _offeredWireFamilies.contains(recommended.trim().toLowerCase());
+    }
+    final api = source['api'];
+    if (api is Map && api.isNotEmpty) {
+      return api.keys.any(
+        (family) =>
+            family is String &&
+            _offeredWireFamilies.contains(family.trim().toLowerCase()),
+      );
+    }
+    return true;
+  }
+
+  static Map<String, dynamic> _catalogSourceOf(Map<String, dynamic> entry) {
+    final metadata = entry['model_metadata'];
+    return metadata is Map ? Map<String, dynamic>.from(metadata) : entry;
+  }
+
+  static const Set<String> _offeredWireFamilies = {
+    'chat-completions',
+    'responses',
+    'messages',
+  };
 
   /// The one shared "may be offered for chat" rule every surface uses before
   /// it lists or recommends a chat model: `model.snapshot`, `sanad models`,
   /// CLI setup recommendation and list, and the REPL `/model list`.
   ///
   /// Only an entry declared `chat`, or one with no declared catalog type, may
-  /// be offered; decision and embedding entries never are, and there is no
-  /// in-use exemption. The rule never erases or refuses a saved route: a
+  /// be offered (and then only on a wire family Sanad routes); decision and
+  /// every other non-chat entry never are, and there is no in-use exemption. The rule never erases or refuses a saved route: a
   /// default, pinned conversation, schedule, helper or fallback that already
   /// names a non-chat model keeps resolving and running; it is only never
   /// offered as a new choice.
@@ -91,14 +133,13 @@ enum ProviderAbility {
     if (type != null && _decisionCatalogTypes.contains(type)) {
       return 'a decision model';
     }
-    if (type != null && _nonChatCatalogTypes.contains(type)) {
+    if (type == 'embedding') {
       return 'an embedding model';
     }
     return 'not a chat model';
   }
 
   static const Set<String> _decisionCatalogTypes = {'decision', 'decisions'};
-  static const Set<String> _nonChatCatalogTypes = {'embedding'};
 }
 
 /// Where a model runs (Plan 746 Terms).
