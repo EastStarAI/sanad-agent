@@ -129,7 +129,7 @@ typedef NativeSttPreparationRunner =
 
 /// Why a launcher did or did not prepare dictation.
 enum NativeSttPreparationState {
-  /// An architecture-matching shim is already installed.
+  /// An installed shim contains the current binding names.
   ready,
 
   /// An attempt was started; [NativeSttPreparation.completion] settles it.
@@ -358,7 +358,20 @@ String nativeSttLogPath(String agentDirectory) =>
 /// Launcher output never prints absolute local paths.
 String nativeSttLogDisplayPath() => 'agent/native/$nativeSttLogFileName';
 
-/// The installed shim for [tag] in [agentDirectory], or null when absent.
+// The launcher cannot import the Agent package; the Agent's package-contract
+// test checks this list against the same FFI bindings as the installer.
+const _nativeSttRequiredShimExports = [
+  'sanad_whisper_load',
+  'sanad_whisper_free',
+  'sanad_whisper_audio_ctx',
+  'sanad_whisper_run',
+  'sanad_whisper_vad_load',
+  'sanad_whisper_vad_free',
+  'sanad_whisper_vad_reset',
+  'sanad_whisper_vad_detect',
+];
+
+/// The current shim for [tag] in [agentDirectory], or null when absent or stale.
 ///
 /// The Apple Silicon unqualified directory stays a bounded legacy alias for the
 /// reason the loader keeps it: it was only ever populated by arm64 builds.
@@ -366,7 +379,14 @@ String? nativeRuntimeShimPath(String agentDirectory, String tag) {
   final name = _nativeShimFileName(tag);
   for (final directory in <String>[tag, if (tag == 'macos-arm64') 'macos']) {
     final path = '$agentDirectory/native/$directory/$name';
-    if (File(path).existsSync()) return path;
+    final file = File(path);
+    if (!file.existsSync()) continue;
+    try {
+      final text = latin1.decode(file.readAsBytesSync());
+      return _nativeSttRequiredShimExports.every(text.contains) ? path : null;
+    } on FileSystemException {
+      return null;
+    }
   }
   return null;
 }
@@ -426,7 +446,7 @@ Future<NativeSttPreparationRun> _startPreparationTool(
   await _resetBoundedLog(log);
   await _appendLog(log, '== ${_timestamp()} preparing ${request.tag}\n');
   final command =
-      '$nativeSttFvmCommand dart run $nativeSttToolPath '
+      '$nativeSttFvmCommand dart run $nativeSttToolPath --background '
       '>> $_nativeSttLogRelativePath 2>&1';
   await Process.start(
     Platform.isWindows ? 'cmd' : '/bin/sh',
@@ -482,6 +502,9 @@ Future<void> _reportPreparationOutcome(
       'Native dictation preparation is already running elsewhere; it reports to '
       '${nativeSttLogDisplayPath()} when it finishes.',
     );
+  } else if (outcome.result == 'stale_kept') {
+    summary = 'Native dictation works, live text needs a rebuild.';
+    stdout.writeln(summary);
   } else if (outcome.ready) {
     summary = 'native dictation runtime is ready (${request.tag})';
     stdout.writeln('✓ Native dictation runtime is ready.');

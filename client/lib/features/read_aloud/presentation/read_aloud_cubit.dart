@@ -48,11 +48,17 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   ReadAloudCubit({
     required ReadAloudClient client,
     required ReadAloudPlayer player,
+    ReadAloudAudioSession? session,
     DateTime Function() now = DateTime.now,
   }) : _client = client,
        _player = player,
+       _session = session ?? PhoneReadAloudSession(),
        _now = now,
-       super(const ReadAloudState());
+       super(const ReadAloudState()) {
+    // An interruption pauses exactly like the user's pause; its ending is
+    // never listened for, so the reading does not resume by itself.
+    _interruption = _session.interruptionBegins.listen((_) => pause());
+  }
 
   static const _headingPause = Duration(milliseconds: 400);
 
@@ -63,7 +69,9 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   final ReadAloudClient _client;
   final ReadAloudPlayer _player;
+  final ReadAloudAudioSession _session;
   final DateTime Function() _now;
+  late final StreamSubscription<void> _interruption;
 
   DeviceConfig? _device;
   String? _answerId;
@@ -73,6 +81,9 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   _Request? _current;
   _Request? _next;
   DateTime? _soundEndsAt;
+  int _playGeneration = 0;
+  bool _playing = false;
+  bool _playAgain = false;
   Timer? _sentenceEnd;
   Timer? _responseDeadline;
 
@@ -122,6 +133,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   }
 
   void _silence() {
+    _playGeneration++;
     _sentenceEnd?.cancel();
     _responseDeadline?.cancel();
     _player.stop();
@@ -158,41 +170,79 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     _next = null;
     _soundEndsAt = null;
     if (_current!.audio.isEmpty) _emit(ReadAloudStatus.loading);
-    _play();
+    unawaited(_play());
   }
 
   /// Plays what has arrived of the current sentence and, once it is complete,
-  /// schedules the next one for the moment its sound ends.
-  void _play() {
-    final request = _current!;
-    final now = _now();
-    var end = _soundEndsAt ?? now;
-    if (end.isBefore(now)) end = now;
-    if (request.audio.isNotEmpty) {
-      for (final chunk in request.audio) {
-        try {
-          if (!_player.push(chunk.pcm, chunk.sampleRate)) return _fail('failed');
-        } on ArgumentError {
-          // Dart FFI reports a missing native library or symbol as ArgumentError.
-          return _fail('failed');
-        }
-        end = end.add(Duration(microseconds: (chunk.pcm.length ~/ 2) * 1000000 ~/ chunk.sampleRate));
-      }
-      request.audio.clear();
-      if (_soundEndsAt == null) {
-        _emit(ReadAloudStatus.playing);
-        if (_index + 1 < _sentences.length) _next = _ask(_index + 1);
-      }
-      _soundEndsAt = end;
-    }
-    _responseDeadline?.cancel();
-    if (!request.done) {
-      _responseDeadline = Timer(_responseTimeout, () => _fail('failed'));
+  /// schedules the next one for the moment its sound ends. Pushes await the
+  /// player (which awaits phone-session setup on a fresh open); a generation
+  /// change during that await — pause, stop, interruption — abandons the rest.
+  Future<void> _play() async {
+    if (_playing) {
+      _playAgain = true;
       return;
     }
-    if (_sentences[_index].pauseAfter) end = end.add(_headingPause);
-    if (_index == _sentences.length - 1) end = end.add(_drainTime);
-    _sentenceEnd = Timer(end.difference(now), () => _begin(_index + 1));
+    _playing = true;
+    try {
+      while (true) {
+        _playAgain = false;
+        final request = _current;
+        if (request == null) break;
+        final generation = _playGeneration;
+        final now = _now();
+        var end = _soundEndsAt ?? now;
+        if (end.isBefore(now)) end = now;
+        var pushedAny = false;
+        var cancelled = false;
+        var failed = false;
+        while (request.audio.isNotEmpty && identical(_current, request)) {
+          final chunk = request.audio.removeAt(0);
+          bool ok;
+          try {
+            ok = await _player.push(chunk.pcm, chunk.sampleRate);
+          } on ArgumentError {
+            // Dart FFI reports a missing native library or symbol as ArgumentError.
+            ok = false;
+          }
+          if (generation != _playGeneration || !identical(_current, request)) {
+            cancelled = true;
+            break;
+          }
+          if (!ok) {
+            failed = true;
+            break;
+          }
+          final pushedAt = _now();
+          if (end.isBefore(pushedAt)) end = pushedAt;
+          pushedAny = true;
+          end = end.add(Duration(microseconds: (chunk.pcm.length ~/ 2) * 1000000 ~/ chunk.sampleRate));
+        }
+        if (cancelled) continue;
+        if (failed) {
+          _fail('failed');
+          break;
+        }
+        if (pushedAny) {
+          if (_soundEndsAt == null) {
+            _emit(ReadAloudStatus.playing);
+            if (_index + 1 < _sentences.length) _next = _ask(_index + 1);
+          }
+          _soundEndsAt = end;
+        }
+        _responseDeadline?.cancel();
+        if (!request.done) {
+          _responseDeadline = Timer(_responseTimeout, () => _fail('failed'));
+        } else {
+          if (_sentences[_index].pauseAfter) end = end.add(_headingPause);
+          if (_index == _sentences.length - 1) end = end.add(_drainTime);
+          _sentenceEnd?.cancel();
+          _sentenceEnd = Timer(end.difference(_now()), () => _begin(_index + 1));
+        }
+        if (!_playAgain || _current == null) break;
+      }
+    } finally {
+      _playing = false;
+    }
   }
 
   void _onEvent(String event, Map<String, dynamic> payload) {
@@ -220,13 +270,16 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
       default:
         return;
     }
-    if (identical(request, _current)) _play();
+    if (identical(request, _current)) unawaited(_play());
   }
 
   @override
   Future<void> close() {
+    // Silence first, synchronously: a caller disposing the scope relies on
+    // the output and timers stopping before any awaited cleanup.
     _silence();
     _client.close();
+    unawaited(_interruption.cancel());
     return super.close();
   }
 }

@@ -1,4 +1,6 @@
 import 'package:record/record.dart';
+import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/utils/phone_audio_handoff.dart';
 
 /// Raised when the OS denies microphone access for dictation.
 class DictationMicrophoneDenied implements Exception {
@@ -51,16 +53,23 @@ class DictationAudioCapture implements DictationCapture {
 
   @override
   Future<Stream<List<int>>> start() async {
-    if (await _recorder.isRecording()) {
-      await _recorder.stop();
+    final handoff = AppPlatform.isMobile ? PhoneAudioHandoff.shared : null;
+    try {
+      if (handoff != null) await handoff.startDictation(this);
+      if (await _recorder.isRecording()) {
+        await _recorder.stop();
+      }
+      return await _recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+      );
+    } catch (_) {
+      handoff?.stopDictation(this);
+      rethrow;
     }
-    return _recorder.startStream(
-      const RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: 16000,
-        numChannels: 1,
-      ),
-    );
   }
 
   @override
@@ -71,6 +80,8 @@ class DictationAudioCapture implements DictationCapture {
       }
     } on Object {
       // Device may have gone away mid-session; nothing left to stop.
+    } finally {
+      if (AppPlatform.isMobile) PhoneAudioHandoff.shared.stopDictation(this);
     }
   }
 
