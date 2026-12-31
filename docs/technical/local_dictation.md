@@ -105,7 +105,42 @@ dropping silently:
   on an idle worker posts at once. Cancel clears the queue and settles the wait
   without posting `finish`; worker error, exit, or dispose ends the wait with
   that error; a worker that never becomes idle is bounded by
-  `SherpaSttEngine.defaultFinishTimeout` (300 s, the existing timeout path).
+  `SherpaSttEngine.defaultFinishTimeout` (300 s). **Takes are numbered:**
+  every engine command carries the current take number and both workers (and
+  the stub) copy it onto every answer; the engine ignores every answer whose
+  take is not the present one — idle included — so no stale acknowledgement
+  can release a frame or publish an abandoned take's words. The control idle
+  for init/cancel/reset never releases an audio slot, even on the same take.
+  Cancel and reset start a new take at once (busy, queue and finish wait clear
+  immediately;
+  FIFO ordering needs no wait for an old idle), and an error answering a
+  cancel/reset retires the engine. Sherpa batch cancel/reset also reset the
+  VAD, so speech still inside the detector never reaches the next take. A
+  cancel command — or the channel closing — while a Stop drain is still
+  pending interrupts it exactly once: the session races its finish wait
+  against the interruption, cancels the engine best-effort, suppresses late
+  output, and keeps the original termination as the single teardown (a
+  throwing cancel or finish still tears down exactly once). A cancel that
+  lands after the drain has settled does not touch the engine. **Warm reuse
+  is earned, not assumed:** `warmReusable` is a getter on the `SttEngine`
+  interface (true until invalidated in the base implementation), and the
+  session calls `invalidateWarmReuse()` when a finish fails or has not
+  settled by the interruption. An engine whose finish ended by error, crash
+  or timeout (`finish_timeout`, also published as the typed
+  `dictation_error`), or whose long native decode was still running when a
+  cancel arrived, is retired and never parked warm. Its dispose waits for
+  the worker's `closed` — sent only after the native free — without any
+  isolate kill (cap: the finish timeout), detached from the lease in a
+  serialized retiree chain: at most one retiree frees at a time, and a press
+  that would load a third model waits for the chain first. The cap bounds
+  this wait, not memory residency if a native call never returns. That busy worker
+  cannot abandon a synchronous native decode mid-call: its cancel/dispose
+  messages queue behind the decode, and its late final/done carry the old
+  take and are ignored, while the next take proceeds on a fresh engine. A
+  successful finish and a healthy cancel (none posted behind a decode) keep
+  the warm engine, and with warming disabled (`model_idle_minutes: 0`) the
+  lease is freed without waiting for the dispose, which uses the same
+  serialized cleanup path.
 
 ### Session lifetime
 
@@ -144,8 +179,9 @@ route is already gone, and a Client sends it at most once per session.
 
 Every session exit settles the state before cleanup. `DictationCubit.abort()` is
 synchronous and keeps the composer text: it bumps the take token, cancels the
-stop timer, clears session flags, emits idle (`discardText: false`, `level: 0`,
-`awaitingSend: false`, no error), resolves `stopAndWait`/`sendWhenSettled` as
+stop timer, clears session flags, resets the meter range, smoother, throttle,
+and notifier, emits idle (`discardText: false`, `awaitingSend: false`, no
+error), resolves `stopAndWait`/`sendWhenSettled` as
 not-sent, and runs cleanup behind the call (cancel/close transport, cancel audio
 subscription); recorder release is queued through the recorder gate and never
 waits the state. `cancel()` is the same exit with `discardText: true`; red Stop
@@ -172,6 +208,17 @@ queued after the open, so its flushed frames are kept and the recorder really
 stops before the next take opens.
 
 ## Batch and streaming
+
+`DeepgramSttEngine` is a single-press adapter, not yet a selectable source.
+The caller supplies credential, model and language and disposes the engine
+rather than warming it. `start` opens Listen v1; `is_final` advances the
+same segment index as local streaming. Provider duration supplies `audio_ms`;
+`decode_ms` is zero because the provider reports no decode time. Stop sends
+`CloseStream` and waits up to ten seconds for remaining results, Metadata
+and normal close. Cancel interrupts even that wait without flushing.
+A terminal Deepgram error closes the session. The caller opts in to
+`reportFirstAudioTimeout` for Deepgram; local sessions still close silently
+when no audio arrives.
 
 | Mode | Runtime | Behaviour |
 |---|---|---|
@@ -806,6 +853,74 @@ text keeps the turn Stop hidden because the slot is the send action. A send is
 always dispatched as `MessageDeliveryIntent.auto`; the daemon alone decides
 whether that becomes a steer or a queued turn, so dictation adds no client-side
 delivery logic.
+
+## The meter while dictating
+
+The live meter is drawn in the composer row (`dictation_row_meter`) beside the
+microphone. Its motion comes from a ticker that runs only while the meter is
+visible and stops when the session ends, the widget disposes, `TickerMode` is
+disabled, `progress` is `0` (it restarts above `0`), or reduced motion is on.
+Loudness is published on `DictationCubit.levelNotifier`, never in
+`DictationState` equality: two identical loud chunks used to produce an equal
+state, Bloc suppressed the emission, and the bars froze. The adaptive range,
+smoother, publish throttle, and notifier reset at every take start and at every
+take exit (`stop`, `abort`, `cancel`, `reset`, `close`), so a new session's
+first chunk is never skipped and an old take's level never shows in a new one.
+
+Bars follow the approved design (`gen.py` `bars()`): a 30 px strip of 6.2 px
+slots travelling at 11 slots per second, each bar born as a 3 px tick, growing
+with the voice level captured when its slot was born, and shrinking through
+16% end envelopes before it vanishes. Bars are born beside the microphone and
+travel away from it — left to right in Arabic, mirrored right to left in
+English. The widget takes a 0..1 `progress` value (default 1) for the composer
+mode change, which scales heights and opacity; reduced motion snaps it and
+draws static bars for the present level with no ticker.
+
+The dBFS range is adaptive instead of a fixed `-50..-25` window calibrated on a
+weak desktop microphone. Chunks are about 100 ms. The quiet reference is the
+lowest chunk of the last 2 s (speech has dips, a steady fan does not); the
+floor starts as the lowest of the first 3 chunks clamped to `[-60, -40]` dBFS,
+falls to quiet at once, rises towards it by at most 2 dB per second, and never
+goes above `-30`. The top is the 90th percentile of the last 4 s of chunks more
+than 6 dB over the floor, at least `floor + 22` dB and at most `0` dBFS, so one
+knock does not move it and a shout is forgotten after 4 s. The raw level is
+`(db - floor - 4) / (top + 3 - floor - 4)`, clamped to `0..1`, then the
+present attack/release smoothing (fast attack, slow release); drawn height is
+`3 + 27 * level` px at full envelope.
+`client/test/unit/dictation/dictation_level_range_test.dart` drives `update()`
+through silence, a `-35` dBFS fan, weak desktop speech (`-38` with `-52`
+dips), phone speech (`-20..-6`), a knock then `-45` speech, and a 4 s shout
+then a `-48` whisper; `client/test/widget/dictation/dictation_meter_render_test.dart`
+renders Arabic quiet, normal and loud speech evidence.
+
+### Dictated words rise one by one
+
+Words a dictation write adds appear one by one with rising opacity instead of
+suddenly. The fade is visual only: `DictationInsertion` records the changed
+range of the write (one timestamp for the whole write; the suffix after the
+common prefix with what the session already showed, backed off to a word
+boundary so a corrected word fades whole and unchanged words stay solid), the
+mic button's write hook hands it to `SlashCommandTextController`, and the
+controller splits only that range into per-word spans in `buildTextSpan`.
+
+| Rule | Value |
+|---|---|
+| One word's rise | 200 ms, smoothstep |
+| Delay per word | 35 ms |
+| Whole fade ceiling | 600 ms — the stagger compresses for a long final result |
+| Reduced motion | words appear at once, no ticker |
+
+Only the colour's alpha changes. The editing value, selection, IME composition
+and undo history are never rewritten for the fade: the editor controller owns
+the ticker, so replacing the mic button does not interrupt the fade. The ticker
+notifies listeners with an unchanged value, and
+`ConversationInputPanel` ignores notifications whose value did not change, so a
+repaint never reschedules the draft save or re-opens the slash menu. Splitting
+happens only between words — never inside one — so Arabic shaping, combining
+marks and bidi order are untouched, and a live IME composition is never split.
+File and slash tokens in the same field keep their `WidgetSpan`s, and an edit
+inside the fading range (typing while dictating, undo) clears the fade.
+
 
 ## The first-use sheet states the channel reason
 

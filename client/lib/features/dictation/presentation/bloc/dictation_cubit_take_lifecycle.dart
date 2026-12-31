@@ -42,7 +42,7 @@ extension _DictationTakeLifecycle on DictationCubit {
             _pendingAudio.add(chunk);
             _pendingAudioBytes += chunk.length;
           }
-          _publishLevel(chunk);
+          if (_capturing) _publishLevel(chunk);
         },
         onError: (Object _) {
           if (attempt != _attempt) return;
@@ -140,7 +140,7 @@ extension _DictationTakeLifecycle on DictationCubit {
     _attempt++;
     if (sendCancel) _transport?.sendCommand('cancel');
     _clock.stop();
-    _lastLevel = 0;
+    _resetLevel();
     _capturing = false;
     _stopLatched = false;
     _sessionCommandSent = false;
@@ -171,7 +171,6 @@ extension _DictationTakeLifecycle on DictationCubit {
         clearPartialSeq: true,
         partialText: '',
         discardText: clearText,
-        level: 0,
         // A session that ends any other way (error, cancel, stop timeout) must
         // also release the send button, never leave it spinning.
         awaitingSend: false,
