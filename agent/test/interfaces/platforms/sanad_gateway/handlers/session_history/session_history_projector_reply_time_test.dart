@@ -28,21 +28,24 @@ PersistedMessage _reply(
   int rowId,
   String id, {
   String? at,
+  String? receivedAt,
   Map<String, dynamic> extra = const {},
-}) => PersistedMessage(
-  rowId: rowId,
-  message: Message(
-    role: MessageRole.assistant,
-    content: 'reply $id',
-    metadata: {
-      'received_at': ?at,
-      'message_id': id,
-      'run_id': 'run-$id',
-      'model_step_id': 'step-$id',
-      ...extra,
-    },
-  ),
-);
+}) =>
+    PersistedMessage(
+      rowId: rowId,
+      message: Message(
+        role: MessageRole.assistant,
+        content: 'reply $id',
+        metadata: {
+          'completed_at': ?at,
+          'received_at': ?receivedAt,
+          'message_id': id,
+          'run_id': 'run-$id',
+          'model_step_id': 'step-$id',
+          ...extra,
+        },
+      ),
+    );
 
 List<Map<String, dynamic>> _project(List<PersistedMessage> rows) => _projector
     .project(
@@ -92,6 +95,28 @@ void main() {
     expect(reply['created_at'], '2026-12-31T16:23:02.000Z');
   });
 
+  test('an ingress received_at on an ordinary reply is not its footer time', () {
+    // received_at on an assistant row is the user's send time copied in by
+    // request metadata: sent 16:23:59, completed (completed_at) 16:24:00.
+    final rows = _project([
+      _user(1, 'u1', '2026-12-31T16:23:59.000Z'),
+      _reply(
+        2,
+        'a1',
+        at: '2026-12-31T16:24:00.000Z',
+        receivedAt: '2026-12-31T16:23:59.000Z',
+      ),
+      _user(3, 'u2', '2026-12-31T16:26:00.000Z'),
+      _reply(4, 'a2', receivedAt: '2026-12-31T16:25:59.000Z'),
+    ]);
+
+    final replies =
+        rows.where((row) => row['type'] == 'final_answer').toList();
+    expect(replies[0]['created_at'], '2026-12-31T16:24:00.000Z');
+    // Without completed_at the ingress time never counts: synthetic fallback.
+    expect(replies[1]['created_at'], '2026-12-31T16:23:04.000Z');
+  });
+
   test('a stopped partial reply is a final_answer with its stored time', () {
     final rows = _project([
       _user(1, 'u1', '2026-12-31T16:24:00.000Z'),
@@ -111,10 +136,12 @@ void main() {
   test('an interrupted partial reply keeps its stored time as a thought', () {
     final rows = _project([
       _user(1, 'u1', '2026-12-31T16:24:00.000Z'),
+      // The partial writer's own stamp: received_at counts here because its
+      // provenance is the reply's own partial time, not the request.
       _reply(
         2,
         'a1',
-        at: '2026-12-31T16:25:10.000Z',
+        receivedAt: '2026-12-31T16:25:10.000Z',
         extra: const {'interrupted': true},
       ),
       _user(3, 'u2', '2026-12-31T16:26:00.000Z'),

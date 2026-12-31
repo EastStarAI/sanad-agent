@@ -79,6 +79,16 @@ void main() {
       when(mockSessionDb.saveSession(any)).thenReturn(null);
       when(mockSessionManager.getSessionMetadata(any)).thenReturn(null);
       when(mockSessionManager.saveSessionMetadata(any, any)).thenReturn(null);
+      // No durable row by default: the resume publishes its terminal copy.
+      // A test that pins live-equals-stored stubs the committed row itself.
+      when(
+        mockSessionManager.latestActiveDurableMessage(
+          sessionId: anyNamed('sessionId'),
+          role: anyNamed('role'),
+          requestId: anyNamed('requestId'),
+          runId: anyNamed('runId'),
+        ),
+      ).thenReturn(null);
 
       when(mockAgentRunner.accumulatedUsage).thenReturn({
         'prompt_tokens': 0,
@@ -261,6 +271,23 @@ void main() {
           reason: 'resumeFromDecision must reject decision_ready checkpoint',
         );
 
+        // The resumed reply publishes its committed durable row, so the
+        // live footer instant is exactly the stored completion instant.
+        when(
+          mockSessionManager.latestActiveDurableMessage(
+            sessionId: anyNamed('sessionId'),
+            role: anyNamed('role'),
+            requestId: anyNamed('requestId'),
+            runId: anyNamed('runId'),
+          ),
+        ).thenAnswer((_) {
+          final rows = SessionDB.fromState(stateDb)
+              .getMessages(sessionId)
+              .where((m) => m.role == MessageRole.assistant)
+              .toList();
+          return rows.isEmpty ? null : rows.last;
+        });
+
         // 2. resumePersistedDecision on decision_ready checkpoint must succeed and resume
         final responses = <GatewayResponse>[];
         final firstReclaimed = await service.resumePersistedDecision(
@@ -282,6 +309,18 @@ void main() {
         expect(
           repo.findWorkItem('work-restart-ready')?.state,
           SessionWorkState.completed,
+        );
+        final storedReply = SessionDB.fromState(stateDb)
+            .getMessages(sessionId)
+            .singleWhere((m) => m.role == MessageRole.assistant);
+        expect(storedReply.metadata?['completed_at'], isNotNull);
+        expect(
+          responses.last.message.metadata?['terminal_work_item_id'],
+          'work-restart-ready',
+        );
+        expect(
+          responses.last.message.metadata?['completed_at'],
+          storedReply.metadata?['completed_at'],
         );
         // The answered card of a delegated turn keeps its per-turn marker:
         // rebuilding tools for the resumed turn disables background moves.

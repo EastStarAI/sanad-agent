@@ -15,6 +15,11 @@ class TerminalAssistantClassifier {
   static const String workItemIdKey = 'terminal_work_item_id';
   static const String generationKey = 'terminal_generation';
 
+  /// Completion instant of the reply, written only by the terminal commit
+  /// (card 773). Request metadata such as the user's send `received_at`
+  /// never enters it.
+  static const String completedAtKey = 'completed_at';
+
   /// Text saved when a stream stopped mid-answer is provider context for the
   /// next turn, never the answer of this one.
   static const String interruptedKey = 'interrupted';
@@ -42,23 +47,32 @@ class TerminalAssistantClassifier {
   /// Keeps the durable terminal stamp of [stored] when an identity-aligned
   /// history rewrite supplies a [replacement] that does not carry one. Only
   /// the terminal commit writes the stamp; a rewrite from an in-memory or
-  /// cached copy taken before that commit must not erase it.
+  /// cached copy taken before that commit must not erase it. The stored
+  /// completion instant is carried the same way by identity — even onto a
+  /// replacement that already carries the stamp — and is never resampled.
   static Message carryForwardStamp({
     required Message stored,
     required Message replacement,
   }) {
-    if (replacement.role != MessageRole.assistant ||
-        !hasStamp(stored) ||
-        hasStamp(replacement)) {
+    if (replacement.role != MessageRole.assistant || !hasStamp(stored)) {
       return replacement;
     }
     final storedMetadata = stored.metadata!;
+    final replacementMetadata = replacement.metadata;
+    final needsStamp = !hasStamp(replacement);
+    final needsCompletedAt =
+        replacementMetadata?[completedAtKey] == null &&
+        storedMetadata[completedAtKey] != null;
+    if (!needsStamp && !needsCompletedAt) return replacement;
     return replacement.copyWith(
       metadata: {
-        ...?replacement.metadata,
-        workItemIdKey: storedMetadata[workItemIdKey],
-        if (storedMetadata[generationKey] != null)
-          generationKey: storedMetadata[generationKey],
+        ...?replacementMetadata,
+        if (needsStamp) ...{
+          workItemIdKey: storedMetadata[workItemIdKey],
+          if (storedMetadata[generationKey] != null)
+            generationKey: storedMetadata[generationKey],
+        },
+        if (needsCompletedAt) completedAtKey: storedMetadata[completedAtKey],
       },
     );
   }

@@ -75,6 +75,14 @@ void main() {
     when(sessionDb.saveSession(any)).thenReturn(null);
     when(sessions.getSessionMetadata(any)).thenReturn(null);
     when(sessions.saveSessionMetadata(any, any)).thenReturn(null);
+    when(
+      sessions.latestActiveDurableMessage(
+        sessionId: anyNamed('sessionId'),
+        role: anyNamed('role'),
+        requestId: anyNamed('requestId'),
+        runId: anyNamed('runId'),
+      ),
+    ).thenReturn(null);
 
     when(runner.accumulatedUsage).thenReturn({
       'prompt_tokens': 0,

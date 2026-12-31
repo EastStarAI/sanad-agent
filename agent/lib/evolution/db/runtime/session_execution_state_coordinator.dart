@@ -648,13 +648,15 @@ class SessionExecutionStateCoordinator {
         'run_id': runId,
         'terminal_work_item_id': workItemId,
         'terminal_generation': generation,
-        // Completion instant of this reply, stamped once by the terminal
-        // commit so history projection shows it instead of a synthetic
-        // offset after a reopen (card 773). An existing stamp (for example
-        // a legacy timestamp promoted on read) is kept.
-        if (matchingMessage?.metadata?['received_at'] == null &&
-            assistantResult.metadata?['received_at'] == null)
-          'received_at': DateTime.now().toUtc().toIso8601String(),
+        // Completion instant of this reply, written only here by the
+        // terminal commit (card 773): request metadata such as the user's
+        // send received_at is never copied into it, so history projection
+        // shows the completion minute instead of a synthetic offset after
+        // a reopen. An existing stamp (repeated commit) is kept, never
+        // resampled.
+        if (matchingMessage?.metadata?['completed_at'] == null &&
+            assistantResult.metadata?['completed_at'] == null)
+          'completed_at': DateTime.now().toUtc().toIso8601String(),
       },
     );
     if (matchingMessageId == null) {

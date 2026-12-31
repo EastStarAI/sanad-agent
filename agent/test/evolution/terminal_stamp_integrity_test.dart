@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/db/session_fork_copy.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:test/test.dart';
 
@@ -30,7 +31,11 @@ void main() {
 
   /// Runs one turn through the same order the turn executor uses: the runner
   /// saves the reply with its statistics, then the owner commits the terminal.
-  String commitTurn(String sessionId, {required String suffix}) {
+  String commitTurn(
+    String sessionId, {
+    required String suffix,
+    String? ingressReceivedAt,
+  }) {
     final item = repo.admitWorkItem(
       workItemId: 'w-$suffix',
       sessionId: sessionId,
@@ -60,6 +65,7 @@ void main() {
           metadata: {
             'run_id': 'run-$suffix',
             'usage': const {'input_tokens': 3, 'output_tokens': 5},
+            'received_at': ?ingressReceivedAt,
           },
         ),
       );
@@ -72,7 +78,10 @@ void main() {
       assistantResult: Message(
         role: MessageRole.assistant,
         content: 'answer $suffix',
-        metadata: {'run_id': 'run-$suffix'},
+        metadata: {
+          'run_id': 'run-$suffix',
+          'received_at': ?ingressReceivedAt,
+        },
       ),
     );
     expect(outcome, TerminalCommitOutcome.committed);
@@ -117,6 +126,9 @@ void main() {
     // unstamped copy of the reply.
     final staleCopy = sessions.getSession(sessionId)!.messages.toList();
     final workItemId = commitTurn(sessionId, suffix: 'a');
+    final committed = durableAnswer(sessionId, 'a');
+    final committedAt = committed.metadata?['completed_at'];
+    expect(committedAt, isA<String>());
     final unstampedRunnerHistory = sessions.db
         .getMessages(sessionId)
         .map(
@@ -124,7 +136,8 @@ void main() {
               ? m.copyWith(
                   metadata: Map<String, dynamic>.of(m.metadata!)
                     ..remove('terminal_work_item_id')
-                    ..remove('terminal_generation'),
+                    ..remove('terminal_generation')
+                    ..remove('completed_at'),
                 )
               : m,
         )
@@ -136,5 +149,77 @@ void main() {
     final answer = durableAnswer(sessionId, 'a');
     expect(answer.metadata?['terminal_work_item_id'], workItemId);
     expect(answer.metadata?['terminal_generation'], 1);
+    expect(answer.metadata?['completed_at'], committedAt);
+  });
+
+  test('terminal commit stamps its own completed_at, never the ingress time', () {
+    final sessionId = sessions.createSession('test-model').sessionId;
+    // The user's send 2026-12-31T16:23:59Z rides turn metadata onto the
+    // assistant row (received_at); the reply completes after the commit
+    // samples its own clock, in a later minute.
+    const ingress = '2026-12-31T16:23:59.000Z';
+    final before = DateTime.now().toUtc();
+    commitTurn(sessionId, suffix: 'b', ingressReceivedAt: ingress);
+    final after = DateTime.now().toUtc();
+
+    final answer = durableAnswer(sessionId, 'b');
+    final completedText = answer.metadata?['completed_at'] as String?;
+    expect(completedText, isNotNull);
+    expect(completedText, isNot(ingress));
+    final completed = DateTime.parse(completedText!);
+    expect(completed.isUtc, isTrue);
+    expect(
+      completed.isBefore(before.subtract(const Duration(seconds: 1))),
+      isFalse,
+    );
+    expect(
+      completed.isAfter(after.add(const Duration(seconds: 1))),
+      isFalse,
+    );
+  });
+
+  test('completion instant survives rewrite, repeated commit and fork', () {
+    final sessionId = sessions.createSession('test-model').sessionId;
+    final workItemId = commitTurn(sessionId, suffix: 'c');
+    final committedAt = durableAnswer(sessionId, 'c').metadata?['completed_at'];
+    expect(committedAt, isA<String>());
+
+    // A rewrite whose copy already carries the terminal stamp but lost the
+    // completion instant keeps the stored instant (no resampling).
+    final stampedWithoutCompletion = sessions.db
+        .getMessages(sessionId)
+        .map(
+          (m) => m.role == MessageRole.assistant
+              ? m.copyWith(
+                  metadata: Map<String, dynamic>.of(m.metadata!)
+                    ..remove('completed_at'),
+                )
+              : m,
+        )
+        .toList();
+    sessions.saveSessionHistory(sessionId, stampedWithoutCompletion);
+    expect(durableAnswer(sessionId, 'c').metadata?['completed_at'], committedAt);
+
+    // A repeated terminal commit is a stale-owner no-op and resamples
+    // nothing.
+    final repeated = repo.commitTerminal(
+      sessionId: sessionId,
+      workItemId: workItemId,
+      runId: 'run-c',
+      generation: 1,
+      assistantResult: Message(
+        role: MessageRole.assistant,
+        content: 'answer c',
+        metadata: const {'run_id': 'run-c'},
+      ),
+    );
+    expect(repeated, TerminalCommitOutcome.staleOwner);
+    expect(durableAnswer(sessionId, 'c').metadata?['completed_at'], committedAt);
+
+    // A fork copy rewrites identity but keeps the stored instant.
+    final forked = SessionForkCopy.rewritePrefix([
+      durableAnswer(sessionId, 'c'),
+    ]).single;
+    expect(forked.metadata?['completed_at'], committedAt);
   });
 }
