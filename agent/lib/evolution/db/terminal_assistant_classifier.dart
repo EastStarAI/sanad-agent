@@ -60,9 +60,10 @@ class TerminalAssistantClassifier {
     final storedMetadata = stored.metadata!;
     final replacementMetadata = replacement.metadata;
     final needsStamp = !hasStamp(replacement);
+    final storedCompletedAt = storedMetadata[completedAtKey];
     final needsCompletedAt =
-        replacementMetadata?[completedAtKey] == null &&
-        storedMetadata[completedAtKey] != null;
+        storedCompletedAt != null &&
+        replacementMetadata?[completedAtKey] != storedCompletedAt;
     if (!needsStamp && !needsCompletedAt) return replacement;
     return replacement.copyWith(
       metadata: {
@@ -72,7 +73,7 @@ class TerminalAssistantClassifier {
           if (storedMetadata[generationKey] != null)
             generationKey: storedMetadata[generationKey],
         },
-        if (needsCompletedAt) completedAtKey: storedMetadata[completedAtKey],
+        if (needsCompletedAt) completedAtKey: storedCompletedAt,
       },
     );
   }

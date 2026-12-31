@@ -35,6 +35,7 @@ void main() {
     String sessionId, {
     required String suffix,
     String? ingressReceivedAt,
+    String? proposedCompletion,
   }) {
     final item = repo.admitWorkItem(
       workItemId: 'w-$suffix',
@@ -66,6 +67,7 @@ void main() {
             'run_id': 'run-$suffix',
             'usage': const {'input_tokens': 3, 'output_tokens': 5},
             'received_at': ?ingressReceivedAt,
+            'completed_at': ?proposedCompletion,
           },
         ),
       );
@@ -81,6 +83,7 @@ void main() {
         metadata: {
           'run_id': 'run-$suffix',
           'received_at': ?ingressReceivedAt,
+          'completed_at': ?proposedCompletion,
         },
       ),
     );
@@ -152,31 +155,36 @@ void main() {
     expect(answer.metadata?['completed_at'], committedAt);
   });
 
-  test('terminal commit stamps its own completed_at, never the ingress time', () {
-    final sessionId = sessions.createSession('test-model').sessionId;
-    // The user's send 2026-12-31T16:23:59Z rides turn metadata onto the
-    // assistant row (received_at); the reply completes after the commit
-    // samples its own clock, in a later minute.
-    const ingress = '2026-12-31T16:23:59.000Z';
-    final before = DateTime.now().toUtc();
-    commitTurn(sessionId, suffix: 'b', ingressReceivedAt: ingress);
-    final after = DateTime.now().toUtc();
+  test(
+    'terminal commit stamps its own completed_at, never the ingress time',
+    () {
+      final sessionId = sessions.createSession('test-model').sessionId;
+      // The user's send 2026-12-31T16:23:59Z rides turn metadata onto the
+      // assistant row (received_at); the reply completes after the commit
+      // samples its own clock, in a later minute.
+      const ingress = '2026-12-31T16:23:59.000Z';
+      final before = DateTime.now().toUtc();
+      commitTurn(
+        sessionId,
+        suffix: 'b',
+        ingressReceivedAt: ingress,
+        proposedCompletion: '2026-01-01T00:00:00.000Z',
+      );
+      final after = DateTime.now().toUtc();
 
-    final answer = durableAnswer(sessionId, 'b');
-    final completedText = answer.metadata?['completed_at'] as String?;
-    expect(completedText, isNotNull);
-    expect(completedText, isNot(ingress));
-    final completed = DateTime.parse(completedText!);
-    expect(completed.isUtc, isTrue);
-    expect(
-      completed.isBefore(before.subtract(const Duration(seconds: 1))),
-      isFalse,
-    );
-    expect(
-      completed.isAfter(after.add(const Duration(seconds: 1))),
-      isFalse,
-    );
-  });
+      final answer = durableAnswer(sessionId, 'b');
+      final completedText = answer.metadata?['completed_at'] as String?;
+      expect(completedText, isNotNull);
+      expect(completedText, isNot(ingress));
+      final completed = DateTime.parse(completedText!);
+      expect(completed.isUtc, isTrue);
+      expect(
+        completed.isBefore(before.subtract(const Duration(seconds: 1))),
+        isFalse,
+      );
+      expect(completed.isAfter(after.add(const Duration(seconds: 1))), isFalse);
+    },
+  );
 
   test('completion instant survives rewrite, repeated commit and fork', () {
     final sessionId = sessions.createSession('test-model').sessionId;
@@ -198,7 +206,10 @@ void main() {
         )
         .toList();
     sessions.saveSessionHistory(sessionId, stampedWithoutCompletion);
-    expect(durableAnswer(sessionId, 'c').metadata?['completed_at'], committedAt);
+    expect(
+      durableAnswer(sessionId, 'c').metadata?['completed_at'],
+      committedAt,
+    );
 
     // A repeated terminal commit is a stale-owner no-op and resamples
     // nothing.
@@ -214,7 +225,10 @@ void main() {
       ),
     );
     expect(repeated, TerminalCommitOutcome.staleOwner);
-    expect(durableAnswer(sessionId, 'c').metadata?['completed_at'], committedAt);
+    expect(
+      durableAnswer(sessionId, 'c').metadata?['completed_at'],
+      committedAt,
+    );
 
     // A fork copy rewrites identity but keeps the stored instant.
     final forked = SessionForkCopy.rewritePrefix([

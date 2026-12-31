@@ -142,48 +142,51 @@ void main() {
       );
     });
 
-    test('carries the stored completion instant onto a stamped replacement', () {
-      final storedWithCompletion = _assistant(
-        'answer',
-        metadata: const {
-          'message_id': 'm-1',
-          'terminal_work_item_id': 'w-1',
-          'terminal_generation': 4,
-          'completed_at': '2026-12-31T16:24:00.000Z',
-        },
-      );
-      final stampedReplacement = _assistant(
-        'answer',
-        metadata: const {
-          'message_id': 'm-1',
-          'terminal_work_item_id': 'w-1',
-          'terminal_generation': 4,
-        },
-      );
-      final merged = TerminalAssistantClassifier.carryForwardStamp(
-        stored: storedWithCompletion,
-        replacement: stampedReplacement,
-      );
-      expect(merged.metadata?['completed_at'], '2026-12-31T16:24:00.000Z');
-
-      // A replacement carrying its own completion instant keeps it.
-      final ownCompletion = _assistant(
-        'answer',
-        metadata: const {
-          'message_id': 'm-1',
-          'terminal_work_item_id': 'w-1',
-          'terminal_generation': 4,
-          'completed_at': '2026-12-31T16:25:00.000Z',
-        },
-      );
-      expect(
-        TerminalAssistantClassifier.carryForwardStamp(
+    test(
+      'carries the stored completion instant onto a stamped replacement',
+      () {
+        final storedWithCompletion = _assistant(
+          'answer',
+          metadata: const {
+            'message_id': 'm-1',
+            'terminal_work_item_id': 'w-1',
+            'terminal_generation': 4,
+            'completed_at': '2026-12-31T16:24:00.000Z',
+          },
+        );
+        final stampedReplacement = _assistant(
+          'answer',
+          metadata: const {
+            'message_id': 'm-1',
+            'terminal_work_item_id': 'w-1',
+            'terminal_generation': 4,
+          },
+        );
+        final merged = TerminalAssistantClassifier.carryForwardStamp(
           stored: storedWithCompletion,
-          replacement: ownCompletion,
-        ).metadata?['completed_at'],
-        '2026-12-31T16:25:00.000Z',
-      );
-    });
+          replacement: stampedReplacement,
+        );
+        expect(merged.metadata?['completed_at'], '2026-12-31T16:24:00.000Z');
+
+        // The stored instant wins even when the replacement supplies another.
+        final ownCompletion = _assistant(
+          'answer',
+          metadata: const {
+            'message_id': 'm-1',
+            'terminal_work_item_id': 'w-1',
+            'terminal_generation': 4,
+            'completed_at': '2026-12-31T16:25:00.000Z',
+          },
+        );
+        expect(
+          TerminalAssistantClassifier.carryForwardStamp(
+            stored: storedWithCompletion,
+            replacement: ownCompletion,
+          ).metadata?['completed_at'],
+          '2026-12-31T16:24:00.000Z',
+        );
+      },
+    );
 
     test('never stamps an unstamped stored row or a non-assistant row', () {
       final plain = _assistant('answer', metadata: const {'message_id': 'm-1'});
