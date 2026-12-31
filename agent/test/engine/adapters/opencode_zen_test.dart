@@ -6,9 +6,11 @@ library;
 
 import 'dart:convert';
 
+import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -33,6 +35,10 @@ import 'package:sanad_agent/core/provider_thinking/thinking_control_cache_resolv
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/core/setup/provider_setup.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
+import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/codex_responses_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
@@ -692,6 +698,153 @@ void main() {
               : isA<ResponsesReasoningDirective>(),
         );
       });
+    });
+  }
+
+  for (final (first, next) in [
+    ('responses', 'messages'),
+    ('messages', 'responses'),
+  ]) {
+    test('a turn admitted on $first keeps it when the list moves to $next',
+        () async {
+      const id = 'moving-model';
+      Map<String, dynamic> listed(String api) {
+        final row = _row(id, api: api, base: wires[api]!.base);
+        (row['model_metadata'] as Map)['thinking_control'] = {
+          'status': 'supported',
+          'wire': api == 'messages'
+              ? 'anthropic_adaptive'
+              : 'codex_responses_effort',
+          'options': {'high': 'high'},
+        };
+        return row;
+      }
+
+      final zen = readyZen([listed(first)]);
+      final seen = <http.Request>[];
+      final client = MockClient((request) async {
+        seen.add(request);
+        final api = request.url.path.endsWith('/messages')
+            ? 'messages'
+            : 'responses';
+        // A plain answer without the tool call, so the turn ends.
+        final events = api == 'messages'
+            ? [
+                wires[api]!.events[1],
+                {
+                  'type': 'message_delta',
+                  'delta': {'stop_reason': 'end_turn'},
+                  'usage': {'output_tokens': 1},
+                },
+                wires[api]!.events.last,
+              ]
+            : [
+                {
+                  'type': 'response.completed',
+                  'response': {
+                    'status': 'completed',
+                    'output': [
+                      {
+                        'type': 'message',
+                        'role': 'assistant',
+                        'content': [
+                          {'type': 'output_text', 'text': 'Reading'},
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ];
+        return http.Response(
+          events.map((e) => 'data: ${jsonEncode(e)}\n\n').join(),
+          200,
+        );
+      });
+      final runtime = AgentRuntimeService(
+        h.config,
+        h.repo,
+        adapterFactory: (route) {
+          final profile = zenProfile.withRouteWire(
+            apiMode: route.apiMode!,
+            protocol: route.protocol,
+            baseUrl: route.normalizedBaseUrl,
+          );
+          return route.apiMode == 'anthropic_messages'
+              ? BaseAnthropicAdapter(
+                  h.config,
+                  profile,
+                  baseUrlOverride: route.normalizedBaseUrl,
+                  apiKeyOverride: harnessApiKey,
+                  defaultModelOverride: route.modelId,
+                  client: client,
+                )
+              : CodexResponsesAdapter(
+                  h.config,
+                  profile,
+                  baseUrlOverride: route.normalizedBaseUrl,
+                  apiKeyOverride: harnessApiKey,
+                  defaultModelOverride: route.modelId,
+                  client: client,
+                );
+        },
+      );
+      final services = GetIt.instance;
+      services.registerSingleton<AgentRuntimeService>(runtime);
+      services.registerSingleton<ProviderInstanceRepository>(h.repo);
+      services.registerSingleton<ThinkingSelectionResolver>(
+        ThinkingSelectionResolver(
+          instances: h.repo,
+          cacheResolver: ThinkingControlCacheResolver(h.repo),
+          assembler: buildDefaultThinkingCapabilityAssembler(),
+          registry: buildProviderThinkingRegistry(),
+        ),
+      );
+      addTearDown(() {
+        services.unregister<AgentRuntimeService>();
+        services.unregister<ProviderInstanceRepository>();
+        services.unregister<ThinkingSelectionResolver>();
+      });
+      SessionManager.resetForTesting();
+      services.registerSingleton<AgentStateDatabase>(h.db);
+      addTearDown(() => services.unregister<AgentStateDatabase>());
+      final runner = AgentRunner(
+        runtime.defaultAdapter(),
+        ToolsRegistry(),
+        SessionManager(),
+      );
+      var turn = 0;
+      // Between admission and the first send, the list moves the model.
+      runner.configureRootMessageCommitted((_) {
+        if (++turn != 1) return;
+        h.repo.upsertModelCache(
+          instanceId: zen.id,
+          cacheKey: 'models',
+          models: [listed(next)],
+          fetchedAt: DateTime.utc(2026, 12, 31),
+          source: 'live',
+          configRevision: zen.configRevision,
+          credentialRevision: zen.credentialRevision,
+        );
+      });
+
+      Future<void> send() => runner
+          .streamMessage('hi', providerId: zen.id, model: id, thinkingMode: 'high')
+          .drain<void>();
+      await send();
+      await send();
+
+      expect(seen.map((r) => r.url.toString()), [
+        wires[first]!.url,
+        wires[next]!.url,
+      ]);
+      for (final (request, api) in [(seen.first, first), (seen.last, next)]) {
+        final body = jsonDecode(request.body) as Map;
+        expect(
+          api == 'messages' ? body['output_config'] : body['reasoning'],
+          containsPair('effort', 'high'),
+          reason: api,
+        );
+      }
     });
   }
 

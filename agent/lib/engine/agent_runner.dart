@@ -49,7 +49,6 @@ import 'runtime/machine_entry_appender.dart';
 import 'runtime/thinking_field_rejection.dart';
 import '../core/provider_thinking/native_thinking_directive.dart';
 import '../evolution/models/compaction_operation_record.dart';
-import '../core/agent_runtime_service.dart';
 import 'runtime/compaction_coordinator.dart';
 import 'runtime/compaction_request_factory.dart';
 import 'runtime/post_boundary_usage_reservation.dart';
@@ -1554,10 +1553,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   }) {
     final base = _requestOptionsForTurn(providerInstanceId);
     final routing = _turnRoute.resolveTurnRouting();
-    final route = getIt<AgentRuntimeService>().resolveSignature(
-      providerId: routing.providerId,
-      modelId: routing.model,
-    );
+    final route = _turnRoute.signatureFor(routing.providerId, routing.model);
     final uniqueCompactionId = compactionId.isEmpty
         ? const Uuid().v4()
         : '$compactionId:${const Uuid().v4()}';
