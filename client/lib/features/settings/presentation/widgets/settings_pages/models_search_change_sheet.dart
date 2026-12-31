@@ -5,8 +5,8 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
-import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'models_change_shell.dart';
 
@@ -15,21 +15,11 @@ Future<bool> showSearchChangeSheet(
   BuildContext context, {
   required DeviceConfig device,
   required DeviceSettingsClient client,
-  ProviderPageProviderDto? serperConnection,
-  bool serperConnectionSuppliesKey = false,
-  VoidCallback? onOpenSerperConnection,
 }) async {
   final changed = await showModelsChangeSurface<bool>(
     context,
     kind: 'search',
-    builder: (sheetContext, isSheet) => _SearchChangeSheet(
-      device: device,
-      client: client,
-      isSheet: isSheet,
-      serperConnection: serperConnection,
-      serperConnectionSuppliesKey: serperConnectionSuppliesKey,
-      onOpenSerperConnection: onOpenSerperConnection,
-    ),
+    builder: (sheetContext, isSheet) => _SearchChangeSheet(device: device, client: client, isSheet: isSheet),
   );
   return changed ?? false;
 }
@@ -39,24 +29,11 @@ class _SearchChangeSheet extends StatefulWidget {
     required this.device,
     required this.client,
     required this.isSheet,
-    required this.serperConnection,
-    required this.serperConnectionSuppliesKey,
-    required this.onOpenSerperConnection,
   });
 
   final DeviceConfig device;
   final DeviceSettingsClient client;
   final bool isSheet;
-
-  /// Plan 746d: the single Serper connection the page already read; offered as
-  /// the connection only with its own usable key, otherwise its present
-  /// add-key row leads to its editor.
-  final ProviderPageProviderDto? serperConnection;
-
-  /// Whether [serperConnection] actually supplies the effective key; an
-  /// external or unfinished `.env` key keeps the unnamed Serper row.
-  final bool serperConnectionSuppliesKey;
-  final VoidCallback? onOpenSerperConnection;
 
   @override
   State<_SearchChangeSheet> createState() => _SearchChangeSheetState();
@@ -182,13 +159,6 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
     });
   }
 
-  void _openConnectionEditor() {
-    final callback = widget.onOpenSerperConnection;
-    Navigator.of(context).pop(false);
-    if (callback == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => callback());
-  }
-
   Widget _keyEditor(AppLocalizations l10n, DeviceSettingsSnapshot settings) {
     final colors = ModelsChangeColors.of(context);
     final managed = settings.serperKeyManagedExternally;
@@ -214,6 +184,8 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
             ),
             decoration: InputDecoration(
               isDense: true,
+              filled: true,
+              fillColor: AppGlass.innerSurface(context),
               labelText: l10n.modelsChangeSearchKeyLabel,
               hintText: l10n.modelsChangeSearchKeyHint,
               labelStyle: TextStyle(color: colors.muted),
@@ -221,7 +193,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(
-                  color: colors.buttonBorder,
+                  color: AppGlass.innerBorder(context),
                 ),
               ),
               focusedBorder: OutlineInputBorder(
@@ -280,11 +252,6 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
       final ddgSelected = settings.webSearchProvider == 'ddg';
       final serperSelected = settings.webSearchProvider == 'serper';
       final hasKey = settings.serperConfigured;
-      final connection = widget.serperConnection;
-      final connectionSuppliesKey =
-          connection != null && widget.serperConnectionSuppliesKey && hasKey;
-      final keylessConnection = connection != null && !hasKey;
-      final showAddKey = !hasKey && !settings.serperKeyManagedExternally;
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -302,47 +269,29 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
                 trailing: ddgSelected ? const ModelsChangeCheckMark() : null,
                 onTap: _saving ? null : () => unawaited(_choose('ddg')),
               ),
-              if (connectionSuppliesKey)
-                ModelsChangeRow(
-                  key: ModelsChangeKeys.searchSerperConnection(connection.id),
-                  title: connection.name,
-                  subtitle: serperSelected ? l10n.modelsChangeUsedNow : l10n.modelsChangeSearchSerperHasKey,
-                  selected: serperSelected,
-                  trailing: serperSelected ? const ModelsChangeCheckMark() : null,
-                  onTap: _saving ? null : () => unawaited(_choose('serper')),
-                )
-              else
-                ModelsChangeRow(
-                  key: ModelsChangeKeys.searchOptionSerper,
-                  title: keylessConnection ? connection.name : l10n.deviceSearchSerper,
-                  subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
-                  selected: serperSelected,
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (serperSelected) ...[
-                        const ModelsChangeCheckMark(),
-                        if (!hasKey) const SizedBox(width: 8),
-                      ],
-                      if (showAddKey)
-                        ModelsChangeActionButton(
-                          key: ModelsChangeKeys.serperAddKey,
-                          label: l10n.modelsChangeSearchAddKey,
-                          onPressed: keylessConnection
-                              ? _openConnectionEditor
-                              : _toggleKeyEntry,
-                        ),
+              ModelsChangeRow(
+                key: ModelsChangeKeys.searchOptionSerper,
+                title: settings.serperConnectionName ?? l10n.deviceSearchSerper,
+                subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
+                selected: serperSelected,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (serperSelected) ...[
+                      const ModelsChangeCheckMark(),
+                      if (!hasKey) const SizedBox(width: 8),
                     ],
-                  ),
-                  // A connection without a usable key is not selectable; the
-                  // present add-key row leads to its editor instead. An
-                  // external or unfinished `.env` key stays selectable as
-                  // Serper without naming a connection that does not own it.
-                  onTap: keylessConnection || _saving
-                      ? null
-                      : () => unawaited(_choose('serper')),
+                    if (!hasKey)
+                      ModelsChangeActionButton(
+                        key: ModelsChangeKeys.serperAddKey,
+                        label: l10n.modelsChangeSearchAddKey,
+                        onPressed: settings.serperKeyManagedExternally ? null : _toggleKeyEntry,
+                      ),
+                  ],
                 ),
-              if (_keyEntryOpen && connection == null) _keyEditor(l10n, settings),
+                onTap: _saving ? null : () => unawaited(_choose('serper')),
+              ),
+              if (_keyEntryOpen) _keyEditor(l10n, settings),
             ],
           ),
         ],

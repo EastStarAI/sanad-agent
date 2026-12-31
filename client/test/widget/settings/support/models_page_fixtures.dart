@@ -63,6 +63,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     bool serperConfigured = false,
     bool webSearchProviderManagedExternally = false,
     bool serperKeyManagedExternally = false,
+    String? serperConnectionName,
   }) : snapshot = _snapshot(
          failover: failover,
          managed: managedExternally,
@@ -70,6 +71,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
          serperConfigured: serperConfigured,
          webSearchProviderManagedExternally: webSearchProviderManagedExternally,
          serperKeyManagedExternally: serperKeyManagedExternally,
+         serperConnectionName: serperConnectionName,
        );
 
   DeviceSettingsSnapshot snapshot;
@@ -86,6 +88,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     required bool serperConfigured,
     required bool webSearchProviderManagedExternally,
     required bool serperKeyManagedExternally,
+    String? serperConnectionName,
   }) => DeviceSettingsSnapshot(
     cloudConnection: const ManagedToggleSetting(
       enabled: true,
@@ -100,6 +103,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     serperConfigured: serperConfigured,
     webSearchProviderManagedExternally: webSearchProviderManagedExternally,
     serperKeyManagedExternally: serperKeyManagedExternally,
+    serperConnectionName: serperConnectionName,
     providerAutoFailover: ManagedToggleSetting(
       enabled: failover,
       managedExternally: managed,
@@ -117,6 +121,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     serperConfigured: serperConfigured ?? snapshot.serperConfigured,
     webSearchProviderManagedExternally: snapshot.webSearchProviderManagedExternally,
     serperKeyManagedExternally: snapshot.serperKeyManagedExternally,
+    serperConnectionName: snapshot.serperConnectionName,
   );
 
   @override
@@ -342,14 +347,12 @@ Map<String, dynamic> pageJson({
   bool decisionsUsed = false,
   bool decisionsNotReady = false,
   String searchProvider = 'ddg',
+  String searchProviderName = 'Serper',
   bool searchHasKey = false,
-  String? searchConnectionId,
   bool searchUnknown = false,
   String? unknownPlaceProvider,
 }) => {
   'chat_off': chatOff,
-  if (searchConnectionId != null)
-    'search': {'connection_id': searchConnectionId},
   'tasks': [
     if (!chatChosen)
       {
@@ -409,7 +412,7 @@ Map<String, dynamic> pageJson({
         'state': 'chosen',
         'executable': true,
         'provider_kind': 'search',
-        'provider_name': searchProvider == 'serper' ? 'Serper' : 'DuckDuckGo',
+        'provider_name': searchProvider == 'serper' ? searchProviderName : 'DuckDuckGo',
         'search_provider': searchProvider,
         'has_key': searchHasKey,
         'place': 'cloud',

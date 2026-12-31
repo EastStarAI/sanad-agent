@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -186,6 +187,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) => BackdropGroup(child: child!),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
@@ -211,6 +213,9 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
 
+    final blur = find.descendant(of: find.byType(ModelPickerDialog), matching: find.byType(BackdropFilter));
+    expect(blur, findsOneWidget);
+    expect(tester.renderObject<RenderBackdropFilter>(blur).backdropKey, isNull);
     expect(find.text('model-1'), findsOneWidget);
     expect(find.text('model-5'), findsOneWidget);
     expect(find.text('model-6'), findsNothing);

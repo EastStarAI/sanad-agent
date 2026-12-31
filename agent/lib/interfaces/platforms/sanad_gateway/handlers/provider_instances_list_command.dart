@@ -30,14 +30,14 @@ class ProviderInstancesListCommandHandler {
     })
     projectInstance,
     Config? config,
-    SerperCredentialOwner? serperOwner,
+    SerperSearchKey? serperKey,
   }) : _instances = instances,
        _repository = repository,
        _abilities = abilities,
        _bridge = bridge,
        _projectInstance = projectInstance,
        _config = config,
-       _serperOwner = serperOwner;
+       _serperKey = serperKey;
 
   final ProviderInstanceService _instances;
   final ProviderInstanceRepository _repository;
@@ -49,21 +49,11 @@ class ProviderInstancesListCommandHandler {
   })
   _projectInstance;
   final Config? _config;
-
-  /// Plan 746d: hides the hidden pending carry connection and answers the
-  /// page's search key state through the one Serper key owner.
-  final SerperCredentialOwner? _serperOwner;
+  final SerperSearchKey? _serperKey;
 
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
-    final allInstances = _instances.findAll();
-    final instances = _serperOwner == null
-        ? allInstances
-        : allInstances
-              .where(
-                (instance) => !_serperOwner.isHiddenCarryInstance(instance.id),
-              )
-              .toList(growable: false);
+    final instances = _instances.findAll();
     if (event.payload[kProviderInstancesListIncludePageField] != true) {
       return _envelope({
         'request_id': requestId,
@@ -100,7 +90,7 @@ class ProviderInstancesListCommandHandler {
       instances: instances,
       abilityStates: statesById,
       accountIdentities: accountIdentities,
-      serperOwner: _serperOwner,
+      serperKey: _serperKey,
     ).build();
     return _envelope({
       'request_id': requestId,

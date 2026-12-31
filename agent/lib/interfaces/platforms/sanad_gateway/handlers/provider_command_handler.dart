@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
@@ -57,10 +56,6 @@ class ProviderCommandHandler {
   final AgentRuntimeService? _agentRuntime;
   final ProviderUsageService? _usageService;
 
-  /// Plan 746d: hides the hidden pending carry connection from every client
-  /// list and broadcast.
-  final SerperCredentialOwner? _serperOwner;
-
   /// "Does this instance actually work?" owner shared by the Test action and
   /// setup verification (issue 339). Built from the handler's own collaborators
   /// when the composition root does not provide one.
@@ -105,7 +100,6 @@ class ProviderCommandHandler {
         verifier: _verifier,
         bridge: _bridge,
         invalidateRuntimeCache: _invalidateRuntimeCache,
-        serperOwner: _serperOwner,
       );
 
   /// Plan 746c: create command and its optional declared-ability payload,
@@ -121,7 +115,6 @@ class ProviderCommandHandler {
         projectInstanceWithoutCredential: (instance) =>
             _projectInstance(instance, withCredential: false),
         invalidateRuntimeCache: _invalidateRuntimeCache,
-        serperOwner: _serperOwner,
       );
 
   late final ProviderDefaultCommandHandler _defaultCommands =
@@ -141,7 +134,9 @@ class ProviderCommandHandler {
         bridge: _bridge,
         projectInstance: _projectInstance,
         config: _config,
-        serperOwner: _serperOwner,
+        serperKey: _config == null
+            ? null
+            : SerperSearchKey(_config, _repository, _credentialService),
       );
 
   late final ProviderModelSnapshotCommandHandler _modelSnapshots =
@@ -185,7 +180,6 @@ class ProviderCommandHandler {
     AgentRuntimeService? agentRuntime,
     ProviderUsageService? usageService,
     ProviderInstanceVerifier? verifier,
-    SerperCredentialOwner? serperOwner,
   }) : _catalog = catalog,
        _instanceService = instanceService,
        _credentialService = credentialService,
@@ -201,8 +195,7 @@ class ProviderCommandHandler {
        _config = config,
        _agentRuntime = agentRuntime,
        _usageService = usageService,
-       _verifierOverride = verifier,
-       _serperOwner = serperOwner ?? _registeredSerperOwner();
+       _verifierOverride = verifier;
 
   Map<String, dynamic> buildProviderReadinessEnvelope(
     CanonicalEvent event, {
@@ -260,7 +253,6 @@ class ProviderCommandHandler {
     bridge: _bridge,
     projectInstance: _projectInstance,
     invalidateRuntimeCache: _invalidateRuntimeCache,
-    serperOwner: _serperOwner,
   ).buildEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceRenameEnvelope(
@@ -289,17 +281,8 @@ class ProviderCommandHandler {
     final requestId = event.payload['request_id'] as String?;
     final instanceId = event.payload['provider_instance_id'] as String? ?? '';
 
-    final instance = _instanceService.findById(instanceId);
-    if (instance?.templateId == serperSearchTemplateId) {
-      final owner = _serperOwner;
-      if (owner == null) {
-        throw StateError('The Serper key owner is not available.');
-      }
-      await owner.deleteConnection(instanceId);
-    } else {
-      await _credentialService.deleteSecret(instanceId);
-      _instanceService.delete(instanceId);
-    }
+    await _credentialService.deleteSecret(instanceId);
+    _instanceService.delete(instanceId);
 
     _invalidateRuntimeCache();
 
@@ -826,13 +809,7 @@ class ProviderCommandHandler {
   }
 
   Future<Map<String, dynamic>> buildInstancesChangedBroadcastEnvelope() async {
-    final allInstances = _instanceService.findAll();
-    final owner = _serperOwner;
-    final instances = owner == null
-        ? allInstances
-        : allInstances
-              .where((instance) => !owner.isHiddenCarryInstance(instance.id))
-              .toList(growable: false);
+    final instances = _instanceService.findAll();
     final list = instances.map(_projectInstance).toList();
 
     return _bridge.buildAgentEventEnvelope(
@@ -851,7 +828,8 @@ class ProviderCommandHandler {
   /// only for the provider list and its change broadcast — the test result
   /// carries no instance at all.
   Map<String, dynamic> _projectInstance(
-    ProviderInstance instance, {    bool withCredential = true,
+    ProviderInstance instance, {
+    bool withCredential = true,
     List<ProviderAbilityState>? states,
   }) => {
     ...instance.toMap(),
@@ -886,11 +864,4 @@ class ProviderCommandHandler {
   Future<Map<String, dynamic>> buildUsageSupportEnvelope(
     CanonicalEvent event,
   ) => _usageEnvelopes.buildSupport(event);
-}
-
-SerperCredentialOwner? _registeredSerperOwner() {
-  final getIt = GetIt.instance;
-  return getIt.isRegistered<SerperCredentialOwner>()
-      ? getIt<SerperCredentialOwner>()
-      : null;
 }

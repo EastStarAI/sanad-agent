@@ -129,7 +129,6 @@ class ProviderPageDto {
   final String? searchProvider;
   final String? searchProviderName;
   final bool searchHasKey;
-  final String? searchConnectionId;
 
   const ProviderPageDto({
     required this.chatOff,
@@ -138,7 +137,6 @@ class ProviderPageDto {
     this.searchProvider,
     this.searchProviderName,
     this.searchHasKey = false,
-    this.searchConnectionId,
   });
 
   factory ProviderPageDto.fromJson(Map<String, dynamic> json) {
@@ -154,7 +152,6 @@ class ProviderPageDto {
       searchProvider: search['provider']?.toString(),
       searchProviderName: search['provider_name']?.toString(),
       searchHasKey: (search['has_key'] as bool?) ?? false,
-      searchConnectionId: search['connection_id']?.toString(),
     );
   }
 

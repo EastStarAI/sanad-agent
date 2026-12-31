@@ -990,6 +990,22 @@ void main() {
       when(sessionDb.saveSession(any)).thenReturn(null);
       when(sessions.getSessionMetadata(any)).thenReturn(null);
       when(sessions.saveSessionMetadata(any, any)).thenReturn(null);
+      final durableSessions = SessionDB.fromState(stateDb);
+      when(
+        sessions.latestActiveDurableMessage(
+          sessionId: anyNamed('sessionId'),
+          role: anyNamed('role'),
+          requestId: anyNamed('requestId'),
+          runId: anyNamed('runId'),
+        ),
+      ).thenAnswer((call) {
+        return durableSessions.latestActiveDurableMessage(
+          sessionId: call.namedArguments[#sessionId] as String,
+          role: call.namedArguments[#role] as MessageRole,
+          requestId: call.namedArguments[#requestId] as String?,
+          runId: call.namedArguments[#runId] as String?,
+        );
+      });
 
       when(runner.accumulatedUsage).thenReturn({
         'prompt_tokens': 0,

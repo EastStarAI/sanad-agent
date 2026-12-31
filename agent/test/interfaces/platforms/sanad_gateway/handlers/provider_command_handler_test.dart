@@ -13,9 +13,8 @@ import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
-import 'package:sanad_agent/core/provider_runtime/serper_key_carry_service.dart';
-import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/provider_instance_update_command.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
@@ -1072,157 +1071,124 @@ void main() {
     );
   });
 
-  group('Plan 746d hidden pending carry', () {
-    test('a pending Serper connection is hidden from list, page and broadcast', () async {
-      final pending = h.instances.create(
-        templateId: serperSearchTemplateId,
-        displayName: 'Serper',
-        authMethod: ProviderAuthMethod.apiKey,
-      );
-      await const SerperCarryStateStore().write(
-        SerperCarryState(
-          SerperCarryPhase.pending,
-          pending.id,
-          credentialRevision: 1,
-        ),
-      );
+  group('Plan 746d Serper connection', () {
+    const oldKey = 'word-like-old-key';
+    const connectionKey = 'word-like-connection-key';
 
-      final legacy = h.payloadOf(
-        await h.instancesList(body: {'request_id': 'legacy'}),
+    Future<String> addSerper() async {
+      final created = h.payloadOf(
+        await h.instanceCreate({
+          'request_id': 'serper-create',
+          'template_id': serperSearchTemplateId,
+          'display_name': 'My Search',
+          'auth_method': ProviderAuthMethod.apiKey,
+        }),
       );
-      expect(legacy['instances'], isEmpty);
+      final id = (created['instance'] as Map)['id'] as String;
+      await h.credentialUpdate({
+        'request_id': 'serper-key',
+        'provider_instance_id': id,
+        'action': CredentialAction.replace,
+        'api_key': connectionKey,
+      });
+      return id;
+    }
 
-      final optedIn = h.payloadOf(
+    Future<Map> pageSearch() async {
+      final payload = h.payloadOf(
         await h.instancesList(
           body: {'request_id': 'page', 'include_page': true},
         ),
       );
-      expect(optedIn['instances'], isEmpty);
-      final page = optedIn['page'] as Map;
-      final rows = (page['providers'] as List).cast<Map>();
-      expect(rows.where((row) => row['id'] == pending.id), isEmpty);
-      expect((page['search'] as Map)['has_key'], isFalse);
+      expect(payload.toString(), isNot(contains('word-like')));
+      return (payload['page'] as Map)['search'] as Map;
+    }
 
-      final broadcast = h.payloadOf(
-        await h.handler.buildInstancesChangedBroadcastEnvelope(),
-      );
-      expect(broadcast['instances'], isEmpty);
-    });
+    String effectiveKey() =>
+        SerperSearchKey(h.config, h.repo, h.credentials).resolve().key;
 
-    test('a second Serper connection is refused at the create boundary', () async {
-      h.instances.create(
-        templateId: serperSearchTemplateId,
-        displayName: 'Serper',
-        authMethod: ProviderAuthMethod.apiKey,
-      );
-
-      final envelope = await h.instanceCreate({
-        'request_id': 'second',
-        'template_id': serperSearchTemplateId,
-        'display_name': 'Serper 2',
-        'auth_method': ProviderAuthMethod.apiKey,
-      });
-
-      expect(h.payloadOf(envelope)['error'], contains('Only one Serper connection'));
-      expect(
-        h.repo
-            .findAll()
-            .where((instance) => instance.templateId == serperSearchTemplateId),
-        hasLength(1),
-      );
-    });
-
-    test('gateway removal retires the legacy key before any carry ran', () async {
-      const legacyKey = 'word-like-pre-carry-legacy-key';
-      const userKey = 'word-like-pre-carry-user-key';
+    test('the page names the connection only while it supplies the key', () async {
       await h.env.upsert({
-        serperLegacyApiKeyName: legacyKey,
         'WEB_SEARCH_PROVIDER': 'serper',
+        'SERPER_API_KEY': oldKey,
       });
-      final createdEnvelope = await h.instanceCreate({
-        'request_id': 'pre-carry-create',
-        'template_id': serperSearchTemplateId,
-        'display_name': 'Serper',
-        'auth_method': ProviderAuthMethod.apiKey,
-      });
-      final created = h.payloadOf(createdEnvelope)['instance'] as Map;
-      final instanceId = created['id'] as String;
-      final keyEnvelope = await h.credentialUpdate({
-        'request_id': 'pre-carry-key',
-        'provider_instance_id': instanceId,
-        'action': CredentialAction.replace,
-        'api_key': userKey,
-      });
-      expect(h.payloadOf(keyEnvelope)['error'], isNull);
-      expect(h.serperOwner.effectiveKey, userKey);
+      h.config.reload();
+      expect(await pageSearch(), containsPair('provider_name', 'Serper'));
 
-      final removeEnvelope = await h.instanceRemove({
-        'request_id': 'pre-carry-remove',
-        'provider_instance_id': instanceId,
-      });
+      final id = await addSerper();
+      expect(await pageSearch(), containsPair('provider_name', 'My Search'));
+      expect(effectiveKey(), connectionKey);
 
-      expect(h.payloadOf(removeEnvelope)['removed'], isTrue);
-      expect(h.serperOwner.carryState.phase, SerperCarryPhase.removed);
-      expect(h.serperOwner.resolve().source, SerperKeySource.none);
-      expect(h.serperOwner.effectiveKey, isEmpty);
-      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
-      expect(
-        await SerperKeyCarryService(owner: h.serperOwner).run(),
-        SerperKeyCarryOutcome.alreadyComplete,
-      );
-      expect(
-        h.instances
-            .findAll()
-            .where((instance) => instance.templateId == serperSearchTemplateId),
-        isEmpty,
-      );
-      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
+      await h.instanceRemove({
+        'request_id': 'serper-remove',
+        'provider_instance_id': id,
+      });
+      final search = await pageSearch();
+      expect(search['provider_name'], 'Serper');
+      expect(search['has_key'], isTrue);
+      expect(effectiveKey(), oldKey);
+      expect(h.secrets.read(id), isNull);
+      expect(h.env.get('SERPER_API_KEY'), oldKey);
     });
 
-    test('gateway key clear retires the legacy key before any carry ran', () async {
-      const legacyKey = 'word-like-pre-carry-clear-legacy';
-      const userKey = 'word-like-pre-carry-clear-user';
-      await h.env.upsert({
-        serperLegacyApiKeyName: legacyKey,
-        'WEB_SEARCH_PROVIDER': 'serper',
-      });
-      final createdEnvelope = await h.instanceCreate({
-        'request_id': 'clear-create',
-        'template_id': serperSearchTemplateId,
-        'display_name': 'Serper',
-        'auth_method': ProviderAuthMethod.apiKey,
-      });
-      final created = h.payloadOf(createdEnvelope)['instance'] as Map;
-      final instanceId = created['id'] as String;
-      await h.credentialUpdate({
-        'request_id': 'clear-key',
-        'provider_instance_id': instanceId,
-        'action': CredentialAction.replace,
-        'api_key': userKey,
-      });
+    test('an old key alone is no configured model provider', () async {
+      Future<Object?> groups() async =>
+          h.payloadOf(await h.configuredOptions())['groups'];
+      final before = await groups();
+      await h.env.upsert({'SERPER_API_KEY': oldKey});
 
-      final clearEnvelope = await h.credentialUpdate({
-        'request_id': 'clear-remove',
-        'provider_instance_id': instanceId,
-        'action': CredentialAction.remove,
-      });
+      expect(await groups(), before);
+    });
 
-      expect(h.payloadOf(clearEnvelope)['error'], isNull);
-      expect(h.serperOwner.carryState.phase, SerperCarryPhase.removed);
-      expect(h.serperOwner.resolve().source, SerperKeySource.none);
-      expect(h.serperOwner.effectiveKey, isEmpty);
-      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
-      expect(
-        h.instances
-            .findAll()
-            .where((instance) => instance.templateId == serperSearchTemplateId),
-        hasLength(1),
+    test('a failed edit restores the connection key', () async {
+      await h.env.upsert({'SERPER_API_KEY': oldKey});
+      h.config.reload();
+      final id = await addSerper();
+      final before = h.repo.findById(id)!;
+      final command = ProviderInstanceUpdateCommand(
+        instanceService: _FailingMetadataService(h.repo),
+        credentialService: h.credentials,
+        bridge: SanadProtocolBridge(),
+        projectInstance: (instance, {withCredential = false}) => {},
+        invalidateRuntimeCache: () {},
       );
-      expect(
-        await SerperKeyCarryService(owner: h.serperOwner).run(),
-        SerperKeyCarryOutcome.alreadyComplete,
+
+      for (final edit in [
+        {'api_key': 'word-like-must-not-stick'},
+        {'credential_action': CredentialAction.remove},
+      ]) {
+        await expectLater(
+          command.buildEnvelope(
+            h.event(CanonicalEventTypes.providerInstanceUpdate, {
+              'provider_instance_id': id,
+              'display_name': 'Renamed',
+              'allow_auto_failover': false,
+              ...edit,
+            }),
+          ),
+          throwsA(isA<StateError>()),
+        );
+        expect(effectiveKey(), connectionKey);
+        final after = h.repo.findById(id)!;
+        expect(after.displayName, before.displayName);
+        expect(after.credentialRevision, before.credentialRevision);
+        expect(after.status, before.status);
+      }
+    });
+
+    test('a second Serper connection is refused', () async {
+      await addSerper();
+      final second = h.payloadOf(
+        await h.instanceCreate({
+          'request_id': 'second',
+          'template_id': serperSearchTemplateId,
+          'display_name': 'Serper 2',
+          'auth_method': ProviderAuthMethod.apiKey,
+        }),
       );
-      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
+
+      expect(second['error'], contains('Only one Serper connection'));
+      expect(h.instances.findByTemplate(serperSearchTemplateId), hasLength(1));
     });
   });
 }

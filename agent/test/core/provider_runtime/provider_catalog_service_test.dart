@@ -35,6 +35,8 @@ void main() {
     'groq',
     // 1277: Deepgram, transcription only, after Groq.
     'deepgram',
+    // 746d: Serper, web search only, after Deepgram.
+    'serper',
   ];
 
   test('visible setup profiles start with custom', () {

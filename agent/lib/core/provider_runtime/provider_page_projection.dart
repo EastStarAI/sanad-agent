@@ -22,7 +22,7 @@ class ProviderPageProjection {
     Map<String, List<ProviderAbilityState>>? abilityStates,
     Map<String, ({String? accountLabel, String? accountName})>
     accountIdentities = const {},
-    SerperCredentialOwner? serperOwner,
+    SerperSearchKey? serperKey,
   }) : _repository = repository,
        _abilities = abilities,
        _config = config,
@@ -30,7 +30,7 @@ class ProviderPageProjection {
        _instances = instances,
        _abilityStates = abilityStates,
        _accountIdentities = accountIdentities,
-       _serperOwner = serperOwner;
+       _serperKey = serperKey;
 
   final ProviderInstanceRepository _repository;
   final ProviderAbilityService _abilities;
@@ -45,9 +45,12 @@ class ProviderPageProjection {
   final Map<String, ({String? accountLabel, String? accountName})>
   _accountIdentities;
 
-  /// Plan 746d: the one owner answering the Serper key question; also hides a
-  /// pending carry connection from every user-facing row.
-  final SerperCredentialOwner? _serperOwner;
+  /// Plan 746d: which Serper key search uses; without it only the `.env` key
+  /// and the process override are known.
+  final SerperSearchKey? _serperKey;
+  late final _serper = _serperKey?.resolve();
+  bool get _hasSerperKey =>
+      (_serper?.key ?? _config?.serperApiKey ?? '').isNotEmpty;
 
   static const Map<String, String> _searchProviderNames = {
     'ddg': 'DuckDuckGo',
@@ -55,14 +58,7 @@ class ProviderPageProjection {
   };
 
   Map<String, dynamic> build() {
-    final allInstances = _instances ?? _repository.findAll();
-    final instances = _serperOwner == null
-        ? allInstances
-        : allInstances
-              .where(
-                (instance) => !_serperOwner.isHiddenCarryInstance(instance.id),
-              )
-              .toList(growable: false);
+    final instances = _instances ?? _repository.findAll();
     final statesById = _abilityStates ?? _abilities.statesForAll(instances);
     bool chatEnabled(String instanceId) {
       final states = statesById[instanceId];
@@ -119,10 +115,9 @@ class ProviderPageProjection {
       'search': {
         'provider': searchProvider,
         'provider_name': hasSearchProvider
-            ? _searchProviderNames[searchProvider]
+            ? _searchProviderName(searchProvider)
             : null,
-        'has_key': _searchHasKey(),
-        'connection_id': _searchConnectionId(),
+        'has_key': _hasSerperKey,
       },
     };
   }
@@ -222,6 +217,11 @@ class ProviderPageProjection {
     'reason': reason,
   };
 
+  /// A Serper connection is named only while it supplies the key.
+  String? _searchProviderName(String? provider) =>
+      (provider == 'serper' ? _serper?.connection?.displayName : null) ??
+      _searchProviderNames[provider];
+
   Map<String, dynamic> _searchTask() {
     final provider = _searchProvider();
     if (!_searchProviderNames.containsKey(provider)) {
@@ -236,30 +236,11 @@ class ProviderPageProjection {
       'state': 'chosen',
       'executable': true,
       'provider_kind': 'search',
-      'provider_name': _searchProviderNames[provider],
+      'provider_name': _searchProviderName(provider),
       'search_provider': provider,
-      'has_key': _searchHasKey(),
-      'place': 'cloud',
+      'has_key': _hasSerperKey,
+      'place': ProviderPlace.cloud.wireName,
     };
-  }
-
-  /// Plan 746d: `has_key` asks the one Serper key owner; a config-only
-  /// projection (older callers and tests) keeps the previous `.env` answer.
-  bool _searchHasKey() {
-    final owner = _serperOwner;
-    if (owner != null) return owner.configured;
-    return _config?.serperApiKey.isNotEmpty ?? false;
-  }
-
-  /// The connection that actually supplies the effective Serper key, or null
-  /// when the key is a process override or the unfinished legacy `.env` path.
-  String? _searchConnectionId() {
-    final owner = _serperOwner;
-    if (owner == null) return null;
-    final resolution = owner.resolve();
-    return resolution.source == SerperKeySource.connection
-        ? resolution.connectionId
-        : null;
   }
 
   List<Map<String, dynamic>> _decisionsTask(

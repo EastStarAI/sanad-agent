@@ -12,7 +12,6 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/loopback_policy.dart';
 import 'package:sanad_agent/core/sanad_home/runtime_ownership.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
-import 'package:sanad_agent/core/provider_runtime/serper_key_carry_service.dart';
 import 'package:sanad_agent/core/sanad_home/test_runtime_isolation.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
@@ -200,11 +199,6 @@ Future<void> main(List<String> args) async {
   // idempotent import for a workspace registered later.
   await runWorkspaceSettingsMigrationSafely();
 
-  // Plan 746d: the legacy `.env` Serper key carries once into a Serper
-  // connection through the secret owner. It starts after readiness and waits a
-  // bounded time for the vault; a failure leaves today's key path in use.
-  unawaited(runSerperKeyCarrySafely());
-
   // Task 757 - the connector listing starts once the daemon is ready, so the
   // first message after a restart finds it done or joins the request already
   // running instead of paying the whole discovery in front of its echo.
@@ -306,31 +300,6 @@ void startRequestDumpRetentionSafely({
     );
   }
 }
-
-/// Plan 746d: carries the legacy `.env` Serper key once into a Serper
-/// connection without delaying the ready daemon and without naming the key.
-Future<void> runSerperKeyCarrySafely({
-  Logger? logger,
-  SerperKeyCarryService? service,
-  Future<void>? vaultReady,
-}) async {
-  final log = logger ?? Logger('DaemonStartup');
-  try {
-    final ready = vaultReady ?? SecretVaults.current?.ready;
-    if (ready != null) {
-      await ready.timeout(_serperKeyCarryVaultWait);
-    }
-    final carry = service ?? getIt<SerperKeyCarryService>();
-    await carry.run();
-  } on Object catch (error) {
-    // Never log the error object's content: a refusal can carry a secret.
-    log.warning('Serper key carry did not run (${error.runtimeType}); the '
-        'existing search key path stays in use.');
-  }
-}
-
-/// Bound on waiting for the Agent vault before the background carry attempt.
-const Duration _serperKeyCarryVaultWait = Duration(seconds: 10);
 
 /// Imports every registered workspace's previous settings documents once.
 ///

@@ -103,7 +103,7 @@ class ModelsTasksSection extends StatelessWidget {
           ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 12),
-        SettingsCard.modelsPage(child: Column(children: rows)),
+        SettingsCard(child: Column(children: rows)),
       ],
     );
   }
@@ -278,7 +278,7 @@ _TaskVisual? _taskVisual(
     case 'search':
       final providerName = switch (task.searchProvider) {
         'ddg' => l10n.deviceSearchDuckDuckGo,
-        'serper' => l10n.deviceSearchSerper,
+        'serper' => task.providerName ?? l10n.deviceSearchSerper,
         _ => null,
       };
       if (task.isChosen && task.executable && providerName != null) {
@@ -541,7 +541,7 @@ class ModelsProvidersSection extends StatelessWidget {
             ],
           ),
         if (visible.isEmpty)
-          SettingsCard.modelsPage(
+          SettingsCard(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
@@ -552,7 +552,7 @@ class ModelsProvidersSection extends StatelessWidget {
             ),
           )
         else
-          SettingsCard.modelsPage(
+          SettingsCard(
             key: ModelsPageKeys.providersCard,
             child: Column(children: rows),
           ),

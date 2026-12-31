@@ -23,6 +23,7 @@ class DeviceSettingsSnapshot {
     required this.serperConfigured,
     required this.webSearchProviderManagedExternally,
     required this.serperKeyManagedExternally,
+    this.serperConnectionName,
     required this.providerAutoFailover,
     this.dictation,
     this.restartRequired = false,
@@ -35,6 +36,10 @@ class DeviceSettingsSnapshot {
   final bool serperConfigured;
   final bool webSearchProviderManagedExternally;
   final bool serperKeyManagedExternally;
+
+  /// The Serper connection that supplies the key; null when the key is the
+  /// saved or external one, when there is none, or on an older Agent.
+  final String? serperConnectionName;
   final ManagedToggleSetting providerAutoFailover;
 
   /// Daemon-owned dictation runtime projection.
@@ -58,6 +63,7 @@ class DeviceSettingsSnapshot {
       serperConfigured: webSearch['serper_configured'] == true,
       webSearchProviderManagedExternally: webSearch['provider_managed_externally'] == true,
       serperKeyManagedExternally: webSearch['serper_key_managed_externally'] == true,
+      serperConnectionName: webSearch['serper_connection_name']?.toString(),
       providerAutoFailover: ManagedToggleSetting.fromJson(
         Map<String, dynamic>.from(json['provider_auto_failover'] as Map? ?? const {}),
       ),

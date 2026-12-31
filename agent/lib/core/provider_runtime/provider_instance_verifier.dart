@@ -222,9 +222,7 @@ class ProviderInstanceVerifier {
     // Plan 746d: a search-only template (Serper) has neither a model list nor
     // a setup probe; a stored key alone decides it.
     if (!instance.declaresChat) {
-      final template = instance.template;
-      if (template != null &&
-          template.abilities.contains(ProviderAbility.search)) {
+      if (instance.template!.abilities.contains(ProviderAbility.search)) {
         return _verifySearchOnly(instance);
       }
       return _verifyTranscriptionOnly(instance);

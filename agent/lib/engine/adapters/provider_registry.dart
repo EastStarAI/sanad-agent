@@ -428,13 +428,14 @@ class ProviderRegistry {
     ),
     // serper — plan 746d: web search as one connection. Search ability only,
     // bound to its own wire; no chat protocol and no model list. Declared last
-    // so every earlier template keeps its relative order.
+    // so every earlier template keeps its relative order. No `envApiKeyName`:
+    // the `.env` SERPER_API_KEY belongs to the device settings, so the generic
+    // env paths must neither list it as a provider nor remove it.
     ProviderProfile(
       name: 'serper',
       displayName: 'Serper',
       description: 'Google web results through Serper',
       defaultBaseUrl: 'https://google.serper.dev',
-      envApiKeyName: 'SERPER_API_KEY',
       authType: 'api_key',
       apiMode: 'search_serper',
       docsUrl: 'https://serper.dev/dashboard',

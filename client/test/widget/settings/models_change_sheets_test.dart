@@ -12,9 +12,9 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
-import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'support/models_change_screenshot_capture.dart';
 import '../../helpers/pump_app.dart';
@@ -1475,6 +1475,56 @@ void main() {
   });
 
   group('search Change sheet', () {
+    // Plan 746d: a connection is named only while it supplies the key; the
+    // saved or external key is plain Serper. Both stay selectable.
+    for (final connectionName in ['My Search', null]) {
+      testWidgets('the Serper row names its key source: $connectionName', (tester) async {
+        final settings = FakeModelsSettings(
+          serperConfigured: true,
+          serperConnectionName: connectionName,
+        );
+        await pumpModelsPage(
+          tester,
+          size: const Size(390, 844),
+          payload: modelsPayload(page: pageJson()),
+          settings: settings,
+        );
+        await _openSearch(tester);
+
+        final row = find.byKey(ModelsChangeKeys.searchOptionSerper);
+        expect(
+          find.descendant(of: row, matching: find.text(connectionName ?? 'Serper')),
+          findsOneWidget,
+        );
+        expect(find.byKey(ModelsChangeKeys.serperAddKey), findsNothing);
+
+        await tester.tap(row);
+        await _frames(tester);
+        expect(settings.updates, [
+          {'web_search_provider': 'serper'},
+        ]);
+      });
+    }
+
+    testWidgets('the page row names the connection that supplies the key', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(
+          page: pageJson(
+            searchProvider: 'serper',
+            searchProviderName: 'My Search',
+            searchHasKey: true,
+          ),
+        ),
+      );
+
+      expect(
+        find.text(_l10n(tester).modelsSearchReadyWithKey('My Search')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('choosing Serper saves the provider and closes', (tester) async {
       final settings = FakeModelsSettings();
       await pumpModelsPage(
@@ -1507,182 +1557,6 @@ void main() {
       ]);
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
     });
-
-    testWidgets('a usable Serper connection is offered as the connection and saves Serper', (
-      tester,
-    ) async {
-      final settings = FakeModelsSettings(serperConfigured: true);
-      final page = pageJson(
-        searchProvider: 'ddg',
-        searchConnectionId: 'serper-1',
-      );
-      page['providers'] = [
-        ...(page['providers'] as List),
-        providerJson(
-          id: 'serper-1',
-          name: 'Serper',
-          templateId: 'serper',
-          place: 'cloud',
-          state: 'ready',
-          abilities: const [
-            {
-              'ability': 'search',
-              'enabled': true,
-              'executable': true,
-              'wire': 'serper_search',
-            },
-          ],
-        ),
-      ];
-      await pumpModelsPage(
-        tester,
-        size: const Size(390, 844),
-        payload: modelsPayload(page: page),
-        settings: settings,
-      );
-      await _openSearch(tester);
-
-      final row = find.byKey(ModelsChangeKeys.searchSerperConnection('serper-1'));
-      expect(row, findsOneWidget);
-      expect(find.descendant(of: row, matching: find.text('Serper')), findsOneWidget);
-      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsNothing);
-
-      await tester.tap(row);
-      await _frames(tester);
-
-      expect(settings.updates, [
-        {'web_search_provider': 'serper'},
-      ]);
-      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
-    });
-
-    testWidgets('a keyless Serper connection is not selectable and its add key row opens its editor', (
-      tester,
-    ) async {
-      final settings = FakeModelsSettings();
-      final page = pageJson(searchProvider: 'ddg');
-      page['providers'] = [
-        ...(page['providers'] as List),
-        providerJson(
-          id: 'serper-1',
-          name: 'Serper',
-          templateId: 'serper',
-          place: 'cloud',
-          state: 'needs_auth',
-          abilities: const [
-            {
-              'ability': 'search',
-              'enabled': true,
-              'executable': true,
-              'wire': 'serper_search',
-            },
-          ],
-        ),
-      ];
-      final setup = FakeProviderSetup(
-        instances: [
-          {
-            'id': 'serper-1',
-            'template_id': 'serper',
-            'display_name': 'Serper',
-            'protocol': 'openai_compatible',
-            'auth_method': 'api_key',
-            'status': 'needs_auth',
-            'abilities': [
-              {'ability': 'search', 'enabled': true, 'executable': true, 'wire': 'serper_search'},
-            ],
-          },
-        ],
-      );
-      await pumpModelsPage(
-        tester,
-        size: const Size(390, 844),
-        payload: modelsPayload(page: page),
-        settings: settings,
-        setup: setup,
-      );
-      await _openSearch(tester);
-
-      expect(find.byKey(ModelsChangeKeys.searchSerperConnection('serper-1')), findsNothing);
-      final row = find.byKey(ModelsChangeKeys.searchOptionSerper);
-      expect(row, findsOneWidget);
-      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsOneWidget);
-
-      await tester.tap(row);
-      await _frames(tester);
-      expect(settings.updates, isEmpty);
-      expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
-
-      await tester.tap(find.byKey(ModelsChangeKeys.serperAddKey));
-      await _frames(tester);
-      await tester.pump();
-      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
-      expect(find.byType(ProviderManagePage), findsOneWidget);
-    });
-
-    testWidgets(
-      'an external or legacy key stays unnamed Serper beside a keyless connection',
-      (tester) async {
-        for (final managedExternally in [true, false]) {
-          final settings = FakeModelsSettings(
-            serperConfigured: true,
-            serperKeyManagedExternally: managedExternally,
-          );
-          final page = pageJson(searchProvider: 'ddg');
-          page['providers'] = [
-            ...(page['providers'] as List),
-            providerJson(
-              id: 'serper-1',
-              name: 'My Serper Search',
-              templateId: 'serper',
-              place: 'cloud',
-              state: 'needs_auth',
-              abilities: const [
-                {
-                  'ability': 'search',
-                  'enabled': true,
-                  'executable': true,
-                  'wire': 'serper_search',
-                },
-              ],
-            ),
-          ];
-          await pumpModelsPage(
-            tester,
-            size: const Size(390, 844),
-            payload: modelsPayload(page: page),
-            settings: settings,
-          );
-          await _openSearch(tester);
-
-          expect(
-            find.byKey(ModelsChangeKeys.searchSerperConnection('serper-1')),
-            findsNothing,
-          );
-          final row = find.byKey(ModelsChangeKeys.searchOptionSerper);
-          expect(row, findsOneWidget);
-          expect(
-            find.descendant(of: row, matching: find.text('Serper')),
-            findsOneWidget,
-          );
-          expect(
-            find.descendant(
-              of: row,
-              matching: find.text('My Serper Search'),
-            ),
-            findsNothing,
-          );
-          expect(find.byKey(ModelsChangeKeys.serperAddKey), findsNothing);
-
-          await tester.tap(row);
-          await _frames(tester);
-          expect(settings.updates, [
-            {'web_search_provider': 'serper'},
-          ]);
-          expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
-        }
-      },
-    );
 
     testWidgets('Serper key entry is hidden, eye toggles it, saved key is not read back', (tester) async {
       final settings = FakeModelsSettings();
@@ -1862,7 +1736,62 @@ void main() {
   });
 
   group('theme roles', () {
-    testWidgets('light theme paints the sheet from the local colour scheme', (tester) async {
+    // The sheet is the shared window glass in both themes: surface alpha
+    // .70 with one blur 15, outline .25; the boxes inside carry only the
+    // faint inner layer, no second blur.
+    Future<void> expectGlassSheet(WidgetTester tester, ThemeData theme) async {
+      await _openChat(tester);
+      final sheet = find.byKey(ModelsChangeKeys.chatSheet);
+      expect(find.byType(GlassDialogSurface), findsOneWidget);
+      final glass = find
+          .descendant(
+            of: sheet,
+            matching: find.byWidgetPredicate(
+              (w) => w is Container && w.decoration is BoxDecoration,
+            ),
+          )
+          .first;
+      final container = tester.widget<Container>(glass);
+      final decoration = container.decoration! as BoxDecoration;
+      expect(
+        decoration.color,
+        theme.colorScheme.surface.withValues(
+          alpha: AppGlass.dialogSurfaceAlphaFor(tester.element(sheet)),
+        ),
+      );
+      expect(
+        decoration.color,
+        isNot(const Color(0xFF1F1F1F)),
+      );
+      final border = (container.foregroundDecoration! as BoxDecoration).border! as Border;
+      expect(
+        border.top.color,
+        theme.colorScheme.outline.withValues(alpha: AppGlass.dialogBorderAlpha),
+      );
+      final blur = tester.widgetList<BackdropFilter>(
+        find.descendant(of: sheet, matching: find.byType(BackdropFilter)),
+      );
+      expect(blur, hasLength(1));
+      expect(blur.single.filter, AppGlass.dialogFilter);
+      final box = find.descendant(of: sheet, matching: find.byType(ModelsChangeBox)).first;
+      final boxContainer = tester
+          .widgetList<Container>(
+            find.descendant(of: box, matching: find.byType(Container)),
+          )
+          .first;
+      final boxDecoration = boxContainer.decoration! as BoxDecoration;
+      expect(
+        boxDecoration.color,
+        (theme.brightness == Brightness.light ? theme.colorScheme.surfaceContainerLowest : theme.colorScheme.onSurface)
+            .withValues(alpha: AppGlass.innerAlpha),
+      );
+      expect(
+        find.descendant(of: box, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+    }
+
+    testWidgets('light theme paints the sheet with the window glass', (tester) async {
       final theme = AppThemes.themeForStyle(
         AppThemeStyle.light,
         fontFamily: AppFontFamily.cairo,
@@ -1878,18 +1807,14 @@ void main() {
         setup: setup,
         theme: theme,
       );
-      await _openChat(tester);
-
-      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
-      expect(decoration.color, theme.colorScheme.surface);
-      expect(decoration.color, isNot(const Color(0xFF1F1F1F)));
+      await expectGlassSheet(tester, theme);
       final title = tester.widget<Text>(
         find.text(_l10n(tester).modelsChangeChatTitle),
       );
       expect(title.style!.color, theme.colorScheme.onSurface);
     });
 
-    testWidgets('dark theme keeps the approved sheet surface', (tester) async {
+    testWidgets('dark theme paints the sheet with the window glass', (tester) async {
       final theme = AppThemes.themeForStyle(
         AppThemeStyle.dark,
         fontFamily: AppFontFamily.cairo,
@@ -1905,10 +1830,93 @@ void main() {
         setup: setup,
         theme: theme,
       );
-      await _openChat(tester);
+      await expectGlassSheet(tester, theme);
+    });
 
-      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
-      expect(decoration.color, const Color(0xFF1F1F1F));
+    testWidgets('muted and placeholder inks reach 4.5:1 on the composited glass in every theme and wallpaper', (
+      tester,
+    ) async {
+      // Representative wallpaper colours recorded from the three nature
+      // wallpapers: the mean and the darkest 5% by luminance.
+      const wallpapers = {
+        'forest': (mean: Color(0xFF64776A), dark5: Color(0xFF080F06)),
+        'lake': (mean: Color(0xFF13443D), dark5: Color(0xFF010502)),
+        'mountain': (mean: Color(0xFF706D6D), dark5: Color(0xFF050C07)),
+      };
+      const scrims = {
+        AppThemeStyle.light: Color(0xBFFFFFFF),
+        AppThemeStyle.sepia: Color(0xC2FBF0D9),
+        AppThemeStyle.dark: Color(0xC7181818),
+        AppThemeStyle.midnight: Color(0xD1000000),
+      };
+
+      Color blend(Color fg, Color bg) {
+        final a = fg.a;
+        int ch(double f, double b) => (f * a + b * (1 - a)).round();
+        return Color.fromARGB(
+          255,
+          ch(fg.r * 255, bg.r * 255),
+          ch(fg.g * 255, bg.g * 255),
+          ch(fg.b * 255, bg.b * 255),
+        );
+      }
+
+      double ratio(Color a, Color b) => (a.computeLuminance() + .05) / (b.computeLuminance() + .05) >= 1
+          ? (a.computeLuminance() + .05) / (b.computeLuminance() + .05)
+          : (b.computeLuminance() + .05) / (a.computeLuminance() + .05);
+
+      final failures = <String>[];
+      for (final style in AppThemeStyle.values) {
+        final theme = AppThemes.themeForStyle(style, fontFamily: AppFontFamily.cairo);
+        late ModelsChangeColors colors;
+        late Color cardSurface;
+        late Color sheetSurface;
+        late Color inner;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Builder(
+              builder: (context) {
+                // Resolve theme-owned values during this build; a
+                // context captured across pumps keeps the old theme.
+                final scheme = Theme.of(context).colorScheme;
+                colors = ModelsChangeColors.of(context);
+                cardSurface = scheme.surface.withValues(alpha: AppGlass.cardAlphaFor(context));
+                sheetSurface = scheme.surface.withValues(alpha: AppGlass.dialogSurfaceAlphaFor(context));
+                inner = AppGlass.innerSurface(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        for (final entry in wallpapers.entries) {
+          for (final rep in [entry.value.mean, entry.value.dark5]) {
+            final scrimmed = blend(scrims[style]!, rep);
+            final card = blend(cardSurface, scrimmed);
+            final behindSheet = blend(AppGlass.barrier, card);
+            final sheet = blend(sheetSurface, behindSheet);
+            final selected = blend(colors.rowSelected, sheet);
+            final box = blend(inner, sheet);
+            final surfaces = {'sheet': sheet, 'selected row': selected, 'box': box};
+            for (final surface in surfaces.entries) {
+              for (final (name, ink) in [
+                ('muted', colors.muted),
+                ('text', colors.text),
+              ]) {
+                final value = ratio(ink, surface.value);
+                if (value < 4.5) {
+                  failures.add('$style ${entry.key} $name on ${surface.key}: ${value.toStringAsFixed(2)}');
+                }
+              }
+            }
+            final fieldValue = ratio(colors.placeholder, surfaces['box']!);
+            if (fieldValue < 4.5) {
+              failures.add('$style ${entry.key} placeholder on box: ${fieldValue.toStringAsFixed(2)}');
+            }
+          }
+        }
+      }
+      expect(failures, isEmpty, reason: failures.join('\n'));
     });
   });
 

@@ -21,12 +21,12 @@ class DeviceSettingsService {
     required Config config,
     required EnvFileService envFileService,
     required RuntimeRecoveryService runtimeRecovery,
-    required SerperCredentialOwner serperOwner,
+    required SerperSearchKey serperKey,
     DictationService? dictation,
   }) : _config = config,
        _envFileService = envFileService,
        _runtimeRecovery = runtimeRecovery,
-       _serperOwner = serperOwner,
+       _serperKey = serperKey,
        _dictation = dictation;
 
   static const supportedWebSearchProviders = {'ddg', 'serper'};
@@ -34,10 +34,7 @@ class DeviceSettingsService {
   final Config _config;
   final EnvFileService _envFileService;
   final RuntimeRecoveryService _runtimeRecovery;
-
-  /// Plan 746d: the legacy `serper_api_key` setting acts on the same single
-  /// Serper connection and reports the same effective key dispatch uses.
-  final SerperCredentialOwner _serperOwner;
+  final SerperSearchKey _serperKey;
 
   /// The same daemon dictation owner the mic and the hosted relay use, so the
   /// settings page reports the readiness the user actually has.
@@ -52,16 +49,7 @@ class DeviceSettingsService {
       'enabled': _config.computerUse,
       'managed_externally': _config.isProcessManaged('COMPUTER_USE'),
     },
-    'web_search': {
-      'provider': _config.webSearchProvider,
-      'serper_configured': _serperOwner.configured,
-      'provider_managed_externally': _config.isProcessManaged(
-        'WEB_SEARCH_PROVIDER',
-      ),
-      'serper_key_managed_externally': _config.isProcessManaged(
-        'SERPER_API_KEY',
-      ),
-    },
+    'web_search': _webSearchSnapshot(),
     'provider_auto_failover': {
       'enabled': _runtimeRecovery.autoFailoverEnabled,
       'managed_externally': _config.isProcessManaged('PROVIDER_AUTO_FAILOVER'),
@@ -71,6 +59,21 @@ class DeviceSettingsService {
     // instead of reading agent configuration itself.
     if (_dictation != null) 'dictation': _dictation.settingsSnapshot(),
   };
+
+  Map<String, dynamic> _webSearchSnapshot() {
+    final serper = _serperKey.resolve();
+    return {
+      'provider': _config.webSearchProvider,
+      'serper_configured': serper.key.isNotEmpty,
+      'serper_connection_name': serper.connection?.displayName,
+      'provider_managed_externally': _config.isProcessManaged(
+        'WEB_SEARCH_PROVIDER',
+      ),
+      'serper_key_managed_externally': _config.isProcessManaged(
+        'SERPER_API_KEY',
+      ),
+    };
+  }
 
   Future<DeviceSettingsUpdate> update(Map<String, dynamic> changes) async {
     if (changes.isEmpty) {
@@ -93,7 +96,6 @@ class DeviceSettingsService {
 
     final updates = <String, String>{};
     var restartRequired = false;
-    String? serperKeyUpdate;
 
     void requireWritable(String setting, String envKey) {
       if (_config.isProcessManaged(envKey)) {
@@ -137,9 +139,7 @@ class DeviceSettingsService {
       if (apiKey is! String) {
         throw const FormatException('serper_api_key must be a string.');
       }
-      // Plan 746d: the key lives in the one Serper connection; `.env` keeps
-      // only the original rollback copy and this Agent never reads it again.
-      serperKeyUpdate = apiKey.trim();
+      updates['SERPER_API_KEY'] = apiKey.trim();
     }
     if (changes.containsKey('provider_auto_failover_enabled')) {
       requireWritable('Provider Auto Failover', 'PROVIDER_AUTO_FAILOVER');
@@ -176,16 +176,7 @@ class DeviceSettingsService {
 
     // Validation completes before the single environment-file mutation so an
     // invalid mixed request cannot partially apply. A dictation-only change
-    // writes no environment key, so it never touches the file. The Serper key
-    // acts on the one Serper connection through the key owner.
-    if (serperKeyUpdate != null) {
-      try {
-        await _serperOwner.applyLegacyKeySetting(serperKeyUpdate);
-      } on Object {
-        // Settings errors cross the wire; a vault refusal can contain the key.
-        throw const FormatException('Could not update the Serper credential.');
-      }
-    }
+    // writes no environment key, so it never touches the file.
     if (updates.isNotEmpty) {
       await _envFileService.upsert(updates);
       _config.reload();

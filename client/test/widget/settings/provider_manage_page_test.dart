@@ -19,9 +19,11 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
+import 'package:sanad_client/core/presentation/widgets/app_background_wrapper.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import '../../helpers/pump_app.dart';
 
@@ -576,6 +578,79 @@ Future<void> _pump(WidgetTester tester, [int count = 4]) async {
 
 void main() {
   AppLocalizations l10nOf(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProviderManagePage)))!;
+
+  testWidgets('dark Test connection has a visible boundary over wallpaper', (tester) async {
+    await pumpManagePage(tester, theme: AppThemes.dark);
+    final button = tester.widget<OutlinedButton>(find.byKey(ProviderManageKeys.testButton));
+    final side = button.style!.side!.resolve({})!.color;
+    const brightWallpaperUnderDarkScrim = Color(0xFF4A4A4A);
+    final edge = Color.alphaBlend(side, brightWallpaperUnderDarkScrim).computeLuminance();
+    final bg = brightWallpaperUnderDarkScrim.computeLuminance();
+    expect((edge + .05) / (bg + .05), greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('Manage shows the app background behind one-blur glass cards', (tester) async {
+    await pumpManagePage(tester);
+
+    final scaffold = tester.widget<Scaffold>(find.byKey(ProviderManageKeys.page));
+    expect(scaffold.backgroundColor, Colors.transparent);
+    expect(find.byType(AppBackgroundWrapper), findsOneWidget);
+    // One card blur per card, never a blur per row inside it.
+    for (final card in tester.widgetList<ManageCard>(find.byType(ManageCard))) {
+      final blurs = find.descendant(
+        of: find.byWidget(card),
+        matching: find.byWidgetPredicate(
+          (w) => w is BackdropFilter && w.filter == AppGlass.cardFilter,
+        ),
+      );
+      expect(blurs, findsOneWidget);
+    }
+  });
+
+  testWidgets('delete confirmation glass is bounded to the alert, centered on screen', (tester) async {
+    await pumpManagePage(tester, size: const Size(402, 900));
+    final l10n = l10nOf(tester);
+
+    await tester.tap(find.byKey(ProviderManageKeys.deleteButton));
+    await _pump(tester, 6);
+
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+    expect(find.text(l10n.providerSetupDeleteProviderTitle), findsOneWidget);
+    final surface = find.byType(GlassDialogSurface);
+    final size = tester.getSize(surface);
+    expect(size.width, lessThan(402));
+    expect(size.height, lessThan(900));
+    final center = tester.getCenter(surface);
+    expect(center.dx, closeTo(201, 2));
+    expect(center.dy, closeTo(450, 2));
+  });
+
+  testWidgets('tapping outside the delete confirmation dismisses it without deleting', (tester) async {
+    final result = await pumpManagePage(tester, size: const Size(402, 900));
+    await tester.tap(find.byKey(ProviderManageKeys.deleteButton));
+    await _pump(tester, 6);
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+
+    await tester.tapAt(const Offset(16, 16));
+    await _pump(tester, 6);
+
+    expect(find.byType(GlassAlertDialog), findsNothing);
+    expect(result.client.removed, isEmpty);
+  });
+
+  testWidgets('rename dialog stays on screen above the keyboard inset', (tester) async {
+    await pumpManagePage(tester, size: const Size(402, 900));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+
+    await tester.tap(find.byKey(ProviderManageKeys.rename));
+    await _pump(tester, 6);
+
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+    final rect = tester.getRect(find.byType(GlassDialogSurface));
+    expect(rect.bottom, lessThanOrEqualTo(900 - 300 + 24));
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Arabic Manage mirrors navigation and uses approved usage copy', (tester) async {
     await pumpManagePage(

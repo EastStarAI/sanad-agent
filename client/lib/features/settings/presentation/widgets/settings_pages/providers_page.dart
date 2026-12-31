@@ -333,32 +333,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
-  /// Plan 746d: the single Serper connection the search row offers beside the
-  /// free DuckDuckGo choice.
-  ProviderPageProviderDto? _searchConnection(ProviderPageDto page) {
-    for (final provider in page.providers) {
-      if (!provider.isInstance || provider.templateId != 'serper') continue;
-      final search = provider.abilities.any(
-        (ability) => ability.ability == 'search' && ability.enabled && ability.executable,
-      );
-      if (search) return provider;
-    }
-    return null;
-  }
-
   Future<void> _openSearchChangeSheet() async {
-    final page = _page;
-    final connection = page == null ? null : _searchConnection(page);
     final changed = await showSearchChangeSheet(
       context,
       device: widget.device,
       client: _settingsClient,
-      serperConnection: connection,
-      serperConnectionSuppliesKey:
-          connection != null && page?.searchConnectionId == connection.id,
-      onOpenSerperConnection: connection == null
-          ? null
-          : () => unawaited(_openProviderManage(connection)),
     );
     if (changed && mounted) await _load();
   }
@@ -465,7 +444,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final settings = _settings;
     if (settings == null) {
       if (_settingsError && !_settingsLoading) {
-        return SettingsCard.modelsPage(
+        return SettingsCard(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -483,12 +462,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
         );
       }
-      return const SettingsCard.modelsPage(
+      return const SettingsCard(
         child: LinearProgressIndicator(),
       );
     }
     final failover = settings.providerAutoFailover;
-    return SettingsCard.modelsPage(
+    return SettingsCard(
       child: SwitchListTile(
         key: const Key('models_auto_failover_switch'),
         contentPadding: EdgeInsets.zero,

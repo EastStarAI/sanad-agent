@@ -3,6 +3,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Palette of the Change sheets and the Sanad models page.
 ///
@@ -110,10 +111,10 @@ class ModelsChangeColors {
       rowDivider: scheme.outlineVariant.withValues(alpha: 0.66),
       rowSelected: scheme.primary.withValues(alpha: 0.11),
       primary: scheme.primary,
-      muted: scheme.onSurfaceVariant,
+      muted: AppGlass.mutedInk(context),
       text: scheme.onSurface,
       field: scheme.surfaceContainerLow,
-      placeholder: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+      placeholder: AppGlass.placeholderInk(context),
       buttonBorder: scheme.outline,
       error: scheme.error,
       insideBackground: const Color(0xFFD1FAE5),
@@ -155,8 +156,6 @@ class ModelsChangeKeys {
   static const Key serperKeyField = Key('models_change_serper_key_field');
   static const Key serperKeyEye = Key('models_change_serper_key_eye');
   static const Key serperKeySave = Key('models_change_serper_key_save');
-  static Key searchSerperConnection(String id) =>
-      Key('models_change_search_serper_$id');
   static const Key sanadBack = Key('models_sanad_back');
   static const Key sanadConfirmDelete = Key('models_sanad_confirm_delete');
 
@@ -183,7 +182,6 @@ Future<T?> showModelsChangeSurface<T>(
   required String kind,
   required Widget Function(BuildContext context, bool isSheet) builder,
 }) {
-  final colors = ModelsChangeColors.of(context);
   final compact = MediaQuery.sizeOf(context).width < kModelsChangePhoneBreakpoint;
   if (compact) {
     return showModalBottomSheet<T>(
@@ -191,25 +189,21 @@ Future<T?> showModelsChangeSurface<T>(
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       elevation: 0,
-      barrierColor: colors.barrier,
+      barrierColor: AppGlass.barrier,
       builder: (sheetContext) {
         return Padding(
           padding: EdgeInsets.only(
             bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
           ),
-          child: Container(
+          child: GlassDialogSurface(
             key: ModelsChangeKeys.sheet(kind),
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
-            ),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-              border: Border(
-                top: BorderSide(color: colors.border),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
               ),
+              child: SafeArea(top: false, child: builder(sheetContext, true)),
             ),
-            child: SafeArea(top: false, child: builder(sheetContext, true)),
           ),
         );
       },
@@ -217,23 +211,21 @@ Future<T?> showModelsChangeSurface<T>(
   }
   return showDialog<T>(
     context: context,
-    barrierColor: colors.barrier,
+    barrierColor: AppGlass.barrier,
     builder: (dialogContext) => Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
       insetPadding: const EdgeInsets.all(24),
-      child: Container(
+      child: GlassDialogSurface(
         key: ModelsChangeKeys.sheet(kind),
-        width: 480,
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          width: 480,
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+          ),
+          child: builder(dialogContext, false),
         ),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: colors.border),
-        ),
-        child: builder(dialogContext, false),
       ),
     ),
   );
@@ -355,9 +347,9 @@ class ModelsChangeSearchField extends StatelessWidget {
     return Container(
       height: 42,
       decoration: BoxDecoration(
-        color: colors.field,
+        color: AppGlass.innerSurface(context),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: colors.fieldBorder),
+        border: Border.all(color: AppGlass.innerBorder(context)),
       ),
       alignment: AlignmentDirectional.centerStart,
       child: TextField(
@@ -484,9 +476,14 @@ class ModelsChangePlaceChip extends StatelessWidget {
 }
 
 class ModelsChangeBox extends StatelessWidget {
-  const ModelsChangeBox({super.key, required this.children});
+  const ModelsChangeBox({super.key, required this.children, this.pageCard = false});
 
   final List<Widget> children;
+
+  /// On the full Sanad models page the box is a page card (its own blur);
+  /// inside a Change window it is only the faint inner layer over the
+  /// window's one blur.
+  final bool pageCard;
 
   @override
   Widget build(BuildContext context) {
@@ -504,17 +501,28 @@ class ModelsChangeBox extends StatelessWidget {
       }
       items.add(children[i]);
     }
-    return Container(
+    final box = Container(
       decoration: BoxDecoration(
-        color: colors.box,
+        color: pageCard ? AppGlass.cardColor(context, opaqueColor: colors.box) : AppGlass.innerSurface(context),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.fieldBorder),
+        border: Border.all(
+          color: pageCard
+              ? (AppGlass.usesCustomBackground(context)
+                    ? AppGlass.cardBorder(context, opaqueAlpha: 0.53)
+                    : colors.fieldBorder)
+              : AppGlass.innerBorder(context),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: items,
       ),
+    );
+    if (!pageCard) return box;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: GlassBackdropFilter(filter: AppGlass.cardFilter, child: box),
     );
   }
 }

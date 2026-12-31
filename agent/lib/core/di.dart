@@ -104,9 +104,8 @@ import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
-import 'package:sanad_agent/core/provider_runtime/serper_key_carry_service.dart';
-import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
@@ -405,22 +404,13 @@ void setupDI() {
       getIt<SecretStore>(),
     ),
   );
-  // Plan 746d: the one owner answering "which Serper key is in use" for
-  // dispatch, the provider page, the legacy settings call and the carry.
-  getIt.registerLazySingleton<SerperCredentialOwner>(
-    () => SerperCredentialOwner(
-      config: getIt<Config>(),
-      envFile: getIt<EnvFileService>(),
-      repository: getIt<ProviderInstanceRepository>(),
-      secrets: getIt<SecretStore>(),
-      instances: getIt<ProviderInstanceService>(),
-      credentials: getIt<ProviderCredentialService>(),
+  // Plan 746d: which Serper key a web search uses.
+  getIt.registerLazySingleton<SerperSearchKey>(
+    () => SerperSearchKey(
+      getIt<Config>(),
+      getIt<ProviderInstanceRepository>(),
+      getIt<ProviderCredentialService>(),
     ),
-  );
-  // Plan 746d: the one-time carry of the legacy `.env` Serper key into a
-  // Serper connection through the secret owner.
-  getIt.registerLazySingleton<SerperKeyCarryService>(
-    () => SerperKeyCarryService(owner: getIt<SerperCredentialOwner>()),
   );
   // Plan 29: instance CRUD + name suggestion + draft/ready lifecycle.
   getIt.registerLazySingleton<ProviderInstanceService>(
@@ -608,8 +598,8 @@ void setupDI() {
       config: getIt<Config>(),
       envFileService: getIt<EnvFileService>(),
       runtimeRecovery: getIt<RuntimeRecoveryService>(),
+      serperKey: getIt<SerperSearchKey>(),
       dictation: getIt<DictationService>(),
-      serperOwner: getIt<SerperCredentialOwner>(),
     ),
   );
 
@@ -918,8 +908,7 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebSearchService>(
     () => WebSearchService(
-      // Plan 746d: dispatch asks the one Serper key owner.
-      serperApiKeyResolver: () => getIt<SerperCredentialOwner>().effectiveKey,
+      serperApiKeyResolver: () => getIt<SerperSearchKey>().resolve().key,
       preferredProviderResolver: () => getIt<Config>().webSearchProvider,
     ),
   );
