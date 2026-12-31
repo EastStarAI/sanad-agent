@@ -219,37 +219,28 @@ class ProviderPageProjection {
     'reason': reason,
   };
 
-  /// The read-aloud row follows the stored choice's state: voice, model,
-  /// provider and readiness. Without a snapshot read-aloud is not registered.
   Map<String, dynamic> _readAloudTask() {
-    final snapshot = _readAloud;
-    if (snapshot == null) {
+    final s = _readAloud;
+    if (s == null) {
       return {
         'ability': ProviderAbility.readAloud.wireName,
         'state': 'not_ready',
         'executable': false,
       };
     }
-    final ready = snapshot['ready'] == true;
-    final reason = snapshot['reason']?.toString();
+    final ready = s['ready'] == true;
     return {
       'ability': ProviderAbility.readAloud.wireName,
       'state': ready ? 'chosen' : 'not_ready',
       'executable': true,
-      if (snapshot['source'] != null) 'source': snapshot['source'],
-      if (snapshot['provider_id'] != null)
-        'provider_instance_id': snapshot['provider_id'],
-      if (snapshot['provider_name'] != null)
-        'provider_name': snapshot['provider_name'],
-      if (snapshot['provider_kind'] != null)
-        'provider_kind': snapshot['provider_kind'],
-      if (snapshot['place'] != null) 'place': snapshot['place'],
-      if (snapshot['model'] != null) 'model': snapshot['model'],
-      if (snapshot['model_name'] != null) 'model_name': snapshot['model_name'],
-      if (snapshot['voice'] != null) 'voice': snapshot['voice'],
-      if (snapshot['voice_name'] != null) 'voice_name': snapshot['voice_name'],
+      if (s['provider_name'] != null) ...{
+        'provider_instance_id': s['provider_id'],
+        'provider_name': s['provider_name'],
+      },
+      for (final key in const ['model', 'model_name', 'voice', 'voice_name'])
+        if (s[key] != null) key: s[key],
       'ready': ready,
-      if (!ready && reason != null) 'reason': reason,
+      if (!ready && s['reason'] != null) 'reason': s['reason'],
     };
   }
 

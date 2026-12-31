@@ -612,10 +612,8 @@ void main() {
     }
 
     final cloud = readAloudTask({
-      'source': 'cloud',
       'provider_id': gemini.id,
       'provider_name': 'Gemini',
-      'place': 'cloud',
       'model': 'gemini-3.8-flash-lite-tts',
       'model_name': 'Gemini 3.8 Flash-Lite TTS',
       'voice': 'Kore',
@@ -629,11 +627,12 @@ void main() {
     expect(cloud['model'], 'gemini-3.8-flash-lite-tts');
     expect(cloud['voice'], 'Kore');
     expect(cloud['ready'], isTrue);
+    expect(cloud.containsKey('source'), isFalse);
+    expect(cloud.containsKey('place'), isFalse);
+    expect(cloud.containsKey('provider_kind'), isFalse);
 
     final local = readAloudTask({
-      'source': 'local',
-      'provider_kind': 'sanad',
-      'place': 'inside_sanad',
+      'provider_id': 'local',
       'model': 'eghelper',
       'model_name': 'Egyptian Arabic',
       'voice': 'female',
@@ -642,8 +641,10 @@ void main() {
     });
     expect(local['state'], 'not_ready');
     expect(local['executable'], isTrue);
-    expect(local['provider_kind'], 'sanad');
-    expect(local['place'], 'inside_sanad');
+    expect(local.containsKey('provider_instance_id'), isFalse);
+    expect(local.containsKey('provider_kind'), isFalse);
+    expect(local.containsKey('place'), isFalse);
+    expect(local['model'], 'eghelper');
     expect(local['voice'], 'female');
     expect(local['ready'], isFalse);
     expect(local['reason'], 'not_installed');

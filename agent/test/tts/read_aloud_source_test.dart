@@ -14,12 +14,18 @@ import 'package:test/test.dart';
 
 const _key = 'gemini-test-key';
 
-class _Directory implements CloudProviderDirectory {
-  _Directory({this.key = _key, this.templateId = 'gemini', this.exists = true});
+class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
+  _Directory({
+    this.key = _key,
+    this.templateId = 'gemini',
+    this.exists = true,
+    this.invalidSignIn = false,
+  });
 
   final String? key;
   final String templateId;
   final bool exists;
+  final bool invalidSignIn;
 
   @override
   CloudProviderRecord? find(String providerId) =>
@@ -33,6 +39,10 @@ class _Directory implements CloudProviderDirectory {
 
   @override
   String? apiKey(String providerId) => providerId == 'conn-1' ? key : null;
+
+  @override
+  bool signInInvalid(String providerId) =>
+      providerId == 'conn-1' && invalidSignIn;
 }
 
 class _CountingTransport implements CloudTtsTransport {
@@ -238,6 +248,14 @@ void main() {
         state: cloud,
         localInstalled: true,
         providers: _Directory(key: null),
+      ),
+      isFalse,
+    );
+    expect(
+      readAloudVoiceReady(
+        state: cloud,
+        localInstalled: true,
+        providers: _Directory(invalidSignIn: true),
       ),
       isFalse,
     );

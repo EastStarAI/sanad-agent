@@ -166,7 +166,7 @@ over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
 directly to the local Agent, using the `read_aloud.*` commands. The package
 catalog and its installer exist in the Agent
 (`tts_voice_catalog.dart`, `tts_voice_store.dart`); the wire commands that drive
-them and the Client voice list are later cards.
+the package installer and the Client voice list are later cards.
 
 ### Layout
 
@@ -294,18 +294,13 @@ them and the Client voice list are later cards.
   It speaks one sentence at a time, cuts the sound into events, sends the single
   end, and maps engine codes to the three wire codes.
 - `agent/lib/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart`
-  — `ReadAloudCommandHandler`: reads the two speaking commands and answers their
-  sender. `agent/lib/core/di_read_aloud.dart` wires the handlers to the one
-  session owner.
-- `agent/lib/interfaces/platforms/sanad_gateway/handlers/read_aloud_voice_command_handler.dart`
-  — `ReadAloudVoiceCommandHandler`: the voice list, choice, sample and package
-  commands (task 1384, see below).
+  — `ReadAloudCommandHandler`: reads speaking, cancellation and the voice list
+  and choice commands and answers their sender. `agent/lib/core/di_read_aloud.dart`
+  wires it to the one session owner, the stored choice and the provider
+  directory.
 - `agent/lib/infrastructure/tts/read_aloud_state.dart` — the wire voice rows and
   the stored-choice state shared by the voice commands and the Models and
   Providers page reader.
-- `agent/lib/infrastructure/tts/read_aloud_sample_cache.dart` — the fixed `ar`
-  and `en` sample sentences and the capped cloud sample cache with its caching
-  engine wrapper.
 
 ### Gateway wire
 
@@ -463,67 +458,55 @@ Egyptian voice, `local` is the same and may record the chosen local voice
 model and a voice id (`Kore`, `Puck`, …). An unreadable file is its own error
 state. Nothing switches the voice on its own: a missing or failed local helper
 never becomes a cloud voice, and a cloud failure never becomes the local voice.
-The `read_aloud` capability is true when the chosen voice can work: the local
-helper is installed, or the chosen connection exists with a key and a binding
-offering the model and voice. Unknown stored voices fail before a request is
-sent. `read_aloud.select` (task 1384) is the one command that writes it.
+A cloud connection can be used only from what the Agent already knows locally:
+its template has a voice binding, a key is stored, and the credential is not
+known invalid (`relogin_required`, `expired`, or an expired sign-in token, or a
+connection marked `needs_auth`). The same rule (`readAloudCloudProblem`) is used
+by options, selection, the stored-choice state and capability, and makes no
+network call. A stored choice that becomes unusable later stays stored and
+reports the true reason (`missing_key` or `sign_in_invalid`), never a fallback.
+`ReadAloudSourceStore.write` serializes overlapping writes with a unique staging
+file and returns the state of the caller's own write. The `read_aloud`
+capability is true when the chosen voice can work under the same rule. Unknown
+stored voices fail before a request is sent. `read_aloud.select` (task 1384) is
+the one command that writes the choice. An ordinary reading speaks with the
+stored local Egyptian voice (`male` or `female`); with no stored voice it keeps
+the caller's `voice` and default as before.
 
-## Voice list, choice, sample and package commands (task 1384)
+## Voice list and choice commands (task 1384)
 
-`ReadAloudVoiceCommandHandler` owns `read_aloud.options`, `read_aloud.voices`,
-`read_aloud.select`, `read_aloud.sample` and `read_aloud.package`; `speak` and
-`cancel` stay in `ReadAloudCommandHandler` and both along with
-`ReadAloudSessionOwner` are registered in `agent/lib/core/di_read_aloud.dart`.
-`SanadGatewayBehavior` routes the five commands before the protocol bridge on
-both the local and the cloud transport, so no Gateway change is needed.
+`ReadAloudCommandHandler` owns `read_aloud.options`, `read_aloud.voices` and
+`read_aloud.select` beside `speak` and `cancel`, and is registered in
+`agent/lib/core/di_read_aloud.dart`. `SanadGatewayBehavior` routes all these
+commands before the protocol bridge on both the local and the cloud transport,
+so no Gateway change is needed.
 
 - **`read_aloud.options`** answers `read_aloud.options_result`: `local_models`
-  (one row: `id: eghelper`, `name`, `version`, `target`, `installed`, `hosted`,
-  `download_bytes`, `installed_bytes`, and its `voices` with `id`, `name`,
-  `language: ar-EG` and `gender`) and `providers`: every stored connection whose
-  template has a cloud voice binding, with `provider_id`, `name`, `template_id`,
-  `ready`, `reason: missing_key` when not ready, `models` (`id`, `name`) and
-  `voice_count`. It reads disk and the provider runtime only, never the network.
+  (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
+  `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
+  connection whose template has a cloud voice binding, with `provider_id`,
+  `name`, `models` (`id`, `name`) and `voice_count` (a number for a fixed
+  catalog; for a provider whose voices are listed from the account the count is
+  unknown, `null`, because options never calls the network). It reads disk and
+  the provider runtime only, never the network.
 - **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
-  connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`,
-  `language` (the primary listed language) and `gender` only when the source
-  states it. Refusals: `invalid_request`, `provider_not_found`,
-  `unsupported_provider`, `unknown_model`.
+  connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
+  and `gender` only when the source states it. Refusals: `invalid_request`,
+  `provider_not_found`, `unsupported_provider`, `unknown_model`.
 - **`read_aloud.select`** `{provider_id, model, voice}` validates the connection,
-  binding, model and voice, writes the choice through `ReadAloudSourceStore`,
-  and answers `read_aloud.state` built by `read_aloud_state.dart`: `source`,
-  `provider_id`, cloud `provider_name`/`template_id` or local `provider_kind:
-  sanad`, `place`, `model`, `model_name`, `voice`, `voice_name`, `ready` and
+  binding and local usability rule (key present, sign-in not known invalid),
+  model and voice before writing; an unusable connection is refused with
+  `missing_key` or `sign_in_invalid` and never replaces the stored choice. It
+  writes through `ReadAloudSourceStore` and answers `read_aloud.state` built by
+  `read_aloud_state.dart` for its own write: `provider_id`, cloud
+  `provider_name`, `model`, `model_name`, `voice`, `voice_name`, `ready` and
   `reason` (`invalid_choice`, `not_installed`, `provider_missing`,
-  `unsupported_provider`, `unknown_model`, `unknown_voice`, `missing_key`).
-  Choosing local again works and clears the cloud choice.
-- **`read_aloud.sample`** `{provider_id, model, voice, language}` speaks one
-  fixed sentence (`kReadAloudSampleSentences`: `ar` / `en`, versioned by
-  `kReadAloudSampleSentenceVersion`) through the shared session owner with the
-  given voice's engine and the same `read_aloud.audio` / `.done` / `.error`
-  events as a reading, keyed by the command's `request_id`. It never writes the
-  stored choice. Cloud samples stay in `<sanadHome>/models/tts/samples/` keyed
-  by provider template, model, voice and sentence version
-  (`ReadAloudSampleCache`), capped at 2 MiB with the oldest files removed; a
-  second hearing of the same sample is served from disk with no request, and a
-  failed or cancelled answer is never cached. Voice failures (`missing_key`,
-  `limit`, `failed`) arrive as `read_aloud.error`.
-- **`read_aloud.package`** `{action: install|cancel|delete}` answers
-  `read_aloud.package_status` (`package_id`, `target`, `version`, `hosted`,
-  `installed`, `installing`, `download_bytes`, `installed_bytes`) and, during an
-  install, coalesced `read_aloud.package_progress` ticks (`received_bytes`,
-  `total_bytes`, `phase`, `bytes_per_second`) through the shared
-  `SttInstallControl` single-writer owner and `TtsVoiceStore`. `install` on a
-  target without a pinned address and digest refuses with `not_hosted`; a
-  target with no catalog row refuses every package action with
-  `unsupported_platform`; a failing install answers `error` with the store's
-  code before the terminal status, and a requested cancel is not an error. One
-  install runs at a time, a repeated install joins it, and a disconnect never
-  cancels it.
+  `unsupported_provider`, `unknown_model`, `unknown_voice`, `missing_key`,
+  `sign_in_invalid`). Choosing local again works and clears the cloud choice.
 - **Provider page row**: `ProviderPageProjection` takes `readAloudSnapshot`
   (read by `provider_page_read_aloud_reader.dart` from the same state builder)
   and reports the `read_aloud` task row with `state: chosen`, `executable: true`
   when ready, or `state: not_ready` with its `reason` when not; the row carries
-  `provider_kind`/`place` (local) or `provider_instance_id`/`provider_name`/
-  `place` (cloud), `model`, `model_name`, `voice`, `voice_name` and `ready`.
-  Without the snapshot the row stays `not_ready`, `executable: false`.
+  cloud `provider_instance_id` and `provider_name`, `model`, `model_name`,
+  `voice`, `voice_name` and `ready`. Without the snapshot the row stays
+  `not_ready`, `executable: false`.
