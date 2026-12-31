@@ -1738,6 +1738,7 @@
   "addProviderDoneNote": "لا يتغير شيء إلا إذا ضغطت.",
   "addProviderDoneNoteTranscription": "لا يتغير شيء إلا إذا ضغطت. وعند استخدامه في التفريغ يُرسل صوتك إلى {name}.",
   "@addProviderDoneNoteTranscription": {"placeholders": {"name": {"type": "String"}}},
+  "addProviderStreamingTranscriptionSubtitle": "تفريغ أثناء الكلام",
   "addProviderDone": "تم",
   "addProviderChatModelPicker": "نموذج المحادثة",
   "addProviderUseTask": "استخدام",

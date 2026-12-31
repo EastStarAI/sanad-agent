@@ -523,11 +523,13 @@ class _ProviderRow extends StatelessWidget {
     // row keeps its installed-model count there.
     final account = provider.accountLabel?.trim() ?? '';
     final model = provider.defaultModel?.trim() ?? '';
+    // Task 1277: a transcription-only row (no chat declared) shows no
+    // model line: there is no chat default model to name.
     final secondary = isBuiltIn
         ? l10n.modelsInstalledCount(provider.installedModels)
         : account.isNotEmpty
         ? account
-        : model.isNotEmpty
+        : provider.declaresChat && model.isNotEmpty
         ? model
         : null;
     final place = _knownPlace(provider.place);
@@ -608,7 +610,7 @@ class _ProviderRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (provider.isDefault) ...[
+              if (provider.isDefault && provider.declaresChat) ...[
                 const SizedBox(width: 8),
                 _DefaultBadge(l10n: l10n),
               ],

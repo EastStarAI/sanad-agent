@@ -294,7 +294,11 @@ class CliProviderSetup {
     print('\n--- Add New Provider Instance ---');
     // The catalog already lists `custom` first (card 1209); no separate
     // appended custom option, and nothing depends on list position.
-    final profiles = _s.catalog.visibleProfiles;
+    // Task 1277: this wizard creates chat providers; a transcription-only
+    // template (Deepgram) is added from the Client, never here.
+    final profiles = _s.catalog.visibleProfiles
+        .where((p) => p.declaresChat)
+        .toList(growable: false);
     final options = profiles.map((p) => p.displayName).toList();
 
     final int selectedIdx;

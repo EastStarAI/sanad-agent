@@ -32,12 +32,13 @@ class ModelCacheInstanceDto {
   bool get supportsAbilities => abilities.isNotEmpty;
 
   /// Chat is enabled unless the Agent reports a chat opt-out; an older Agent
-  /// answer is the chat-only surface.
+  /// answer is the chat-only surface. A declared ability list without chat
+  /// (transcription-only, review 1281 point 5) is never chat-enabled.
   bool get chatEnabled {
     for (final ability in abilities) {
       if (ability.ability == 'chat') return ability.enabled;
     }
-    return true;
+    return abilities.isEmpty;
   }
 
   factory ModelCacheInstanceDto.fromJson(Map<String, dynamic> json) {

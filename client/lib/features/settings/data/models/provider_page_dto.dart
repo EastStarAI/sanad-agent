@@ -96,6 +96,11 @@ class ProviderPageProviderDto {
   bool get isBuiltIn => kind == 'built_in';
   bool get isInstance => kind == 'instance';
 
+  /// Whether the Agent declares a chat ability for this row at all; an
+  /// absent ability list keeps the legacy chat assumption.
+  bool get declaresChat =>
+      abilities.isEmpty || abilities.any((a) => a.ability == 'chat');
+
   factory ProviderPageProviderDto.fromJson(Map<String, dynamic> json) => ProviderPageProviderDto(
     id: (json['id'] ?? '').toString(),
     kind: (json['kind'] ?? '').toString(),

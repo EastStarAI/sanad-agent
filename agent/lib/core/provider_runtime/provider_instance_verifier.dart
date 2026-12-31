@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
@@ -147,7 +149,9 @@ class ProviderInstanceVerifier {
     this.probeEnabled = true,
     this.probeTimeout = defaultProbeTimeout,
     this.localProbeTimeout = defaultLocalProbeTimeout,
-  }) : _cache = cache,
+    http.Client? httpClient,
+  }) : _httpClient = CredentialRedirectClient.wrap(httpClient ?? http.Client()),
+       _cache = cache,
        _repo = repository,
        _instances = instances,
        _credentials = credentials,
@@ -167,6 +171,13 @@ class ProviderInstanceVerifier {
 
   /// Small output budget for adapters that require a wire token limit.
   static const int _probeMaxOutputTokens = 8;
+
+  /// Time budget for the transcription-only key check (task 1277).
+  static const Duration transcriptionCheckTimeout = Duration(seconds: 10);
+
+  /// Credential-bearing client behind the shared redirect guard, used only
+  /// for the transcription-only key check.
+  final http.Client _httpClient;
 
   final _logger = Logger('ProviderInstanceVerifier');
   final ProviderModelCacheService _cache;
@@ -204,6 +215,12 @@ class ProviderInstanceVerifier {
         ),
       );
     }
+    // Task 1277: a transcription-only template (Deepgram) has no chat model
+    // list and no generation probe. One cheap authenticated GET proves the
+    // key instead; its typed outcome alone decides the connection state.
+    if (!instance.declaresChat) {
+      return _verifyTranscriptionOnly(instance);
+    }
     final modelsEndpoint = _modelsEndpoint(instance);
 
     // Stage one — live discovery. A refresh that keeps a previous list writes a
@@ -212,7 +229,9 @@ class ProviderInstanceVerifier {
     try {
       await _cache.refresh(instanceId, manual: true);
     } catch (error) {
-      _logger.fine('Discovery failed during verification: $error');
+      // Canonical kind only: a header-validator FormatException carries the
+      // whole Authorization value, key included (review 1281 point 1).
+      _logger.fine('Discovery failed during verification: ${ProviderDiscoveryError.capture(error).kind}');
     }
     final row = _repo.readModelCache(instanceId, 'models');
     final cachedModels = (row?['models'] as List?) ?? const <dynamic>[];
@@ -256,7 +275,8 @@ class ProviderInstanceVerifier {
     bool stillCurrent() {
       final current = _repo.findById(instanceId);
       final discovery = _repo.readModelCache(instanceId, 'models');
-      return probing != null && current != null &&
+      return probing != null &&
+          current != null &&
           current.defaultModel == probing.defaultModel &&
           current.configRevision == probing.configRevision &&
           current.credentialRevision == probing.credentialRevision &&
@@ -372,6 +392,71 @@ class ProviderInstanceVerifier {
     }
   }
 
+  /// Task 1277: the whole verification of a transcription-only connection.
+  ///
+  /// Deepgram's official cheap authenticated read is `GET /v1/projects`
+  /// (`Authorization: Token <key>`, List projects reference, checked
+  /// 2026-12-31; see 746i G0). It moves no audio and no model list. The
+  /// answer maps onto the existing typed failures: `401`/`403` refuse the
+  /// key definitively, a transport failure or a `5xx` is the existing
+  /// non-definitive network/unavailable cause, and only an accepted key
+  /// marks the connection ready.
+  Future<InstanceVerification> _verifyTranscriptionOnly(
+    ProviderInstance instance,
+  ) async {
+    final uri = _transcriptionCheckUri(instance);
+    ProviderDiscoveryError failureFor(int status) => ProviderDiscoveryError(
+      kind: ProviderDiscoveryError.categoryForStatus(status),
+      statusCode: status,
+      message: ProviderDiscoveryError.reasonForStatus(status),
+      endpoint: ProviderDiscoveryError.sanitizeEndpoint(uri),
+    );
+
+    final apiKey = _credentials.rawForResolver(instance.id)?.apiKey?.trim();
+    if (apiKey == null || apiKey.isEmpty) {
+      return _fail(
+        instance,
+        ProviderDiscoveryError(
+          kind: ProviderFailureCategory.invalidCredential,
+          message: 'API key is missing',
+          endpoint: ProviderDiscoveryError.sanitizeEndpoint(uri),
+        ),
+        0,
+      );
+    }
+    try {
+      final response = await _httpClient
+          .get(uri, headers: {'Authorization': 'Token $apiKey'})
+          .timeout(transcriptionCheckTimeout);
+      if (response.statusCode == 200) {
+        _applyVerified(instance);
+        return const InstanceVerification(
+          success: true,
+          modelsCount: 0,
+          probeState: ProbeState.skipped,
+        );
+      }
+      _logger.fine(
+        'Transcription key check refused: HTTP ${response.statusCode}',
+      );
+      return _fail(instance, failureFor(response.statusCode), 0);
+    } catch (error) {
+      // Canonical kind only, never the exception text: a malformed key makes
+      // the header validator throw the whole header value (review 1281.1).
+      final failure = ProviderDiscoveryError.capture(error, endpoint: uri);
+      _logger.fine('Transcription key check failed: ${failure.kind}');
+      return _fail(instance, failure, 0);
+    }
+  }
+
+  /// The projects endpoint of the instance's own base address (the shipped
+  /// Deepgram template base ends at `/v1`).
+  Uri _transcriptionCheckUri(ProviderInstance instance) {
+    final base = (instance.effectiveBaseUrl ?? 'https://api.deepgram.com/v1')
+        .replaceAll(RegExp(r'/+$'), '');
+    return Uri.parse(base.endsWith('/projects') ? base : '$base/projects');
+  }
+
   /// The discovery failure a setup gate may block on, or null when the current
   /// revisions discovered a usable live list.
   ProviderDiscoveryError? _discoveryFailure(
@@ -434,7 +519,8 @@ class ProviderInstanceVerifier {
   /// key templates are the local engines and user-defined endpoints.
   Duration _probeBudget(ProviderInstance instance) {
     final template = instance.template;
-    final isLocal = template != null &&
+    final isLocal =
+        template != null &&
         template.apiKeyRequirement == ApiKeyRequirement.optional;
     return isLocal ? localProbeTimeout : probeTimeout;
   }
@@ -451,5 +537,4 @@ class ProviderInstanceVerifier {
       return null;
     }
   }
-
 }
