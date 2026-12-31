@@ -35,6 +35,10 @@ class ProviderInstanceRepository {
   @visibleForTesting
   ProviderInstanceRepository.fromDatabase(this._db);
 
+  /// The shared agent-state connection, so sibling provider tables
+  /// (`provider_capability_settings`) are read through the same owner.
+  Database get db => _db;
+
   // ── Instance CRUD ───────────────────────────────────────────────────────
 
   void createInstance(ProviderInstance instance) {

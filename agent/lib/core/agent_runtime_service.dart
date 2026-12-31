@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/provider_runtime/local_provider_routes.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_resolver.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
@@ -106,6 +107,13 @@ class AgentRuntimeService {
   final ProviderRateLimiter? _rateLimiter;
   final RuntimeRecoveryService? _recoveryService;
 
+  /// Plan 746a: per-ability state. A chat-off instance is refused here — the
+  /// one funnel every route resolution passes through, so a pinned session
+  /// route or a default fails closed and is never silently rerouted.
+  late final ProviderAbilityService _abilities =
+      _abilityServiceOverride ?? ProviderAbilityService(_instanceRepo);
+  final ProviderAbilityService? _abilityServiceOverride;
+
   /// Optional adapter factory. Tests that prove provider admission wiring
   /// supply a counting adapter here instead of building a real HTTP client.
   final LLMAdapter Function(RouteSignature signature)? adapterFactory;
@@ -119,11 +127,13 @@ class AgentRuntimeService {
     ProviderRateLimiter? rateLimiter,
     RuntimeRecoveryService? recoveryService,
     this.adapterFactory,
+    ProviderAbilityService? abilityService,
   }) : _modelsDevService = modelsDevService,
        _credentialResolver = credentialResolver,
        _credService = credService,
        _rateLimiter = rateLimiter,
-       _recoveryService = recoveryService;
+       _recoveryService = recoveryService,
+       _abilityServiceOverride = abilityService;
   ProviderCredentialService? get credentialService => _credService;
 
   /// Resolves the signature for a given provider instance (by UUID) and model.
@@ -151,6 +161,8 @@ class AgentRuntimeService {
         );
       }
     }
+
+    _abilities.assertChatEnabled(instance);
 
     final effModel = (modelId != null && modelId.isNotEmpty)
         ? modelId

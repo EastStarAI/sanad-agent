@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -524,6 +526,22 @@ void main() {
         name: 'OpenAI Personal',
         model: 'gpt-4o',
         allowAutoFailover: false,
+      );
+      final candidate = recovery.selectFailoverCandidate(
+        failedInstanceId: a,
+        requestedModelId: 'gpt-4o',
+        excludedInstanceIds: const {},
+      );
+      expect(candidate, isNull);
+    });
+
+    test('skips a chat-off instance', () {
+      final a = readyInstance(templateId: 'openai', name: 'OpenAI A');
+      final b = readyInstance(templateId: 'openai', name: 'OpenAI B');
+      ProviderAbilityService(repo).setAbilityEnabled(
+        instance: repo.findById(b)!,
+        ability: ProviderAbility.chat,
+        enabled: false,
       );
       final candidate = recovery.selectFailoverCandidate(
         failedInstanceId: a,
