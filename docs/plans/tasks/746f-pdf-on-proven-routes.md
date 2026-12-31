@@ -1,5 +1,6 @@
 ---
 title: "746f: PDF on routes proven with the agreed accounts"
+status: "Not planned"
 parent_plan: docs/plans/746-models-and-providers.md
 depends_on: "746e (resolver and the shared canSendPdf predicate; phase 6, low priority)"
 base_branch: plan/746-models-and-providers
@@ -12,6 +13,11 @@ estimate_rationale: "M by one attachment path on the proven routes plus destinat
 ---
 
 # 746f — PDF on routes proven with the agreed accounts
+
+> **Not planned: links by decision.** The owner decided (card 822) that a
+> picture goes with its pixels and its link, and every other file only as a
+> link. A PDF never leaves as a file, so nothing below will be built and the
+> unused `canSendPdf` predicate was removed. The text stays as a record.
 
 ## Goal
 

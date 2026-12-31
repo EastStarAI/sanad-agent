@@ -541,7 +541,8 @@ model_capabilities:
         expect(requests, hasLength(1));
         final message = (requests.single['messages'] as List).first as Map;
         final content = message['content'] as List;
-        expect(content.first, {'type': 'text', 'text': 'Describe this image'});
+        expect(content.first['type'], 'text');
+        expect(content.first['text'], startsWith('Describe this image\n\n['));
         expect(content.last['type'], 'image_url');
         expect(
           content.last['image_url']['url'],

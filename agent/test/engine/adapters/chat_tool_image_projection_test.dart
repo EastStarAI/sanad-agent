@@ -800,7 +800,8 @@ model_capabilities:
       expect(userMessage['role'], 'user');
       final content = userMessage['content'] as List;
       expect(content, hasLength(3));
-      expect(content[0], {'type': 'text', 'text': 'Inspect attachments'});
+      expect(content[0]['type'], 'text');
+      expect(content[0]['text'], startsWith('Inspect attachments\n\n['));
       expect(content[1]['type'], 'image_url');
       expect(
         content[1]['image_url']['url'],
@@ -844,7 +845,8 @@ model_capabilities:
       expect(userMessage['role'], 'user');
       final content = userMessage['content'] as List;
       expect(content, hasLength(3));
-      expect(content[0], {'type': 'text', 'text': 'Inspect attachments'});
+      expect(content[0]['type'], 'text');
+      expect(content[0]['text'], startsWith('Inspect attachments\n\n['));
       expect(content[1], {
         'type': 'image',
         'source': {
@@ -1688,7 +1690,7 @@ model_capabilities:
                 m['role'] == 'user' &&
                 m['content'] is List &&
                 (m['content'] as List).any(
-                  (p) => p['type'] == 'text' && p['text'] == 'Analyze these photos please',
+                  (p) => p['type'] == 'text' && (p['text'] as String).startsWith('Analyze these photos please\n\n['),
                 ),
           );
           final userParts = emittedUserMsg['content'] as List<dynamic>;
