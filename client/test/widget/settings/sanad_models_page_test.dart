@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/core/presentation/widgets/app_background_wrapper.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'support/models_page_fixtures.dart';
 
@@ -73,10 +75,27 @@ Future<void> _openSanadModels(WidgetTester tester) async {
   await _frames(tester);
 }
 
-AppLocalizations _l10n(WidgetTester tester) =>
-    AppLocalizations.of(tester.element(find.byType(Scaffold).first))!;
+AppLocalizations _l10n(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(Scaffold).first))!;
 
 void main() {
+  testWidgets('phone Sanad models page shows the app background', (tester) async {
+    final dictation = modelsDictation();
+    await pumpModelsPage(
+      tester,
+      size: const Size(402, 844),
+      dictation: dictation.cubit,
+    );
+    await _openSanadModels(tester);
+    dictation.transport.controller.add(_status());
+    await _frames(tester);
+
+    expect(find.byType(AppBackgroundWrapper), findsOneWidget);
+    expect(find.byType(GlassDialogSurface), findsNothing);
+
+    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await _frames(tester);
+  });
+
   testWidgets('Arabic Sanad models back arrow mirrors the back glyph', (tester) async {
     final dictation = modelsDictation();
     await pumpModelsPage(
@@ -150,6 +169,16 @@ void main() {
       tester.getSize(find.byKey(ModelsChangeKeys.sanadModelsPage)).width,
       480,
     );
+    // The desktop window is the shared dialog glass, one blur 15.
+    expect(find.byType(GlassDialogSurface), findsOneWidget);
+    final blur = tester.widgetList<BackdropFilter>(
+      find.descendant(
+        of: find.byType(GlassDialogSurface),
+        matching: find.byType(BackdropFilter),
+      ),
+    );
+    expect(blur, hasLength(1));
+    expect(blur.single.filter, AppGlass.dialogFilter);
     dictation.transport.controller.add(
       _status(selected: 'whisper-ar', models: _catalog()),
     );
@@ -177,13 +206,16 @@ void main() {
     final l10n = _l10n(tester);
     await tester.tap(find.byKey(ModelsChangeKeys.sanadDelete('whisper-en')));
     await _frames(tester);
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+    final alertSize = tester.getSize(find.byType(GlassDialogSurface));
+    expect(alertSize.width, lessThan(390));
+    expect(alertSize.height, lessThan(844));
     expect(find.text(l10n.modelsSanadDeleteTitle), findsOneWidget);
     expect(find.text(l10n.modelsSanadDeleteConfirm('Whisper English')), findsOneWidget);
 
     await tester.tap(find.text(l10n.cancel));
     await _frames(tester);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(GlassAlertDialog), findsNothing);
     expect(dictation.transport.commands, isNot(contains('deleteModel')));
     expect(find.byKey(ModelsChangeKeys.sanadRow('whisper-en')), findsOneWidget);
 
@@ -200,9 +232,7 @@ void main() {
     dictation.transport.controller.add(
       _status(
         selected: 'whisper-ar',
-        models: _catalog()
-            .where((model) => model['id'] != 'whisper-en')
-            .toList(),
+        models: _catalog().where((model) => model['id'] != 'whisper-en').toList(),
       ),
     );
     await _frames(tester);
