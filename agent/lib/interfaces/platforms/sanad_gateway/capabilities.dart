@@ -5,6 +5,7 @@
 /// configured yet.
 library;
 
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
 
 import '../../../core/models/user_attachment.dart';
@@ -177,6 +178,8 @@ class AgentCapabilities {
   /// connect and would otherwise go stale.
   final bool supportsDictation;
 
+  final bool supportsReadAloud;
+
   /// Additive flag: this Agent accepts `selectTranscriptionSource` on the
   /// dictation channel and refuses a cloud `start` that does not name the
   /// source it saw. Announced positively so a Client knows before it sends;
@@ -265,6 +268,7 @@ class AgentCapabilities {
     this.supportsLocalToolRuntime = true,
     this.supportsSlashCommands = true,
     this.supportsDictation = false,
+    this.supportsReadAloud = false,
     this.supportsDictationSourceSelection = false,
     this.dictationUnavailableReason,
     this.dictationRelay,
@@ -308,6 +312,7 @@ class AgentCapabilities {
       'supports_local_tool_runtime': supportsLocalToolRuntime,
       'supports_slash_commands': supportsSlashCommands,
       'supports_dictation': supportsDictation,
+      ProviderAbility.readAloud.wireName: supportsReadAloud,
       if (supportsDictationSourceSelection)
         'supports_dictation_source_selection': true,
       if (_advertisedDictationReason != null)

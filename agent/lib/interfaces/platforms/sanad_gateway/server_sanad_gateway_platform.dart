@@ -216,6 +216,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
       // Every hosted dictation route died with this socket: cancel the session
       // and any control-only operation so no producer outlives its claim.
       unawaited(_dictationRelay.closeAll());
+      readAloud?.relayLost();
       _logger.info('🔌 Disconnected from Sanad Gateway');
     });
 
@@ -237,6 +238,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     _socket!.on('cloud_delivery_interest', (data) {
       final accepted = deliveryPresence?.acceptInterest(toMap(data)) ?? false;
       if (accepted) {
+        readAloud?.hostedClientsLeft(deliveryPresence!.departedCloudInstances);
         _socket?.emit('cloud_delivery_interest_ack', {
           'version': deliveryPresenceVersion,
           'revision': toMap(data)['revision'],
@@ -955,6 +957,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     };
     if (eventType == 'thought_stream' ||
         eventType == 'reasoning_stream' ||
+        eventType == CanonicalEventTypes.readAloudAudio ||
         // Dictation rides origin delivery only, and a streaming transcript emits
         // many events per session: type-level detail stays out of the info log.
         eventType == HostedDictationRelay.eventName) {

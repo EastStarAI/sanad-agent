@@ -83,3 +83,154 @@ each sentence's spoken text. Parsing already happened in the renderer, so
 parser failures and deep nesting are not this layer's concern. Sentences
 are handed to the voice one by one by the future caller; this layer only
 produces them.
+
+## Read-Aloud: Egyptian Voice helper and Agent worker
+
+The Agent can turn a sentence into sound with the Egyptian voice (two voices,
+Egyptian Arabic with English words mixed in). The voice lives in a separate
+GPL-3.0 helper program; the Agent starts it as a child process and talks to it
+over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
+directly to the local Agent, using the `read_aloud.*` commands. No download or
+model catalog row exists yet — those are later cards.
+
+### Layout
+
+- `tools/tts_egyptian/` — the helper source (`helper.py`), its PyInstaller spec
+  (`eghelper.spec`, GPL-3.0-only SPDX), `NOTICE`, `LICENSE` (GPL-3.0) and
+  `README.md` with the exact upstream revisions/checksums and the build
+  command. No binary, model, dictionary or lexicon data is tracked.
+- `agent/lib/infrastructure/tts/tts_engine.dart` — the small engine boundary:
+  `voices`, `speak(text, id, voice, speed) -> Stream<Uint8List>` of 24 kHz
+  mono 16-bit little-endian PCM, `cancel(id)`, `close()`, and the typed
+  `TtsException` (`code`, `message`).
+- `agent/lib/infrastructure/tts/tts_egyptian_config.dart` — the timing and
+  boundary constants: idle timeout 2 minutes, ready timeout 60 seconds,
+  shutdown timeout 3 seconds, progress timeout 15 seconds, daemon exit-close
+  bound 500 ms, stdout line byte limit 16 KiB (`egyptianTtsMaxLineBytes`), and
+  largest PCM chunk 4096 bytes (`egyptianTtsMaxChunkBytes`). The helper folder
+  itself comes from the existing configuration owner:
+  `ModelAwareRuntimePolicy.ttsEgyptianHelperDir` (`tts.egyptian_helper_dir` in
+  `<sanadHome>/config.yaml`; a wrong-shaped `tts` block fails the strict loader
+  at startup).
+- `agent/lib/infrastructure/tts/egyptian_tts_protocol.dart` — the wire owner:
+  `TtsLineBuffer` caps every stdout line's bytes before UTF-8/JSON decoding and
+  `decodeTtsFrame` validates frame field types, returning typed frames or
+  throwing `TtsProtocolException`.
+- `agent/lib/infrastructure/tts/egyptian_helper_session.dart` — one child
+  process from spawn to reap: stdout reading, the `ready` handshake and its
+  timeout, `write`, and the single teardown path (`stop`) that reports the
+  failure once, sends `quit` when asked, waits for exit, kills on timeout,
+  closes the pipes and clears the owner's reference. Duplicate stops share one
+  future. An unexpected exit, a closed stdout without exit, a protocol
+  violation and an explicit stop all go through that same path.
+- `agent/lib/infrastructure/tts/egyptian_tts_worker.dart` — `EgyptianTtsWorker`:
+  owns requests, cancellation, the progress watchdog, idle stop and the crash
+  ceiling. Its lifecycle states are `TtsWorkerState.stopped`, `starting`,
+  `ready` and `stopping`. Every request waits on the shared ready future; a
+  request cancelled before it was sent (cold start or queued) is dropped
+  locally and never written to the helper. Cancelling a sent id records it in
+  a cancelling set so late `sound`/`done`/`error` frames of the old id are
+  ignored until its `done`, which makes immediate id reuse safe. The helper
+  restarts once after a crash (`helper_crashed` on the request that crashed),
+  and a second crash without a successful `done` stops restarting. A missing
+  helper folder is the `not_installed` state (`isInstalled == false`; `speak`
+  errors with that code), never a construction failure. The helper receives
+  only a minimal environment (`PATH`, `LANG`; `SYSTEMROOT` and `PATH` on
+  Windows), never Agent secrets.
+- The daemon resolves one `EgyptianTtsWorker` through DI (lazy), with its
+  config built from `getIt<Config>().modelAwarePolicy.ttsEgyptianHelperDir`.
+  The daemon's exit paths (`TerminationCleanup` and
+  `DaemonRestartCoordinator.beforeDaemonExit`) call
+  `EgyptianTtsWorker.closeStarted()`: it closes only workers that were actually
+  built, never constructs one or reads configuration, never throws, and each
+  close is bounded by `egyptianTtsExitCloseTimeout` (500 ms). The executable is
+  `<helperFolder>/eghelper` (`eghelper.exe` on Windows).
+- `agent/lib/interfaces/runtime/read_aloud_session_owner.dart` —
+  `ReadAloudSessionOwner`: the one queue of all Clients in front of the engine.
+  It speaks one sentence at a time, cuts the sound into events, sends the single
+  end, and maps engine codes to the three wire codes.
+- `agent/lib/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart`
+  — `ReadAloudCommandHandler`: reads the two commands and answers their sender.
+  `agent/lib/core/di_read_aloud.dart` wires the handler to the session owner.
+
+### Gateway wire
+
+The commands, events and limits a Client sees are in
+[Communication Protocols](communication_protocols.md) §B.7. The hosted path is
+not released: the Gateway drops `read_aloud`, so hosted Clients do not show the
+button or send these commands. The “read aloud from the phone” card must:
+
+- Preserve the `read_aloud` capability through Gateway registration and forwarding.
+- Preserve hosted `speak`/`cancel` arrival order.
+- Cancel only the originating Client’s work when its hosted connection disconnects.
+
+On the released local path:
+
+- **Pieces.** The helper sends 4096-byte chunks. Chunks that arrive together
+  travel in one event of at most `kReadAloudMaxPcmBytes` (48 KiB of PCM, which is
+  64 KiB of base64). Sound never waits longer than one event-loop turn for other
+  chunks.
+- **Who asked.** A local Client is identified by its socket. Only that socket
+  receives the audio and can cancel the request.
+- **Who left.** A closed local socket cancels its own requests. No terminal
+  event is sent to the closed socket.
+- **Codes.** Engine `not_installed` stays `not_installed`;
+  `nothing_to_pronounce` and `unsupported_language` become
+  `unsupported_language`; every other failure, a text that is empty or longer
+  than `kReadAloudMaxTextLength`, and an unknown voice become `failed`.
+
+### Helper protocol (version 1)
+
+One UTF-8 JSON object per line; stdin carries commands, stdout carries answers.
+Voice ids are `male` = 0 and `female` = 1; sample rate is 24000.
+
+- helper → `{"type":"ready","protocol":1,"sample_rate":24000,"voices":{"male":0,"female":1},"chunk_samples":2048,"max_phonemes":512}`
+- → `{"cmd":"speak","id":"...","text":"...","voice":0|1,"speed":1.0}`
+  - ← `{"type":"sound","id":"...","seq":0,"pcm":"<base64>"}` — 16-bit PCM, at most 2048 samples per line (4096 bytes)
+  - ← `{"type":"done","id":"...","cancelled":false,"audio_s":3.648}`
+  - ← `{"type":"error","id":"...","code":"...","message":"..."}`
+- → `{"cmd":"cancel","id":"..."}` — the helper registers the request with its
+  cancel event as soon as the line is read, answers at once with
+  `{"type":"cancelled","id":"..."}`, checks the cancel event before the front
+  end and before every `sound` line, and ends a cancelled speak with `done` and
+  `"cancelled":true` (a queued request never reaches the front end).
+- → `{"cmd":"quit"}` — exits 0 with no answer. Closing stdin stops all work at
+  once; the helper also arms a 1 s hard-exit grace so a native call cannot keep
+  it alive.
+
+Worker limits: a stdout line larger than 16 KiB (terminated or not) is a
+`protocol_error` before decoding; non-object JSON and wrong field types in any
+frame are a `protocol_error`; a non-JSON line is ignored so a library warning
+cannot break a sentence. While a sent sentence runs, each valid frame resets
+the 15 s progress watchdog; no frame for 15 s tears the helper down with
+`helper_stalled`. A child whose stdout closes while the process still lives is
+treated as a crash and killed/reaped. The worker adds `not_installed`,
+`helper_failed`, `helper_crashed`, `ready_timeout`, `protocol_error`,
+`helper_stalled`, `bad_request` and `closed` to the stable helper codes
+(`bad_message`, `unknown_command`, `unsupported_voice`, `invalid_speed`,
+`empty_text`, `nothing_to_pronounce`, `too_long`, `synthesis_failed`,
+`lexicon_missing`, `model_missing`).
+
+The model takes at most 512 phonemes per utterance (32 s of audio); the helper
+splits longer text itself, sentence by sentence and then at clause borders
+(commas and the like, otherwise between words). The helper writes nothing to
+disk and opens no network; ONNX Runtime telemetry is disabled before the runtime
+loads (`ORT_DISABLE_TELEMETRY=1`, plus `onnxruntime.disable_telemetry_events()`
+before the first inference session), so a sandboxed helper with network and
+file writes denied leaves stderr empty and reports no telemetry line.
+The prebuilt lexicon cache (`tags-9-9e33178ba7db0eee.tsv.gz`) is required: when
+it is missing the helper answers `lexicon_missing` and never attempts to build
+it.
+
+### Licence border
+
+The helper as a whole is GPL-3.0-only, a modified work assembled from the
+components listed in `tools/tts_egyptian/NOTICE` (the tiny-voca Egyptian model
+and `arz_frontend` by oddadmix, Apache-2.0; `dizione` by n4ze3m, Apache-2.0;
+the oddadmix espeak-ng fork with the Cairene `arz` voice and `tools-arz`,
+GPL-3.0; ONNX Runtime, MIT; NumPy, BSD-3-Clause; Python; PyInstaller). The
+Sanad Agent stays MIT and only exchanges text and PCM over a pipe with the
+helper; no upstream code is copied into the MIT part of the repository. The
+helper's source and build recipe are this `tools/tts_egyptian/` folder, which
+serves as the GPL Corresponding Source together with the upstream sources it
+names.

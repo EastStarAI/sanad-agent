@@ -728,16 +728,16 @@ class ContinuationCheckpointCoordinator {
     }
     return tag == modelStepId &&
         record['tool_name'] == toolCall.name &&
-        _jsonLikeEquals(record['arguments'], toolCall.arguments);
+        jsonLikeEquals(record['arguments'], toolCall.arguments);
   }
 
-  bool _jsonLikeEquals(Object? left, Object? right) {
+  static bool jsonLikeEquals(Object? left, Object? right) {
     if (identical(left, right)) return true;
     if (left is Map && right is Map) {
       if (left.length != right.length) return false;
       for (final key in left.keys) {
         if (!right.containsKey(key) ||
-            !_jsonLikeEquals(left[key], right[key])) {
+            !jsonLikeEquals(left[key], right[key])) {
           return false;
         }
       }
@@ -746,7 +746,7 @@ class ContinuationCheckpointCoordinator {
     if (left is List && right is List) {
       if (left.length != right.length) return false;
       for (var index = 0; index < left.length; index++) {
-        if (!_jsonLikeEquals(left[index], right[index])) return false;
+        if (!jsonLikeEquals(left[index], right[index])) return false;
       }
       return true;
     }
