@@ -218,6 +218,9 @@ class SherpaSttEngine implements SttEngine {
           if (!(_ready?.isCompleted ?? true)) {
             _ready?.completeError(error);
           }
+          // A failed audio command reports error instead of idle.
+          _busy = false;
+          if (_finished?.isCompleted ?? true) _flushQueue();
           _failFinish(error);
         case 'closed':
           if (!_workerClosed.isCompleted) _workerClosed.complete();

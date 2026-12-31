@@ -30,14 +30,14 @@ Future<void> _protocolWorkerLoop(SendPort out) async {
           'modelId': message['modelId'] as String? ?? 'fake',
           'loadMs': 1,
         });
-        out.send({'evt': 'idle'});
+        if (scenario != 'error_while_busy') out.send({'evt': 'idle'});
       case 'audio':
         final pcm = message['pcm'] as Uint8List;
         if (scenario == 'never_idle') {
           // The worker is alive but never acknowledges audio.
           return;
         }
-        if (scenario == 'error_while_busy') {
+        if (scenario == 'error_while_busy' && pcm[0] == 1) {
           await Future<void>.delayed(const Duration(milliseconds: 50));
           out.send({
             'evt': 'error',
@@ -225,6 +225,23 @@ void main() {
     );
     final event = await errorEvent as SttErrorEvent;
     expect(event.error.message, 'fake worker error');
+  });
+
+  test('a stop after an audio error drains the remaining frames in order', () async {
+    final engine = await startEngine(scenario: 'error_while_busy');
+    final error = engine.events.firstWhere((event) => event is SttErrorEvent);
+    engine.acceptAudio(_frame(1));
+    engine.acceptAudio(_frame(2));
+    await error.timeout(const Duration(seconds: 2));
+
+    final finals = <SttFinalEvent>[];
+    final sub = engine.events.listen((event) {
+      if (event is SttFinalEvent) finals.add(event);
+    });
+    addTearDown(sub.cancel);
+    engine.acceptAudio(_frame(3));
+    await engine.finish();
+    expect(finals.map((event) => event.text), ['2,3']);
   });
 
   test('dispose while finish waits ends the wait with an error and does not hang',
