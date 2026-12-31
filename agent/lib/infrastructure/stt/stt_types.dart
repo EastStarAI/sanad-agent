@@ -289,8 +289,9 @@ class SttDoneEvent extends SttEvent {
   final int droppedChunks;
 }
 
-/// Typed failure; the session is unusable afterwards.
+/// Typed failure; a terminal failure also closes the session at its source.
 class SttErrorEvent extends SttEvent {
-  const SttErrorEvent(this.error);
+  const SttErrorEvent(this.error, {this.terminal = false});
   final SttException error;
+  final bool terminal;
 }
