@@ -103,6 +103,24 @@ class _StubSessionMessagesCubit extends Cubit<SessionMessagesState> implements S
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FrameTimedTextController extends SlashCommandTextController {
+  @override
+  void noteDictationWordFade({
+    required int start,
+    required int end,
+    required DateTime bornAt,
+    bool reduceMotion = false,
+  }) {
+    // Keep the real transcript range and use only the editor's ticker age.
+    super.noteDictationWordFade(
+      start: start,
+      end: end,
+      bornAt: DateTime.utc(9999),
+      reduceMotion: reduceMotion,
+    );
+  }
+}
+
 void main() {
   late SlashCommandTextController chatController;
   late FocusNode focusNode;
@@ -295,6 +313,8 @@ void main() {
   }
 
   testWidgets('final words finish fading when the real composer replaces the mic', (tester) async {
+    chatController.dispose();
+    chatController = _FrameTimedTextController();
     final input = idleSlice();
     await pumpComposer(tester, inputSlice: input);
     await seedReadyModel(tester);
@@ -323,16 +343,6 @@ void main() {
 
     final value = chatController.value;
     expect(value.text, transcript);
-    expect(lastWordAlpha(), lessThan(1));
-    // Anchor the fade's birth ahead of the wall clock so only ticker frame
-    // age advances it: real time spent rebuilding the composer below can
-    // no longer finish the fade early and flake the fixed pumps.
-    chatController.noteDictationWordFade(
-      start: 0,
-      end: value.text.length,
-      bornAt: DateTime.now().add(const Duration(hours: 1)),
-    );
-    await tester.pump();
     expect(lastWordAlpha(), lessThan(1));
     await pumpComposer(tester, inputSlice: input, showMic: false);
     expect(mic.mounted, isFalse);
