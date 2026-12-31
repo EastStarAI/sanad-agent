@@ -38,19 +38,55 @@ enum ProviderAbility {
     return null;
   }
 
-  /// Classifies one account/catalog model entry (D5: declaration, never a
-  /// model name). A declared decision type is decisions; everything else is
-  /// chat. Data only: no execution path is created here.
-  static ProviderAbility classifyModelEntry(Map<String, dynamic> entry) {
-    final type = entry['type'];
+  /// The declared catalog `type` of one model entry: the cached
+  /// `model_metadata.type` when the entry carries metadata, else its own
+  /// `type`. Live OpenCode Go entries carry `chat`, `decision` or `embedding`.
+  static String? catalogTypeOf(Map<String, dynamic> entry) {
+    final metadata = entry['model_metadata'];
+    final source = metadata is Map ? metadata : entry;
+    final type = source['type'];
     if (type is String) {
       final token = type.trim().toLowerCase();
-      if (_decisionCatalogTypes.contains(token)) return ProviderAbility.decisions;
+      if (token.isNotEmpty) return token;
     }
+    return null;
+  }
+
+  /// Classifies one account/catalog model entry (D5: the declaration, never a
+  /// model name). A declared decision type is `decisions`; an entry with no
+  /// type stays chat; a non-chat type Sanad has no ability for (`embedding`)
+  /// returns null so it is never offered as chat. Data only: no execution path
+  /// is created here.
+  static ProviderAbility? classifyModelEntry(Map<String, dynamic> entry) {
+    final type = catalogTypeOf(entry);
+    if (type == null) return ProviderAbility.chat;
+    if (_decisionCatalogTypes.contains(type)) return ProviderAbility.decisions;
+    if (_nonChatCatalogTypes.contains(type)) return null;
     return ProviderAbility.chat;
   }
 
+  /// Whether one cached/catalog model entry belongs in a chat list (picker
+  /// projection, model.snapshot, default and fallback choice, CLI list).
+  ///
+  /// [keepModel] is the model the instance default or a conversation already
+  /// uses: it keeps working even when its declared type is not chat.
+  static bool isChatModelEntry(Object? raw, {String? keepModel}) {
+    if (raw is! Map) return true;
+    final entry = Map<String, dynamic>.from(raw);
+    final id = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (keepModel != null &&
+        id.isNotEmpty &&
+        id == keepModel.trim().toLowerCase()) {
+      return true;
+    }
+    return classifyModelEntry(entry) == ProviderAbility.chat;
+  }
+
   static const Set<String> _decisionCatalogTypes = {'decision', 'decisions'};
+  static const Set<String> _nonChatCatalogTypes = {'embedding'};
 }
 
 /// Where a model runs (Plan 746 Terms).

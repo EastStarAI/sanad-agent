@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../engine/adapters/provider_profile.dart';
 import '../../engine/adapters/provider_registry.dart';
+import 'provider_abilities.dart';
 import 'provider_discovery_error.dart';
 import 'provider_discovery_projection.dart';
 import 'provider_endpoint_resolver.dart';
@@ -186,6 +187,16 @@ class ProviderInstanceService {
     final normalizedBaseUrl = baseUrl == null
         ? null
         : _normalizeBaseUrl(baseUrl);
+    if (defaultModel != null) {
+      final next = ProviderModelId.normalize(
+        templateId: existing.templateId,
+        protocol: protocol ?? existing.protocol,
+        rawModelId: defaultModel,
+      );
+      if (next != existing.defaultModel) {
+        _requireChatModel(id, next);
+      }
+    }
     final changedConfig =
         (normalizedBaseUrl != null && normalizedBaseUrl != existing.baseUrl) ||
         (protocol != null && protocol != existing.protocol);
@@ -260,6 +271,27 @@ class ProviderInstanceService {
         credOk &&
         existing.status != InstanceStatus.ready) {
       _setStatus(id, InstanceStatus.ready);
+    }
+  }
+
+  /// Plan 746a: a cached model whose declared catalog type is not chat
+  /// (decision, embedding) cannot be newly chosen as the chat default. An
+  /// existing default keeps working.
+  void _requireChatModel(String instanceId, String candidate) {
+    final cache = _repo.readModelCache(instanceId, 'models');
+    final models = cache?['models'];
+    if (models is! List) return;
+    for (final entry in models) {
+      if (entry is! Map) continue;
+      final id = (entry['value'] ?? entry['id'] ?? '').toString();
+      if (id.toLowerCase() != candidate.toLowerCase()) continue;
+      if (!ProviderAbility.isChatModelEntry(entry)) {
+        throw ProviderAbilityException(
+          code: 'model_not_chat',
+          message: 'Model "$candidate" is not a chat model.',
+        );
+      }
+      return;
     }
   }
 

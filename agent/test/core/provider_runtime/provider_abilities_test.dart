@@ -67,18 +67,58 @@ void main() {
       expect(ProviderAbility.decisions.executable, isFalse);
     });
 
-    test('decision-typed models are classified as decisions, others as chat', () {
-      expect(
-        ProviderAbility.classifyModelEntry(const {'id': 'm', 'type': 'decisions'}),
-        ProviderAbility.decisions,
-      );
+    test('live catalog types decide the chat list: chat, decision, embedding', () {
+      // The live OpenCode Go catalog carries type "chat", "decision" or
+      // "embedding" on each entry; an entry without a type stays chat.
       expect(
         ProviderAbility.classifyModelEntry(const {'id': 'm', 'type': 'chat'}),
         ProviderAbility.chat,
       );
       expect(
+        ProviderAbility.classifyModelEntry(const {'id': 'm', 'type': 'decision'}),
+        ProviderAbility.decisions,
+      );
+      expect(
+        ProviderAbility.classifyModelEntry(const {'id': 'm', 'type': 'embedding'}),
+        isNull,
+      );
+      expect(
         ProviderAbility.classifyModelEntry(const {'id': 'm'}),
         ProviderAbility.chat,
+      );
+      // The cached entry keeps the raw catalog fields under model_metadata.
+      expect(
+        ProviderAbility.classifyModelEntry(const {
+          'value': 'm',
+          'model_metadata': {'type': 'decision'},
+        }),
+        ProviderAbility.decisions,
+      );
+      expect(
+        ProviderAbility.classifyModelEntry(const {
+          'value': 'm',
+          'model_metadata': {'type': 'embedding'},
+        }),
+        isNull,
+      );
+    });
+
+    test('chat list entries exclude decision and embedding, keeping the in-use model', () {
+      bool listed(Map<String, dynamic> entry, {String? keepModel}) =>
+          ProviderAbility.isChatModelEntry(entry, keepModel: keepModel);
+
+      expect(listed(const {'value': 'a', 'model_metadata': {'type': 'chat'}}), isTrue);
+      expect(listed(const {'value': 'plain'}), isTrue);
+      expect(listed(const {'value': 'd', 'type': 'decision'}), isFalse);
+      expect(listed(const {'value': 'e', 'type': 'embedding'}), isFalse);
+      // A model a default already uses keeps working even when non-chat typed.
+      expect(
+        listed(const {'value': 'd', 'type': 'decision'}, keepModel: 'd'),
+        isTrue,
+      );
+      expect(
+        listed(const {'value': 'd', 'type': 'decision'}, keepModel: 'other'),
+        isFalse,
       );
     });
   });

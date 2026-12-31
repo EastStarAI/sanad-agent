@@ -7,6 +7,7 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/model_metadata.dart';
 import 'package:sanad_agent/core/provider_runtime/local_provider_routes.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
@@ -195,8 +196,14 @@ class ModelsCommand extends SanadCommand {
       return _ProviderCatalog(
         instance: instance,
         models: [
+          // Plan 746a: decision and embedding entries are not chat models;
+          // the model the instance default already uses keeps working.
           for (final raw in rawModels)
-            _ModelEntry.fromRaw(raw, instance, policy),
+            if (ProviderAbility.isChatModelEntry(
+              raw,
+              keepModel: instance.defaultModel,
+            ))
+              _ModelEntry.fromRaw(raw, instance, policy),
         ],
         source: cache?['source']?.toString(),
         fetchedAt: cache?['fetched_at']?.toString(),

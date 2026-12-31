@@ -114,6 +114,11 @@ class ProviderModelSnapshotCommandHandler {
         cachedModels,
         templateId: instance.templateId,
         protocol: instance.protocol,
+        keepModel: ProviderModelProjection.normalizeModelId(
+          instance.templateId,
+          instance.protocol,
+          instance.defaultModel,
+        ),
       ),
       ...discovery.toMap(instance),
       'abilities': abilityCommands.statesOf(instance),

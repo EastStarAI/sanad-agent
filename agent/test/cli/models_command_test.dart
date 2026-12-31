@@ -438,4 +438,37 @@ void main() {
       );
     });
   });
+
+  group('sanad models chat list', () {
+    test('decision and embedding entries never appear in the chat list', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: [
+            {'value': 'deepseek-v4.1-flash', 'label': 'Chat model'},
+            {'value': 'kimi-k3', 'label': 'Decision model', 'type': 'decision'},
+            {'value': 'embed-1', 'label': 'Embedding model', 'type': 'embedding'},
+            {'value': 'plain-model', 'label': 'No type stays chat'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--provider', 'opencode-go', '--json']), 0);
+      final decoded = jsonDecode(out.toString()) as Map<String, dynamic>;
+      final ids = ((decoded['providers'] as List<dynamic>).single['models']
+              as List<dynamic>)
+          .map((m) => (m as Map<String, dynamic>)['value'])
+          .toList();
+      expect(ids, ['deepseek-v4.1-flash', 'plain-model']);
+    });
+  });
 }

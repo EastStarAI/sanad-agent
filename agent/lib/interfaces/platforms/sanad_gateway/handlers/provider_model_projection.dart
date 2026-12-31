@@ -1,3 +1,4 @@
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 
@@ -13,12 +14,22 @@ class ProviderModelProjection {
 
   /// Maps [cachedModels] onto the snapshot contract, normalizing each model id
   /// for [templateId] and [protocol] and dropping the internal metadata field.
+  ///
+  /// [keepModel] is the model the instance default already uses: it stays in
+  /// the list even when its declared catalog type is not chat. Every other
+  /// decision or embedding entry is kept out of the chat list (Plan 746a).
   static List<dynamic> normalizeCachedModels(
     List<dynamic> cachedModels, {
     required String templateId,
     required String protocol,
+    String? keepModel,
   }) {
     return cachedModels
+        .where(
+          (entry) =>
+              entry is! Map ||
+              ProviderAbility.isChatModelEntry(entry, keepModel: keepModel),
+        )
         .map((entry) {
           if (entry is! Map) {
             return entry;
