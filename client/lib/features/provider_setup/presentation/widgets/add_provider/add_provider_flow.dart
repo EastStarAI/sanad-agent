@@ -219,11 +219,11 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
                 ? l10n.modelsAddProvider
                 : inModelStep
                 ? l10n.addProviderConnectedTitle(
-                    state.selectedInstance?.displayName ?? template.displayName,
+                    state.selectedInstance?.displayName ?? addProviderTemplateName(template),
                   )
                 : template.name == 'custom'
                 ? l10n.addProviderOtherAddressTitle
-                : l10n.providerSetupAddTitle(template.displayName);
+                : l10n.providerSetupAddTitle(addProviderTemplateName(template));
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,

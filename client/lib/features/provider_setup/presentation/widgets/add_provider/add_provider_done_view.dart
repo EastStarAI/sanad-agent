@@ -62,10 +62,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
     super.dispose();
   }
 
-  String get _providerLabel {
-    final display = widget.template.displayName.trim();
-    return display.isEmpty ? widget.instance.displayName : display;
-  }
+  String get _providerLabel => widget.instance.displayName;
 
   String _currentValueFor(
     AppLocalizations l10n,
@@ -236,10 +233,20 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
               divider: i > 0,
               trailing: inUse
                   ? null
-                  : TextButton(
-                      key: const Key('add_provider_use_chat'),
-                      onPressed: saving ? null : () => unawaited(_useChat()),
-                      child: Text(l10n.addProviderUseNamed(_providerLabel)),
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: OutlinedButton(
+                        key: const Key('add_provider_use_chat'),
+                        onPressed: saving ? null : () => unawaited(_useChat()),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 36),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          foregroundColor: context.ap.text,
+                          side: BorderSide(color: context.ap.fieldBorder),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        child: Text(l10n.addProviderUseNamed(_providerLabel), overflow: TextOverflow.ellipsis),
+                      ),
                     ),
             ),
           );

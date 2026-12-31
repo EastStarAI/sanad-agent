@@ -39,11 +39,19 @@ Map<String, bool>? addProviderAbilitiesFor(ProviderTemplateDto template) {
   return enabled.isEmpty ? null : enabled;
 }
 
+String addProviderTemplateName(ProviderTemplateDto template) => switch (template.name) {
+  'openai-codex' => 'ChatGPT',
+  'ollama' => 'Ollama',
+  'lm-studio' => 'LM Studio',
+  'llama-cpp' => 'llama.cpp',
+  _ => template.displayName.trim().isEmpty ? template.name : template.displayName.trim(),
+};
+
 String addProviderSuggestedName(
   ProviderTemplateDto template,
   List<ProviderInstanceDto> instances,
 ) {
-  final base = (template.displayName.trim().isEmpty ? template.name : template.displayName).trim();
+  final base = addProviderTemplateName(template);
   final taken = {
     for (final instance in instances) instance.displayName.trim().toLowerCase(),
   };
@@ -369,7 +377,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
         AddProviderLabeledField(
           label: isLocal || isCustom ? l10n.providerSetupApiKeyOptional : l10n.providerSetupApiKey,
           error: keyRejected
-              ? l10n.addProviderKeyRejected(widget.template.displayName)
+              ? l10n.addProviderKeyRejected(addProviderTemplateName(widget.template))
               : (_localError == l10n.providerSetupApiKeyRequired ? _localError : null),
           child: AddProviderInput(
             fieldKey: const Key('add_provider_api_key_field'),
@@ -405,7 +413,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
         if (isLocal)
           AddProviderNote(
             l10n.addProviderLocalServerNote(
-              widget.template.displayName,
+              addProviderTemplateName(widget.template),
               widget.deviceName,
             ),
             top: 16,

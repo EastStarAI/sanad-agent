@@ -4,6 +4,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/presentation/utils/provider_search_filter.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
+import 'add_provider_connect_view.dart' show addProviderTemplateName;
 import 'add_provider_widgets.dart';
 
 /// Plan 746c step 1: choose a provider from the templates the Agent declares,
@@ -63,7 +64,9 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
     return _abilitiesOf(template).contains(_filter);
   }
 
-  bool _matchesQuery(ProviderTemplateDto template) => ProviderSearchFilter.matchesTemplate(template, _query);
+  bool _matchesQuery(ProviderTemplateDto template) =>
+      ProviderSearchFilter.matchesTemplate(template, _query) ||
+      ProviderSearchFilter.normalize(addProviderTemplateName(template)).contains(ProviderSearchFilter.normalize(_query));
 
   String _filterLabel(AppLocalizations l10n, String filter) => switch (filter) {
     'all' => l10n.modelsFilterAll,
@@ -85,7 +88,7 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
   };
 
   String _rowTitle(AppLocalizations l10n, ProviderTemplateDto template) =>
-      _isCustom(template) ? l10n.addProviderCustomRow : template.displayName;
+      _isCustom(template) ? l10n.addProviderCustomRow : addProviderTemplateName(template);
 
   String _rowSubtitle(AppLocalizations l10n, ProviderTemplateDto template) {
     if (_isCustom(template) || _isLocal(template)) return '';

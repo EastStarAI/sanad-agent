@@ -646,7 +646,7 @@ void main() {
     await _openPick(tester, 'ollama');
     expect(find.text('Server address'), findsOneWidget);
     expect(find.text('API Key (optional)'), findsOneWidget);
-    expect(find.text('Ollama (Local) must be running on Mac.'), findsOneWidget);
+    expect(find.text('Ollama must be running on Mac.'), findsOneWidget);
     expect(find.byKey(const Key('add_provider_where_key')), findsNothing);
     await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
     expect(fake.createCalls.single['templateId'], 'ollama');
@@ -777,7 +777,8 @@ void main() {
     );
     await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
     expect(find.text('Now: deepseek-v4-flash'), findsOneWidget);
-    expect(find.byKey(const Key('add_provider_use_chat')), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+    expect(tester.widget(find.byKey(const Key('add_provider_use_chat'))), isA<OutlinedButton>());
     await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
     expect(fake.setDefaultIds, ['inst-1']);
     expect(find.text('In use'), findsOneWidget);
@@ -870,6 +871,9 @@ void main() {
     await _openPick(tester, 'openai-codex');
     expect(find.text('KDTM-4821'), findsOneWidget);
     expect(find.text('Waiting for you to sign in…'), findsOneWidget);
+    final openIcon = find.byIcon(Icons.open_in_new);
+    expect(openIcon, findsOneWidget);
+    expect(IconTheme.of(tester.element(openIcon)).color, Colors.white);
     await _tap(tester, find.byKey(const Key('add_provider_copy_code')));
     expect(clipboard, 'KDTM-4821');
     await tester.pump(const Duration(seconds: 6));
@@ -960,8 +964,17 @@ void main() {
       final fake = _AddFakeClient();
       await _openSheet(tester, fake: fake, locale: 'ar', width: width);
       expect(tester.takeException(), isNull);
+      final chevron = tester.widget<Icon>(find.byKey(const Key('add_provider_chevron')).first).icon!;
+      expect(chevron, Icons.chevron_right);
+      expect(chevron.matchTextDirection, isTrue);
       await _openPick(tester, 'groq');
       expect(tester.takeException(), isNull);
+      final back = tester.widget<IconButton>(find.byKey(const Key('add_provider_back'))).icon as Icon;
+      expect(back.icon, Icons.arrow_back);
+      expect(back.icon!.matchTextDirection, isTrue);
+      final connect = tester.widget<FilledButton>(find.byKey(const Key('add_provider_connect_button')));
+      expect(connect.style?.backgroundColor?.resolve({}), const Color(0xFF3B82F6));
+      expect(connect.style?.foregroundColor?.resolve({}), Colors.white);
       await _tap(tester, find.byKey(const Key('add_provider_close')));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

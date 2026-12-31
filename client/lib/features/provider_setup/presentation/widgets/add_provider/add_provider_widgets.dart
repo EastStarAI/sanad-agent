@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/theme/app_color_scheme.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Plan 746c: shared visual pieces of the three-step Add provider surface.
@@ -16,7 +17,6 @@ class AddProviderPalette {
   Color get fieldBorder => scheme.outline;
   Color get divider => scheme.outline.withValues(alpha: 0.4);
   Color get primary => scheme.primary;
-  Color get onPrimary => scheme.onPrimary;
   Color get error => scheme.error;
   Color get warning => const Color(0xFFF0B95A);
   Color get success => const Color(0xFF5FD3A4);
@@ -32,13 +32,14 @@ extension AddProviderPaletteContext on BuildContext {
   AddProviderPalette get ap => AddProviderPalette(Theme.of(this).colorScheme);
 }
 
-/// Back arrow points to the start side: right in RTL, left in LTR.
-IconData addProviderBackIcon(BuildContext context) =>
-    Directionality.of(context) == TextDirection.rtl ? Icons.arrow_forward : Icons.arrow_back;
-
-/// Row chevron points to the end side: left in RTL, right in LTR.
-IconData addProviderChevronIcon(BuildContext context) =>
-    Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right;
+// Material mirrors open_in_new by default; the approved glyph points up-right
+// in both languages. Keep the surrounding button/link in its own direction.
+Widget _actionIcon(IconData icon, double size, {Color? color}) => Icon(
+  icon,
+  size: size,
+  color: color,
+  textDirection: icon == Icons.open_in_new ? TextDirection.ltr : null,
+);
 
 class AddProviderHeader extends StatelessWidget {
   const AddProviderHeader({
@@ -61,7 +62,7 @@ class AddProviderHeader extends StatelessWidget {
       children: [
         if (success) ...[
           Icon(
-            Icons.check_circle,
+            Icons.check_circle_outline,
             key: const Key('add_provider_connected_icon'),
             size: 26,
             color: context.ap.success,
@@ -72,7 +73,7 @@ class AddProviderHeader extends StatelessWidget {
             key: const Key('add_provider_back'),
             onPressed: onBack,
             tooltip: AppLocalizations.of(context)!.back,
-            icon: Icon(addProviderBackIcon(context)),
+            icon: const Icon(Icons.arrow_back),
             color: context.ap.muted,
           ),
           const SizedBox(width: 2),
@@ -241,7 +242,7 @@ class AddProviderChevron extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Icon(
-    addProviderChevronIcon(context),
+    Icons.chevron_right,
     key: const Key('add_provider_chevron'),
     size: 20,
     color: context.ap.muted,
@@ -268,7 +269,6 @@ class AddProviderPrimaryButton extends StatelessWidget {
     final style = theme.textTheme.labelLarge?.copyWith(
       fontSize: 14.5,
       fontWeight: FontWeight.w500,
-      color: context.ap.onPrimary,
     );
     return SizedBox(
       width: double.infinity,
@@ -277,9 +277,9 @@ class AddProviderPrimaryButton extends StatelessWidget {
         key: keyName == null ? null : Key(keyName!),
         onPressed: onPressed,
         style: FilledButton.styleFrom(
-          backgroundColor: context.ap.primary,
-          foregroundColor: context.ap.onPrimary,
-          disabledBackgroundColor: context.ap.primary.withValues(
+          backgroundColor: theme.colorScheme.solidActionColor,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: theme.colorScheme.solidActionColor.withValues(
             alpha: 0.5,
           ),
           shape: RoundedRectangleBorder(
@@ -291,7 +291,7 @@ class AddProviderPrimaryButton extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
+            if (icon != null) ...[_actionIcon(icon!, 18), const SizedBox(width: 6)],
             Flexible(
               child: Text(
                 label,
@@ -506,7 +506,7 @@ class AddProviderLinkRow extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: context.ap.link),
+              _actionIcon(icon, 16, color: context.ap.link),
               const SizedBox(width: 5),
               Text(
                 text,

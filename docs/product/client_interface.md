@@ -485,7 +485,11 @@ list by enabled declared ability without writing anything. The provider
 auto-failover switch stays below the list. Opening the page only reads, and
 against an older Agent answer it renders the chat-only fallback from the old
 instance list instead of an empty catalog. All copy is localized in English
-and Arabic with RTL checked.
+and Arabic with RTL checked. In Add provider, navigation icons follow reading
+order and the external-link icon keeps its up-right direction. Solid actions
+use the Models and Providers button color with white labels and icons. Use is
+outlined. The template names ChatGPT, Ollama, LM Studio and llama.cpp are
+shortened here without changing template identifiers or user-entered names.
 
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do
