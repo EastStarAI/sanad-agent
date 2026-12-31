@@ -283,7 +283,11 @@ class SessionCommandOutcomePublisher {
       'run_id': message.metadata!['run_id'],
     if (message.metadata?['model_step_id'] != null)
       'model_step_id': message.metadata!['model_step_id'],
-    'timestamp': WireInstant.encode(DateTime.now()),
+    // The stored partial's own completion instant, so live equals the
+    // reopened row exactly — never a fresh clock reading at publish time.
+    'timestamp':
+        WireInstant.normalizeOrNull(message.metadata?['completed_at']) ??
+        WireInstant.encode(DateTime.now()),
   };
 
   /// Emits one canonical user-message row for a promoted root user message.
