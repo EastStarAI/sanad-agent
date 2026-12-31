@@ -430,6 +430,7 @@ void main() {
       agent: _device('device-1'),
       providerId: 'provider',
       modelId: 'model-a',
+      displayOwnerKey: 'owner-a',
     );
     expect(client.readSnapshotCalls, 1);
     final accepted = entries['device-1']?.snapshot;
@@ -480,6 +481,7 @@ void main() {
       agent: _device('device-1'),
       providerId: 'provider',
       modelId: 'model-a',
+      displayOwnerKey: 'owner-a',
     );
     client
       ..bindingKey = 'binding-b'

@@ -55,6 +55,14 @@ class ProviderModelSnapshotScheduler {
     return _cache.localDeviceId;
   }
 
+  void _recordDisplayedOwner(ProviderModelSnapshotSlot slot, String? displayOwnerKey) {
+    final owner = displayOwnerKey?.trim();
+    if (owner == null || owner.isEmpty) return;
+    final state = slot.snapshotState;
+    if (state.snapshot == null && state.displayNames.isEmpty) return;
+    slot.displayedOwnerKey = owner;
+  }
+
   /// Side-effect-free current transport binding identity, distinguished from
   /// a lookup failure. A client that returns `null` does not model transport
   /// binding provenance (legacy no-key support).
@@ -198,6 +206,7 @@ class ProviderModelSnapshotScheduler {
         modelId: modelId,
         agent: agent,
       );
+      _recordDisplayedOwner(slot, displayOwnerKey);
       return slot.snapshotState.snapshot;
     }
     final onlineRetry = _onlineRetrySlots.remove(slot.logicalKey);
@@ -222,7 +231,7 @@ class ProviderModelSnapshotScheduler {
       _cache.retireForBindingChange(
         slot,
         clientStartSequence,
-        displayOwnerKey: displayOwnerKey,
+        displayedOwnerKey: slot.displayedOwnerKey,
       );
       _completeFollowUpsFor(slot.logicalKey);
     }
@@ -270,17 +279,21 @@ class ProviderModelSnapshotScheduler {
     if (existingFlight != null) {
       final sameTargetAndBinding = existingFlight.bindingKey == bindingKey && existingFlight.targetKey == targetKey;
       if (!force && sameTargetAndBinding && existingFlight.matchesEpochs(slot)) {
-        return existingFlight.future;
+        final result = await existingFlight.future;
+        if (result != null) _recordDisplayedOwner(slot, displayOwnerKey);
+        return result;
       }
-      return _queueFollowUp(
+      final result = await _queueFollowUp(
         existingFlight,
         flightKey: flightKey,
         agent: agent,
         providerId: providerId,
         modelId: modelId,
       );
+      if (result != null) _recordDisplayedOwner(slot, displayOwnerKey);
+      return result;
     }
-    return _startEnsure(
+    final result = await _startEnsure(
       slot: slot,
       flightKey: flightKey,
       agent: agent,
@@ -290,6 +303,8 @@ class ProviderModelSnapshotScheduler {
       bindingKey: bindingKey,
       resetAuthoritative: targetChanged,
     );
+    if (result != null) _recordDisplayedOwner(slot, displayOwnerKey);
+    return result;
   }
 
   /// Ensures one accepted snapshot for the display-name catalog without
@@ -308,6 +323,7 @@ class ProviderModelSnapshotScheduler {
     if (!force &&
         (slot.snapshotState.snapshot != null || slot.snapshotState.hasAuthoritativeDisplayNames) &&
         (slot.snapshotState.snapshot == null || authorityMatchesBinding)) {
+      _recordDisplayedOwner(slot, displayOwnerKey);
       return _cache.currentTokenFor(slot);
     }
     final bindingMismatch = slot.snapshotState.hasCatalogState && !authorityMatchesBinding;
@@ -322,7 +338,7 @@ class ProviderModelSnapshotScheduler {
       _cache.retireForBindingChange(
         slot,
         clientStartSequence,
-        displayOwnerKey: displayOwnerKey,
+        displayedOwnerKey: slot.displayedOwnerKey,
       );
     }
     final invalidationEpoch = slot.invalidationEpoch;
@@ -358,6 +374,7 @@ class ProviderModelSnapshotScheduler {
     }
     if (!force && (slot.snapshotState.snapshot != null || slot.snapshotState.hasAuthoritativeDisplayNames)) {
       _settleLookupLoading(slot);
+      _recordDisplayedOwner(slot, displayOwnerKey);
       return _cache.currentTokenFor(slot);
     }
     final raw = await _requestRaw(
@@ -372,6 +389,7 @@ class ProviderModelSnapshotScheduler {
     final outcome = await raw.outcome;
     if (_closed) return null;
     if (outcome.snapshot != null && outcome.accepted) {
+      _recordDisplayedOwner(slot, displayOwnerKey);
       return outcome.token ?? _cache.currentTokenFor(slot);
     }
     if (outcome.error != null && raw.matchesEpochs(slot)) {

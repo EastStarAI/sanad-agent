@@ -171,6 +171,7 @@ class ProviderModelSnapshotCache {
     slot.targetKey = null;
     slot.providerId = null;
     slot.modelId = null;
+    slot.displayedOwnerKey = null;
     // A real route/provider change must never keep the display-only old snapshot.
     if (slot.snapshotState.retainedDisplay != null) {
       slot.snapshotState = slot.snapshotState.copyWith(retainedDisplay: null);
@@ -185,7 +186,7 @@ class ProviderModelSnapshotCache {
   void retireForBindingChange(
     ProviderModelSnapshotSlot slot,
     int cutoff, {
-    String? displayOwnerKey,
+    String? displayedOwnerKey,
   }) {
     slot.provenance.invalidationEpoch += 1;
     slot.provenance.invalidationCutoff = cutoff;
@@ -196,7 +197,7 @@ class ProviderModelSnapshotCache {
     slot.needsCapabilityRefresh = false;
     slot.recoveryIntent = null;
     final current = slot.snapshotState;
-    final owner = displayOwnerKey?.trim();
+    final owner = displayedOwnerKey?.trim();
     final hasAccepted = current.snapshot != null || current.displayNames.isNotEmpty;
     final retained = owner == null || owner.isEmpty
         ? current.retainedDisplay
@@ -207,6 +208,7 @@ class ProviderModelSnapshotCache {
             ownerKey: owner,
           )
         : current.retainedDisplay;
+    slot.displayedOwnerKey = null;
     slot.snapshotState = ProviderModelSnapshotState(
       snapshotRevision: current.snapshotRevision,
       retainedDisplay: retained,
@@ -235,6 +237,7 @@ class ProviderModelSnapshotCache {
     slot.targetKey = null;
     slot.providerId = null;
     slot.modelId = null;
+    slot.displayedOwnerKey = null;
     slot.snapshotState = const ProviderModelSnapshotState();
     if (notify && !closed) _onEntryChanged(logicalKey, null);
     evictIdleSlotsIfNeeded();
@@ -327,6 +330,7 @@ class ProviderModelSnapshotCache {
     slot.targetKey = null;
     slot.providerId = null;
     slot.modelId = null;
+    slot.displayedOwnerKey = null;
     slot.snapshotState = ProviderModelSnapshotState(
       displayNames: Map<String, String>.unmodifiable(names),
       hasAuthoritativeDisplayNames: true,

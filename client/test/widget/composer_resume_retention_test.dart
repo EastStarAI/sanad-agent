@@ -677,6 +677,44 @@ void main() {
     expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.retainedDisplay, isNull);
   });
 
+  testWidgets('B starting the reload after A was open shows its own state, not A kept display', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
+
+    await pumpComposer(tester, slice: sliceFor());
+    await pumpFixed(tester);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    final baselineReads = client.readCalls;
+
+    // A returns on a moved binding, but A has not refreshed yet when B opens.
+    client.bindingKey = 'binding-2';
+    client.currentBindingKey = 'binding-2';
+    client.snapshotResult = _maxSnapshot();
+    client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+    sessionCubit.setSession(sessionFor('session-2', updatedAt: DateTime.utc(2026, 1, 2)));
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
+    expect(find.text('High'), findsNothing, reason: 'B never shows the accepted level A displayed');
+    expect(find.text('Max'), findsNothing);
+    expect(find.text('OpenCode Go'), findsNothing, reason: 'B never shows the provider name A displayed');
+    expect(find.text('Provider 1'), findsOneWidget);
+    expect(client.readCalls, baselineReads + 1, reason: 'B opens one held replacement read');
+    expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.snapshot, isNull);
+
+    client.pendingSnapshot!.complete(_maxSnapshot());
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+    expect(find.text('Max'), findsOneWidget);
+    expect(find.text('Provider Two'), findsOneWidget);
+    expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.retainedDisplay, isNull);
+  });
+
   testWidgets('a failed snapshot reload clears the retained display and shows Retry that recovers', (
     tester,
   ) async {

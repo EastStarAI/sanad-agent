@@ -259,7 +259,7 @@ void main() {
     );
     final revision = slot.snapshotState.snapshotRevision;
 
-    cache.retireForBindingChange(slot, 2, displayOwnerKey: 'owner-a');
+    cache.retireForBindingChange(slot, 2, displayedOwnerKey: 'owner-a');
     final retired = entries['local']!;
     expect(retired.snapshot, isNull, reason: 'retired authority is not an accepted snapshot');
     expect(retired.displayNames, isEmpty, reason: 'retired names are not accepted names');
@@ -317,7 +317,7 @@ void main() {
       ),
       order: cache.allocateOrder(),
     );
-    cache.retireForBindingChange(slot, 2, displayOwnerKey: 'owner-a');
+    cache.retireForBindingChange(slot, 2, displayedOwnerKey: 'owner-a');
     expect(slot.snapshotState.retainedDisplay, isNotNull);
 
     cache.retireForTargetChange(slot, 3);
