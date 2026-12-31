@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
@@ -210,167 +209,167 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: GlassBackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+              filter: AppGlass.dialogFilter,
               child: Container(
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.70),
+                  color: AppGlass.dialogSurface(context),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.25),
-                  ),
+                  border: Border.all(color: AppGlass.dialogBorder(context)),
                 ),
                 child: Material(
                   type: MaterialType.transparency,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
                     child: Padding(
-              padding: const EdgeInsets.only(top: 16, bottom: 8),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
-                      builder: (context, state) => Row(
+                      padding: const EdgeInsets.only(top: 16, bottom: 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            AppLocalizations.of(context)!.selectModel,
-                            style: Theme.of(context).textTheme.titleMedium,
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
+                              builder: (context, state) => Row(
+                                children: [
+                                  Text(
+                                    AppLocalizations.of(context)!.selectModel,
+                                    style: Theme.of(context).textTheme.titleMedium,
+                                  ),
+                                  const Spacer(),
+                                  IconButton(
+                                    key: const Key('model_picker_refresh_btn'),
+                                    tooltip: state.isRefreshing
+                                        ? AppLocalizations.of(
+                                            context,
+                                          )!.refreshingModels
+                                        : AppLocalizations.of(
+                                            context,
+                                          )!.refreshModels,
+                                    icon: state.isRefreshing
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: AppProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.refresh, size: 18),
+                                    onPressed: state.isRefreshing
+                                        ? null
+                                        : () => context.read<ProviderRuntimeCubit>().refreshModels(),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  IconButton(
+                                    key: const Key('model_picker_settings_btn'),
+                                    tooltip: AppLocalizations.of(
+                                      context,
+                                    )!.configureProviders,
+                                    icon: const Icon(Icons.settings, size: 18),
+                                    onPressed: () {
+                                      Navigator.of(context).pop();
+                                      final deviceId = widget.agent?.id ?? '';
+                                      unawaited(
+                                        context.push('${AppRoutes.settings}?section=providers&device_id=$deviceId'),
+                                      );
+                                    },
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  IconButton(
+                                    key: const Key('model_picker_close_btn'),
+                                    icon: const Icon(Icons.close, size: 18),
+                                    onPressed: () => Navigator.of(context).pop(),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                          const Spacer(),
-                          IconButton(
-                            key: const Key('model_picker_refresh_btn'),
-                            tooltip: state.isRefreshing
-                                ? AppLocalizations.of(
-                                    context,
-                                  )!.refreshingModels
-                                : AppLocalizations.of(
-                                    context,
-                                  )!.refreshModels,
-                            icon: state.isRefreshing
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: AppProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.refresh, size: 18),
-                            onPressed: state.isRefreshing
-                                ? null
-                                : () => context.read<ProviderRuntimeCubit>().refreshModels(),
-                            visualDensity: VisualDensity.compact,
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            child: Focus(
+                              onKeyEvent: (node, event) {
+                                final isDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
+                                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                                  if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
+                                    setState(() {
+                                      _focusedIndex = (_focusedIndex + 1).clamp(0, _flatVisibleModels.length - 1);
+                                    });
+                                  }
+                                  return KeyEventResult.handled;
+                                } else if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                                  if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
+                                    setState(() {
+                                      _focusedIndex = (_focusedIndex - 1).clamp(0, _flatVisibleModels.length - 1);
+                                    });
+                                  }
+                                  return KeyEventResult.handled;
+                                } else if (event.logicalKey == LogicalKeyboardKey.enter) {
+                                  if (event is KeyDownEvent &&
+                                      _flatVisibleModels.isNotEmpty &&
+                                      _focusedIndex >= 0 &&
+                                      _focusedIndex < _flatVisibleModels.length) {
+                                    final target = _flatVisibleModels[_focusedIndex];
+                                    widget.onSelected(target.providerId, target.model);
+                                    Navigator.of(context).pop();
+                                    return KeyEventResult.handled;
+                                  }
+                                  return KeyEventResult.handled;
+                                }
+                                return KeyEventResult.ignored;
+                              },
+                              child: TextField(
+                                key: const Key('model_picker_search_input'),
+                                cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+                                controller: _searchController,
+                                focusNode: _searchFocusNode,
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: AppLocalizations.of(context)!.searchModels,
+                                  prefixIcon: const Icon(Icons.search, size: 18),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _query = value.trim().toLowerCase();
+                                  _focusedIndex = 0;
+                                }),
+                              ),
+                            ),
                           ),
-                          IconButton(
-                            key: const Key('model_picker_settings_btn'),
-                            tooltip: AppLocalizations.of(
-                              context,
-                            )!.configureProviders,
-                            icon: const Icon(Icons.settings, size: 18),
-                            onPressed: () {
-                              Navigator.of(context).pop();
-                              final deviceId = widget.agent?.id ?? '';
-                              unawaited(context.push('${AppRoutes.settings}?section=providers&device_id=$deviceId'));
+                          BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
+                            builder: (context, state) {
+                              return SizedBox(
+                                height: 2,
+                                child: (state.loading || state.isRefreshing)
+                                    ? const Padding(
+                                        padding: EdgeInsets.symmetric(horizontal: 16),
+                                        child: LinearProgressIndicator(minHeight: 2),
+                                      )
+                                    : null,
+                              );
                             },
-                            visualDensity: VisualDensity.compact,
                           ),
-                          IconButton(
-                            key: const Key('model_picker_close_btn'),
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () => Navigator.of(context).pop(),
-                            visualDensity: VisualDensity.compact,
+                          Expanded(
+                            child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
+                              builder: (context, state) => _buildBody(context, state),
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    child: Focus(
-                      onKeyEvent: (node, event) {
-                        final isDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
-                        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                          if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
-                            setState(() {
-                              _focusedIndex = (_focusedIndex + 1).clamp(0, _flatVisibleModels.length - 1);
-                            });
-                          }
-                          return KeyEventResult.handled;
-                        } else if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                          if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
-                            setState(() {
-                              _focusedIndex = (_focusedIndex - 1).clamp(0, _flatVisibleModels.length - 1);
-                            });
-                          }
-                          return KeyEventResult.handled;
-                        } else if (event.logicalKey == LogicalKeyboardKey.enter) {
-                          if (event is KeyDownEvent &&
-                              _flatVisibleModels.isNotEmpty &&
-                              _focusedIndex >= 0 &&
-                              _focusedIndex < _flatVisibleModels.length) {
-                            final target = _flatVisibleModels[_focusedIndex];
-                            widget.onSelected(target.providerId, target.model);
-                            Navigator.of(context).pop();
-                            return KeyEventResult.handled;
-                          }
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
-                      },
-                      child: TextField(
-                        key: const Key('model_picker_search_input'),
-                        cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
-                        controller: _searchController,
-                        focusNode: _searchFocusNode,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: AppLocalizations.of(context)!.searchModels,
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                        ),
-                        onChanged: (value) => setState(() {
-                          _query = value.trim().toLowerCase();
-                          _focusedIndex = 0;
-                        }),
-                      ),
-                    ),
-                  ),
-                  BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
-                    builder: (context, state) {
-                      return SizedBox(
-                        height: 2,
-                        child: (state.loading || state.isRefreshing)
-                            ? const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 16),
-                                child: LinearProgressIndicator(minHeight: 2),
-                              )
-                            : null,
-                      );
-                    },
-                  ),
-                  Expanded(
-                    child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
-                      builder: (context, state) => _buildBody(context, state),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
         ),
       ),
-    ),
-  ),
-),
-),
-);
+    );
   }
 
   Widget _buildBody(BuildContext context, ProviderRuntimeState state) {
@@ -578,7 +577,8 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     final isSelected =
         widget.activeProviderId?.trim().toLowerCase() == recent.instanceId.trim().toLowerCase() &&
         widget.activeModelId?.trim().toLowerCase() == recent.modelId.trim().toLowerCase();
-    final isFocused = _flatVisibleModels.isNotEmpty &&
+    final isFocused =
+        _flatVisibleModels.isNotEmpty &&
         _focusedIndex >= 0 &&
         _focusedIndex < _flatVisibleModels.length &&
         _flatVisibleModels[_focusedIndex].providerId == recent.instanceId &&
@@ -671,7 +671,8 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
       return model.toLowerCase() == activeModel;
     }();
 
-    final isFocused = _flatVisibleModels.isNotEmpty &&
+    final isFocused =
+        _flatVisibleModels.isNotEmpty &&
         _focusedIndex >= 0 &&
         _focusedIndex < _flatVisibleModels.length &&
         _flatVisibleModels[_focusedIndex].providerId == group.providerId &&

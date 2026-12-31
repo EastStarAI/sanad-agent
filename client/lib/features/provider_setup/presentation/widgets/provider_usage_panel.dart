@@ -7,6 +7,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_usage_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// The reusable provider usage row group: header (`Remaining of usage`, last
 /// update and Refresh), one row per window with the remaining percentage, a
@@ -42,8 +43,7 @@ class ProviderUsagePanel extends StatelessWidget {
   /// unaffected.
   final bool suppressReconnectAction;
 
-  String _deviceId(BuildContext context) =>
-      agent?.id ?? context.read<ProviderUsageCubit>().localDeviceId;
+  String _deviceId(BuildContext context) => agent?.id ?? context.read<ProviderUsageCubit>().localDeviceId;
 
   String _updatedLabel(BuildContext context, DateTime at) {
     final l10n = AppLocalizations.of(context)!;
@@ -62,17 +62,14 @@ class ProviderUsagePanel extends StatelessWidget {
     final theme = Theme.of(context);
     final deviceId = _deviceId(context);
     return BlocBuilder<ProviderUsageCubit, ProviderUsageState>(
-      buildWhen: (prev, next) =>
-          prev.entry(deviceId, instanceId) != next.entry(deviceId, instanceId),
+      buildWhen: (prev, next) => prev.entry(deviceId, instanceId) != next.entry(deviceId, instanceId),
       builder: (context, state) {
         final entry = state.entry(deviceId, instanceId);
         if (entry == null || entry.phase == ProviderUsagePhase.hidden) {
           return const SizedBox.shrink();
         }
-        final loading = entry.phase == ProviderUsagePhase.loading &&
-            entry.result == null;
-        final refreshing = entry.backgroundRefreshing ||
-            entry.phase == ProviderUsagePhase.staleRefreshing;
+        final loading = entry.phase == ProviderUsagePhase.loading && entry.result == null;
+        final refreshing = entry.backgroundRefreshing || entry.phase == ProviderUsagePhase.staleRefreshing;
         final result = entry.result;
         final snapshot = result?.isAvailable == true ? result!.snapshot : null;
         return Container(
@@ -148,22 +145,31 @@ class ProviderUsagePanel extends StatelessWidget {
                   ),
                 )
               else
-                Container(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 7),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: theme.colorScheme.outline.withValues(alpha: 0.55),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: GlassBackdropFilter(
+                    filter: AppGlass.cardFilter,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 7),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppGlass.cardBorder(context, opaqueAlpha: 0.55),
+                        ),
+                        color: AppGlass.cardColor(
+                          context,
+                          opaqueColor: theme.colorScheme.surfaceContainer,
+                        ),
+                      ),
+                      child: _buildBody(
+                        context,
+                        l10n,
+                        theme,
+                        entry: entry,
+                        snapshot: snapshot,
+                        refreshing: refreshing,
+                      ),
                     ),
-                    color: theme.colorScheme.surfaceContainer,
-                  ),
-                  child: _buildBody(
-                    context,
-                    l10n,
-                    theme,
-                    entry: entry,
-                    snapshot: snapshot,
-                    refreshing: refreshing,
                   ),
                 ),
             ],
@@ -181,10 +187,8 @@ class ProviderUsagePanel extends StatelessWidget {
     required ProviderUsageSnapshotDto? snapshot,
     required bool refreshing,
   }) {
-    final attention = entry.attentionResult ??
-        (entry.phase == ProviderUsagePhase.needsAttention ? entry.result : null);
-    final hasStaleSnapshot =
-        attention != null && snapshot != null && entry.hasVisibleSnapshot;
+    final attention = entry.attentionResult ?? (entry.phase == ProviderUsagePhase.needsAttention ? entry.result : null);
+    final hasStaleSnapshot = attention != null && snapshot != null && entry.hasVisibleSnapshot;
     final rows = <Widget>[];
     if (snapshot != null) {
       for (final window in snapshot.windows) {
@@ -213,20 +217,24 @@ class ProviderUsagePanel extends StatelessWidget {
       }
       if (snapshot.availableResets > 0) {
         rows.add(const SizedBox(height: 6));
-        rows.add(Divider(
-          height: 1,
-          color: theme.colorScheme.outline.withValues(alpha: 0.4),
-        ));
-        rows.add(Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: _ResetCredits(
-            cubit: cubit,
-            agent: agent,
-            instanceId: instanceId,
-            entry: entry,
-            snapshot: snapshot,
+        rows.add(
+          Divider(
+            height: 1,
+            color: theme.colorScheme.outline.withValues(alpha: 0.4),
           ),
-        ));
+        );
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: _ResetCredits(
+              cubit: cubit,
+              agent: agent,
+              instanceId: instanceId,
+              entry: entry,
+              snapshot: snapshot,
+            ),
+          ),
+        );
       }
     }
     if (refreshing && snapshot != null) {
@@ -254,16 +262,18 @@ class ProviderUsagePanel extends StatelessWidget {
       );
     }
     if (attention != null) {
-      rows.add(_AttentionRow(
-        instanceId: instanceId,
-        result: attention,
-        hasStaleSnapshot: hasStaleSnapshot,
-        isApiKeyAuth: isApiKeyAuth,
-        suppressReconnectAction: suppressReconnectAction,
-        onRetry: () => cubit.refresh(instanceId: instanceId, agent: agent),
-        onReconnect: onReconnect,
-        onUpdateCredential: onUpdateCredential,
-      ));
+      rows.add(
+        _AttentionRow(
+          instanceId: instanceId,
+          result: attention,
+          hasStaleSnapshot: hasStaleSnapshot,
+          isApiKeyAuth: isApiKeyAuth,
+          suppressReconnectAction: suppressReconnectAction,
+          onRetry: () => cubit.refresh(instanceId: instanceId, agent: agent),
+          onReconnect: onReconnect,
+          onUpdateCredential: onUpdateCredential,
+        ),
+      );
     }
     if (rows.isEmpty) {
       return Padding(
@@ -397,9 +407,7 @@ class ProviderUsageWindowRow extends StatelessWidget {
   }
 
   String _formatPercent(double value) {
-    return value == value.roundToDouble()
-        ? value.toInt().toString()
-        : value.toStringAsFixed(1);
+    return value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(1);
   }
 
   Color _barColor(BuildContext context, double remaining) {
@@ -453,17 +461,12 @@ class _ResetCredits extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final count = snapshot.availableResets;
-    final countLabel = count == 1
-        ? l10n.providerUsageResetAvailableSingle
-        : l10n.providerUsageResetsAvailable(count);
-    final credits = snapshot.resetCredits
-        .where((credit) => credit.expiresAt != null)
-        .toList()
+    final countLabel = count == 1 ? l10n.providerUsageResetAvailableSingle : l10n.providerUsageResetsAvailable(count);
+    final credits = snapshot.resetCredits.where((credit) => credit.expiresAt != null).toList()
       ..sort((a, b) => a.expiresAt!.compareTo(b.expiresAt!));
     final applicable = snapshot.applicableResets;
     final canReset = applicable == null || applicable > 0;
-    final canTargetPerRow =
-        credits.isNotEmpty && credits.every((credit) => credit.creditId != null);
+    final canTargetPerRow = credits.isNotEmpty && credits.every((credit) => credit.creditId != null);
     final children = <Widget>[];
     if (credits.isEmpty) {
       children.add(
@@ -575,9 +578,7 @@ class _ResetCredits extends StatelessWidget {
             key: Key('provider_usage_panel_reset_result_$instanceId'),
             style: TextStyle(
               fontSize: 12,
-              color: resetResult.status == 'reset'
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.onSurfaceVariant,
+              color: resetResult.status == 'reset' ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ),
@@ -598,9 +599,7 @@ class _ResetCredits extends StatelessWidget {
         'provider_usage_panel_reset_$instanceId'
         '${rowIndex == null ? '' : '_$rowIndex'}',
       ),
-      onPressed: entry.resetInProgress || !canReset
-          ? null
-          : () => _start(context, creditId),
+      onPressed: entry.resetInProgress || !canReset ? null : () => _start(context, creditId),
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(0, 36),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -630,19 +629,26 @@ class _ResetCredits extends StatelessWidget {
     if (exhausted) {
       final approved = await showDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(AppLocalizations.of(context)!.providerUsageResetDialogTitle),
-          content: Text(AppLocalizations.of(context)!.providerUsageResetDialogBody),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(AppLocalizations.of(context)!.providerUsageCancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(AppLocalizations.of(context)!.providerUsageResetLimits),
-            ),
-          ],
+        barrierColor: AppGlass.barrier,
+        builder: (dialogContext) => GlassDialogSurface(
+          borderRadius: BorderRadius.circular(16),
+          child: AlertDialog(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Text(AppLocalizations.of(context)!.providerUsageResetDialogTitle),
+            content: Text(AppLocalizations.of(context)!.providerUsageResetDialogBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(AppLocalizations.of(context)!.providerUsageCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(AppLocalizations.of(context)!.providerUsageResetLimits),
+              ),
+            ],
+          ),
         ),
       );
       if (approved != true || !context.mounted) return;
@@ -657,25 +663,32 @@ class _ResetCredits extends StatelessWidget {
     if (token == null) return;
     final force = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          AppLocalizations.of(context)!.providerUsageResetExhaustedTitle,
+      barrierColor: AppGlass.barrier,
+      builder: (dialogContext) => GlassDialogSurface(
+        borderRadius: BorderRadius.circular(16),
+        child: AlertDialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(
+            AppLocalizations.of(context)!.providerUsageResetExhaustedTitle,
+          ),
+          content: Text(
+            AppLocalizations.of(context)!.providerUsageResetExhaustedBody(
+              result.message,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(AppLocalizations.of(context)!.providerUsageCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(AppLocalizations.of(context)!.providerUsageResetAnyway),
+            ),
+          ],
         ),
-        content: Text(
-          AppLocalizations.of(context)!.providerUsageResetExhaustedBody(
-            result.message,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(AppLocalizations.of(context)!.providerUsageCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(AppLocalizations.of(context)!.providerUsageResetAnyway),
-          ),
-        ],
       ),
     );
     if (force == true && context.mounted) {
@@ -733,15 +746,12 @@ class _AttentionRow extends StatelessWidget {
     final needsAuth = result.status == 'auth_required';
     final useApiKey = needsAuth && isApiKeyAuth && onUpdateCredential != null;
     final useReconnect = needsAuth && !isApiKeyAuth && onReconnect != null;
-    final action = useApiKey
-        ? onUpdateCredential!
-        : (useReconnect ? onReconnect! : onRetry);
+    final action = useApiKey ? onUpdateCredential! : (useReconnect ? onReconnect! : onRetry);
     final label = useApiKey
         ? l10n.providerUsageUpdateApiKey
         : (useReconnect ? l10n.providerUsageReconnect : l10n.providerUsageRetry);
     final message = switch (result.status) {
-      'auth_required' =>
-        isApiKeyAuth ? l10n.providerUsageApiKeyRequired : l10n.providerUsageAuthRequired,
+      'auth_required' => isApiKeyAuth ? l10n.providerUsageApiKeyRequired : l10n.providerUsageAuthRequired,
       'unavailable' => l10n.providerUsageUnavailable,
       'failed' => l10n.providerUsageFailed,
       _ => l10n.providerUsageUnavailable,
@@ -754,9 +764,7 @@ class _AttentionRow extends StatelessWidget {
             needsAuth ? Icons.lock_outline : Icons.error_outline,
             size: 16,
             color: needsAuth
-                ? (theme.brightness == Brightness.dark
-                      ? const Color(0xFFF0B95A)
-                      : const Color(0xFFB45309))
+                ? (theme.brightness == Brightness.dark ? const Color(0xFFF0B95A) : const Color(0xFFB45309))
                 : theme.colorScheme.error,
           ),
           const SizedBox(width: 6),
@@ -778,8 +786,8 @@ class _AttentionRow extends StatelessWidget {
                 useApiKey
                     ? 'provider_usage_panel_api_key_$instanceId'
                     : (useReconnect
-                        ? 'provider_usage_panel_reconnect_$instanceId'
-                        : 'provider_usage_panel_retry_$instanceId'),
+                          ? 'provider_usage_panel_reconnect_$instanceId'
+                          : 'provider_usage_panel_retry_$instanceId'),
               ),
               onPressed: action,
               child: Text(label),

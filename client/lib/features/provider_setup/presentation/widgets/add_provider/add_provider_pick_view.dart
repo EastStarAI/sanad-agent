@@ -66,7 +66,9 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
 
   bool _matchesQuery(ProviderTemplateDto template) =>
       ProviderSearchFilter.matchesTemplate(template, _query) ||
-      ProviderSearchFilter.normalize(addProviderTemplateName(template)).contains(ProviderSearchFilter.normalize(_query));
+      ProviderSearchFilter.normalize(
+        addProviderTemplateName(template),
+      ).contains(ProviderSearchFilter.normalize(_query));
 
   String _filterLabel(AppLocalizations l10n, String filter) => switch (filter) {
     'all' => l10n.modelsFilterAll,
@@ -95,9 +97,7 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
     // Task 1277: a streaming-transcription-only template (Deepgram) reads
     // as transcription while you speak, not as a bare ability list.
     final declared = template.abilities;
-    if (declared.length == 1 &&
-        declared.single.ability == 'transcription' &&
-        declared.single.wire == 'streaming') {
+    if (declared.length == 1 && declared.single.ability == 'transcription' && declared.single.wire == 'streaming') {
       return l10n.addProviderStreamingTranscriptionSubtitle;
     }
     final parts = <String>[
@@ -171,9 +171,9 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
           height: 42,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            color: context.ap.field,
+            color: context.ap.inner,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: context.ap.fieldBorder),
+            border: Border.all(color: context.ap.innerBorder),
           ),
           child: Row(
             children: [

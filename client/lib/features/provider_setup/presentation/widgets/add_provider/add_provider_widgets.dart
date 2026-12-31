@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_color_scheme.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Plan 746c: shared visual pieces of the three-step Add provider surface.
 /// Theme roles carry the approved values in dark mode and keep light mode
@@ -26,6 +27,11 @@ class AddProviderPalette {
   Color get chipBackground => scheme.surfaceContainerLow;
   Color get chipSelected => scheme.onSurface;
   Color get onChipSelected => scheme.surface;
+
+  /// The faint layer inside a glass window: boxes, fields and unselected
+  /// chips carry no second blur, only this wash and edge.
+  Color get inner => scheme.onSurface.withValues(alpha: AppGlass.innerAlpha);
+  Color get innerBorder => scheme.onSurface.withValues(alpha: AppGlass.innerBorderAlpha);
 }
 
 extension AddProviderPaletteContext on BuildContext {
@@ -166,9 +172,9 @@ class AddProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: context.ap.card,
+        color: context.ap.inner,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.ap.cardBorder),
+        border: Border.all(color: context.ap.innerBorder),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),
@@ -403,10 +409,10 @@ class AddProviderInput extends StatelessWidget {
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: context.ap.field,
+        color: context.ap.inner,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: error ? context.ap.error : context.ap.fieldBorder,
+          color: error ? context.ap.error : context.ap.innerBorder,
         ),
       ),
       child: Row(
@@ -551,11 +557,11 @@ class AddProviderChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Material(
-      color: selected ? context.ap.chipSelected : context.ap.chipBackground,
+      color: selected ? context.ap.chipSelected : context.ap.inner,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(9),
         side: BorderSide(
-          color: selected ? context.ap.chipSelected : theme.colorScheme.outline,
+          color: selected ? context.ap.chipSelected : context.ap.innerBorder,
         ),
       ),
       child: InkWell(

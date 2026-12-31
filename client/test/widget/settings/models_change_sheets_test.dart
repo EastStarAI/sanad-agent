@@ -14,6 +14,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'support/models_change_screenshot_capture.dart';
 import '../../helpers/pump_app.dart';
@@ -1685,7 +1686,61 @@ void main() {
   });
 
   group('theme roles', () {
-    testWidgets('light theme paints the sheet from the local colour scheme', (tester) async {
+    // The sheet is the shared window glass in both themes: surface alpha
+    // .70 with one blur 15, outline .25; the boxes inside carry only the
+    // faint inner layer, no second blur.
+    Future<void> expectGlassSheet(WidgetTester tester, ThemeData theme) async {
+      await _openChat(tester);
+      final sheet = find.byKey(ModelsChangeKeys.chatSheet);
+      expect(find.byType(GlassDialogSurface), findsOneWidget);
+      final glass = find
+          .descendant(
+            of: sheet,
+            matching: find.byWidgetPredicate(
+              (w) => w is Container && w.decoration is BoxDecoration,
+            ),
+          )
+          .first;
+      final container = tester.widget<Container>(glass);
+      final decoration = container.decoration! as BoxDecoration;
+      expect(
+        decoration.color,
+        theme.colorScheme.surface.withValues(
+          alpha: AppGlass.dialogSurfaceAlphaFor(tester.element(sheet)),
+        ),
+      );
+      expect(
+        decoration.color,
+        isNot(const Color(0xFF1F1F1F)),
+      );
+      final border = (container.foregroundDecoration! as BoxDecoration).border! as Border;
+      expect(
+        border.top.color,
+        theme.colorScheme.outline.withValues(alpha: AppGlass.dialogBorderAlpha),
+      );
+      final blur = tester.widgetList<BackdropFilter>(
+        find.descendant(of: sheet, matching: find.byType(BackdropFilter)),
+      );
+      expect(blur, hasLength(1));
+      expect(blur.single.filter, AppGlass.dialogFilter);
+      final box = find.descendant(of: sheet, matching: find.byType(ModelsChangeBox)).first;
+      final boxContainer = tester
+          .widgetList<Container>(
+            find.descendant(of: box, matching: find.byType(Container)),
+          )
+          .first;
+      final boxDecoration = boxContainer.decoration! as BoxDecoration;
+      expect(
+        boxDecoration.color,
+        theme.colorScheme.onSurface.withValues(alpha: AppGlass.innerAlpha),
+      );
+      expect(
+        find.descendant(of: box, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+    }
+
+    testWidgets('light theme paints the sheet with the window glass', (tester) async {
       final theme = AppThemes.themeForStyle(
         AppThemeStyle.light,
         fontFamily: AppFontFamily.cairo,
@@ -1701,18 +1756,14 @@ void main() {
         setup: setup,
         theme: theme,
       );
-      await _openChat(tester);
-
-      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
-      expect(decoration.color, theme.colorScheme.surface);
-      expect(decoration.color, isNot(const Color(0xFF1F1F1F)));
+      await expectGlassSheet(tester, theme);
       final title = tester.widget<Text>(
         find.text(_l10n(tester).modelsChangeChatTitle),
       );
       expect(title.style!.color, theme.colorScheme.onSurface);
     });
 
-    testWidgets('dark theme keeps the approved sheet surface', (tester) async {
+    testWidgets('dark theme paints the sheet with the window glass', (tester) async {
       final theme = AppThemes.themeForStyle(
         AppThemeStyle.dark,
         fontFamily: AppFontFamily.cairo,
@@ -1728,10 +1779,7 @@ void main() {
         setup: setup,
         theme: theme,
       );
-      await _openChat(tester);
-
-      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
-      expect(decoration.color, const Color(0xFF1F1F1F));
+      await expectGlassSheet(tester, theme);
     });
   });
 

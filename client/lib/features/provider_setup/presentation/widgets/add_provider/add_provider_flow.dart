@@ -17,6 +17,7 @@ import 'package:sanad_client/features/provider_setup/presentation/widgets/device
     show VerificationPageLauncher;
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Plan 746c: the three-step Add provider surface. Phone shows it as a bottom
 /// sheet and desktop as a small centered window; both host this one flow.
@@ -696,24 +697,16 @@ Future<void> showAddProviderSheet({
       enableDrag: false,
       isDismissible: true,
       backgroundColor: Colors.transparent,
+      barrierColor: AppGlass.barrier,
       builder: (sheetContext) {
         final bottomInset = MediaQuery.viewInsetsOf(sheetContext).bottom;
         return Padding(
           padding: EdgeInsets.only(bottom: bottomInset),
           child: Builder(
             builder: (context) {
-              final theme = Theme.of(context);
-              return Container(
+              return GlassDialogSurface(
                 key: const Key('add_provider_sheet'),
-                decoration: BoxDecoration(
-                  color: context.ap.sheet,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(26),
-                  ),
-                  border: Border(
-                    top: BorderSide(color: theme.colorScheme.outline),
-                  ),
-                ),
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
                 child: SafeArea(
                   top: false,
                   child: Padding(
@@ -726,8 +719,7 @@ Future<void> showAddProviderSheet({
                       verificationLauncher: verificationLauncher,
                       onCompleted: onCompleted,
                       initialTemplateId: initialTemplateId,
-                      supportsDictationSourceSelection:
-                          supportsDictationSourceSelection,
+                      supportsDictationSourceSelection: supportsDictationSourceSelection,
                       onUseTranscriptionSource: onUseTranscriptionSource,
                     ),
                   ),
@@ -742,40 +734,38 @@ Future<void> showAddProviderSheet({
   }
   await showDialog<void>(
     context: context,
+    barrierColor: AppGlass.barrier,
     barrierDismissible: true,
     builder: (dialogContext) {
       return Dialog(
         key: const Key('add_provider_dialog'),
         backgroundColor: Colors.transparent,
+        elevation: 0,
         insetPadding: const EdgeInsets.all(24),
         child: Builder(
           builder: (context) {
-            final theme = Theme.of(context);
             final maxHeight = (MediaQuery.sizeOf(context).height - 64).clamp(
               280.0,
               840.0,
             );
-            return Container(
-              key: const Key('add_provider_dialog_panel'),
-              width: 480,
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              decoration: BoxDecoration(
-                color: context.ap.sheet,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: theme.colorScheme.outline),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: AddProviderFlow(
-                  cubit: cubit,
-                  deviceName: deviceName,
-                  tasks: tasks,
-                  verificationLauncher: verificationLauncher,
-                  onCompleted: onCompleted,
-                  initialTemplateId: initialTemplateId,
-                  supportsDictationSourceSelection:
-                      supportsDictationSourceSelection,
-                  onUseTranscriptionSource: onUseTranscriptionSource,
+            return GlassDialogSurface(
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                key: const Key('add_provider_dialog_panel'),
+                width: 480,
+                constraints: BoxConstraints(maxHeight: maxHeight),
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: AddProviderFlow(
+                    cubit: cubit,
+                    deviceName: deviceName,
+                    tasks: tasks,
+                    verificationLauncher: verificationLauncher,
+                    onCompleted: onCompleted,
+                    initialTemplateId: initialTemplateId,
+                    supportsDictationSourceSelection: supportsDictationSourceSelection,
+                    onUseTranscriptionSource: onUseTranscriptionSource,
+                  ),
                 ),
               ),
             );

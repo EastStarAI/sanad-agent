@@ -10,6 +10,7 @@ import 'package:sanad_client/features/provider_setup/presentation/widgets/add_pr
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Plan 746c step 3: the connected provider's chat model, then one Use row per
 /// executable task it serves. Nothing else changes; Done only commits.
@@ -165,69 +166,74 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
     }.toList(growable: false);
     final selected = await showDialog<String>(
       context: context,
+      barrierColor: AppGlass.barrier,
       builder: (dialogContext) {
         final theme = Theme.of(dialogContext);
         return Dialog(
           key: const Key('add_provider_model_picker'),
-          backgroundColor: dialogContext.ap.sheet,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 380, maxHeight: 460),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: GlassDialogSurface(
+            borderRadius: BorderRadius.circular(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380, maxHeight: 460),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.addProviderChatModelPicker,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: dialogContext.ap.text,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: l10n.close,
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          icon: const Icon(Icons.close),
+                          color: dialogContext.ap.muted,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (models.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
                         child: Text(
-                          l10n.addProviderChatModelPicker,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: dialogContext.ap.text,
+                          l10n.addProviderModelListFailed,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 12.5,
+                            color: dialogContext.ap.muted,
+                          ),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < models.length; i++)
+                                AddProviderRow(
+                                  key: Key('add_provider_model_option_${models[i]}'),
+                                  title: models[i],
+                                  divider: i > 0,
+                                  onTap: () => Navigator.of(dialogContext).pop(models[i]),
+                                ),
+                            ],
                           ),
                         ),
                       ),
-                      IconButton(
-                        tooltip: l10n.close,
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                        icon: const Icon(Icons.close),
-                        color: dialogContext.ap.muted,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (models.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 18),
-                      child: Text(
-                        l10n.addProviderModelListFailed,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontSize: 12.5,
-                          color: dialogContext.ap.muted,
-                        ),
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < models.length; i++)
-                              AddProviderRow(
-                                key: Key('add_provider_model_option_${models[i]}'),
-                                title: models[i],
-                                divider: i > 0,
-                                onTap: () => Navigator.of(dialogContext).pop(models[i]),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

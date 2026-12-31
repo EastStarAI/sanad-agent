@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Small row primitives of the Models and Providers page: the place badge,
 /// the provider-filter chip, the row action button, and the row divider.
@@ -69,7 +70,7 @@ class ModelsFilterChip extends StatelessWidget {
       onSelected: (_) => onSelected(),
       showCheckmark: false,
       selectedColor: theme.colorScheme.onSurface,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppGlass.innerSurface(context),
       labelStyle: theme.textTheme.labelMedium?.copyWith(
         color: selected ? theme.colorScheme.surface : theme.colorScheme.onSurfaceVariant,
         fontWeight: selected ? FontWeight.w600 : FontWeight.w500,

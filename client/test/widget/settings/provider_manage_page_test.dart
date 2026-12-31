@@ -19,9 +19,11 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
+import 'package:sanad_client/core/presentation/widgets/app_background_wrapper.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import '../../helpers/pump_app.dart';
 
@@ -576,6 +578,24 @@ Future<void> _pump(WidgetTester tester, [int count = 4]) async {
 
 void main() {
   AppLocalizations l10nOf(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProviderManagePage)))!;
+
+  testWidgets('Manage shows the app background behind one-blur glass cards', (tester) async {
+    await pumpManagePage(tester);
+
+    final scaffold = tester.widget<Scaffold>(find.byKey(ProviderManageKeys.page));
+    expect(scaffold.backgroundColor, Colors.transparent);
+    expect(find.byType(AppBackgroundWrapper), findsOneWidget);
+    // One card blur per card, never a blur per row inside it.
+    for (final card in tester.widgetList<ManageCard>(find.byType(ManageCard))) {
+      final blurs = find.descendant(
+        of: find.byWidget(card),
+        matching: find.byWidgetPredicate(
+          (w) => w is BackdropFilter && w.filter == AppGlass.cardFilter,
+        ),
+      );
+      expect(blurs, findsOneWidget);
+    }
+  });
 
   testWidgets('Arabic Manage mirrors navigation and uses approved usage copy', (tester) async {
     await pumpManagePage(

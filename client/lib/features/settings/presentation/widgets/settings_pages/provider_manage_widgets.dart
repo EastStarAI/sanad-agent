@@ -1,22 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'provider_manage_keys.dart';
 
 /// Approved status green, adapted per brightness: the dark value is too
 /// pale on the light theme's card surface.
 Color manageSuccessColor(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFF5FD3A4)
-        : const Color(0xFF15803D);
+    Theme.of(context).brightness == Brightness.dark ? const Color(0xFF5FD3A4) : const Color(0xFF15803D);
 
 /// Approved warning amber, adapted per brightness for the same reason. No
 /// theme role carries this hue, so the value stays brightness-aware.
 Color manageWarningColor(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFFF0B95A)
-        : const Color(0xFFB45309);
+    Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF0B95A) : const Color(0xFFB45309);
 
 Color manageErrorColor(BuildContext context) {
   final theme = Theme.of(context);
@@ -71,16 +68,25 @@ class ManageCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: theme.colorScheme.outline.withValues(alpha: 0.55),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: GlassBackdropFilter(
+        filter: AppGlass.cardFilter,
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: AppGlass.cardColor(
+              context,
+              opaqueColor: theme.colorScheme.surfaceContainer,
+            ),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: AppGlass.cardBorder(context, opaqueAlpha: 0.55),
+            ),
+          ),
+          child: child,
         ),
       ),
-      child: child,
     );
   }
 }
@@ -217,9 +223,7 @@ class ManageConnectionCard extends StatelessWidget {
                 Icon(
                   ready ? Icons.check_circle_outline : Icons.error_outline,
                   size: 22,
-                  color: ready
-                      ? manageSuccessColor(context)
-                      : manageErrorColor(context),
+                  color: ready ? manageSuccessColor(context) : manageErrorColor(context),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -299,8 +303,7 @@ class ManageConnectionCard extends StatelessWidget {
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        if (!canEditAddress &&
-                            addressEditUnavailableReason != null)
+                        if (!canEditAddress && addressEditUnavailableReason != null)
                           Text(
                             addressEditUnavailableReason!,
                             style: TextStyle(
