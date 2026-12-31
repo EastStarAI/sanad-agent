@@ -8,7 +8,7 @@ Read on demand when scoping reviews, accepting finished work, recording timing, 
 - **Repair weight.** Follow `sanad-pull-request-review` for self-repair (D56) and finding classes. The coordinator uses the reviewer's weight as reported and never sets or re-judges it.
 - **Weight left.** A rejecting report states one fixed line, `Weight left: <n>`: the reviewer's weight of all blocking repairs together. Count rounds across the whole card, all tasks, and live repairs. Use [§4, Review rounds & findings](../SKILL.md#4-rules-that-must-never-be-broken) after the second rejection. A rejection in the limited round ends that round; do not open a Decision card or dispatch another round on the unchanged scope.
 - **Finished, live-tested cards.** A card that arrives finished and live-tested gets the same review, limited to what the merge itself changed.
-- **Design critic.** A design critic reviews performance, concurrency, and security studies before implementation.
+- **Design critic.** See `sanad-planner` "Estimation" for when a study needs a critic before implementation.
 
 ## Acceptance and timing
 

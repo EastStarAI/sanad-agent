@@ -1,3 +1,4 @@
+import '../../core/provider_runtime/provider_abilities.dart';
 import '../../core/provider_runtime/provider_protocol_constants.dart';
 
 /// An immutable **provider template** (Plan 29 §7.1).
@@ -18,6 +19,12 @@ class ProviderProfile {
   final String displayName;
   final String description;
   final String? defaultBaseUrl;
+
+  /// Addresses this template used before a correction (card 1209), accepted
+  /// only as a full address (host and path equal) by [baseUrlMatches].
+  /// Declared only where a corrected template must still recognize rows
+  /// stored under its old address: opencode-go, kimi and xai.
+  final List<String> legacyBaseUrls;
   final String? envApiKeyName;
   final String? envModelName;
   final String? envBaseUrlName;
@@ -79,11 +86,28 @@ class ProviderProfile {
   /// catalog documents per-model endpoints opt in.
   final bool catalogModelWire;
 
+  /// Plan 746: the abilities this template declares. A template that declares
+  /// none is a chat template (`chat`, bound to [apiMode]); an ability with a
+  /// shipped execution path is declared with its wire binding in
+  /// [abilityDeclarations]. The curated list is pending its separate review.
+  final List<ProviderAbility> abilities;
+
+  /// The transcription wire this template is bound to (`batch` or
+  /// `streaming`), declared with its binding; null when Sanad binds no
+  /// transcription wire for this template (task 1277).
+  final String? transcriptionWire;
+
+  /// Plan 746c: where this template runs. Local engine templates are `local`,
+  /// official cloud templates are `cloud`, and the user-defined `custom`
+  /// template carries no fixed place (its address decides at runtime).
+  final ProviderPlace? place;
+
   const ProviderProfile({
     required this.name,
     this.displayName = '',
     this.description = '',
     this.defaultBaseUrl,
+    this.legacyBaseUrls = const [],
     this.envApiKeyName,
     this.envModelName,
     this.envBaseUrlName,
@@ -103,7 +127,58 @@ class ProviderProfile {
     this.defaultRequestsPerMinute = 0,
     this.thinkingPolicyId,
     this.catalogModelWire = false,
+    this.abilities = const [ProviderAbility.chat],
+    this.transcriptionWire,
+    this.place = ProviderPlace.cloud,
   });
+
+  /// Whether this template declares a chat ability at all. A template with
+  /// no chat (task 1277: Deepgram) never enters chat model lists, the chat
+  /// default, fallback order, model discovery, or usage.
+  bool get declaresChat => abilities.contains(ProviderAbility.chat);
+
+  /// This template's declared abilities with their wire binding: chat is
+  /// bound to the template's present [apiMode], every other ability carries
+  /// no wire until its own task ships one.
+  List<ProviderAbilityDeclaration> get abilityDeclarations => [
+    for (final ability in abilities)
+      ProviderAbilityDeclaration(
+        ability,
+        wire: ability == ProviderAbility.chat
+            ? apiMode
+            : ability == ProviderAbility.transcription
+            ? transcriptionWire
+            : null,
+      ),
+  ];
+
+  /// Whether [candidate] is this template's address. The current default
+  /// uses the original either-direction prefix rule unchanged (empty
+  /// candidate included, exactly as before card 1209); a legacy
+  /// pre-correction address matches only as a full address — host and path
+  /// equal, never by prefix — so an old stored row is recognized without
+  /// claiming sibling paths or making a second provider current.
+  bool baseUrlMatches(String? candidate) {
+    if (candidate == null) return false;
+    final current = defaultBaseUrl;
+    if (current != null &&
+        (candidate.startsWith(current) || current.startsWith(candidate))) {
+      return true;
+    }
+    return legacyBaseUrls.any((u) => _sameHostAndPath(candidate, u));
+  }
+
+  static bool _sameHostAndPath(String a, String b) {
+    final ua = Uri.tryParse(a.trim());
+    final ub = Uri.tryParse(b.trim());
+    if (ua == null || ub == null) return false;
+    String path(Uri u) =>
+        u.path.endsWith('/') && u.path.length > 1
+            ? u.path.substring(0, u.path.length - 1)
+            : u.path;
+    return ua.host.toLowerCase() == ub.host.toLowerCase() &&
+        path(ua) == path(ub);
+  }
 
   /// This template re-pointed at one model's catalog-declared wire (Task 120).
   /// Identity, auth and headers are unchanged; the thinking policy derives
@@ -117,6 +192,7 @@ class ProviderProfile {
     displayName: displayName,
     description: description,
     defaultBaseUrl: baseUrl,
+    legacyBaseUrls: legacyBaseUrls,
     envApiKeyName: envApiKeyName,
     envModelName: envModelName,
     envBaseUrlName: envBaseUrlName,
@@ -134,6 +210,9 @@ class ProviderProfile {
     authMethods: authMethods,
     supportsMultipleInstances: supportsMultipleInstances,
     defaultRequestsPerMinute: defaultRequestsPerMinute,
+    abilities: abilities,
+    transcriptionWire: transcriptionWire,
+    place: place,
   );
 
   /// Resolves the effective auth flow, deriving from authType when authFlow
@@ -203,6 +282,7 @@ class ProviderProfile {
     'display_name': displayName,
     'description': description,
     if (defaultBaseUrl != null) 'default_base_url': defaultBaseUrl,
+    if (legacyBaseUrls.isNotEmpty) 'legacy_base_urls': legacyBaseUrls,
     if (envApiKeyName != null) 'key_env': envApiKeyName,
     if (envModelName != null) 'env_model_name': envModelName,
     if (envBaseUrlName != null) 'env_base_url_name': envBaseUrlName,
@@ -219,5 +299,7 @@ class ProviderProfile {
     'fallback_models': fallbackModels,
     'aliases': aliases,
     'default_requests_per_minute': defaultRequestsPerMinute,
+    'abilities': abilityDeclarations.map((d) => d.toMap()).toList(),
+    if (place != null) 'place': place!.wireName,
   };
 }

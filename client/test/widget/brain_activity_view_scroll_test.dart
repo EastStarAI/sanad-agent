@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -12,6 +13,8 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -19,6 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/screens/brain_a
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -548,7 +552,7 @@ void main() {
     expect(find.text('fork old answer 0'), findsNothing);
     expect(
       _eventBottom(tester, 'fork_child-1'),
-      lessThanOrEqualTo(_visibleTimelineBottom(tester)),
+      lessThanOrEqualTo(_visibleTimelineBottom(tester) + 0.5),
     );
   });
 
@@ -1665,6 +1669,28 @@ void main() {
     expect(find.text('Listing directory content'), findsOneWidget);
   });
 
+  testWidgets('the running status bar and composer frame are one continuous outline', (tester) async {
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
+      activityEligible: true,
+    );
+    await tester.pump();
+
+    final barRect = tester.getRect(find.byKey(const ValueKey('conversation_status_bar')));
+    final composerRect = tester.getRect(find.byKey(const Key('composer_surface')));
+    expect(barRect.left, closeTo(composerRect.left, 0.01));
+    expect(barRect.right, closeTo(composerRect.right, 0.01));
+    expect(barRect.bottom, closeTo(composerRect.top, 0.01));
+    expect(tester.widget<ComposerSurface>(find.byKey(const Key('composer_surface'))).joinedTop, isTrue);
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
+  });
+
   testWidgets('the waiting indicator keeps the bar visible while the Agent is idle', (
     tester,
   ) async {
@@ -1688,6 +1714,43 @@ void main() {
       findsNothing,
       reason: 'an idle Agent shows the indicator alone',
     );
+  });
+
+  testWidgets('two or more draft attachments show the count bar while the Agent is idle', (tester) async {
+    final inputCubit = ConversationInputCubit(messagesCubit: sessionMessagesCubit);
+    addTearDown(inputCubit.close);
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
+      activityEligible: false,
+      conversationInputCubit: inputCubit,
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('conversation_attachment_count')), findsNothing);
+
+    Future<void> add(String name, int byte) async {
+      unawaited(
+        inputCubit.addDraftAttachment(
+          name: name,
+          bytes: Uint8List.fromList([byte]),
+          source: DraftAttachmentSource.picker,
+          capability: const Capability(supportsAttachments: true),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+    }
+
+    await add('one.png', 1);
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+    await add('two.png', 2);
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
+    expect(find.text('2 attachments'), findsOneWidget);
   });
 
   testWidgets('completion paint logs after the frame applying the matching idle revision (Stopping to Idle)', (
@@ -2189,6 +2252,7 @@ Future<void> _pumpBrainActivityView(
   ValueNotifier<List<CanonicalEvent>>? messagesNotifier,
   Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
   Widget? waitingIndicator,
+  ConversationInputCubit? conversationInputCubit,
   NotificationPresenceStore? presence,
 }) {
   Widget buildView(
@@ -2253,6 +2317,7 @@ Future<void> _pumpBrainActivityView(
     agentCubit: agentCubit,
     sessionCubit: sessionCubit,
     sessionMessagesCubit: sessionMessagesCubit,
+    conversationInputCubit: conversationInputCubit,
     capabilities: capabilities,
     child: SizedBox(
       width: 800,

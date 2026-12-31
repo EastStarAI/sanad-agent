@@ -14,7 +14,7 @@ captures PCM and displays the transcript.
 | Concern | Owner |
 |---|---|
 | Microphone capture, insertion at the caret, draft preservation | `client/lib/features/dictation/` |
-| Transport (WebSocket), command handling, session lifecycle | `agent/lib/infrastructure/stt/dictation_service.dart` |
+| Transport (WebSocket), command handling, channel lifecycle, session lifecycle | `agent/lib/infrastructure/stt/dictation_service.dart`, `dictation_connection.dart` |
 | Pre-session microphone buffer (frames captured while the model loads) | `agent/lib/infrastructure/stt/dictation_audio_buffer.dart` |
 | Recognition runtime (native, in-process) | `agent/lib/infrastructure/stt/stt_engine.dart` + worker isolate |
 | Model catalog, download, checksum, activation | `agent/lib/infrastructure/stt/stt_catalog.dart`, `stt_model_store.dart` |
@@ -34,7 +34,8 @@ The client opens `ws://127.0.0.1:<port>/ws?type=dictation` on the local gateway
 mono PCM16 little-endian audio; text frames are JSON commands.
 
 Commands (client → daemon): `start`, `stop`, `cancel`, `status`, `install`,
-`cancelInstall`, `select`.
+`cancelInstall`, `select`, `selectTranscriptionSource`, `deleteModel`,
+`prepareRuntime`.
 
 Events (daemon → client):
 
@@ -44,7 +45,7 @@ Events (daemon → client):
 | `dictation_ready` | `model_id`, `load_ms` | Recognizer loaded, audio accepted |
 | `dictation_partial` | `seq`, `text` | Streaming only: open segment, replaced in place |
 | `dictation_final` | `seq`, `text`, `audio_ms`, `decode_ms` | Terminal text of segment `seq` |
-| `dictation_done` | `segments`, `dropped_chunks` | Session drained; nothing follows |
+| `dictation_done` | `segments`, `dropped_chunks`, `lost_chunks` | Session drained; nothing follows. `dropped_chunks` is the legacy dropped/duplicate total; `lost_chunks` is real lost audio |
 | `stt_download_progress` | `model_id`, `received_bytes`, `total_bytes`, `phase`, `bytes_per_second` | Coalesced install progress; `phase` is `downloading`, `verifying`, or `activating` |
 | `dictation_error` | `code`, `reason`, `message` | Typed failure; no text is fabricated |
 
@@ -57,6 +58,94 @@ range is rewritten.
 Nothing logs audio or transcript text. The daemon logs metadata only: session
 start, drain, and `audio_ms`/`decode_ms` per final.
 
+### Press-time capture, buffering, and overflow
+
+Capture opens at the press, before the transport and recognizer exist:
+`dictation_ready` no longer gates recording. While `preparing`, the composer
+shows the recording surface (live meter plus a small loading mark,
+`dictation_loading_mark`) and the mic control is already Stop; `dictation_ready`
+only clears the loading mark and moves the session to `listening`.
+
+Every queue on the path is bounded, and an overflow names its cause instead of
+dropping silently:
+
+- **Client capture queue:** frames captured before `start` leaves the transport
+  wait in a FIFO bounded at 4 MiB (about two minutes of 16 kHz mono PCM16LE).
+  Overflow stops capture, resets the session with `audio_overflow`, and shows
+  the localized loss notice. A stop arriving before the transport or `start`
+  exists is latched and sent after `dictation_ready` with the queued frames, so
+  buffered speech is delivered before the stop; this Client-side hold works with
+  every Agent version, including one that ignores `stop` before the session.
+  The held wait is bounded by `DictationCubit.preReadyStopTimeout` (75 s, just
+  past the Agent's 60 s load limit): when it expires before ready, the Client
+  sends `cancel`, closes the session on both sides, returns to idle, and shows a
+  load-timeout cause; a ready arriving in time replaces that timer with the
+  ordinary stop timeout.
+- **Agent pre-session buffer:** `dictation_connection.dart` buffers incoming
+  frames before `session.start()` in the same 4 MiB bound. A full buffer keeps
+  the buffered take and transcribes it; frames that do not fit are counted as
+  lost chunks (logging only byte counts and the limit) and never throw the
+  session away. Before handing the take to the engine, the connection joins it
+  into bounded 64 KiB frames, so even a 4 MiB take (at most 64 frames) cannot
+  overflow the engine's 200-chunk queue; order is kept and live audio follows
+  the flushed take. A stop that arrives before the recognizer is ready is
+  latched; once ready, the buffered take flushes into the session and the stop
+  is delivered once, so the session drains once and releases the microphone and
+  lease. Missing/busy model, load failure and cancel clear the latch and buffer,
+  publish their typed cause, release the lease, and close the transport so the
+  hosted relay's next press is never answered `dictation_busy`.
+- **Engine queue:** the engine queue holds 200 chunks; drops are counted as real
+  loss and reach the client in `dictation_done.lost_chunks`. The Client surfaces
+  the localized loss notice (`Some audio was lost, so the text may be
+  incomplete.`) while keeping the transcript instead of `no_speech`. Hosted
+  relay duplicate frames also count in the legacy `dropped_chunks` metric, but
+  they are no loss and never surface a notice. A transport refusal at its own
+  bound keeps `session_limit` as its typed cause. While `finish` waits on a
+  busy worker, every admitted frame crosses the worker protocol and is
+  acknowledged `idle` in queue order before `finish` is posted; an empty queue
+  on an idle worker posts at once. Cancel clears the queue and settles the wait
+  without posting `finish`; worker error, exit, or dispose ends the wait with
+  that error; a worker that never becomes idle is bounded by
+  `SherpaSttEngine.defaultFinishTimeout` (300 s). **Takes are numbered:**
+  every engine command carries the current take number and both workers (and
+  the stub) copy it onto every answer; the engine ignores every answer whose
+  take is not the present one — idle included — so no stale acknowledgement
+  can release a frame or publish an abandoned take's words. The control idle
+  for init/cancel/reset never releases an audio slot, even on the same take.
+  Cancel and reset start a new take at once (busy, queue and finish wait clear
+  immediately;
+  FIFO ordering needs no wait for an old idle), and an error answering a
+  cancel/reset retires the engine. Cancel and reset clear each worker's pending
+  audio: sherpa batch resets its VAD, and the whisper.cpp live VAD path resets
+  its Silero state, open segmenter phrase, and carry frame, so speech still
+  inside either never reaches the next take. Every live segment final carries
+  the take of the audio it came from. A
+  cancel command — or the channel closing — while a Stop drain is still
+  pending interrupts it exactly once: the session races its finish wait
+  against the interruption, cancels the engine best-effort, suppresses late
+  output, and keeps the original termination as the single teardown (a
+  throwing cancel or finish still tears down exactly once). A cancel that
+  lands after the drain has settled does not touch the engine. **Warm reuse
+  is earned, not assumed:** `warmReusable` is a getter on the `SttEngine`
+  interface (true until invalidated in the base implementation), and the
+  session calls `invalidateWarmReuse()` when a finish fails or has not
+  settled by the interruption. An engine whose finish ended by error, crash
+  or timeout (`finish_timeout`, also published as the typed
+  `dictation_error`), or whose long native decode was still running when a
+  cancel arrived, is retired and never parked warm. Its dispose waits for
+  the worker's `closed` — sent only after the native free — without any
+  isolate kill (cap: the finish timeout), detached from the lease in a
+  serialized retiree chain: at most one retiree frees at a time, and a press
+  that would load a third model waits for the chain first. The cap bounds
+  this wait, not memory residency if a native call never returns. That busy worker
+  cannot abandon a synchronous native decode mid-call: its cancel/dispose
+  messages queue behind the decode, and its late final/done carry the old
+  take and are ignored, while the next take proceeds on a fresh engine. A
+  successful finish and a healthy cancel (none posted behind a decode) keep
+  the warm engine, and with warming disabled (`model_idle_minutes: 0`) the
+  lease is freed without waiting for the dispose, which uses the same
+  serialized cleanup path.
+
 ### Session lifetime
 
 A session is bounded from both ends, and each bound answers a different question:
@@ -68,7 +157,11 @@ A session is bounded from both ends, and each bound answers a different question
 - **No audio ever arrived:** `start()` arms `firstAudioTimeout` (15 seconds, a
   named constant beside `maxSessionDuration`) and the first frame disarms it.
   On expiry the daemon logs `audio_ms=0` and the model it was loading, then calls
-  `_stop(drain: false)`.
+  `_stop(drain: false)`. A streaming cloud take additionally reports the typed
+  `first_audio_timeout` cause to the user (the connection opts in from the
+  snapshotted streaming target); local and batch takes keep the silent
+  closure. The bound is injectable through the service/connection so the
+  real channel path can prove it without waiting out 15 seconds.
 
 The second bound exists because the dictation lease is daemon-wide: a producer
 that vanished between the claim command and its first packet held the only engine
@@ -90,17 +183,163 @@ end after a local refusal therefore left every press on every client answered
 `busy` for a minute after a single failed one. The packet costs nothing when the
 route is already gone, and a Client sends it at most once per session.
 
+### Leaving a session
+
+Every session exit settles the state before cleanup. `DictationCubit.abort()` is
+synchronous and keeps the composer text: it bumps the take token, cancels the
+stop timer, clears session flags, resets the meter range, smoother, throttle,
+and notifier, emits idle (`discardText: false`, `awaitingSend: false`, no
+error), resolves `stopAndWait`/`sendWhenSettled` as
+not-sent, and runs cleanup behind the call (cancel/close transport, cancel audio
+subscription); recorder release is queued through the recorder gate and never
+waits the state. `cancel()` is the same exit with `discardText: true`; red Stop
+emits `finalizing` synchronously and returns, keeping its wait for the last words
+and its 75 s pre-ready / 240 s stop bounds. Its physical stop, recorder drain
+(`drainTimeout`, 800 ms), and daemon `stop` run behind that state; socket close
+and subscription cancellation remain bounded by `cleanupTimeout` (2 s).
+
+The take token invalidates late answers of an old take: daemon events, stop
+timers, resolver/transport replies, and recorder callbacks check the token (or
+transport/event generation) and never emit, reset, or close a newer take. One
+recorder is shared across takes and owned by `DictationRecorderGate`
+(`client/lib/features/dictation/domain/dictation_recorder_gate.dart`). The gate
+serializes every open, stop,
+and dispose through their real platform completion; a timed-out UI wait never
+marks a physical operation finished. An abandoned opening stops the recorder as
+soon as it resolves and before the newest present take may open; a take
+abandoned while waiting never opens. Waiting for the gate and opening native
+capture after permission each have a 2 s `openingTimeout`; waiting for an OS
+permission answer does not count. Past the limit the take ends idle with `microphone_error`,
+never shows `listening`, never sends Agent `start`, and the gate still stops the
+recorder when the opening finally resolves. A stop requested while opening is
+queued after the open, so its flushed frames are kept and the recorder really
+stops before the next take opens.
+
 ## Batch and streaming
+
+`DeepgramSttEngine` is a single-press streaming adapter bound as the
+`deepgram` template's wire (`nova-3`, Plan 746i). The engine choice lives in
+`cloud_dictation_engines.dart`: on the press it reads the credential from the
+provider directory (the secret owner) and starts the engine with the stored
+choice's language unchanged (`ar-EG`, `en` — unlike Groq, there is no
+primary-tag reduction). Audio streams straight to Listen v1: no silence
+segmenter splits it on top of the vendor's finals, and partials/finals ride
+the same transcript events and segment index as local streaming. Provider
+duration supplies `audio_ms`; `decode_ms` is zero because the provider
+reports no decode time. Stop sends `CloseStream` and waits up to ten seconds
+for remaining results, Metadata and normal close. Cancel interrupts even
+that wait without flushing. A terminal Deepgram error closes the session.
+The connection enables `reportFirstAudioTimeout` for a streaming cloud take;
+local and batch sessions still close silently when no audio arrives. A
+cancel (×) before Ready aborts the still-opening connection at once through
+the take's `DictationTakeCancel`: the HTTP transport is torn down, a socket
+that wins the race is closed by the engine's cancel, the lease returns only
+after that cleanup, and no late startup error is published for the
+abandoned take — Stop's flush-on-ready latch and the connect timeout for a
+take nobody cancelled are unchanged. The socket opens only on the
+press, through `DeepgramSttEngine.openSocket`, which refuses redirects
+instead of following them, so a 3xx can never open a second connection. A
+refused credential or an unreachable endpoint answers `auth_refused` /
+`offline` on the press, a missing key answers `missing_key` without
+connecting, and every failure leaves the chosen source intact — there is no
+fallback to another source. The engine is never in the warm pool: Stop,
+cancel and the duration/byte caps release the lease and leave no socket.
 
 | Mode | Runtime | Behaviour |
 |---|---|---|
-| `batchVad` (default, Arabic) | whisper.cpp through `dart:ffi` | Audio is buffered and decoded once at stop: exactly one `final`, no partials |
+| `batchVad` (default, Arabic) | whisper.cpp through `dart:ffi` | Live Silero VAD segments when its ggml asset and shim exports resolve: a qualifying pause flushes a `dictation_final` and continuous speech stays one open segment until the next such pause or Stop; missing VAD falls back to buffered audio decoded once at stop (see below) |
 | `streaming` | sherpa-onnx `OnlineRecognizer` | Text grows while the user speaks; a segment closes on real silence and its `final` replaces the partial |
 
-Batch decoding uses a silence-aligned VAD: silence is trimmed, groups stay under
-the decoder's 30 s ceiling, and the groups are joined into one transcript. A
-half-second of trailing silence is appended before decoding, because a segment
-that ends on the last phoneme otherwise loses its final word.
+### Streaming take isolation
+
+A warm streaming worker keeps one `OnlineRecognizer`, but every take gets a
+fresh native `OnlineStream` after `finish`, `cancel`, and warm `reset`; the
+previous stream is freed. Sherpa's `OnlineRecognizer.reset(stream)` exists for
+closing a segment **inside** one take: it keeps the feature extractor's audio
+buffer and encoder context, so reusing that stream across takes prefixes the
+next transcript with the previous take's tail and can drop the first take's
+last phoneme. An endpoint inside one take still calls `reset(stream)` and keeps
+the existing segment behaviour.
+
+At `finish`, the worker appends 1.5 s of trailing silence and calls
+`inputFinished()` before decoding every ready chunk. The Kroko streaming model
+declares a 141-frame encoder window (1.41 s at 10 ms per feature frame) stepped
+by 128 frames, so the final speech chunk can need up to 1.4 s of trailing audio;
+the older 0.5 s tail left the final "g" of "dog" undecoded. Upstream's streaming
+examples show the same `inputFinished()` pattern (their 0.66 s tail is shorter
+than this model's window). The real-model regression
+`agent/test/stt/streaming_warm_take_test.dart` runs three full takes plus a
+cut-in-the-middle take and a cancelled take on one warm worker using Test Home
+3's installed Kroko model and the committed
+`client/test/fixtures/dictation/en_streaming_quick_brown_fox.pcm`; it skips when
+that model is not present.
+
+The sherpa batch path uses sherpa's silence-aligned VAD: silence is trimmed,
+groups stay under the decoder's 30 s ceiling, and the groups are joined into one
+transcript. A half-second of trailing silence is appended before decoding,
+because a segment that ends on the last phoneme otherwise loses its final word.
+
+### Live Silero VAD on the whisper.cpp path
+
+whisper.cpp has no streaming recognizer, so the default `batchVad` path still
+emits finals only. Instead of buffering the whole take, it feeds Silero VAD
+(`ggml-silero-v6.2.0.bin`, 885098 B, `kSileroWhisperVadFile`) in 512-sample
+windows as audio arrives. The pure `SilenceSegmenter`
+([`agent/lib/infrastructure/stt/stt_segmenter.dart`](../../agent/lib/infrastructure/stt/stt_segmenter.dart))
+owns the policy, shared with a cloud batch recognizer through plain
+frame/probability input:
+
+- `S` = 1 s pause threshold, `M` = 4 s minimum speech for a pause flush, `B` = 1 s
+  kept break, `F` = 8.96 s encoder floor (448 mel frames). There is no duration
+  ceiling: live text closes only at a qualifying real pause or at Stop.
+  Measured on the Arabic fixture: VAD sees 4.74 s of speech with a
+  0.16 s trailing pause, and repeated fixtures with 0.5 s breaks stay one
+  segment; the chosen `S` clears short breaths and `M` sits below a measured
+  4.74 s utterance.
+- Short pauses stay in the audio. A long pause keeps `B` and drops the rest only
+  when the segment has at least `M` speech **and** is at least `F` long. Below
+  `F` the cost guard wins: the segment flushes only when the dropped pause
+  (pause − `B`) can repay `F`, otherwise it merges forward. Leading and trailing
+  silence is dropped; the 0.5 s tail pad is appended to every decoded segment.
+- Continuous speech is never split by the VAD or by a clock: it stays one open
+  segment until a qualifying pause or `finish()`. At that point the worker
+  slices the closed segment into the same 100 ms chunks the buffered fallback
+  uses and decodes it through the same long-take grouping helper
+  (`_transcribeChunks`, `agent/lib/infrastructure/stt/whispercpp_isolate.dart:452`),
+  emitting one final. Each VAD-admitted segment applies gain normalisation,
+  tail pad, `audio_ctx` floor, and repetition guard but **no** separate crest
+  veto, so a short voiced Stop tail survives; the whole-take fallback keeps the
+  silence gate. Finals carry the next `seq`; `finish()` stays session end and
+  flushes the remaining open segment; the wire contract is unchanged. Short
+  hesitations stay in one segment; a long pause flushes, and live
+  words/punctuation match the batch path (no invented sentence end).
+- A missing VAD model, missing shim exports, or a VAD load failure logs one line
+  and leaves today's path intact: whole take buffered and decoded at stop
+  through the same grouping helper, no trim, no live segments.
+
+While a segment stays open the worker acknowledges each 100 ms chunk after VAD,
+so the 200-chunk engine queue (20 s) drains instead of accumulating an 80 s
+take; the open audio itself is Float32 pieces (80 s = 5.12 MiB) and `cancel`
+resets the segmenter, freeing it. Measured on the M4 Mac with Metal, a 24 s
+group decoded in 876 ms (and the 5 s remainder in 364 ms); VAD detection itself
+cost 42 ms over 29.2 s of audio. Before/after on the committed Arabic
+fixture (M4 Mac, Metal, RTF = decode ms / audio ms; the continuous row now
+closes only at Stop):
+
+| Pattern | Before | After |
+|---|---|---|
+| long single pause (2 utterances + 4 s + 1 utterance) | 1 final, 18.6 s, RTF 0.035 | 2 finals (10.6 s + 4.7 s, flush before stop), RTF 0.039 |
+| short pauses only (3 utterances, 0.5 s breaks) | 1 final, 15.6 s, RTF 0.035 | 1 final, 15.5 s, RTF 0.043 |
+| continuous 29.2 s take | 1 final, RTF 0.039 | 1 final at stop (29.2 s open segment) |
+| bursty 2 s speech × 5 with 2 s pauses | 1 final, 18.0 s, RTF 0.050 | 2 finals (12.1 s + 2.0 s), RTF 0.049 |
+
+The repeated-identical fixture is collapsed by whisper's own decoding within a
+group, so the table compares decode cost and grouping, not word counts; the
+regressions cover the 24.100 s distinct-words take against the known speech,
+an 80 s no-pause take ending complete at Stop (and an 80 s cancel freeing the
+open group), and hesitation word/punctuation parity, while broader
+Arabic/English word-boundary verification in the composer remains a manual
+`sanad-dev ui` gate.
 
 ### The decode window
 
@@ -273,6 +512,19 @@ finals only, and the missing rows simply are not there.
 The catalog is data, not code: adding a model is an entry with pinned URL, size
 and SHA-256. A model is installed through the same hosted download path,
 verified against its SHA-256, and activated atomically.
+
+### Deleting a non-used model
+
+`deleteModel` (`{"model_id": id}`) removes one installed catalog model from the
+device. The daemon refuses the selected model with `model_in_use`, an unknown
+model with `model_unknown`, and a model whose install is running with
+`install_in_progress`; malformed requests are `invalid_request`. On success it
+removes only that model's directory (the shared VAD asset stays) and answers
+with a fresh `stt_status` so every attached Client rebuilds from the daemon's
+truth. The Client's Sanad models page offers delete only for hosted installed
+models that are not in use and confirms before sending the command; a refusal
+`dictation_error` maps `model_in_use` to the localized "choose another model
+first" reason and keeps the current list visible.
 
 ### The install belongs to the daemon
 
@@ -530,15 +782,235 @@ directory or a single `.bin` ggml file) and requires no download or checksum;
 that model has no declared language, so `stt.language` is its decode language.
 `stt.model_id` pins an entry, including hidden ones.
 
-### The shared VAD asset
+### The shared VAD assets
 
-A sherpa entry needs the Silero VAD, which is not part of any entry: it is
-downloaded once into `<Sanad Home>/models/stt/_shared/` from the pinned
-`kSileroVadFile` in the catalog. That descriptor is the store's one injectable
-input (`SttModelStore(sharedVadAsset: …)`, defaulting to the catalog entry), so
-a unit test of `install` can serve the asset from its own loopback server
-instead of depending on a live third-party release host. Nothing else about the
-asset is configurable, and the on-disk path stays `<sharedDir>/<name>`.
+Silero VAD is not part of any model entry: each runtime downloads its own file
+once into `<Sanad Home>/models/stt/_shared/` from a pinned catalog descriptor.
+A sherpa entry uses `kSileroVadFile` (`silero_vad.onnx`); a whisper.cpp entry
+uses `kSileroWhisperVadFile` (`ggml-silero-v6.2.0.bin`, 885098 B, upstream
+`ggml-org/whisper-vad`, SHA-256 checked after download). Both descriptors are
+injectable (`SttModelStore(sharedVadAsset: …, sharedWhisperVadAsset: …)`), so a
+unit test of `install` can serve each asset from its own loopback server instead
+of depending on a live third-party release host. Nothing else about the assets
+is configurable, and the on-disk path stays `<sharedDir>/<name>`. A whisperCpp
+install fetches the recognizer first and the ggml VAD afterward;
+the required free-space charge covers the checkpoint plus the margin only, and
+the VAD's own bytes are probed separately inside that best-effort step, so room
+for the checkpoint plus the margin is never refused over the extra 885098 B.
+If the optional VAD download fails (other than a cancel), the checkpoint stays
+installed and usable while the daemon logs one warning. An older Home whose
+recognizer is already installed starts one detached background fetch for the
+VAD; a take never waits for it, a failed fetch is one-shot (no retry loop), and
+the next take resolves the new file and replaces a warm recognizer whose
+resolved VAD path differs; resolution passes the VAD only when present, so a
+device without it keeps the batch fallback. The whisper shim sets its quiet
+whisper/ggml logger
+once through `pthread_once`/`InitOnceExecuteOnce`, and Dart calls
+`sanad_whisper_init_log` before a worker enters native code, so VAD loads and
+overlapping retiring workers never rewrite the global logger.
+
+## Transcription source: internal model or one cloud provider (Plan 746h)
+
+Dictation sends audio either to the built-in model (the default) or to one
+chosen cloud provider. The choice is stored, projected before the press, and
+used by the session; the local model stays installed and switching back needs no
+reinstall.
+
+### Stored choice and read projection
+
+`DictationSourceStore` (`agent/lib/infrastructure/stt/dictation_source.dart`) is
+the single owner of `<Sanad Home>/models/stt/dictation-source.json`
+(`{"source": "cloud", "provider_id": "<instance UUID>", "mode": "batch",
+"language": "ar"}`). Writes are atomic: a flushed temporary file in the same
+directory is renamed over the target, so a crash or lost power leaves either
+the previous choice or the new one. The staging path is unique per write
+(pid, clock, counter), so two near-simultaneous source changes — from two
+devices or two stores over one Home — never share a temporary file. An absent
+file means the internal model; a
+file that exists but is invalid (`source_invalid`) or unreadable
+(`source_unreadable`) is its own error state, never the internal model:
+`readiness()` reports `ready: false` with that reason, the start refuses with
+it, and neither engine runs until the user chooses a source again (selecting a
+cloud source, switching to internal, or selecting a local model all repair it).
+
+The read projection `transcriptionSourceProjection` answers where dictation
+sends audio and is carried on `stt_status.source` and the settings snapshot
+`dictation.source`:
+
+| Field | Values |
+|---|---|
+| `source` | `internal`, `cloud`, or `invalid` |
+| `provider_id` | provider instance UUID, or `null` for internal/invalid |
+| `provider_name` | connection display name, `Sanad` for internal, `null` when the stored connection disappeared or the file is invalid |
+| `place` | `inside_sanad` or `cloud` (`ProviderPlace.wireName`), `null` when invalid |
+| `mode` | `batch` or `streaming`, `null` when invalid |
+| `language` | explicit language (`ar`, `en`, `ar-EG`, …) |
+| `error` | only when `source` is `invalid`: `{code, message}` |
+
+It never carries a credential. A stored cloud choice whose connection vanished
+still projects as `cloud` with a null name and never silently becomes internal.
+
+`DictationService` owns the choice: `transcriptionSourceState` (internal,
+cloud choice, or typed error), `transcriptionSourceChoice`,
+`transcriptionSourcePayload()`, `selectCloudTranscriptionSource(providerId:,
+mode:, language:)` and `selectInternalTranscriptionSource()`. Selection
+validates before writing: the connection must exist and its template must be
+bound to the requested mode in `cloud_transcription_bindings.dart`, otherwise
+`source_not_found` / `unsupported_source` is thrown and nothing is written.
+Two wires are bound: the Groq batch slice and the Deepgram streaming slice
+(a `deepgram` template connection, model `nova-3`); a custom or OpenAI
+connection and a streaming mode on Groq stay unselectable. Choosing a source
+or switching back
+unloads the warm local recognizer and leaves every installed model untouched.
+The existing `select` command (a local model) also clears any stored cloud
+choice, so an existing Client that only knows `select` switches the next take
+back to the internal model.
+
+### Choosing and naming the source on the wire (card 801 contract)
+
+The wire command is `selectTranscriptionSource`, beside the other dictation
+commands on both channels (local text frame, hosted `dictation` op):
+
+- Cloud: `{event: "selectTranscriptionSource", source: "cloud", provider_id:
+  "<instance UUID>"}` with optional `mode` (`batch` default) and `language`.
+- Internal: `{event: "selectTranscriptionSource", source: "internal"}`.
+- Answer: `stt_status`, whose `source` is the new projection (the six fields
+  above). Every request is answered on its own origin (its own emit/request
+  id), so overlapping hosted requests never lose their acknowledgement. The
+  same snapshot is then broadcast to every **other** attached local channel,
+  so a second local device sees the change before its next press. Selecting
+  a local model (`select`) takes this same path, because it also clears the
+  cloud choice.
+- Hosted limit (no Gateway change): dictation delivery is origin-only
+  (`dictation_transport_protocol.md` D9), so a hosted Client B's switch
+  cannot be announced to hosted Client A. A is answered on its next ask,
+  and a refused `start` carries the current source — that is the hosted
+  convergence path. Audio and transcript still go only to the taking
+  Client's origin; this broadcast never widens that.
+- Refusals answer the caller only, as `dictation_error`: `source_not_found`
+  (unknown connection, or cloud without `provider_id`) and
+  `unsupported_source` (custom/OpenAI, a streaming mode on a batch-only
+  template, or a batch mode on the Deepgram template). Nothing is written
+  and nothing is broadcast.
+- The Agent announces support positively before any send: capability
+  `supports_dictation_source_selection: true` (absent on an older Agent).
+
+A take is decided by **one snapshot**: at `start` the daemon reads the stored
+source once, resolves that snapshot's target, compares the caller's named
+source against the same snapshot, checks that target's readiness, and runs it
+to the end of the take. A stale start carries the snapshot's source even if the
+new source is not ready to dictate. A switch landing after the read — even
+while the authorised engine is starting — never reroutes the audio, and no
+second read decides the engine.
+
+A cloud take starts only when the caller names the source it saw: `start`
+carries the additive optional fields `source` and `provider_id`. When the
+current source is `cloud`, a missing or different pair is refused with
+`dictation_error` code `source_changed` carrying the current source projection
+in `source` — before any engine or lease exists, so no capture is consumed
+and no audio is sent. An `internal` source without the fields starts as
+before, so older Clients keep working and can never start a cloud take
+unaware. There is no fallback to another source, ever. The Client page
+(card 801) transcription task row shows the provider name for a cloud
+source (the local model for an internal one, and a choose-a-source prompt
+when the stored choice is invalid or its connection vanished), all read
+from the one device-scoped projection the press itself reads: a press
+names only a source that projection already showed before the press, so a
+cloud source learned during that press is published and announced but
+starts only on the next press, while a change to a local model starts at
+once. The Agent marks a provider's transcription ability `executable` on
+the wire exactly when this build binds a cloud transcription source for
+its template (the bound list in `cloud_transcription_bindings.dart` is the
+one owner), and the Client reads that value instead of deriving
+eligibility itself.
+
+The Client side of that contract: `stt_status.source` is parsed into
+`DictationTranscriptionSource` on the dictation model projection, and a
+`start` names `source` (+ `provider_id` for cloud) from the last projection
+the Client saw — never a language, which the Agent takes from its dictation
+settings. On `source_changed` the Client adopts the projection the refusal
+carries, ends the press with one localized line, and starts nothing until
+the next press. Without `supports_dictation_source_selection` (or, before
+the capability is fetched, without a source projection) `start` carries no
+new field and the Change sheet shows no source section. The transcription
+Change sheet's **With your key** section lists the connected providers the
+page projection marks usable for transcription (nothing assumes Groq is
+the only one) and chooses one with `selectTranscriptionSource`; choosing a
+Sanad model (`select`) returns to the internal source. Cloud take failures
+map one cause per sentence (`auth_refused`, `missing_key`,
+`quota_exceeded`, `offline`, `timeout`, `provider_unavailable`,
+`source_not_found`) with the general failure text for the rest, exactly as
+a local failure reads today.
+
+### Session use and no fallback
+
+`DictationService.resolveDictationTarget()` yields either the resolved local
+model files (a Home with no choice) or a `DictationTarget.cloud` target. While a
+cloud source is chosen, `readiness()` is ready without any installed local model
+(settings and platform checks still apply), `acquireDictationTarget` starts the
+cloud recognizer and never calls the local engine factory, and
+`releaseEngine` disposes a cloud recognizer immediately (no warm residency): it
+reports `warmReusable == false` and its `invalidateWarmReuse()` is a no-op, so
+the warm lifecycle never parks, resets or queues it as a retiree. A cancel while
+an upload is in flight aborts the HTTP request at once
+(`CloudBatchUpload.abort()`), and the abandoned take's late answer is dropped by
+the take counter, never entering the next take.
+A cloud recognizer failure is published once as a terminal `SttErrorEvent`
+(`terminal: true`), which ends the take at once; nothing falls
+back to the local model or to another provider, and the stored choice is never
+rewritten by a failure. A stored choice whose connection is gone resolves to
+`UnavailableCloudEngine`, which publishes `source_not_found` at the end of the
+take and sends nothing.
+
+### Closed segments
+
+Cloud batch recognition consumes closed PCM16 segments through
+`DictationSegmenter` (`dictation_pcm_segment.dart`): `accept(chunk)` returns the
+segments a chunk closed, `finish()` returns the rest of the take, `reset()`
+drops it. Until the silence segmenter (card 76, 746g2) lands,
+`WholeTakeSegmenter` closes one segment per take and cuts only at the provider's
+byte limit; a fake segmenter drives the one-request-per-closed-segment tests.
+
+### The bound Groq slice
+
+`agent/lib/infrastructure/stt/groq_transcription.dart` speaks the pinned Groq
+batch wire (evidence pinned 2026-12-31 in
+`docs/plans/tasks/746h-cloud-dictation-batch-source.md`):
+
+- `POST https://api.groq.com/openai/v1/audio/transcriptions`, header
+  `Authorization: Bearer <key>` read from the provider instance's secret at
+  request time; the key never enters the source value, a projection or a log.
+- Multipart fields: `file` (WAV container of the segment: 44-byte RIFF/WAVE
+  header plus the PCM16 bytes, no transcode), `model` (`whisper-large-v3-turbo`),
+  `language` (ISO-639-1 primary tag, `ar-EG` is sent as `ar`),
+  `response_format: json`.
+- Response: JSON object whose `text` string becomes one `SttFinalEvent` with
+  rising `seq`; one request at a time in segment order.
+- Limits: a segment larger than the 25 MB free-tier file bound (minus the WAV
+  header) is refused with `audio_too_large` before any request; the account's
+  exact rate limits are an open point and a `429` is surfaced, never retried.
+- Connection: the `groq` template in `ProviderRegistry`
+  (`https://api.groq.com/openai/v1`, API key required, abilities chat and
+  transcription) is the declaration a Groq connection is created from; its
+  instance UUID is the `provider_id` the source choice stores.
+
+The HTTP transport (`HttpCloudBatchTransport`) never follows a redirect (a 3xx
+answer is returned as its status, so the bearer key only reaches the pinned
+endpoint) and reads every answer, for any status code, under a 1 MiB byte cap
+(`kMaxCloudBatchResponseBytes`); a larger answer fails with `response_too_large`
+instead of being accumulated.
+
+Typed, sanitized causes (`CloudDictationFailure`): `missing_key`,
+`auth_refused` (401/403), `quota_exceeded` (429), `audio_too_large` (413 or the
+local bound), `timeout`, `offline`, `provider_unavailable` (5xx),
+`request_refused` (other HTTP), `unreadable_response`, `response_too_large`,
+`source_not_found`, `unsupported_source`, `source_invalid`, `source_unreadable`.
+Messages are one short sentence and never include a response body, audio or
+transcript text.
+
+Logs carry counts only (`cloud take: requests=… audio_bytes=…`,
+`cloud segment: bytes=… audio_ms=…`, `cloud transcript: chars=… ms=…`); audio,
+transcript text and the key never reach a log.
 
 ## Platform gate
 
@@ -618,8 +1090,8 @@ inside the session's `start`, and a `SttException` there is caught at the
 dictation connection boundary: the lease is released, the failed engine is
 disposed, `stt_status` is published with `ready: false` and
 `reason: engine_load_failed`, and `dictation_error` carries the same code. The
-daemon keeps running and the connection keeps answering — a `status` command
-right after the failure is served normally.
+daemon keeps running, and the failed start closes its transport so the next
+press opens a fresh channel instead of leaving a hosted relay session wedged.
 
 This is the same contract a missing runtime already had (`native_runtime_missing`,
 `native_runtime_install_failed`, `native_runtime_prepare_failed`): a device that
@@ -673,9 +1145,28 @@ second status field on the wire.
 ## The composer control while dictating
 
 The trailing control of the composer's bottom row — the dictation mic plus the
-Send/Stop control — lives in **one stable slot** in every layout. Only the middle
-slot swaps: the live meter while a session is listening, the model and thinking
-selectors otherwise. This is a correctness rule, not a layout preference.
+Send/Stop control — lives in **one stable slot** in every layout. The middle
+slot keeps the typing chips and the live meter mounted in the same box and
+cross-fades them. This is a correctness rule, not a layout preference.
+
+The row is `ComposerModeRow`, always exactly 48 pt tall (key
+`composer_bottom_row`). Entering dictation is a 350 ms smoothstep change
+(reversible from the current position when pressed during the change; reduced
+motion snaps with no ticker, and no controller or meter ticker runs when idle):
+the leading add button rotates into x and grows from 30 to 36 pt, the typing
+chips stay mounted and change only opacity, clip and transform (faded, clipped
+and sunk), and the meter grows in the same middle box. Pointer, focus and
+semantics follow the painted fade at one threshold
+(`ComposerModeRow.chipsUsableOpacity`): usable at half opacity or above,
+excluded below it, in both directions — never keyed to the target state. At the midpoint
+the trailing controls swap look: the mic stays the mic until the red look
+passes half, and Send dims until then; both are 36 pt circles with stable keys,
+taps and semantics. x calls `DictationCubit.abort()` and keeps the composer text
+in preparing, listening, finalizing and awaiting-send states. Drafted
+attachments and Send stay reachable while dictating; the red Stop keeps waiting
+for the final words. The row owns the animation and layout; the composer owns
+the control builders and passes the resolved `recordingLook` into the mic and
+send controls.
 
 Pressing Send while speaking stops the session, waits for the final transcript to
 land in the composer, and dispatches it once. That wait resumes on the control's
@@ -701,6 +1192,75 @@ text keeps the turn Stop hidden because the slot is the send action. A send is
 always dispatched as `MessageDeliveryIntent.auto`; the daemon alone decides
 whether that becomes a steer or a queued turn, so dictation adds no client-side
 delivery logic.
+
+## The meter while dictating
+
+The live meter is drawn in the composer row (`dictation_row_meter`) beside the
+microphone, inside the same middle box as the typing chips. Its motion comes
+from a ticker that runs only while the meter is visible and stops when the
+session ends, the widget disposes, `TickerMode` is disabled, `progress` is `0`
+(it restarts above `0`), or reduced motion is on.
+Loudness is published on `DictationCubit.levelNotifier`, never in
+`DictationState` equality: two identical loud chunks used to produce an equal
+state, Bloc suppressed the emission, and the bars froze. The adaptive range,
+smoother, publish throttle, and notifier reset at every take start and at every
+take exit (`stop`, `abort`, `cancel`, `reset`, `close`), so a new session's
+first chunk is never skipped and an old take's level never shows in a new one.
+
+Bars follow the approved design (`gen.py` `bars()`): a 30 px strip of 6.2 px
+slots travelling at 11 slots per second, each bar born as a 3 px tick, growing
+with the voice level captured when its slot was born, and shrinking through
+16% end envelopes before it vanishes. Bars are born beside the microphone and
+travel away from it — left to right in Arabic, mirrored right to left in
+English. The widget takes a 0..1 `progress` value (default 1) for the composer
+mode change, which scales heights and opacity; reduced motion snaps it and
+draws static bars for the present level with no ticker.
+
+The dBFS range is adaptive instead of a fixed `-50..-25` window calibrated on a
+weak desktop microphone. Chunks are about 100 ms. The quiet reference is the
+lowest chunk of the last 2 s (speech has dips, a steady fan does not); the
+floor starts as the lowest of the first 3 chunks clamped to `[-60, -40]` dBFS,
+falls to quiet at once, rises towards it by at most 2 dB per second, and never
+goes above `-30`. The top is the 90th percentile of the last 4 s of chunks more
+than 6 dB over the floor, at least `floor + 22` dB and at most `0` dBFS, so one
+knock does not move it and a shout is forgotten after 4 s. The raw level is
+`(db - floor - 4) / (top + 3 - floor - 4)`, clamped to `0..1`, then the
+present attack/release smoothing (fast attack, slow release); drawn height is
+`3 + 27 * level` px at full envelope.
+`client/test/unit/dictation/dictation_level_range_test.dart` drives `update()`
+through silence, a `-35` dBFS fan, weak desktop speech (`-38` with `-52`
+dips), phone speech (`-20..-6`), a knock then `-45` speech, and a 4 s shout
+then a `-48` whisper; `client/test/widget/dictation/dictation_meter_render_test.dart`
+renders Arabic quiet, normal and loud speech evidence.
+
+### Dictated words rise one by one
+
+Words a dictation write adds appear one by one with rising opacity instead of
+suddenly. The fade is visual only: `DictationInsertion` records the changed
+range of the write (one timestamp for the whole write; the suffix after the
+common prefix with what the session already showed, backed off to a word
+boundary so a corrected word fades whole and unchanged words stay solid), the
+mic button's write hook hands it to `SlashCommandTextController`, and the
+controller splits only that range into per-word spans in `buildTextSpan`.
+
+| Rule | Value |
+|---|---|
+| One word's rise | 200 ms, smoothstep |
+| Delay per word | 35 ms |
+| Whole fade ceiling | 600 ms — the stagger compresses for a long final result |
+| Reduced motion | words appear at once, no ticker |
+
+Only the colour's alpha changes. The editing value, selection, IME composition
+and undo history are never rewritten for the fade: the editor controller owns
+the ticker, so replacing the mic button does not interrupt the fade. The ticker
+notifies listeners with an unchanged value, and
+`ConversationInputPanel` ignores notifications whose value did not change, so a
+repaint never reschedules the draft save or re-opens the slash menu. Splitting
+happens only between words — never inside one — so Arabic shaping, combining
+marks and bidi order are untouched, and a live IME composition is never split.
+File and slash tokens in the same field keep their `WidgetSpan`s, and an edit
+inside the fading range (typing while dictating, undo) clears the fade.
+
 
 ## The first-use sheet states the channel reason
 

@@ -1,4 +1,5 @@
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_state_dto.dart';
 
 class ModelCacheInstanceDto {
   final String id;
@@ -11,6 +12,9 @@ class ModelCacheInstanceDto {
   final String? warning;
   final List<ModelCacheModelDto> models;
 
+  /// Plan 746a: per-ability state. Empty for an older Agent.
+  final List<ProviderAbilityStateDto> abilities;
+
   const ModelCacheInstanceDto({
     required this.id,
     required this.displayName,
@@ -21,7 +25,21 @@ class ModelCacheInstanceDto {
     this.fetchedAt,
     this.warning,
     required this.models,
+    this.abilities = const [],
   });
+
+  /// Whether the answering Agent carries ability data at all.
+  bool get supportsAbilities => abilities.isNotEmpty;
+
+  /// Chat is enabled unless the Agent reports a chat opt-out; an older Agent
+  /// answer is the chat-only surface. A declared ability list without chat
+  /// (transcription-only, review 1281 point 5) is never chat-enabled.
+  bool get chatEnabled {
+    for (final ability in abilities) {
+      if (ability.ability == 'chat') return ability.enabled;
+    }
+    return abilities.isEmpty;
+  }
 
   factory ModelCacheInstanceDto.fromJson(Map<String, dynamic> json) {
     final models =
@@ -43,6 +61,10 @@ class ModelCacheInstanceDto {
       fetchedAt: json['fetched_at']?.toString(),
       warning: json['warning']?.toString(),
       models: models,
+      abilities: parseProviderAbilities(
+        json['abilities'],
+        ProviderAbilityStateDto.fromJson,
+      ),
     );
   }
 
@@ -56,6 +78,8 @@ class ModelCacheInstanceDto {
     if (fetchedAt != null) 'fetched_at': fetchedAt,
     if (warning != null) 'warning': warning,
     'models': models.map((e) => e.toJson()).toList(),
+    if (abilities.isNotEmpty)
+      'abilities': abilities.map((e) => e.toJson()).toList(),
   };
 }
 

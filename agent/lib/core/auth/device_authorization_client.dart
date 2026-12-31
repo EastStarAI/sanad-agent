@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
+import '../provider_runtime/credential_redirect_client.dart';
 import '../sanad_home/sanad_home_bootstrap.dart';
 import 'agent_secret_store.dart';
 import 'auth_manager.dart';
@@ -257,7 +258,9 @@ class DeviceAuthorizationClient {
     http.Client? httpClient,
     Future<void> Function(Duration duration)? delay,
     Future<DeviceKeyIdentity> Function()? identityLoader,
-  }) : _httpClient = httpClient ?? http.Client(),
+  }) : _httpClient = CredentialRedirectClient.wrap(
+         httpClient ?? http.Client(),
+       ),
        _delay = delay ?? Future<void>.delayed,
        _identityLoader = identityLoader ?? DeviceKeyIdentity.loadOrCreate;
 

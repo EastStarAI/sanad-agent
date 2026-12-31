@@ -8,6 +8,7 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 /// Samples per mel frame: whisper's 16 kHz hop is 10 ms.
 const int kWhisperSamplesPerFrame = 320;
@@ -34,6 +35,23 @@ const int kWhisperAudioCtxFloor = 448;
 /// The measured sweep grid used 32-frame steps, and an aligned window keeps the
 /// encoder's 2× downsampling on an even token count.
 const int kWhisperAudioCtxStep = 32;
+
+/// The encoder floor in samples: 143360 samples = 8.96 s at 16 kHz.
+///
+/// The segmenter's cost guard measures a segment against the same floor the
+/// decode window enforces, so the two cannot drift apart.
+const int kWhisperAudioCtxFloorSamples =
+    kWhisperAudioCtxFloor * kWhisperSamplesPerFrame;
+
+/// The same floor as a duration, for the segmenter's cost guard.
+const Duration kWhisperAudioCtxFloorDuration = Duration(
+  microseconds: kWhisperAudioCtxFloorSamples * 1000000 ~/ 16000,
+);
+
+/// Trailing silence appended to every decoded group, 0.5 s at 16 kHz.
+///
+/// A segment that ends on its last phoneme otherwise loses its final word.
+const int kWhisperTailPadSamples = 8000;
 
 /// Full 30 s window of the shipped checkpoints.
 ///
@@ -63,4 +81,17 @@ int audioCtxForSamples(
   if (aligned < floor) return floor;
   if (aligned > ceiling) return ceiling;
   return aligned;
+}
+
+/// Copy of [samples] followed by [tailPadSamples] of trailing silence.
+///
+/// The caller's segment is not modified: live segments and the batch fallback
+/// both build their own decode buffer from this one rule.
+Float32List paddedForDecode(
+  Float32List samples, {
+  int tailPadSamples = kWhisperTailPadSamples,
+}) {
+  final result = Float32List(samples.length + tailPadSamples);
+  result.setRange(0, samples.length, samples);
+  return result;
 }

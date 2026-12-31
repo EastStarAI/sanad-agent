@@ -115,6 +115,12 @@ class ProviderModelCacheService {
     if (instance == null) {
       return Future.error(StateError('Instance not found: $instanceId'));
     }
+    // Task 1277: a transcription-only template has no chat model list to
+    // discover; never resolve a chat adapter or write a discovery outcome
+    // for it.
+    if (!instance.declaresChat) {
+      return Future.value(const <ModelOption>[]);
+    }
 
     // Check cooldown unless manual refresh is requested
     if (!manual) {
@@ -189,7 +195,8 @@ class ProviderModelCacheService {
 
       // Model list fetches do not require a user-selected model; use a
       // placeholder so the adapter can be resolved for the instance.
-      final signature = _runtime.resolveSignature(
+      // The catalog is not a chat route: a chat-off connection still refreshes.
+      final signature = _runtime.resolveCatalogSignature(
         providerId: instanceId,
         modelId: instance.defaultModel ?? '_model_list_fetch_',
       );

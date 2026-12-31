@@ -30,8 +30,33 @@ const int sharedTestRunnerLogTailByteLimit = 16 * 1024;
 /// Environment marker inherited by every descendant of one test workload.
 const String sharedTestRunnerRunMarkerVariable = 'SANAD_DEV_TEST_RUNNER_RUN';
 
-/// Bounded record history length.
-const int sharedTestRunnerRecordRetention = 500;
+/// Bounded record history length; the append is O(1) and trims a batch when
+/// the file reaches this many lines so old lines never slow a run.
+const int sharedTestRunnerRecordRetention = 10000;
+
+/// Lines dropped in one amortized trim at the retention boundary.
+const int sharedTestRunnerRecordTrimBatch = 1000;
+
+/// Maximum characters stored for the test arguments in one record.
+const int sharedTestRunnerRecordTestsLimit = 200;
+
+/// A test with no output and no CPU use for this long is ended with its group.
+const Duration sharedTestRunnerIdleTimeout = Duration(minutes: 5);
+
+/// Sampling interval for the idle stop.
+const Duration sharedTestRunnerIdlePollInterval = Duration(seconds: 15);
+
+/// Exit status reported when the idle stop ends a test.
+const int sharedTestRunnerIdleStopExit = 124;
+
+/// Diagnostic test overrides for the idle stop timings, in milliseconds.
+///
+/// Never set by the product; a malformed value is refused instead of silently
+/// disabling the idle stop.
+const String sharedTestRunnerIdleTimeoutVariable =
+    'SANAD_DEV_TEST_RUNNER_IDLE_TIMEOUT_MS';
+const String sharedTestRunnerIdlePollVariable =
+    'SANAD_DEV_TEST_RUNNER_IDLE_POLL_MS';
 
 /// Diagnostic capacity override for holder tests, as
 /// `cores,load,freeBytes,totalBytes,pressureLevel`.
@@ -73,6 +98,7 @@ class SharedTestRunnerRoot {
   String get logsDirectory => p.join(directory, 'logs');
   String get activeDirectory => p.join(directory, 'active');
   String get recordsFile => p.join(directory, 'runs.jsonl');
+  String get recordsCountFile => p.join(directory, 'runs.count');
   String get recordsLockFile => p.join(directory, 'runs.lock');
 
   String slotLockFile(int slot) => p.join(slotsDirectory, '$slot.lock');
@@ -388,7 +414,9 @@ Future<T> withSharedTestRunnerRecordsLock<T>(
   Future<T> Function() action, {
   Duration timeout = const Duration(seconds: 30),
 }) async {
-  await prepareSharedTestRunnerRoot(root);
+  // Only the root and its lock live here; the record append validates the
+  // records file through the secure runtime boundary itself.
+  await prepareSharedTestRunnerRoot(root, coordinationOnly: true);
   TestQueueOsLock lock;
   try {
     lock = await TestQueueOsLock.acquire(
@@ -413,15 +441,18 @@ Future<T> withSharedTestRunnerRecordsLock<T>(
   }
 }
 
-/// Appends one bounded JSON record line and trims the history under the records
-/// lock; creation, append, and trim are one atomic replacement.
+/// Appends one bounded JSON record line under the records lock.
+///
+/// The line is appended in place (O(1)); a small owner-only count file tracks
+/// the line count so the file is read and trimmed down by one batch only when
+/// it reaches [sharedTestRunnerRecordRetention]. A count file that disagrees
+/// with the file length is recounted instead of trusted.
 Future<void> appendSharedTestRunnerRecord(
   SharedTestRunnerRoot root,
   Map<String, Object?> record,
 ) async {
   try {
     await withSharedTestRunnerRecordsLock(root, () async {
-      final file = File(root.recordsFile);
       final type = await FileSystemEntity.type(
         root.recordsFile,
         followLinks: false,
@@ -430,17 +461,39 @@ Future<void> appendSharedTestRunnerRecord(
           type != FileSystemEntityType.file) {
         throw const SecureRuntimeFileException('unsafe_file');
       }
-      final lines = type == FileSystemEntityType.file
-          ? (await file.readAsLines()).where((line) => line.isNotEmpty).toList()
-          : <String>[];
-      lines.add(jsonEncode(record));
-      final kept = lines.length <= sharedTestRunnerRecordRetention
-          ? lines
-          : lines.sublist(lines.length - sharedTestRunnerRecordRetention);
-      await secureRuntimeAtomicWrite(
+      final file = await secureRuntimeAppendFile(
         root.directory,
         root.recordsFile,
-        '${kept.join('\n')}\n',
+      );
+      var count = await _readSharedTestRunnerRecordCount(root, file);
+      if (count >= sharedTestRunnerRecordRetention) {
+        final lines = (await file.readAsLines())
+            .where((line) => line.isNotEmpty)
+            .toList();
+        final keep = sharedTestRunnerRecordRetention -
+            sharedTestRunnerRecordTrimBatch;
+        final kept = lines.length <= keep
+            ? lines
+            : lines.sublist(lines.length - keep);
+        await secureRuntimeAtomicWrite(
+          root.directory,
+          root.recordsFile,
+          '${kept.join('\n')}\n',
+        );
+        count = kept.length;
+      }
+      final handle = await file.open(mode: FileMode.append);
+      try {
+        await handle.writeString('${jsonEncode(record)}\n');
+        await handle.flush();
+      } finally {
+        await handle.close();
+      }
+      final length = await file.length();
+      await secureRuntimeAtomicWrite(
+        root.directory,
+        root.recordsCountFile,
+        '${jsonEncode({'lines': count + 1, 'bytes': length})}\n',
       );
     });
   } on SecureRuntimeFileException catch (error) {
@@ -454,6 +507,31 @@ Future<void> appendSharedTestRunnerRecord(
       exitStatus: sharedTestRunnerStateErrorExit,
     );
   }
+}
+
+/// Line count of the record file, recounting when the sidecar disagrees with
+/// the file length or is absent.
+Future<int> _readSharedTestRunnerRecordCount(
+  SharedTestRunnerRoot root,
+  File file,
+) async {
+  final length = await file.exists() ? await file.length() : 0;
+  if (length == 0) return 0;
+  try {
+    final decoded = jsonDecode(await File(root.recordsCountFile).readAsString());
+    if (decoded is Map &&
+        decoded['bytes'] == length &&
+        decoded['lines'] is int) {
+      return decoded['lines'] as int;
+    }
+  } on Object {
+    // Absent or stale sidecar: recount from the real file.
+  }
+  var count = 0;
+  await for (final chunk in file.openRead()) {
+    count += chunk.where((byte) => byte == 0x0a).length;
+  }
+  return count;
 }
 
 /// Log paths referenced by live or not-yet-cleaned run artifacts.

@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 
 class ManagedToggleSetting {
   const ManagedToggleSetting({required this.enabled, required this.managedExternally});
@@ -86,6 +87,7 @@ class DictationSettingsSetting {
     this.reason,
     this.hasModelPath = false,
     this.models = const [],
+    this.source,
   });
 
   final bool enabled;
@@ -98,6 +100,9 @@ class DictationSettingsSetting {
   final bool busy;
   final String? selectedModelId;
   final String? reason;
+
+  /// Where dictation sends audio (`dictation.source`); null on an older Agent.
+  final DictationTranscriptionSource? source;
 
   /// True when the Agent's owner pinned `stt.model_path`. The path itself never
   /// leaves the Agent host, so no surface can render or store it.
@@ -132,6 +137,7 @@ class DictationSettingsSetting {
       reason: json['reason'] as String?,
       hasModelPath: json['has_model_path'] == true,
       models: models,
+      source: DictationTranscriptionSource.fromJson(json['source']),
     );
   }
 }

@@ -45,7 +45,9 @@ class _FakeUsageClient implements ProviderSetupClient {
   /// Toggleable latency for the `usageGet` call. Tests use this to surface
   /// pending responses.
   Future<void> Function()? usageGetLatency;
+  Future<void> Function(String instanceId)? usageGetLatencyFor;
   Future<void> Function()? usageSupportLatency;
+  Future<void> Function(DeviceConfig? agent)? usageSupportLatencyFor;
   Future<void> Function()? usageResetLatency;
   Future<void> Function()? modelSnapshotLatency;
   final List<(String, String, String?)> resetCalls = [];
@@ -100,6 +102,7 @@ class _FakeUsageClient implements ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     calls.add(('get', providerInstanceId));
+    await usageGetLatencyFor?.call(providerInstanceId);
     await usageGetLatency?.call();
     return usageResults[providerInstanceId] ??
         ProviderUsageResultDto(
@@ -147,6 +150,7 @@ class _FakeUsageClient implements ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     calls.add(('support', providerInstanceIds.join(',')));
+    await usageSupportLatencyFor?.call(agent);
     await usageSupportLatency?.call();
     final map = <String, bool>{};
     for (final id in providerInstanceIds) {
@@ -528,8 +532,7 @@ void main() {
   test(
     'one accepted snapshot future and publication update names and thinking together with one request',
     () async {
-      final client = _FakeUsageClient()
-        ..scriptedInstances = _snapshotWithModel('model-1').instances;
+      final client = _FakeUsageClient()..scriptedInstances = _snapshotWithModel('model-1').instances;
       final cubit = ProviderUsageCubit(
         client: client,
         localDeviceId: _localDeviceId,
@@ -1471,6 +1474,201 @@ void main() {
     await load;
 
     expect(cubit.state.entry(_localDeviceId, 'a'), isNull);
+  });
+
+  ProviderUsageResultDto availableUsed(String id, double usedPercent) => ProviderUsageResultDto(
+    status: 'available',
+    providerInstanceId: id,
+    snapshot: ProviderUsageSnapshotDto(
+      providerInstanceId: id,
+      providerTemplateId: 'openai-codex',
+      source: 'test',
+      fetchedAt: DateTime.now().toUtc(),
+      windows: [
+        ProviderUsageWindowDto(
+          type: 'weekly',
+          label: 'Weekly',
+          usedPercent: usedPercent,
+        ),
+      ],
+      availableResets: 0,
+    ),
+  );
+
+  double remainingOf(ProviderUsageCubit cubit, String deviceId, String id) =>
+      cubit.state.entry(deviceId, id)!.result!.snapshot!.windows.first.remainingPercent ??
+      100 - cubit.state.entry(deviceId, id)!.result!.snapshot!.windows.first.usedPercent!;
+
+  test(
+    'late support for device A does not erase device B numbers already loaded',
+    () async {
+      final deviceA = DeviceConfig(id: 'dev-a', name: 'A');
+      final deviceB = DeviceConfig(id: 'dev-b', name: 'B');
+      final gateA = Completer<void>();
+      final client = _FakeUsageClient()
+        ..supportMap = {'a': true, 'b': true}
+        ..usageResults = {
+          'a': availableUsed('a', 89),
+          'b': availableUsed('b', 12),
+        }
+        ..usageSupportLatencyFor = (agent) async {
+          if (agent?.id == 'dev-a') await gateA.future;
+        };
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+      );
+      addTearDown(cubit.close);
+
+      final loadA = cubit.onInstancesLoaded(
+        agent: deviceA,
+        instanceIds: const ['a'],
+      );
+      await Future<void>.delayed(Duration.zero);
+      await cubit.onInstancesLoaded(agent: deviceB, instanceIds: const ['b']);
+      expect(remainingOf(cubit, 'dev-b', 'b'), 88);
+
+      gateA.complete();
+      await loadA;
+
+      expect(
+        remainingOf(cubit, 'dev-b', 'b'),
+        88,
+        reason: 'A late support answer must not rebase B away',
+      );
+      expect(remainingOf(cubit, 'dev-a', 'a'), 11);
+    },
+  );
+
+  test(
+    'late support for device A does not strand a pending device B get',
+    () async {
+      final deviceA = DeviceConfig(id: 'dev-a', name: 'A');
+      final deviceB = DeviceConfig(id: 'dev-b', name: 'B');
+      final gateA = Completer<void>();
+      final gateB = Completer<void>();
+      final client = _FakeUsageClient()
+        ..supportMap = {'a': true, 'b': true}
+        ..usageResults = {
+          'a': availableUsed('a', 89),
+          'b': availableUsed('b', 12),
+        }
+        ..usageSupportLatencyFor = (agent) async {
+          if (agent?.id == 'dev-a') await gateA.future;
+        }
+        ..usageGetLatencyFor = (id) async {
+          if (id == 'b') await gateB.future;
+        };
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+      );
+      addTearDown(cubit.close);
+
+      final loadA = cubit.onInstancesLoaded(
+        agent: deviceA,
+        instanceIds: const ['a'],
+      );
+      await Future<void>.delayed(Duration.zero);
+      final loadB = cubit.onInstancesLoaded(
+        agent: deviceB,
+        instanceIds: const ['b'],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      gateA.complete();
+      await loadA;
+      gateB.complete();
+      await loadB;
+
+      expect(
+        remainingOf(cubit, 'dev-b', 'b'),
+        88,
+        reason: 'B pending get must still land after A support completes',
+      );
+      expect(remainingOf(cubit, 'dev-a', 'a'), 11);
+    },
+  );
+
+  test(
+    'invalidating one instance after relink retires its cached snapshot, '
+    'attention and in-flight pre-relink answer',
+    () async {
+      final client = _FakeUsageClient()
+        ..supportMap = {'a': true}
+        ..usageResults = {'a': availableUsed('a', 79)};
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+      );
+      addTearDown(cubit.close);
+
+      await cubit.onInstancesLoaded(agent: _local, instanceIds: const ['a']);
+      expect(remainingOf(cubit, _localDeviceId, 'a'), 21);
+
+      // The provider session expires: a forced refresh answers auth_required
+      // and the cached snapshot is retained with separate attention.
+      final pending = Completer<void>();
+      client.usageResults['a'] = const ProviderUsageResultDto(
+        status: 'auth_required',
+        providerInstanceId: 'a',
+      );
+      client.usageGetLatencyFor = (id) async {
+        if (id == 'a') await pending.future;
+      };
+      final refreshing = cubit.refresh(instanceId: 'a', agent: _local);
+      await Future<void>.delayed(Duration.zero);
+
+      // Relink is confirmed while that answer is still on its way.
+      cubit.invalidateInstance(agent: _local, instanceId: 'a');
+      expect(cubit.state.entry(_localDeviceId, 'a'), isNull);
+
+      pending.complete();
+      await refreshing;
+      expect(
+        cubit.state.entry(_localDeviceId, 'a'),
+        isNull,
+        reason: 'pre-relink answer must not repopulate the invalidated row',
+      );
+
+      client.usageResults['a'] = availableUsed('a', 34);
+      await cubit.ensureInstanceUsage(agent: _local, instanceId: 'a');
+      final entry = cubit.state.entry(_localDeviceId, 'a')!;
+      expect(entry.phase, ProviderUsagePhase.fresh);
+      expect(entry.attentionResult, isNull);
+      expect(remainingOf(cubit, _localDeviceId, 'a'), 66);
+    },
+  );
+
+  test('a failed row is not silently retried by a later non-forced load', () async {
+    final client = _FakeUsageClient()
+      ..supportMap = {'a': true}
+      ..usageResults = {
+        'a': const ProviderUsageResultDto(
+          status: 'failed',
+          providerInstanceId: 'a',
+          message: 'Usage information could not be loaded. Please try again.',
+        ),
+      };
+    final cubit = ProviderUsageCubit(
+      client: client,
+      localDeviceId: _localDeviceId,
+    );
+    addTearDown(cubit.close);
+
+    await cubit.onInstancesLoaded(agent: _local, instanceIds: const ['a']);
+    int gets() => client.calls.where((c) => c.$1 == 'get').length;
+    expect(gets(), 1);
+    expect(
+      cubit.state.entry(_localDeviceId, 'a')!.phase,
+      ProviderUsagePhase.needsAttention,
+    );
+
+    await cubit.onInstancesLoaded(agent: _local, instanceIds: const ['a']);
+    expect(gets(), 1, reason: 're-entry must not silently retry the failed row');
+
+    await cubit.refresh(instanceId: 'a', agent: _local);
+    expect(gets(), 2, reason: 'explicit refresh retries only this row');
   });
 
   test('removed instance is dropped from state', () async {

@@ -47,6 +47,8 @@ class SharedTestRunnerFixture {
     ]) {
       final dir = Directory(p.join(workspace.path, package))
         ..createSync(recursive: true);
+      Directory(p.join(dir.path, 'lib')).createSync();
+      Directory(p.join(dir.path, 'test')).createSync();
       await File(p.join(dir.path, 'pubspec.yaml')).writeAsString('name: x\n');
     }
     callsFile = File(p.join(root.path, 'fvm-calls.log'));

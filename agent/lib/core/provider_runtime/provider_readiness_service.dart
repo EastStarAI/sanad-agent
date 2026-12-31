@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -48,6 +49,10 @@ class ProviderReadiness {
     'active_model': activeModel,
     'reason': reason,
     'discovery_error': discoveryError?.toMap(),
+    // Task 794 repair: advertised on every readiness read this build
+    // answers, so a Client can detect atomic chat-default support BEFORE
+    // sending any write. An older Agent omits the key entirely.
+    'supports_atomic_chat_default': true,
   };
 }
 
@@ -80,11 +85,20 @@ class ProviderReadinessService {
 
   ProviderReadinessService(this._repo, this._secretStore);
 
+  /// Plan 746a: a chat-off instance is never a usable chat default.
+  late final ProviderAbilityService _abilities = ProviderAbilityService(_repo);
+
   /// The default instance only. Never silently selects the first row when no
   /// default is set — fail-closed so readiness surfaces the missing default
   /// explicitly (Plan 29 §3.10, criterion 24/25).
   ProviderInstance? _resolveInstance() {
-    return _repo.findDefault();
+    final instance = _repo.findDefault();
+    // Task 1277: a transcription-only connection (a template declaring no
+    // chat) is never the chat provider, so a Home with only Deepgram
+    // connected still reads as having no chat provider here. A chat-off
+    // row on a chat template keeps its chat-off readiness answer below.
+    if (instance == null || !instance.declaresChat) return null;
+    return instance;
   }
 
   /// The model selected for [instance] in this Home: its stored default model,
@@ -97,10 +111,11 @@ class ProviderReadinessService {
     return (model == null || model.isEmpty) ? null : model;
   }
 
-  /// The single default instance, or null. Never the first row.
+  /// The single chat default, or null. Never the first row, and never a
+  /// chat-off instance.
   static ProviderInstance? defaultInstance(
     ProviderInstanceRepository repository,
-  ) => repository.findDefault();
+  ) => ProviderAbilityService(repository).chatDefault();
 
   /// The route a conversation starts on for [instance]: its selected model
   /// and, when [thinking] is supplied, the level the route advertises as its
@@ -162,42 +177,106 @@ class ProviderReadinessService {
         reason: 'No provider instance is configured.',
       );
     }
-    final model = routeFor(defaultInst)?.model;
+    return _storageReadiness(defaultInst);
+  }
+
+  /// The storage half of the readiness decision for one [instance]: chat
+  /// enabled, a selected model, and the effective discovery status with the
+  /// credential summary's sign-in state.
+  ProviderReadiness _storageReadiness(ProviderInstance instance) {
+    if (!_abilities.chatEnabled(instance.id)) {
+      return ProviderReadiness(
+        hasProvider: true,
+        runtimeReady: false,
+        activeProvider: instance.id,
+        activeModel: selectedModelOf(instance),
+        reason: 'Chat is turned off for the active provider.',
+      );
+    }
+    final model = routeFor(instance)?.model;
     if (model == null) {
       return ProviderReadiness(
         hasProvider: true,
         runtimeReady: false,
-        activeProvider: defaultInst.id,
+        activeProvider: instance.id,
         reason: 'No model is selected for the active provider.',
       );
     }
-    final summary = _secretStore.summary(defaultInst.id);
+    final summary = _secretStore.summary(instance.id);
     // The typed projection repairs a legacy row and owns the effective status
     // for this read, so readiness never reports `runtime_ready` beside a
     // definitive cause (issue 339 review 3).
-    final discovery = ProviderDiscoveryProjection.of(_repo, defaultInst);
-    final status = discovery.statusOf(defaultInst);
+    final discovery = ProviderDiscoveryProjection.of(_repo, instance);
+    final status = discovery.statusOf(instance);
     if (status == InstanceStatus.needsAuth ||
         summary.status == 'relogin_required') {
       return ProviderReadiness(
         hasProvider: true,
         runtimeReady: false,
-        activeProvider: defaultInst.id,
+        activeProvider: instance.id,
         activeModel: model,
-        reason: summary.accountLabel != null
-            ? 'Sign in required for ${summary.accountLabel}.'
+        // Readiness text names no account: the label belongs only to the
+        // provider list projection, never to a reason a test result carries.
+        reason: summary.status == 'relogin_required'
+            ? 'Sign in required.'
             : 'Credential missing or expired.',
       );
     }
     return ProviderReadiness(
       hasProvider: true,
       runtimeReady: status == InstanceStatus.ready,
-      activeProvider: defaultInst.id,
+      activeProvider: instance.id,
       activeModel: model,
       reason: status != InstanceStatus.ready
-          ? _incompleteReason(defaultInst)
+          ? _incompleteReason(instance)
           : null,
       discoveryError: status != InstanceStatus.ready ? discovery.error : null,
+    );
+  }
+
+  /// The full runtime decision for one [instance]: the storage checks plus
+  /// the credential resolution [runtimeCheck] performs, so a stored `ready`
+  /// row whose credential now needs a sign-in or is missing reads not ready.
+  /// This is the one per-instance answer chat replacement admission and the
+  /// picker projection share.
+  ProviderReadiness runtimeReadinessOf(ProviderInstance instance) {
+    final storage = _storageReadiness(instance);
+    if (!storage.runtimeReady) return storage;
+
+    final summary = _secretStore.summary(instance.id);
+    if (_isApiKeyRequired(instance) && !summary.configured) {
+      return ProviderReadiness(
+        hasProvider: true,
+        runtimeReady: false,
+        activeProvider: instance.id,
+        activeModel: storage.activeModel,
+        reason: 'API key is required but not configured.',
+      );
+    }
+    if (summary.reloginRequired) {
+      return ProviderReadiness(
+        hasProvider: true,
+        runtimeReady: false,
+        activeProvider: instance.id,
+        activeModel: storage.activeModel,
+        reason: 'Sign in required for the active provider.',
+      );
+    }
+    if (instance.status != InstanceStatus.ready) {
+      return ProviderReadiness(
+        hasProvider: true,
+        runtimeReady: false,
+        activeProvider: instance.id,
+        activeModel: storage.activeModel,
+        reason: _incompleteReason(instance),
+        discoveryError: _discoveryErrorOf(instance),
+      );
+    }
+    return ProviderReadiness(
+      hasProvider: true,
+      runtimeReady: true,
+      activeProvider: instance.id,
+      activeModel: storage.activeModel,
     );
   }
 
@@ -225,43 +304,7 @@ class ProviderReadinessService {
         reason: 'Provider instance not found.',
       );
     }
-
-    final summary = _secretStore.summary(inst.id);
-    final apiKeyRequired = _isApiKeyRequired(inst);
-    if (apiKeyRequired && !summary.configured) {
-      return ProviderReadiness(
-        hasProvider: true,
-        runtimeReady: false,
-        activeProvider: inst.id,
-        activeModel: setup.activeModel,
-        reason: 'API key is required but not configured.',
-      );
-    }
-    if (summary.reloginRequired) {
-      return ProviderReadiness(
-        hasProvider: true,
-        runtimeReady: false,
-        activeProvider: inst.id,
-        activeModel: setup.activeModel,
-        reason: 'Sign in required for the active provider.',
-      );
-    }
-    if (inst.status != InstanceStatus.ready) {
-      return ProviderReadiness(
-        hasProvider: true,
-        runtimeReady: false,
-        activeProvider: inst.id,
-        activeModel: setup.activeModel,
-        reason: _incompleteReason(inst),
-        discoveryError: _discoveryErrorOf(inst),
-      );
-    }
-    return ProviderReadiness(
-      hasProvider: true,
-      runtimeReady: true,
-      activeProvider: inst.id,
-      activeModel: setup.activeModel,
-    );
+    return runtimeReadinessOf(inst);
   }
 
   bool _isApiKeyRequired(ProviderInstance inst) {

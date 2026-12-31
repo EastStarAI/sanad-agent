@@ -437,9 +437,111 @@ exit 0
         reason: 'second admitted before the first workload tree ended',
       );
       expect(firstRecord['wait_ms'], greaterThanOrEqualTo(0));
-      // Only the bounded trial fields are recorded, never argv or worktree.
+      // Only the bounded trial fields are recorded, never argv or environment.
       expect(firstRecord.keys, isNot(contains('command')));
-      expect(firstRecord.keys, isNot(contains('worktree')));
+      expect(firstRecord.keys, containsAll(['worktree', 'branch', 'tests']));
+      expect(
+        Directory(firstRecord['worktree'] as String).resolveSymbolicLinksSync(),
+        Directory(repo).resolveSymbolicLinksSync(),
+      );
+      expect(firstRecord['tests'], 'test/a_test.dart');
+    });
+
+    test('a run record names worktree, branch and relative test arguments',
+        () async {
+      final absolute = p.join(agentDir, 'test', 'a_test.dart');
+      final result = await cli(
+        ['--', absolute],
+        environment: {'SANAD_TEST_SECRET': 'must-not-be-recorded'},
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      final rows = await File(
+        p.join(fixture.stateRoot, 'runs.jsonl'),
+      ).readAsLines();
+      final record = jsonDecode(rows.single) as Map<String, dynamic>;
+      expect(
+        Directory(record['worktree'] as String).resolveSymbolicLinksSync(),
+        Directory(repo).resolveSymbolicLinksSync(),
+      );
+      final branch = (await Process.run('git', [
+        '-C',
+        repo,
+        'rev-parse',
+        '--abbrev-ref',
+        'HEAD',
+      ])).stdout.toString().trim();
+      expect(record['branch'], branch);
+      expect(record['tests'], 'test/a_test.dart');
+      expect(record['tests'].toString().length, lessThanOrEqualTo(200));
+      expect(rows.single, isNot(contains('must-not-be-recorded')));
+    });
+
+    test('an idle test is ended with its group and names test and reason',
+        () async {
+      await fixture.fakeTestScript.writeAsString(
+        '#!/bin/sh\nsleep 30\nexit 0\n',
+      );
+      await writeRunnerProbeSettings(fixture.stateRoot, {
+        'queue': 'on',
+        'limit': 1,
+      });
+      final clock = Stopwatch()..start();
+      final result = await cli(
+        ['test/a_test.dart'],
+        environment: {
+          sharedTestRunnerIdleTimeoutVariable: '1500',
+          sharedTestRunnerIdlePollVariable: '200',
+        },
+      );
+      clock.stop();
+      expect(result.exitCode, isNot(0));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 15)));
+      final out = result.stdout as String;
+      expect(out, contains('test idle stop'));
+      expect(out, contains('test/a_test.dart'));
+      expect(out, contains('no output and used no CPU'));
+      expect(await _slotReleased(fixture.stateRoot), isTrue);
+      expect(await _ledgerRunIds(fixture), isEmpty);
+    });
+
+    test('an idle group member that ignores SIGTERM is still ended', () async {
+      await fixture.fakeTestScript.writeAsString(
+        '#!/bin/sh\ntrap \'\' TERM\nsleep 30\nexit 0\n',
+      );
+      await writeRunnerProbeSettings(fixture.stateRoot, {
+        'queue': 'on',
+        'limit': 1,
+      });
+      final clock = Stopwatch()..start();
+      final result = await cli(
+        ['test/a_test.dart'],
+        environment: {
+          sharedTestRunnerIdleTimeoutVariable: '1500',
+          sharedTestRunnerIdlePollVariable: '200',
+        },
+      ).timeout(const Duration(seconds: 25));
+      clock.stop();
+      expect(result.exitCode, isNot(0));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 20)));
+      expect(result.stdout, contains('test idle stop'));
+      expect(await _slotReleased(fixture.stateRoot), isTrue);
+      expect(await _ledgerRunIds(fixture), isEmpty);
+    });
+
+    test('a computing test outlives the idle timeout', () async {
+      await fixture.fakeTestScript.writeAsString(
+        '#!/bin/sh\n'
+        'perl -e \'my \$t = time() + 3; my \$x = 0; \$x++ while time() < \$t; exit 0\'\n',
+      );
+      final result = await cli(
+        ['test/a_test.dart'],
+        environment: {
+          sharedTestRunnerIdleTimeoutVariable: '1500',
+          sharedTestRunnerIdlePollVariable: '200',
+        },
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stdout, isNot(contains('test idle stop')));
     });
 
     test('concurrent completions keep every trial record', () async {

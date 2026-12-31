@@ -21,6 +21,7 @@ library;
 
 import 'package:logging/logging.dart';
 
+import 'dictation_cloud.dart';
 import 'dictation_session.dart';
 import 'stt_install_control.dart';
 import 'stt_model_store.dart';
@@ -54,6 +55,20 @@ abstract class DictationControlHost {
 
   Future<void> selectModel(String modelId);
 
+  /// Chooses one cloud transcription provider; throws the typed source
+  /// failures (`source_not_found`, `unsupported_source`) and writes nothing.
+  Future<void> selectCloudTranscriptionSource({
+    required String providerId,
+    CloudDictationMode mode,
+    String? language,
+  });
+
+  /// Returns to the internal transcription model.
+  Future<void> selectInternalTranscriptionSource();
+
+  /// Deletes one installed catalog model; refuses the model in use.
+  Future<void> deleteModel(String modelId);
+
   bool prepareNativeRuntime();
 }
 
@@ -81,6 +96,7 @@ class DictationControl {
   /// only the channel that pressed Download learned about the start, and every
   /// other open sheet stayed blank until it was reopened.
   final Map<Object, _InstallTarget> _channels = <Object, _InstallTarget>{};
+  final Set<Object> _sourceListeners = <Object>{};
 
   /// The channels currently observing the install in flight (progress + settle).
   final Map<Object, SttInstallLease> _observers = <Object, SttInstallLease>{};
@@ -95,6 +111,17 @@ class DictationControl {
   /// `stt_status.install`: what any client rebuilds its bar from.
   Map<String, dynamic>? get installPayload => _installs.state?.toWire();
 
+  /// Attaches [channel] so a later source change can be broadcast to it even
+  /// before it sends a control command.
+  void attachChannel(
+    Object channel,
+    DictationEmit emit, {
+    required bool announceSource,
+  }) {
+    _channelTarget(channel, emit);
+    if (announceSource) _sourceListeners.add(channel);
+  }
+
   /// Stops sending install progress to [channel]; the install keeps running.
   ///
   /// This is the whole difference between a connection-scoped and a
@@ -102,12 +129,15 @@ class DictationControl {
   void detachInstallChannel(Object channel) {
     _observers.remove(channel)?.detach();
     _channels.remove(channel);
+    _sourceListeners.remove(channel);
   }
 
   /// Explicit cancel command. It is the only thing that stops an install.
   void cancelInstall() {
     if (!_installs.isRunning) return;
-    _logger.info('dictation model install cancelled: model=${_installs.modelId}');
+    _logger.info(
+      'dictation model install cancelled: model=${_installs.modelId}',
+    );
     _installs.cancel();
   }
 
@@ -156,6 +186,29 @@ class DictationControl {
             return;
           }
           await _service.selectModel(modelId);
+          // Selecting a local model also clears any cloud source, so it
+          // takes the same publication path as a source switch (below).
+          _answerAndBroadcast(emit, channel);
+        case DictationCommand.selectTranscriptionSource:
+          await _selectTranscriptionSource(message);
+          _answerAndBroadcast(emit, channel);
+        case DictationCommand.deleteModel:
+          final modelId = message.modelId;
+          if (modelId == null) {
+            emit('dictation_error', {
+              'code': 'invalid_request',
+              'message': 'deleteModel needs model_id',
+            });
+            return;
+          }
+          if (installingModelId == modelId) {
+            emit('dictation_error', {
+              'code': 'install_in_progress',
+              'message': 'model "$modelId" is installing',
+            });
+            return;
+          }
+          await _service.deleteModel(modelId);
           emit('stt_status', _service.statusPayload());
         case DictationCommand.prepareRuntime:
           final started = _service.prepareNativeRuntime();
@@ -190,6 +243,50 @@ class DictationControl {
         'code': 'internal',
         'message': '$error',
       });
+    }
+  }
+
+  /// Applies one `selectTranscriptionSource` command: `source: internal`, or
+  /// `source: cloud` with its `provider_id` (and optional `mode`/`language`).
+  ///
+  /// Refusals keep the typed codes the service already throws; the caller's
+  /// `handle` catch answers them on this channel only and broadcasts nothing.
+  Future<void> _selectTranscriptionSource(DictationMessage message) async {
+    switch (message.transcriptionSource) {
+      case 'internal':
+        await _service.selectInternalTranscriptionSource();
+      case 'cloud':
+        final providerId = message.transcriptionProviderId;
+        if (providerId == null) {
+          throw const SttException(
+            'source_not_found',
+            'selectTranscriptionSource needs provider_id for a cloud source',
+          );
+        }
+        final modeValue = message.payload['mode'];
+        final mode = switch (modeValue) {
+          null => CloudDictationMode.batch,
+          String value => CloudDictationMode.tryParse(value),
+          _ => null,
+        };
+        if (mode == null) {
+          throw SttException(
+            'unsupported_source',
+            'unknown transcription mode "$modeValue"',
+          );
+        }
+        final language = message.payload['language'];
+        await _service.selectCloudTranscriptionSource(
+          providerId: providerId,
+          mode: mode,
+          language: language is String ? language : null,
+        );
+      case final other:
+        throw SttException(
+          'source_invalid',
+          'selectTranscriptionSource needs source "cloud" or "internal", '
+          'got "$other"',
+        );
     }
   }
 
@@ -270,6 +367,26 @@ class DictationControl {
     );
     if (lease == null) return;
     _observers[channel] = lease;
+  }
+
+  /// Answers the initiating request on its own [emit] — bound to that
+  /// request's origin, so overlapping hosted requests never steal each
+  /// other's acknowledgement through the shared channel target — then
+  /// broadcasts the same snapshot to every other attached channel.
+  ///
+  /// Only other local channels receive the broadcast. Hosted operation
+  /// emitters are bound to a request, not subscriptions to source changes.
+  void _answerAndBroadcast(DictationEmit emit, Object channel) {
+    final payload = _service.statusPayload();
+    emit('stt_status', payload);
+    for (final listener in _sourceListeners.toList(growable: false)) {
+      if (identical(listener, channel)) continue;
+      try {
+        _channels[listener]?.emit('stt_status', payload);
+      } on Object {
+        // A channel that died since the command has nothing left to receive.
+      }
+    }
   }
 
   /// Sends one event to every channel that has spoken to this control surface.

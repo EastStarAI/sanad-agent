@@ -118,6 +118,11 @@ class AppColorScheme {
 }
 
 extension AppColorSchemeX on ColorScheme {
+  /// Solid actions use a deeper blue than links in dark themes.
+  Color get solidActionColor => brightness == Brightness.dark
+      ? const Color(0xFF3B82F6)
+      : primary;
+
   Color get codeColor => brightness == Brightness.dark
       ? const Color(0xFFE5C07B) // Warm amber/gold for dark mode
       : const Color(0xFFB58900); // Warm amber/gold for light mode

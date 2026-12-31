@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
@@ -323,6 +325,81 @@ void main() {
       final snap = cacheService.snapshot('inst-1');
       expect(snap, isNotNull);
       expect(snap!.first.value, equals('gpt-4o'));
+    });
+
+    test('refresh on a chat-off instance still loads its catalog', () async {
+      repo.createInstance(
+        ProviderInstance(
+          id: 'inst-off',
+          templateId: 'openai',
+          displayName: 'OpenAI Off',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          configRevision: 1,
+          credentialRevision: 1,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+      ProviderAbilityService(repo).setAbilityEnabled(
+        instance: repo.findById('inst-off')!,
+        ability: ProviderAbility.chat,
+        enabled: false,
+      );
+      runtime.adapterOverride = MockLLMAdapter(() async {
+        return [ModelOption(value: 'gpt-4o', label: 'GPT-4o')];
+      });
+
+      final refreshed = await cacheService.refresh('inst-off', manual: true);
+
+      expect(refreshed.first.value, 'gpt-4o');
+      final row = repo.readModelCache('inst-off', 'models');
+      expect(row?['source'], 'live');
+      expect(row?['last_error'], isNull);
+      expect(cacheService.snapshot('inst-off'), isNotNull);
+      // Chat routes stay fail-closed.
+      expect(
+        () => runtime.resolveSignature(providerId: 'inst-off'),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'chat_disabled',
+          ),
+        ),
+      );
+    });
+
+    // Task 1277: a transcription-only template (Deepgram) declares no chat
+    // at all, so discovery is a no-op — no chat adapter call, no cache row,
+    // no status outcome.
+    test('refresh on a transcription-only instance discovers nothing', () async {
+      repo.createInstance(
+        ProviderInstance(
+          id: 'inst-dg',
+          templateId: 'deepgram',
+          displayName: 'Deepgram',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          status: InstanceStatus.ready,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+      var adapterCalls = 0;
+      runtime.adapterOverride = MockLLMAdapter(() async {
+        adapterCalls++;
+        return [ModelOption(value: 'nova-3', label: 'nova-3')];
+      });
+
+      final refreshed = await cacheService.refresh('inst-dg', manual: true);
+
+      expect(refreshed, isEmpty);
+      expect(adapterCalls, 0);
+      expect(repo.readModelCache('inst-dg', 'models'), isNull);
+      expect(repo.findById('inst-dg')!.status, InstanceStatus.ready);
     });
 
     test(

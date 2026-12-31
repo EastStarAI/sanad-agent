@@ -18,6 +18,7 @@ import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import 'anthropic/anthropic_model_options.dart';
 import 'provider_profile.dart';
+import 'provider_registry.dart';
 import 'llm_http_exception.dart';
 import '../../core/provider_thinking/anthropic_thinking_wire_codec.dart';
 import 'llm_request_options.dart';
@@ -32,6 +33,7 @@ import 'chat_reasoning_replay_policy.dart';
 import 'provider_history_projection_exception.dart';
 import 'user_attachment_wire_discloser.dart';
 import '../llm_request_dumper.dart';
+import '../../core/provider_runtime/credential_redirect_client.dart';
 import '../../core/provider_runtime/provider_endpoint_resolver.dart';
 
 class BaseAnthropicAdapter
@@ -112,7 +114,9 @@ class BaseAnthropicAdapter
     }
     for (final headers in _modelFetchHeaderCandidates()) {
       try {
-        final response = await (client ?? http.Client()).get(
+        final response = await CredentialRedirectClient.wrap(
+          client ?? http.Client(),
+        ).get(
           modelsEndpoint,
           headers: headers,
         );
@@ -178,9 +182,12 @@ class BaseAnthropicAdapter
     if (selected.isNotEmpty) {
       merged.add(selected);
     }
+    // No hard-coded pair: a profile without fallbacks borrows the registry's
+    // anthropic template list (card 1209).
     final configuredFallbacks = profile.fallbackModels.isNotEmpty
         ? profile.fallbackModels
-        : ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'];
+        : ProviderRegistry.findByNameOrAlias('anthropic')?.fallbackModels ??
+              const <String>[];
     for (final model in configuredFallbacks) {
       final normalized = ProviderModelId.normalize(
         templateId: profile.name,

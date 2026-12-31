@@ -853,6 +853,14 @@ class SanadProtocolBridge {
           await _providerHandler.buildInstancesChangedBroadcastEnvelope(),
         );
         return;
+      case CanonicalEventTypes.providerAbilitySet:
+        // The handler owns the rule: a refusal changes nothing and emits no
+        // instances-changed broadcast (Plan 746a).
+        for (final envelope in await _providerHandler
+            .buildAbilitySetEnvelopes(event)) {
+          await emitEnvelope(envelope);
+        }
+        return;
       case CanonicalEventTypes.providerInstanceTest:
         await emitEnvelope(
           await _providerHandler.buildInstanceTestEnvelope(event),

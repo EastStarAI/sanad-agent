@@ -35,6 +35,10 @@ class ProviderInstanceRepository {
   @visibleForTesting
   ProviderInstanceRepository.fromDatabase(this._db);
 
+  /// The shared agent-state connection, so sibling provider tables
+  /// (`provider_capability_settings`) are read through the same owner.
+  Database get db => _db;
+
   // ── Instance CRUD ───────────────────────────────────────────────────────
 
   void createInstance(ProviderInstance instance) {
@@ -168,7 +172,7 @@ class ProviderInstanceRepository {
   /// DB level even if a writer bypasses this method.
   /// Throws [StateError] if [id] does not exist.
   void setDefault(String id) {
-    SqliteTransaction.runVoid(_db, () {
+    SqliteTransaction.joinOrRun<void>(_db, () {
       final exists = _db.select(
         'SELECT 1 FROM provider_instances WHERE id = ? LIMIT 1',
         [id],
@@ -187,10 +191,12 @@ class ProviderInstanceRepository {
   /// Clears the default flag for every instance (used when the default is
   /// removed without a replacement).
   void clearDefault() {
-    _db.execute(
-      'UPDATE provider_instances SET is_default = 0, updated_at = ?',
-      [DateTime.now().toIso8601String()],
-    );
+    SqliteTransaction.joinOrRun<void>(_db, () {
+      _db.execute(
+        'UPDATE provider_instances SET is_default = 0, updated_at = ?',
+        [DateTime.now().toIso8601String()],
+      );
+    });
   }
 
   void delete(String id) {

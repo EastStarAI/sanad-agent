@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sanad_agent/infrastructure/stt/dictation_cloud.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_control.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_session.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_status.dart';
@@ -63,6 +64,13 @@ class _FakeHost implements DictationControlHost {
     return {'ready': false, 'install': ?control?.installPayload};
   }
 
+  final List<String> deletes = <String>[];
+
+  @override
+  Future<void> deleteModel(String modelId) async {
+    deletes.add(modelId);
+  }
+
   @override
   Future<void> install(
     String modelId, {
@@ -87,6 +95,16 @@ class _FakeHost implements DictationControlHost {
 
   @override
   Future<void> selectModel(String modelId) async {}
+
+  @override
+  Future<void> selectCloudTranscriptionSource({
+    required String providerId,
+    CloudDictationMode mode = CloudDictationMode.batch,
+    String? language,
+  }) async {}
+
+  @override
+  Future<void> selectInternalTranscriptionSource() async {}
 
   @override
   bool prepareNativeRuntime() => false;
@@ -430,4 +448,39 @@ void main() {
       'bytes_per_second': 5,
     });
   });
+  test('deleteModel asks the host and answers with a fresh status', () async {
+    final host = _FakeHost();
+    final control = DictationControl(host);
+    host.control = control;
+    final log = _ChannelLog();
+
+    await control.handle(
+      const DictationMessage(DictationCommand.deleteModel, {
+        'model_id': 'other-model',
+      }),
+      owner: Object(),
+      emit: log.emit,
+    );
+
+    expect(host.deletes, ['other-model']);
+    expect(log.names, contains('stt_status'));
+    expect(log.of('dictation_error'), isEmpty);
+  });
+
+  test('deleteModel without a model id is refused without deleting', () async {
+    final host = _FakeHost();
+    final control = DictationControl(host);
+    host.control = control;
+    final log = _ChannelLog();
+
+    await control.handle(
+      const DictationMessage(DictationCommand.deleteModel, {}),
+      owner: Object(),
+      emit: log.emit,
+    );
+
+    expect(host.deletes, isEmpty);
+    expect(log.of('dictation_error').single['code'], 'invalid_request');
+  });
+
 }

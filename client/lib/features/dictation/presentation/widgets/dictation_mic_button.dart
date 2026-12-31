@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/controllers/sla
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
+import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/dictation/presentation/utils/dictation_insertion.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -38,6 +39,7 @@ class DictationMicButton extends StatefulWidget {
     this.focusNode,
     this.dimTextColor,
     this.sessionLimit = const Duration(minutes: 5),
+    this.recordingLook = true,
   });
 
   final SlashCommandTextController chatController;
@@ -48,6 +50,10 @@ class DictationMicButton extends StatefulWidget {
   final FocusNode? focusNode;
   final Color? dimTextColor;
   final Duration sessionLimit;
+
+  /// False for the first half of the visual mode change: the state already
+  /// records, while the row still shows the mic before the red Stop swap.
+  final bool recordingLook;
 
   @override
   State<DictationMicButton> createState() => _DictationMicButtonState();
@@ -102,8 +108,25 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   /// Replays a write that was deferred while the IME composition was live.
   void _onControllerChanged() {
     if (_insertion.hasPending && !widget.chatController.value.composing.isValid) {
-      _insertion.flushPending(widget.chatController);
+      _insertion.flushPending(widget.chatController, reduceMotion: _reduceMotion());
+      _transferWordFade();
     }
+  }
+
+  bool _reduceMotion() =>
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+      WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+
+  /// Hands the last dictation write’s fade to the composer controller.
+  void _transferWordFade() {
+    final fade = _insertion.takePendingWordFade();
+    if (fade == null) return;
+    widget.chatController.noteDictationWordFade(
+      start: fade.start,
+      end: fade.end,
+      bornAt: fade.bornAt,
+      reduceMotion: fade.reduceMotion,
+    );
   }
 
   /// One first-use sheet per session-ending refusal, not one per rebuild.
@@ -120,6 +143,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // Cancel/discard is one step: the whole session range leaves the
       // composer, and user edits outside it are untouched.
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     } else {
       // `previous` is what this session already wrote: if the range was lost,
       // the new text replaces it instead of being appended to it.
@@ -127,7 +151,9 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         widget.chatController,
         text,
         previous: previous,
+        reduceMotion: _reduceMotion(),
       );
+      _transferWordFade();
     }
   }
 
@@ -143,6 +169,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   void _settle(DictationState state) {
     if (state.discardText) {
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     }
   }
 
@@ -153,6 +180,10 @@ class _DictationMicButtonState extends State<DictationMicButton> {
     switch (state.status) {
       case DictationStatus.idle:
         _forgetAnnouncement();
+        // The source visible before this press: a refresh below may publish
+        // a different one, and a press never starts a cloud source the user
+        // had not seen when they pressed.
+        final seenAtPress = cubit.state.model.source;
         // One press starts recording when a model is ready; the sheet only
         // appears when there is nothing to record with (or on long press).
         final model = cubit.state.model;
@@ -167,6 +198,15 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           // restarted since the composer last asked.
           await cubit.refreshStatus(device);
           if (!mounted) return;
+          final refreshed = cubit.state.model.source;
+          if (refreshed != null &&
+              refreshed.isCloud &&
+              (seenAtPress == null ||
+                  !seenAtPress.isCloud ||
+                  seenAtPress.providerId != refreshed.providerId)) {
+            cubit.refuseUnseenSourceChange();
+            return;
+          }
         }
         final ready = cubit.state.model.isReady && cubit.state.model.blockedReason == null;
         // `selected` is the daemon's own last answer (`stt_status`, or the model
@@ -185,12 +225,12 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         _insertion.begin(widget.chatController);
         await cubit.start(device);
       case DictationStatus.listening:
+      case DictationStatus.preparing:
         await cubit.stop();
         if (!AppPlatform.isMobile) {
           if (!mounted) return;
           widget.focusNode?.requestFocus();
         }
-      case DictationStatus.preparing:
       case DictationStatus.finalizing:
         break;
     }
@@ -208,11 +248,19 @@ class _DictationMicButtonState extends State<DictationMicButton> {
 
   void _announce(DictationState state) {
     final code = state.errorCode;
-    if (code == null || code == _announcedCode) return;
+    if (code == null) return;
+    // A second source change before any take must speak again even though
+    // the code is unchanged: the latch keys on the destination it named.
+    final source = state.model.source;
+    final latchKey = code == 'source_changed'
+        ? '$code|${source?.source}|${source?.providerId}|${state.model.selectedModelId}'
+        : code;
+    if (latchKey == _announcedCode) return;
     final l10n = AppLocalizations.of(context)!;
     final message = switch (code) {
       'no_speech' => l10n.dictationNoSpeechDetected,
       'session_limit' => l10n.dictationLimitReached,
+      'audio_overflow' => l10n.dictationAudioOverflow,
       'microphone_denied' => l10n.dictationMicrophoneDenied,
       'dictation_busy' => l10n.dictationBusy,
       'native_runtime_preparing' => l10n.dictationRuntimePreparing,
@@ -239,13 +287,27 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // same refusal.
       'engine_load_failed' => l10n.dictationEngineLoadFailed,
       'storage_full' => l10n.dictationStorageFull,
+      // Cloud-source causes (card 801): one sentence per cause; the rest
+      // keep the general failure text below.
+      'auth_refused' => l10n.dictationSourceAuthRefused,
+      'missing_key' => l10n.dictationSourceMissingKey,
+      'quota_exceeded' => l10n.dictationSourceQuotaExceeded,
+      'offline' => l10n.dictationSourceOffline,
+      'timeout' => l10n.dictationSourceTimeout,
+      'provider_unavailable' => l10n.dictationSourceUnavailable,
+      'source_not_found' => l10n.dictationSourceNotFound,
+      'source_changed' => l10n.dictationSourceChanged(
+        dictationSourceDisplayName(l10n, state.model),
+      ),
+      'source_invalid' || 'source_unreadable' => l10n.dictationSourceInvalid,
       'audio_gap' => l10n.dictationFailedGeneric,
+      'load_timeout' => l10n.dictationFailedGeneric,
       'prepare_unavailable' => l10n.dictationFailedGeneric,
       // Unknown refusals are still a refusal: one localized generic notice, never
       // the raw daemon code. Lifecycle/preparing/ready states stay inline.
       _ => l10n.dictationFailedGeneric,
     };
-    _announcedCode = code;
+    _announcedCode = latchKey;
     _logger.info('dictation announce code=$code');
     // A notice, not a blocking bar: the toast surface is the app-wide feedback
     // owner, so dictation never pushes a SnackBar over the composer.
@@ -288,7 +350,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           _syncText(state);
         }
         if (!AppPlatform.isMobile) {
-          if (state.status == DictationStatus.listening) {
+          if (state.isRecording) {
             widget.focusNode?.unfocus();
           }
           if (state.status == DictationStatus.idle) {
@@ -300,13 +362,15 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       },
       builder: (context, state) {
         final isActive = state.isActive;
-        final isBusy = state.status == DictationStatus.preparing || state.status == DictationStatus.finalizing;
+        final isBusy = state.status == DictationStatus.finalizing;
         final notReady = !state.model.isReady || state.model.blockedReason != null;
         final heldByPeer = !isActive && state.model.busy;
-        if (state.status == DictationStatus.listening) {
+        if (state.isRecording && widget.recordingLook) {
           // The session control IS the product's stop control: the same widget
-          // the conversation composer uses, so the two cannot drift apart. Only
-          // the key and the action belong to dictation.
+          // the conversation composer uses to stop a reply, so the two cannot
+          // drift apart. Capture opens at the press, so it is a Stop at once;
+          // the recording surface carries the loading mark until the recognizer
+          // is ready.
           return StopActionButton(
             buttonKey: const Key('dictation_mic_btn'),
             tooltip: l10n.dictationStopTooltip,
@@ -314,19 +378,21 @@ class _DictationMicButtonState extends State<DictationMicButton> {
             onLongPress: widget.device == null ? null : () => _openSheet(state),
           );
         }
-        final color = isActive
-            ? Theme.of(context).colorScheme.error
+        final scheme = Theme.of(context).colorScheme;
+        final errorLook = isActive && widget.recordingLook;
+        final color = errorLook
+            ? scheme.error
             : notReady
-            ? Theme.of(context).colorScheme.onSurfaceVariant
-            : Theme.of(context).colorScheme.primary;
+            ? scheme.onSurfaceVariant
+            : scheme.primary;
+        final iconColor = errorLook ? color : Color.lerp(color, scheme.onSurface, 0.5)!;
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              // Same footprint as the send button; the composer row keeps one
-              // rhythm and the icon stays 20 px inside it.
-              width: 32,
-              height: 32,
+              // 36 pt circle matching the send control (design `mic()`).
+              width: 36,
+              height: 36,
               child: Tooltip(
                 // Two lines on purpose: the actions differ, and one long line
                 // reads as a sentence the user has to parse instead of a hint.
@@ -344,11 +410,12 @@ class _DictationMicButtonState extends State<DictationMicButton> {
                   key: const Key('dictation_mic_btn'),
                   onPressed: widget.device == null ? null : () => _onPressed(state),
                   onLongPress: widget.device == null ? null : () => _openSheet(state),
+                  constraints: const BoxConstraints.tightFor(width: 36, height: 36),
                   style: IconButton.styleFrom(
-                    backgroundColor: isActive ? color.withValues(alpha: 0.12) : color.withValues(alpha: 0.08),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    backgroundColor: errorLook
+                        ? color.withValues(alpha: 0.12)
+                        : color.withValues(alpha: 0.15),
+                    shape: const CircleBorder(),
                     padding: EdgeInsets.zero,
                   ),
                   icon: isBusy
@@ -359,8 +426,8 @@ class _DictationMicButtonState extends State<DictationMicButton> {
                         )
                       : Icon(
                           Symbols.mic,
-                          size: 18,
-                          color: widget.dimTextColor ?? color,
+                          size: 20,
+                          color: iconColor,
                         ),
                 ),
               ),

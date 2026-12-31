@@ -7,8 +7,10 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/model_metadata.dart';
 import 'package:sanad_agent/core/provider_runtime/local_provider_routes.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 
@@ -84,10 +86,19 @@ class ModelsCommand extends SanadCommand {
           ? catalog
           : _filterByModel(catalog, modelQuery);
       if (filteredCatalog == null) {
-        stderrSink.writeln(
-          'Error: --model "$modelQuery" is not in the cached catalog for '
-          '${catalog.map((entry) => entry.instance.templateId).join(', ')}.',
-        );
+        final nonChat = _findNonChatMatch(catalog, modelQuery);
+        if (nonChat != null) {
+          stderrSink.writeln(
+            'Error: --model "$modelQuery" is '
+            '${nonChat.kind} for ${nonChat.instance.displayName}, '
+            'not a chat model.',
+          );
+        } else {
+          stderrSink.writeln(
+            'Error: --model "$modelQuery" is not in the cached catalog for '
+            '${catalog.map((entry) => entry.instance.templateId).join(', ')}.',
+          );
+        }
         return 2;
       }
 
@@ -153,18 +164,23 @@ class ModelsCommand extends SanadCommand {
     }
   }
 
-  /// Keeps only providers whose cached catalog contains [modelQuery].
+  /// Keeps only providers whose cached catalog offers [modelQuery] for chat.
   ///
-  /// Returns `null` when no provider serves that model.
+  /// Both ids are compared after instance-local normalization. Returns `null`
+  /// when no provider offers that model.
   List<_ProviderCatalog>? _filterByModel(
     List<_ProviderCatalog> catalog,
     String modelQuery,
   ) {
-    final needle = modelQuery.toLowerCase();
     final matches = <_ProviderCatalog>[];
     for (final entry in catalog) {
+      final needle = _normalizeId(entry.instance, modelQuery).toLowerCase();
       final models = entry.models
-          .where((model) => model.value.toLowerCase() == needle)
+          .where(
+            (model) =>
+                _normalizeId(entry.instance, model.value).toLowerCase() ==
+                needle,
+          )
           .toList(growable: false);
       if (models.isNotEmpty) {
         matches.add(
@@ -173,12 +189,46 @@ class ModelsCommand extends SanadCommand {
             models: models,
             source: entry.source,
             fetchedAt: entry.fetchedAt,
+            rawModels: entry.rawModels,
           ),
         );
       }
     }
     return matches.isEmpty ? null : matches;
   }
+
+  /// Finds a cached entry that matches [modelQuery] after normalization but is
+  /// not a chat choice, so `--model` can say what it is (Plan 746a).
+  ({ProviderInstance instance, String kind})? _findNonChatMatch(
+    List<_ProviderCatalog> catalog,
+    String modelQuery,
+  ) {
+    for (final entry in catalog) {
+      final needle = _normalizeId(entry.instance, modelQuery).toLowerCase();
+      for (final raw in entry.rawModels) {
+        if (raw is! Map) continue;
+        final rawId = (raw['value'] ?? raw['id'] ?? raw['name'] ?? '')
+            .toString();
+        if (rawId.trim().isEmpty) continue;
+        if (_normalizeId(entry.instance, rawId).toLowerCase() != needle) {
+          continue;
+        }
+        final kind = ProviderAbility.nonChatKindOf(raw);
+        if (kind != null) {
+          return (instance: entry.instance, kind: kind);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// One instance-local normalized model id.
+  String _normalizeId(ProviderInstance instance, String rawModelId) =>
+      ProviderModelId.normalize(
+        templateId: instance.templateId,
+        protocol: instance.protocol,
+        rawModelId: rawModelId,
+      );
 
   _ProviderCatalog _buildCatalog(
     ProviderInstanceRepository repo,
@@ -195,11 +245,15 @@ class ModelsCommand extends SanadCommand {
       return _ProviderCatalog(
         instance: instance,
         models: [
+          // Plan 746a: the one shared chat-choice rule decides what is offered;
+          // a saved route is never erased or refused.
           for (final raw in rawModels)
-            _ModelEntry.fromRaw(raw, instance, policy),
+            if (ProviderAbility.mayOfferForChat(raw))
+              _ModelEntry.fromRaw(raw, instance, policy),
         ],
         source: cache?['source']?.toString(),
         fetchedAt: cache?['fetched_at']?.toString(),
+        rawModels: rawModels,
       );
     }
 
@@ -230,7 +284,11 @@ class ModelsCommand extends SanadCommand {
       stdoutSink.writeln('  Default Model: $defaultModel');
     }
     if (entry.models.isEmpty) {
-      stdoutSink.writeln('  Available Models: none cached');
+      stdoutSink.writeln(
+        entry.rawModels.isEmpty
+            ? '  Available Models: none cached'
+            : '  Available Models: no chat choices',
+      );
       return;
     }
     stdoutSink.writeln('  Available Models (${entry.models.length}):');
@@ -317,11 +375,16 @@ class _ProviderCatalog {
   final String? source;
   final String? fetchedAt;
 
+  /// The raw cached entries this catalog was built from, so a filtered-out
+  /// entry can still be named when `--model` asks about it.
+  final List<dynamic> rawModels;
+
   const _ProviderCatalog({
     required this.instance,
     required this.models,
     this.source,
     this.fetchedAt,
+    this.rawModels = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -377,7 +440,9 @@ class _ModelEntry {
         value: value,
         label: label == value ? '' : label,
         supportsReasoning: raw['supports_reasoning'] == true,
-        isDefault: value == instance.defaultModel,
+        isDefault:
+            _normalize(instance, value) ==
+            _normalize(instance, instance.defaultModel ?? ''),
         thinkingControl: _parseThinkingControl(raw['thinking_control']),
         contextWindow: _resolveContextWindow(raw, value, instance, policy),
       );
@@ -387,10 +452,20 @@ class _ModelEntry {
       value: value,
       label: '',
       supportsReasoning: false,
-      isDefault: value == instance.defaultModel,
+      isDefault:
+          _normalize(instance, value) ==
+          _normalize(instance, instance.defaultModel ?? ''),
       contextWindow: _resolveContextWindow(const {}, value, instance, policy),
     );
   }
+
+  /// One instance-local normalized model id for comparison.
+  static String _normalize(ProviderInstance instance, String rawModelId) =>
+      ProviderModelId.normalize(
+        templateId: instance.templateId,
+        protocol: instance.protocol,
+        rawModelId: rawModelId,
+      );
 
   /// The resolved window for one cached row.
   ///

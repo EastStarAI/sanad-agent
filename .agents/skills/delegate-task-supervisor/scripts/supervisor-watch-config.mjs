@@ -22,7 +22,8 @@ export const DEFAULT_IDLE_MIN = 30;
 const CONFIG_NAME = 'watch.json';
 const OWNER_DIR = 'delegate-task-supervisor';
 const HOOK_KEYS = ['health', 'after', 'work'];
-const KNOWN_KEYS = new Set(['version', 'run', 'cursor', 'external', 'runningCards', 'idleMin', ...HOOK_KEYS]);
+const KNOWN_KEYS = new Set(['version', 'run', 'cursor', 'external', 'runningCards', 'idleMin', 'gatherSec', ...HOOK_KEYS]);
+const MAX_GATHER_SEC = 3600;
 
 export function watchConfigPath({ configDir = configRoot() } = {}) {
   return join(configDir, OWNER_DIR, CONFIG_NAME);
@@ -81,7 +82,7 @@ function readConfigFile(path) {
   for (const key of Object.keys(value)) {
     if (!KNOWN_KEYS.has(key)) throw new Error(`unknown watch config key "${key}" in ${path}`);
   }
-  const config = { runs: [], external: [], runningCards: null, cursor: null, idleMin: null, hooks: {} };
+  const config = { runs: [], external: [], runningCards: null, cursor: null, idleMin: null, gatherSec: null, hooks: {} };
   if (value.run != null) config.runs = pathList(value.run, 'watch config run');
   if (value.cursor != null) config.cursor = absolute(value.cursor, 'watch config cursor');
   if (value.external != null) config.external = commandList(value.external, 'watch config external');
@@ -90,6 +91,15 @@ function readConfigFile(path) {
     const idle = Number(value.idleMin);
     if (!Number.isFinite(idle) || idle <= 0) throw new Error('watch config idleMin must be a positive number');
     config.idleMin = idle;
+  }
+  if (value.gatherSec != null) {
+    // A JSON number from 0 to 3600 only: a string, boolean, or array is not a
+    // duration, and the converted milliseconds stay a safe integer.
+    const gather = value.gatherSec;
+    if (typeof gather !== 'number' || !Number.isFinite(gather) || gather < 0 || gather > MAX_GATHER_SEC) {
+      throw new Error(`watch config gatherSec must be a number from 0 to ${MAX_GATHER_SEC}`);
+    }
+    config.gatherSec = gather;
   }
   for (const key of HOOK_KEYS) {
     if (value[key] == null) continue;
@@ -101,7 +111,7 @@ function readConfigFile(path) {
 
 export function readWatchConfig({ configDir = configRoot() } = {}) {
   const path = watchConfigPath({ configDir });
-  if (!existsSync(path)) return { loaded: false, path, runs: [], external: [], runningCards: null, cursor: null, idleMin: null, hooks: {} };
+  if (!existsSync(path)) return { loaded: false, path, runs: [], external: [], runningCards: null, cursor: null, idleMin: null, gatherSec: null, hooks: {} };
   return { loaded: true, path, ...readConfigFile(path) };
 }
 
@@ -148,6 +158,7 @@ export function loadWatchSettings({ configDir = configRoot(), options = {} } = {
       ? resolve(options['running-cards'])
       : (config.runningCards ?? (runDirs.length ? join(runDirs[0], 'running-cards.txt') : null)),
     idleMs: idleMsFrom(options['idle-min'] ?? config.idleMin),
+    gatherMs: Math.round((config.gatherSec ?? 0) * 1000),
     hooks: { ...config.hooks },
   };
 }

@@ -1,0 +1,126 @@
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
+
+/// Reads and publishes whole provider snapshots. Every publication carries all
+/// three server views or fails without emitting a partial snapshot (plan 97g).
+class ProviderSetupSnapshotCoordinator {
+  ProviderSetupSnapshotCoordinator({
+    required ProviderSetupClient client,
+    required DeviceConfig? agent,
+    required ProviderSetupState Function() readState,
+    required void Function(ProviderSetupState) emit,
+    required void Function() stopPolling,
+    required void Function() invalidateModelSelection,
+  }) : _client = client,
+       _agent = agent,
+       _readState = readState,
+       _emit = emit,
+       _stopPolling = stopPolling,
+       _invalidateModelSelection = invalidateModelSelection;
+
+  final ProviderSetupClient _client;
+  final DeviceConfig? _agent;
+  final ProviderSetupState Function() _readState;
+  final void Function(ProviderSetupState) _emit;
+  final void Function() _stopPolling;
+  final void Function() _invalidateModelSelection;
+
+  void backToPicker() {
+    _stopPolling();
+    _invalidateModelSelection();
+    _emit(
+      _readState().copyWith(
+        status: ProviderSetupStatus.picker,
+        selectedTemplate: null,
+        selectedInstance: null,
+        provisionalInstanceId: null,
+        provisionalDeleteFailed: false,
+        modelOptions: null,
+        selectedModel: null,
+        authSession: null,
+        authPollStatus: null,
+        testResult: null,
+        error: null,
+      ),
+    );
+  }
+
+  Future<bool> checkReadiness() async {
+    try {
+      final readiness = await _client.runtimeCheck(agent: _agent);
+      _emit(_readState().copyWith(readiness: readiness));
+      return readiness.runtimeReady;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> cancelAuthSession(String? sessionId) async {
+    if (sessionId == null) return;
+    try {
+      await _client.authCancel(sessionId: sessionId, agent: _agent);
+    } catch (_) {}
+  }
+
+  Future<void> backToProviderDetails() async {
+    _stopPolling();
+    _invalidateModelSelection();
+    await cancelAuthSession(_readState().authSession?.sessionId);
+    _emit(
+      _readState().copyWith(
+        status: ProviderSetupStatus.instanceForm,
+        modelOptions: null,
+        selectedModel: null,
+        authSession: null,
+        authPollStatus: null,
+        error: null,
+      ),
+    );
+  }
+
+  Future<ProviderSnapshot> load() async {
+    final (templates, instances, readiness) = await (
+      _client.listTemplates(agent: _agent),
+      _client.listInstances(agent: _agent),
+      _client.runtimeCheck(agent: _agent),
+    ).wait;
+    return ProviderSnapshot(
+      templates: templates,
+      instances: instances,
+      readiness: readiness,
+    );
+  }
+
+  void emitSnapshot({
+    required List<ProviderTemplateDto> templates,
+    required List<ProviderInstanceDto> instances,
+    required ProviderReadinessDto readiness,
+    required ProviderSetupStatus status,
+    String? error,
+  }) {
+    _emit(
+      _readState().copyWith(
+        status: status,
+        templates: templates,
+        instances: instances,
+        activeProvider: readiness.activeProvider,
+        activeModel: readiness.activeModel,
+        readiness: readiness,
+        selectedTemplate: null,
+        selectedInstance: null,
+        provisionalInstanceId: null,
+        authSession: null,
+        authPollStatus: null,
+        operation: null,
+        loadingMessage: null,
+        modelDiscoveryStatus: ModelDiscoveryStatus.idle,
+        modelDiscoveryError: null,
+        error: error,
+      ),
+    );
+  }
+}

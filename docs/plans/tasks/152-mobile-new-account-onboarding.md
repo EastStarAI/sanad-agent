@@ -143,5 +143,5 @@ at 569 px inside a 338 px viewport) and are covered by
 2. `OnboardingSetupScreen._checkProviderReadiness` still routes Home without the
    top-route guard; the desktop local-gateway path can steal a pushed
    `/devices/add` page the same way.
-3. `ConversationBottomActions` has no product call site but four test usages;
-   delete it and retarget those tests in a separate cleanup.
+3. Completed in card 803: removed the unused bottom-actions widget and moved
+   its four model-route and provider-catalog checks to the live composer surfaces.

@@ -6,6 +6,7 @@ import 'package:logging/logging.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/provider_admission_wait.dart';
 import 'provider_instance.dart';
+import 'provider_ability_service.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
 import 'provider_rate_limiter.dart';
@@ -116,6 +117,11 @@ class RuntimeRecoveryService {
   /// Owns the cancelable retry wait and the restored auto-resume timers.
   late final RecoveryResumeScheduler _scheduler;
 
+  /// Plan 746a: failover skips a chat-off instance (never rerouted into chat).
+  late final ProviderAbilityService _abilities =
+      _abilityServiceOverride ?? ProviderAbilityService(_repo);
+  final ProviderAbilityService? _abilityServiceOverride;
+
   RuntimeRecoveryService(
     this._repo,
     this._limiter, {
@@ -124,9 +130,11 @@ class RuntimeRecoveryService {
     Random? random,
     DateTime Function()? now,
     Timer Function(Duration, void Function())? scheduleTimer,
+    ProviderAbilityService? abilityService,
   }) : _random = random ?? Random(),
        _now = now ?? DateTime.now,
-       _scheduleTimer = scheduleTimer ?? Timer.new {
+       _scheduleTimer = scheduleTimer ?? Timer.new,
+       _abilityServiceOverride = abilityService {
     _publisher.attachSink(noticeSink);
     _scheduler = RecoveryResumeScheduler(
       now: _now,
@@ -736,6 +744,7 @@ class RuntimeRecoveryService {
       if (excludedInstanceIds.contains(i.id)) return false;
       if (i.status != InstanceStatus.ready) return false;
       if (!i.allowAutoFailover) return false;
+      if (!_abilities.chatEnabled(i.id)) return false;
       return true;
     }).toList();
 

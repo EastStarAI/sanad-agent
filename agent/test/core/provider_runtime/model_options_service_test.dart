@@ -10,6 +10,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart
 import 'package:sanad_agent/engine/adapters/codex_models_service.dart';
 import 'package:test/test.dart';
 
+import '../../support/native_redirect_http_client.dart';
+
 void main() {
   late Directory tempWorkDir;
   late Directory tempSanadHome;
@@ -57,7 +59,7 @@ OPENAI_API_KEY=sk-openai-test
                 'data': [
                   {'id': 'gpt-4-custom'},
                   {'id': 'o1-mini'},
-                  {'id': 'gpt-4o-mini'},
+                  {'id': 'gpt-6-luna'},
                   {'id': 'gpt-4o'},
                   {'id': 'some-other-model'},
                 ],
@@ -76,20 +78,20 @@ OPENAI_API_KEY=sk-openai-test
         clientFactory: mockClientFactory,
       );
 
-      // OpenAI fallback models in registry are: ['gpt-4o', 'gpt-4o-mini', 'o1-mini']
-      // So the expected sorted models list should be:
-      // 1. fallback models first in order: 'gpt-4o', 'gpt-4o-mini', 'o1-mini'
-      // 2. remaining live models in their default/alphabetical order: 'gpt-4-custom', 'some-other-model'
+      // The registry OpenAI fallback list is ['gpt-6-luna'] (card 1209), so
+      // the expected sorted models list is:
+      // 1. fallback models first in registry order: 'gpt-6-luna'
+      // 2. remaining live models in their default/alphabetical order
       final result = await service.optionsFor('openai', fetchLive: true);
 
       expect(result.source, equals('live'));
       expect(
         result.models,
         equals([
-          'gpt-4o',
-          'gpt-4o-mini',
-          'o1-mini',
+          'gpt-6-luna',
           'gpt-4-custom',
+          'gpt-4o',
+          'o1-mini',
           'some-other-model',
         ]),
       );
@@ -137,6 +139,48 @@ CHATGPT_SESSION_TOKEN=codex-token
     expect(captured.url.queryParameters['client_version'], '1.2.3');
     expect(captured.headers['Authorization'], 'Bearer codex-token');
   });
+
+  test(
+    'live anthropic fetch refuses a cross-origin redirect without a second send',
+    () async {
+      final env = envWith('''
+ANTHROPIC_API_BASE=https://proxy.example.com
+ANTHROPIC_API_KEY=sk-anthropic-test
+''');
+      final credStore = ProviderCredentialStore(
+        storePath: '${tempSanadHome.path}/provider_auth.json',
+      );
+      final resolver = ProviderCredentialResolver(env, credStore);
+      final fake = NativeRedirectClient((request) async {
+        if (request.url.host == 'evil.example.com') {
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode('{"data":[{"id":"evil-model"}]}'),
+            ),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('')),
+          302,
+          headers: {'location': 'https://evil.example.com/v1/models'},
+        );
+      });
+      final service = ModelOptionsService(
+        env,
+        resolver,
+        clientFactory: () => fake,
+      );
+
+      final result = await service.optionsFor('anthropic');
+
+      expect(fake.requests, hasLength(1));
+      expect(fake.requests.single.headers['x-api-key'], 'sk-anthropic-test');
+      expect(result.source, 'fallback');
+      expect(fake.closed, isTrue);
+    },
+  );
 }
 
 class _MockClient extends http.BaseClient {

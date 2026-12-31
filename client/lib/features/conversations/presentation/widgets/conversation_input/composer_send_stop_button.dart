@@ -34,6 +34,10 @@ class ComposerSendStopButton extends StatelessWidget {
   final VoidCallback? onStop;
   final Color dimTextColor;
 
+  /// Whether the dictation look has passed its midpoint (design swaps the
+  /// idle and recording trailing looks at half progress).
+  final bool dictationLook;
+
   const ComposerSendStopButton({
     required this.agentSlice,
     required this.inputSlice,
@@ -42,6 +46,7 @@ class ComposerSendStopButton extends StatelessWidget {
     required this.onSendAttempt,
     required this.onStop,
     required this.dimTextColor,
+    this.dictationLook = true,
   });
 
   /// Sends the draft, but never an empty one.
@@ -133,18 +138,18 @@ class ComposerSendStopButton extends StatelessWidget {
       // The transcript is being decoded. A spinner that also stops: pressing it
       // abandons the automatic send while keeping whatever text arrives.
       return SizedBox(
-        width: 32,
-        height: 32,
+        width: 36,
+        height: 36,
         child: Tooltip(
           message:
               AppLocalizations.of(context)?.dictationAwaitingTranscriptTooltip ??
               AppLocalizations.of(context)!.pressToStop,
           child: Material(
             color: Theme.of(context).colorScheme.onSurface,
-            borderRadius: BorderRadius.circular(8),
+            shape: const CircleBorder(),
             child: InkWell(
               key: const Key('send_message_waiting_dictation'),
-              borderRadius: BorderRadius.circular(8),
+              customBorder: const CircleBorder(),
               onTap: () => readDictationCubit(context)?.cancelPendingSend(),
               child: const Center(
                 child: SizedBox(
@@ -178,16 +183,17 @@ class ComposerSendStopButton extends StatelessWidget {
 
     if (inputSlice.isAwaitingMessageAcceptance) {
       return SizedBox(
-        width: 32,
-        height: 32,
+        width: 36,
+        height: 36,
         child: IconButton(
           key: const Key('send_message_acceptance_indicator'),
           tooltip: AppLocalizations.of(context)!.waitingForAcceptance,
           onPressed: null,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
           style: IconButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.onSurface,
             disabledBackgroundColor: Theme.of(context).colorScheme.onSurface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            shape: const CircleBorder(),
             padding: EdgeInsets.zero,
           ),
           icon: const SizedBox(
@@ -252,26 +258,30 @@ class ComposerSendStopButton extends StatelessWidget {
       executing: executionSnapshot?.isExecuting == true,
       hasUnavailableAttachment: attachments.any((attachment) => attachment.isUnavailable),
     );
+    final visuallyEnabled = canSend && (!dictating || dictationLook);
     return SizedBox(
-      width: 32,
-      height: 32,
+      width: 36,
+      height: 36,
       child: Tooltip(
         message: hint,
         excludeFromSemantics: true,
         child: IconButton(
           key: const Key('send_message_btn'),
           onPressed: canSend ? () => _send(context, isDictating: dictating) : null,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
           style: IconButton.styleFrom(
-            backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
+            backgroundColor: visuallyEnabled
+                ? Theme.of(context).colorScheme.onSurface
+                : dimTextColor.withValues(alpha: 0.1),
             disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            shape: const CircleBorder(),
             padding: EdgeInsets.zero,
           ),
           icon: Icon(
             Icons.arrow_upward_rounded,
             semanticLabel: hint.replaceAll(_lineBreak, ', '),
-            size: 16,
-            color: canSend ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
+            size: 20,
+            color: visuallyEnabled ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
           ),
         ),
       ),

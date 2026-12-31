@@ -2,13 +2,14 @@
 // Read-only timing report for delegated work.
 //
 // `task` mode reads the supervisor run records (manifest.json, tasks.json,
-// events.jsonl, per-attempt result.json) and the test-queue job records of one
-// task pair and prints the D43 timing table. `calibrate` mode aggregates the
-// timing tables of finished task files.
+// events.jsonl, per-attempt result.json) and the shared test runner run records
+// of one task pair and prints the D43 timing table. `calibrate` mode aggregates
+// the timing tables of finished task files.
 //
 // It never writes to any input: no lock, no journal, no manifest update.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -19,8 +20,7 @@ const HELP = `Usage:
 task options:
   --run <dir>          Supervisor run directory (required)
   --task <id>          Task id in that run; repeat for a task pair (required)
-  --queue-dir <dir>    Test-queue state directory (default: <git-common-dir>/sanad-test-queue
-                       resolved from the current directory)
+  --runs-file <file>   Shared test runner records (default: $HOME/.sanad/dev/test-runner/runs.jsonl)
   --task-file <file>   Task file with the estimate and the Timing table (estimate vs actual)
   --workspace <dir>    Git checkout used for the actual line count (default: a recorded task workspace)
   --json               Print a machine-readable record instead of Markdown
@@ -83,11 +83,6 @@ const ACTIVE_STATES = new Set(['running', 'resumed', 'resuming']);
 // The journal records a transition and the manifest records an attempt start
 // independently, so their timestamps differ by a few milliseconds.
 const START_TOLERANCE_MS = 5000;
-// Coordinator verification and landing run after the final review, so a
-// same-branch test-queue job enqueued after the run window can still belong to
-// the task. The window is bounded so a later unrelated job of that branch is
-// never absorbed forever.
-const LANDING_WINDOW_MS = 6 * 60 * 60 * 1000;
 
 const ROLE_NAMES = {
   write: 'writer',
@@ -204,7 +199,7 @@ function parseArgs(argv) {
     mode: argv[0],
     run: null,
     tasks: [],
-    queueDir: null,
+    runsFile: null,
     taskFile: null,
     workspace: null,
     tasksDirs: [],
@@ -221,8 +216,8 @@ function parseArgs(argv) {
     } else if (arg === '--task') {
       options.tasks.push(argValue(argv, i, arg));
       i += 1;
-    } else if (arg === '--queue-dir') {
-      options.queueDir = argValue(argv, i, arg);
+    } else if (arg === '--runs-file') {
+      options.runsFile = argValue(argv, i, arg);
       i += 1;
     } else if (arg === '--task-file') {
       options.taskFile = argValue(argv, i, arg);
@@ -580,105 +575,140 @@ function taskRows(run, taskId) {
   return rows;
 }
 
-function resolveQueueDir(explicit) {
+function resolveRunsFile(explicit) {
   if (explicit) return explicit;
-  const common = git(process.cwd(), ['rev-parse', '--git-common-dir']);
-  return common ? path.join(path.resolve(process.cwd(), common), 'sanad-test-queue') : null;
+  const home = os.homedir();
+  return home ? path.join(home, '.sanad', 'dev', 'test-runner', 'runs.jsonl') : null;
 }
 
-function loadQueueJobs(queueDir) {
-  if (!queueDir || !fs.existsSync(queueDir)) return [];
-  const jobs = [];
-  const read = (dir) => {
-    if (!fs.existsSync(dir)) return;
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.json')) continue;
-      const job = readJson(path.join(dir, name));
-      if (job && job.id !== undefined) jobs.push(job);
+function canonicalPath(value) {
+  const absolute = path.resolve(String(value));
+  try {
+    return fs.realpathSync(absolute);
+  } catch {
+    return absolute;
+  }
+}
+
+function loadTestRuns(runsFile) {
+  if (!runsFile) return [];
+  const text = readText(runsFile);
+  if (text === null) return [];
+  const runs = [];
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let record;
+    try {
+      record = JSON.parse(trimmed);
+    } catch {
+      continue;
     }
-  };
-  read(path.join(queueDir, 'v2', 'jobs'));
-  read(path.join(queueDir, 'jobs'));
-  return jobs.sort((a, b) => Number(a.id) - Number(b.id));
+    if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+    runs.push(record);
+  }
+  return runs;
 }
 
-function queueRow(run, taskIds, queueDir) {
-  const jobs = loadQueueJobs(queueDir);
-  if (jobs.length === 0) {
-    return { role: 'test queue', model: '-', activeMs: null, waiting: [], note: 'no job records found' };
-  }  const branches = new Set();
+function queueRow(run, taskIds, runsFile) {
+  const runs = loadTestRuns(runsFile);
+  if (runs.length === 0) {
+    return {
+      role: 'test queue',
+      model: '-',
+      activeMs: null,
+      waiting: [],
+      count: 0,
+      slowestMs: null,
+      slowestTest: null,
+      note: 'no run records found',
+    };
+  }
+  const branches = new Set();
+  const worktrees = new Set();
   let windowStart = null;
   let windowEnd = null;
   for (const taskId of taskIds) {
     const entry = run.manifest.tasks?.[taskId];
     if (!entry) continue;
+    if (entry.workspace) worktrees.add(canonicalPath(entry.workspace));
     if (entry.workspace && fs.existsSync(entry.workspace)) {
       const branch = git(entry.workspace, ['rev-parse', '--abbrev-ref', 'HEAD']);
       if (branch && branch !== 'HEAD') branches.add(branch);
     }
+    const taskFinish = toMs(entry.finishedAt);
     for (const attempt of attemptList(entry)) {
       if (attempt.start === null) continue;
       windowStart = windowStart === null ? attempt.start : Math.min(windowStart, attempt.start);
-      const finish = attempt.finish ?? attempt.start;
+      const finish = attempt.finish ?? taskFinish ?? Date.now();
       windowEnd = windowEnd === null ? finish : Math.max(windowEnd, finish);
     }
   }
-  const branchKnown = branches.size > 0;
-  // Coordinator verification and landing checks run after the final review,
-  // so the window closes a bounded time after the run instead of exactly at
-  // the last attempt finish; only the first post-run job of the branch is the
-  // landing verification.
-  const landingEnd = windowEnd === null ? null : windowEnd + LANDING_WINDOW_MS;
   const matched = [];
-  let landingMatched = false;
-  for (const job of jobs) {
-    const enqueued = toMs(job.enqueued_at);
-    const started = toMs(job.started_at);
-    const finished = toMs(job.finished_at);
-    const jobStart = enqueued ?? started;
-    const jobEnd = finished ?? started ?? enqueued;
-    const overlaps =
-      windowStart !== null && jobStart !== null && jobEnd !== null && jobStart <= (windowEnd ?? jobEnd) && jobEnd >= windowStart;
-    if (branchKnown) {
-      // When the task branch is known it is the identity: a concurrent job on
-      // another branch and a stale job of the same branch from an earlier run
-      // are both out of scope. Time keeps the identity honest across runs.
-      if (!job.branch || !branches.has(job.branch)) continue;
-      if (!overlaps && jobStart !== null && jobEnd !== null && windowStart !== null) {
-        const landing = !landingMatched && landingEnd !== null && jobStart > windowEnd && jobStart <= landingEnd;
-        if (!landing) continue;
-        landingMatched = true;
-        matched.push({ job, basis: 'branch landing' });
-        continue;
-      }
-      matched.push({ job, basis: 'branch' });
-    } else if (overlaps) {
-      matched.push({ job, basis: 'time overlap (branch unknown)' });
+  for (const record of runs) {
+    const slot = toMs(record.ts_slot);
+    const started = toMs(record.ts_start);
+    const ended = toMs(record.ts_end);
+    const runStart = started ?? slot;
+    const runEnd = ended ?? slot;
+    if (runStart === null || runEnd === null) continue;
+    if (windowStart === null || windowEnd === null) continue;
+    const overlaps = runStart <= windowEnd && runEnd >= windowStart;
+    if (!overlaps) continue;
+    let basis = null;
+    // Branch identity wins when both sides know it; a record or task without a
+    // branch falls back to the canonical worktree.
+    if (branches.size > 0 && record.branch) {
+      if (branches.has(String(record.branch))) basis = 'branch';
+    } else if (worktrees.size > 0 && record.worktree) {
+      if (worktrees.has(canonicalPath(record.worktree))) basis = 'worktree';
+    } else if (branches.size === 0 && worktrees.size === 0) {
+      basis = 'time overlap (identity unknown)';
     }
+    if (basis) matched.push({ record, basis });
   }
   if (matched.length === 0) {
-    return { role: 'test queue', model: '-', activeMs: null, waiting: [], note: 'no matching job records' };
+    return {
+      role: 'test queue',
+      model: '-',
+      activeMs: null,
+      waiting: [],
+      count: 0,
+      slowestMs: null,
+      slowestTest: null,
+      note: 'no matching run records',
+    };
   }
-  let activeMs = 0;
+  let runningMs = 0;
   let waitMs = 0;
-  const ids = [];
+  let slowestMs = null;
+  let slowestTest = null;
   const bases = new Set();
-  for (const { job, basis } of matched) {
-    ids.push(`#${job.id}`);
+  for (const { record, basis } of matched) {
     bases.add(basis);
-    const started = toMs(job.started_at);
-    const finished = toMs(job.finished_at);
-    const enqueued = toMs(job.enqueued_at);
-    if (started !== null && finished !== null) activeMs += Math.max(0, finished - started);
-    if (started !== null && enqueued !== null) waitMs += Math.max(0, started - enqueued);
+    const duration = Number(record.duration_ms ?? 0);
+    const wait = Number(record.wait_ms ?? 0);
+    if (Number.isFinite(duration) && duration > 0) runningMs += duration;
+    if (Number.isFinite(wait) && wait > 0) waitMs += wait;
+    const name = typeof record.tests === 'string' && record.tests ? record.tests : '(unknown test)';
+    if (slowestMs === null || duration > slowestMs) {
+      slowestMs = duration;
+      slowestTest = name;
+    }
   }
+  const count = matched.length;
   const waiting = waitMs > 0 ? [{ reason: 'test-queue wait', ms: waitMs }] : [];
   return {
     role: 'test queue',
     model: '-',
-    activeMs,
+    activeMs: runningMs,
     waiting,
-    note: `job ${ids.join(', ')} (matched by ${[...bases].join(', ')})`,
+    count,
+    slowestMs,
+    slowestTest,
+    note:
+      `${count} ${count === 1 ? 'test' : 'tests'}, slowest ${formatMinutes(slowestMs)}m ` +
+      `(${slowestTest}); matched by ${[...bases].join(', ')}`,
   };
 }
 
@@ -838,7 +868,7 @@ function taskReport(options) {
   const run = loadRun(options.run);
   const rows = [];
   for (const taskId of options.tasks) rows.push(...taskRows(run, taskId));
-  rows.push(queueRow(run, options.tasks, resolveQueueDir(options.queueDir)));
+  rows.push(queueRow(run, options.tasks, resolveRunsFile(options.runsFile)));
 
   let estimates = { time: null, lines: null, weight: null, reestimateWeight: null, actualLines: null };
   if (options.taskFile) {
@@ -875,6 +905,11 @@ function taskReport(options) {
           routeChange: row.routeChange ?? null,
           activeMin: row.activeMs === null ? null : minutes(row.activeMs),
           waitingMin: minutes(row.waiting.reduce((total, wait) => total + wait.ms, 0)),
+          runningMs: row.activeMs === null ? 0 : Math.round(row.activeMs),
+          waitingMs: Math.round(row.waiting.reduce((total, wait) => total + wait.ms, 0)),
+          count: row.count ?? 0,
+          slowestMs: row.slowestMs ?? null,
+          slowestTest: row.slowestTest ?? null,
           waitReasons: [...new Set(row.waiting.map((wait) => wait.reason))].sort((a, b) => reasonRank(a) - reasonRank(b)),
           note: row.note,
         })),

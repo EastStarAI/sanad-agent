@@ -150,7 +150,9 @@ class ModelProviderResolver {
       final requestedProviderName = requestedProvider?.trim() ?? '';
       if (requestedProviderName.isNotEmpty) {
         final query = requestedProviderName.toLowerCase();
-        for (final inst in instances) {
+        // Review 1281 after-merge: chat choices only; a transcription-only
+        // connection stays in the `setup list` inventory, never here.
+        for (final inst in instances.where((i) => i.declaresChat)) {
           if (inst.displayName.toLowerCase() == query ||
               inst.templateId.toLowerCase() == query ||
               inst.id.toLowerCase() == query) {
@@ -160,6 +162,7 @@ class ModelProviderResolver {
         }
         if (targetProvider == null && !allowFallback) {
           final availableNames = instances
+              .where((i) => i.declaresChat)
               .map((i) => '"${i.displayName}"')
               .join(', ');
           return ModelProviderResolutionResult.failure(
@@ -169,7 +172,7 @@ class ModelProviderResolver {
         }
       } else {
         if (activeSessionProviderId != null) {
-          for (final inst in instances) {
+          for (final inst in instances.where((i) => i.declaresChat)) {
             if (inst.id == activeSessionProviderId) {
               targetProvider = inst;
               break;

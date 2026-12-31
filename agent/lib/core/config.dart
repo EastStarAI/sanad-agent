@@ -246,10 +246,6 @@ class Config {
     if (rawBaseUrl.contains('chatgpt.com') ||
         rawBaseUrl.contains('openai-codex')) {
       return 'openai-codex';
-    } else if (rawBaseUrl.contains('x.com') ||
-        rawBaseUrl.contains('grok-subscription') ||
-        rawBaseUrl.contains('xai-oauth')) {
-      return 'xai-oauth';
     } else if (rawBaseUrl.contains('anthropic') ||
         rawModel.startsWith('claude')) {
       return 'anthropic';

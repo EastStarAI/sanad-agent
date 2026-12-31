@@ -1,6 +1,8 @@
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/provider_runtime/local_provider_routes.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_resolver.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
@@ -106,6 +108,13 @@ class AgentRuntimeService {
   final ProviderRateLimiter? _rateLimiter;
   final RuntimeRecoveryService? _recoveryService;
 
+  /// Plan 746a: per-ability state. A chat-off instance is refused here — the
+  /// one funnel every route resolution passes through, so a pinned session
+  /// route or a default fails closed and is never silently rerouted.
+  late final ProviderAbilityService _abilities =
+      _abilityServiceOverride ?? ProviderAbilityService(_instanceRepo);
+  final ProviderAbilityService? _abilityServiceOverride;
+
   /// Optional adapter factory. Tests that prove provider admission wiring
   /// supply a counting adapter here instead of building a real HTTP client.
   final LLMAdapter Function(RouteSignature signature)? adapterFactory;
@@ -119,16 +128,42 @@ class AgentRuntimeService {
     ProviderRateLimiter? rateLimiter,
     RuntimeRecoveryService? recoveryService,
     this.adapterFactory,
+    ProviderAbilityService? abilityService,
   }) : _modelsDevService = modelsDevService,
        _credentialResolver = credentialResolver,
        _credService = credService,
        _rateLimiter = rateLimiter,
-       _recoveryService = recoveryService;
+       _recoveryService = recoveryService,
+       _abilityServiceOverride = abilityService;
   ProviderCredentialService? get credentialService => _credService;
 
   /// Resolves the signature for a given provider instance (by UUID) and model.
   /// Fails closed with a clear error — no fallback to legacy env vars (Plan 29 §3.10).
-  RouteSignature resolveSignature({String? providerId, String? modelId}) {
+  /// Resolves the route signature for [providerId]/[modelId].
+  ///
+  /// This is a chat route: a chat-off instance fails closed here (Plan 746a).
+  RouteSignature resolveSignature({String? providerId, String? modelId}) =>
+      _resolveSignature(providerId: providerId, modelId: modelId, chatOn: true);
+
+  /// Resolves the route signature for a catalog/connection read.
+  ///
+  /// Loading the model list or verifying the connection is not a chat route, so
+  /// a chat-off instance still resolves here; chat routes stay fail-closed
+  /// through [resolveSignature] (Plan 746a).
+  RouteSignature resolveCatalogSignature({
+    String? providerId,
+    String? modelId,
+  }) => _resolveSignature(
+    providerId: providerId,
+    modelId: modelId,
+    chatOn: false,
+  );
+
+  RouteSignature _resolveSignature({
+    required String? providerId,
+    required String? modelId,
+    required bool chatOn,
+  }) {
     ProviderInstance? instance;
     if (providerId != null && providerId.isNotEmpty) {
       instance = _instanceRepo.findById(providerId);
@@ -151,6 +186,8 @@ class AgentRuntimeService {
         );
       }
     }
+
+    if (chatOn) _abilities.assertChatEnabled(instance);
 
     final effModel = (modelId != null && modelId.isNotEmpty)
         ? modelId
@@ -576,7 +613,12 @@ class AgentRuntimeService {
     if (error == null) {
       return 'No ready provider is configured for this device. Open Provider Setup or skip setup for now.';
     }
-    final message = error.toString().trim();
+    // A typed ability refusal already carries the sentence a person reads;
+    // never show its class name or internal error code.
+    final message = (error is ProviderAbilityException
+            ? error.message
+            : error.toString())
+        .trim();
     if (message.isEmpty) {
       return 'No ready provider is configured for this device. Open Provider Setup or skip setup for now.';
     }

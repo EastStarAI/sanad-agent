@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_options_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_catalog_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_config_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
@@ -24,6 +25,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dar
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
@@ -32,6 +34,8 @@ import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/core/setup/setup_helpers.dart';
 import 'package:sanad_agent/core/utils/terminal_prompts.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:meta/meta.dart';
 
 /// Bundle of provider runtime services shared by the CLI wizard and
 /// subcommands. Both the CLI and the Flutter onboarding consume the same
@@ -180,6 +184,64 @@ class CliProviderServices {
   });
 }
 
+/// The chat choices the CLI setup lists, offers and recommends: the one shared
+/// "may be offered for chat" rule applied to [models].
+///
+/// Decision and embedding entries are never recommended or listed, and a saved
+/// route is unaffected — it keeps running, it is just not offered as a new
+/// choice (Plan 746a).
+@visibleForTesting
+List<String> chatChoiceModelIds(Iterable<ModelOption> models) => [
+  for (final model in models)
+    if (ProviderAbility.mayOfferForChat(model.toJson())) model.value,
+];
+
+/// Preset model ids the wizard may recommend: a preset whose id is known to be
+/// a non-chat catalog entry is excluded (Plan 746a).
+@visibleForTesting
+List<String> presetChatChoices(
+  Iterable<String> presets,
+  Iterable<String> knownNonChatIds,
+) {
+  final excluded = {for (final id in knownNonChatIds) id.trim().toLowerCase()};
+  return [
+    for (final preset in presets)
+      if (!excluded.contains(preset.trim().toLowerCase())) preset,
+  ];
+}
+
+/// Asks for a model id until one is entered; EOF ([readLine] returning null)
+/// cancels by returning null. Pressing Enter re-asks and never supplies a
+/// hard-coded model (card 1209, item 8; repair round 1).
+@visibleForTesting
+String? promptForModelId(String? Function() readLine) {
+  while (true) {
+    stdout.write('Enter default model name: ');
+    final input = readLine();
+    if (input == null) return null;
+    final trimmed = input.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    print('Please enter a model id.');
+  }
+}
+
+/// Piped-input template choice: an explicit number is required, an empty
+/// answer asks again (no default selection), and EOF cancels by returning
+/// null. TTY arrow selection stays in `selectInteractive` unchanged.
+@visibleForTesting
+int? promptForTemplateIndex(int count, String? Function() readLine) {
+  while (true) {
+    stdout.write('Select [1-$count]: ');
+    final input = readLine();
+    if (input == null) return null;
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) continue;
+    final parsed = int.tryParse(trimmed);
+    if (parsed != null && parsed >= 1 && parsed <= count) return parsed - 1;
+    print('Invalid choice.');
+  }
+}
+
 /// Interactive CLI wizard built on top of the Plan 19 provider runtime
 /// services. Replaces the legacy raw `.env` mutation and inline device-code
 /// flow so the CLI and Flutter onboarding share one contract.
@@ -230,20 +292,38 @@ class CliProviderSetup {
 
   Future<void> _runAddWizard() async {
     print('\n--- Add New Provider Instance ---');
-    final profiles = _s.catalog.visibleProfiles;
-    final options = [
-      ...profiles.map((p) => p.displayName),
-      'Custom API Endpoint',
-    ];
+    // The catalog already lists `custom` first (card 1209); no separate
+    // appended custom option, and nothing depends on list position.
+    // Task 1277: this wizard creates chat providers; a transcription-only
+    // template (Deepgram) is added from the Client, never here.
+    final profiles = _s.catalog.visibleProfiles
+        .where((p) => p.declaresChat)
+        .toList(growable: false);
+    final options = profiles.map((p) => p.displayName).toList();
 
-    final selectedIdx = selectInteractive('Choose a template:', options);
-    final isCustom = selectedIdx >= profiles.length;
-    final templateId = isCustom ? 'custom' : profiles[selectedIdx].name;
-    final profile = isCustom ? null : profiles[selectedIdx];
+    final int selectedIdx;
+    if (stdin.hasTerminal) {
+      selectedIdx = selectInteractive('Choose a template:', options);
+    } else {
+      print('Choose a template:');
+      for (var i = 0; i < options.length; i++) {
+        print('  ${i + 1}. ${options[i]}');
+      }
+      final picked = promptForTemplateIndex(
+        options.length,
+        () => stdin.readLineSync(),
+      );
+      if (picked == null) {
+        print('\nSetup cancelled.');
+        return;
+      }
+      selectedIdx = picked;
+    }
+    final profile = profiles[selectedIdx];
+    final isCustom = profile.isCustom;
+    final templateId = profile.name;
 
-    final defaultName = profile != null
-        ? _s.instanceService.suggestName(profile)
-        : 'Custom Provider';
+    final defaultName = _s.instanceService.suggestName(profile);
     stdout.write('Enter display name (default: $defaultName): ');
     final nameInput = stdin.readLineSync()?.trim();
     final displayName = (nameInput != null && nameInput.isNotEmpty)
@@ -251,9 +331,8 @@ class CliProviderSetup {
         : defaultName;
 
     // Choose Auth method — only API Key and OAuth (device_code/loopback/external)
-    final List<String> authMethods = profile == null
-        ? const ['api_key']
-        : ProviderAuthMethod.accountMethods.contains(profile.effectiveAuthFlow)
+    final List<String> authMethods =
+        ProviderAuthMethod.accountMethods.contains(profile.effectiveAuthFlow)
         ? [profile.effectiveAuthFlow, 'api_key']
         : const ['api_key'];
 
@@ -276,7 +355,7 @@ class CliProviderSetup {
           : ProviderProtocol.anthropicCompatible;
     }
 
-    final defaultUrl = profile?.defaultBaseUrl ?? '';
+    final defaultUrl = profile.defaultBaseUrl ?? '';
     String? baseUrl;
     if (isCustom || defaultUrl.isNotEmpty) {
       stdout.write('Enter base URL (default: $defaultUrl): ');
@@ -304,7 +383,7 @@ class CliProviderSetup {
     if (authMethod == 'api_key') {
       // For optional templates an empty key is valid (Plan 29 §7.1).
       final isOptional =
-          profile?.apiKeyRequirement == ApiKeyRequirement.optional || isCustom;
+          profile.apiKeyRequirement == ApiKeyRequirement.optional || isCustom;
       stdout.write(
         isOptional
             ? 'Enter API Key (optional, press Enter to skip): '
@@ -336,9 +415,16 @@ class CliProviderSetup {
       }
     }
 
-    // Prompt for default model
+    // Prompt for default model; EOF cancels the wizard and the draft just
+    // created is removed again, so nothing is written.
     final resolvedInst = _s.instanceService.findById(inst.id)!;
     final model = await _promptModelForInstance(resolvedInst);
+    if (model == null) {
+      await _s.credentialService.applyApiKeyEdit(inst.id, action: 'remove');
+      _s.instanceService.delete(inst.id);
+      print('\nSetup cancelled.');
+      return;
+    }
     _s.instanceService.updateMetadata(inst.id, defaultModel: model);
     final configured = _s.credentialService.summary(inst.id).configured;
     _s.instanceService.markReadyIfComplete(
@@ -522,13 +608,16 @@ class CliProviderSetup {
       } else if (action == 'Show Cached Models') {
         final cachedModels = _s.modelCache.snapshot(fresh.id);
         final cache = _s.instanceRepo.readModelCache(fresh.id, 'models');
-        if (cache != null && cachedModels != null && cachedModels.isNotEmpty) {
+        final chatChoices = cachedModels == null
+            ? const <String>[]
+            : chatChoiceModelIds(cachedModels);
+        if (cache != null && chatChoices.isNotEmpty) {
           print(
             '\nCached models for "${fresh.displayName}" '
             '(fetched: ${cache['fetched_at'] ?? "unknown"}):',
           );
-          for (final m in cachedModels) {
-            print('  - ${m.value}');
+          for (final id in chatChoices) {
+            print('  - $id');
           }
         } else {
           print(
@@ -555,7 +644,7 @@ class CliProviderSetup {
     }
   }
 
-  Future<String> _promptModelForInstance(ProviderInstance instance) async {
+  Future<String?> _promptModelForInstance(ProviderInstance instance) async {
     final template = ProviderRegistry.findByNameOrAlias(instance.templateId);
     final fallbackModels = template?.fallbackModels ?? const <String>[];
 
@@ -565,24 +654,42 @@ class CliProviderSetup {
     List<String> candidateModels = const [];
     try {
       final live = await _s.modelCache.refresh(instance.id, manual: true);
-      candidateModels = live.map((m) => m.value).toList();
+      candidateModels = chatChoiceModelIds(live);
     } catch (_) {
       final cached = _s.modelCache.snapshot(instance.id);
       if (cached != null && cached.isNotEmpty) {
-        candidateModels = cached.map((m) => m.value).toList();
+        candidateModels = chatChoiceModelIds(cached);
       }
     }
-    if (candidateModels.isEmpty) candidateModels = fallbackModels;
+    if (candidateModels.isEmpty) {
+      final knownNonChat = <String>{};
+      final cache =
+          _s.instanceRepo.readModelCache(instance.id, 'models') ??
+          _s.instanceRepo.readModelCache(instance.id, 'all') ??
+          _s.instanceRepo.readModelCache(instance.id, 'default');
+      final raw = cache?['models'];
+      if (raw is List) {
+        for (final entry in raw) {
+          if (entry is! Map || ProviderAbility.mayOfferForChat(entry)) continue;
+          final id = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
+              .toString();
+          if (id.trim().isEmpty) continue;
+          knownNonChat.add(
+            ProviderModelId.normalize(
+              templateId: instance.templateId,
+              protocol: instance.protocol,
+              rawModelId: id,
+            ).toLowerCase(),
+          );
+        }
+      }
+      candidateModels = presetChatChoices(fallbackModels, knownNonChat);
+    }
 
-    final defaultModel =
-        candidateModels.firstOrNull ??
-        template?.fallbackModels.firstOrNull ??
-        '';
+    final defaultModel = candidateModels.firstOrNull ?? '';
 
     if (candidateModels.isEmpty) {
-      stdout.write('Enter default model name: ');
-      final input = stdin.readLineSync()?.trim() ?? '';
-      return input.isNotEmpty ? input : 'gpt-4o';
+      return promptForModelId(() => stdin.readLineSync());
     }
 
     final options = [

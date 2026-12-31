@@ -174,6 +174,10 @@ class AppProviders extends StatelessWidget {
               capabilities: getIt<DeviceCapabilitiesStore>(),
             ),
             capture: dictationCaptureFactory(),
+            // Known capability answers gate the source choice; an unfetched
+            // device falls back to the source projection in the cubit.
+            sourceSelectionSupported: (deviceId) =>
+                getIt<DeviceCapabilitiesStore>().capabilitiesByAgentId[deviceId]?.supportsDictationSourceSelection,
           ),
         ),
         BlocProvider(

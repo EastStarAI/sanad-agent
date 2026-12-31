@@ -24,10 +24,10 @@ separate and is recorded as an owner-accepted usage sample below.
 
 | Area | Scenario | Expected | Suite |
 |---|---|---|---|
-| Policy | `api.x.ai`, `chatgpt.com`, `api.openai.com`, unrelated and lookalike domains | Supported | `agent/test/engine/adapters/codex_responses_adapter_test.dart` |
+| Policy | `api.grok.com`, `chatgpt.com`, `api.openai.com`, unrelated and lookalike domains | Supported | `agent/test/engine/adapters/codex_responses_adapter_test.dart` |
 | Policy | `api.github.com`, `github.ai`, `models.github.ai`, `githubcopilot.com`, `api.githubcopilot.com` | Unsupported; exact or dot-suffix only | same |
 | Sync/stream | Same history and tools on chatgpt.com | Identical `prompt_cache_key`, `session_id`, and `x-client-request-id`; `stream: true` on both | same |
-| xAI | `https://api.x.ai/v1` | Body keeps `prompt_cache_key`; no `session_id` or `x-client-request-id` | same |
+| xAI | `https://api.grok.com/v1` | Body keeps `prompt_cache_key`; no `session_id` or `x-client-request-id` | same |
 | GitHub | `api.github.com`, `models.github.ai`, `api.githubcopilot.com` | Body omits `prompt_cache_key`; no affinity headers | same |
 | OpenAI | `https://api.openai.com/v1` | Body keeps `prompt_cache_key`; no affinity headers | same |
 | History | Appending assistant/user turns in sync and stream | Key unchanged | same |

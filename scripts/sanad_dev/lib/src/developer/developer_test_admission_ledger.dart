@@ -121,6 +121,7 @@ class TestAdmissionLedger {
     TestAdmissionProcessProbe probe = probeTestAdmissionProcess,
     TestAdmissionEscapedWorkProbe escapedWorkProbe =
         probeTestAdmissionEscapedWork,
+    Future<String?> Function(int pid) processIdentity = readProcessIdentity,
   }) : _readCapacity = readCapacity,
        _costTable = costTable,
        _retry = retry,
@@ -128,7 +129,8 @@ class TestAdmissionLedger {
        _now = now ?? DateTime.now,
        _log = log,
        _probe = probe,
-       _escapedWorkProbe = escapedWorkProbe;
+       _escapedWorkProbe = escapedWorkProbe,
+       _processIdentity = processIdentity;
 
   final TestAdmissionLedgerRoot root;
   final TestQueueSystemCapacity Function() _readCapacity;
@@ -139,6 +141,7 @@ class TestAdmissionLedger {
   final void Function(String message)? _log;
   final TestAdmissionProcessProbe _probe;
   final TestAdmissionEscapedWorkProbe _escapedWorkProbe;
+  final Future<String?> Function(int pid) _processIdentity;
   bool _temporaryFilesSwept = false;
 
   /// Requests one reservation with bounded retry.
@@ -320,6 +323,8 @@ class TestAdmissionLedger {
               minMemoryBytes: minimum.memoryBytes,
               requestedAt: at,
               singleFileRun: singleFileRun,
+              ownerPid: pid,
+              ownerIdentity: await _safeProcessIdentity(pid),
             ),
           ])
           .withNextTicket(document.nextTicket + 1);
@@ -483,7 +488,8 @@ class TestAdmissionLedger {
     }
     final pending = <TestAdmissionLedgerPending>[];
     for (final entry in document.pending) {
-      if (at.difference(entry.requestedAt) >= testAdmissionLedgerPendingTtl) {
+      if (at.difference(entry.requestedAt) >= testAdmissionLedgerPendingTtl ||
+          await _pendingOwnerGone(entry)) {
         changed = true;
         continue;
       }
@@ -494,6 +500,32 @@ class TestAdmissionLedger {
       document.withReservations(reservations).withPending(pending),
       true,
     );
+  }
+
+  /// True when a waiting request's owner process is provably gone.
+  ///
+  /// A confirmed absent pid drops the ticket at once. A live pid whose start
+  /// identity no longer matches the recorded one is a reused pid, so the
+  /// original owner is gone too; an unverifiable identity keeps the ticket for
+  /// the TTL.
+  Future<bool> _pendingOwnerGone(TestAdmissionLedgerPending entry) async {
+    final owner = entry.ownerPid;
+    if (owner == null) return false;
+    final state = _safeProbe(owner, group: false);
+    if (state == TestAdmissionProcessState.gone) return true;
+    if (state != TestAdmissionProcessState.alive) return false;
+    final recorded = entry.ownerIdentity;
+    if (recorded == null) return false;
+    final current = await _safeProcessIdentity(owner);
+    return current != null && current != recorded;
+  }
+
+  Future<String?> _safeProcessIdentity(int target) async {
+    try {
+      return await _processIdentity(target);
+    } on Object {
+      return null;
+    }
   }
 
   /// A probe that throws is unverifiable, never absent.

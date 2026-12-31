@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/cli/cli.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:test/test.dart';
 import '../support/isolated_sanad_test_home.dart';
 
@@ -361,10 +362,23 @@ void main() {
       final result = await handler.handle('/model list');
       expect(result.handled, isTrue);
       final out = stdoutBuf.toString();
-      expect(out, contains('claude-3-7-sonnet'));
-      expect(out, contains('gpt-4o'));
-      expect(out, contains('gemini-2.5-pro'));
-      expect(out, contains('llama3.3:70b'));
+      // Keep the four provider rows covered while letting registry defaults change.
+      for (final name in ['anthropic', 'openai', 'gemini', 'ollama']) {
+        final profile = ProviderRegistry.profiles.singleWhere(
+          (p) => p.name == name,
+        );
+        final model = profile.fallbackModels.first;
+        expect(
+          out.split('\n'),
+          contains(
+            predicate<String>(
+              (line) =>
+                  line.contains(model) && line.contains(profile.displayName),
+              '$name row with $model',
+            ),
+          ),
+        );
+      }
     });
 
     test(

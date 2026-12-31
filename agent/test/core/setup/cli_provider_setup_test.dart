@@ -26,6 +26,7 @@ import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/setup/cli_provider_setup.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -92,6 +93,72 @@ void main() {
       secretStore: secretStore,
     );
   }
+
+  test('CLI setup preset choices exclude known non-chat ids', () {
+    expect(
+      presetChatChoices(
+        const ['zen-decision', 'chat-one', 'embed-1'],
+        const ['zen-decision', 'embed-1'],
+      ),
+      ['chat-one'],
+    );
+  });
+
+  test('manual model prompt re-asks on empty input instead of gpt-4o', () {
+    final inputs = <String?>['', '   ', 'my/model-1'];
+    var index = 0;
+    expect(promptForModelId(() => inputs[index++]), 'my/model-1');
+    expect(index, 3);
+  });
+
+  test('manual model prompt cancels on EOF, never a hard-coded id', () {
+    expect(promptForModelId(() => null), isNull);
+    final inputs = <String?>['', null];
+    var index = 0;
+    expect(promptForModelId(() => inputs[index++]), isNull);
+  });
+
+  test('piped template choice requires an explicit number (repair round 1)', () {
+    // Empty answers ask again; there is no default selection.
+    final blanks = <String?>['', '   ', '3'];
+    var blankIndex = 0;
+    expect(promptForTemplateIndex(5, () => blanks[blankIndex++]), 2);
+    expect(blankIndex, 3);
+
+    // EOF cancels.
+    expect(promptForTemplateIndex(5, () => null), isNull);
+    final eofAfterBlank = <String?>['', null];
+    var eofIndex = 0;
+    expect(promptForTemplateIndex(5, () => eofAfterBlank[eofIndex++]), isNull);
+
+    // Out-of-range asks again, then accepts.
+    final invalid = <String?>['99', '1'];
+    var invalidIndex = 0;
+    expect(promptForTemplateIndex(5, () => invalid[invalidIndex++]), 0);
+  });
+
+  test('CLI setup offers and recommends only chat choices', () {
+    final mixed = [
+      ModelOption(
+        value: 'zen-decision',
+        label: 'Decision',
+        modelMetadata: const {'type': 'decision'},
+      ),
+      ModelOption(
+        value: 'embed-1',
+        label: 'Embed',
+        modelMetadata: const {'type': 'embedding'},
+      ),
+      ModelOption(
+        value: 'chat-1',
+        label: 'Chat',
+        modelMetadata: const {'type': 'chat'},
+      ),
+      ModelOption(value: 'plain', label: 'Plain'),
+    ];
+
+    expect(chatChoiceModelIds(mixed), ['chat-1', 'plain']);
+  });
 
   test('listProviders reports the configured instances source of truth', () {
     final env = envWith('''

@@ -967,6 +967,42 @@ OPENROUTER_API_KEY=sk-or-test
     );
   });
 
+  test('provider.instance.set_default writes the default model in one command', () async {
+    final repo = getIt<ProviderInstanceRepository>();
+    ProviderInstance ready(String id, String name) => ProviderInstance(
+      id: id,
+      templateId: 'openai',
+      displayName: name,
+      protocol: ProviderProtocol.openaiCompatible,
+      authMethod: ProviderAuthMethod.apiKey,
+      defaultModel: 'gpt-4o',
+      status: InstanceStatus.ready,
+      isDefault: id == 'inst-current',
+      configRevision: 1,
+      credentialRevision: 1,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    repo.createInstance(ready('inst-current', 'Current'));
+    repo.createInstance(ready('inst-target', 'Target'));
+
+    final envelope = await sendCommand(
+      'provider.instance.set_default',
+      payload: {
+        'request_id': 'req-default-model',
+        'provider_instance_id': 'inst-target',
+        'default_model': 'gpt-4.1',
+      },
+    );
+
+    final payload = envelope['payload'] as Map<String, dynamic>;
+    expect(payload['is_default'], isTrue);
+    expect(payload['default_model'], contains('gpt-4.1'));
+    expect(repo.findById('inst-target')!.isDefault, isTrue);
+    expect(repo.findById('inst-target')!.defaultModel, contains('gpt-4.1'));
+    expect(repo.findById('inst-current')!.isDefault, isFalse);
+  });
+
   // ── Plan 30 Phase H §2: history snapshot surfaces runtime_notice + queue ─
   test(
     'get_session_history includes the active runtime_notice and queued_messages (Phase H §2)',

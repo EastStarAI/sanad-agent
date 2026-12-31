@@ -192,6 +192,24 @@ inventing one. A budget is never presented as a vendor effort level, and boolean
 native controls keep their `On`/`Off` labels. The menu, not the Client, owns the
 level set: the Client adds no Tier, alias, or inferred budget.
 
+When a return or reconnect moves the transport binding, the composer keeps the
+last accepted thinking level, provider display name, model, permission mode and
+usage fill visible only for the same conversation on screen and only while the
+replacement snapshot reload is running. That kept display is display-only: it
+never admits a route default and never changes what a send carries. Opening
+another conversation, changing device, provider or model, or the reload failing
+ends it: another conversation starts from its own values or the loading
+placeholder, even when it is the one that starts the reload first, and a failed
+reload shows the existing failure state with Retry at the same height. The kept
+display belongs to the conversation that showed the accepted contents, not to
+the conversation that requested the reload. The composer retries automatically
+on the Agent's next Online
+transition; Retry is also available. An accepted replacement snapshot applies in
+one step. A never-known loading route shows a
+fixed-size placeholder whose loading copy lives only in the tooltip and semantic
+label, never as visible chip text. A pending permission reload keeps the
+previous mode visible, styled and disabled until the new mode arrives.
+
 Composer suggestions have distinct interaction types. A no-argument runtime
 action is available only from a leading slash and executes as soon as the user
 chooses it with Enter or the pointer. A skill can be inserted at any slash
@@ -243,25 +261,30 @@ A rejected file shows a short localized message stating the limit that applied,
 with a close control. The message is temporary: it disappears when dismissed,
 when any attachment is removed, after the next successful add, on Send, and when
 switching to another conversation, and it never comes back with a restored
-draft. The inline message editor behaves the same way. Image tiles on the rail show a thumbnail, safe
-name, size, status, and remove action; other files admitted to the rail use
-compact cards with the same controls and the same file-type icon as file
-references. Sent messages and the inline message editor show non-image
+draft. The inline message editor behaves the same way. Image tiles on the rail show a preview, and other files admitted to the rail use the same 72 pt tiles with a 30 pt file-type icon (the same file-type icon as file references) and an ellipsized file name. The rail is one horizontally scrolling row that starts on the reading side (right in Arabic); each tile carries a 22 pt remove control at its top-left, and the lookups are kept in per-tile tooltip and Semantics labels rather than visible text.
+
+Sent messages and the inline message editor show non-image
 attachments with that file-type icon too. Validation or remote transfer shows
-progress, and Send remains unavailable until every attachment is ready. On an
+progress (a determinate 28 pt ring when byte progress exists), and Send remains
+unavailable until every attachment is ready. On an
 image send, the composer enters its sending state immediately when Enter or Send
-is pressed, keeps the image visible in the rail with a thin progress indicator,
+is pressed, keeps the image visible in the rail with the progress ring,
 and blocks duplicate submission until admission settles; hosted uploads show a
-determinate bar (with percentage text only when real byte progress exists) driven
+determinate ring driven
 by chunk acknowledgements that stay below 100% until the terminal acceptance
 acknowledgement, while the single local admission request shows an
-indeterminate bar. Image-only drafts send without text. A failed item preserves
+indeterminate ring. Image-only drafts send without text. A failed item preserves
 the draft, clears the sending state, keeps every image as failed, and offers
-manual Retry or Remove; non-image attachments keep their ready state and never
-show image upload-failed copy. Retry resets the failed images of that failed
+manual retry by tapping anywhere on the tile or removal through its remove
+control; non-image attachments keep their ready state and never
+show image upload-failed copy. A failed file whose bytes are gone is named in
+the rail with no retry action and stays removable. Retry resets the failed images of that failed
 submission and re-dispatches the full retained submission (text and all retained
 attachments) once with the original delivery intent, Enter/Send stays blocked
-while failed, and nothing resends automatically. New-conversation, existing-conversation, and
+while failed, and nothing resends automatically. When more than one draft
+attachment is retained, the status bar names the count at its row end even while
+the Agent is idle; a new chat with no status bar shows no count. Drafted
+attachments stay mounted and visible while dictation owns the bottom row. New-conversation, existing-conversation, and
 steer image sends keep the same retained progress and immediate sending state.
 On a remote device, the client never sends its local path as runtime input: the
 file must be admitted on the agent first. Missing hosted attachment capability
@@ -434,11 +457,124 @@ that no providers are configured and keeps its Settings action, which opens
 provider settings for the selected device. When the selected device is online
 without any provider, Home opens the provider setup window first, and the
 conversation behind it becomes usable once setup completes or the window is
-dismissed.
+dismissed. The gate differs by surface: on desktop the first-start card shows
+the three-step Add provider flow inline with no close button on its list step
+(closing a later step either verifies a ready chat provider and continues to
+Home or restarts the steps, so there is no way into the app without a
+provider); on a remote device the overlay keeps its own title and a single
+Skip close on the list step, later steps show only the step header whose
+close settles any pending save first and then routes committed chat through
+readiness (`onReady`) or falls back to the same Skip. A readiness check that
+gets no answer (a brief disconnect after saving) never restarts the steps:
+the finished step stays and asks again after the reconnect or when its Done
+button is pressed.
 
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.
+
+**Settings → Models and Providers** (formerly Providers) opens with the
+selected-device caption (`On device: {name}`) and two sections. **What Sanad
+uses for each task** lists chat, transcription, read-aloud, web search, image
+generation, realtime (apart from chat), and decisions only when Sanad actually
+uses a decisions model. Read-aloud, image generation, and realtime show
+**Coming soon** with no control; transcription that is off, unsupported, or
+unavailable shows **Not ready** with the Agent's own reason and no control,
+while other unexecutable rows say **Not ready**; chosen rows show their model
+and, only for **Local server** or **Inside Sanad**, a place badge (cloud rows
+show no place label), and a task with no assignment says **Not chosen yet**.
+For transcription the chosen row shows the source in use: the local model
+from Sanad as before, or the connected provider's name when audio goes to
+the cloud, and an invalid or vanished source says a source must be chosen.
+Change/Choose opens that task's dedicated change sheet (chat, transcription,
+or web search). The transcription sheet lists the Sanad models first (audio
+never leaves the device) and then, on an Agent that can choose the source,
+a **With your key** section: every connected provider usable for
+transcription with how the text arrives and a **Connected** mark, the check
+and highlighted row on the one in use, and the note that the sound goes to
+the chosen company at the user's cost there; Groq without a connection
+offers **Add key** into the Add provider flow at Groq. Pressing a provider
+row chooses it and closes the sheet; pressing a Sanad model goes back to
+the internal model. The built-in Sanad row's **Models** action opens the
+Sanad models page. **Providers** lists the built-in Sanad row
+first (installed-model count, transcription chip, not removable) then stored
+instances in repository order. Each row shows the name with its **Default**
+mark when it is the chat default (and, on wide layouts, its **Local server**
+or **Inside Sanad** place badge beside the name; cloud entries show no place
+label), then the account sign-in or the default model under the name (the
+built-in row shows its installed-model count there; a row with neither shows
+no second line, and no row carries a connection-state word), then the ability
+chips beside that line on wide layouts and under it on phone width. A provider
+that supports usage then shows one line per usage window — window name
+(session, week, or month), bar, percent left, and time until the reset — using
+the same window row as the manage page, so every bar in the list starts and
+ends at the same place whether a provider reports two windows or three; on
+wide layouts the lines sit in the fixed middle column, and on phone width
+they span the row under the ability marks. The percent is what is left: at
+20 percent or less the bar and percent turn amber, and at the manage page's
+lowest band they turn red. Above the list, only while at least one row shows
+usage, one sentence says the percent is what is left with the reset time
+beside it. Under the marks, a row that needs attention shows one line:
+sign-in ended in red (the row action is **Relink**), setup not complete in
+amber (the row action is **Complete**), or usage could not be loaded with a
+blue **Try again** that retries only that provider. A provider without usage
+support shows no usage lines and no empty space, and no row says connected,
+ready, or cloud. Usage loads after the list itself through the shared usage
+owner — one request per supported provider per page opening, whether or not
+another page covers the list, a cached snapshot shown at once, and no silent
+retry of an already failed row when returning from Manage — so returning
+from Manage after a relink or a delete shows the new state. **Manage**
+opens the provider manage page for that instance, **Models** the built-in
+Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an
+unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here). When an account's usage reports that sign-in is required, its connection card shows red **Sign-in ended** with **Relink** and no green Connected mark, even if the stored instance is ready. A stored state of `needs_auth` on its own still shows **Sign in required**, and API-key connections never show **Sign-in ended**; the usage panel then keeps its message without a second reconnect button, a confirmed relink returns the card to **Connected**, and displaying the ended sign-in never changes the stored instance status; the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
+opens the three-step Add provider surface even when instances exist: a bottom
+sheet on phone and a small centered window on desktop. Step 1 searches and
+filters templates by ability, grouped into account/key, local server, and
+another OpenAI- or Anthropic-compatible address; rows mark accounts already
+added and allow another account for the same provider. Step 2 shows only what
+the provider needs — API key with show/hide and a where-to-find link only for a
+provider with a documented key page, sign-in code with copy and waiting state,
+local server address with optional key, or address, connection method, and
+optional key. Step 3 shows the chat model and one Use row per executable task
+it serves, plus a transcription row (the source in use, with a Use button)
+whenever the Agent advertises transcription-source selection and the
+provider is bound to a transcription wire — beside the chat row for Groq.
+A transcription-only provider (Deepgram, task 1277: listed as
+“Transcription while you speak”, connected by API key, last step with no
+chat model) shows only that transcription row, and its Done changes
+nothing. If the key check cannot reach the provider or the provider is
+unavailable, the last step explains the failure and offers a retry. Use
+stays disabled until the key check succeeds. Its Manage page shows no Chat
+switch, no default model and no
+auto-failover switch; the key editor, Test and Delete remain.
+The default is never set at create, not even on an empty chat slot: a pressed
+Use changes only that task and commits the provider (closing afterwards keeps
+it), while Done changes no task unless the chat slot is empty on the target
+device at that moment, in which case Done assigns it. Back, X, or choosing
+another provider ends the attempt first, so a late answer never changes a
+newer attempt; a failed removal of the incomplete provider shows a localized
+line and keeps the entry. Refused keys, expired codes,
+and a missing model list keep what was typed and offer recovery (retry, New
+code, reload, or type the model name), and closing before Done leaves no
+provisional instance, default, or secret. On phone width each provider row puts its action at the row end beside the
+name, with long names and account addresses ellipsized so the button stays
+whole; task rows put **Change** at the row end beside the name and its text,
+with any place mark under the text, so the six rows stay short. On wide layouts every provider row uses the same
+fixed columns — name and marks at the start, a fixed middle column holding
+the usage lines, and the action in a fixed end column — inside one framed list with
+thin dividers between rows. The **Providers** heading and **Add provider**
+share one line at every width. Filter chips (All, Chat, Transcription,
+Speech, Search, Images) narrow the
+list by enabled declared ability without writing anything; they stay on one
+horizontally scrolling line so no label is cut on narrow widths. The provider
+auto-failover switch stays below the list. Opening the page only reads, and
+against an older Agent answer it renders the chat-only fallback from the old
+instance list instead of an empty catalog. All copy is localized in English
+and Arabic with RTL checked. In Add provider, navigation icons follow reading
+order and the external-link icon keeps its up-right direction. Solid actions
+use the Models and Providers button color with white labels and icons. Use is
+outlined. The template names ChatGPT, Ollama, LM Studio and llama.cpp are
+shortened here without changing template identifiers or user-entered names.
 
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do
@@ -535,7 +671,37 @@ centered label in both LTR and RTL layouts.
 
 Primary actions provide semantic labels and tooltips. Narrow layouts retain
 touch-friendly targets, and the composer grows for multiline input without
-hiding send, stop, permission, provider, model, or thinking controls. Phones are
+hiding send, stop, permission, provider, model, or thinking controls. The
+composer card is one 8 pt frame from the conversation edges with a 26 pt top
+radius and a bottom radius of `max(26, displayCorner - 8)`; with the keyboard
+closed its bottom gap is 8 pt plus the bottom safe-area inset, and with the
+keyboard open it sits 8 pt above the keyboard. The text field and controls share
+one composer surface border. Its bottom row is a single fixed 48 pt-tall row in
+every state and through every animation frame, with 5 pt gaps and no wrapping:
+add, optional permission chip, thinking control, flexible model/provider chip,
+optional dictation control, and send/stop. Entering or leaving dictation never
+changes the row height: the add button rotates into an x (which aborts the
+session and keeps the typed text), the typing chips stay mounted while they
+fade, sink and scale out in place, and the live dictation meter grows in the
+same middle space. A press during the change reverses from the current
+position; reduced motion changes at once. While dictation owns the row the
+typing chips follow the painted fade: at half opacity or above they stay
+tappable, focusable and screen-reader visible, and once faded past it they
+cannot be tapped, focused or read in either direction of the change. The mic and
+Send/Stop controls are 36 pt circles in both modes and keep their keys, taps and
+semantics. When the row is narrower than 600 pt or the platform is mobile, the
+permission and thinking controls collapse to 36x36 icon-only buttons that keep
+their tooltips and semantic labels; wide desktop rows keep word labels.
+While the conversation status bar shows above the composer (activity, a waiting
+indicator, or more than one drafted attachment), the bar and composer frame
+share one width and one continuous outline: the bar rounds the top corners, the
+composer squares its top corners and drops its top seam edge, and the outer
+outline runs unbroken around both. The model/provider chip
+stays flexible, shows the model over the provider when both lines fit at the
+system text size, and keeps the model name LTR with end ellipsis. At larger
+sizes the chip gives its space to the model; the full model and provider remain
+in the chip tooltip. Usage fill follows the inner chip edge, not the label
+inset. The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.
 

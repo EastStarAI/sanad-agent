@@ -3,17 +3,23 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_release_contract/release_contract.dart';
 import 'package:sanad_stt_sherpa/sanad_stt_sherpa.dart'
     show sherpaNativeSourceDirectory;
 
-import 'dictation_audio_buffer.dart';
+import 'cloud_batch_transport.dart';
+import 'cloud_dictation_engines.dart';
+import 'cloud_provider_directory.dart';
+import 'dictation_cloud.dart';
+import 'dictation_connection.dart';
 import 'dictation_control.dart';
+import 'dictation_source.dart';
+import 'dictation_source_selection.dart';
 import 'dictation_session.dart';
 import 'dictation_status.dart';
+import 'deepgram_stt_engine.dart';
 import 'stt_engine.dart';
 import 'stt_catalog.dart';
 import 'stt_model_store.dart';
@@ -40,7 +46,16 @@ class DictationService implements DictationControlHost {
     String? checkoutRoot,
     SttEngineAvailability availability = const SttEngineAvailability.build(),
     bool Function()? whisperRuntimeAvailable,
-  }) : _engineFactory = engineFactory ?? SherpaSttEngine.new,
+    SttModelStore? store,
+    CloudProviderDirectory? cloudProviders,
+    CloudBatchTransport Function()? cloudTransport,
+    DeepgramConnect? deepgramConnect,
+    Duration? firstAudioTimeout,
+  }) : _firstAudioTimeout = firstAudioTimeout,
+       _deepgramConnect = deepgramConnect,
+       _engineFactory = engineFactory ?? SherpaSttEngine.new,
+       _cloudProviders = cloudProviders,
+       _cloudTransport = cloudTransport ?? HttpCloudBatchTransport.new,
        _engineFor = engineFor,
        _whisperRuntimeAvailable =
            whisperRuntimeAvailable ?? (() => WhisperCppLibrary.isAvailable),
@@ -52,7 +67,15 @@ class DictationService implements DictationControlHost {
          nativeRuntimeRoot ??
              '${File(Platform.resolvedExecutable).parent.path}/native',
        ) {
-    _store = SttModelStore(httpClient: httpClient, sanadHome: sanadHome);
+    _store =
+        store ?? SttModelStore(httpClient: httpClient, sanadHome: sanadHome);
+    _transcriptionSource = DictationSourceSelection(
+      store: DictationSourceStore(sanadHome: sanadHome),
+      providers: cloudProviders,
+      language: () => _settings.language,
+      selectedEntry: () => selectedEntry,
+      onCloudChosen: unloadWarmEngine,
+    );
     _control = DictationControl(this);
     try {
       _settings = SttSettings.load(sanadHome: sanadHome);
@@ -61,6 +84,7 @@ class DictationService implements DictationControlHost {
       _settings = const SttSettings();
       _configError = error;
     }
+    _scheduleWhisperVadBackfill();
   }
 
   final Logger _logger = Logger('DictationService');
@@ -74,6 +98,21 @@ class DictationService implements DictationControlHost {
 
   /// Which engines this build can run. Injected so both builds are testable.
   final SttEngineAvailability _availability;
+
+  /// Provider connections a chosen cloud transcription source names.
+  final CloudProviderDirectory? _cloudProviders;
+
+  /// Batch transport a cloud recognizer uses; faked in tests.
+  final CloudBatchTransport Function() _cloudTransport;
+
+  /// Socket opener for the Deepgram wire; null uses the production opener.
+  /// Injected so a channel test can aim the press at a loopback peer.
+  final DeepgramConnect? _deepgramConnect;
+
+  /// First-audio watchdog bound for sessions; null uses the session default.
+  /// Injected so a channel test can prove the timeout through the real
+  /// channel path without waiting out the production bound.
+  final Duration? _firstAudioTimeout;
 
   /// Whether the whisper.cpp shim is on disk for this CPU.
   ///
@@ -111,9 +150,53 @@ class DictationService implements DictationControlHost {
   String? _loggedRuntimeProblem;
 
   late final SttModelStore _store;
+  late final DictationSourceSelection _transcriptionSource;
   late final DictationControl _control;
   late SttSettings _settings;
   SttException? _configError;
+  bool _whisperVadBackfillStarted = false;
+
+  /// Upgrades an older Home whose whisper checkpoint predates the optional
+  /// Silero VAD. The fetch is one-shot and detached from takes: a missing or
+  /// failed VAD keeps batch dictation usable until a later daemon start.
+  void _scheduleWhisperVadBackfill() {
+    if (_whisperVadBackfillStarted) return;
+    _whisperVadBackfillStarted = true;
+    final entry = _whisperVadBackfillEntry();
+    if (entry == null) return;
+    unawaited(_runWhisperVadBackfill(entry));
+  }
+
+  SttCatalogEntry? _whisperVadBackfillEntry() {
+    if (!_availability.whisperCpp) return null;
+    if (_configError != null) return null;
+    final selected = sttEntryById(selectedModelId);
+    final candidates = <SttCatalogEntry>[
+      ?selected,
+      ...usableSttEntries(_availability),
+    ];
+    for (final entry in candidates) {
+      if (entry.engine != SttEngineKind.whisperCpp || !entry.hosted) continue;
+      if (entry.files.any((file) => file.url.isEmpty)) continue;
+      if (!_store.statusOf(entry).installed) continue;
+      if (File(_store.whisperVadPath).existsSync()) return null;
+      return entry;
+    }
+    return null;
+  }
+
+  Future<void> _runWhisperVadBackfill(SttCatalogEntry entry) async {
+    try {
+      await _store.install(entry);
+      if (File(_store.whisperVadPath).existsSync()) {
+        _logger.info('dictation whisper VAD ready: ${entry.id}');
+      }
+    } on SttException catch (error) {
+      _logger.warning('dictation whisper VAD unavailable: ${error.code}');
+    } on Object {
+      _logger.warning('dictation whisper VAD unavailable: download_failed');
+    }
+  }
 
   SttModelStore get store => _store;
   SttSettings get settings => _settings;
@@ -130,7 +213,9 @@ class DictationService implements DictationControlHost {
   static bool _nativeTargetSupported() =>
       SttNativeTarget.tryCurrent()?.dictationSupported ?? false;
 
-  SttReadiness readiness() {
+  SttReadiness readiness({
+    ({DictationSourceState state, DictationTarget? target})? snapshot,
+  }) {
     if (_configError != null) {
       // The parser message can carry YAML line context and English prose; the
       // event carries the stable code only.
@@ -143,6 +228,21 @@ class DictationService implements DictationControlHost {
     if (!_platformSupported) {
       return const SttReadiness.unavailable('unsupported_platform');
     }
+    // A stored source that cannot be read or understood is its own refusal:
+    // no engine (local or cloud) runs until the user chooses a source again.
+    final sourceState = snapshot?.state ?? transcriptionSourceState;
+    if (sourceState.isInvalid) {
+      return SttReadiness.unavailable(
+        sourceState.error!.code,
+        isSupported: true,
+      );
+    }
+    // A cloud source sends to its provider and loads no local model, so an
+    // absent local install never blocks it. Its failures (missing key, refusal)
+    // surface on the press from the recognizer, never here.
+    if (sourceState.choice != null) {
+      return const SttReadiness.ready();
+    }
     // A build with no usable engine cannot dictate at all. It reports the same
     // stable code a device without dictation reports, because from the Client's
     // point of view there is nothing to start.
@@ -153,18 +253,19 @@ class DictationService implements DictationControlHost {
     // would load, and whether there is a model to load at all. Deriving them
     // from the same call is what keeps readiness and the session start from
     // disagreeing about a `stt.model_path` override or a half-installed entry.
-    SttModelFiles? files;
-    try {
-      files = _store.resolve(_settings, selectedModelId: selectedModelId);
-    } on Object {
-      files = null;
-    }
+    final files = snapshot == null
+        ? _resolveLocalFiles()
+        : snapshot.target?.files;
     final engine = files?.engine ?? selectedEntry?.engine;
     // A recorded packaged-runtime failure (or an in-flight retry) blocks a
     // complete but stale runtime from reporting ready: the files a previous
     // release installed still load beside the new executable.
-    if (_runtimeRetryInFlight || NativeRuntimeInstall.read(_nativeRoot) != null) {
-      return SttReadiness.unavailable(_nativeRuntimeReason(), isSupported: true);
+    if (_runtimeRetryInFlight ||
+        NativeRuntimeInstall.read(_nativeRoot) != null) {
+      return SttReadiness.unavailable(
+        _nativeRuntimeReason(),
+        isSupported: true,
+      );
     }
     // The runtime comes before the model: a missing engine makes every model
     // useless, and it is the reason with a build/download action behind it.
@@ -395,13 +496,136 @@ class DictationService implements DictationControlHost {
     await _store.writeSelectionId(modelId);
   }
 
+  /// Deletes one installed catalog model; the store owns the refusal rule.
+  @override
+  Future<void> deleteModel(String modelId) =>
+      _store.removeModel(modelId, inUseModelId: selectedModelId);
+
   /// Persists the selected model — the same owner the `select` command uses, so
   /// the model sheet and the Device settings page can never disagree.
+  ///
+  /// An acknowledged local selection also ends any stored cloud source, so an
+  /// existing Client that only knows `select` never leaves the next take on a
+  /// cloud provider. It also repairs an invalid stored source file.
   @override
   Future<void> selectModel(String modelId) async {
     await _writeSelection(modelId);
+    await _transcriptionSource.selectInternal();
     await unloadWarmEngine();
   }
+
+  /// Choosing and projecting the transcription source lives in
+  /// [DictationSourceSelection]; these calls only delegate.
+  DictationSourceState get transcriptionSourceState =>
+      _transcriptionSource.state;
+
+  DictationSourceChoice? get transcriptionSourceChoice =>
+      _transcriptionSource.choice;
+
+  Map<String, dynamic> transcriptionSourcePayload() =>
+      _transcriptionSource.payload();
+
+  /// The projection of one already-read source snapshot.
+  Map<String, dynamic> transcriptionSourcePayloadFor(DictationSourceState state) =>
+      _transcriptionSource.payloadFor(state);
+
+  /// Whether the source a caller named on `start` is still the stored one.
+  bool matchesNamedTranscriptionSource({
+    String? source,
+    String? providerId,
+  }) => _transcriptionSource.matchesNamed(
+    source: source,
+    providerId: providerId,
+  );
+
+  /// Whether the named source matches one pinned snapshot.
+  bool matchesNamedSourceIn(DictationSourceState state, {String? source, String? providerId}) =>
+      _transcriptionSource.matchesIn(state, source: source, providerId: providerId);
+
+  @override
+  Future<void> selectCloudTranscriptionSource({
+    required String providerId,
+    CloudDictationMode mode = CloudDictationMode.batch,
+    String? language,
+  }) => _transcriptionSource.selectCloud(
+    providerId: providerId,
+    mode: mode,
+    language: language,
+  );
+
+  @override
+  Future<void> selectInternalTranscriptionSource() =>
+      _transcriptionSource.selectInternal();
+
+  /// Resolves what the next dictation session will run.
+  DictationTarget? resolveDictationTarget() =>
+      snapshotDictationTarget().target;
+
+  /// One snapshot of the stored source and its target. A press compares the
+  /// source it named against this state and runs this exact target to the
+  /// end of the take, so a later switch — even mid-load — never reroutes
+  /// audio to a provider the caller never named. No fallback, ever.
+  ({DictationSourceState state, DictationTarget? target}) snapshotDictationTarget() {
+    final state = _transcriptionSource.snapshot();
+    final choice = state.choice;
+    final DictationTarget? target;
+    if (state.isInvalid) {
+      target = null;
+    } else if (choice != null) {
+      target = DictationTarget.cloud(_cloudSource(choice));
+    } else {
+      final files = _resolveLocalFiles();
+      target = files == null ? null : DictationTarget.local(files);
+    }
+    return (state: state, target: target);
+  }
+
+  SttModelFiles? _resolveLocalFiles() {
+    try {
+      return _store.resolve(_settings, selectedModelId: selectedModelId);
+    } on Object {
+      return null;
+    }
+  }
+
+  CloudTranscriptionSource _cloudSource(DictationSourceChoice choice) {
+    final provider = _cloudProviders?.find(choice.providerId);
+    return CloudTranscriptionSource(
+      providerId: choice.providerId,
+      templateId: provider?.templateId ?? '',
+      providerName: provider?.displayName ?? '',
+      mode: choice.mode,
+      language: choice.language,
+    );
+  }
+
+  /// Starts the engine for one resolved target: the cloud recognizer for a
+  /// cloud target, the local model otherwise. [takeCancel] lets the caller
+  /// abort a cloud acquisition still in flight (× before Ready); a local
+  /// load keeps its existing generation guard.
+  Future<SttEngine> acquireDictationTarget(
+    DictationTarget target, {
+    DictationTakeCancel? takeCancel,
+  }) async {
+    final cloud = target.cloud;
+    if (cloud != null) return _acquireCloudEngine(cloud, takeCancel);
+    return acquireEngine(target.files!);
+  }
+
+  /// The engine choice for a cloud target lives with its owner,
+  /// `cloud_dictation_engines.dart`; this only lends it the directories,
+  /// transports and test seams this service was composed with.
+  Future<SttEngine> _acquireCloudEngine(
+    CloudTranscriptionSource source,
+    DictationTakeCancel? takeCancel,
+  ) =>
+      acquireCloudEngine(
+        source: source,
+        directory: _cloudProviders,
+        transport: _cloudTransport,
+        deepgramConnect: _deepgramConnect,
+        takeCancel: takeCancel,
+      );
 
   /// Persists the Device settings dictation toggle.
   ///
@@ -488,6 +712,8 @@ class DictationService implements DictationControlHost {
 
   SttEngine? _warmEngine;
   String? _warmModelId;
+  String? _warmVad;
+  final Expando<String> _engineVads = Expando<String>('sttEngineVad');
   Timer? _warmTimer;
 
   /// True while a recogniser is kept loaded but idle.
@@ -532,13 +758,22 @@ class DictationService implements DictationControlHost {
       _warmTimer = null;
       _warmEngine = null;
       final sameModel = _warmModelId == files.modelId;
+      final sameVad = _warmVad == files.vad;
       _warmModelId = null;
-      if (sameModel) {
+      _warmVad = null;
+      if (sameModel && sameVad && warm.warmReusable) {
         await warm.reset();
         _logger.info('dictation reusing warm model=${files.modelId}');
         return warm;
       }
       await warm.dispose();
+    }
+    // At most one retired worker may still be freeing while a replacement
+    // loads. The first replacement press does not wait; a further press
+    // waits for the serialized retiree disposals before loading a third
+    // model, so native models never stack without bound.
+    while (_pendingRetiredDisposals > 1) {
+      await _retiredDisposals;
     }
     final engine = createEngineFor(files);
     try {
@@ -553,18 +788,61 @@ class DictationService implements DictationControlHost {
       await engine.dispose();
       rethrow;
     }
+    _engineVads[engine] = files.vad;
     return engine;
+  }
+
+  /// Serialized disposals of retired engines, and how many are still
+  /// freeing their native model. At most one disposal runs at a time and a
+  /// press that would load a third model waits for these (see
+  /// [acquireEngine]); the lease itself never waits.
+  Future<void> _retiredDisposals = Future<void>.value();
+  int _pendingRetiredDisposals = 0;
+
+  void _queueRetiredDispose(SttEngine engine, String modelId) {
+    _logger.warning(
+      'dictation disposing released engine model=$modelId',
+    );
+    _pendingRetiredDisposals++;
+    _retiredDisposals = _retiredDisposals.then((_) async {
+      try {
+        await engine.dispose();
+      } on Object catch (error) {
+        _logger.warning('dictation retired engine dispose failed: $error');
+      } finally {
+        _pendingRetiredDisposals--;
+      }
+    });
   }
 
   /// Takes an engine back from a finished session.
   Future<void> releaseEngine(SttEngine engine, String modelId) async {
-    if (!_settings.keepsModelWarm) {
+    // A cloud recognizer holds nothing between takes and is never warm-reused:
+    // its dispose closes its event stream at once and is not a retiree.
+    if (engine is CloudTranscriptionEngine) {
       await engine.dispose();
+      return;
+    }
+    if (!engine.warmReusable) {
+      // The finish ended by error, crash or timeout, a cancel landed behind
+      // its decode, or the session invalidated it: never park this worker
+      // warm. Its dispose waits for the worker's own native free (bounded
+      // by the finish timeout, never a kill) and is detached from the
+      // lease in the serialized retiree chain, so the next press builds a
+      // fresh engine at once while at most one retiree frees at a time.
+      await _dropWarmEngine();
+      _queueRetiredDispose(engine, modelId);
+      return;
+    }
+    if (!_settings.keepsModelWarm) {
+      // Free the lease without bypassing the replacement admission limit.
+      _queueRetiredDispose(engine, modelId);
       return;
     }
     await _dropWarmEngine();
     _warmEngine = engine;
     _warmModelId = modelId;
+    _warmVad = _engineVads[engine] ?? '';
     final minutes = _settings.modelIdleMinutes;
     if (minutes > 0) {
       _warmTimer = Timer(
@@ -587,6 +865,7 @@ class DictationService implements DictationControlHost {
     _warmEngine = null;
     final modelId = _warmModelId;
     _warmModelId = null;
+    _warmVad = null;
     if (engine == null) return;
     _logger.info('dictation unloaded warm model=$modelId');
     await engine.dispose();
@@ -624,6 +903,7 @@ class DictationService implements DictationControlHost {
       busy: isBusy,
       hasOverridePath: _installedOverridePath != null,
       overrideReady: _resolveOverrideExists(),
+      source: transcriptionSourcePayload(),
       // The in-flight install is daemon-owned truth, so every client — a sheet
       // that just reopened, a device that just became active, a reconnect —
       // rebuilds the same bar instead of relying on a continuous event stream.
@@ -646,6 +926,7 @@ class DictationService implements DictationControlHost {
       busy: isBusy,
       hasOverridePath: _installedOverridePath != null,
       overrideReady: _resolveOverrideExists(),
+      source: transcriptionSourcePayload(),
     );
   }
 
@@ -687,7 +968,12 @@ class DictationService implements DictationControlHost {
   /// The local socket and the hosted relay differ only in framing; the session,
   /// lease, engine, and event vocabulary are this one implementation.
   Future<void> handleChannel(DictationChannel channel) {
-    final connection = _DictationConnection(service: this, transport: channel);
+    final connection = DictationConnection(
+      service: this,
+      transport: channel,
+      firstAudioTimeout:
+          _firstAudioTimeout ?? DictationSession.firstAudioTimeout,
+    );
     return connection.run();
   }
 
@@ -701,284 +987,4 @@ class DictationService implements DictationControlHost {
     if (files.engine == SttEngineKind.whisperCpp) return WhisperCppSttEngine();
     return _engineFactory();
   }
-
-  void _applySettingsFromDisk() => reloadSettings();
-}
-
-class _DictationConnection {
-  _DictationConnection({required this.service, required this.transport});
-
-  final DictationService service;
-  final DictationChannel transport;
-  final Logger _logger = Logger('DictationConnection');
-
-  /// Microphone frames can arrive before the engine finished loading its
-  /// model. Dropping them loses the first words, so they are buffered here
-  /// (bounded) and flushed once the session is running.
-  final DictationAudioBuffer _preSession = DictationAudioBuffer();
-
-  DictationSession? _session;
-  StreamSubscription<DictationMessage>? _commands;
-  StreamSubscription<Uint8List>? _audio;
-  StreamController<Uint8List>? _audioIn;
-  Future<void>? _startAttempt;
-  bool _sessionReady = false;
-  bool _starting = false;
-  bool _closed = false;
-
-  /// Bumped whenever this connection abandons the start it is waiting on, so a
-  /// model load that finishes afterwards frees its recognizer instead of
-  /// publishing a session nobody owns.
-  int _startGeneration = 0;
-
-  /// Metadata counters only — never audio content — so a session that decodes
-  /// nothing can be traced to the side that dropped the frames.
-  int _inChunks = 0;
-
-  Future<void> run() async {
-    transport.send('stt_status', service.statusPayload());
-    _commands = transport.commands.listen((message) {
-      unawaited(_handleCommand(message));
-    });
-    _audio = transport.audio.listen(
-      _onAudio,
-      onError: (Object _) {},
-      onDone: () {},
-      cancelOnError: false,
-    );
-    // The socket stays open until the peer closes it; the audio stream done
-    // event triggers teardown through the session.
-    await transport.audio.drain<void>().catchError((Object _) {});
-    await _teardown();
-  }
-
-  void _onAudio(Uint8List chunk) {
-    if (chunk.isEmpty) return;
-    _inChunks++;
-    if (_inChunks == 1) {
-      _logger.info(
-        'dictation audio in: first chunk bytes=${chunk.length} '
-        'ready=$_sessionReady closed=$_closed',
-      );
-    }
-    if (_closed) return;
-    final controller = _audioIn;
-    if (_sessionReady && controller != null && !controller.isClosed) {
-      controller.add(chunk);
-      return;
-    }
-    _preSession.add(chunk);
-  }
-
-  Future<void> _teardown() async {
-    if (_closed) return;
-    _closed = true;
-    _sessionReady = false;
-    // A publish or a model load in flight must observe the abandonment before
-    // the lease is released; teardown waits for it so the engine is disposed
-    // first and a new session never overlaps the old one.
-    _startGeneration++;
-    // The install is daemon-scoped: this connection only stops listening to it.
-    // Cancelling here is what used to delete a half-downloaded model merely
-    // because a client closed its socket.
-    service.control.detachInstallChannel(this);
-    await _commands?.cancel();
-    _commands = null;
-    await _audio?.cancel();
-    _audio = null;
-    final controller = _audioIn;
-    _audioIn = null;
-    final starting = _startAttempt;
-    if (starting != null) {
-      try {
-        await starting;
-      } on Object {
-        // A failed start reports itself to its own channel.
-      }
-    }
-    final session = _session;
-    _session = null;
-    if (session != null) await session.close();
-    if (controller != null && !controller.isClosed) await controller.close();
-    // Only the token this connection acquired is released: a status-only,
-    // refused, or busy channel closing must never free a live session.
-    service.releaseSession(this);
-    await transport.close();
-  }
-
-  Future<void> _handleCommand(DictationMessage message) async {
-    switch (message.command) {
-      case DictationCommand.start:
-        await _startSession();
-      case DictationCommand.stop:
-      case DictationCommand.cancel:
-        // Owned by the active session; a cancel during a model load abandons
-        // that load instead of letting it publish a session afterwards.
-        if (message.command == DictationCommand.cancel) _startGeneration++;
-        if (_session == null) {
-          transport.send('stt_status', service.statusPayload());
-        }
-      case DictationCommand.status:
-      case DictationCommand.install:
-      case DictationCommand.cancelInstall:
-      case DictationCommand.select:
-      case DictationCommand.prepareRuntime:
-        await service.control.handle(
-          message,
-          owner: this,
-          emit: transport.send,
-        );
-    }
-  }
-
-  Future<void> _startSession() async {
-    // A client may repeat `start` (a double press, or a reconnect) while the
-    // recognizer is still loading. The second command must be ignored, not
-    // answered with `dictation_busy`, which would look like a stuck session.
-    if (_session != null || _starting || _closed) return;
-    _starting = true;
-    final attempt = _startSessionOnce();
-    _startAttempt = attempt;
-    try {
-      await attempt;
-    } finally {
-      _starting = false;
-      if (identical(_startAttempt, attempt)) _startAttempt = null;
-    }
-  }
-
-  Future<void> _startSessionOnce() async {
-    if (_session != null || _closed) return;
-    final generation = _startGeneration;
-    service._applySettingsFromDisk();
-    final readiness = service.readiness();
-    if (!readiness.isReady) {
-      transport.send('dictation_error', {
-        'code': 'unavailable',
-        'reason': readiness.reason ?? 'dictation unavailable',
-        'message': readiness.reason ?? 'dictation unavailable',
-      });
-      return;
-    }
-    final files = service.store.resolve(
-      service.settings,
-      selectedModelId: service.selectedModelId,
-    );
-    if (files == null) {
-      transport.send('dictation_error', {
-        'code': 'model_not_installed',
-        'message': 'install a dictation model first',
-      });
-      return;
-    }
-    if (!service.acquireSession(this)) {
-      _logger.info('dictation refused: another session holds the engine');
-      transport.send('dictation_error', {
-        'code': 'dictation_busy',
-        'message': 'another dictation session is running',
-      });
-      return;
-    }
-    final SttEngine engine;
-    try {
-      engine = await service.acquireEngine(files);
-    } on SttException catch (error) {
-      // An engine that exists but cannot load is the same class of fact as a
-      // missing one, and it is never a daemon failure: rethrowing here reached
-      // the process top level, exited 255, and killed every client socket
-      // (v1.0.22 on arm64: `libggml.so.0: cannot open shared object file`).
-      service.releaseSession(this);
-      _publishEngineFailure(error.code, error);
-      return;
-    } on Object catch (error) {
-      // A non-typed failure still must not take the daemon down; it reports the
-      // code the readiness path already uses for "cannot dictate here".
-      service.releaseSession(this);
-      _publishEngineFailure('unavailable', error);
-      return;
-    }
-    if (_closed || generation != _startGeneration) {
-      // The channel closed (or cancelled) while the model was loading. Free the
-      // recognizer instead of publishing an orphan session, and keep the lease
-      // until it is gone.
-      _logger.info('dictation start abandoned during load: model=${files.modelId}');
-      await engine.dispose();
-      service.releaseSession(this);
-      return;
-    }
-    final audioIn = StreamController<Uint8List>();
-    _audioIn = audioIn;
-    final session = DictationSession(
-      transport: _SessionChannel(transport, audioIn.stream),
-      engine: engine,
-      modelId: files.modelId,
-      // The service owns the recogniser's lifetime now: it parks it warm or
-      // frees it according to `stt.model_idle_minutes`.
-      onRelease: (finished) => service.releaseEngine(finished, files.modelId),
-    );
-    _session = session;
-    await session.start();
-    _sessionReady = true;
-    final pending = _preSession.drain();
-    for (final chunk in pending) {
-      audioIn.add(chunk);
-    }
-    if (pending.isNotEmpty) {
-      _logger.info(
-        'dictation pre-session audio flushed: chunks=${pending.length} '
-        'dropped_bytes=${_preSession.droppedBytes}',
-      );
-    }
-    _logger.info('dictation session started: model=${files.modelId}');
-  }
-
-  /// Reports a failed engine acquisition as a typed status, never as a crash.
-  ///
-  /// The two events mirror the missing-runtime path in the same connection: the
-  /// status says why this device cannot dictate right now, and `dictation_error`
-  /// carries the stable code a client renders. The detail (which library the
-  /// loader refused) stays in the local log: a `dictation_error` also travels
-  /// over the hosted relay, and a host filesystem path is never part of a wire
-  /// payload.
-  void _publishEngineFailure(String code, Object error) {
-    _logger.warning('dictation engine load failed: $error');
-    transport.send(
-      'stt_status',
-      service.statusPayload(
-        readiness: SttReadiness.unavailable(code, isSupported: true),
-      ),
-    );
-    transport.send('dictation_error', {
-      'code': code,
-      'reason': code,
-      'message': code == 'engine_load_failed'
-          ? 'the local dictation runtime could not be loaded'
-          : 'the local dictation engine is unavailable',
-    });
-  }
-}
-
-/// Wraps the socket channel so a session consumes the connection's audio
-/// controller instead of the raw socket stream.
-class _SessionChannel implements DictationChannel {
-  _SessionChannel(this._inner, this._audio);
-
-  final DictationChannel _inner;
-  final Stream<Uint8List> _audio;
-
-  @override
-  Stream<Uint8List> get audio => _audio;
-
-  @override
-  Stream<DictationMessage> get commands => _inner.commands;
-
-  @override
-  int get droppedFrames => _inner.droppedFrames;
-
-  @override
-  void send(String event, [Map<String, dynamic> payload = const {}]) =>
-      _inner.send(event, payload);
-
-  @override
-  Future<void> close() => _inner.close();
 }

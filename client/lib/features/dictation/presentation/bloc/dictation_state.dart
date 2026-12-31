@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter/widgets.dart' show Locale;
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 
 /// How live transcript text is surfaced in the composer.
 enum DictationPreviewPolicy { live, onStop }
@@ -100,6 +101,7 @@ class DictationModelStatus extends Equatable {
     this.installBytesPerSecond,
     this.installPhase,
     this.fetchedAt,
+    this.source,
   });
 
   final String? selectedModelId;
@@ -170,6 +172,10 @@ class DictationModelStatus extends Equatable {
   /// `downloading`, `verifying`, or `activating`; null when nothing is in flight.
   final String? installPhase;
 
+  /// Where dictation sends audio as the Agent last projected it
+  /// (`stt_status.source`); null from an older Agent that sends none.
+  final DictationTranscriptionSource? source;
+
   bool get isDownloading => installingModelId != null;
 
   /// Remaining time from the daemon's own rate, or null when it cannot be known.
@@ -212,6 +218,8 @@ class DictationModelStatus extends Equatable {
     int? installBytesPerSecond,
     String? installPhase,
     DateTime? fetchedAt,
+    DictationTranscriptionSource? source,
+    bool clearSource = false,
   }) {
     return DictationModelStatus(
       selectedModelId: selectedModelId ?? this.selectedModelId,
@@ -242,6 +250,7 @@ class DictationModelStatus extends Equatable {
           ? null
           : (installPhase ?? this.installPhase),
       fetchedAt: fetchedAt ?? this.fetchedAt,
+      source: clearSource ? null : (source ?? this.source),
     );
   }
 
@@ -262,6 +271,7 @@ class DictationModelStatus extends Equatable {
         installBytesPerSecond,
         installPhase,
         fetchedAt,
+        source,
       ];
 }
 
@@ -276,7 +286,6 @@ class DictationState extends Equatable {
     this.errorCode,
     this.sessionNeedsFirstUseSheet = false,
     this.discardText = false,
-    this.level = 0,
     this.awaitingSend = false,
   });
 
@@ -317,10 +326,6 @@ class DictationState extends Equatable {
   /// the composer instead of staying as user text.
   final bool discardText;
 
-  /// Latest microphone loudness (0..1) used by the voice visualization. It is
-  /// display-only: audio itself never leaves the capture callback.
-  final double level;
-
   /// True between the moment the user asked to send mid-dictation and the
   /// moment the final transcript landed in the composer (or the wait ended).
   /// The send button renders as a stop-capable progress while it holds.
@@ -331,7 +336,11 @@ class DictationState extends Equatable {
       status == DictationStatus.listening ||
       status == DictationStatus.finalizing;
 
-  bool get isRecording => status == DictationStatus.listening;
+  /// True while capture is open: from the press through the recognizer load
+  /// until the user stops.
+  bool get isRecording =>
+      status == DictationStatus.preparing ||
+      status == DictationStatus.listening;
 
   /// What the composer should show for this session right now.
   /// What the composer shows while dictating.
@@ -372,7 +381,6 @@ class DictationState extends Equatable {
     bool clearError = false,
     bool? sessionNeedsFirstUseSheet,
     bool? discardText,
-    double? level,
     bool? awaitingSend,
   }) {
     return DictationState(
@@ -386,7 +394,6 @@ class DictationState extends Equatable {
       sessionNeedsFirstUseSheet:
           sessionNeedsFirstUseSheet ?? this.sessionNeedsFirstUseSheet,
       discardText: discardText ?? this.discardText,
-      level: level ?? this.level,
       awaitingSend: awaitingSend ?? this.awaitingSend,
     );
   }
@@ -402,9 +409,6 @@ class DictationState extends Equatable {
         errorCode,
         sessionNeedsFirstUseSheet,
         discardText,
-        // The meter only repaints when the state differs, so loudness has to be
-        // part of equality or every level update is suppressed.
-        level,
         awaitingSend,
       ];
 }

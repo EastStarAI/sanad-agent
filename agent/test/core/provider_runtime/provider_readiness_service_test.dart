@@ -6,6 +6,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart'
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
@@ -294,5 +296,74 @@ void main() {
     expect(route!.provider.id, readiness.activeProvider);
     expect(route.model, readiness.activeModel);
     expect(route.thinkingMode, 'high');
+  });
+
+  test('a chat-off default is not ready and starts no new route', () {
+    repo.createInstance(
+      ProviderInstance(
+        id: 'inst-chat-off',
+        templateId: 'opencode-go',
+        displayName: 'OpenCode Go',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'deepseek-v4.1-flash',
+        status: InstanceStatus.ready,
+        isDefault: false,
+        configRevision: 1,
+        credentialRevision: 1,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    ProviderAbilityService(repo).setAbilityEnabled(
+      instance: repo.findById('inst-chat-off')!,
+      ability: ProviderAbility.chat,
+      enabled: false,
+    );
+    // A pre-746a build ignores the switch and can still mark the row default.
+    repo.setDefault('inst-chat-off');
+
+    final readiness = service.setupStatus();
+    expect(readiness.hasProvider, isTrue);
+    expect(readiness.runtimeReady, isFalse);
+    expect(readiness.reason, 'Chat is turned off for the active provider.');
+    expect(readiness.activeProvider, 'inst-chat-off');
+    expect(ProviderReadinessService.newConversationRoute(repo), isNull);
+  });
+
+  test('needs-auth reason carries no account label or name', () async {
+    repo.createInstance(
+      ProviderInstance(
+        id: 'inst-needs-auth',
+        templateId: 'openai-codex',
+        displayName: 'Codex',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.deviceCode,
+        defaultModel: 'gpt-5-codex',
+        status: InstanceStatus.needsAuth,
+        isDefault: true,
+        configRevision: 1,
+        credentialRevision: 1,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    await secretStore.write(
+      'inst-needs-auth',
+      SecretRecord(
+        instanceId: 'inst-needs-auth',
+        accessToken: 'oauth-fixture-token',
+        authMethod: ProviderAuthMethod.deviceCode,
+        status: 'relogin_required',
+        accountLabel: 'owner@example.com',
+        accountName: 'Fixture Owner',
+      ),
+    );
+
+    final result = service.setupStatus();
+    expect(result.runtimeReady, isFalse);
+    expect(result.reason, isNotNull);
+    expect(result.reason, isNot(contains('owner@example.com')));
+    expect(result.reason, isNot(contains('Fixture Owner')));
   });
 }

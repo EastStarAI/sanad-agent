@@ -19,6 +19,9 @@ class ComposerPermissionModeChip extends StatelessWidget {
   final Future<bool> Function() onConfirmFullAccess;
   final String? workspacePath;
 
+  /// Narrow rows show only the shield; the menu and wide rows keep the words.
+  final bool iconOnly;
+
   const ComposerPermissionModeChip({
     required this.permissionMode,
     required this.isLoadingPermissionMode,
@@ -27,14 +30,15 @@ class ComposerPermissionModeChip extends StatelessWidget {
     required this.borderColor,
     required this.onConfirmFullAccess,
     this.workspacePath,
+    this.iconOnly = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final label = isLoadingPermissionMode
-        ? (l10n?.loading ?? 'Loading…')
-        : (l10n != null ? _modeLabel(permissionMode, l10n) : permissionMode.value);
+    // A pending reload keeps the previous mode visible; the menu is disabled
+    // until the new mode arrives.
+    final label = l10n != null ? _modeLabel(permissionMode, l10n) : permissionMode.value;
     final path = workspacePath?.trim();
     final tooltipText = path != null && path.isNotEmpty
         ? (l10n != null
@@ -43,7 +47,9 @@ class ComposerPermissionModeChip extends StatelessWidget {
                   path,
                 )
               : 'Permission: ${permissionMode.value}\nExecution Root: $path')
-        : (l10n?.workspacePermissionModeTooltip ?? 'Select Permission Mode');
+        : (l10n != null
+              ? [_modeLabel(permissionMode, l10n), l10n.workspacePermissionModeTooltip].join(' — ')
+              : 'Select Permission Mode');
 
     return PopupMenuButton<WorkspacePermissionMode>(
       key: const Key('permission_mode_selector_button'),
@@ -51,7 +57,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
       onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: tooltipText,
       enabled: !isLoadingPermissionMode,
-      child: _buildChip(context, label),
+      child: _buildChip(context, label, tooltipText),
       itemBuilder: (context) => WorkspacePermissionMode.values
           .map(
             (mode) => PopupMenuItem<WorkspacePermissionMode>(
@@ -112,35 +118,52 @@ class ComposerPermissionModeChip extends StatelessWidget {
     }
   }
 
-  Widget _buildChip(BuildContext context, String text) {
+  Widget _buildChip(BuildContext context, String text, String tooltipText) {
     final theme = Theme.of(context);
-    final isFullAccess = !isLoadingPermissionMode && permissionMode == WorkspacePermissionMode.fullAccess;
+    final isFullAccess = permissionMode == WorkspacePermissionMode.fullAccess;
     final color = isFullAccess ? theme.colorScheme.tertiary : dimTextColor;
+    final tint = iconOnly && isFullAccess ? color : null;
+    final decoration = BoxDecoration(
+      color: tint?.withValues(alpha: 0.10) ?? chipBgColor.withValues(alpha: 0.50),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: tint?.withValues(alpha: 0.20) ?? borderColor),
+    );
+
+    if (iconOnly) {
+      return Semantics(
+        label: tooltipText,
+        button: true,
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: decoration,
+          alignment: Alignment.center,
+          child: Icon(Icons.shield_outlined, size: 20, color: color),
+        ),
+      );
+    }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      decoration: BoxDecoration(
-        color: chipBgColor.withValues(alpha: 0.50),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: borderColor),
-      ),
+      constraints: const BoxConstraints(minHeight: 36),
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      decoration: decoration,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
             Icons.shield_outlined,
-            size: 13,
+            size: 16,
             color: color,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 5),
           Text(
             text,
-            style: AppTypography.text(context, color: color, fontSize: 11),
+            style: AppTypography.text(context, color: color, fontSize: 12),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 5),
           Icon(
             Icons.keyboard_arrow_down,
-            size: 12,
+            size: 13,
             color: color,
           ),
         ],
