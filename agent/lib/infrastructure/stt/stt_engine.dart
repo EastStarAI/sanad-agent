@@ -28,6 +28,23 @@ abstract class SttEngine {
   /// so the ready event must be replayable or the client would wait forever.
   SttReadyEvent? get ready;
 
+  /// Whether this engine may be parked warm for the next session.
+  ///
+  /// Defaults to true so a new recognizer implementation (for example a
+  /// hosted/cloud adapter) is reusable until it proves otherwise. An engine
+  /// sets it false — directly, or through [invalidateWarmReuse] — once its
+  /// last finish failed or its state can no longer be trusted warm.
+  bool get warmReusable => _invalidated[this] != true;
+
+  static final _invalidated = Expando<bool>();
+
+  /// Marks this engine ineligible for warm reuse after the current session.
+  ///
+  /// The session calls this when a finish fails or has not settled by the
+  /// time an interruption lands, so reuse never depends on the concrete
+  /// engine type.
+  void invalidateWarmReuse() => _invalidated[this] = true;
+
   /// Spawns the worker and loads the recognizer.
   ///
   /// [sherpaNativeDir] is the directory the packaged sherpa libraries live in,
@@ -45,6 +62,9 @@ abstract class SttEngine {
   void acceptAudio(Uint8List pcm16);
 
   /// Flushes the tail segment and completes the session.
+  ///
+  /// Implementations should bound this wait themselves; the session treats a
+  /// finish that has not settled by an interruption as not reusable.
   Future<void> finish();
 
   /// Prepares a finished engine for a new session without reloading the model.
@@ -54,6 +74,9 @@ abstract class SttEngine {
   Future<void> reset();
 
   /// Drops pending audio and any in-flight decode result.
+  ///
+  /// This need not settle a pending [finish]: the session owns interruption
+  /// and never waits for `finish` after a cancel.
   Future<void> cancel();
 
   Future<void> dispose();
@@ -65,6 +88,11 @@ class SherpaSttEngine implements SttEngine {
   /// times real time on long recordings, so the wait is generous rather than a
   /// timeout in disguise: closing early would throw the transcript away.
   static const Duration defaultFinishTimeout = Duration(seconds: 300);
+
+  static const SttException _finishTimeoutError = SttException(
+    'finish_timeout',
+    'the dictation worker did not finish within the finish timeout',
+  );
 
   SherpaSttEngine({
     this.maxQueuedChunks = 200,
@@ -94,16 +122,44 @@ class SherpaSttEngine implements SttEngine {
   /// codes). Never audio or transcript text.
   final Logger _logger = Logger('SttEngine');
 
-  Isolate? _isolate;
   SendPort? _inbox;
   ReceivePort? _outbox;
   Completer<void>? _ready;
   bool _busy = false;
   bool _closed = false;
-  bool _cancelled = false;
+
+  /// The present take number. Every command carries it and every worker
+  /// answer copies it back; answers for any other take are ignored whole.
+  /// Cancel and reset start a new take, so no stale idle can release a frame
+  /// or lift suppression for the wrong take.
+  int _take = 0;
+
+  /// Take of the latest init/cancel/reset still awaiting its answer. An error
+  /// answering that control retires the engine instead of leaving a mute
+  /// warm worker behind.
+  int? _pendingControlTake;
+
+  ReceivePort? _controlPort;
   int _droppedChunks = 0;
   Completer<void>? _finished;
   bool _finishRequested = false;
+
+  /// True while a `finish` command has been posted to the worker and its
+  /// `done` has not come back: the worker may be inside a long native decode
+  /// that cannot process a following cancel until it returns.
+  bool _finishPosted = false;
+
+  bool _warmReusable = true;
+
+  /// False once a finish ended by error, crash or timeout, once a cancel
+  /// landed behind a posted finish decode, once a cancel/reset itself
+  /// errored, or once disposed: the next take must build a fresh engine
+  /// instead of reusing this worker.
+  @override
+  bool get warmReusable => _warmReusable;
+
+  @override
+  void invalidateWarmReuse() => _warmReusable = false;
 
   /// Completes when the worker reports it freed its native handles.
   ///
@@ -122,11 +178,10 @@ class SherpaSttEngine implements SttEngine {
   /// accumulate for the lifetime of the daemon.
   static final int Function(Pointer<Void>, int) _pressureRelief = () {
     try {
-      return DynamicLibrary.process()
-          .lookupFunction<
-            IntPtr Function(Pointer<Void>, IntPtr),
-            int Function(Pointer<Void>, int)
-          >('malloc_zone_pressure_relief');
+      return DynamicLibrary.process().lookupFunction<
+        IntPtr Function(Pointer<Void>, IntPtr),
+        int Function(Pointer<Void>, int)
+      >('malloc_zone_pressure_relief');
     } on Object {
       return (_, _) => 0;
     }
@@ -163,7 +218,15 @@ class SherpaSttEngine implements SttEngine {
 
     outbox.listen((message) {
       if (message is! Map) return;
-      switch (message['evt']) {
+      final evt = message['evt'];
+      final take = message['take'] as int?;
+      // Every command answer is tagged with its take; an answer for any
+      // other take is ignored whole, idle included. The handshake and log
+      // lines carry no take.
+      if (evt != 'port' && evt != 'log' && take != _take) {
+        return;
+      }
+      switch (evt) {
         case 'port':
           final port = message['port'] as SendPort;
           if (!portCompleter.isCompleted) portCompleter.complete(port);
@@ -176,7 +239,7 @@ class SherpaSttEngine implements SttEngine {
           _emit(ready);
           if (!(_ready?.isCompleted ?? true)) _ready?.complete();
         case 'partial':
-          if (_cancelled || _closed) return;
+          if (_closed) return;
           _emit(
             SttPartialEvent(
               seq: message['seq'] as int? ?? 0,
@@ -184,7 +247,7 @@ class SherpaSttEngine implements SttEngine {
             ),
           );
         case 'final':
-          if (_cancelled || _closed) return;
+          if (_closed) return;
           _emit(
             SttFinalEvent(
               seq: message['seq'] as int? ?? 0,
@@ -194,8 +257,13 @@ class SherpaSttEngine implements SttEngine {
             ),
           );
         case 'idle':
+          if (take == _pendingControlTake) {
+            _pendingControlTake = null;
+            // FIFO puts this control ack before any same-take audio ack.
+            return;
+          }
           _busy = false;
-          if (_cancelled || _closed) return;
+          if (_closed) return;
           if (_queue.isNotEmpty) {
             _flushQueue();
           } else if (_finishRequested) {
@@ -203,7 +271,7 @@ class SherpaSttEngine implements SttEngine {
             _sendFinish();
           }
         case 'done':
-          if (_cancelled || _closed) {
+          if (_closed) {
             _completeFinish();
             return;
           }
@@ -214,6 +282,13 @@ class SherpaSttEngine implements SttEngine {
             message['code'] as String? ?? 'engine_error',
             message['message'] as String? ?? 'unknown dictation error',
           );
+          if (take != null && take == _pendingControlTake) {
+            // The cancel/reset itself failed (for example recreating a
+            // streaming take threw): retire instead of parking a worker
+            // that can no longer acknowledge controls.
+            _warmReusable = false;
+            _pendingControlTake = null;
+          }
           _emit(SttErrorEvent(error));
           if (!(_ready?.isCompleted ?? true)) {
             _ready?.completeError(error);
@@ -223,6 +298,8 @@ class SherpaSttEngine implements SttEngine {
           if (_finished?.isCompleted ?? true) _flushQueue();
           _failFinish(error);
         case 'closed':
+          _warmReusable = false;
+          _finishPosted = false;
           if (!_workerClosed.isCompleted) _workerClosed.complete();
           _failFinish(
             const SttException('worker_exited', 'the dictation worker exited'),
@@ -237,19 +314,20 @@ class SherpaSttEngine implements SttEngine {
     });
 
     final controlPort = ReceivePort();
+    _controlPort = controlPort;
     controlPort.listen((message) {
       final error = message is List
           ? SttException('worker_crashed', '${message.first}')
-          : const SttException(
-              'worker_exited',
-              'the dictation worker exited',
-            );
+          : const SttException('worker_exited', 'the dictation worker exited');
       _emit(SttErrorEvent(error));
+      _warmReusable = false;
+      _finishPosted = false;
+      if (!_workerClosed.isCompleted) _workerClosed.complete();
       _failFinish(error);
       _closeEvents();
     });
 
-    _isolate = await Isolate.spawn(
+    await Isolate.spawn(
       entryPoint,
       outbox.sendPort,
       debugName: 'sanad-stt-worker',
@@ -259,8 +337,10 @@ class SherpaSttEngine implements SttEngine {
 
     _threads = threads;
     _inbox = await portCompleter.future;
+    _pendingControlTake = _take;
     _inbox!.send({
       'cmd': 'init',
+      'take': _take,
       'modelId': modelId,
       'mode': files.mode.name,
       'joiner': files.joiner,
@@ -286,8 +366,8 @@ class SherpaSttEngine implements SttEngine {
 
   @override
   void acceptAudio(Uint8List pcm16) {
-    if (_closed || _cancelled || _inbox == null) return;
-    if (_busy) {
+    if (_closed || _inbox == null) return;
+    if (_busy || _queue.isNotEmpty) {
       if (_queue.length >= maxQueuedChunks) {
         _droppedChunks++;
         return;
@@ -296,31 +376,38 @@ class SherpaSttEngine implements SttEngine {
       return;
     }
     _busy = true;
-    _inbox!.send({'cmd': 'audio', 'pcm': pcm16});
+    _inbox!.send({'cmd': 'audio', 'take': _take, 'pcm': pcm16});
   }
 
   void _flushQueue() {
-    if (_closed || _cancelled || _inbox == null) return;
+    if (_closed || _inbox == null) return;
     if (_queue.isEmpty) return;
     _busy = true;
-    _inbox!.send({'cmd': 'audio', 'pcm': _queue.removeFirst()});
+    _inbox!.send({'cmd': 'audio', 'take': _take, 'pcm': _queue.removeFirst()});
   }
 
   void _sendFinish() {
-    if (_closed || _cancelled || _inbox == null) return;
-    _inbox!.send({'cmd': 'finish', 'threads': _threads});
+    if (_closed || _inbox == null) return;
+    _finishRequested = false;
+    _finishPosted = true;
+    _inbox!.send({'cmd': 'finish', 'take': _take, 'threads': _threads});
   }
 
   void _completeFinish() {
     _finishRequested = false;
+    _finishPosted = false;
     final finished = _finished;
     if (finished != null && !finished.isCompleted) finished.complete();
   }
 
   void _failFinish(SttException error) {
     _finishRequested = false;
+    _finishPosted = false;
     final finished = _finished;
     if (finished != null && !finished.isCompleted) {
+      // A finish that ended by failure retires the worker; an audio error
+      // with no finish pending keeps the FIFO usable for a later stop.
+      _warmReusable = false;
       finished.completeError(error);
     }
   }
@@ -333,13 +420,20 @@ class SherpaSttEngine implements SttEngine {
   /// held until every admitted frame has crossed the protocol and the worker is
   /// idle again; posting it earlier lets the worker decode a prefix and leaves
   /// the queued tail after `done`. The whole wait is bounded by [finishTimeout]
-  /// and ends on worker error, cancellation, reset, or dispose.
+  /// and ends on worker error, cancellation, reset, or dispose. A timeout is a
+  /// failed finish: it throws `finish_timeout`, publishes the same typed
+  /// error, and retires the engine (`warmReusable` false).
   @override
   Future<void> finish() async {
-    if (_closed || _inbox == null || _cancelled) return;
+    if (_closed || _inbox == null) return;
     final pending = _finished;
     if (pending != null && !pending.isCompleted) {
-      await pending.future.timeout(finishTimeout, onTimeout: () {});
+      try {
+        await pending.future.timeout(finishTimeout);
+      } on TimeoutException {
+        _retireAfterFinishTimeout();
+        throw _finishTimeoutError;
+      }
       return;
     }
     final finished = Completer<void>();
@@ -349,60 +443,86 @@ class SherpaSttEngine implements SttEngine {
     } else {
       _sendFinish();
     }
-    await finished.future.timeout(
-      finishTimeout,
-      onTimeout: () {
-        _finishRequested = false;
-        if (!finished.isCompleted) finished.complete();
-      },
-    );
+    try {
+      await finished.future.timeout(finishTimeout);
+    } on TimeoutException {
+      _retireAfterFinishTimeout();
+      _emit(const SttErrorEvent(_finishTimeoutError));
+      if (!finished.isCompleted) finished.completeError(_finishTimeoutError);
+      throw _finishTimeoutError;
+    }
+  }
+
+  /// A timed-out finish retires the worker: it may still be decoding, or
+  /// wedged without ever acking, and neither state is safe to park warm.
+  void _retireAfterFinishTimeout() {
+    _finishRequested = false;
+    _finishPosted = false;
+    _warmReusable = false;
   }
 
   @override
   Future<void> reset() async {
     if (_closed) return;
+    // A new take at once: busy, the queue and any finish wait clear now.
+    // Commands stay FIFO, so the worker processes reset after the old
+    // take's commands and answers for the old take are ignored by tag.
+    _take++;
+    _pendingControlTake = _take;
     _completeFinish();
     _queue.clear();
-    _cancelled = false;
     _finishRequested = false;
     _finished = null;
     _busy = false;
-    _inbox?.send({'cmd': 'reset'});
+    _inbox?.send({'cmd': 'reset', 'take': _take});
   }
 
   @override
   Future<void> cancel() async {
-    _cancelled = true;
+    if (_finishPosted) {
+      // The cancel is queued behind a decode the worker cannot abandon
+      // mid-call; when it returns, its late final/done are ignored by take,
+      // but this worker is not a safe warm reuse — retire it.
+      _warmReusable = false;
+    }
+    _take++;
+    _pendingControlTake = _take;
+    _busy = false;
     _queue.clear();
     _finishRequested = false;
     _completeFinish();
-    _inbox?.send({'cmd': 'cancel'});
+    _inbox?.send({'cmd': 'cancel', 'take': _take});
   }
 
   @override
   Future<void> dispose() async {
     if (_closed) return;
     _closed = true;
+    _warmReusable = false;
+    _finishPosted = false;
     _queue.clear();
     _finishRequested = false;
     _failFinish(
       const SttException('worker_exited', 'the dictation worker exited'),
     );
     final inbox = _inbox;
-    inbox?.send({'cmd': 'dispose'});
-    // Give the worker the chance to free the model. The isolate kill is only a
-    // fallback: a killed isolate never runs its `free()` calls and the native
-    // memory stays allocated until the daemon exits.
+    inbox?.send({'cmd': 'dispose', 'take': _take});
+    // Wait for the worker's own `closed`, which it sends only after freeing
+    // its native handles. Never kill while that memory may still live: a
+    // killed isolate never runs its `free()` calls, and the kill cannot
+    // interrupt a synchronous native decode anyway. The cap is the finish
+    // timeout; past it the wait gives up (the caller detaches this dispose
+    // from the lease) and the ports close, but the isolate is not killed.
     try {
-      await _workerClosed.future.timeout(const Duration(seconds: 5));
+      await _workerClosed.future.timeout(finishTimeout);
     } on Object {
-      // The worker is gone or unresponsive; the kill below still reclaims it.
+      // Cap reached or worker already gone: stop waiting, below.
     }
-    _isolate?.kill(priority: Isolate.beforeNextEvent);
-    _isolate = null;
     _inbox = null;
     _outbox?.close();
     _outbox = null;
+    _controlPort?.close();
+    _controlPort = null;
     await _closeEvents();
     _releaseFreedPages();
   }

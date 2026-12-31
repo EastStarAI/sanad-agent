@@ -138,6 +138,12 @@ still appends its 0.5 s tail pad to every decoded group.
   and gain normalisation; a blocked segment emits nothing, so the gate still
   governs whether the take decodes (per-segment rather than once at session end,
   because decoding now happens before `finish`).
+- Protocol merge: `plan/746-models-and-providers` (`cfd9ee063`) merged; every
+  worker answer carries the take of its command, every live segment final
+  carries the take of its audio, and cancel/reset clear the segmenter, Silero
+  VAD state, carry frame and open phrase. Tests cover cancel mid-phrase then a
+  new take with no old word, cancel during a live decode with the late final
+  ignored, and Stop delivering every live segment in order.
 
 ## Gates
 

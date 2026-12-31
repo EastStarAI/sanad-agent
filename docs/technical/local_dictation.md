@@ -105,7 +105,45 @@ dropping silently:
   on an idle worker posts at once. Cancel clears the queue and settles the wait
   without posting `finish`; worker error, exit, or dispose ends the wait with
   that error; a worker that never becomes idle is bounded by
-  `SherpaSttEngine.defaultFinishTimeout` (300 s, the existing timeout path).
+  `SherpaSttEngine.defaultFinishTimeout` (300 s). **Takes are numbered:**
+  every engine command carries the current take number and both workers (and
+  the stub) copy it onto every answer; the engine ignores every answer whose
+  take is not the present one — idle included — so no stale acknowledgement
+  can release a frame or publish an abandoned take's words. The control idle
+  for init/cancel/reset never releases an audio slot, even on the same take.
+  Cancel and reset start a new take at once (busy, queue and finish wait clear
+  immediately;
+  FIFO ordering needs no wait for an old idle), and an error answering a
+  cancel/reset retires the engine. Cancel and reset clear each worker's pending
+  audio: sherpa batch resets its VAD, and the whisper.cpp live VAD path resets
+  its Silero state, open segmenter phrase, and carry frame, so speech still
+  inside either never reaches the next take. Every live segment final carries
+  the take of the audio it came from. A
+  cancel command — or the channel closing — while a Stop drain is still
+  pending interrupts it exactly once: the session races its finish wait
+  against the interruption, cancels the engine best-effort, suppresses late
+  output, and keeps the original termination as the single teardown (a
+  throwing cancel or finish still tears down exactly once). A cancel that
+  lands after the drain has settled does not touch the engine. **Warm reuse
+  is earned, not assumed:** `warmReusable` is a getter on the `SttEngine`
+  interface (true until invalidated in the base implementation), and the
+  session calls `invalidateWarmReuse()` when a finish fails or has not
+  settled by the interruption. An engine whose finish ended by error, crash
+  or timeout (`finish_timeout`, also published as the typed
+  `dictation_error`), or whose long native decode was still running when a
+  cancel arrived, is retired and never parked warm. Its dispose waits for
+  the worker's `closed` — sent only after the native free — without any
+  isolate kill (cap: the finish timeout), detached from the lease in a
+  serialized retiree chain: at most one retiree frees at a time, and a press
+  that would load a third model waits for the chain first. The cap bounds
+  this wait, not memory residency if a native call never returns. That busy worker
+  cannot abandon a synchronous native decode mid-call: its cancel/dispose
+  messages queue behind the decode, and its late final/done carry the old
+  take and are ignored, while the next take proceeds on a fresh engine. A
+  successful finish and a healthy cancel (none posted behind a decode) keep
+  the warm engine, and with warming disabled (`model_idle_minutes: 0`) the
+  lease is freed without waiting for the dispose, which uses the same
+  serialized cleanup path.
 
 ### Session lifetime
 
@@ -829,6 +867,34 @@ text keeps the turn Stop hidden because the slot is the send action. A send is
 always dispatched as `MessageDeliveryIntent.auto`; the daemon alone decides
 whether that becomes a steer or a queued turn, so dictation adds no client-side
 delivery logic.
+
+### Dictated words rise one by one
+
+Words a dictation write adds appear one by one with rising opacity instead of
+suddenly. The fade is visual only: `DictationInsertion` records the changed
+range of the write (one timestamp for the whole write; the suffix after the
+common prefix with what the session already showed, backed off to a word
+boundary so a corrected word fades whole and unchanged words stay solid), the
+mic button's write hook hands it to `SlashCommandTextController`, and the
+controller splits only that range into per-word spans in `buildTextSpan`.
+
+| Rule | Value |
+|---|---|
+| One word's rise | 200 ms, smoothstep |
+| Delay per word | 35 ms |
+| Whole fade ceiling | 600 ms — the stagger compresses for a long final result |
+| Reduced motion | words appear at once, no ticker |
+
+Only the colour's alpha changes. The editing value, selection, IME composition
+and undo history are never rewritten for the fade: the editor controller owns
+the ticker, so replacing the mic button does not interrupt the fade. The ticker
+notifies listeners with an unchanged value, and
+`ConversationInputPanel` ignores notifications whose value did not change, so a
+repaint never reschedules the draft save or re-opens the slash menu. Splitting
+happens only between words — never inside one — so Arabic shaping, combining
+marks and bidi order are untouched, and a live IME composition is never split.
+File and slash tokens in the same field keep their `WidgetSpan`s, and an edit
+inside the fading range (typing while dictating, undo) clears the fade.
 
 ## The first-use sheet states the channel reason
 

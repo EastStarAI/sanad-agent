@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_engine.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
@@ -16,52 +17,61 @@ void _liveWorker(SendPort out) {
 Future<void> _liveWorkerLoop(SendPort out) async {
   final inbox = ReceivePort();
   out.send({'evt': 'port', 'port': inbox.sendPort});
+  var take = 0;
   var takeCount = 0;
   var seq = 0;
 
+  void send(Map<String, Object?> message) {
+    message['take'] = take;
+    out.send(message);
+  }
+
   await for (final raw in inbox) {
     if (raw is! Map) continue;
+    take = raw['take'] as int? ?? take;
     switch (raw['cmd']) {
       case 'init':
-        out.send({
+        send({
           'evt': 'ready',
           'modelId': raw['modelId'] as String? ?? 'fake',
           'loadMs': 1,
         });
-        out.send({'evt': 'idle'});
+        send({'evt': 'idle'});
       case 'audio':
         takeCount++;
         if (takeCount == 5) {
           // Simulates decoding a closed group while later audio waits.
-          await Future<void>.delayed(const Duration(milliseconds: 80));
-          out.send({
+          send({'evt': 'log', 'message': 'live decode started'});
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          send({
             'evt': 'final',
             'seq': seq++,
             'text': 'first',
             'audioMs': 24000,
-            'decodeMs': 80,
+            'decodeMs': 100,
           });
         } else {
           await Future<void>.delayed(const Duration(milliseconds: 1));
         }
-        out.send({'evt': 'idle'});
+        send({'evt': 'idle'});
       case 'finish':
-        out.send({
+        send({
           'evt': 'final',
           'seq': seq++,
           'text': 'rest:$takeCount',
           'audioMs': takeCount * 100,
           'decodeMs': 1,
         });
-        out.send({'evt': 'done'});
-        out.send({'evt': 'idle'});
+        send({'evt': 'done'});
+        send({'evt': 'idle'});
       case 'cancel':
-        out.send({'evt': 'idle'});
+        takeCount = 0;
+        send({'evt': 'idle'});
       case 'reset':
         takeCount = 0;
-        out.send({'evt': 'idle'});
+        send({'evt': 'idle'});
       case 'dispose':
-        out.send({'evt': 'closed'});
+        send({'evt': 'closed'});
         inbox.close();
     }
   }
@@ -164,5 +174,87 @@ void main() {
     await engine.finish();
     await done2;
     expect(finals.last.text, endsWith('7'));
+  });
+
+  test('cancel while a live segment decodes ignores its late final', () async {
+    final engine = SherpaSttEngine(entryPoint: _liveWorker);
+    addTearDown(engine.dispose);
+    await engine.start(
+      const SttModelFiles(
+        modelId: 'fake-live-cancel',
+        encoder: '',
+        decoder: '',
+        tokens: '',
+        vad: '',
+        language: 'ar',
+      ),
+      modelId: 'fake-live-cancel',
+    );
+    final events = <SttEvent>[];
+    final sub = engine.events.listen(events.add);
+    addTearDown(sub.cancel);
+    final decodeStarted = Completer<void>();
+    Logger.root.level = Level.ALL;
+    final logSub = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == 'SttEngine' &&
+          record.message == 'live decode started' &&
+          !decodeStarted.isCompleted) {
+        decodeStarted.complete();
+      }
+    });
+    addTearDown(logSub.cancel);
+
+    // The fifth frame starts the held live decode (100 ms).
+    for (var id = 1; id <= 5; id++) {
+      engine.acceptAudio(_frame(id));
+    }
+    await decodeStarted.future.timeout(const Duration(seconds: 2));
+    await engine.cancel();
+    // Its late final arrives for the abandoned take and must be ignored.
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(events.whereType<SttFinalEvent>(), isEmpty);
+
+    final done = engine.events
+        .firstWhere((event) => event is SttDoneEvent)
+        .timeout(const Duration(seconds: 2));
+    engine.acceptAudio(_frame(9));
+    await engine.finish();
+    await done;
+    expect(
+      events.whereType<SttFinalEvent>().map((event) => event.text),
+      ['rest:1'],
+    );
+    expect(events.whereType<SttErrorEvent>(), isEmpty);
+  });
+
+  test('stop delivers every live segment in order', () async {
+    final engine = SherpaSttEngine(entryPoint: _liveWorker);
+    addTearDown(engine.dispose);
+    await engine.start(
+      const SttModelFiles(
+        modelId: 'fake-live-order',
+        encoder: '',
+        decoder: '',
+        tokens: '',
+        vad: '',
+        language: 'ar',
+      ),
+      modelId: 'fake-live-order',
+    );
+    final events = <SttEvent>[];
+    final sub = engine.events.listen(events.add);
+    addTearDown(sub.cancel);
+    final done = engine.events
+        .firstWhere((event) => event is SttDoneEvent)
+        .timeout(const Duration(seconds: 2));
+    for (var id = 1; id <= 8; id++) {
+      engine.acceptAudio(_frame(id));
+    }
+    await engine.finish();
+    await done;
+    final finals = events.whereType<SttFinalEvent>().toList();
+    expect(finals.map((event) => event.seq), [0, 1]);
+    expect(finals.map((event) => event.text), ['first', 'rest:8']);
+    expect(events.whereType<SttErrorEvent>(), isEmpty);
   });
 }

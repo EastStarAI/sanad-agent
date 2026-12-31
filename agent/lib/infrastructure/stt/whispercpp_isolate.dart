@@ -28,9 +28,9 @@ void whisperCppWorkerEntry(SendPort out) {
     try {
       worker.handle(message);
     } on SttException catch (error) {
-      out.send({'evt': 'error', 'code': error.code, 'message': error.message});
+      worker.sendError(error.code, error.message);
     } on Object catch (error) {
-      out.send({'evt': 'error', 'code': 'decode_failed', 'message': '$error'});
+      worker.sendError('decode_failed', '$error');
     }
   });
 }
@@ -59,6 +59,21 @@ class _WhisperCppWorker {
   int _seq = 0;
   bool _disposed = false;
 
+  /// Take of the command being handled; every answer copies it back so the
+  /// engine can ignore answers belonging to an abandoned take.
+  int _take = 0;
+
+  void _send(Map<String, Object?> message) {
+    message['take'] = _take;
+    _out.send(message);
+  }
+
+  void sendError(String code, String message) => _send({
+        'evt': 'error',
+        'code': code,
+        'message': message,
+      });
+
   /// The whole utterance is held and decoded once on stop when no VAD is
   /// available, exactly like before: a decode per chunk is what cut words in
   /// half.
@@ -81,6 +96,7 @@ class _WhisperCppWorker {
   bool get _live => _vadContext != nullptr && _segmenter != null;
 
   void handle(Map message) {
+    _take = message['take'] as int? ?? _take;
     switch (message['cmd']) {
       case 'init':
         _init(message);
@@ -90,15 +106,15 @@ class _WhisperCppWorker {
         _finish(message['threads'] as int? ?? 0);
       case 'cancel':
         _clearTake();
-        _out.send({'evt': 'idle'});
+        _send({'evt': 'idle'});
       case 'reset':
         // The loaded context survives; only this session's audio goes away.
         _clearTake();
-        _out.send({'evt': 'idle'});
+        _send({'evt': 'idle'});
       case 'dispose':
         _dispose();
       default:
-        _out.send({
+        _send({
           'evt': 'error',
           'code': 'protocol',
           'message': 'unknown command ${message['cmd']}',
@@ -113,7 +129,7 @@ class _WhisperCppWorker {
   /// over the existing port instead. Numbers and codes only — never audio or
   /// transcript text.
   void _log(String message) =>
-      _out.send({'evt': 'log', 'message': message});
+      _send({'evt': 'log', 'message': message});
 
   void _init(Map message) {
     final stopwatch = Stopwatch()..start();
@@ -139,12 +155,12 @@ class _WhisperCppWorker {
     _modelAudioCtx = _context == nullptr ? 0 : library.modelAudioCtx(_context);
     _threadsForDecode = message['threads'] as int? ?? 0;
     _initVad(library, (message['vad'] as String? ?? '').trim());
-    _out.send({
+    _send({
       'evt': 'ready',
       'modelId': _modelId,
       'loadMs': stopwatch.elapsedMilliseconds,
     });
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'idle'});
   }
 
   /// Loads the optional Silero VAD. Missing model, missing shim exports, or a
@@ -191,17 +207,17 @@ class _WhisperCppWorker {
     }
     if (_live) {
       _audioLive(_pcm16ToFloat32(pcm16));
-      _out.send({'evt': 'idle'});
+      _send({'evt': 'idle'});
       return;
     }
     if (_bufferedSamples >= _maxBufferedSamples) {
-      _out.send({'evt': 'idle'});
+      _send({'evt': 'idle'});
       return;
     }
     final samples = _pcm16ToFloat32(pcm16);
     _speech.add(samples);
     _bufferedSamples += samples.length;
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'idle'});
   }
 
   /// Feeds complete 512-sample VAD windows and decodes every closed segment
@@ -311,7 +327,7 @@ class _WhisperCppWorker {
     decode.stop();
     if (text.isNotEmpty) {
       _liveFinals++;
-      _out.send({
+      _send({
         'evt': 'final',
         'seq': _seq++,
         'text': text,
@@ -348,14 +364,14 @@ class _WhisperCppWorker {
     }
     final finals = _liveFinals;
     _clearTake();
-    _out.send({'evt': 'done', 'segments': finals});
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'done', 'segments': finals});
+    _send({'evt': 'idle'});
   }
 
   void _finish(int threads) {
     final library = _library;
     if (library == null || _context == nullptr) {
-      _out.send({'evt': 'done', 'segments': 0});
+      _send({'evt': 'done', 'segments': 0});
       return;
     }
     if (_live) {
@@ -379,7 +395,7 @@ class _WhisperCppWorker {
       );
       _speech.clear();
       _bufferedSamples = 0;
-      _out.send({'evt': 'done', 'segments': 0});
+      _send({'evt': 'done', 'segments': 0});
       return;
     }
     final gain = _normaliseForDecode(stats.peak);
@@ -395,7 +411,7 @@ class _WhisperCppWorker {
     _speech.clear();
     _bufferedSamples = 0;
     if (text.isNotEmpty) {
-      _out.send({
+      _send({
         'evt': 'final',
         'seq': _seq++,
         'text': text,
@@ -403,8 +419,8 @@ class _WhisperCppWorker {
         'decodeMs': decode.elapsedMilliseconds,
       });
     }
-    _out.send({'evt': 'done', 'segments': text.isEmpty ? 0 : 1});
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'done', 'segments': text.isEmpty ? 0 : 1});
+    _send({'evt': 'idle'});
   }
 
   /// Cheap energy gate: a session that never rose above the noise floor is not
@@ -529,7 +545,7 @@ class _WhisperCppWorker {
       library.freeModel(_context);
     }
     _context = nullptr;
-    _out.send({'evt': 'closed'});
+    _send({'evt': 'closed'});
     Isolate.exit();
   }
 

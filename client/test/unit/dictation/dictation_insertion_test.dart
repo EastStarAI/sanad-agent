@@ -160,6 +160,75 @@ void main() {
       expect(controller.text, 'mine: dictated next');
     });
 
+    group('word fade range', () {
+      test('first write fades the whole inserted text, born now', () {
+        controller.value = const TextEditingValue(
+          text: 'hello ',
+          selection: TextSelection.collapsed(offset: 6),
+        );
+        final before = DateTime.now();
+        insertion.apply(controller, 'السلام عليكم');
+        final fade = insertion.takePendingWordFade();
+        expect(fade, isNotNull);
+        expect(fade!.start, 6);
+        expect(fade.end, 6 + 'السلام عليكم'.length);
+        expect(fade.bornAt.isBefore(before), isFalse);
+        expect(fade.reduceMotion, isFalse);
+        // Consumed once: a second take must not replay the same fade.
+        expect(insertion.takePendingWordFade(), isNull);
+      });
+
+      test('an append fades only the new words; the common prefix stays solid', () {
+        insertion.apply(controller, 'one two');
+        insertion.takePendingWordFade();
+        insertion.apply(controller, 'one two three');
+        final fade = insertion.takePendingWordFade();
+        expect(fade!.start, 'one two '.length);
+        expect(fade.end, 'one two three'.length);
+      });
+
+      test('a mid-word correction fades from the word start, never inside it', () {
+        insertion.apply(controller, 'one two jump');
+        insertion.takePendingWordFade();
+        insertion.apply(controller, 'one two jumps');
+        final fade = insertion.takePendingWordFade();
+        expect(fade!.start, 'one two '.length);
+        expect(fade.end, 'one two jumps'.length);
+      });
+
+      test('an Arabic append fades only the new word', () {
+        insertion.apply(controller, 'السلام عليكم');
+        insertion.takePendingWordFade();
+        insertion.apply(controller, 'السلام عليكم ورحمة');
+        final fade = insertion.takePendingWordFade();
+        expect(fade!.start, 'السلام عليكم '.length);
+        expect(fade.end, 'السلام عليكم ورحمة'.length);
+      });
+
+      test('separator before the first write is not part of the fade', () {
+        controller.value = const TextEditingValue(
+          text: 'draft',
+          selection: TextSelection.collapsed(offset: 5),
+        );
+        insertion.apply(controller, 'spoken');
+        final fade = insertion.takePendingWordFade();
+        expect(controller.text, 'draft spoken');
+        expect(fade!.start, 6);
+        expect(fade.end, 12);
+      });
+
+      test('reduced motion is carried on the fade record', () {
+        insertion.apply(controller, 'one two', reduceMotion: true);
+        expect(insertion.takePendingWordFade()!.reduceMotion, isTrue);
+      });
+
+      test('removing the owned range clears any pending fade', () {
+        insertion.apply(controller, 'one two');
+        insertion.removeOwned(controller);
+        expect(insertion.takePendingWordFade(), isNull);
+      });
+    });
+
     group('composer ownership', () {
       test('one composer controller keeps one range across rebuilds', () {
         final first = DictationInsertion.of(controller)..begin(controller);

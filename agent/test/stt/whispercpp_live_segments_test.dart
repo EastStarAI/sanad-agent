@@ -48,24 +48,29 @@ class _TakeResult {
   List<SttFinalEvent> get finals => events.whereType<SttFinalEvent>().toList();
 }
 
-Future<_TakeResult> _runTake({
-  required String model,
-  required String vad,
-  required Uint8List audio,
-  Duration? pauseBeforeFinish,
-  Future<void> Function(List<SttEvent> events)? whileFeeding,
-}) async {
+class _TakeSession {
+  _TakeSession(this.engine, this.events, this.logs, this._subscription, this._logSub);
+
+  final WhisperCppSttEngine engine;
+  final List<SttEvent> events;
+  final List<String> logs;
+  final StreamSubscription<SttEvent> _subscription;
+  final StreamSubscription<LogRecord> _logSub;
+
+  Future<void> dispose() async {
+    await _subscription.cancel();
+    await _logSub.cancel();
+    await engine.dispose();
+  }
+}
+
+Future<_TakeSession> _openTake({required String model, required String vad}) async {
   final engine = WhisperCppSttEngine();
   final events = <SttEvent>[];
   final logs = <String>[];
   final subscription = engine.events.listen(events.add);
   final logSub = Logger.root.onRecord.listen((record) {
     if (record.loggerName == 'SttEngine') logs.add(record.message);
-  });
-  addTearDown(() async {
-    await subscription.cancel();
-    await logSub.cancel();
-    await engine.dispose();
   });
   Logger.root.level = Level.ALL;
   await engine.start(
@@ -83,6 +88,16 @@ Future<_TakeResult> _runTake({
     threads: defaultSttThreads,
     useGpu: defaultSttUseGpu(),
   );
+  final session = _TakeSession(engine, events, logs, subscription, logSub);
+  addTearDown(session.dispose);
+  return session;
+}
+
+Future<void> _feedAudio(
+  WhisperCppSttEngine engine,
+  Uint8List audio, {
+  int chunkDelayMs = 2,
+}) async {
   for (var offset = 0; offset < audio.length; offset += _chunkBytes) {
     final end = offset + _chunkBytes > audio.length
         ? audio.length
@@ -90,18 +105,40 @@ Future<_TakeResult> _runTake({
     engine.acceptAudio(Uint8List.sublistView(audio, offset, end));
     // Pace the synthetic feed so the worker can acknowledge between chunks and
     // the 200-chunk queue never overflows; real capture arrives at 10/s.
-    await Future<void>.delayed(const Duration(milliseconds: 2));
+    await Future<void>.delayed(Duration(milliseconds: chunkDelayMs));
   }
-  if (whileFeeding != null) await whileFeeding(events);
-  if (pauseBeforeFinish != null) {
-    await Future<void>.delayed(pauseBeforeFinish);
-  }
-  final done = engine.events
+}
+
+Future<void> _finishTake(_TakeSession session, {Duration? pause}) async {
+  if (pause != null) await Future<void>.delayed(pause);
+  final done = session.engine.events
       .firstWhere((event) => event is SttDoneEvent)
       .timeout(const Duration(seconds: 60));
-  await engine.finish();
+  await session.engine.finish();
   await done;
-  return _TakeResult(events, logs);
+}
+
+Future<void> _waitForLog(List<String> logs, String prefix) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 30));
+  while (DateTime.now().isBefore(deadline)) {
+    if (logs.any((line) => line.startsWith(prefix))) return;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
+Future<_TakeResult> _runTake({
+  required String model,
+  required String vad,
+  required Uint8List audio,
+  int chunkDelayMs = 2,
+  Duration? pauseBeforeFinish,
+  Future<void> Function(List<SttEvent> events)? whileFeeding,
+}) async {
+  final session = await _openTake(model: model, vad: vad);
+  await _feedAudio(session.engine, audio, chunkDelayMs: chunkDelayMs);
+  if (whileFeeding != null) await whileFeeding(session.events);
+  await _finishTake(session, pause: pauseBeforeFinish);
+  return _TakeResult(session.events, session.logs);
 }
 
 Future<void> _waitForFinal(List<SttEvent> events) async {
@@ -234,6 +271,118 @@ void main() {
       expect(finals.length, greaterThanOrEqualTo(2));
       for (var i = 0; i < finals.length; i++) {
         expect(finals[i].seq, i);
+        expect(finals[i].text.trim(), isNotEmpty);
+      }
+      final done = result.events.whereType<SttDoneEvent>().single;
+      expect(done.droppedChunks, 0);
+      expect(result.events.whereType<SttErrorEvent>(), isEmpty);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'cancel in the middle of a phrase leaves no old word in the next take',
+    () async {
+      if (!canRun) {
+        markTestSkipped(
+          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
+        );
+        return;
+      }
+      final session = await _openTake(model: model, vad: vad);
+      final fixture = fixtureFile.readAsBytesSync();
+      // A full fixture is 4.87 s of speech: below the encoder floor, so the
+      // phrase is still open in the segmenter when the take is cancelled.
+      await _feedAudio(session.engine, fixture, chunkDelayMs: 5);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(session.events.whereType<SttFinalEvent>(), isEmpty);
+
+      await session.engine.cancel();
+      // A fresh take with silence must not flush the cancelled phrase.
+      await _feedAudio(
+        session.engine,
+        _silence(const Duration(milliseconds: 500)),
+        chunkDelayMs: 5,
+      );
+      await _finishTake(session);
+
+      expect(session.events.whereType<SttFinalEvent>(), isEmpty);
+      expect(session.events.whereType<SttErrorEvent>(), isEmpty);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'cancel while a live segment decodes ignores its late final',
+    () async {
+      if (!canRun) {
+        markTestSkipped(
+          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
+        );
+        return;
+      }
+      final session = await _openTake(model: model, vad: vad);
+      final fixture = fixtureFile.readAsBytesSync();
+      final audio = Uint8List(fixture.length * 6);
+      for (var i = 0; i < 6; i++) {
+        audio.setRange(i * fixture.length, (i + 1) * fixture.length, fixture);
+      }
+      await _feedAudio(session.engine, audio, chunkDelayMs: 4);
+      await _waitForLog(session.logs, 'dictation decode: ');
+      expect(
+        session.logs.any((line) => line.startsWith('dictation decode: ')),
+        isTrue,
+        reason: 'the 24 s live group must have started decoding',
+      );
+      expect(session.events.whereType<SttFinalEvent>(), isEmpty);
+
+      await session.engine.cancel();
+      // The old segment's decode finishes after the cancel and sends its late
+      // final with the abandoned take; the engine must drop it.
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      expect(session.events.whereType<SttFinalEvent>(), isEmpty);
+
+      await _feedAudio(
+        session.engine,
+        _silence(const Duration(milliseconds: 500)),
+        chunkDelayMs: 5,
+      );
+      await _finishTake(session);
+      expect(session.events.whereType<SttFinalEvent>(), isEmpty);
+      expect(session.events.whereType<SttErrorEvent>(), isEmpty);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'Stop delivers every live segment in order',
+    () async {
+      if (!canRun) {
+        markTestSkipped(
+          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
+        );
+        return;
+      }
+      final fixture = fixtureFile.readAsBytesSync();
+      final audio = Uint8List.fromList([
+        ...fixture,
+        ...fixture,
+        ..._silence(const Duration(seconds: 4)),
+        ...fixture,
+        ...fixture,
+        ..._silence(const Duration(seconds: 4)),
+        ...fixture,
+      ]);
+      final result = await _runTake(
+        model: model,
+        vad: vad,
+        audio: audio,
+        chunkDelayMs: 4,
+      );
+      final finals = result.finals;
+      expect(finals, hasLength(3));
+      for (var i = 0; i < finals.length; i++) {
+        expect(finals[i].seq, i, reason: 'every live segment stays in order');
         expect(finals[i].text.trim(), isNotEmpty);
       }
       final done = result.events.whereType<SttDoneEvent>().single;

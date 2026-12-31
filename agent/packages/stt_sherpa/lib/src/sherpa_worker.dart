@@ -23,6 +23,31 @@ import 'sherpa_bindings.dart';
 /// The daemon maps `code` onto its own exception type, so this package never
 /// imports daemon types (that would make the two packages depend on each
 /// other).
+/// The batch VAD surface a take boundary needs: discarding detector state.
+///
+/// Implemented over the native detector inside this package. The daemon only
+/// ever questions it through [resetBatchVad].
+abstract interface class BatchVad {
+  /// Drops the open segment and every queued segment, so the next take
+  /// starts from an empty detector.
+  void resetVad();
+}
+
+/// Discards the batch VAD's open segment at a take boundary (cancel/reset).
+///
+/// Without this, speech still inside the detector when a take is cancelled
+/// is flushed into the next take's transcript at its finish.
+void resetBatchVad(BatchVad? vad) => vad?.resetVad();
+
+class _NativeBatchVad implements BatchVad {
+  _NativeBatchVad(this._vad);
+
+  final sherpa.VoiceActivityDetector _vad;
+
+  @override
+  void resetVad() => _vad.reset();
+}
+
 class SherpaWorkerException implements Exception {
   const SherpaWorkerException(this.code, this.message);
 
@@ -50,13 +75,9 @@ void sherpaWorkerEntry(SendPort out) {
     try {
       worker.handle(message);
     } on SherpaWorkerException catch (error) {
-      out.send({'evt': 'error', 'code': error.code, 'message': error.message});
+      worker.sendError(error.code, error.message);
     } on Object catch (error) {
-      out.send({
-        'evt': 'error',
-        'code': 'decode_failed',
-        'message': '$error',
-      });
+      worker.sendError('decode_failed', '$error');
     }
   });
 }
@@ -105,6 +126,23 @@ class _SttWorker {
   static const double _targetLevel = 0.75;
   static const double _maxStreamGain = 10;
   sherpa.VoiceActivityDetector? _vad;
+  BatchVad? _batchVad;
+
+  /// Take of the command being handled; every answer copies it back so the
+  /// engine can ignore answers belonging to an abandoned take.
+  int _take = 0;
+
+  void _send(Map<String, Object?> message) {
+    message['take'] = _take;
+    _out.send(message);
+  }
+
+  void sendError(String code, String message) => _send({
+        'evt': 'error',
+        'code': code,
+        'message': message,
+      });
+
   String _modelId = '';
   int _seq = 0;
   bool _disposed = false;
@@ -126,6 +164,7 @@ class _SttWorker {
   static const int _maxBufferedSamples = 5 * 60 * 16000;
 
   void handle(Map message) {
+    _take = message['take'] as int? ?? _take;
     switch (message['cmd']) {
       case 'init':
         _init(message);
@@ -136,15 +175,18 @@ class _SttWorker {
       case 'cancel':
         _speech.clear();
         _bufferedSamples = 0;
+        // Batch: speech still inside the detector belongs to this take too.
+        resetBatchVad(_batchVad);
         // A cancelled take released its stream too; sherpa's `reset(stream)`
         // keeps the feature buffer and encoder state for the next segment.
         if (_streaming) _replaceStreamingTake();
-        _out.send({'evt': 'idle'});
+        _send({'evt': 'idle'});
       case 'reset':
         // A warm engine starts the next session from a clean slate: the model
         // stays allocated, while the online stream and session counters go.
         _speech.clear();
         _bufferedSamples = 0;
+        resetBatchVad(_batchVad);
         _lastPartial = '';
         _audioChunks = 0;
         _acceptedSamples = 0;
@@ -152,11 +194,11 @@ class _SttWorker {
         _endpoints = 0;
         _streamPeak = 0;
         if (_streaming) _replaceStreamingTake();
-        _out.send({'evt': 'idle'});
+        _send({'evt': 'idle'});
       case 'dispose':
         _dispose();
       default:
-        _out.send({
+        _send({
           'evt': 'error',
           'code': 'protocol',
           'message': 'unknown command ${message['cmd']}',
@@ -176,12 +218,12 @@ class _SttWorker {
     if (_streaming) {
       _initStreaming(message);
       stopwatch.stop();
-      _out.send({
+      _send({
         'evt': 'ready',
         'modelId': _modelId,
         'loadMs': stopwatch.elapsedMilliseconds,
       });
-      _out.send({'evt': 'idle'});
+      _send({'evt': 'idle'});
       return;
     }
     _recognizer = sherpa.OfflineRecognizer(
@@ -223,13 +265,14 @@ class _SttWorker {
       ),
       bufferSizeInSeconds: 60,
     );
+    _batchVad = _NativeBatchVad(_vad!);
     stopwatch.stop();
-    _out.send({
+    _send({
       'evt': 'ready',
       'modelId': _modelId,
       'loadMs': stopwatch.elapsedMilliseconds,
     });
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'idle'});
   }
 
   /// Builds the native streaming recognizer and its session-long stream.
@@ -332,12 +375,12 @@ class _SttWorker {
           'atMs=${_streamClock.elapsedMilliseconds} chars=${text.length}',
         );
       }
-      _out.send({'evt': 'partial', 'seq': _partialSeq, 'text': text});
+      _send({'evt': 'partial', 'seq': _partialSeq, 'text': text});
     }
     if (recognizer.isEndpoint(stream)) {
       _closeStreamingSegment(text);
     }
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'idle'});
   }
 
   /// Publishes the final for the open segment and starts a fresh one.
@@ -351,7 +394,7 @@ class _SttWorker {
         'streaming endpoint n=$_endpoints '
         'atMs=${_streamClock.elapsedMilliseconds} chars=${text.length}',
       );
-      _out.send({
+      _send({
         'evt': 'final',
         'seq': _partialSeq,
         'text': text,
@@ -413,12 +456,12 @@ class _SttWorker {
     if (_bufferedSamples >= _maxBufferedSamples) {
       // The session ceiling is enforced by the caller too; this is the last
       // guard so a stuck session can never grow without bound.
-      _out.send({'evt': 'idle'});
+      _send({'evt': 'idle'});
       return;
     }
     vad.acceptWaveform(_pcm16ToFloat32(pcm16));
     _collectSpeech();
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'idle'});
   }
 
   /// Moves every finished VAD segment into the session buffer. The segments are
@@ -444,7 +487,7 @@ class _SttWorker {
     }
     final vad = _vad;
     if (vad == null || _recognizer == null) {
-      _out.send({'evt': 'done', 'segments': 0});
+      _send({'evt': 'done', 'segments': 0});
       return;
     }
     vad.flush();
@@ -459,7 +502,7 @@ class _SttWorker {
     _speech.clear();
     _bufferedSamples = 0;
     if (text.isNotEmpty) {
-      _out.send({
+      _send({
         'evt': 'final',
         'seq': _seq++,
         'text': text,
@@ -467,8 +510,8 @@ class _SttWorker {
         'decodeMs': decode.elapsedMilliseconds,
       });
     }
-    _out.send({'evt': 'done', 'segments': text.isEmpty ? 0 : 1});
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'done', 'segments': text.isEmpty ? 0 : 1});
+    _send({'evt': 'idle'});
   }
 
   /// Decodes the buffered utterance in silence-aligned groups and joins the
@@ -532,7 +575,7 @@ class _SttWorker {
     final recognizer = _online;
     final stream = _onlineStream;
     if (recognizer == null || stream == null) {
-      _out.send({'evt': 'done', 'segments': 0});
+      _send({'evt': 'done', 'segments': 0});
       return;
     }
     const tailSamples = 16000 * 3 ~/ 2; // 1.5 s at 16 kHz
@@ -553,7 +596,7 @@ class _SttWorker {
       'gain=${_streamGain.toStringAsFixed(2)}x',
     );
     if (text.isNotEmpty) {
-      _out.send({
+      _send({
         'evt': 'final',
         'seq': _partialSeq,
         'text': text,
@@ -563,8 +606,8 @@ class _SttWorker {
       _partialSeq++;
     }
     _replaceStreamingTake();
-    _out.send({'evt': 'done', 'segments': text.isEmpty ? 0 : 1});
-    _out.send({'evt': 'idle'});
+    _send({'evt': 'done', 'segments': text.isEmpty ? 0 : 1});
+    _send({'evt': 'idle'});
   }
 
   void _dispose() {
@@ -576,9 +619,10 @@ class _SttWorker {
     _online = null;
     _vad?.free();
     _vad = null;
+    _batchVad = null;
     _recognizer?.free();
     _recognizer = null;
-    _out.send({'evt': 'closed'});
+    _send({'evt': 'closed'});
     Isolate.exit();
   }
 

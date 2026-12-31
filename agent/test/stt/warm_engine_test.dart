@@ -18,6 +18,13 @@ class _FakeEngine implements SttEngine {
   bool started = false;
   bool disposed = false;
   bool resetCalled = false;
+  bool invalidated = false;
+
+  @override
+  bool get warmReusable => !invalidated;
+
+  @override
+  void invalidateWarmReuse() => invalidated = true;
 
   @override
   SttReadyEvent? get ready => null;
@@ -50,6 +57,49 @@ class _FakeEngine implements SttEngine {
 
   @override
   Future<void> dispose() async => disposed = true;
+}
+
+void _unusedWorker(dynamic port) {}
+
+/// A real engine handle whose last finish ended unsuccessfully, so the
+/// service must retire it instead of parking it warm.
+class _RetiredEngine extends SherpaSttEngine {
+  _RetiredEngine({this.warmReusable = false}) : super(entryPoint: _unusedWorker);
+
+  bool started = false;
+  bool disposed = false;
+  bool disposeStarted = false;
+
+  /// Held by a test to keep this retiree's worker alive during disposal.
+  Completer<void>? disposeGate;
+
+  @override
+  final bool warmReusable;
+
+  @override
+  Future<void> start(
+    SttModelFiles files, {
+    required String modelId,
+    int threads = 2,
+    bool useGpu = true,
+    String? sherpaNativeDir,
+  }) async {
+    started = true;
+  }
+
+  @override
+  Future<void> reset() async {}
+
+  @override
+  void invalidateWarmReuse() {}
+
+  @override
+  Future<void> dispose() async {
+    disposeStarted = true;
+    final gate = disposeGate;
+    if (gate != null) await gate.future;
+    disposed = true;
+  }
 }
 
 void main() {
@@ -121,6 +171,93 @@ void main() {
       // No second model load: the factory built exactly one engine.
       expect(built, hasLength(1));
       expect(stt.hasWarmEngine, isFalse);
+    });
+
+    test('a retired engine is disposed with a limit and never parked warm',
+        () async {
+      final retired = _RetiredEngine();
+      var builds = 0;
+      final stt = DictationService(
+        sanadHome: home.path,
+        platformSupported: true,
+        engineFactory: () {
+          builds++;
+          if (builds == 1) return retired;
+          final engine = _FakeEngine('model-${built.length}');
+          built.add(engine);
+          return engine;
+        },
+      );
+      final first = await stt.acquireEngine(files('m1'));
+      expect(identical(first, retired), isTrue);
+
+      await stt.releaseEngine(first, 'm1');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(retired.disposed, isTrue);
+      expect(stt.hasWarmEngine, isFalse);
+
+      // The next press constructs a healthy replacement instead of reusing
+      // the retired worker.
+      final second = await stt.acquireEngine(files('m1')) as _FakeEngine;
+      expect(identical(second, retired), isFalse);
+      expect(second.started, isTrue);
+    });
+
+    test('retired and no-warm releases share admission before a third load',
+        () async {
+      final retired1 = _RetiredEngine()..disposeGate = Completer<void>();
+      final retired2 = _RetiredEngine(warmReusable: true);
+      writeConfig('stt:\n  model_idle_minutes: 0\n');
+      final engines = <SttEngine>[retired1, retired2];
+      var builds = 0;
+      final stt = DictationService(
+        sanadHome: home.path,
+        platformSupported: true,
+        engineFactory: () {
+          builds++;
+          if (engines.isNotEmpty) return engines.removeAt(0);
+          final engine = _FakeEngine('model-${built.length}');
+          built.add(engine);
+          return engine;
+        },
+      );
+
+      final first = await stt.acquireEngine(files('m1'));
+      await stt.releaseEngine(first, 'm1');
+      await Future<void>.delayed(Duration.zero);
+      expect(retired1.disposeStarted, isTrue);
+      expect(retired1.disposed, isFalse);
+      expect(stt.hasWarmEngine, isFalse);
+
+      // The replacement press loads a second model without waiting for the
+      // first retiree's worker to finish freeing.
+      final second = await stt.acquireEngine(files('m1'))
+          .timeout(const Duration(seconds: 2));
+      expect(identical(second, retired2), isTrue);
+
+      await stt.releaseEngine(second, 'm1');
+      await Future<void>.delayed(Duration.zero);
+      // At most one retiree is disposing at a time: the second waits behind
+      // the first, still-alive worker.
+      expect(retired2.disposeStarted, isFalse);
+
+      // A further press must not load a third model while retirees live.
+      var thirdDone = false;
+      final third = stt.acquireEngine(files('m1')).then((engine) {
+        thirdDone = true;
+        return engine;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(thirdDone, isFalse);
+      expect(builds, 2);
+
+      retired1.disposeGate!.complete();
+      final thirdEngine = await third.timeout(const Duration(seconds: 2));
+      expect(thirdEngine, isA<_FakeEngine>());
+      expect((thirdEngine as _FakeEngine).started, isTrue);
+      expect(retired2.disposed, isTrue);
+      expect(builds, 3);
     });
 
     test('switching models drops the warm one instead of stacking', () async {
