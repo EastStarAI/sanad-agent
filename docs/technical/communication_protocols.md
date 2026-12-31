@@ -346,12 +346,14 @@ requires transport-derived device-owner authority, and a Client-created schedule
 The Agent turns text into sound and sends the sound to the Client that asked, over the ordinary
 command and event path of both transports. Nothing is stored in the conversation and no text is logged.
 Agent-side ownership: see [Read-Aloud](read_aloud.md).
+`capabilities.read_aloud` is a boolean and is true only when the Agent detects the installed voice helper.
 
 - **Command: `read_aloud.speak`** (Client → Agent)
   - Speaks one sentence: `{"request_id": "uuid", "text": "...", "voice": "male"|"female"}`. `text` has
     at most 2000 characters (UTF-16 code units).
   - Several sentences may be sent at once. The Agent speaks one at a time, in the order it received
-    them. The queue is shared by all Clients of the device.
+    them. The queue is shared by all Clients of the device and holds up to 16 requests total, including
+    the active request, with at most four per Client. An excess request gets `read_aloud.error` (`failed`).
   - A second `speak` with the id of a request that has not ended is ignored.
 - **Command: `read_aloud.cancel`** (Client → Agent)
   - `{"request_id": "uuid"}` ends the sender's own request, waiting or speaking, at once. An unknown or

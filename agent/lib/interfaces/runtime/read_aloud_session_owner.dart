@@ -60,6 +60,8 @@ class ReadAloudSessionOwner {
   final _logger = Logger('ReadAloudSessionOwner');
 
   /// Waiting requests of all Clients; the first one is speaking.
+  static const _maxRequests = 16;
+  static const _maxRequestsPerClient = 4;
   final List<_Request> _queue = <_Request>[];
   bool _running = false;
   int _utterances = 0;
@@ -74,7 +76,17 @@ class ReadAloudSessionOwner {
     required ReadAloudEmit emit,
   }) {
     if (_live(client, requestId) != null) return;
-    _queue.add(_Request(client, requestId, text, voice, emit));
+    final request = _Request(client, requestId, text, voice, emit);
+    if (voice == null ||
+        text.length > kReadAloudMaxTextLength ||
+        text.trim().isEmpty ||
+        _queue.length >= _maxRequests ||
+        _queue.where((pending) => pending.client == client).length >=
+            _maxRequestsPerClient) {
+      _fail(request, ReadAloudErrorCodes.failed);
+      return;
+    }
+    _queue.add(request);
     if (!_running) unawaited(_drain());
   }
 
@@ -90,7 +102,7 @@ class ReadAloudSessionOwner {
     bool Function(Object client) test, {
     required bool answer,
   }) {
-    for (final request in _queue) {
+    for (final request in _queue.toList()) {
       if (test(request.client)) _cancel(request, answer: answer);
     }
   }
@@ -117,19 +129,12 @@ class ReadAloudSessionOwner {
   }
 
   Future<void> _run(_Request request) async {
-    final voice = request.voice;
-    if (voice == null ||
-        request.text.trim().isEmpty ||
-        request.text.length > kReadAloudMaxTextLength) {
-      _fail(request, ReadAloudErrorCodes.failed);
-      return;
-    }
     // Request ids belong to the Clients and may repeat between them.
     final id = 'read-aloud-${_utterances++}';
     try {
       final engine = _engine();
       final sound = engine
-          .speak(request.text, id: id, voice: voice)
+          .speak(request.text, id: id, voice: request.voice!)
           .listen(
             (chunk) => _addSound(request, chunk),
             onError: (Object error) => _failWith(request, error),
@@ -181,21 +186,24 @@ class ReadAloudSessionOwner {
       _emit(request, CanonicalEventTypes.readAloudDone, {'cancelled': true});
     }
     request.ended.complete(true);
+    // The drain owns the first entry until engine cleanup completes.
+    if (!identical(_queue.first, request)) _queue.remove(request);
   }
 
   void _failWith(_Request request, Object error) {
     final engineCode = error is TtsException ? error.code : null;
-    // Codes and types only: an engine message could quote the text.
-    if (engineCode != ReadAloudErrorCodes.notInstalled) {
-      _logger.warning('Read aloud failed: ${engineCode ?? error.runtimeType}');
-    }
-    _fail(request, switch (engineCode) {
+    final code = switch (engineCode) {
       'not_installed' => ReadAloudErrorCodes.notInstalled,
       // The voice found nothing it can read, for example another script.
       'unsupported_language' ||
       'nothing_to_pronounce' => ReadAloudErrorCodes.unsupportedLanguage,
       _ => ReadAloudErrorCodes.failed,
-    });
+    };
+    // The helper supplies both its raw code and message; neither is log data.
+    if (!request.ended.isCompleted && code == ReadAloudErrorCodes.failed) {
+      _logger.warning('Read aloud failed');
+    }
+    _fail(request, code);
   }
 
   void _fail(_Request request, String code) {
