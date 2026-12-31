@@ -30,6 +30,9 @@ void main() {
     'xai',
     'zai',
     'zai-coding',
+    // 746h: the Groq batch transcription slice, added last so no earlier
+    // template moved.
+    'groq',
   ];
 
   test('visible setup profiles start with custom', () {

@@ -752,6 +752,8 @@
   "attachmentUploading": "جارٍ الرفع…",
   "attachmentUploadingPercent": "جارٍ الرفع {percent}%",
   "attachmentUploadFailed": "فشل الرفع",
+  "attachmentUploadFailedRetry": "فشل الرفع — اضغط لإعادة المحاولة",
+  "attachmentCount": "{count, plural, zero{لا مرفقات} one{مرفق واحد} two{مرفقان} few{{count} مرفقات} many{{count} مرفقًا} other{{count} مرفق}}",
   "workspaceBrowserTitle": "اختر مساحة العمل",
   "workspaceBrowserNewFolder": "مجلد جديد",
   "workspaceBrowserFolderNameLabel": "اسم المجلد",

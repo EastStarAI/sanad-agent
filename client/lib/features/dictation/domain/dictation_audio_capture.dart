@@ -12,6 +12,8 @@ class DictationMicrophoneDenied implements Exception {
 /// platform recorder.
 abstract class DictationCapture {
   Future<bool> hasPermission();
+
+  /// Opens capture after the caller has obtained microphone permission.
   Future<Stream<List<int>>> start();
   Future<void> stop();
   Future<void> dispose();
@@ -51,9 +53,6 @@ class DictationAudioCapture implements DictationCapture {
   Future<Stream<List<int>>> start() async {
     if (await _recorder.isRecording()) {
       await _recorder.stop();
-    }
-    if (!await hasPermission()) {
-      throw const DictationMicrophoneDenied();
     }
     return _recorder.startStream(
       const RecordConfig(

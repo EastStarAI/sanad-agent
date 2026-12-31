@@ -3,6 +3,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 
 void main() {
+  testWidgets('surface corners are 26 on top and concentric at the bottom', (tester) async {
+    Future<BorderRadius> radiusFor({BorderRadius? displayCorners}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(displayCornerRadii: displayCorners),
+            child: const Scaffold(body: ComposerSurface(child: SizedBox(height: 40))),
+          ),
+        ),
+      );
+      final container = tester.widget<Container>(
+        find.descendant(of: find.byType(ComposerSurface), matching: find.byType(Container)).first,
+      );
+      return (container.decoration! as BoxDecoration).borderRadius! as BorderRadius;
+    }
+
+    const rounded = BorderRadius.all(Radius.circular(26));
+    expect(await radiusFor(), rounded);
+    // A phone display corner rounds below the 8 pt inset; the card follows it concentrically.
+    expect(
+      await radiusFor(displayCorners: const BorderRadius.all(Radius.circular(55))),
+      const BorderRadius.only(
+        topLeft: Radius.circular(26),
+        topRight: Radius.circular(26),
+        bottomLeft: Radius.circular(47),
+        bottomRight: Radius.circular(47),
+      ),
+    );
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'the shared surface stays translucent and readable in ${brightness.name}',

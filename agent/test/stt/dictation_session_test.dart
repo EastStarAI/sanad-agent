@@ -168,6 +168,7 @@ void main() {
       expect(channel.closed, isTrue);
       expect(channel.eventsOf('dictation_final'), isEmpty);
       expect(channel.eventsOf('dictation_done'), isEmpty);
+      expect(channel.eventsOf('dictation_error'), isEmpty);
       await session.close();
     });
 
@@ -483,6 +484,7 @@ void main() {
       final error = channel.eventsOf('dictation_error').single;
       expect(error['code'], 'decode_failed');
       expect(error['message'], 'boom');
+      expect(channel.closed, isFalse);
       await session.close();
     });
 

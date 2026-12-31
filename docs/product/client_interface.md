@@ -243,25 +243,29 @@ A rejected file shows a short localized message stating the limit that applied,
 with a close control. The message is temporary: it disappears when dismissed,
 when any attachment is removed, after the next successful add, on Send, and when
 switching to another conversation, and it never comes back with a restored
-draft. The inline message editor behaves the same way. Image tiles on the rail show a thumbnail, safe
-name, size, status, and remove action; other files admitted to the rail use
-compact cards with the same controls and the same file-type icon as file
-references. Sent messages and the inline message editor show non-image
+draft. The inline message editor behaves the same way. Image tiles on the rail show a preview, and other files admitted to the rail use the same 72 pt tiles with a 30 pt file-type icon (the same file-type icon as file references) and an ellipsized file name. The rail is one horizontally scrolling row that starts on the reading side (right in Arabic); each tile carries a 22 pt remove control at its top-left, and the lookups are kept in per-tile tooltip and Semantics labels rather than visible text.
+
+Sent messages and the inline message editor show non-image
 attachments with that file-type icon too. Validation or remote transfer shows
-progress, and Send remains unavailable until every attachment is ready. On an
+progress (a determinate 28 pt ring when byte progress exists), and Send remains
+unavailable until every attachment is ready. On an
 image send, the composer enters its sending state immediately when Enter or Send
-is pressed, keeps the image visible in the rail with a thin progress indicator,
+is pressed, keeps the image visible in the rail with the progress ring,
 and blocks duplicate submission until admission settles; hosted uploads show a
-determinate bar (with percentage text only when real byte progress exists) driven
+determinate ring driven
 by chunk acknowledgements that stay below 100% until the terminal acceptance
 acknowledgement, while the single local admission request shows an
-indeterminate bar. Image-only drafts send without text. A failed item preserves
+indeterminate ring. Image-only drafts send without text. A failed item preserves
 the draft, clears the sending state, keeps every image as failed, and offers
-manual Retry or Remove; non-image attachments keep their ready state and never
-show image upload-failed copy. Retry resets the failed images of that failed
+manual retry by tapping anywhere on the tile or removal through its remove
+control; non-image attachments keep their ready state and never
+show image upload-failed copy. A failed file whose bytes are gone is named in
+the rail with no retry action and stays removable. Retry resets the failed images of that failed
 submission and re-dispatches the full retained submission (text and all retained
 attachments) once with the original delivery intent, Enter/Send stays blocked
-while failed, and nothing resends automatically. New-conversation, existing-conversation, and
+while failed, and nothing resends automatically. When more than one draft
+attachment is retained, the status bar names the count at its row end even while
+the Agent is idle; a new chat with no status bar shows no count. New-conversation, existing-conversation, and
 steer image sends keep the same retained progress and immediate sending state.
 On a remote device, the client never sends its local path as runtime input: the
 file must be admitted on the agent first. Missing hosted attachment capability
@@ -564,7 +568,22 @@ centered label in both LTR and RTL layouts.
 
 Primary actions provide semantic labels and tooltips. Narrow layouts retain
 touch-friendly targets, and the composer grows for multiline input without
-hiding send, stop, permission, provider, model, or thinking controls. Phones are
+hiding send, stop, permission, provider, model, or thinking controls. The
+composer card is one 8 pt frame from the conversation edges with a 26 pt top
+radius and a bottom radius of `max(26, displayCorner - 8)`; with the keyboard
+closed its bottom gap is 8 pt plus the bottom safe-area inset, and with the
+keyboard open it sits 8 pt above the keyboard. The text field and controls share
+one composer surface border. Its bottom row is a single 48 pt-tall row with 5 pt
+gaps and no wrapping: add, optional permission chip, thinking control, flexible
+model/provider chip, optional dictation control, and send/stop. When the row is
+narrower than 600 pt or the platform is mobile, the permission and thinking
+controls collapse to 36x36 icon-only buttons that keep their tooltips and
+semantic labels; wide desktop rows keep word labels. The model/provider chip
+stays flexible, shows the model over the provider when both lines fit at the
+system text size, and keeps the model name LTR with end ellipsis. At larger
+sizes the chip gives its space to the model; the full model and provider remain
+in the chip tooltip. Usage fill follows the inner chip edge, not the label
+inset. The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.
 

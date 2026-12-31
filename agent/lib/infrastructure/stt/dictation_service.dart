@@ -9,10 +9,16 @@ import 'package:sanad_release_contract/release_contract.dart';
 import 'package:sanad_stt_sherpa/sanad_stt_sherpa.dart'
     show sherpaNativeSourceDirectory;
 
+import 'cloud_batch_transport.dart';
+import 'cloud_provider_directory.dart';
+import 'cloud_transcription_bindings.dart';
+import 'dictation_cloud.dart';
 import 'dictation_connection.dart';
 import 'dictation_control.dart';
+import 'dictation_source.dart';
 import 'dictation_session.dart';
 import 'dictation_status.dart';
+import 'groq_transcription.dart';
 import 'stt_engine.dart';
 import 'stt_catalog.dart';
 import 'stt_model_store.dart';
@@ -39,7 +45,11 @@ class DictationService implements DictationControlHost {
     String? checkoutRoot,
     SttEngineAvailability availability = const SttEngineAvailability.build(),
     bool Function()? whisperRuntimeAvailable,
+    CloudProviderDirectory? cloudProviders,
+    CloudBatchTransport Function()? cloudTransport,
   }) : _engineFactory = engineFactory ?? SherpaSttEngine.new,
+       _cloudProviders = cloudProviders,
+       _cloudTransport = cloudTransport ?? HttpCloudBatchTransport.new,
        _engineFor = engineFor,
        _whisperRuntimeAvailable =
            whisperRuntimeAvailable ?? (() => WhisperCppLibrary.isAvailable),
@@ -52,6 +62,7 @@ class DictationService implements DictationControlHost {
              '${File(Platform.resolvedExecutable).parent.path}/native',
        ) {
     _store = SttModelStore(httpClient: httpClient, sanadHome: sanadHome);
+    _sourceStore = DictationSourceStore(sanadHome: sanadHome);
     _control = DictationControl(this);
     try {
       _settings = SttSettings.load(sanadHome: sanadHome);
@@ -73,6 +84,12 @@ class DictationService implements DictationControlHost {
 
   /// Which engines this build can run. Injected so both builds are testable.
   final SttEngineAvailability _availability;
+
+  /// Provider connections a chosen cloud transcription source names.
+  final CloudProviderDirectory? _cloudProviders;
+
+  /// Batch transport a cloud recognizer uses; faked in tests.
+  final CloudBatchTransport Function() _cloudTransport;
 
   /// Whether the whisper.cpp shim is on disk for this CPU.
   ///
@@ -110,6 +127,7 @@ class DictationService implements DictationControlHost {
   String? _loggedRuntimeProblem;
 
   late final SttModelStore _store;
+  late final DictationSourceStore _sourceStore;
   late final DictationControl _control;
   late SttSettings _settings;
   SttException? _configError;
@@ -141,6 +159,21 @@ class DictationService implements DictationControlHost {
     }
     if (!_platformSupported) {
       return const SttReadiness.unavailable('unsupported_platform');
+    }
+    // A stored source that cannot be read or understood is its own refusal:
+    // no engine (local or cloud) runs until the user chooses a source again.
+    final sourceState = transcriptionSourceState;
+    if (sourceState.isInvalid) {
+      return SttReadiness.unavailable(
+        sourceState.error!.code,
+        isSupported: true,
+      );
+    }
+    // A cloud source sends to its provider and loads no local model, so an
+    // absent local install never blocks it. Its failures (missing key, refusal)
+    // surface on the press from the recognizer, never here.
+    if (sourceState.choice != null) {
+      return const SttReadiness.ready();
     }
     // A build with no usable engine cannot dictate at all. It reports the same
     // stable code a device without dictation reports, because from the Client's
@@ -396,10 +429,165 @@ class DictationService implements DictationControlHost {
 
   /// Persists the selected model — the same owner the `select` command uses, so
   /// the model sheet and the Device settings page can never disagree.
+  ///
+  /// An acknowledged local selection also ends any stored cloud source, so an
+  /// existing Client that only knows `select` never leaves the next take on a
+  /// cloud provider. It also repairs an invalid stored source file.
   @override
   Future<void> selectModel(String modelId) async {
     await _writeSelection(modelId);
+    await _sourceStore.clear();
     await unloadWarmEngine();
+  }
+
+  /// What reading the stored source found: internal, a cloud choice, or a
+  /// typed error for an invalid/unreadable file.
+  DictationSourceState get transcriptionSourceState =>
+      _sourceStore.readState();
+
+  /// The stored transcription source choice, or null when no valid cloud choice
+  /// is stored (absent or invalid).
+  DictationSourceChoice? get transcriptionSourceChoice =>
+      transcriptionSourceState.choice;
+
+  /// Where dictation sends audio, readable before the press: provider, place,
+  /// mode and language. Never carries a credential.
+  Map<String, dynamic> transcriptionSourcePayload() {
+    final state = transcriptionSourceState;
+    final choice = state.choice;
+    return transcriptionSourceProjection(
+      choice: choice,
+      error: state.error,
+      provider: choice == null
+          ? null
+          : _cloudProviders?.find(choice.providerId),
+      language: _settings.language,
+      selectedEntry: selectedEntry,
+    );
+  }
+
+  /// Chooses one cloud transcription provider for this Home (746h).
+  ///
+  /// Validation happens before the write: only a bound wire is offered, and a
+  /// refusal leaves the stored choice and every local model untouched.
+  Future<void> selectCloudTranscriptionSource({
+    required String providerId,
+    CloudDictationMode mode = CloudDictationMode.batch,
+    String? language,
+  }) async {
+    final provider = _cloudProviders?.find(providerId);
+    if (provider == null) {
+      throw SttException(
+        'source_not_found',
+        'no provider connection with id "$providerId"',
+      );
+    }
+    if (boundCloudTranscriptionFor(
+          templateId: provider.templateId,
+          mode: mode,
+        ) ==
+        null) {
+      throw CloudDictationFailure.unsupportedSource(mode);
+    }
+    final lang = (language ?? _settings.language).trim();
+    if (lang.isEmpty || lang.length > 8) {
+      throw const SttException(
+        'source_invalid',
+        'the transcription language is invalid',
+      );
+    }
+    await _sourceStore.write(
+      DictationSourceChoice(providerId: providerId, mode: mode, language: lang),
+    );
+    await unloadWarmEngine();
+  }
+
+  /// Returns this Home to the internal dictation model.
+  Future<void> selectInternalTranscriptionSource() async {
+    await _sourceStore.clear();
+  }
+
+  /// Resolves what the next dictation session will run.
+  ///
+  /// A stored cloud choice always yields a cloud target and never falls back to
+  /// the internal model; only a Home that never chose a source resolves local
+  /// model files. An invalid stored source resolves to nothing — readiness
+  /// already refuses it before this is reached, so neither engine runs.
+  DictationTarget? resolveDictationTarget() {
+    final state = transcriptionSourceState;
+    if (state.isInvalid) return null;
+    final choice = state.choice;
+    if (choice != null) return DictationTarget.cloud(_cloudSource(choice));
+    final files = _store.resolve(
+      _settings,
+      selectedModelId: selectedModelId,
+    );
+    return files == null ? null : DictationTarget.local(files);
+  }
+
+  CloudTranscriptionSource _cloudSource(DictationSourceChoice choice) {
+    final provider = _cloudProviders?.find(choice.providerId);
+    return CloudTranscriptionSource(
+      providerId: choice.providerId,
+      templateId: provider?.templateId ?? '',
+      providerName: provider?.displayName ?? '',
+      mode: choice.mode,
+      language: choice.language,
+    );
+  }
+
+  /// Starts the engine for one resolved target: the cloud recognizer for a
+  /// cloud target, the local model otherwise.
+  Future<SttEngine> acquireDictationTarget(DictationTarget target) async {
+    final cloud = target.cloud;
+    if (cloud != null) return _acquireCloudEngine(cloud);
+    return acquireEngine(target.files!);
+  }
+
+  Future<SttEngine> _acquireCloudEngine(CloudTranscriptionSource source) async {
+    final directory = _cloudProviders;
+    final instance = directory?.find(source.providerId);
+    final binding = instance == null
+        ? null
+        : boundCloudTranscriptionFor(
+            templateId: instance.templateId,
+            mode: source.mode,
+          );
+    final CloudTranscriptionEngine engine;
+    if (directory == null || instance == null) {
+      engine = UnavailableCloudEngine(
+        failure: CloudDictationFailure.sourceNotFound(),
+        modelId: cloudModelId(source),
+        language: source.language,
+      );
+    } else if (binding == null) {
+      engine = UnavailableCloudEngine(
+        failure: CloudDictationFailure.unsupportedSource(source.mode),
+        modelId: cloudModelId(source),
+        language: source.language,
+      );
+    } else if (binding == kGroqBatchTranscription) {
+      engine = GroqBatchRecognizer(
+        source: source.copyWith(
+          templateId: instance.templateId,
+          providerName: instance.displayName,
+        ),
+        directory: directory,
+        transport: _cloudTransport(),
+        binding: binding,
+      );
+    } else {
+      engine = UnavailableCloudEngine(
+        failure: CloudDictationFailure.unsupportedSource(source.mode),
+        modelId: cloudModelId(source),
+        language: source.language,
+      );
+    }
+    await engine.start(
+      cloudModelFiles(modelId: engine.modelId, language: source.language),
+      modelId: engine.modelId,
+    );
+    return engine;
   }
 
   /// Persists the Device settings dictation toggle.
@@ -587,6 +775,12 @@ class DictationService implements DictationControlHost {
 
   /// Takes an engine back from a finished session.
   Future<void> releaseEngine(SttEngine engine, String modelId) async {
+    // A cloud recognizer holds nothing between takes and is never warm-reused:
+    // its dispose closes its event stream at once and is not a retiree.
+    if (engine is CloudTranscriptionEngine) {
+      await engine.dispose();
+      return;
+    }
     if (!engine.warmReusable) {
       // The finish ended by error, crash or timeout, a cancel landed behind
       // its decode, or the session invalidated it: never park this worker
@@ -665,6 +859,7 @@ class DictationService implements DictationControlHost {
       busy: isBusy,
       hasOverridePath: _installedOverridePath != null,
       overrideReady: _resolveOverrideExists(),
+      source: transcriptionSourcePayload(),
       // The in-flight install is daemon-owned truth, so every client — a sheet
       // that just reopened, a device that just became active, a reconnect —
       // rebuilds the same bar instead of relying on a continuous event stream.
@@ -687,6 +882,7 @@ class DictationService implements DictationControlHost {
       busy: isBusy,
       hasOverridePath: _installedOverridePath != null,
       overrideReady: _resolveOverrideExists(),
+      source: transcriptionSourcePayload(),
     );
   }
 

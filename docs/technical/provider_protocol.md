@@ -300,6 +300,41 @@ The page is opt-in: only a `provider.instances.list` request with `include_page:
 
 An older Agent sends the same result without `page`; a newer Client renders a chat-only surface from the old `instances` list (chat row from the default instance, old instances with chat ability, no place badge, no Sanad row, filters limited to All and Chat). A newer Agent's additive `page` is ignored by an older Client. Transactions stay read-only; opening the page, filtering chips and opening search send no mutation.
 
+### Transcription source choice (Plan 746h)
+
+The transcription task's current provider is a stored choice separate from chat
+defaults and from the ability switches: `provider_capability_settings` is
+unchanged and `ProviderAbility.transcription` stays `executable: false`. The
+Agent owner is `DictationSourceStore` (`<Sanad Home>/models/stt/dictation-source.json`,
+`{"source": "cloud", "provider_id": "<instance UUID>", "mode": "batch",
+"language": "ar"}`); the file is written atomically (temporary file then
+rename), and an absent file means the internal model. An invalid
+(`source_invalid`) or unreadable (`source_unreadable`) file is reported as a
+source error in status and at start with no engine running until the user
+chooses a source again; the existing `select` command for a local model clears
+any stored cloud choice. The read projection rides on `stt_status.source` and
+the settings snapshot `dictation.source` with `source`
+(`internal`|`cloud`|`invalid`), `provider_id`, `provider_name`, `place`
+(`inside_sanad`|`cloud`), `mode` (`batch`|`streaming`), `language`, and
+`error` (`{code, message}`, only when `invalid`), never a credential. A failure
+never rewrites the choice and never falls back to another provider or the local
+model.
+
+Only a bound wire is selectable (`cloud_transcription_bindings.dart`): the Groq
+template id `groq` in `batch` mode (`whisper-large-v3-turbo`, multipart
+`POST https://api.groq.com/openai/v1/audio/transcriptions`,
+`Authorization: Bearer <instance key>`). The `groq` template is declared in
+`ProviderRegistry` (`https://api.groq.com/openai/v1`, API key required, abilities
+`chat` and `transcription`), so a connection can be created with an API key and
+bound as the source. A cloud engine is never warm-reused, and a cancel while an
+upload is in flight aborts that request at once; the abandoned take's late text
+never reaches the next take. `custom`, `openai` and any other
+template stay refused with `unsupported_source`; an unknown connection id
+throws `source_not_found`. The Agent-side write surface is
+`DictationService.selectCloudTranscriptionSource` /
+`selectInternalTranscriptionSource`; the socket command and the Models and
+Providers row are the Client card that follows.
+
 ### Client Provider Catalog Freshness & Composer Synchronization
 
 Composer components (`_ModelChip`, `ConversationBottomActions`) display the active model along with its provider's friendly name (e.g., `Custom Provider | llama-3`). Provider display names are a projection of the single accepted owner entry, not a second catalog state machine:

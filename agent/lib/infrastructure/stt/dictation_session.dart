@@ -161,6 +161,7 @@ class DictationSession {
     required this.modelId,
     this.maxSessionDuration = const Duration(minutes: 5),
     Duration firstAudioTimeout = DictationSession.firstAudioTimeout,
+    this.reportFirstAudioTimeout = false,
     this.onRelease,
   }) : _firstAudioTimeout = firstAudioTimeout;
 
@@ -180,6 +181,9 @@ class DictationSession {
 
   /// How long this session may wait for its first frame before it closes.
   final Duration _firstAudioTimeout;
+
+  /// Cloud sessions report the cause; existing local sessions close silently.
+  final bool reportFirstAudioTimeout;
 
   /// Called instead of disposing the engine when the session ends.
   ///
@@ -291,6 +295,7 @@ class DictationSession {
             'code': event.error.code,
             'message': event.error.message,
           });
+          if (event.terminal && !_closing) unawaited(_stop(drain: false));
       }
     });
 
@@ -345,6 +350,12 @@ class DictationSession {
       _firstAudioTimer = null;
       if (_closing || _firstAudioSeen) return;
       _logger.warning('dictation start timed out: audio_ms=0 model=$modelId');
+      if (reportFirstAudioTimeout) {
+        transport.send('dictation_error', {
+          'code': 'first_audio_timeout',
+          'message': 'No dictation audio received',
+        });
+      }
       unawaited(_stop(drain: false));
     });
   }
