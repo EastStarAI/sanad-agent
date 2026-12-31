@@ -172,6 +172,7 @@ void main() {
   ) async {
     await pumpPanel(tester);
     final image = await addImage(tester);
+    final pdf = await addPdf(tester);
     final gate = Completer<void>();
     conversationRepository.beforeAttachmentAdmission = () => gate.future;
 
@@ -189,7 +190,7 @@ void main() {
     expect(ring, findsOneWidget);
     expect(find.descendant(of: tile, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
     expect(find.descendant(of: tile, matching: find.byType(LinearProgressIndicator)), findsNothing);
-    expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.uploading);
+    expect(inputCubit.state.draftAttachments.first.status, DraftAttachmentStatus.uploading);
     expect(conversationRepository.sentAttachmentRequests, hasLength(1));
 
     // The ring is determinate and the tile names the percent for a screen reader.
@@ -207,6 +208,15 @@ void main() {
     await tester.tap(find.byKey(const Key('chat_input')));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
+    expect(conversationRepository.sentAttachmentRequests, hasLength(1));
+
+    await tester.tap(find.byKey(ValueKey('remove_attachment_${image.id}')));
+    await tester.pump();
+    expect(tile, findsNothing);
+    expect(inputCubit.state.draftAttachments.map((a) => a.id), [pdf.id]);
+    conversationRepository.lastAttachmentUploadProgress!(0, 0.8);
+    await tester.pump();
+    expect(tile, findsNothing);
     expect(conversationRepository.sentAttachmentRequests, hasLength(1));
 
     gate.complete();
@@ -292,7 +302,11 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
-    for (var i = 0; i < 12 && inputCubit.state.draftAttachments.every((a) => a.status != DraftAttachmentStatus.failed); i++) {
+    for (
+      var i = 0;
+      i < 12 && inputCubit.state.draftAttachments.every((a) => a.status != DraftAttachmentStatus.failed);
+      i++
+    ) {
       await tester.pump(const Duration(milliseconds: 1));
     }
     await tester.pump();
@@ -322,7 +336,11 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('send_message_btn')));
     await tester.pump();
-    for (var i = 0; i < 12 && inputCubit.state.draftAttachments.every((a) => a.status != DraftAttachmentStatus.failed); i++) {
+    for (
+      var i = 0;
+      i < 12 && inputCubit.state.draftAttachments.every((a) => a.status != DraftAttachmentStatus.failed);
+      i++
+    ) {
       await tester.pump(const Duration(milliseconds: 1));
     }
     await tester.pump();
@@ -340,8 +358,41 @@ void main() {
     expect(statuses['second.png'], DraftAttachmentStatus.failed);
     expect(statuses['report.pdf'], DraftAttachmentStatus.ready);
 
+    unawaited(
+      inputCubit.adoptRecoveredAttachments(
+        RecoveredDraftAttachments(
+          agentId: agent.id,
+          sessionId: 'session-1',
+          capability: _capability,
+          attachments: const [
+            RecoveredAttachment(
+              id: 'gone-1',
+              safeName: 'missing.png',
+              mimeType: 'image/png',
+              kind: 'image',
+              byteSize: 68,
+              mediaId: 'media-gone',
+              sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final unavailable = inputCubit.state.draftAttachments.singleWhere((a) => a.isUnavailable);
+    await tester.tap(find.byKey(ValueKey('retry_attachment_${firstImage.id}')));
+    await tester.pump();
+    expect(conversationRepository.sentAttachmentRequests, hasLength(1));
+    expect(find.byKey(ValueKey('retry_attachment_${firstImage.id}')), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('remove_attachment_${unavailable.id}')));
+    await tester.pump();
+
     conversationRepository.failAttachmentAdmission = false;
     await tester.tap(find.byKey(ValueKey('retry_attachment_${firstImage.id}')));
+    // Two more taps against the old frame must not dispatch a second retry.
+    await tester.tap(find.byKey(ValueKey('retry_attachment_${firstImage.id}')));
+    await tester.tap(find.byKey(ValueKey('retry_attachment_${secondImage.id}')));
     await tester.pump();
     for (var i = 0; i < 12 && conversationRepository.sentAttachmentRequests.length < 2; i++) {
       await tester.pump(const Duration(milliseconds: 1));
@@ -353,6 +404,8 @@ void main() {
       ['photo.png', 'second.png', 'report.pdf'],
     );
     expect(inputCubit.state.draftAttachments, isEmpty);
+    await tester.pump(ToastUtils.defaultDuration);
+    await tester.pump(const Duration(milliseconds: 500));
   });
 
   testWidgets('a recovered file whose bytes are gone is named in the rail, has no Retry, and is removable', (
@@ -468,7 +521,15 @@ void main() {
     await tester.tap(find.byKey(ValueKey('draft_attachment_${ready.id}')));
     await tester.pump();
     expect(conversationRepository.sentAttachmentRequests, isEmpty);
+
+    final remove = find.byKey(ValueKey('remove_attachment_${ready.id}'));
+    final icon = find.descendant(of: remove, matching: find.byType(Icon));
+    Focus.of(tester.element(icon)).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pump(const Duration(seconds: 1));
+    expect(inputCubit.state.draftAttachments, isEmpty);
+    expect(conversationRepository.sentAttachmentRequests, isEmpty);
   });
 }
 

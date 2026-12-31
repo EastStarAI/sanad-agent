@@ -321,34 +321,39 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
           if (showActivity) _buildElapsedText(context, colors),
           if (attachmentCount != null)
             Flexible(
-              child: Padding(
-                padding: EdgeInsetsDirectional.only(
-                  start: showActivity || waitingOnly || waitingIndicator != null ? 8 : 0,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Symbols.attach_file,
-                      size: 16,
-                      color: colors.onSurface.withValues(alpha: 0.6),
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        l10n.attachmentCount(attachmentCount),
-                        key: const Key('conversation_attachment_count'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.text(
-                          context,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: colors.onSurface.withValues(alpha: 0.8),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                widthFactor: showActivity || waitingOnly ? null : 1,
+                heightFactor: 1,
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    start: showActivity || waitingOnly || waitingIndicator != null ? 8 : 0,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Symbols.attach_file,
+                        size: 16,
+                        color: colors.onSurface.withValues(alpha: 0.6),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          l10n.attachmentCount(attachmentCount),
+                          key: const Key('conversation_attachment_count'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.text(
+                            context,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: colors.onSurface.withValues(alpha: 0.8),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

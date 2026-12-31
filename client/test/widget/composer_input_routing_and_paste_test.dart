@@ -681,7 +681,10 @@ void main() {
       await pickOversized(tester);
 
       expect(inputCubit.state.draftAttachments, isEmpty);
-      expect(tester.widget<Text>(find.byKey(const Key('attachment_error'))).data, 'Each attachment must be 1 MiB or smaller.');
+      expect(
+        tester.widget<Text>(find.byKey(const Key('attachment_error'))).data,
+        'Each attachment must be 1 MiB or smaller.',
+      );
 
       await tester.tap(find.byKey(const Key('attachment_error_dismiss')));
       await tester.pump();
@@ -720,6 +723,8 @@ void main() {
 
   group('Attachment rail file type icons', () {
     testWidgets('a file shows its type icon while an image keeps a preview', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
       await pumpComposer(tester, activeAgent: remoteAgent);
       const capability = Capability(supportsAttachments: true);
       // The cubit awaits a zero delay before marking the item ready, which
@@ -756,55 +761,60 @@ void main() {
       expect(tester.getSize(fileTile), const Size(72, 72));
 
       final imageTile = find.byKey(ValueKey('draft_attachment_${image.id}'));
-      expect(find.descendant(of: imageTile, matching: find.byType(Image)), findsOneWidget);
+      final preview = tester.widget<Image>(find.descendant(of: imageTile, matching: find.byType(Image)));
+      expect(
+        preview.image,
+        isA<ResizeImage>()
+            .having((image) => image.width, 'decode width at 1×', 72)
+            .having((image) => image.height, 'decode height at 1×', 72),
+      );
       expect(find.descendant(of: imageTile, matching: find.byType(FileExtensionIcon)), findsNothing);
       // Let composer timers started by the draft change elapse.
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('tiles start on the reading side, scroll sideways, and x removes one', (tester) async {
-      tester.view.devicePixelRatio = 1.0;
-      tester.view.physicalSize = const Size(240, 600);
-      addTearDown(tester.view.reset);
-      await pumpComposer(tester, activeAgent: remoteAgent, locale: const Locale('ar'));
-      const capability = Capability(supportsAttachments: true);
-      for (final (index, name) in ['photo.png', 'second.png', 'report.pdf'].indexed) {
-        unawaited(
-          inputCubit.addDraftAttachment(
-            name: name,
-            bytes: Uint8List.fromList([index, 2, 3, 4]),
-            source: DraftAttachmentSource.picker,
-            capability: capability,
-          ),
-        );
-        await tester.pump();
-        await tester.pump();
-      }
-      final [first, second, third] = inputCubit.state.draftAttachments;
-      Rect tileOf(DraftAttachment attachment) =>
-          tester.getRect(find.byKey(ValueKey('draft_attachment_${attachment.id}')));
+    for (final language in ['ar', 'en']) {
+      testWidgets('tiles scroll from the reading side and x removes one at 360 pt ($language)', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 600);
+        addTearDown(tester.view.reset);
+        await pumpComposer(tester, activeAgent: remoteAgent, locale: Locale(language));
+        const capability = Capability(supportsAttachments: true, attachmentMaxFilesPerMessage: 5);
+        final names = ['photo.png', 'second.png', 'report.pdf', 'notes.txt', 'last.pdf'];
+        for (final (index, name) in names.indexed) {
+          unawaited(
+            inputCubit.addDraftAttachment(
+              name: name,
+              bytes: Uint8List.fromList([index, 2, 3, 4]),
+              source: DraftAttachmentSource.picker,
+              capability: capability,
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+        }
+        final attachments = inputCubit.state.draftAttachments;
+        final rail = find.byKey(const Key('attachment_rail_scroll'));
+        Rect tileOf(DraftAttachment attachment) =>
+            tester.getRect(find.byKey(ValueKey('draft_attachment_${attachment.id}')));
+        final rtl = language == 'ar';
+        final viewport = tester.getRect(rail);
+        final first = tileOf(attachments.first);
+        expect(rtl ? first.right : first.left, closeTo(rtl ? viewport.right : viewport.left, 0.01));
+        final last = attachments.last;
+        expect(viewport.contains(tileOf(last).center), isFalse);
+        await tester.drag(rail, Offset(rtl ? 200 : -200, 0));
+        await tester.pump(const Duration(seconds: 1));
+        expect(viewport.contains(tileOf(last).center), isTrue);
 
-      // Reading side first: in Arabic the first tile sits rightmost.
-      expect(tileOf(first).right, greaterThan(tileOf(second).right));
-      expect(tileOf(second).right, greaterThan(tileOf(third).right));
-      expect(tileOf(first).left - tileOf(second).right, closeTo(8, 0.01));
-
-      // Three 72 pt tiles cannot all fit at 240 pt, so the rail scrolls sideways.
-      final scrollable = tester.state<ScrollableState>(
-        find.descendant(
-          of: find.byKey(const Key('attachment_rail_scroll')),
-          matching: find.byType(Scrollable),
-        ),
-      );
-      expect(scrollable.position.maxScrollExtent, greaterThan(0));
-
-      final remove = find.byKey(ValueKey('remove_attachment_${first.id}'));
-      expect(tester.getSize(remove), const Size(22, 22));
-      await tester.tap(remove);
-      await tester.pump();
-      expect(inputCubit.state.draftAttachments.map((a) => a.name), ['second.png', 'report.pdf']);
-      await tester.pump(const Duration(seconds: 1));
-    });
+        final remove = find.byKey(ValueKey('remove_attachment_${last.id}'));
+        expect(tester.getSize(remove), const Size(22, 22));
+        await tester.tap(remove);
+        await tester.pump(const Duration(seconds: 1));
+        expect(inputCubit.state.draftAttachments.map((a) => a.name), names.take(4));
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 
   group('File token presentation and span rendering', () {

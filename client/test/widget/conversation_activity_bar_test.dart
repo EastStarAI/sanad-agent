@@ -334,8 +334,8 @@ void main() {
     final activityRect = tester.getRect(find.byKey(const Key('conversation_activity_text')));
     final countRect = tester.getRect(count);
     // Reading direction is right to left: the row end is the physical left.
-    expect(countRect.left, greaterThanOrEqualTo(barRect.left));
-    expect(countRect.left, lessThan(activityRect.left));
+    expect(countRect.left - barRect.left, closeTo(15, 1));
+    expect(countRect.right, lessThanOrEqualTo(activityRect.left));
     expect(countRect.right, lessThanOrEqualTo(barRect.right));
     expect(tester.takeException(), isNull);
   });

@@ -100,27 +100,21 @@ class _AttachmentTile extends StatelessWidget {
     final radius = BorderRadius.circular(ComposerAttachmentRail.tileRadius);
     final label = _tileLabel();
 
+    final previewPixels = (ComposerAttachmentRail.tileSize * MediaQuery.devicePixelRatioOf(context)).ceil();
     final body = isImage
-        ? Image.memory(
-            attachment.bytes,
+        ? Image(
+            image: ResizeImage(
+              MemoryImage(attachment.bytes),
+              width: previewPixels,
+              height: previewPixels,
+              policy: ResizeImagePolicy.fit,
+            ),
             fit: BoxFit.cover,
             width: ComposerAttachmentRail.tileSize,
             height: ComposerAttachmentRail.tileSize,
             errorBuilder: (_, _, _) => const Center(child: Icon(Symbols.image, size: 30)),
           )
         : _FileTileBody(name: attachment.name, dimTextColor: dimTextColor);
-
-    final Widget content;
-    if (failed) {
-      content = GestureDetector(
-        key: ValueKey('retry_attachment_${attachment.id}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: onRetry == null ? null : () => onRetry!(attachment.id),
-        child: body,
-      );
-    } else {
-      content = body;
-    }
 
     return Tooltip(
       message: label,
@@ -143,7 +137,7 @@ class _AttachmentTile extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                ColoredBox(color: colors.surfaceContainerHighest, child: content),
+                ColoredBox(color: colors.surfaceContainerHighest, child: body),
                 if (uploading) ...[
                   const IgnorePointer(child: ColoredBox(color: Color(0x88000000))),
                   IgnorePointer(
@@ -166,10 +160,17 @@ class _AttachmentTile extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (failed)
-                  const IgnorePointer(child: _TileOverlay(icon: Symbols.refresh)),
-                if (unavailable)
-                  const IgnorePointer(child: _TileOverlay(icon: Symbols.block)),
+                if (failed) ...[
+                  const _TileOverlay(icon: Symbols.refresh),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: ValueKey('retry_attachment_${attachment.id}'),
+                      onTap: onRetry == null ? null : () => onRetry!(attachment.id),
+                    ),
+                  ),
+                ],
+                if (unavailable) const IgnorePointer(child: _TileOverlay(icon: Symbols.block)),
                 Positioned(top: 5, left: 5, child: _RemoveButton(attachment.id, l10n)),
               ],
             ),
@@ -183,7 +184,9 @@ class _AttachmentTile extends StatelessWidget {
     final progress = attachment.uploadProgress;
     final status = switch (attachment.status) {
       DraftAttachmentStatus.uploading =>
-        progress == null ? l10n.attachmentUploading : l10n.attachmentUploadingPercent((progress.clamp(0.0, 1.0) * 100).round()),
+        progress == null
+            ? l10n.attachmentUploading
+            : l10n.attachmentUploadingPercent((progress.clamp(0.0, 1.0) * 100).round()),
       DraftAttachmentStatus.failed =>
         attachment.isUnavailable ? l10n.mediaAttachmentUnavailable : l10n.attachmentUploadFailedRetry,
       DraftAttachmentStatus.validating || DraftAttachmentStatus.ready => '',
@@ -261,15 +264,18 @@ class _RemoveButton extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Tooltip(
       message: l10n.removeAttachment,
-      child: GestureDetector(
-        key: ValueKey('remove_attachment_$id'),
-        behavior: HitTestBehavior.opaque,
-        onTap: () => context.read<ConversationInputCubit>().removeDraftAttachment(id),
-        child: Container(
-          width: 22,
-          height: 22,
-          decoration: BoxDecoration(color: colors.onSurface, shape: BoxShape.circle),
-          child: Icon(Symbols.close, size: 15, color: colors.surface),
+      child: Material(
+        color: colors.onSurface,
+        shape: const CircleBorder(),
+        child: InkWell(
+          key: ValueKey('remove_attachment_$id'),
+          customBorder: const CircleBorder(),
+          focusColor: colors.primary,
+          onTap: () => context.read<ConversationInputCubit>().removeDraftAttachment(id),
+          child: SizedBox.square(
+            dimension: 22,
+            child: Icon(Symbols.close, size: 15, color: colors.surface),
+          ),
         ),
       ),
     );
