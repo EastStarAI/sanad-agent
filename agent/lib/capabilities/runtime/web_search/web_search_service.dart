@@ -60,6 +60,10 @@ class WebSearchService {
             DuckDuckGoProvider(client: _client),
           ],
     );
+    // Plan 746d: a free search never becomes a paid Serper call.
+    if (preferredProvider != 'serper') {
+      orderedProviders.removeWhere((provider) => provider.name == 'serper');
+    }
     if (preferredProvider.isNotEmpty) {
       orderedProviders.sort((a, b) {
         if (a.name == preferredProvider) return -1;

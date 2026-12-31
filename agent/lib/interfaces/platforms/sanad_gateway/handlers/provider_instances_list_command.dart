@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_page_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 import '../sanad_protocol_bridge.dart';
@@ -29,12 +30,14 @@ class ProviderInstancesListCommandHandler {
     })
     projectInstance,
     Config? config,
+    SerperSearchKey? serperKey,
   }) : _instances = instances,
        _repository = repository,
        _abilities = abilities,
        _bridge = bridge,
        _projectInstance = projectInstance,
-       _config = config;
+       _config = config,
+       _serperKey = serperKey;
 
   final ProviderInstanceService _instances;
   final ProviderInstanceRepository _repository;
@@ -46,6 +49,7 @@ class ProviderInstancesListCommandHandler {
   })
   _projectInstance;
   final Config? _config;
+  final SerperSearchKey? _serperKey;
 
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
@@ -86,6 +90,7 @@ class ProviderInstancesListCommandHandler {
       instances: instances,
       abilityStates: statesById,
       accountIdentities: accountIdentities,
+      serperKey: _serperKey,
     ).build();
     return _envelope({
       'request_id': requestId,

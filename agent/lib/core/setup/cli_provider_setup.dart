@@ -115,7 +115,12 @@ class CliProviderServices {
     ProviderInstanceVerifier? verifier,
   }) {
     final repo = instanceRepo ?? ProviderInstanceRepository.inMemory();
-    final instances = instanceService ?? ProviderInstanceService(repo);
+    final modelsDevLookup = getIt.isRegistered<ModelsDevService>()
+        ? getIt<ModelsDevService>().modelEntrySync
+        : null;
+    final instances =
+        instanceService ??
+        ProviderInstanceService(repo, modelsDevLookup: modelsDevLookup);
     final secrets = secretStore ?? SecureFileSecretStore();
     final credentials =
         credentialService ?? ProviderCredentialService(repo, secrets);
@@ -127,9 +132,7 @@ class CliProviderServices {
           getIt.isRegistered<ThinkingCapabilityAssembler>()
               ? getIt<ThinkingCapabilityAssembler>()
               : buildDefaultThinkingCapabilityAssembler(
-                  modelsDevLookup: getIt.isRegistered<ModelsDevService>()
-                      ? getIt<ModelsDevService>().modelEntrySync
-                      : null,
+                  modelsDevLookup: modelsDevLookup,
                 ),
           instances: instances,
           credentialConfigured: (instanceId) =>
@@ -610,7 +613,9 @@ class CliProviderSetup {
         final cache = _s.instanceRepo.readModelCache(fresh.id, 'models');
         final chatChoices = cachedModels == null
             ? const <String>[]
-            : chatChoiceModelIds(cachedModels);
+            : chatChoiceModelIds(
+                _s.instanceService.zen.offered(fresh, cachedModels),
+              );
         if (cache != null && chatChoices.isNotEmpty) {
           print(
             '\nCached models for "${fresh.displayName}" '
@@ -646,7 +651,11 @@ class CliProviderSetup {
 
   Future<String?> _promptModelForInstance(ProviderInstance instance) async {
     final template = ProviderRegistry.findByNameOrAlias(instance.templateId);
-    final fallbackModels = template?.fallbackModels ?? const <String>[];
+    final zen = _s.instanceService.zen;
+    final fallbackModels = [
+      for (final id in template?.fallbackModels ?? const <String>[])
+        if (zen.decide(instance, id).allowed) id,
+    ];
 
     // Try live model discovery first (Plan 29 §13 / criterion 8). Uses the
     // instance's stored credential + base URL so the list reflects this
@@ -654,11 +663,11 @@ class CliProviderSetup {
     List<String> candidateModels = const [];
     try {
       final live = await _s.modelCache.refresh(instance.id, manual: true);
-      candidateModels = chatChoiceModelIds(live);
+      candidateModels = chatChoiceModelIds(zen.offered(instance, live));
     } catch (_) {
       final cached = _s.modelCache.snapshot(instance.id);
       if (cached != null && cached.isNotEmpty) {
-        candidateModels = chatChoiceModelIds(cached);
+        candidateModels = chatChoiceModelIds(zen.offered(instance, cached));
       }
     }
     if (candidateModels.isEmpty) {

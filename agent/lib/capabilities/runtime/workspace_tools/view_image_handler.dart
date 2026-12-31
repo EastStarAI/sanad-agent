@@ -46,8 +46,11 @@ class ViewImageHandler {
         'view_image requires one local file path.',
       );
     }
-    final trimmedPath = inputPath.trim();
-    if (_isRemoteOrDataSource(trimmedPath)) {
+    final trimmedInput = inputPath.trim();
+    final trimmedPath = _isFileLink(trimmedInput)
+        ? localPathFromFileLink(trimmedInput)
+        : trimmedInput;
+    if (trimmedPath == null || _isRemoteOrDataSource(trimmedPath)) {
       return _failure(
         ToolResultErrorCode.invalidInput,
         'view_image accepts local file paths only.',
@@ -239,8 +242,49 @@ class ViewImageHandler {
     final lower = path.toLowerCase();
     return lower.startsWith('http://') ||
         lower.startsWith('https://') ||
-        lower.startsWith('data:') ||
-        lower.startsWith('file://');
+        lower.startsWith('data:');
+  }
+
+  static const String _fileLinkPrefix = 'file://';
+  static final RegExp _localFileLinkHost = RegExp(
+    r'^localhost(?=/)',
+    caseSensitive: false,
+  );
+  static final RegExp _percentEscapes = RegExp(r'(?:%[0-9a-fA-F]{2})+');
+
+  static bool _isFileLink(String path) =>
+      path.toLowerCase().startsWith(_fileLinkPrefix);
+
+  /// Converts a local `file://` link to the plain path it names, or null when
+  /// the link names another host or no usable path.
+  ///
+  /// Works on the text as written, never on [Uri]: Uri removes `..` segments
+  /// before an encoded separator is decoded and so names another file. Escapes
+  /// are decoded exactly once, and the result carries no authority: it goes
+  /// through the same resolver and scope check as a path the model typed.
+  static String? localPathFromFileLink(String link, {bool? windows}) {
+    final encoded = link
+        .substring(_fileLinkPrefix.length)
+        .replaceFirst(_localFileLinkHost, '');
+    if (!encoded.startsWith('/') || encoded.contains(RegExp('[?#]'))) {
+      return null;
+    }
+    final String path;
+    try {
+      // Only whole escapes are decoded: raw non-ASCII letters and a lone `%`
+      // are already literal.
+      path = encoded.replaceAllMapped(
+        _percentEscapes,
+        (match) => Uri.decodeComponent(match[0]!),
+      );
+    } on FormatException {
+      return null;
+    }
+    if (path.contains('\x00')) return null;
+    if (!(windows ?? Platform.isWindows)) return path;
+    // `//server/share` is a network host written without an authority.
+    if (RegExp(r'^[/\\]{2}').hasMatch(path)) return null;
+    return RegExp(r'^/[A-Za-z]:').hasMatch(path) ? path.substring(1) : path;
   }
 
   static Future<List<int>> _readFileBytes(String path) =>

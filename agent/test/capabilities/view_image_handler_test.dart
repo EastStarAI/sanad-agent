@@ -40,6 +40,7 @@ void main() {
     late File internalImage;
     late File externalImage;
     late int reads;
+    late List<String> readPaths;
 
     setUp(() async {
       root = await Directory.systemTemp.createTemp('view-image-handler-test');
@@ -54,6 +55,7 @@ void main() {
       externalImage = File('${external.path}/outside.bin')
         ..writeAsBytesSync(imageBytes);
       reads = 0;
+      readPaths = [];
     });
 
     tearDown(() => root.delete(recursive: true));
@@ -63,6 +65,7 @@ void main() {
       imageWorker: worker ?? _FakeImageWorker(),
       readBytes: (path) async {
         reads++;
+        readPaths.add(path);
         return File(path).readAsBytes();
       },
     );
@@ -115,6 +118,191 @@ void main() {
         expect(reads, 1);
       },
     );
+
+    group('local file links', () {
+      Future<(ToolExecutionResult, List<String>)> view(
+        String path, {
+        bool deny = false,
+      }) async {
+        final asked = <String>[];
+        final result = await handler().executeResult(
+          {'path': path},
+          workspacePath: workspace.path,
+          admittedAttachmentPaths: const [],
+          authorizeExternal: (path, arguments, context) async {
+            asked.add(path);
+            if (deny) throw Exception('denied');
+          },
+          context: supportedContext,
+        );
+        return (result, asked);
+      }
+
+      test('open the same workspace file as the plain path', () async {
+        // Arabic letters, a space and a literal percent sign.
+        final image = File(
+          '${workspace.path}/\u0635\u0648\u0631\u0629 100%.png',
+        )..writeAsBytesSync(internalImage.readAsBytesSync());
+        final encoded = Uri.file(image.path).toString();
+        for (final link in [
+          encoded,
+          encoded.replaceFirst('file://', 'FILE://localhost'),
+          'file://${image.path}',
+        ]) {
+          final (result, asked) = await view(link);
+          expect(result.isError, isFalse, reason: link);
+          expect(asked, isEmpty, reason: link);
+        }
+      });
+
+      test('outside the workspace ask or refuse like the plain path', () async {
+        final canonical = externalImage.resolveSymbolicLinksSync();
+        for (final link in [
+          Uri.file(externalImage.path).toString(),
+          'file://${workspace.path}/../external/outside.bin',
+          'file://${workspace.path}/%2e%2e/external/outside.bin',
+          'file://${workspace.path}/%2E%2E%2Fexternal%2Foutside.bin',
+        ]) {
+          final (allowed, asked) = await view(link);
+          expect(allowed.isError, isFalse, reason: link);
+          expect(asked, [canonical], reason: link);
+
+          reads = 0;
+          final (denied, askedAgain) = await view(link, deny: true);
+          expect(denied.errorCode, ToolResultErrorCode.permissionDenied);
+          expect(askedAgain, [canonical], reason: link);
+          expect(reads, 0, reason: link);
+        }
+      });
+
+      test('reach exactly the target of the once-decoded plain path', () async {
+        final bytes = internalImage.readAsBytesSync();
+        // Same-named files, so a wrong target still opens and is caught.
+        for (final path in [
+          '${root.path}/same.png',
+          '${workspace.path}/same.png',
+          '${workspace.path}/nested/same.png',
+          '${workspace.path}/a%20b.png',
+          '${workspace.path}/a b.png',
+          '${external.path}/same.png',
+        ]) {
+          File(path)
+            ..createSync(recursive: true)
+            ..writeAsBytesSync(bytes);
+        }
+        Directory('${workspace.path}/nested/deep').createSync();
+        Link('${workspace.path}/linked').createSync(external.path);
+        final w = workspace.path;
+        for (final (link, plain, target, asks) in [
+          // An encoded separator before a parent segment.
+          (
+            'file://$w/nested%2Fdeep/../same.png',
+            '$w/nested/deep/../same.png',
+            '$w/nested/same.png',
+            false,
+          ),
+          (
+            'file://${root.path}/workspace%2Fnested/../same.png',
+            '${root.path}/workspace/nested/../same.png',
+            '$w/same.png',
+            false,
+          ),
+          (
+            'file://$w/nested%2F..%2F../external%2fsame.png',
+            '$w/nested/../../external/same.png',
+            '${external.path}/same.png',
+            true,
+          ),
+          // A percent escape in the name itself is decoded only once.
+          ('file://$w/a%2520b.png', '$w/a%20b.png', '$w/a%20b.png', false),
+          // Symlinks, directly and through parent segments.
+          (
+            'file://$w/linked%2Fsame.png',
+            '$w/linked/same.png',
+            '${external.path}/same.png',
+            true,
+          ),
+          (
+            'file://$w/linked%2Fx/../../same.png',
+            '$w/linked/x/../../same.png',
+            '$w/same.png',
+            false,
+          ),
+        ]) {
+          final canonical = File(target).resolveSymbolicLinksSync();
+          for (final deny in [false, true]) {
+            for (final input in [link, plain]) {
+              readPaths = [];
+              final (result, asked) = await view(input, deny: deny);
+              final refused = asks && deny;
+              expect(asked, asks ? [canonical] : isEmpty, reason: input);
+              expect(
+                result.errorCode,
+                refused ? ToolResultErrorCode.permissionDenied : isNull,
+                reason: input,
+              );
+              expect(readPaths, refused ? isEmpty : [canonical], reason: input);
+            }
+          }
+        }
+      });
+
+      test('honor exactly the attachment grant', () async {
+        Future<ToolExecutionResult> viewGranted(String link) =>
+            handler().executeResult(
+              {'path': link},
+              workspacePath: null,
+              admittedAttachmentPaths: [externalImage.path],
+              authorizeExternal: (path, arguments, context) async =>
+                  fail('attachment scope must not ask'),
+              context: supportedContext,
+            );
+        final granted = await viewGranted('${Uri.file(externalImage.path)}');
+        expect(granted.isError, isFalse);
+        final other = await viewGranted('${Uri.file(internalImage.path)}');
+        expect(other.errorCode, ToolResultErrorCode.permissionDenied);
+      });
+
+      test('with another host or no usable path are refused', () async {
+        for (final link in [
+          'file://server${internalImage.path}',
+          'file://user@localhost${internalImage.path}',
+          'file://localhost:80${internalImage.path}',
+          'file://',
+          'file://localhost',
+          'file://localhost.example${internalImage.path}',
+          'file://${internalImage.path}?x=1',
+          'file://${internalImage.path}#part',
+          'file://${internalImage.path}%00',
+          'file:///%FF',
+          'http://example.test/image.png',
+          'data:image/png;base64,AAAA',
+        ]) {
+          final (result, asked) = await view(link);
+          expect(
+            result.errorCode,
+            ToolResultErrorCode.invalidInput,
+            reason: link,
+          );
+          expect(asked, isEmpty, reason: link);
+        }
+        expect(reads, 0);
+      });
+
+      test('use the Windows drive form and refuse a network share', () {
+        String? windowsPath(String link) =>
+            ViewImageHandler.localPathFromFileLink(link, windows: true);
+        expect(windowsPath('file:///C:/My%20Pics/a.png'), 'C:/My Pics/a.png');
+        expect(windowsPath('file://localhost/c%3A/a.png'), 'c:/a.png');
+        expect(
+          windowsPath('file:///C:/a%5Cb/../c.png'),
+          r'C:/a\b/../c.png',
+        );
+        expect(windowsPath('file:////server/share/a.png'), isNull);
+        expect(windowsPath('file:///%5C%5Cserver/share/a.png'), isNull);
+        expect(windowsPath('file://server/share/a.png'), isNull);
+      });
+    });
 
     test('denial and symlink escape fail before byte read', () async {
       final link = Link('${workspace.path}/linked-image')

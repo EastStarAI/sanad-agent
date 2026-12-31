@@ -135,7 +135,8 @@ class ProviderCredentialResolver {
     if (profile.envApiKeyName != null) {
       key = _env.get(profile.envApiKeyName!);
     }
-    if (key.trim().isEmpty) {
+    // Instance-only templates (Zen) never borrow the generic key.
+    if (key.trim().isEmpty && profile.genericEnvFallback) {
       key = _env.get('LLM_API_KEY');
     }
     if (key.trim().isEmpty &&

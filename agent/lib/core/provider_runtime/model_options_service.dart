@@ -42,6 +42,18 @@ class ModelOptionsService {
           displayName: providerId,
           fallbackModels: const [],
         );
+    if (!profile.genericEnvFallback) {
+      return ModelOptionsResult(
+        providerId: profile.name,
+        models: const [],
+        selectedModel: null,
+        authenticated: false,
+        authType: profile.authType,
+        keyEnv: null,
+        warning: '${profile.displayName} requires a provider instance.',
+        source: 'fallback',
+      );
+    }
     final fallback = profile.fallbackModels;
     final selected = _selectedModelFor(profile);
     final resolution = _resolver.resolve(providerId);
@@ -97,6 +109,7 @@ class ModelOptionsService {
   }) async {
     final results = <Map<String, dynamic>>[];
     for (final profile in ProviderRegistry.profiles) {
+      if (!profile.genericEnvFallback) continue;
       final result = await optionsFor(profile.name, fetchLive: fetchLive);
       results.add(result.toMap());
     }

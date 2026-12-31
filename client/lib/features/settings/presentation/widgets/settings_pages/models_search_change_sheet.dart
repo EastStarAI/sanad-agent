@@ -251,7 +251,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
     } else {
       final ddgSelected = settings.webSearchProvider == 'ddg';
       final serperSelected = settings.webSearchProvider == 'serper';
-      final hasKey = settings.serperConfigured;
+      final hasKey = settings.serperKeyAvailable;
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -271,7 +271,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
               ),
               ModelsChangeRow(
                 key: ModelsChangeKeys.searchOptionSerper,
-                title: l10n.deviceSearchSerper,
+                title: settings.serperConnectionName ?? l10n.deviceSearchSerper,
                 subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
                 selected: serperSelected,
                 trailing: Row(

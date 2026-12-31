@@ -17,6 +17,7 @@ class ProviderRequestTransport {
     http.Client? adapterSharedClient,
     http.Client? requestClient,
     http.Client Function()? requestClientFactory,
+    bool followRedirects = true,
   }) : _options = options,
        _scope = options.cancellationScope,
        _watchdogs = options.watchdogs {
@@ -44,7 +45,10 @@ class ProviderRequestTransport {
     }
     // Every runtime request carries the provider credential: one shared
     // guard refuses cross-origin redirects for sync and streaming alike.
-    _client = CredentialRedirectClient.wrap(chosenClient);
+    _client = CredentialRedirectClient.wrap(
+      chosenClient,
+      followRedirects: followRedirects,
+    );
 
     if (_scope != null) {
       if (!_scope.isPublicationOpen) {

@@ -4,6 +4,7 @@ import '../constants.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
+import 'provider_zen_policy.dart';
 import 'secret_record.dart';
 import 'secret_store.dart';
 import 'secure_file_secret_store.dart';
@@ -91,6 +92,7 @@ class ProviderCredentialService {
         if (key.isEmpty) {
           throw ArgumentError('replace requires a non-empty API key.');
         }
+        ProviderZenPolicy.requireWire(existing);
         await _pruneOrphanedSecrets();
         await _secrets.write(
           instanceId,
