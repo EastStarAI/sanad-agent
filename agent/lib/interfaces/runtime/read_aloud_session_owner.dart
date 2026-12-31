@@ -26,6 +26,8 @@ const int kReadAloudMaxPcmBytes = 48 * 1024;
 abstract final class ReadAloudErrorCodes {
   static const String notInstalled = 'not_installed';
   static const String unsupportedLanguage = 'unsupported_language';
+  static const String missingKey = 'missing_key';
+  static const String limit = 'limit';
   static const String failed = 'failed';
 }
 
@@ -197,6 +199,10 @@ class ReadAloudSessionOwner {
       // The voice found nothing it can read, for example another script.
       'unsupported_language' ||
       'nothing_to_pronounce' => ReadAloudErrorCodes.unsupportedLanguage,
+      // A cloud voice whose connection or key is gone, or whose provider
+      // reached its limit, never becomes another voice.
+      'missing_key' => ReadAloudErrorCodes.missingKey,
+      'limit' => ReadAloudErrorCodes.limit,
       _ => ReadAloudErrorCodes.failed,
     };
     // The helper supplies both its raw code and message; neither is log data.

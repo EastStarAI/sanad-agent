@@ -346,7 +346,8 @@ requires transport-derived device-owner authority, and a Client-created schedule
 Read Aloud is released only for Clients connected directly to the local Agent. The Agent sends sound
 only to the requesting Client. Nothing is stored in the conversation and no text is logged.
 Agent-side ownership: see [Read-Aloud](read_aloud.md).
-`capabilities.read_aloud` is a boolean and is true only when the Agent detects the installed voice helper.
+`capabilities.read_aloud` is a boolean and is true when the chosen voice can work: the installed local
+voice helper, or the chosen cloud connection with a key and a bound model (task 1374).
 
 The hosted path is not released: the Gateway drops the capability, so hosted Clients do not show the
 button or send these commands. The “read aloud from the phone” card must:
@@ -370,9 +371,12 @@ button or send these commands. The “read aloud from the phone” card must:
     `pcm` is base64 of 16-bit little-endian mono sound, at most 64 KiB of base64 per event.
 - **Exactly one end for each request:**
   - `read_aloud.done` — `{"request_id", "cancelled": true|false}`.
-  - `read_aloud.error` — `{"request_id", "code"}` with `not_installed` (this Agent has no voice engine),
-    `unsupported_language` (the voice found nothing it can read) or `failed` (everything else, including
-    a text that is empty or too long and an unknown voice). Sound may have been sent before an error.
+  - `read_aloud.error` — `{"request_id", "code"}` with `not_installed` (the local helper is not installed),
+    `unsupported_language` (the voice found nothing it can read), `missing_key` (the chosen cloud voice has
+    no stored connection or key), `limit` (the cloud voice reached its limit: HTTP 429 or a quota refusal),
+    or `failed` (everything else, including a text that is empty or too long and an unknown voice). A
+    failure never switches to another voice. Sound may have been sent before an error. A Client that does
+    not know a code shows its general failure text.
 - Every event has `delivery.scope = origin`, so another Client never receives it. Disconnecting
   cancels that local socket’s requests without sending a terminal event to the closed socket.
 - An older Agent ignores the commands and sends no answer.

@@ -3,9 +3,11 @@ import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/appearance/appearance_store.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/di_read_aloud.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/hosted_dictation_channel.dart';
 import 'package:sanad_agent/infrastructure/tts/egyptian_tts_worker.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 
 import 'capabilities.dart';
@@ -46,8 +48,7 @@ Future<AgentCapabilities> loadSanadCapabilities({
     thinkingModes: const [],
     thinkingModeSource: 'model',
     supportsDictation: dictationReadiness?.isSupported ?? false,
-    supportsReadAloud: getIt.isRegistered<EgyptianTtsWorker>() &&
-        getIt<EgyptianTtsWorker>().isInstalled,
+    supportsReadAloud: _readAloudReady(),
     supportsDictationSourceSelection: dictationService != null,
     // The Gateway accepts a refusal code only for a device that cannot dictate
     // at all. A supported-but-not-ready device (missing model or native
@@ -74,6 +75,23 @@ Future<AgentCapabilities> loadSanadCapabilities({
           ),
         )
         .toList(growable: false),
+  );
+}
+
+/// The advertised read-aloud capability follows the chosen voice: the local
+/// helper is installed, or the chosen cloud connection has a key and a bound
+/// model. Nothing here switches or falls back to another voice.
+bool _readAloudReady() {
+  final localInstalled =
+      getIt.isRegistered<EgyptianTtsWorker>() &&
+      getIt<EgyptianTtsWorker>().isInstalled;
+  final state = getIt.isRegistered<ReadAloudSourceStore>()
+      ? getIt<ReadAloudSourceStore>().readState()
+      : const ReadAloudSourceState(null);
+  return readAloudVoiceReady(
+    state: state,
+    localInstalled: localInstalled,
+    providers: readAloudCloudProviders(getIt),
   );
 }
 

@@ -466,7 +466,16 @@ void main() {
     final shown = <String>[];
     ToastUtils.debugOnShowError = shown.add;
     await pump(tester);
-    for (final (index, code) in ['not_installed', 'unsupported_language', 'failed'].indexed) {
+    // Task 1374: missing_key, limit and an unknown future code all show the
+    // general failure text and never break the read-aloud button.
+    for (final (index, code) in [
+      'not_installed',
+      'unsupported_language',
+      'failed',
+      'missing_key',
+      'limit',
+      'an_unknown_future_code',
+    ].indexed) {
       await tap(tester);
       agent.error(index, code);
       await settle(tester);
@@ -477,8 +486,11 @@ void main() {
       'The voice is not installed on this device.',
       'The voice cannot read this language.',
       'Reading aloud failed.',
+      'Reading aloud failed.',
+      'Reading aloud failed.',
+      'Reading aloud failed.',
     ]);
-    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 20));
     await tester.pumpAndSettle();
   });
 

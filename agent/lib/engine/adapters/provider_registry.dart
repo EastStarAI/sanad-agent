@@ -272,6 +272,8 @@ class ProviderRegistry {
       authType: 'api_key',
       apiMode: 'chat_completions',
       thinkingPolicyId: 'google_thinking',
+      abilities: [ProviderAbility.chat, ProviderAbility.readAloud],
+      readAloudWire: 'streaming',
       aliases: ['google', 'google-gemini'],
       fallbackModels: ['gemini-4-carbon', 'gemini-helium'],
       docsUrl: 'https://aistudio.google.com/app/apikey',
