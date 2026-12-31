@@ -3,6 +3,7 @@ import 'package:get_it/get_it.dart';
 import '../infrastructure/stt/cloud_provider_directory.dart';
 import '../infrastructure/tts/egyptian_tts_worker.dart';
 import '../infrastructure/tts/read_aloud_source.dart';
+import '../infrastructure/tts/read_aloud_state.dart';
 import '../infrastructure/tts/tts_egyptian_config.dart';
 import '../infrastructure/tts/tts_voice_catalog.dart';
 import '../interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
@@ -23,6 +24,18 @@ CloudProviderDirectory? readAloudCloudProviders(GetIt getIt) =>
         getIt<SecretStore>(),
       )
     : null;
+
+/// The Models and Providers page read-aloud snapshot; null when unregistered.
+Map<String, dynamic>? readReadAloudSettingsSnapshot(GetIt getIt) {
+  if (!getIt.isRegistered<ReadAloudSourceStore>()) return null;
+  return readAloudStatePayload(
+    state: getIt<ReadAloudSourceStore>().readState(),
+    localInstalled:
+        getIt.isRegistered<EgyptianTtsWorker>() &&
+        getIt<EgyptianTtsWorker>().isInstalled,
+    providers: readAloudCloudProviders(getIt),
+  );
+}
 
 /// Registers read-aloud: the voice worker, the stored voice choice and the one
 /// session owner that both gateway transports share.

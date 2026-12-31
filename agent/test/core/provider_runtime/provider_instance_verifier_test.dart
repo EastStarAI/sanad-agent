@@ -840,6 +840,193 @@ void main() {
     });
   });
 
+  // Task 1383: a voice-only connection (ElevenLabs, Cartesia) has no chat
+  // model list and no generation probe. One cheap authenticated GET proves
+  // the key without a paid request; its outcome alone decides the state.
+  group('voice-only connection check (1383)', () {
+    const plainKey = 'voice-only-test-credential-words';
+
+    Future<({ProviderInstanceVerifier verifier, List<http.BaseRequest> seen})>
+    build(
+      String templateId, {
+      required int status,
+      String? body,
+      String? redirectTo,
+      bool refuseUserInfo = false,
+      String instanceId = 'inst-verify',
+    }) async {
+      final instance = ProviderInstance(
+        id: instanceId,
+        templateId: templateId,
+        displayName: instanceId,
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.apiKey,
+        baseUrl: null,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      repo.createInstance(instance);
+      await credentials.applyApiKeyEdit(
+        instanceId,
+        action: 'replace',
+        newApiKey: plainKey,
+      );
+      adapter = _ScriptedAdapter(
+        discoveryError: StateError('no chat discovery'),
+      );
+      final seen = <http.BaseRequest>[];
+      final verifier = buildVerifier(
+        httpClient: MockClient((request) async {
+          seen.add(request);
+          if (refuseUserInfo && request.url.path == '/v1/user') {
+            return http.Response('{"detail":"missing_permission"}', 401);
+          }
+          if (redirectTo != null) {
+            return http.Response(
+              '',
+              302,
+              headers: {'location': redirectTo},
+            );
+          }
+          return http.Response(body ?? '{}', status);
+        }),
+      );
+      return (verifier: verifier, seen: seen);
+    }
+
+    test('ElevenLabs checks GET /v2/voices?page_size=1 and becomes ready', () async {
+      final built = await build(
+        'elevenlabs',
+        status: 200,
+        body: '{"voices":[]}',
+        refuseUserInfo: true,
+      );
+
+      final result = await built.verifier.verify('inst-verify', probe: true);
+
+      expect(result.success, isTrue);
+      expect(result.modelsCount, 0);
+      expect(result.probeState, ProbeState.skipped);
+      expect(result.failure, isNull);
+      expect(status(), InstanceStatus.ready);
+      expect(adapter.generationCalls, 0);
+      expect(built.seen, hasLength(1));
+      expect(built.seen.single.method, 'GET');
+      expect(
+        built.seen.single.url.toString(),
+        'https://api.elevenlabs.io/v2/voices?page_size=1',
+      );
+      expect(built.seen.single.url.toString(), isNot(contains(plainKey)));
+      expect(built.seen.single.headers['xi-api-key'], plainKey);
+    });
+
+    test('a redirect is never followed: one dispatch and a failed check', () async {
+      var index = 0;
+      for (final templateId in ['elevenlabs', 'cartesia']) {
+        final original = templateId == 'elevenlabs'
+            ? 'https://api.elevenlabs.io/v2/voices?page_size=1'
+            : 'https://api.cartesia.ai/voices?limit=1';
+        for (final location in [
+          original,
+          'https://evil.example/collect',
+        ]) {
+          final instanceId = 'inst-redirect-${index++}';
+          final built = await build(
+            templateId,
+            status: 302,
+            redirectTo: location,
+            instanceId: instanceId,
+          );
+
+          final result = await built.verifier.verify(instanceId, probe: false);
+
+          expect(result.success, isFalse, reason: '$templateId $location');
+          expect(built.seen, hasLength(1), reason: '$templateId $location');
+          expect(
+            built.seen.single.url.toString(),
+            original,
+            reason: '$templateId $location',
+          );
+          expect(
+            built.seen.single.headers['xi-api-key'] ??
+                built.seen.single.headers['X-API-Key'],
+            plainKey,
+            reason: '$templateId $location',
+          );
+        }
+      }
+    });
+
+    test('Cartesia checks GET /voices?limit=1 with X-API-Key and its version', () async {
+      final built = await build(
+        'cartesia',
+        status: 200,
+        body: '{"data":[],"has_more":false}',
+      );
+
+      final result = await built.verifier.verify('inst-verify', probe: false);
+
+      expect(result.success, isTrue);
+      expect(status(), InstanceStatus.ready);
+      expect(adapter.generationCalls, 0);
+      expect(built.seen, hasLength(1));
+      expect(built.seen.single.method, 'GET');
+      expect(
+        built.seen.single.url.toString(),
+        'https://api.cartesia.ai/voices?limit=1',
+      );
+      expect(built.seen.single.url.toString(), isNot(contains(plainKey)));
+      expect(built.seen.single.headers['X-API-Key'], plainKey);
+      expect(built.seen.single.headers['Cartesia-Version'], '2026-08-14');
+    });
+
+    test('a refused key is a definitive needs_auth failure', () async {
+      final built = await build(
+        'elevenlabs',
+        status: 401,
+        body: '{"detail":"bad key $plainKey"}',
+      );
+
+      final result = await built.verifier.verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.kind, ProviderFailureCategory.invalidCredential);
+      expect(result.failure!.isDefinitive, isTrue);
+      expect(result.failure!.summary, isNot(contains(plainKey)));
+      expect(status(), InstanceStatus.needsAuth);
+    });
+
+    test('a rate-limited check is non-definitive and keeps the status', () async {
+      final built = await build('cartesia', status: 429);
+
+      final result = await built.verifier.verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.kind, ProviderFailureCategory.rateLimited);
+      expect(result.failure!.isDefinitive, isFalse);
+      expect(status(), InstanceStatus.draft);
+    });
+
+    test('a missing key is definitive without any request', () async {
+      createInstance(templateId: 'elevenlabs', baseUrl: null, defaultModel: null);
+      final seen = <http.BaseRequest>[];
+      final verifier = buildVerifier(
+        httpClient: MockClient((request) async {
+          seen.add(request);
+          return http.Response('{}', 200);
+        }),
+      );
+
+      final result = await verifier.verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.kind, ProviderFailureCategory.invalidCredential);
+      expect(result.failure!.isDefinitive, isTrue);
+      expect(status(), InstanceStatus.needsAuth);
+      expect(seen, isEmpty);
+    });
+  });
+
   // Task 1277: a transcription-only connection (Deepgram) has no chat model
   // list to discover and no generation probe. One cheap authenticated GET
   // proves the key; its outcome alone decides the connection state.

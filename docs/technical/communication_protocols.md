@@ -396,24 +396,27 @@ for an unknown field type or a missing required field (`invalid_request`).
     "eghelper"`, `name`, `installed`, `download_bytes`, `voices`: `[{id, name, gender?}]`) — and
     `providers`: every usable stored connection whose template has a cloud voice binding (key
     present, sign-in not known invalid), as `{provider_id, name, models: [{id, name}], voice_count}`.
-    `voice_count` is `null` when the provider's voices are listed from the account (unknown without a
-    network call). Disk and provider-runtime reads only; no network.
+    `voice_count` is the fixed catalog's count read locally, or `null` when the provider's voices are
+    listed from the account (unknown without asking the account). Disk and provider-runtime reads
+    only; no network.
 - **Command: `read_aloud.voices`**
   - `{"request_id", "provider_id", "model"}`; `provider_id` is `"local"` or a connection UUID.
     Answers `read_aloud.voices_result` `{request_id, voices: [{id, name, gender?}]}`; `gender` is
-    present only when the source states it. Refusals: `invalid_request`, `provider_not_found`,
-    `unsupported_provider`, `unknown_model`.
+    present only when the source states it. A fixed catalog answers locally; an account provider
+    performs its binding's bounded voice-list GET. Refusals: `invalid_request`, `provider_not_found`,
+    `unsupported_provider`, `unknown_model`, `missing_key`, `failed`.
 - **Command: `read_aloud.select`**
   - `{"request_id", "provider_id", "model", "voice"}`. Validates the connection, binding, local
-    usability rule (key present, sign-in not known invalid), model and voice before writing; an
-    unusable connection refuses without replacing the stored choice. Writes the stored choice (writes
+    usability rule (key present, sign-in not known invalid), model and voice before writing (an
+    account provider's voice must be in its account list); an unusable connection refuses without
+    replacing the stored choice. Writes the stored choice (writes
     run one after another; each caller gets the answer of its own write) and answers
     `read_aloud.state` `{request_id, provider_id, provider_name?, model, model_name?, voice,
     voice_name?, ready, reason?}`. `ready` is false with `reason` one of `invalid_choice`,
     `not_installed`, `provider_missing`, `unsupported_provider`, `unknown_model`, `unknown_voice`,
     `missing_key`, `sign_in_invalid`; a stored choice that later becomes unusable stays stored with
     its reason. Refusals: `invalid_request`, `provider_not_found`, `unsupported_provider`,
-    `missing_key`, `sign_in_invalid`, `unknown_model`, `unknown_voice`.
+    `missing_key`, `sign_in_invalid`, `unknown_model`, `unknown_voice`, `failed`.
 
 
 #### C. Reverse Tool Result

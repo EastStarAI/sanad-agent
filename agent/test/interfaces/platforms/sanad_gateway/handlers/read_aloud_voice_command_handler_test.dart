@@ -51,12 +51,21 @@ class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
       templateId: 'openai',
       displayName: 'OpenAI',
     ),
+    'conn-eleven' => const CloudProviderRecord(
+      id: 'conn-eleven',
+      templateId: kElevenLabsTemplateId,
+      displayName: 'ElevenLabs',
+    ),
     _ => null,
   };
 
   @override
   String? apiKey(String providerId) =>
-      providerId == _geminiId || providerId == 'conn-openai' ? key : null;
+      providerId == _geminiId ||
+          providerId == 'conn-openai' ||
+          providerId == 'conn-eleven'
+      ? key
+      : null;
 
   @override
   bool signInInvalid(String providerId) =>
@@ -180,6 +189,21 @@ void main() {
         kGeminiFlashLiteTtsModel,
         kGeminiFlashTtsModel,
       ]);
+    });
+
+    test('reports an unknown voice count for account voices without a request', () async {
+      instances.add(
+        _instance('conn-eleven', kElevenLabsTemplateId, 'ElevenLabs'),
+      );
+      rebuild();
+      send(CanonicalEventTypes.readAloudOptions, {'request_id': 'o-account'});
+      final answer = await next(requestId: 'o-account');
+      final providers = (answer.payload['providers'] as List).cast<Map>();
+      final eleven = providers.singleWhere(
+        (p) => p['provider_id'] == 'conn-eleven',
+      );
+      expect(eleven['voice_count'], isNull);
+      expect(eleven['models'], isNotEmpty);
     });
 
     test('omits a provider without a key or with an invalid sign-in', () async {

@@ -108,12 +108,11 @@ class ReadAloudSourceStore {
   }
 
   Future<void> _writes = Future<void>.value();
-  int _serial = 0;
 
   Future<void> _writeNow(ReadAloudChoice choice) async {
     final target = File(path);
     await target.parent.create(recursive: true);
-    final temp = File('${target.path}.tmp.$pid.${_serial++}');
+    final temp = File('${target.path}.tmp.$pid');
     try {
       await temp.writeAsString(
         jsonEncode({

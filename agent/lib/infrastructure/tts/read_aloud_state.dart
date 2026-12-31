@@ -22,10 +22,8 @@ Map<String, dynamic> readAloudVoiceWire(CloudTtsVoice voice) => {
 };
 
 String? localReadAloudVoiceName(String voice) {
-  for (final row in kLocalReadAloudVoices) {
-    if (row.id == voice) return row.name;
-  }
-  return null;
+  final rows = kLocalReadAloudVoices.where((row) => row.id == voice);
+  return rows.isEmpty ? null : rows.first.name;
 }
 
 Map<String, dynamic> readAloudStatePayload({
@@ -57,24 +55,23 @@ Map<String, dynamic> readAloudStatePayload({
       ? null
       : boundCloudTtsBinding(instance.templateId);
   String? modelName;
-  String? voiceName;
   if (binding != null) {
     for (final offered in binding.models) {
       if (offered.id == model) modelName = offered.name;
     }
-    for (final offered in binding.voices) {
-      if (offered.id == voice) voiceName = offered.name;
-    }
   }
-  final reason = instance == null
-      ? 'provider_missing'
-      : binding == null
-      ? 'unsupported_provider'
-      : !binding.offers(model: model)
-      ? 'unknown_model'
-      : !binding.offers(model: model, voice: voice)
-      ? 'unknown_voice'
-      : readAloudCloudProblem(providerId: providerId, providers: providers!);
+  final voiceName = binding == null || binding.listsAccountVoices
+      ? null
+      : voice;
+  final reason = switch ((instance, binding)) {
+    (null, _) => 'provider_missing',
+    (_, null) => 'unsupported_provider',
+    (_, final CloudTtsBinding b) when !b.offers(model: model) => 'unknown_model',
+    (_, final CloudTtsBinding b)
+        when !b.offers(model: model, voice: voice) =>
+      'unknown_voice',
+    _ => readAloudCloudProblem(providerId: providerId, providers: providers!),
+  };
   return {
     'provider_id': providerId,
     if (instance != null) 'provider_name': instance.displayName,

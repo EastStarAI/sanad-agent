@@ -38,6 +38,9 @@ void main() {
     'deepgram',
     // 746d: Serper, web search only, after Deepgram.
     'serper',
+    // 1383: ElevenLabs and Cartesia, voice only, after Serper.
+    'elevenlabs',
+    'cartesia',
   ];
 
   test('visible setup profiles start with custom', () {

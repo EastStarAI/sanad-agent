@@ -1,4 +1,6 @@
+import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/di_read_aloud.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_provider.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
@@ -11,7 +13,6 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 
 import '../sanad_protocol_bridge.dart';
 import 'provider_page_dictation_reader.dart';
-import 'provider_page_read_aloud_reader.dart';
 
 /// `provider.instances.list`: the legacy instance list, plus the Models and
 /// Providers page only when the caller opts in with `include_page: true`.
@@ -92,7 +93,7 @@ class ProviderInstancesListCommandHandler {
       abilities: _abilities,
       config: _config,
       dictationSnapshot: readDictationSettingsSnapshot(),
-      readAloudSnapshot: readReadAloudSettingsSnapshot(),
+      readAloudSnapshot: readReadAloudSettingsSnapshot(GetIt.instance),
       instances: instances,
       abilityStates: statesById,
       accountIdentities: accountIdentities,

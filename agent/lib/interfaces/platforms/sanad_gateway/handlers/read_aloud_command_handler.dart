@@ -20,14 +20,7 @@ typedef HostedReadAloudClient = ({String? instanceId});
 
 typedef _Emit = Future<void> Function(Map<String, dynamic> envelope);
 
-const Map<String, String> _messages = {
-  'invalid_request': 'required fields are missing.',
-  'unknown_model': 'the provider offers no such model.',
-  'unknown_voice': 'the provider offers no such voice.',
-  'missing_key': 'the provider has no key.',
-};
-
-/// Reads `read_aloud.*`, answers only the sender, and reads no network.
+/// Reads `read_aloud.*` and answers only the sender.
 class ReadAloudCommandHandler {
   ReadAloudCommandHandler({
     required ReadAloudSessionOwner sessions,
@@ -56,15 +49,11 @@ class ReadAloudCommandHandler {
   final CloudProviderDirectory? _providers;
   final _logger = Logger('ReadAloudCommandHandler');
 
-  /// The stored Egyptian speaker wins; with no stored voice the caller's stays.
-  TtsVoice? _voiceFor(Object? raw) => _storedVoice() ?? TtsVoice.values.asNameMap()[raw];
-
-  TtsVoice? _storedVoice() {
-    final stored = _source?.readState();
-    if (stored == null || stored.invalid) return null;
-    final choice = stored.choice;
-    if (choice == null || choice.isCloud || choice.voice == null) return null;
-    return TtsVoice.values.asNameMap()[choice.voice];
+  /// The stored Egyptian speaker wins; with no stored speaker the caller's.
+  TtsVoice? _voiceFor(Object? raw) {
+    final choice = _source?.readState().choice;
+    final stored = choice == null || choice.isCloud ? null : choice.voice;
+    return TtsVoice.values.asNameMap()[stored ?? raw];
   }
 
   void handle({
@@ -93,14 +82,7 @@ class ReadAloudCommandHandler {
           ),
         );
       case CanonicalEventTypes.readAloudOptions:
-        unawaited(
-          emitEnvelope(
-            _event(CanonicalEventTypes.readAloudOptionsResult, {
-              'request_id': requestId,
-              ..._options(),
-            }),
-          ),
-        );
+        unawaited(_options(requestId, emitEnvelope));
       case CanonicalEventTypes.readAloudVoices:
         unawaited(_voices(requestId, payload, emitEnvelope));
       case CanonicalEventTypes.readAloudSelect:
@@ -108,20 +90,18 @@ class ReadAloudCommandHandler {
     }
   }
 
-  Map<String, dynamic> _options() {
+  Future<void> _options(String requestId, _Emit emit) async {
     final providers = <Map<String, dynamic>>[];
     final directory = _providers;
     if (directory != null) {
       for (final instance in _instances?.call() ?? const <ProviderInstance>[]) {
         final binding = boundCloudTtsBinding(instance.templateId);
-        if (binding == null ||
-            readAloudCloudProblem(
-                  providerId: instance.id,
-                  providers: directory,
-                ) !=
-                null) {
-          continue;
-        }
+        if (binding == null) continue;
+        final problem = readAloudCloudProblem(providerId: instance.id, providers: directory);
+        if (problem != null) continue;
+        final voiceCount = binding.listsAccountVoices
+            ? null
+            : (await binding.voices()).length;
         providers.add({
           'provider_id': instance.id,
           'name': instance.displayName,
@@ -129,25 +109,28 @@ class ReadAloudCommandHandler {
             for (final model in binding.models)
               {'id': model.id, 'name': model.name},
           ],
-          'voice_count': binding.voices.length,
+          'voice_count': voiceCount,
         });
       }
     }
-    return {
-      'local_models': [
-        {
-          'id': kLocalReadAloudModelId,
-          'name': kLocalReadAloudModelName,
-          'installed': _localInstalled?.call() ?? false,
-          'download_bytes': currentTtsVoicePackage()?.packedBytes ?? 0,
-          'voices': [
-            for (final voice in kLocalReadAloudVoices)
-              readAloudVoiceWire(voice),
-          ],
-        },
-      ],
-      'providers': providers,
-    };
+    await emit(
+      _event(CanonicalEventTypes.readAloudOptionsResult, {
+        'request_id': requestId,
+        'local_models': [
+          {
+            'id': kLocalReadAloudModelId,
+            'name': kLocalReadAloudModelName,
+            'installed': _localInstalled?.call() ?? false,
+            'download_bytes': currentTtsVoicePackage()?.packedBytes ?? 0,
+            'voices': [
+              for (final voice in kLocalReadAloudVoices)
+                readAloudVoiceWire(voice),
+            ],
+          },
+        ],
+        'providers': providers,
+      }),
+    );
   }
 
   Future<void> _voices(
@@ -160,17 +143,16 @@ class ReadAloudCommandHandler {
     if (providerId == null || model == null) {
       return _fail(emit, requestId, 'invalid_request');
     }
-    final checked = _check(providerId, model);
+    final checked = await _check(providerId, model);
     if (checked.code != null) {
       return _fail(emit, requestId, checked.code!);
     }
-    final voices = providerId == kLocalReadAloudProviderId
-        ? kLocalReadAloudVoices
-        : checked.binding!.voices;
     await emit(
       _event(CanonicalEventTypes.readAloudVoicesResult, {
         'request_id': requestId,
-        'voices': [for (final voice in voices) readAloudVoiceWire(voice)],
+        'voices': [
+          for (final voice in checked.voices!) readAloudVoiceWire(voice),
+        ],
       }),
     );
   }
@@ -186,7 +168,12 @@ class ReadAloudCommandHandler {
     if (providerId == null || model == null || voice == null) {
       return _fail(emit, requestId, 'invalid_request');
     }
-    final checked = _check(providerId, model, voice: voice, usable: true);
+    final checked = await _check(
+      providerId,
+      model,
+      voice: voice,
+      usable: true,
+    );
     if (checked.code != null) {
       return _fail(emit, requestId, checked.code!);
     }
@@ -215,47 +202,66 @@ class ReadAloudCommandHandler {
     );
   }
 
-  /// One local-only validation rule for voices and selection.
-  ({CloudTtsBinding? binding, String? code}) _check(
+  /// One validation rule; account voices are asked only by voices/select.
+  Future<({List<CloudTtsVoice>? voices, String? code})> _check(
     String providerId,
     String model, {
     String? voice,
     bool usable = false,
-  }) {
+  }) async {
     if (providerId == kLocalReadAloudProviderId) {
       if (model != kLocalReadAloudModelId) {
-        return (binding: null, code: 'unknown_model');
+        return (voices: null, code: 'unknown_model');
       }
       if (voice != null && localReadAloudVoiceName(voice) == null) {
-        return (binding: null, code: 'unknown_voice');
+        return (voices: null, code: 'unknown_voice');
       }
-      return (binding: null, code: null);
+      return (voices: voice == null ? kLocalReadAloudVoices : null, code: null);
     }
     final instance = _providers?.find(providerId);
-    if (instance == null) return (binding: null, code: 'provider_not_found');
+    if (instance == null) return (voices: null, code: 'provider_not_found');
     final binding = boundCloudTtsBinding(instance.templateId);
-    if (binding == null) return (binding: null, code: 'unsupported_provider');
-    if (usable) {
-      final problem = readAloudCloudProblem(
-        providerId: providerId,
-        providers: _providers!,
-      );
-      if (problem != null) return (binding: null, code: problem);
-    }
+    if (binding == null) return (voices: null, code: 'unsupported_provider');
+    final problem = usable
+        ? readAloudCloudProblem(providerId: providerId, providers: _providers!)
+        : null;
+    if (problem != null) return (voices: null, code: problem);
     if (!binding.offers(model: model)) {
-      return (binding: null, code: 'unknown_model');
+      return (voices: null, code: 'unknown_model');
     }
     if (voice != null && !binding.offers(model: model, voice: voice)) {
-      return (binding: null, code: 'unknown_voice');
+      return (voices: null, code: 'unknown_voice');
     }
-    return (binding: binding, code: null);
+    List<CloudTtsVoice>? voices;
+    if (voice == null || binding.listsAccountVoices) {
+      try {
+        final list = await binding.voices(
+          apiKey: _providers?.apiKey(providerId),
+          providerId: providerId,
+        );
+        if (voice != null && !list.any((row) => row.id == voice)) {
+          return (voices: null, code: 'unknown_voice');
+        }
+        if (voice == null) voices = list;
+      } on TtsException catch (error) {
+        final code = error.code == 'missing_key' ? 'missing_key' : 'failed';
+        return (voices: null, code: code);
+      }
+    }
+    return (voices: voices, code: null);
   }
 
   Future<void> _fail(_Emit emit, String requestId, String code) => emit(
     _event('error', {
       'request_id': requestId,
       'code': code,
-      'message': _messages[code] ?? code,
+      'message': switch (code) {
+        'invalid_request' => 'required fields are missing.',
+        'unknown_model' => 'the provider offers no such model.',
+        'unknown_voice' => 'the provider offers no such voice.',
+        'missing_key' => 'the provider has no key.',
+        _ => code,
+      },
     }),
   );
 
@@ -263,8 +269,7 @@ class ReadAloudCommandHandler {
       buildAgentEventEnvelope(CanonicalEvent(type: type, payload: payload));
 
   static String? _text(Object? raw) {
-    if (raw is! String) return null;
-    final value = raw.trim();
+    final value = raw is String ? raw.trim() : '';
     return value.isEmpty ? null : value;
   }
 

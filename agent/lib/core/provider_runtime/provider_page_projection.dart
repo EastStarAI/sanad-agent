@@ -233,14 +233,14 @@ class ProviderPageProjection {
       'ability': ProviderAbility.readAloud.wireName,
       'state': ready ? 'chosen' : 'not_ready',
       'executable': true,
-      if (s['provider_name'] != null) ...{
-        'provider_instance_id': s['provider_id'],
-        'provider_name': s['provider_name'],
-      },
-      for (final key in const ['model', 'model_name', 'voice', 'voice_name'])
-        if (s[key] != null) key: s[key],
+      if (s['provider_name'] != null) 'provider_instance_id': s['provider_id'],
+      'provider_name': ?s['provider_name'],
+      'model': ?s['model'],
+      'model_name': ?s['model_name'],
+      'voice': ?s['voice'],
+      'voice_name': ?s['voice_name'],
       'ready': ready,
-      if (!ready && s['reason'] != null) 'reason': s['reason'],
+      'reason': ?s['reason'],
     };
   }
 

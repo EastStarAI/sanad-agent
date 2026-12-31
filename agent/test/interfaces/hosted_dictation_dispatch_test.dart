@@ -524,25 +524,30 @@ stt:
             'payload': {'request_id': requestId, ...payload},
           });
 
+      Future<Map<String, dynamic>> waitEvent(String type) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (DateTime.now().isBefore(deadline)) {
+          for (final entry in dictationEvents()) {
+            if (entry['event'] == type) return entry;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        fail('no "$type" event within the window');
+      }
+
       await send('read_aloud.select', 'q1', {
         'provider_id': 'local',
         'model': 'eghelper',
         'voice': 'female',
       });
-      await settle();
-      final state = dictationEvents().singleWhere(
-        (event) => event['event'] == 'read_aloud.state',
-      );
+      final state = await waitEvent('read_aloud.state');
       expect((state['payload'] as Map)['provider_id'], 'local');
       expect((state['payload'] as Map)['voice'], 'female');
       expect((state['payload'] as Map)['ready'], isTrue);
       expect(state['delivery'], {'scope': 'origin', 'request_id': 'q1'});
 
       await send('read_aloud.options', 'q2', {});
-      await settle();
-      final options = dictationEvents().singleWhere(
-        (event) => event['event'] == 'read_aloud.options_result',
-      );
+      final options = await waitEvent('read_aloud.options_result');
       expect((options['payload'] as Map)['local_models'], hasLength(1));
       expect(options['delivery'], {'scope': 'origin', 'request_id': 'q2'});
     });
