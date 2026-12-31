@@ -113,8 +113,12 @@ void main() {
     final helper = await fake('normal');
     final worker = workerFor(helper.path);
 
-    final first = await collect(worker.speak('first sentence', id: 'a'));
-    final second = await collect(worker.speak('second one', id: 'b'));
+    final firstPending = collect(worker.speak('first sentence', id: 'a'));
+    final secondPending = collect(worker.speak('second one', id: 'b'));
+    final [first, second] = await Future.wait([
+      firstPending,
+      secondPending,
+    ]).timeout(const Duration(seconds: 5));
     expect(first, hasLength(2));
     expect(second, hasLength(2));
     expect(first.first, isNot(equals(second.first)));

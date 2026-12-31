@@ -396,8 +396,9 @@ class EgyptianTtsWorker implements TtsEngine {
     final stdin = _stdin;
     if (stdin == null) return false;
     try {
+      // The process pipe drains writes in order; flush would lock the sink
+      // against other commands until its future completes.
       stdin.writeln(jsonEncode(message));
-      unawaited(stdin.flush().then<void>((_) {}, onError: (Object _) {}));
       return true;
     } on Object {
       return false;
