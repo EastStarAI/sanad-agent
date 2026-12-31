@@ -46,6 +46,6 @@ This directory owns the technical specifications of "HOW" the system is structur
 - **[Context Compaction Architecture](context_compaction.md):** Durable goal-preserving compaction ownership, vocabulary, wire-safety rules, and prototype retirement boundary (Plan 53).
 - **[معمارية تشغيل الوكيل المحلي | Local Agent Runtime & Prompt Assembly Spec](agent_runtime.md):** شرح معمارية تشغيل الوكيل المعتمد على لغة Dart، وترتيب موجه النظام والتحقق الأمني الذاتي.
 - **[Experimental Realtime Voice](voice_streaming.md):** Current Gemini Realtime transport, audio, interruption, and capability boundaries.
-- **[Read Aloud Spoken Text](read_aloud.md):** Pure-Dart conversion of a reply's drawn blocks into spoken sentences addressed by character offsets into one visible-text string per block (with skipped ranges, shared with the later highlighting), including what is read or skipped, sentence boundaries, and the linear cost.
+- **[Read Aloud](read_aloud.md):** How the Client reads a final answer aloud: button states, wire events, playback, the painted sentence highlight, and the conversion of drawn blocks into spoken sentences.
 - **[بروتوكول إعداد مزودي LLM والتخزين | Provider Protocol & Storage Spec](provider_protocol.md):** أوامر socket لإعداد المزودين، حالة المصادقة، التخزين المنفصل لـ OAuth tokens، وفصل configured عن runtime_ready.
 - **[مواصفات نظام التصميم والمكونات المرئية للمشاريع | Design System & UI Spec](design_system.md):** توثيق شامل للألوان، الخطوط، الهيكل البنائي والواجهات التفاعلية المشتركة لمشاريع Sanad.

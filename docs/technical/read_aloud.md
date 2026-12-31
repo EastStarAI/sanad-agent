@@ -1,14 +1,63 @@
 ---
-title: "Read Aloud Spoken Text"
-description: "Pure-Dart conversion of a reply's drawn Markdown blocks into spoken sentences addressed by character offsets into one visible-text string per block: what is read or skipped, sentence boundaries, and the linear cost."
+title: "Read Aloud"
+description: "How the Client reads a final answer aloud: the drawn Markdown blocks become spoken sentences, the Agent speaks them one by one, and the present sentence is highlighted; what is read or skipped, the wire events, playback, and the button states."
 ---
 
-# Read Aloud Spoken Text
+# Read Aloud
 
 `spokenSentencesFromBlocks` (`client/lib/features/read_aloud/domain/spoken_text.dart`)
-turns a reply into the sentences to read aloud, in order. Nothing calls it
-yet; a later task wires it to the voice engine and to sentence highlighting
-in the rendered message.
+turns a reply into the sentences to read aloud, in order. `ReadAloudCubit`
+asks the Agent to speak them and plays the sound.
+
+## Button and lifetime
+
+A final answer shows one icon beside Copy while the presented Agent declares
+the capability `read_aloud: true`, is online with a ready route, and no voice
+call is active; otherwise nothing is shown. The icon is a
+speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
+and the speaker again at the end. It is the first footer action, followed by
+Copy, at the leading edge in either text direction.
+Pressing the loading mark pauses too. Nothing is read without a press.
+
+`ReadAloudScope` wraps the open conversation and owns the one cubit, so a
+second answer replaces the first, and another conversation, another device,
+leaving the page, losing the connection, or starting a voice call stops the
+sound. A call and reading share the one native output of `mp_audio_stream`, so
+they exclude each other. Availability updates on route, presence, capability,
+and call changes, independently of conversation builds. An error shows one
+short localized message and brings the speaker back. This includes an unavailable
+native audio library and 30 seconds without audio or a terminal event for the
+current sentence.
+
+## Wire and playback
+
+`ReadAloudClient` sends `read_aloud.speak {request_id, text, voice}` for one
+sentence and `read_aloud.cancel {request_id}` over the device's current
+connection. The Agent answers with `read_aloud.audio {request_id, seq,
+sample_rate, pcm}` (base64 of 16-bit little-endian mono) and exactly one
+`read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
+code}`, where the code is `not_installed`, `unsupported_language`, or `failed`.
+
+The next sentence is asked for when the present one starts to sound, never
+further ahead. Its sound waits in the Client until the present sentence ends;
+that moment comes from the number of samples, because the audio package reports
+no position. A heading is followed by a short pause, and after the last sentence
+the output stays open 200 ms so the sound still buffered in it is heard. The
+output is opened without the package's recovery threshold (100 ms by default),
+which would keep a shorter tail silent after an underrun. Pause silences the output
+at once and cancels both requests; resume asks for the same sentence again.
+
+## Highlight
+
+`ReadAloudHighlight` paints the present sentence behind the finished layout,
+so a new sentence is one repaint: no Markdown is parsed, built, or laid out
+again, and the renderer is unchanged. It walks the painted paragraphs and the
+`spokenTextOfBlock` strings together, comparing letters and digits only, and
+looks past text that only one side has (list numbers, code labels, raw tags).
+The alignment and the sentence's ranges are kept while the painted paragraphs
+and the width stay the same, so repainting does not walk the text again.
+Each painted line box has rounded corners and side padding, without changing
+the text layout.
 
 ## Input: the blocks really drawn
 
@@ -32,9 +81,8 @@ indexes anywhere: an empty text node adds no characters and moves nothing,
 and inline formatting inside a word (bold across part of a word) has no
 border in the string, so nothing splits there.
 
-The later highlighting task must count painted characters the same way:
-it reuses this one helper (`spokenTextOfBlock`) so the offsets it paints
-are the offsets produced here, never a second counting of its own.
+The highlight reuses this one helper (`spokenTextOfBlock`), so the offsets
+it paints are the offsets produced here, never a second counting of its own.
 
 Block traversal is iterative. Trailing punctuation and tag-like runs are
 scanned without backtracking; the cutter sorts and merges the skip ranges
@@ -80,9 +128,8 @@ and currency stay as written; the voice engine speaks them.
 `spoken_text.dart` builds one block's string and its skipped and unit
 ranges; `sentence_cutter.dart` cuts that string into sentences and derives
 each sentence's spoken text. Parsing already happened in the renderer, so
-parser failures and deep nesting are not this layer's concern. Sentences
-are handed to the voice one by one by the future caller; this layer only
-produces them.
+parser failures and deep nesting are not this layer's concern. This layer
+only produces sentences; `ReadAloudCubit` hands them to the voice one by one.
 
 ## Read-Aloud: Egyptian Voice helper and Agent worker
 
