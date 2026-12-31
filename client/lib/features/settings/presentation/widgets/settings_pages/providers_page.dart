@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
@@ -15,7 +15,12 @@ import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
+import 'models_chat_change_sheet.dart';
 import 'models_page_widgets.dart';
+import 'models_search_change_sheet.dart';
+import 'models_transcription_change_sheet.dart';
+import 'provider_manage_page.dart';
+import 'sanad_models_page.dart';
 
 class ProvidersPage extends StatefulWidget {
   const ProvidersPage({
@@ -25,7 +30,6 @@ class ProvidersPage extends StatefulWidget {
     this.settingsClient,
     this.providerSetupClient,
     this.usageCubit,
-    this.onOpenWebSearch,
   });
 
   final DeviceConfig device;
@@ -33,7 +37,6 @@ class ProvidersPage extends StatefulWidget {
   final DeviceSettingsClient? settingsClient;
   final ProviderSetupClient? providerSetupClient;
   final ProviderUsageCubit? usageCubit;
-  final VoidCallback? onOpenWebSearch;
 
   @override
   State<ProvidersPage> createState() => _ProvidersPageState();
@@ -144,81 +147,18 @@ class _ProvidersPageState extends State<ProvidersPage> {
     }
   }
 
-  Future<void> _openProviderFlow({
-    String? instanceId,
-    bool forcePicker = false,
-  }) async {
-    final client =
-        widget.providerSetupClient ?? getIt<ProviderSetupClient>();
-    final cubit = ProviderSetupCubit(
-      client: client,
-      agent: widget.device,
-      showReadyState: false,
+  Future<void> _openProviderManage(ProviderPageProviderDto provider) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ProviderManagePage(
+          device: widget.device,
+          providerId: provider.id,
+          initialName: provider.name,
+          setupClient: widget.providerSetupClient,
+          usageCubit: widget.usageCubit,
+        ),
+      ),
     );
-    try {
-      await cubit.load(forcePicker: forcePicker);
-      if (instanceId != null) {
-        for (final instance in cubit.state.instances) {
-          if (instance.id == instanceId) {
-            cubit.selectInstanceForEdit(instance);
-            break;
-          }
-        }
-      }
-      if (!mounted) return;
-      final usage =
-          widget.usageCubit ??
-          (getIt.isRegistered<ProviderUsageCubit>()
-              ? getIt<ProviderUsageCubit>()
-              : null);
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) {
-          final l10n = AppLocalizations.of(dialogContext)!;
-          return Dialog(
-            key: const Key('models_provider_flow_dialog'),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: 780,
-                maxHeight: 680,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: IconButton(
-                        key: const Key('models_provider_flow_close'),
-                        tooltip: l10n.close,
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: ProviderSetupFlow(
-                        device: widget.device,
-                        showReadyState: false,
-                        autoLoad: false,
-                        cubit: cubit,
-                        client: client,
-                        usageCubit: usage,
-                        globalAutoFailoverEnabled:
-                            _settings?.providerAutoFailover.enabled ?? true,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      );
-    } finally {
-      await cubit.close();
-    }
     if (mounted) await _load();
   }
 
@@ -246,8 +186,74 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (mounted) await _load();
   }
 
-  Future<void> _openDictationSheet() async {
-    await DictationModelSheet.show(context, device: widget.device);
+  ProviderPageTaskDto? _taskFor(ProviderPageDto page, String ability) {
+    for (final task in page.tasks) {
+      if (task.ability == ability) return task;
+    }
+    return null;
+  }
+
+  List<ChatUsableProvider> _usableChatProviders(ProviderPageDto page) {
+    final usable = <ChatUsableProvider>[];
+    for (final provider in page.providers) {
+      if (!provider.isInstance) continue;
+      if (provider.state != 'ready' || !provider.chatEnabled) continue;
+      final chatReady = provider.abilities.any(
+        (ability) =>
+            ability.ability == 'chat' &&
+            ability.enabled &&
+            ability.executable,
+      );
+      if (!chatReady) continue;
+      usable.add(
+        ChatUsableProvider(
+          id: provider.id,
+          name: provider.name,
+          place: provider.place,
+        ),
+      );
+    }
+    return usable;
+  }
+
+  Future<void> _openChatChangeSheet() async {
+    final page = _page;
+    if (page == null) return;
+    final chatTask = _taskFor(page, 'chat');
+    final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
+    final changed = await showChatChangeSheet(
+      context,
+      device: widget.device,
+      client: client,
+      providers: _usableChatProviders(page),
+      currentProviderId: chatTask?.providerInstanceId,
+      currentModel: chatTask?.model,
+    );
+    if (changed && mounted) await _load();
+  }
+
+  Future<void> _openTranscriptionChangeSheet() async {
+    final cubit = context.read<DictationCubit>();
+    final changed = await showTranscriptionChangeSheet(
+      context,
+      device: widget.device,
+      cubit: cubit,
+    );
+    if (changed && mounted) await _load();
+  }
+
+  Future<void> _openSearchChangeSheet() async {
+    final changed = await showSearchChangeSheet(
+      context,
+      device: widget.device,
+      client: _settingsClient,
+    );
+    if (changed && mounted) await _load();
+  }
+
+  Future<void> _openSanadModelsPage() async {
+    final cubit = context.read<DictationCubit>();
+    await showSanadModelsPage(context, device: widget.device, cubit: cubit);
     if (mounted) await _load();
   }
 
@@ -299,9 +305,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
       children: [
         ModelsTasksSection(
           tasks: page.tasks,
-          onOpenChat: () => unawaited(_openProviderFlow()),
-          onOpenTranscription: () => unawaited(_openDictationSheet()),
-          onOpenSearch: () => widget.onOpenWebSearch?.call(),
+          onOpenChat: () => unawaited(_openChatChangeSheet()),
+          onOpenTranscription: () =>
+              unawaited(_openTranscriptionChangeSheet()),
+          onOpenSearch: () => unawaited(_openSearchChangeSheet()),
         ),
         const SizedBox(height: 24),
         ModelsProvidersSection(
@@ -310,9 +317,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
           onAddProvider: () => unawaited(_openAddProviderSheet()),
-          onModels: () => unawaited(_openDictationSheet()),
+          onModels: () => unawaited(_openSanadModelsPage()),
           onManage: (provider) =>
-              unawaited(_openProviderFlow(instanceId: provider.id)),
+              unawaited(_openProviderManage(provider)),
         ),
         const SizedBox(height: 20),
         _buildFailoverCard(context, l10n),

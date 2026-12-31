@@ -53,8 +53,10 @@ enum SttEngineKind {
 /// Model selection, the model rows, and readiness all ask this object, so no
 /// other file tests the platform or the build mode.
 ///
-/// Streaming and VAD are sherpa-only today: the whisper.cpp path has no online
-/// recognizer and no silero VAD, so a build without sherpa is batch-only.
+/// Streaming partials are sherpa-only today: the whisper.cpp path has no online
+/// recognizer. Its batch path can still segment live with its own Silero VAD
+/// when the VAD asset and shim exports resolve, so a build without sherpa is a
+/// complete batch-only build with optional live silence trimming.
 class SttEngineAvailability {
   const SttEngineAvailability({bool? sherpa, bool? whisperCpp})
     : sherpa = sherpa ?? sherpaEngineAvailable,
@@ -74,10 +76,11 @@ class SttEngineAvailability {
     SttEngineKind.whisperCpp => whisperCpp,
   };
 
-  /// True when partial transcripts and VAD-driven segmentation exist.
+  /// True when partial transcripts exist.
   ///
-  /// Both are sherpa features, so this is exactly [sherpa]: a build without it
-  /// publishes finals only, and the Client already renders that.
+  /// This is exactly [sherpa]: a build without it publishes finals only, and
+  /// the Client already renders that. Whisper.cpp can still flush finals live
+  /// through its optional Silero VAD without publishing partials.
   bool get streaming => sherpa;
 
   @override

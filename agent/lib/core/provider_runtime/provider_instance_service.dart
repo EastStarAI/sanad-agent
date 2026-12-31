@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../engine/adapters/provider_profile.dart';
 import '../../engine/adapters/provider_registry.dart';
+import '../../evolution/db/sqlite_transaction.dart';
 import 'provider_abilities.dart';
 import 'provider_discovery_error.dart';
 import 'provider_discovery_projection.dart';
@@ -188,27 +189,7 @@ class ProviderInstanceService {
         ? null
         : _normalizeBaseUrl(baseUrl);
     if (defaultModel != null) {
-      final effectiveProtocol = protocol ?? existing.protocol;
-      final next = ProviderModelId.normalize(
-        templateId: existing.templateId,
-        protocol: effectiveProtocol,
-        rawModelId: defaultModel,
-      );
-      final storedDefault = existing.defaultModel == null
-          ? null
-          : ProviderModelId.normalize(
-              templateId: existing.templateId,
-              protocol: effectiveProtocol,
-              rawModelId: existing.defaultModel!,
-            );
-      if (next != storedDefault) {
-        _requireChatModel(
-          instanceId: id,
-          templateId: existing.templateId,
-          protocol: effectiveProtocol,
-          candidate: next,
-        );
-      }
+      _validateChatDefault(existing, protocol, defaultModel);
     }
     final changedConfig =
         (normalizedBaseUrl != null && normalizedBaseUrl != existing.baseUrl) ||
@@ -248,6 +229,66 @@ class ProviderInstanceService {
     }
     return _repo.findById(id)!;
   }
+
+  /// Validates a metadata edit without writing anything: base URL shape,
+  /// protocol vocabulary, and the chat-default model rule. Combined
+  /// address/credential commands run this before any write so a refused
+  /// command leaves address, key, and revisions untouched.
+  void validateMetadataEdit(
+    String id, {
+    String? baseUrl,
+    String? defaultModel,
+    String? protocol,
+  }) {
+    final existing = _repo.findById(id);
+    if (existing == null) {
+      throw StateError('Provider instance not found: $id');
+    }
+    if (baseUrl != null) _normalizeBaseUrl(baseUrl);
+    if (protocol != null && !ProviderProtocol.isValid(protocol)) {
+      throw ArgumentError('Unknown provider protocol: $protocol');
+    }
+    if (defaultModel != null) {
+      _validateChatDefault(existing, protocol, defaultModel);
+    }
+  }
+
+  void _validateChatDefault(
+    ProviderInstance existing,
+    String? protocol,
+    String defaultModel,
+  ) {
+    final effectiveProtocol = protocol ?? existing.protocol;
+    final next = ProviderModelId.normalize(
+      templateId: existing.templateId,
+      protocol: effectiveProtocol,
+      rawModelId: defaultModel,
+    );
+    final storedDefault = existing.defaultModel == null
+        ? null
+        : ProviderModelId.normalize(
+            templateId: existing.templateId,
+            protocol: effectiveProtocol,
+            rawModelId: existing.defaultModel!,
+          );
+    if (next != storedDefault) {
+      _requireChatModel(
+        instanceId: existing.id,
+        templateId: existing.templateId,
+        protocol: effectiveProtocol,
+        candidate: next,
+      );
+    }
+  }
+
+  /// Whether another instance already uses [name] (case-insensitive).
+  bool isDisplayNameTaken(String name, {String? excludeId}) =>
+      _repo.isDisplayNameTaken(name, excludeId: excludeId);
+
+  /// Restores a previously read instance row verbatim. Rollback only: a
+  /// failed combined update puts the exact pre-command row back, revisions
+  /// included.
+  void restoreInstance(ProviderInstance snapshot) => _repo.update(snapshot);
 
   // ── Status lifecycle ──────────────────────────────────────────────────
 
@@ -427,7 +468,7 @@ class ProviderInstanceService {
 
   // ── Default ──────────────────────────────────────────────────────────
 
-  void setDefault(String id) {
+  void setDefault(String id, {String? defaultModel}) {
     final existing = _repo.findById(id);
     if (existing == null) {
       throw StateError('Provider instance not found: $id');
@@ -435,7 +476,16 @@ class ProviderInstanceService {
     if (existing.status != InstanceStatus.ready) {
       throw StateError('Only ready provider instances can become default.');
     }
-    _repo.setDefault(id);
+    if (defaultModel == null) {
+      _repo.setDefault(id);
+      return;
+    }
+    // The provider and its default model land together or not at all: a
+    // rejected model leaves the previous default untouched.
+    SqliteTransaction.joinOrRun<void>(_repo.db, () {
+      updateMetadata(id, defaultModel: defaultModel);
+      _repo.setDefault(id);
+    });
   }
 
   void clearDefault() => _repo.clearDefault();

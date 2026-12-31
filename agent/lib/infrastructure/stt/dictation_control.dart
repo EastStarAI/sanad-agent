@@ -54,6 +54,9 @@ abstract class DictationControlHost {
 
   Future<void> selectModel(String modelId);
 
+  /// Deletes one installed catalog model; refuses the model in use.
+  Future<void> deleteModel(String modelId);
+
   bool prepareNativeRuntime();
 }
 
@@ -156,6 +159,24 @@ class DictationControl {
             return;
           }
           await _service.selectModel(modelId);
+          emit('stt_status', _service.statusPayload());
+        case DictationCommand.deleteModel:
+          final modelId = message.modelId;
+          if (modelId == null) {
+            emit('dictation_error', {
+              'code': 'invalid_request',
+              'message': 'deleteModel needs model_id',
+            });
+            return;
+          }
+          if (installingModelId == modelId) {
+            emit('dictation_error', {
+              'code': 'install_in_progress',
+              'message': 'model "$modelId" is installing',
+            });
+            return;
+          }
+          await _service.deleteModel(modelId);
           emit('stt_status', _service.statusPayload());
         case DictationCommand.prepareRuntime:
           final started = _service.prepareNativeRuntime();

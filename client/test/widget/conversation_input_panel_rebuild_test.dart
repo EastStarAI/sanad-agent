@@ -23,8 +23,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_bottom_actions.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_model_chip.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
@@ -631,31 +630,20 @@ void main() {
       ),
     );
 
+    final selectedSession = sessionCubit.state.selectedSession;
     await pumpTestApp(
       tester,
       sessionCubit: sessionCubit,
-      child: ConversationBottomActions(
+      child: ComposerModelChip(
         activeAgent: agent,
-        inputSlice: const ConversationInputSlice(
-          isProcessing: false,
-          nextMessageModel: null,
-          nextMessageProviderId: null,
-          nextMessageThinkingMode: null,
-          availableWorkspaces: [],
-          selectedWorkspace: null,
-          isLoadingWorkspaces: false,
-          requiresWorkspace: false,
-          permissionMode: WorkspacePermissionMode.defaultMode,
-          isLoadingPermissionMode: false,
-          pendingSuspendedRequest: null,
-          runtimeNotice: null,
-          queuedMessages: [],
-        ),
-        capabilities: const Capability(supportsModelChange: true),
+        providerId: ComposerModelChip.resolveProviderId(session: selectedSession),
+        modelId: ComposerModelChip.resolveModelId(session: selectedSession),
+        contextUsage: null,
+        session: selectedSession,
         dimTextColor: Colors.black,
         chipBgColor: Colors.white,
         borderColor: Colors.black12,
-        onConfirmFullAccess: () async => true,
+        onModelSelected: (_, _) {},
       ),
     );
     await tester.pump();
@@ -683,40 +671,24 @@ void main() {
       ),
     );
 
-    Widget actions(ConversationInputSlice slice) => ConversationBottomActions(
-      activeAgent: agent,
-      inputSlice: slice,
-      capabilities: const Capability(supportsModelChange: true),
-      dimTextColor: Colors.black,
-      chipBgColor: Colors.white,
-      borderColor: Colors.black12,
-      onConfirmFullAccess: () async => true,
-    );
-
-    const base = ConversationInputSlice(
-      isProcessing: false,
-      nextMessageModel: 'old-model',
-      nextMessageProviderId: 'provider-old',
-      nextMessageThinkingMode: null,
-      availableWorkspaces: [],
-      selectedWorkspace: null,
-      isLoadingWorkspaces: false,
-      requiresWorkspace: false,
-      permissionMode: WorkspacePermissionMode.defaultMode,
-      isLoadingPermissionMode: false,
-      pendingSuspendedRequest: null,
-      runtimeNotice: null,
-      queuedMessages: [],
-    );
     await pumpTestApp(
       tester,
+      agentCubit: agentCubit,
       sessionCubit: sessionCubit,
-      child: actions(base),
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('NVIDIA NIM | old-model'), findsOneWidget);
 
-    expect(find.text('NVIDIA NIM | old-model'), findsOneWidget);
-    expect(find.textContaining('glm-5.2-exact'), findsNothing);
+    sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(activeSessionId: 'session-1'));
+    sessionMessagesCubit.stagePendingRouteSelection(providerId: 'provider-new', model: 'glm-5.2-requested');
+    expect(sessionMessagesCubit.state.pendingNextMessageModel, 'glm-5.2-requested');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('NVIDIA NIM | old-model'), findsOneWidget);
+    expect(find.textContaining('glm-5.2-requested'), findsNothing);
 
     await sessionCubit.selectSession(
       Session(
@@ -731,30 +703,10 @@ void main() {
         metadata: const {'provider_display_name': 'Z.ai'},
       ),
     );
-    await pumpTestApp(
-      tester,
-      sessionCubit: sessionCubit,
-      child: actions(
-        const ConversationInputSlice(
-          isProcessing: false,
-          nextMessageModel: 'glm-5.2-exact',
-          nextMessageProviderId: 'provider-new',
-          nextMessageThinkingMode: null,
-          availableWorkspaces: [],
-          selectedWorkspace: null,
-          isLoadingWorkspaces: false,
-          requiresWorkspace: false,
-          permissionMode: WorkspacePermissionMode.defaultMode,
-          isLoadingPermissionMode: false,
-          pendingSuspendedRequest: null,
-          runtimeNotice: null,
-          queuedMessages: [],
-        ),
-      ),
-    );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.text('Z.ai | glm-5.2-exact'), findsOneWidget);
+    expect(find.byTooltip('Z.ai | glm-5.2-exact'), findsOneWidget);
+    expect(find.textContaining('glm-5.2-requested'), findsNothing);
   });
 
   testWidgets('keeps draft composer visible and does not mount permission card inside it', (tester) async {
@@ -1110,32 +1062,16 @@ void main() {
         data: theme ?? ThemeData.light(),
         child: KeyedSubtree(
           key: key,
-          child: ConversationBottomActions(
+          child: ComposerModelChip(
             activeAgent: agent,
-            inputSlice: const ConversationInputSlice(
-              isProcessing: false,
-              nextMessageModel: 'glm-5.2',
-              nextMessageProviderId: 'provider-1',
-              nextMessageThinkingMode: null,
-              availableWorkspaces: [],
-              selectedWorkspace: null,
-              isLoadingWorkspaces: false,
-              requiresWorkspace: false,
-              permissionMode: WorkspacePermissionMode.defaultMode,
-              isLoadingPermissionMode: false,
-              pendingSuspendedRequest: null,
-              runtimeNotice: null,
-              queuedMessages: [],
-            ),
-            capabilities: const Capability(
-              supportsModelChange: true,
-              supportsThinkingModeChange: true,
-              thinkingModeSource: ThinkingModeSource.model,
-            ),
+            providerId: 'provider-1',
+            modelId: 'glm-5.2',
+            contextUsage: null,
+            session: sessionCubit.state.selectedSession,
             dimTextColor: Colors.black,
             chipBgColor: Colors.white,
             borderColor: Colors.black12,
-            onConfirmFullAccess: () async => true,
+            onModelSelected: (_, _) {},
           ),
         ),
       );
@@ -1146,7 +1082,7 @@ void main() {
       final initialSnapshot = countingClient.modelSnapshotCalls;
       final initialSupport = countingClient.usageSupportCalls;
       final initialGets = countingClient.usageGetCalls;
-      expect(initialSnapshot, 1, reason: 'one catalog/snapshot load shared with the model thinking control');
+      expect(initialSnapshot, 1, reason: 'one catalog/snapshot load for the model chip');
       expect(initialSupport, 1, reason: 'one usage.support for initial mount');
       expect(initialGets, 1, reason: 'one usage.get for initial mount');
 
@@ -1169,7 +1105,6 @@ void main() {
       expect(countingClient.modelSnapshotCalls, initialSnapshot, reason: 'no catalog or thinking snapshot re-fetch on rebuild/remount');
       expect(countingClient.usageSupportCalls, initialSupport, reason: 'no support re-query on rebuild/remount');
       expect(countingClient.usageGetCalls, initialGets, reason: 'no usage re-fetch on rebuild/remount');
-      expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
       await tester.binding.setSurfaceSize(null);
     },
   );
@@ -1195,28 +1130,16 @@ void main() {
         ),
       );
 
-      Widget actions() => ConversationBottomActions(
+      Widget actions() => ComposerModelChip(
         activeAgent: agent,
-        inputSlice: const ConversationInputSlice(
-          isProcessing: false,
-          nextMessageModel: 'glm-5.2',
-          nextMessageProviderId: 'provider-1',
-          nextMessageThinkingMode: null,
-          availableWorkspaces: [],
-          selectedWorkspace: null,
-          isLoadingWorkspaces: false,
-          requiresWorkspace: false,
-          permissionMode: WorkspacePermissionMode.defaultMode,
-          isLoadingPermissionMode: false,
-          pendingSuspendedRequest: null,
-          runtimeNotice: null,
-          queuedMessages: [],
-        ),
-        capabilities: const Capability(supportsModelChange: true, supportsThinkingModeChange: true),
+        providerId: 'provider-1',
+        modelId: 'glm-5.2',
+        contextUsage: null,
+        session: sessionCubit.state.selectedSession,
         dimTextColor: Colors.black,
         chipBgColor: Colors.white,
         borderColor: Colors.black12,
-        onConfirmFullAccess: () async => true,
+        onModelSelected: (_, _) {},
       );
 
       await pumpTestApp(

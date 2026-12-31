@@ -180,7 +180,7 @@ void main() {
     expect(find.byKey(const Key('dictation_mic_btn')), findsOneWidget);
   });
 
-  testWidgets('matches the send button footprint (32 px)', (tester) async {
+  testWidgets('matches the send button footprint (36 px)', (tester) async {
     await tester.pumpWidget(build());
     final size = tester.getSize(
       find.ancestor(
@@ -188,8 +188,8 @@ void main() {
         matching: find.byType(SizedBox),
       ).first,
     );
-    expect(size.width, 32);
-    expect(size.height, 32);
+    expect(size.width, 36);
+    expect(size.height, 36);
   });
 
   testWidgets('says it is not ready before a model is installed', (tester) async {

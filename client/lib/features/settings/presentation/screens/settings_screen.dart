@@ -52,7 +52,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _selectedWorkspaceId;
   bool _showAllWorkspaces = false;
   bool _appliedRouteIntent = false;
-  int _webSearchFocusRequest = 0;
   late final AccountLifecycleCubit _accountLifecycleCubit;
 
   @override
@@ -149,16 +148,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _destination = destination;
       _selectedWorkspaceId = null;
-    });
-  }
-
-  /// Hands the Web Search task off to the selected device's overview without
-  /// changing device identity and asks that page to reveal its Web Search card.
-  void _openWebSearchFromProviders() {
-    setState(() {
-      _destination = SettingsDestination.overview;
-      _selectedWorkspaceId = null;
-      _webSearchFocusRequest++;
     });
   }
 
@@ -438,13 +427,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: ValueKey('overview-${selected.id}'),
         device: selected,
         isActive: selected.id == activeDevice?.id,
-        focusWebSearchRequest: _webSearchFocusRequest,
         onOpenToolGroups: () => _openCapabilityTab(CapabilityTab.tools),
       ),
       SettingsDestination.providers => ProvidersPage(
         key: ValueKey('providers-${selected.id}'),
         device: selected,
-        onOpenWebSearch: _openWebSearchFromProviders,
       ),
       SettingsDestination.capabilities => CapabilitiesPage(
         key: ValueKey('capabilities-${selected.id}'),

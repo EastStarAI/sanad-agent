@@ -23,7 +23,7 @@ import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/domain/account_lifecycle.dart';
 import 'package:sanad_client/features/settings/domain/capabilities_tab.dart';
 import 'package:sanad_client/features/settings/presentation/screens/settings_screen.dart';
-import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/device_overview_page.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -216,7 +216,7 @@ void main() {
     deviceRepository.dispose();
   });
 
-  testWidgets('Web search Change opens selected Device Overview at its Web Search card', (
+  testWidgets('Web search Change opens the search sheet on the selected device', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -258,26 +258,9 @@ void main() {
     await tester.tap(change);
     await _pumpFrames(tester);
 
-    expect(find.byType(DeviceOverviewPage), findsOneWidget);
-    final overview = tester.widget<DeviceOverviewPage>(
-      find.byType(DeviceOverviewPage),
-    );
-    expect(overview.device.id, selectedDevice.id);
-    expect(overview.focusWebSearchRequest, greaterThan(0));
-    expect(
-      find.descendant(
-        of: find.byType(DeviceOverviewPage),
-        matching: find.text(selectedDevice.name),
-      ),
-      findsWidgets,
-    );
-    expect(find.text(l10n.deviceWebSearch), findsOneWidget);
-    final card = find.byKey(DeviceOverviewPage.webSearchCardKey);
-    expect(card, findsOneWidget);
-    final rect = tester.getRect(card);
-    expect(rect.top, greaterThanOrEqualTo(0));
-    expect(rect.bottom, lessThanOrEqualTo(844));
-    expect(rect.top, lessThan(300));
+    expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.searchOptionSerper), findsOneWidget);
     expect(settingsClient.loads, contains(selectedDevice.id));
     expect(settingsClient.loads, isNot(contains(activeDevice.id)));
     expect(commands.commands, ['provider.instances.list']);

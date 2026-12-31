@@ -310,6 +310,7 @@ class ProviderModelSnapshotOwner {
     String? providerId,
     String? modelId,
     bool force = false,
+    String? displayOwnerKey,
   }) async {
     if (_closed) return null;
     return _scheduler.ensureModelSnapshot(
@@ -317,6 +318,7 @@ class ProviderModelSnapshotOwner {
       providerId: providerId,
       modelId: modelId,
       force: force,
+      displayOwnerKey: displayOwnerKey,
     );
   }
 
@@ -330,10 +332,15 @@ class ProviderModelSnapshotOwner {
   Future<void> ensureDisplayNames({
     DeviceConfig? agent,
     bool force = false,
+    String? displayOwnerKey,
   }) async {
     if (_closed) return;
     final logicalKey = _logicalDeviceId(agent);
-    final token = await _scheduler.ensureCatalogSnapshot(agent: agent, force: force);
+    final token = await _scheduler.ensureCatalogSnapshot(
+      agent: agent,
+      force: force,
+      displayOwnerKey: displayOwnerKey,
+    );
     if (_closed) return;
     final slot = _cache.peekSlot(logicalKey);
     if (slot == null || slot.snapshotState.snapshot == null) return;

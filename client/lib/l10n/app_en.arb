@@ -2738,9 +2738,6 @@
   "attachedFileUnavailable": "Attached file unavailable",
   "unavailable": "Unavailable",
   "attachmentUnavailable": "Attachment unavailable",
-  "activityThinking": "Thinking: ",
-  "activityRunning": "Running: ",
-  "activityWorking": "Working…",
   "selectDevice": "Select Device",
   "manageAgents": "Manage Agents",
   "runtimeContinuingIn": "Continuing automatically in {duration}.",
@@ -2976,8 +2973,6 @@
   },
   "permissionValueLabel": "Value",
   "permissionNoneValue": "None",
-  "continueWithProvider": "Continue With Provider",
-  "noDefaultModel": "No default model",
   "queuedMessagesHeader": "Queued Messages ({count})",
   "@queuedMessagesHeader": {
     "placeholders": {
@@ -2988,9 +2983,6 @@
   },
   "steer": "Steer",
   "deleteQueuedMessage": "Delete queued message",
-  "noAgentsAvailable": "No agents available",
-  "noSessions": "No sessions",
-  "messageInputHint": "Message...",
   "conversationSidebarSemantics": "Conversation sidebar",
   "newConversationWithoutWorkspace": "New conversation without a workspace",
   "conversationTitle": "Conversation",
@@ -3226,6 +3218,163 @@
   "addProviderDone": "Done",
   "addProviderChatModelPicker": "Chat model",
   "addProviderUseTask": "Use",
+  "providerManageBack": "Back",
+  "providerManageRename": "Rename",
+  "providerManageRenameTitle": "Rename provider",
+  "providerManageRenameSave": "Save",
+  "providerManageKeyStored": "Key saved safely",
+  "providerManageKey": "Key",
+  "providerManageKeyTitle": "API key",
+  "providerManageKeyChange": "Change key",
+  "providerManageKeyAdd": "Add key",
+  "providerManageKeyRemove": "Remove key",
+  "providerManageKeyNeverShown": "The stored key is never shown.",
+  "providerManageReconnect": "Reconnect",
+  "providerManageConnectedPlan": "Connected · {plan} plan",
+  "@providerManageConnectedPlan": {
+    "placeholders": {
+      "plan": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageAddress": "Server address",
+  "providerManageEdit": "Edit",
+  "providerManageConnectionType": "Connection type",
+  "providerManageLastCheckFailed": "Last check failed, and Sanad uses the saved model list.",
+  "providerManageSettings": "Settings",
+  "providerManageUsedNow": "Used now",
+  "providerManageNotUsedNow": "Not used now",
+  "providerManageDefaultModel": "Default model",
+  "providerManageNoModel": "Not selected",
+  "providerManageAutoFailover": "Use automatically if another provider fails",
+  "providerManageUsageTitle": "Remaining of usage",
+  "providerManageRemainingPercent": "{percent}%",
+  "@providerManageRemainingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageTest": "Test connection",
+  "providerManageTesting": "Testing connection…",
+  "providerManageTestFailed": "Connection test could not run.",
+  "providerManageSaveFailed": "Couldn't save this setting.",
+  "providerManageSaveFailedCause": "Couldn't save this setting: {cause}",
+  "@providerManageSaveFailedCause": {
+    "placeholders": {
+      "cause": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageLoadFailed": "Couldn't load this provider.",
+  "providerManageKeyQuestion": "The address changed to a new server. The saved key will not be sent to the new address.",
+  "providerManageAddressField": "Server address",
+  "providerManageAddressHint": "https://llm.example.com/v1",
+  "providerManageAddressSave": "Save address",
+  "providerManageAddressSaveWithoutKey": "Save without a key",
+  "providerManageAddressKeyRequired": "Enter the key again, or save without a key.",
+  "providerManageAddressEditUnavailable": "This device's app version can't change the address and key together, so the address can't be edited here.",
+  "providerManageDeleteLastOnlyBody": "Delete {name}? No provider will remain on this device, and Sanad will have no provider to use until you add one.",
+  "@providerManageDeleteLastOnlyBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsChangeChatTitle": "Chat model",
+  "modelsChangeSearchHint": "Search for a model",
+  "modelsChangeUsedNow": "Used now",
+  "modelsChangeAudioNeverLeaves": "Audio never leaves the device.",
+  "modelsChangeLoadError": "Could not load this section.",
+  "modelsChangeSaveFailed": "Could not save the choice. Try again.",
+  "modelsChangeChatDisabled": "Chat is turned off for this provider.",
+  "modelsChangeAtomicDefaultUnsupported": "This device's Agent can't change the provider and model together. Update the Agent, then try again.",
+  "modelsChangeNoUsableProviders": "No provider is ready for chat.",
+  "modelsChangeSearchDdgUsedNoKey": "Used now \u00b7 without a key",
+  "modelsChangeSearchDdgNoKey": "Without a key",
+  "modelsChangeSearchSerperNeedsKey": "Google results \u00b7 needs a key",
+  "modelsChangeSearchSerperHasKey": "Google results \u00b7 key saved",
+  "modelsChangeSearchAddKey": "Add key",
+  "modelsChangeSearchKeyLabel": "Serper API key",
+  "modelsChangeSearchKeyHint": "Enter the key",
+  "modelsSanadPageTitle": "Sanad models",
+  "modelsSanadInstalled": "Transcription: installed",
+  "modelsSanadAvailable": "Available to download",
+  "modelsSanadNote": "They run on this device without internet, and audio never leaves it. To delete the used model, choose another first.",
+  "modelsSanadDeleteTitle": "Delete model",
+  "modelsSanadDeleteConfirm": "Delete \"{name}\" from this device?",
+  "@modelsSanadDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageAddressInvalid": "Enter a valid http or https address.",
+  "providerManageChatReplacementTitle": "Use which provider for chat?",
+  "providerManageChatReplacementBody": "Chat is turned off on the current chat provider. Choose a replacement, or leave chat unassigned.",
+  "providerManageChatLeaveUnassigned": "Leave chat unassigned",
+  "providerManageChatUnassigned": "Chat is unassigned",
+  "providerManageConfirm": "Confirm",
+  "providerManageResetInAnyMoment": "Any moment",
+  "providerManageResetInMoment": "In a moment",
+  "providerManageResetInMinutes": "In {count} min",
+  "@providerManageResetInMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerManageResetInHours": "In {count} h",
+  "@providerManageResetInHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerManageResetInDays": "In {count} d",
+  "@providerManageResetInDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerManageResetInDaysHours": "In {days} d {hours} h",
+  "@providerManageResetInDaysHours": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      },
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "providerManageResetInDate": "On {when}",
+  "@providerManageResetInDate": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageResetCreditLabelCount": "Reset credit: {count}",
+  "@providerManageResetCreditLabelCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelsSanadDeleteFailed": "Could not delete the model.",
+  "modelsSanadDeleteInUse": "Choose another model before deleting this one.",
   "skillsNoneFound": "No skills found.",
   "skillsNoDescription": "No description",
   "skillsShadowedBy": "Shadowed by {name}",

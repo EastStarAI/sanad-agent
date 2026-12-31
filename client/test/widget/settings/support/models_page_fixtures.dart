@@ -8,6 +8,7 @@ import 'package:sanad_client/features/dictation/domain/dictation_audio_capture.d
 import 'package:sanad_client/features/dictation/domain/dictation_transport.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
@@ -57,14 +58,34 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
   FakeModelsSettings({
     bool failover = true,
     bool managedExternally = false,
-  }) : snapshot = _snapshot(failover, managedExternally);
+    String webSearchProvider = 'ddg',
+    bool serperConfigured = false,
+    bool webSearchProviderManagedExternally = false,
+    bool serperKeyManagedExternally = false,
+  }) : snapshot = _snapshot(
+         failover: failover,
+         managed: managedExternally,
+         webSearchProvider: webSearchProvider,
+         serperConfigured: serperConfigured,
+         webSearchProviderManagedExternally: webSearchProviderManagedExternally,
+         serperKeyManagedExternally: serperKeyManagedExternally,
+       );
 
   DeviceSettingsSnapshot snapshot;
   bool failLoad = false;
+  Object? updateError;
   Completer<DeviceSettingsSnapshot>? gate;
+  Completer<DeviceSettingsSnapshot>? updateGate;
   final List<Map<String, dynamic>> updates = [];
 
-  static DeviceSettingsSnapshot _snapshot(bool failover, bool managed) => DeviceSettingsSnapshot(
+  static DeviceSettingsSnapshot _snapshot({
+    required bool failover,
+    required bool managed,
+    required String webSearchProvider,
+    required bool serperConfigured,
+    required bool webSearchProviderManagedExternally,
+    required bool serperKeyManagedExternally,
+  }) => DeviceSettingsSnapshot(
     cloudConnection: const ManagedToggleSetting(
       enabled: true,
       managedExternally: false,
@@ -74,14 +95,27 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
       managedExternally: false,
     ),
     computerUsePermissionsGranted: true,
-    webSearchProvider: 'ddg',
-    serperConfigured: false,
-    webSearchProviderManagedExternally: false,
-    serperKeyManagedExternally: false,
+    webSearchProvider: webSearchProvider,
+    serperConfigured: serperConfigured,
+    webSearchProviderManagedExternally: webSearchProviderManagedExternally,
+    serperKeyManagedExternally: serperKeyManagedExternally,
     providerAutoFailover: ManagedToggleSetting(
       enabled: failover,
       managedExternally: managed,
     ),
+  );
+
+  DeviceSettingsSnapshot _copy({
+    bool? failover,
+    String? webSearchProvider,
+    bool? serperConfigured,
+  }) => _snapshot(
+    failover: failover ?? snapshot.providerAutoFailover.enabled,
+    managed: snapshot.providerAutoFailover.managedExternally,
+    webSearchProvider: webSearchProvider ?? snapshot.webSearchProvider,
+    serperConfigured: serperConfigured ?? snapshot.serperConfigured,
+    webSearchProviderManagedExternally: snapshot.webSearchProviderManagedExternally,
+    serperKeyManagedExternally: snapshot.serperKeyManagedExternally,
   );
 
   @override
@@ -97,9 +131,19 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     Map<String, dynamic> changes,
   ) async {
     updates.add(Map<String, dynamic>.from(changes));
+    if (updateGate != null) return updateGate!.future;
+    if (updateError != null) throw updateError!;
     final enabled = changes['provider_auto_failover_enabled'];
     if (enabled is bool) {
-      snapshot = _snapshot(enabled, snapshot.providerAutoFailover.managedExternally);
+      snapshot = _copy(failover: enabled);
+    }
+    final provider = changes['web_search_provider'];
+    if (provider is String) {
+      snapshot = _copy(webSearchProvider: provider);
+    }
+    final key = changes['serper_api_key'];
+    if (key is String && key.trim().isNotEmpty) {
+      snapshot = _copy(serperConfigured: true);
     }
     return snapshot;
   }
@@ -109,10 +153,22 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
   FakeProviderSetup({
     required this.instances,
     this.templates = const [],
+    this.snapshot,
+    this.snapshotGate,
+    this.snapshotError,
+    this.chatDefaultGate,
+    this.chatDefaultError,
   });
 
   final List<Map<String, dynamic>> instances;
   final List<ProviderTemplateDto> templates;
+  ModelCacheSnapshotDto? snapshot;
+  Completer<ModelCacheSnapshotDto>? snapshotGate;
+  Object? snapshotError;
+  Completer<void>? chatDefaultGate;
+  Object? chatDefaultError;
+  final List<({String providerInstanceId, String? defaultModel})> chatDefaults = [];
+  final List<String> refreshed = [];
 
   @override
   Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async => templates;
@@ -120,6 +176,39 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
   @override
   Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async =>
       instances.map(ProviderInstanceDto.fromJson).toList();
+
+  @override
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    if (snapshotGate != null) return snapshotGate!.future;
+    if (snapshotError != null) throw snapshotError!;
+    return snapshot ?? const ModelCacheSnapshotDto(instances: [], recent: []);
+  }
+
+  @override
+  Future<void> modelRefresh({
+    required String providerInstanceId,
+    bool manual = false,
+    DeviceConfig? agent,
+  }) async {
+    refreshed.add(providerInstanceId);
+  }
+
+  @override
+  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async => const [];
+
+  @override
+  Future<void> setChatDefault({
+    required String providerInstanceId,
+    String? defaultModel,
+    DeviceConfig? agent,
+  }) async {
+    chatDefaults.add((
+      providerInstanceId: providerInstanceId,
+      defaultModel: defaultModel,
+    ));
+    if (chatDefaultGate != null) await chatDefaultGate!.future;
+    if (chatDefaultError != null) throw chatDefaultError!;
+  }
 
   @override
   Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async => const ProviderReadinessDto(
@@ -140,6 +229,8 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
 
 class FakeDictationTransport implements DictationTransport {
   final StreamController<Map<String, dynamic>> controller = StreamController<Map<String, dynamic>>.broadcast();
+  final List<String> commands = [];
+  final List<Map<String, dynamic>> commandPayloads = [];
 
   @override
   Stream<Map<String, dynamic>> get events => controller.stream;
@@ -148,7 +239,10 @@ class FakeDictationTransport implements DictationTransport {
   bool get isOpen => true;
 
   @override
-  void sendCommand(String event, [Map<String, dynamic> payload = const {}]) {}
+  void sendCommand(String event, [Map<String, dynamic> payload = const {}]) {
+    commands.add(event);
+    commandPayloads.add(Map<String, dynamic>.from(payload));
+  }
 
   @override
   void sendAudio(List<int> pcm16) {}
@@ -225,6 +319,7 @@ Map<String, dynamic> providerJson({
 Map<String, dynamic> pageJson({
   bool chatOff = false,
   bool chatChosen = true,
+  String chatModel = 'kimi-k2.7-code',
   bool transcriptionChosen = true,
   String? transcriptionNotReadyReason,
   bool decisionsUsed = false,
@@ -250,7 +345,7 @@ Map<String, dynamic> pageJson({
         'provider_instance_id': 'go',
         'provider_name': 'OpenCode Go',
         'place': 'cloud',
-        'model': 'kimi-k2.7-code',
+        'model': chatModel,
       },
     if (transcriptionNotReadyReason != null)
       {
@@ -448,11 +543,11 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
   Completer<Map<String, dynamic>>? gate,
   FakeModelsSettings? settings,
   FakeProviderSetup? setup,
-  VoidCallback? onOpenWebSearch,
   DictationCubit? dictation,
   Locale locale = const Locale('en'),
   Size size = const Size(1400, 2200),
   bool settle = true,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -466,6 +561,7 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
   await pumpTestApp(
     tester,
     locale: locale,
+    theme: theme,
     dictationCubit: dictation,
     child: ProvidersPage(
       key: ValueKey('providers-page-${_pumpCounter++}'),
@@ -473,7 +569,6 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
       pageClient: ProviderPageClient(commands),
       settingsClient: settingsClient,
       providerSetupClient: setup,
-      onOpenWebSearch: onOpenWebSearch,
     ),
   );
   if (settle) {

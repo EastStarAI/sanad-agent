@@ -4,6 +4,7 @@ import 'provider_abilities.dart';
 import 'provider_capability_settings_repository.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
+import 'provider_protocol_constants.dart';
 
 /// The effective per-ability state of one instance: the template's declaration
 /// with the persisted user choice overlaid. An absent row means enabled.
@@ -60,14 +61,23 @@ class ProviderAbilityUpdateResult {
 /// connection stays usable for its other abilities; turning chat off on the
 /// present default either moves the default to an explicit replacement or
 /// leaves chat unassigned — never a silent reroute.
+/// Whether [ProviderInstance] can actually run chat right now. The gateway
+/// composition passes the shared per-instance runtime readiness decision;
+/// constructions without credential access fall back to the stored status.
+typedef ChatRunnableCheck =
+    bool Function(ProviderInstance instance);
+
 class ProviderAbilityService {
   final ProviderInstanceRepository _repo;
   final ProviderCapabilitySettingsRepository _settings;
+  final ChatRunnableCheck? _chatRunnable;
 
   ProviderAbilityService(
     this._repo, {
     ProviderCapabilitySettingsRepository? settings,
-  }) : _settings = settings ?? ProviderCapabilitySettingsRepository(_repo.db);
+    ChatRunnableCheck? chatRunnable,
+  }) : _settings = settings ?? ProviderCapabilitySettingsRepository(_repo.db),
+       _chatRunnable = chatRunnable;
 
   /// The declared abilities of [instance]'s template with the stored choice
   /// overlaid. Absent rows derive enabled state; only user choices exist.
@@ -360,6 +370,17 @@ class ProviderAbilityService {
       throw const ProviderAbilityException(
         code: 'invalid_replacement',
         message: 'The replacement must be an existing chat-enabled instance.',
+      );
+    }
+    final runnable =
+        _chatRunnable?.call(replacement) ??
+        replacement.status == InstanceStatus.ready;
+    if (!runnable) {
+      throw const ProviderAbilityException(
+        code: 'replacement_not_ready',
+        message:
+            'The replacement provider is not connected. Connect it before '
+            'making it the chat provider.',
       );
     }
     return replacement;

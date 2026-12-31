@@ -25,8 +25,10 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 
 import '../sanad_protocol_bridge.dart';
 import 'provider_ability_command_handler.dart';
+import 'provider_default_command_handler.dart';
 import 'provider_instance_mutation_command_handler.dart';
 import 'provider_instances_list_command.dart';
+import 'provider_instance_update_command.dart';
 import 'provider_model_projection.dart';
 import 'provider_model_snapshot_command_handler.dart';
 import 'provider_usage_command_mapper.dart';
@@ -66,9 +68,13 @@ class ProviderCommandHandler {
       );
   final ProviderInstanceVerifier? _verifierOverride;
 
-  /// Plan 746a: per-ability state and the chat off switch.
+  /// Plan 746a: per-ability state and the chat off switch. Chat replacement
+  /// admission uses the shared per-instance runtime readiness decision, so a
+  /// stored `ready` row that cannot run today is refused.
   late final ProviderAbilityService _abilities = ProviderAbilityService(
     _repository,
+    chatRunnable: (instance) =>
+        _readiness.runtimeReadinessOf(instance).runtimeReady,
   );
 
   /// Plan 746a: the ability wire command and the model-snapshot projection,
@@ -83,18 +89,27 @@ class ProviderCommandHandler {
         invalidateRuntimeCache: _invalidateRuntimeCache,
       );
 
-  /// Plan 746c: create/update commands and their optional declared-ability
-  /// payload, kept as their own owner so this handler stays inside its size
-  /// ratchet.
+  /// Plan 746c: create command and its optional declared-ability payload,
+  /// kept as its own owner so this handler stays inside its size ratchet.
+  /// Updates go through ProviderInstanceUpdateCommand (credential gate plus
+  /// the same declared-ability payload).
   late final ProviderInstanceMutationCommandHandler _instanceMutations =
       ProviderInstanceMutationCommandHandler(
         instances: _instanceService,
         repository: _repository,
-        credentials: _credentialService,
         abilities: _abilities,
         bridge: _bridge,
         projectInstanceWithoutCredential: (instance) =>
             _projectInstance(instance, withCredential: false),
+        invalidateRuntimeCache: _invalidateRuntimeCache,
+      );
+
+  late final ProviderDefaultCommandHandler _defaultCommands =
+      ProviderDefaultCommandHandler(
+        instances: _instanceService,
+        repository: _repository,
+        abilities: _abilities,
+        bridge: _bridge,
         invalidateRuntimeCache: _invalidateRuntimeCache,
       );
 
@@ -186,7 +201,17 @@ class ProviderCommandHandler {
     CanonicalEvent event,
   ) async {
     final requestId = event.payload['request_id'] as String?;
-    final templates = _catalog.catalogMaps();
+    // Positive capability announcement: this build can change an address and
+    // its credential together in one `provider.instance.update`. An older
+    // Agent never sends the flag, so the Client fails closed and offers no
+    // origin-mutating edit against it.
+    final templates = [
+      for (final template in _catalog.catalogMaps())
+        {
+          ...template,
+          'supports_combined_address_credential_update': true,
+        },
+    ];
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
         type: CanonicalEventTypes.providerTemplatesResult,
@@ -205,7 +230,14 @@ class ProviderCommandHandler {
 
   Future<Map<String, dynamic>> buildInstanceUpdateEnvelope(
     CanonicalEvent event,
-  ) => _instanceMutations.buildUpdateEnvelope(event);
+  ) => ProviderInstanceUpdateCommand(
+    instanceService: _instanceService,
+    credentialService: _credentialService,
+    abilities: _abilities,
+    bridge: _bridge,
+    projectInstance: _projectInstance,
+    invalidateRuntimeCache: _invalidateRuntimeCache,
+  ).buildEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceRenameEnvelope(
     CanonicalEvent event,
@@ -252,39 +284,7 @@ class ProviderCommandHandler {
 
   Future<Map<String, dynamic>> buildInstanceSetDefaultEnvelope(
     CanonicalEvent event,
-  ) async {
-    final requestId = event.payload['request_id'] as String?;
-    final instanceId = event.payload['provider_instance_id'] as String? ?? '';
-
-    if (!_abilities.chatEnabled(instanceId)) {
-      return _bridge.buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: CanonicalEventTypes.providerInstanceDefaultChanged,
-          payload: {
-            'request_id': requestId,
-            'provider_instance_id': instanceId,
-            'is_default': false,
-            'error': 'Chat is turned off for this instance.',
-            'error_code': 'chat_disabled',
-          },
-        ),
-      );
-    }
-    _instanceService.setDefault(instanceId);
-
-    _invalidateRuntimeCache();
-
-    return _bridge.buildAgentEventEnvelope(
-      CanonicalEvent(
-        type: CanonicalEventTypes.providerInstanceDefaultChanged,
-        payload: {
-          'request_id': requestId,
-          'provider_instance_id': instanceId,
-          'is_default': true,
-        },
-      ),
-    );
-  }
+  ) => _defaultCommands.buildSetDefaultEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceTestEnvelope(
     CanonicalEvent event,
@@ -878,6 +878,7 @@ class ProviderCommandHandler {
     if (withCredential)
       'credential': _credentialService.summary(instance.id).toMap(),
     ...ProviderDiscoveryProjection.of(_repository, instance).toMap(instance),
+    'runtime_ready': _readiness.runtimeReadinessOf(instance).runtimeReady,
     'abilities':
         states?.map((state) => state.toMap()).toList() ??
         _abilityCommands.statesOf(instance),

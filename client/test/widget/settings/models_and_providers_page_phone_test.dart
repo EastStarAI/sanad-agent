@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_form_view.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instances_list_view.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_picker_view.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 
 import 'support/models_page_fixtures.dart';
@@ -30,7 +29,7 @@ Map<String, dynamic> _phoneInstance({
 };
 
 void main() {
-  for (final width in [360.0, 390.0]) {
+  for (final width in [360.0, 390.0, 402.0]) {
     for (final locale in const [Locale('en'), Locale('ar')]) {
       testWidgets('phone ${width.toInt()}px $locale keeps all controls tappable', (
         tester,
@@ -49,14 +48,12 @@ void main() {
           instances: instances,
         );
         final settings = FakeModelsSettings(failover: true);
-        var searchOpened = 0;
         await pumpModelsPage(
           tester,
           size: Size(width, 844),
           locale: locale,
           setup: setup,
           settings: settings,
-          onOpenWebSearch: () => searchOpened++,
         );
 
         Future<Finder> reveal(Key key) async {
@@ -71,23 +68,27 @@ void main() {
         await reveal(ModelsPageKeys.addProvider);
         await tester.tap(find.byKey(ModelsPageKeys.addProvider));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+        expect(
+          find.byKey(const Key('add_provider_pick_row_opencode-go')),
+          findsOneWidget,
+        );
+        await reveal(const Key('add_provider_close'));
+        await tester.tap(find.byKey(const Key('add_provider_close')));
         await tester.pump();
-        expect(find.byType(ProviderPickerView), findsOneWidget);
-        await reveal(const Key('models_provider_flow_close'));
-        await tester.tap(find.byKey(const Key('models_provider_flow_close')));
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
 
         await reveal(ModelsPageKeys.taskAction('chat'));
         await tester.tap(find.byKey(ModelsPageKeys.taskAction('chat')));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+        await reveal(const Key('models_change_close'));
+        await tester.tap(find.byKey(const Key('models_change_close')));
         await tester.pump();
-        expect(find.byType(ProviderInstancesListView), findsOneWidget);
-        await reveal(const Key('provider_instance_make_default_ollama'));
-        await reveal(const Key('models_provider_flow_close'));
-        await tester.tap(find.byKey(const Key('models_provider_flow_close')));
-        await tester.pump();
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
         for (final providerId in ['sanad', 'ollama', 'go', 'openai']) {
           await reveal(ModelsPageKeys.providerAction(providerId));
@@ -95,12 +96,16 @@ void main() {
         await reveal(ModelsPageKeys.providerAction('go'));
         await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
         await tester.pump();
+        // The entering route can still put the RTL leading edge offscreen.
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(ProviderManagePage), findsOneWidget);
+        final back = find.byKey(ProviderManageKeys.back);
+        expect(back.hitTestable(), findsOneWidget);
+        await tester.tap(back);
         await tester.pump();
-        expect(find.byType(ProviderInstanceFormView), findsOneWidget);
-        await reveal(const Key('models_provider_flow_close'));
-        await tester.tap(find.byKey(const Key('models_provider_flow_close')));
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump();
-        await tester.pump();
+        expect(find.byType(ProviderManagePage), findsNothing);
 
         for (final filter in [
           'all',
@@ -129,7 +134,12 @@ void main() {
         await reveal(ModelsPageKeys.taskAction('search'));
         await tester.tap(find.byKey(ModelsPageKeys.taskAction('search')));
         await tester.pump();
-        expect(searchOpened, 1);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+        await reveal(const Key('models_change_close'));
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         await reveal(ModelsPageKeys.taskAction('transcription'));
 
         const failoverKey = Key('models_auto_failover_switch');

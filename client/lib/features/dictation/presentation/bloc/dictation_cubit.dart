@@ -505,6 +505,17 @@ class DictationCubit extends Cubit<DictationState> {
     transport.sendCommand('select', {'model_id': modelId});
   }
 
+  /// Asks the daemon to delete one installed model that is not in use.
+  ///
+  /// The daemon refuses the model in use (`model_in_use`) and answers with a
+  /// fresh `stt_status` after a delete; the caller watches [lifecycleEvents]
+  /// for that answer.
+  Future<void> deleteModel(String modelId, {required DeviceConfig device}) async {
+    final transport = await _ensureTransport(device);
+    if (transport == null) return;
+    transport.sendCommand('deleteModel', {'model_id': modelId});
+  }
+
   /// Asks the daemon to (re)prepare the native dictation runtime.
   ///
   /// The build/download runs detached on the daemon, so this only kicks it off
@@ -789,6 +800,13 @@ class DictationCubit extends Cubit<DictationState> {
           _logger.info('dictation install already running on this device');
           final device = _lastCommandDevice;
           if (device != null) unawaited(refreshStatus(device));
+          return;
+        }
+        if (effective == 'model_in_use') {
+          // Deleting the used model is a command refusal, not a session
+          // failure: keeping the transport and the projection lets the Sanad
+          // models page show the reason and retry without dropping its rows.
+          emit(state.copyWith(errorCode: effective));
           return;
         }
         if (state.model.installingModelId != null) {

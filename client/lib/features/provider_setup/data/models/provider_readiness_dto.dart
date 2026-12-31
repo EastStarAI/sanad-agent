@@ -9,12 +9,20 @@ class ProviderReadinessDto {
   final String? activeModel;
   final String? reason;
 
+  /// Whether this Agent applies `provider.instance.set_default` with an
+  /// optional `default_model` atomically, advertised as
+  /// `supports_atomic_chat_default`. Absent (false) on older Agents, whose
+  /// handler would silently ignore the model field and commit only the
+  /// provider: callers must treat false as "write nothing".
+  final bool supportsAtomicChatDefault;
+
   const ProviderReadinessDto({
     required this.hasProvider,
     required this.runtimeReady,
     this.activeProvider,
     this.activeModel,
     this.reason,
+    this.supportsAtomicChatDefault = false,
   });
 
   factory ProviderReadinessDto.fromJson(Map<String, dynamic> json) {
@@ -24,6 +32,7 @@ class ProviderReadinessDto {
       activeProvider: json['active_provider']?.toString(),
       activeModel: json['active_model']?.toString(),
       reason: json['reason']?.toString(),
+      supportsAtomicChatDefault: json['supports_atomic_chat_default'] == true,
     );
   }
 
@@ -33,5 +42,6 @@ class ProviderReadinessDto {
     if (activeProvider != null) 'active_provider': activeProvider,
     if (activeModel != null) 'active_model': activeModel,
     if (reason != null) 'reason': reason,
+    'supports_atomic_chat_default': supportsAtomicChatDefault,
   };
 }
