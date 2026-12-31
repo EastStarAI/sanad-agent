@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
@@ -29,7 +32,10 @@ class NotificationPolicyReporter {
        _coordinator = coordinator,
        _readPresence = readPresence,
        _isMounted = isMounted,
-       _capabilities = capabilities;
+       _capabilities = capabilities {
+    _changesSubscription = coordinator.changes.listen((_) => unawaited(_retryPendingSeen()));
+    _capabilitiesSubscription = capabilities?.onUpdate.listen((_) => unawaited(_retryPendingSeen()));
+  }
 
   static final Logger _logger = Logger('notifications.reporter');
 
@@ -41,16 +47,81 @@ class NotificationPolicyReporter {
   final NotificationPresence Function() _readPresence;
   final bool Function() _isMounted;
   final DeviceCapabilitiesStore? _capabilities;
+  StreamSubscription<void>? _changesSubscription;
+  StreamSubscription<Map<String, Capability>>? _capabilitiesSubscription;
+  final Map<String, NotificationSeenItem> _pendingSeen = {};
+  bool _retrying = false;
+  bool _disposed = false;
+
+  /// The seen owner check used before retrying an unsent seen report. An item
+  /// the user already left must not ring the Agent's state later.
+  bool Function(NotificationSeenItem item)? isStillSeen;
 
   Future<void> reportItemSeen(NotificationSeenItem item, bool seen) async {
-    if (!_isMounted()) return;
+    if (!_isMounted() || _disposed) return;
     final requestId = item.requestId ?? '';
     if (requestId.isEmpty) return;
+    if (!seen) _pendingSeen.remove(item.identity);
     final agent = _agentForSession(item.sessionId);
-    if (agent == null) return;
-    if (!await _supportsNotificationPolicy(agent)) return;
-    if (!_isMounted()) return;
-    if (!_coordinator.isTransportReadyForAgent(agent)) return;
+    if (agent == null) {
+      if (seen) _queueSeen(item);
+      return;
+    }
+    if (!_coordinator.isTransportReadyForAgent(agent)) {
+      if (seen) _queueSeen(item);
+      return;
+    }
+    final supported = await _capabilityFor(agent);
+    if (!_isMounted() || _disposed) return;
+    if (supported == null) {
+      if (seen) _queueSeen(item);
+      return;
+    }
+    if (!supported) return;
+    if (!_coordinator.isTransportReadyForAgent(agent)) {
+      if (seen) _queueSeen(item);
+      return;
+    }
+    if (seen) _pendingSeen.remove(item.identity);
+    await _sendSeen(agent, item, seen);
+  }
+
+  Future<void> _retryPendingSeen() async {
+    if (_disposed || _retrying || _pendingSeen.isEmpty) return;
+    _retrying = true;
+    try {
+      for (final entry in Map<String, NotificationSeenItem>.of(_pendingSeen).entries) {
+        if (_disposed) return;
+        final item = entry.value;
+        final still = isStillSeen?.call(item);
+        if (still != true) {
+          _pendingSeen.remove(entry.key);
+          continue;
+        }
+        final agent = _agentForSession(item.sessionId);
+        if (agent == null) continue;
+        final supported = await _capabilityFor(agent);
+        if (supported != true) {
+          if (supported == false) _pendingSeen.remove(entry.key);
+          continue;
+        }
+        if (!_coordinator.isTransportReadyForAgent(agent)) continue;
+        _pendingSeen.remove(entry.key);
+        await _sendSeen(agent, item, true);
+      }
+    } finally {
+      _retrying = false;
+    }
+  }
+
+  void _queueSeen(NotificationSeenItem item) {
+    if (isStillSeen?.call(item) == false) return;
+    _pendingSeen[item.identity] = item;
+  }
+
+  Future<void> _sendSeen(DeviceConfig agent, NotificationSeenItem item, bool seen) async {
+    final requestId = item.requestId ?? '';
+    if (requestId.isEmpty) return;
     try {
       await _conversations.reportNotificationItemSeen(
         agent,
@@ -62,7 +133,34 @@ class NotificationPolicyReporter {
       );
     } catch (error) {
       _logger.fine('could not report notification item seen: $error');
+      if (seen) _queueSeen(item);
     }
+  }
+
+  /// Returns true/false for a known capability, or null when the capability
+  /// could not be learned yet so the report can be retried when it arrives.
+  Future<bool?> _capabilityFor(DeviceConfig agent) async {
+    final store = _capabilities;
+    if (store == null) return false;
+    if (store.capabilitiesByAgentId.containsKey(agent.id)) {
+      return store.getForAgent(agent.id).supportsNotificationPolicy;
+    }
+    try {
+      final fresh = await store.ensureFreshForAgent(agent);
+      if (fresh.supportsNotificationPolicy) return true;
+    } catch (_) {
+      return null;
+    }
+    // No cached entry after the fetch means the capability answer never
+    // arrived; keep the report pending until the store publishes one.
+    return store.capabilitiesByAgentId.containsKey(agent.id) ? false : null;
+  }
+
+  void dispose() {
+    _disposed = true;
+    unawaited(_changesSubscription?.cancel());
+    unawaited(_capabilitiesSubscription?.cancel());
+    _pendingSeen.clear();
   }
 
   Future<void> reportDeviceUsed() async {
@@ -76,6 +174,35 @@ class NotificationPolicyReporter {
       await _conversations.reportNotificationDeviceUsed(agent);
     } catch (error) {
       _logger.fine('could not report notification device used: $error');
+    }
+  }
+
+  Future<void> reportVisibilityAnswer(
+    String queryId,
+    String sessionId,
+    String kind,
+    String? requestId,
+    String? eventId,
+    bool seen,
+  ) async {
+    if (!_isMounted()) return;
+    final agent = _agentForSession(sessionId);
+    if (agent == null) return;
+    if (!await _supportsNotificationPolicy(agent)) return;
+    if (!_isMounted()) return;
+    if (!_coordinator.isTransportReadyForAgent(agent)) return;
+    try {
+      await _conversations.reportNotificationVisibilityAnswer(
+        agent,
+        queryId: queryId,
+        sessionId: sessionId,
+        requestId: requestId,
+        kind: kind,
+        eventId: eventId,
+        seen: seen,
+      );
+    } catch (error) {
+      _logger.fine('could not report notification visibility answer: $error');
     }
   }
 

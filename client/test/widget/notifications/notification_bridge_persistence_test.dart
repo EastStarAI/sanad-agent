@@ -312,6 +312,7 @@ void main() {
       await mountBridge(tester, child: const SizedBox.expand());
       presence.setWindowVisible(true);
       presence.reportConversationSurface(deviceId: deviceId, sessionId: sessionId);
+      presence.reportConversationTail(true);
       await tester.pumpAndSettle();
       if (interact) {
         await tester.tapAt(const Offset(20, 20));
@@ -390,6 +391,7 @@ void main() {
       await mountBridge(tester, child: const SizedBox.expand());
       presence.setWindowVisible(true);
       presence.reportConversationSurface(deviceId: other.id, sessionId: 's2');
+      presence.reportConversationTail(true);
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();

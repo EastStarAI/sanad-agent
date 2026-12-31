@@ -198,7 +198,7 @@ void _seenReplyTests() {
     await GetIt.I.unregister<NotificationDispatcher>();
   });
 
-  Future<void> sendFrom(PlatformFamily family) async {
+  Future<void> sendFrom(PlatformFamily family, {String? clientInstanceId}) async {
     final orchestrator = _RecordingOrchestrator();
     GetIt.I.registerSingleton<SessionRunOrchestrator>(orchestrator);
     addTearDown(() async {
@@ -208,7 +208,13 @@ void _seenReplyTests() {
     final gateway = GatewayManager()..registerPlatform(platform);
     addTearDown(gateway.stop);
     await gateway.start();
-    platform.add(_event('session-seen', requestId: 'req-seen'));
+    platform.add(
+      _event(
+        'session-seen',
+        requestId: 'req-seen',
+        clientInstanceId: clientInstanceId,
+      ),
+    );
     await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(orchestrator.handledSessions, ['session-seen']);
   }
@@ -226,6 +232,30 @@ void _seenReplyTests() {
       ),
       hasLength(1),
     );
+  });
+
+  test('a policy-capable Client user message counts as a report, not the legacy withdrawal', () async {
+    final modern = _SeenHarness(desktop, policyCapable: true);
+    await GetIt.I.unregister<NotificationDispatcher>();
+    GetIt.I.registerSingleton<NotificationDispatcher>(modern.dispatcher);
+    modern.dispatcher.onDeviceUsed(desktop);
+    modern.dispatcher.onResultCreated(
+      result: const NotificationAsk(
+        sessionId: 'session-seen',
+        requestId: 'turn-1',
+        eventId: 'evt-turn-1',
+        kind: NotificationKind.completed,
+        excerpt: 'done',
+      ),
+      origin: origin,
+    );
+    expect(modern.timers.started, hasLength(1));
+
+    await sendFrom(PlatformFamily.sanadClient, clientInstanceId: desktop);
+
+    expect(modern.timers.started.single.cancelled, isFalse);
+    expect(modern.dispatcher.pendingCount, 1);
+    expect(modern.withdrawals, isEmpty);
   });
 
   test('a non-Client message leaves the result to escalate', () async {
@@ -274,11 +304,15 @@ final class _SeenPresence implements NotificationTargetPresence {
 }
 
 final class _SeenHarness {
-  _SeenHarness(String desktop) {
+  _SeenHarness(String desktop, {bool policyCapable = false}) {
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _SeenPresence(desktop),
-      profiles: ClientInstanceProfiles(),
+      profiles: ClientInstanceProfiles()
+        ..register(
+          clientInstanceId: desktop,
+          capabilities: policyCapable ? const ['notification_policy_v1'] : const [],
+        ),
       timerFactory: timers.create,
       now: () => DateTime.utc(2026, 11, 13, 10),
     );
@@ -333,13 +367,18 @@ void _familyEventTests() {
   });
 }
 
-GatewayEvent _event(String sessionId, {String? requestId}) {
+GatewayEvent _event(
+  String sessionId, {
+  String? requestId,
+  String? clientInstanceId,
+}) {
   return GatewayEvent(
     sessionId: sessionId,
     platformId: 'recording-platform',
     message: Message(role: MessageRole.user, content: 'run'),
     metadata: {
       if (requestId != null) 'payload': {'request_id': requestId},
+      'client_instance_id': ?clientInstanceId,
     },
   );
 }

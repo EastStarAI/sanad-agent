@@ -10,13 +10,21 @@ abstract final class NotificationPolicyConstants {
 
   /// Longest wait for a generated conversation title.
   static const Duration titleWait = Duration(seconds: 3);
+
+  /// Longest silent visibility query before the first alert. It runs alongside
+  /// the title wait, never after it, so a connected Client that already sees
+  /// the item can stop the alert without delaying a real one past this bound.
+  static const Duration visibilityWait = Duration(seconds: 1);
 }
 
 /// Wire names for the additive Client reports that drive the policy.
 abstract final class NotificationReport {
   static const String itemSeen = 'notification.item_seen';
   static const String deviceUsed = 'notification.device_used';
+  static const String visibilityAnswer = 'notification.visibility_answer';
 
   static bool isReportCommand(String? command) =>
-      command == itemSeen || command == deviceUsed;
+      command == itemSeen ||
+      command == deviceUsed ||
+      command == visibilityAnswer;
 }

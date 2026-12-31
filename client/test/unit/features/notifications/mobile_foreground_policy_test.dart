@@ -33,6 +33,7 @@ NotificationPresence _presence({
     deviceId: sessionId == null ? null : 'device-1',
     sessionId: sessionId,
     requestId: requestId,
+    atEnd: true,
   );
 }
 

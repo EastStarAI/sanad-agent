@@ -519,7 +519,10 @@ class GatewayManager {
     if (origin.platformFamily == PlatformFamily.sanadClient &&
         (event.type == 'message' || event.type == 'steer') &&
         getIt.isRegistered<NotificationDispatcher>()) {
-      getIt<NotificationDispatcher>().onConversationOpened(event.sessionId);
+      final notifications = getIt<NotificationDispatcher>();
+      if (!notifications.supportsNotificationPolicy(origin.clientInstanceId)) {
+        notifications.onConversationOpened(event.sessionId);
+      }
     }
 
     if (getIt.isRegistered<SessionRunOrchestrator>()) {

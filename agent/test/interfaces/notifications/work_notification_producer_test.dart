@@ -51,6 +51,7 @@ final class _Presence implements NotificationTargetPresence {
 final class _Harness {
   _Harness({Set<String>? notificationsOff})
     : notificationsOff = {...?notificationsOff} {
+    profiles.register(clientInstanceId: _desktopInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _Presence(),

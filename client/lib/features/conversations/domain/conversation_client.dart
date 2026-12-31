@@ -239,6 +239,15 @@ abstract class ConversationClient {
     required bool seen,
   }) {}
 
+  void reportNotificationVisibilityAnswer({
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) {}
+
   Future<void> querySessionHistory(String sessionId);
 
   Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) => loadSessionHistory(sessionId);

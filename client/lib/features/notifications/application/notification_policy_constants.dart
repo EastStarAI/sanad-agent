@@ -8,6 +8,7 @@ abstract final class NotificationPolicyConstants {
 abstract final class NotificationReportCommandsWire {
   static const String itemSeen = 'notification.item_seen';
   static const String deviceUsed = 'notification.device_used';
+  static const String visibilityAnswer = 'notification.visibility_answer';
 }
 
 /// Additive Agent -> Client policy signals.

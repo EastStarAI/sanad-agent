@@ -379,6 +379,16 @@ abstract class ConversationRepository {
   Future<void> reportNotificationDeviceUsed(DeviceConfig agent) async {}
 
   /// Additive notification policy report: one item became seen or left.
+  Future<void> reportNotificationVisibilityAnswer(
+    DeviceConfig agent, {
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) async {}
+
   Future<void> reportNotificationItemSeen(
     DeviceConfig agent, {
     required String sessionId,

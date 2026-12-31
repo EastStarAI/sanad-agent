@@ -43,7 +43,6 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_tab_r
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
-import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -209,7 +208,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 workspaceSecurityClient: getIt.isRegistered<WorkspaceSecurityClient>()
                     ? getIt<WorkspaceSecurityClient>()
                     : null,
-                onDeviceUsed: context.read<NotificationPresenceStore?>()?.requestDeviceUsed,
               ),
             ),
             BlocProvider(

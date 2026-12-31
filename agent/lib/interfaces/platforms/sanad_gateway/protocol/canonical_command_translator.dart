@@ -133,8 +133,9 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.sessionRuntimeRetry,
     CanonicalEventTypes.sessionRuntimeStop,
     CanonicalEventTypes.sessionRuntimeContinueWithProvider,
-    // Notification policy per-item report.
+    // Notification policy per-item reports and silent visibility answers.
     CanonicalEventTypes.notificationItemSeen,
+    CanonicalEventTypes.notificationVisibilityAnswer,
   };
 
   /// Device-directed commands whose event payload also carries the envelope's

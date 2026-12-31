@@ -143,6 +143,23 @@ class NotificationSeenOwner {
   /// The current policy answer for one payload.
   bool sees(NotificationPayload payload) => _seesItem(NotificationSeenItem.fromPayload(payload), _clock());
 
+  /// Whether the user can see one item right now, without registering it or
+  /// reporting a transition. Silent Agent visibility questions use this.
+  bool seesItem({
+    required String sessionId,
+    required NotificationKind kind,
+    String? requestId,
+    String? eventId,
+  }) => _seesItem(
+    NotificationSeenItem(
+      sessionId: sessionId,
+      kind: kind,
+      requestId: requestId,
+      eventId: eventId,
+    ),
+    _clock(),
+  );
+
   /// Re-evaluates every active item against the current presence and clock.
   void refresh() {
     if (_disposed) return;
@@ -222,7 +239,7 @@ class NotificationSeenOwner {
       if (requestId == null || requestId.isEmpty) return false;
       return presence.visibleAskRequestIds.contains(requestId);
     }
-    return presence.atEnd;
+    return presence.atEnd == true;
   }
 
   void _evaluate() {
@@ -235,12 +252,10 @@ class NotificationSeenOwner {
       if (seen) {
         _reportedSeen[item.identity] = true;
         _onSeenChanged?.call(item, true);
-        if (item.kind.isResult) {
-          // A reply ends at seen; the Agent's withdrawal finishes it.
-          _items.remove(item.identity);
-          _reportedSeen.remove(item.identity);
-        }
-      } else if (reported) {
+      } else if (reported && !item.kind.isResult) {
+        // A reply ends at seen and never reports no-longer-seen; the Agent's
+        // withdrawal removes it. Keeping it until then lets an unsent seen
+        // report check whether it is still true when the socket is ready.
         _reportedSeen[item.identity] = false;
         _onSeenChanged?.call(item, false);
       }

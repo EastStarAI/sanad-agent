@@ -1074,6 +1074,17 @@ class FakeConversationRepository
   }
 
   @override
+  Future<void> reportNotificationVisibilityAnswer(
+    DeviceConfig agent, {
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) async {}
+
+  @override
   Future<void> reportNotificationItemSeen(
     DeviceConfig agent, {
     required String sessionId,

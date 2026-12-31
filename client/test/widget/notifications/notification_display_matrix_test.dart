@@ -312,12 +312,26 @@ void main() {
         deviceId: 'd1',
         sessionId: 's1',
         requestId: 'r1',
+        atEnd: true,
       );
 
       final decision = await service.handleEvent(_ask());
 
       expect(decision!.outcome.name, 'suppressedOnScreen');
       expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('an unreported timeline position does not suppress the alert', (tester) async {
+      await mount(tester);
+      presence = const NotificationPresence(
+        windowVisible: true,
+        deviceId: 'd1',
+        sessionId: 's1',
+      );
+
+      final decision = await service.handleEvent(_ask());
+
+      expect(decision!.outcome.name, 'display');
     });
 
     testWidgets('raises when the focused window shows a different session', (tester) async {
@@ -499,6 +513,39 @@ void main() {
 
       expect(adapter.cancelled, <int>[presentedId]);
       expect(adapter.cancelledTags, <String?>['s1:permission_request@r1']);
+    });
+
+    testWidgets('a seen withdrawal keeps the ask identity reusable when the Agent resumes it', (tester) async {
+      await mount(tester);
+      await service.handleEvent(_permissionRequest());
+      await service.handleEvent(_ask(eventId: 'ask-1'));
+      expect(adapter.shown, hasLength(1));
+      final firstId = adapter.shown.single.id;
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'notification.withdraw',
+        'event_id': 'evt-withdraw-seen',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'notification': <String, dynamic>{
+            'instruction': 'withdraw',
+            'event_id': 'ask-1',
+            'request_id': 'r1',
+            'kind': 'permission_request',
+            'reason': 'seen',
+          },
+        },
+      });
+      expect(adapter.cancelled, <int>[firstId]);
+
+      final resumed = await service.handleEvent(_ask(eventId: 'ask-1'));
+      expect(
+        resumed!.outcome.name,
+        'display',
+        reason: 'a temporary seen withdrawal must not retire the ask identity',
+      );
+      expect(adapter.shown, hasLength(2));
     });
 
     testWidgets('a withdrawal for another ask never cancels the newer ask of the session', (tester) async {
@@ -871,6 +918,7 @@ void main() {
         deviceId: 'd1',
         sessionId: 's1',
         requestId: 'r1',
+        atEnd: true,
       );
 
       final origin = await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_mine)));

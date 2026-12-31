@@ -94,7 +94,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     this.localToolRuntime,
     this.workspaceRuntimeContext,
     WorkspaceSecurityClient? workspaceSecurityClient,
-    void Function()? onDeviceUsed,
   }) : super(const SessionMessagesState()) {
     _workspaceCoordinator = SessionWorkspaceCoordinator(
       conversationRepository: conversationRepository,
@@ -164,7 +163,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       effectiveProviderFor: _effectiveProviderFor,
       effectiveModelFor: _effectiveModelFor,
       freshSessionIdsAwaitingFirstTurn: _freshSessionIdsAwaitingFirstTurn,
-      onDeviceUsed: onDeviceUsed,
     );
     _agentStateSubscription = agentCubit.stream.listen(_handleDeviceStateChange);
     _cacheSubscription = conversationCacheRepository?.snapshotStream.listen(_handleCacheSnapshot);

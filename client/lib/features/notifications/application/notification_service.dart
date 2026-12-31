@@ -17,6 +17,7 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_visibility_query.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 import 'package:sanad_client/features/notifications/domain/services/notification_ask_registry.dart';
 import 'package:sanad_client/features/notifications/domain/services/notification_display_policy.dart';
@@ -77,10 +78,12 @@ class NotificationService {
     Set<String> initialSeenEventIds = const <String>{},
     void Function(Set<String> ids)? onSeenEventIdsChanged,
     void Function()? onOtherDeviceUsed,
+    void Function(NotificationVisibilityQuery query, bool seen)? onVisibilityCheck,
     DateTime Function()? clock,
   }) : _adapter = adapter,
        _clientInstanceId = clientInstanceId,
        _onOtherDeviceUsed = onOtherDeviceUsed,
+       _onVisibilityCheck = onVisibilityCheck,
        _eventStreams = eventStreams,
        _copyResolver = copyResolver,
        _readPreferences = readPreferences,
@@ -144,6 +147,7 @@ class NotificationService {
   })? _onWithdrawAsk;
   final void Function(Set<String> ids)? _onSeenEventIdsChanged;
   final void Function()? _onOtherDeviceUsed;
+  final void Function(NotificationVisibilityQuery query, bool seen)? _onVisibilityCheck;
 
   static const int _maxSeenEventIds = 128;
 
@@ -301,6 +305,23 @@ class NotificationService {
       }
       return null;
     }
+    if (resolvedEventType == NotificationVisibilityQuery.eventName) {
+      final query = NotificationVisibilityQuery.fromEvent(
+        NotificationVisibilityQuery.eventName,
+        payloadMap,
+      );
+      if (query != null) {
+        final seen = _seenOwner?.seesItem(
+              sessionId: query.sessionId,
+              kind: query.kind,
+              requestId: query.requestId,
+              eventId: query.eventId,
+            ) ??
+            false;
+        _onVisibilityCheck?.call(query, seen);
+      }
+      return null;
+    }
     final isTerminalEvent = NotificationAskRegistry.terminalSessionEvents.contains(resolvedEventType);
     final keptRequestIds = _keptRequestIds(payloadMap);
     // A terminal event that keeps background-owned cards does not end this
@@ -341,20 +362,29 @@ class NotificationService {
         final requestId = (block['request_id'] ?? event['request_id'] ?? payloadMap['request_id'])?.toString().trim();
         final deviceId = (event['device_id'] ?? block['device_id'])?.toString().trim();
         final withdrawEventId = _withdrawEventId(event);
+        final reason = block['reason']?.toString().trim();
+        final temporarySeenWithdrawal = reason == 'seen';
         _seenOwner?.removeItem(
           sessionId: sessionId,
           requestId: (requestId?.isEmpty ?? true) ? null : requestId,
           eventId: withdrawEventId,
           kind: (kind?.isEmpty ?? true) ? null : kind,
         );
-        // An answered ask is finished on this device whether or not it was shown:
-        // a late copy (a reconnect replay or a delayed push) must not ring after
-        // the answer. The record a presentation claims owns this too, so a newer
-        // ask keeps its own identity.
-        _retireIdentity(
-          withdrawEventId,
-          kind: NotificationKind.fromWire(kind),
-        );
+        if (temporarySeenWithdrawal) {
+          // A seen ask is only temporarily withdrawn: the Agent resumes the
+          // same identity when the user leaves, so it must be able to show
+          // again on this Client instead of being retired as finished.
+          _forgetSeenEventId(withdrawEventId);
+        } else {
+          // An answered ask is finished on this device whether or not it was shown:
+          // a late copy (a reconnect replay or a delayed push) must not ring after
+          // the answer. The record a presentation claims owns this too, so a newer
+          // ask keeps its own identity.
+          _retireIdentity(
+            withdrawEventId,
+            kind: NotificationKind.fromWire(kind),
+          );
+        }
         await _withdrawAsk(
           sessionId,
           kind: (kind?.isEmpty ?? true) ? null : kind,
@@ -470,6 +500,14 @@ class NotificationService {
     _seenEventIds.clear();
     _seenOwner?.clear();
     _onSeenEventIdsChanged?.call(Set<String>.unmodifiable(_seenEventIds));
+  }
+
+  void _forgetSeenEventId(String? eventId) {
+    if (eventId == null || eventId.isEmpty) return;
+    _deduplicator.forget(eventId);
+    if (_seenEventIds.remove(eventId)) {
+      _onSeenEventIdsChanged?.call(Set<String>.unmodifiable(_seenEventIds));
+    }
   }
 
   void _rememberSeenEventId(String eventId) {

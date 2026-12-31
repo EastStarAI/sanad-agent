@@ -3850,6 +3850,16 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   void reportNotificationDeviceUsed() {}
 
   @override
+  void reportNotificationVisibilityAnswer({
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) {}
+
+  @override
   void reportNotificationItemSeen({
     required String sessionId,
     required String requestId,

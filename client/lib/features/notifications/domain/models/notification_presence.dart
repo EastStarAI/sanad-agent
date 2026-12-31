@@ -16,7 +16,7 @@ class NotificationPresence extends Equatable {
     this.deviceId,
     this.sessionId,
     this.requestId,
-    this.atEnd = true,
+    this.atEnd,
     this.visibleAskRequestIds = const <String>{},
   });
 
@@ -31,7 +31,11 @@ class NotificationPresence extends Equatable {
   final String? requestId;
 
   /// Whether the conversation timeline is at its end (or has no scroll extent).
-  final bool atEnd;
+  ///
+  /// `null` means the timeline has not reported its real position yet, which
+  /// is treated as "not at the end" so an unreported surface never hides an
+  /// alert.
+  final bool? atEnd;
 
   /// Ask cards currently on screen inside the visible conversation.
   final Set<String> visibleAskRequestIds;
@@ -62,7 +66,7 @@ class NotificationPresence extends Equatable {
   bool showsConversation(String sessionId) {
     if (!windowVisible) return false;
     if (this.sessionId == null || this.sessionId != sessionId) return false;
-    return atEnd;
+    return atEnd == true;
   }
 
   NotificationPresence copyWith({
@@ -77,7 +81,7 @@ class NotificationPresence extends Equatable {
     if (clearSurface) {
       return NotificationPresence(
         windowVisible: windowVisible ?? this.windowVisible,
-        atEnd: atEnd ?? true,
+        atEnd: null,
       );
     }
     return NotificationPresence(

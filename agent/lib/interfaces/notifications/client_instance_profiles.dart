@@ -188,6 +188,12 @@ class ClientInstanceProfiles {
   bool supportsNotificationPolicy(String? clientInstanceId) =>
       profileFor(clientInstanceId)?.notificationPolicy ?? false;
 
+  /// Every registered instance that declared the notification policy reports.
+  List<String> get policyCapableInstanceIds => [
+    for (final entry in _profiles.entries)
+      if (entry.value.notificationPolicy) entry.key,
+  ]..sort();
+
   /// Records that [clientInstanceId] sent a policy report or capability, so
   /// the Agent knows it speaks the report path even when the registration
   /// envelope did not carry a capabilities list.
@@ -195,15 +201,22 @@ class ClientInstanceProfiles {
     final id = _normalize(clientInstanceId);
     if (id == null) return false;
     final previous = _profiles[id];
-    if (previous == null) return false;
-    if (previous.notificationPolicy) return true;
+    if (previous?.notificationPolicy == true) return true;
+    _profiles.remove(id);
     _profiles[id] = ClientInstanceProfile(
-      clientInstanceId: previous.clientInstanceId,
-      locale: previous.locale,
-      canNotify: previous.canNotify,
+      clientInstanceId: id,
+      locale: previous?.locale ?? NotificationLocale.fallback,
+      canNotify: previous?.canNotify ?? true,
       notificationPolicy: true,
-      preferences: previous.preferences,
+      preferences:
+          previous?.preferences ?? ClientNotificationPreferences.productDefault,
     );
+    while (_profiles.length > capacity) {
+      final evicted = _profiles.keys.first;
+      if (evicted == id) break;
+      _profiles.remove(evicted);
+      _connections.remove(evicted);
+    }
     return true;
   }
 

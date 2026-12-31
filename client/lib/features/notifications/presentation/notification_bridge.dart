@@ -154,6 +154,12 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       onSeenChanged: _onSeenChanged,
       onDeviceUsed: () => unawaited(_policyReporter.reportDeviceUsed()),
     );
+    _policyReporter.isStillSeen = (item) => _owner.seesItem(
+      sessionId: item.sessionId,
+      kind: item.kind,
+      requestId: item.requestId,
+      eventId: item.eventId,
+    );
 
     _opener = NotificationSessionOpener(
       readDevices: _readDevices,
@@ -226,6 +232,16 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
           ? null
           : (ids) => unawaited(prefs.setStringList(_seenEventIdsKey, ids.toList(growable: false))),
       onOtherDeviceUsed: _owner.noteOtherDeviceUsed,
+      onVisibilityCheck: (query, seen) => unawaited(
+        _policyReporter.reportVisibilityAnswer(
+          query.queryId,
+          query.sessionId,
+          query.kind.wire,
+          query.requestId,
+          query.eventId,
+          seen,
+        ),
+      ),
     );
     // Settings owns the button; the pipeline owns the action. Attaching the
     // probe here keeps one path to the platform and lets the test result honour
@@ -655,6 +671,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(_attentionSubscription?.cancel());
     unawaited(_mobilePushService?.dispose());
     unawaited(_pushRegistrar?.dispose());
+    _policyReporter.dispose();
     _owner.dispose();
     _presence.reset();
     unawaited(_service?.dispose());

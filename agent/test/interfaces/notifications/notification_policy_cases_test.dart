@@ -80,7 +80,20 @@ final class _Harness {
   }) : titles = titles ?? {'session-1': 'Fix the build'} {
     presence = _Presence(attached);
     dispatcher = NotificationDispatcher(
-      sink: instructions.add,
+      sink: (instruction) {
+        instructions.add(instruction);
+        if (instruction.eventType ==
+            CanonicalEventTypes.notificationVisibilityCheck) {
+          final queryId = instruction.payload['query_id']?.toString() ?? '';
+          for (final id in [_desktop, _phone]) {
+            dispatcher.onVisibilityAnswer(
+              queryId: queryId,
+              clientInstanceId: id,
+              seen: false,
+            );
+          }
+        }
+      },
       presence: presence,
       profiles: profiles,
       sessionTitle: (sessionId) => this.titles[sessionId],
@@ -368,6 +381,64 @@ void main() {
       );
     });
 
+    test('two devices seeing one ask resume only after the last leaves', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_desktop);
+      h.dispatcher.onAskCreated(ask: _ask(), origin: _desktopOrigin);
+      for (final id in [_desktop, _phone]) {
+        h.dispatcher.onItemSeen(
+          sessionId: 'session-1',
+          requestId: 'ask-1',
+          seen: true,
+          clientInstanceId: id,
+        );
+      }
+      expect(h.dispatches, hasLength(1));
+      expect(h.withdrawals, hasLength(1));
+
+      h.dispatcher.onItemSeen(
+        sessionId: 'session-1',
+        requestId: 'ask-1',
+        seen: false,
+        clientInstanceId: _desktop,
+      );
+      expect(h.dispatches, hasLength(1), reason: 'phone still sees the ask');
+
+      h.dispatcher.onItemSeen(
+        sessionId: 'session-1',
+        requestId: 'ask-1',
+        seen: false,
+        clientInstanceId: _phone,
+      );
+      expect(h.dispatches, hasLength(2));
+      expect(
+        h.timers.started.last.delay,
+        NotificationPolicyConstants.escalationStep,
+      );
+    });
+
+    test('two devices seeing one ask resume only after the last disconnects', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_desktop);
+      h.dispatcher.onAskCreated(ask: _ask(), origin: _desktopOrigin);
+      for (final id in [_desktop, _phone]) {
+        h.dispatcher.onItemSeen(
+          sessionId: 'session-1',
+          requestId: 'ask-1',
+          seen: true,
+          clientInstanceId: id,
+        );
+      }
+
+      h.presence.attached.remove(_desktop);
+      h.dispatcher.onPresenceChanged();
+      expect(h.dispatches, hasLength(1), reason: 'phone is still attached');
+
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+      expect(h.dispatches, hasLength(2));
+    });
+
     test('a seen ask disconnects: user left, normal path starts', () {
       final h = _Harness();
       h.dispatcher.onDeviceUsed(_desktop);
@@ -525,6 +596,7 @@ void main() {
     test('an older client without report capability keeps origin-first behavior', () {
       final h = _Harness();
       final old = ClientInstanceProfiles();
+      old.register(clientInstanceId: _desktop);
       final dispatcher = NotificationDispatcher(
         sink: h.instructions.add,
         presence: h.presence,
@@ -584,7 +656,7 @@ void main() {
       expect(handoff.single.payload['client_instance_id'], _desktop);
     });
 
-    test('translator admits both additive report commands', () {
+    test('translator admits all additive report commands', () {
       final used = CanonicalCommandTranslator.translate({
         'command': CanonicalEventTypes.notificationDeviceUsed,
         'payload': const <String, dynamic>{},
@@ -597,9 +669,22 @@ void main() {
           'seen': true,
         },
       });
+      final answer = CanonicalCommandTranslator.translate({
+        'command': CanonicalEventTypes.notificationVisibilityAnswer,
+        'payload': const {
+          'query_id': 'visibility-1',
+          'session_id': 'session-1',
+          'request_id': 'result-1',
+          'kind': 'completed',
+          'event_id': 'evt-result-1',
+          'seen': false,
+        },
+      });
       expect(used?.type, CanonicalEventTypes.notificationDeviceUsed);
       expect(seen?.type, CanonicalEventTypes.notificationItemSeen);
       expect(seen?.sessionId, 'session-1');
+      expect(answer?.type, CanonicalEventTypes.notificationVisibilityAnswer);
+      expect(answer?.sessionId, 'session-1');
     });
 
     test('runtime bridge applies authenticated device-used and seen reports', () {
@@ -639,6 +724,44 @@ void main() {
         h.notificationOf(h.withdrawals.single)['reason'],
         NotificationWithdrawReason.seen,
       );
+    });
+
+    test('runtime bridge applies an authenticated visibility answer', () {
+      final h = _Harness();
+      final dispatcher = NotificationDispatcher(
+        sink: h.instructions.add,
+        presence: h.presence,
+        profiles: h.profiles,
+        sessionTitle: (_) => 'Fix the build',
+        timerFactory: h.timers.create,
+      );
+      final bridge = PlatformRuntimeBridge(notifications: dispatcher);
+      dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+      final queryId = h.instructions
+          .where((item) => item.eventType == CanonicalEventTypes.notificationVisibilityCheck)
+          .single
+          .payload['query_id']!
+          .toString();
+
+      expect(
+        bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.notificationVisibilityAnswer,
+            sessionId: 'session-1',
+            payload: {
+              'client_instance_id': _desktop,
+              'query_id': queryId,
+              'session_id': 'session-1',
+              'request_id': 'result-1',
+              'kind': 'completed',
+              'event_id': 'evt-result-1',
+              'seen': true,
+            },
+          ),
+        ),
+        isTrue,
+      );
+      expect(h.dispatches, isEmpty);
     });
 
     test('an older Agent ignores the unknown report command without an error', () {

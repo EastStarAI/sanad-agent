@@ -71,7 +71,7 @@ class SessionMessageSubmissionCoordinator {
   }) async {
     final agent = getCurrentAgent();
     if (agent == null) return false;
-    onDeviceUsed?.call();
+    (onDeviceUsed ?? sessionCubit.onDeviceUsed)?.call();
     // The typed draft this send starts from, carried across every await.
     final draft = sessionCubit.historyController.snapshot.current;
     final thinkingForTurn = omitThinkingMode ? null : nextMessageThinkingByAgentId[agent.id];

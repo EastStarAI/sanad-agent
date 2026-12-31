@@ -83,6 +83,7 @@ class NotificationDispatcher {
     Stream<void>? presenceChanges,
     this.escalationDelay = NotificationPolicyConstants.escalationStep,
     this.titleWaitDelay = NotificationPolicyConstants.titleWait,
+    this.visibilityWaitDelay = NotificationPolicyConstants.visibilityWait,
     this.retiredAskCapacity = 256,
   }) : _sink = sink,
        _presence = presence,
@@ -125,6 +126,10 @@ class NotificationDispatcher {
 
   final Duration escalationDelay;
   final Duration titleWaitDelay;
+  final Duration visibilityWaitDelay;
+
+  /// Monotonic id of the silent visibility question.
+  int _visibilitySequence = 0;
 
   /// The device on which the user last used Sanad, normalized, when reported.
   String? _lastUsedDeviceId;
@@ -171,6 +176,44 @@ class NotificationDispatcher {
     OriginContext? origin,
   }) => _register(ask: result, origin: origin, isAsk: false);
 
+  /// Whether [clientInstanceId] is known to speak the notification policy
+  /// reports. Used to keep legacy conversation-open withdrawals for older
+  /// peers only.
+  bool supportsNotificationPolicy(String? clientInstanceId) =>
+      _profiles.supportsNotificationPolicy(clientInstanceId);
+
+  /// Applies one Client's silent answer to the pre-alert visibility question.
+  ///
+  /// The first `seen: true` stops the alert before anything is dispatched.
+  /// Otherwise the wait ends as soon as every asked Client answered, or at
+  /// [visibilityWaitDelay], whichever comes first.
+  void onVisibilityAnswer({
+    required String queryId,
+    String? clientInstanceId,
+    required bool seen,
+  }) {
+    if (queryId.trim().isEmpty) return;
+    final normalized = clientInstanceId?.trim().toLowerCase() ?? '';
+    final validId = isValidClientInstanceId(normalized);
+    if (validId) _profiles.markNotificationPolicyCapable(normalized);
+    for (final key in _pending.keys.toList(growable: false)) {
+      final pending = _pending[key];
+      if (pending == null ||
+          pending.visibilitySettled ||
+          pending.visibilityQueryId != queryId) {
+        continue;
+      }
+      if (validId) pending.awaitingVisibility.remove(normalized);
+      if (seen) {
+        _stopForSeenBeforeFirstAlert(pending, key, validId ? normalized : null);
+        continue;
+      }
+      if (pending.awaitingVisibility.isEmpty) {
+        _settleVisibility(pending, key);
+      }
+    }
+  }
+
   /// Records that [clientInstanceId] used Sanad (sent, opened, or returned
   /// after being away). Returns false when the identity is malformed.
   bool onDeviceUsed(String? clientInstanceId) {
@@ -211,8 +254,9 @@ class NotificationDispatcher {
     }
     if (seen) {
       pending.seen = true;
-      pending.seenBy =
-          isValidClientInstanceId(normalized) ? normalized : null;
+      if (isValidClientInstanceId(normalized)) {
+        pending.seenBy.add(normalized);
+      }
       if (!pending.isAsk) {
         _pending.remove(key);
         _retire(key);
@@ -228,7 +272,12 @@ class NotificationDispatcher {
       return;
     }
     if (!pending.isAsk || !pending.seen) return;
-    _resumeHeldAsk(pending, key);
+    if (isValidClientInstanceId(normalized)) {
+      pending.seenBy.remove(normalized);
+    }
+    if (pending.seenBy.isEmpty) {
+      _resumeHeldAsk(pending, key);
+    }
   }
 
   /// Re-evaluates every pending item when delivery presence changed: a first
@@ -238,9 +287,20 @@ class NotificationDispatcher {
     for (final key in _pending.keys.toList(growable: false)) {
       final pending = _pending[key];
       if (pending == null) continue;
+      if (!pending.visibilitySettled) {
+        pending.awaitingVisibility.removeWhere(
+          (instanceId) => !_presence.isInstanceAttached(instanceId),
+        );
+        if (pending.awaitingVisibility.isEmpty) {
+          _settleVisibility(pending, key);
+          if (pending.firstStepSent || pending.seen) continue;
+        }
+      }
       if (pending.seen) {
-        final seenBy = pending.seenBy;
-        if (seenBy != null && !_presence.isInstanceAttached(seenBy)) {
+        pending.seenBy.removeWhere(
+          (instanceId) => !_presence.isInstanceAttached(instanceId),
+        );
+        if (pending.seenBy.isEmpty) {
           _resumeHeldAsk(pending, key);
         }
         continue;
@@ -279,11 +339,54 @@ class NotificationDispatcher {
       }
       pending.titleTimer?.cancel();
       pending.titleTimer = null;
+      pending.titleReady = true;
       if (pending.seen) continue;
       _updateTitle(pending);
-      _dispatchFirst(pending, key, _planFor(pending.origin));
+      _dispatchIfReady(pending, key);
     }
   }
+
+  void _dispatchIfReady(_PendingAsk pending, String key) {
+    if (!_pending.containsKey(key)) return;
+    if (pending.seen || pending.firstStepSent) return;
+    if (!pending.titleReady || !pending.visibilitySettled) return;
+    _dispatchFirst(pending, key, _planFor(pending.origin));
+  }
+
+  void _settleVisibility(_PendingAsk pending, String key) {
+    if (pending.visibilitySettled) return;
+    pending.visibilitySettled = true;
+    pending.visibilityTimer?.cancel();
+    pending.visibilityTimer = null;
+    pending.awaitingVisibility.clear();
+    if (pending.seen) return;
+    _dispatchIfReady(pending, key);
+  }
+
+  void _stopForSeenBeforeFirstAlert(
+    _PendingAsk pending,
+    String key,
+    String? clientInstanceId,
+  ) {
+    pending.seen = true;
+    pending.seenBy.clear();
+    if (clientInstanceId != null && isValidClientInstanceId(clientInstanceId)) {
+      pending.seenBy.add(clientInstanceId);
+    }
+    pending.withdrawnForSeen = true;
+    _cancelTimers(pending);
+    pending.visibilitySettled = true;
+    pending.awaitingVisibility.clear();
+    if (!pending.isAsk) {
+      _pending.remove(key);
+      _retire(key);
+    }
+  }
+
+  Set<String> _connectedPolicyClients() => {
+    for (final instanceId in _profiles.policyCapableInstanceIds)
+      if (_presence.isInstanceAttached(instanceId)) instanceId,
+  };
 
   void _register({
     required NotificationAsk ask,
@@ -321,21 +424,49 @@ class NotificationDispatcher {
         origin: resolvedOrigin,
       );
       _pending[key] = pending;
-      if (_titlePending(ask.sessionId)) {
+      pending.titleReady = !_titlePending(ask.sessionId);
+      if (!pending.titleReady) {
         pending.titleTimer = _timerFactory(titleWaitDelay, () {
           pending.titleTimer = null;
-          if (pending.seen) return;
-          if (!_pending.containsKey(key)) return;
+          if (pending.seen || !_pending.containsKey(key)) return;
           _updateTitle(pending);
-          final plan = _planFor(pending.origin);
-          pending.plan = plan;
-          _dispatchFirst(pending, key, plan);
+          pending.titleReady = true;
+          _dispatchIfReady(pending, key);
         });
-        return;
       }
-      final plan = _planFor(resolvedOrigin);
-      pending.plan = plan;
-      _dispatchFirst(pending, key, plan);
+      final peers = _connectedPolicyClients();
+      if (peers.isNotEmpty) {
+        final queryId = 'visibility-${++_visibilitySequence}';
+        pending.visibilityQueryId = queryId;
+        pending.awaitingVisibility = peers;
+        pending.visibilitySettled = false;
+        _publish(
+          NotificationInstructionMessage(
+            eventType: CanonicalEventTypes.notificationVisibilityCheck,
+            sessionId: ask.sessionId,
+            payload: _composer.composeVisibilityCheck(
+              ask: titledAsk,
+              queryId: queryId,
+              sentAt: _now(),
+            ),
+          ),
+        );
+        if (!pending.visibilitySettled &&
+            _pending.containsKey(key) &&
+            !pending.seen) {
+          pending.visibilityTimer = _timerFactory(
+            visibilityWaitDelay,
+            () {
+              pending.visibilityTimer = null;
+              if (!_pending.containsKey(key) || pending.seen) return;
+              _settleVisibility(pending, key);
+            },
+          );
+        }
+      } else {
+        pending.visibilitySettled = true;
+      }
+      _dispatchIfReady(pending, key);
     } on Object catch (error) {
       // A notification never fails the ask it describes.
       _pending.remove(key);
@@ -512,6 +643,8 @@ class NotificationDispatcher {
     pending.timer = null;
     pending.titleTimer?.cancel();
     pending.titleTimer = null;
+    pending.visibilityTimer?.cancel();
+    pending.visibilityTimer = null;
   }
 
   void _updateTitle(_PendingAsk pending) {
@@ -523,11 +656,15 @@ class NotificationDispatcher {
 
   void _resumeHeldAsk(_PendingAsk pending, String key) {
     pending.seen = false;
-    pending.seenBy = null;
+    pending.seenBy.clear();
     pending.withdrawnForSeen = false;
     pending.accountWide = false;
     pending.firstStepSent = false;
     pending.firstDeviceId = null;
+    pending.titleReady = true;
+    pending.visibilitySettled = true;
+    pending.visibilityQueryId = null;
+    pending.awaitingVisibility.clear();
     _cancelTimers(pending);
     _updateTitle(pending);
     final plan = _planFor(pending.origin);
@@ -551,6 +688,7 @@ class NotificationDispatcher {
   ) {
     if (pending.seen) return;
     pending.firstStepSent = true;
+    pending.plan = plan;
     if (pending.ask.kind.requiresExplicitDeviceOptIn) {
       _dispatchExplicitOptInOrFirst(pending, key, plan);
       return;
@@ -737,7 +875,7 @@ final class _PendingAsk {
   bool accountWide;
 
   bool seen = false;
-  String? seenBy;
+  final Set<String> seenBy = <String>{};
   bool withdrawnForSeen = false;
   bool firstStepSent = false;
   String? firstDeviceId;
@@ -745,4 +883,9 @@ final class _PendingAsk {
 
   NotificationTimer? timer;
   NotificationTimer? titleTimer;
+  bool titleReady = true;
+  bool visibilitySettled = true;
+  String? visibilityQueryId;
+  Set<String> awaitingVisibility = {};
+  NotificationTimer? visibilityTimer;
 }

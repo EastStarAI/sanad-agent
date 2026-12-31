@@ -19,6 +19,29 @@ class NotificationReportCommands {
     );
   }
 
+  /// Answers a silent Agent visibility question about one item right now.
+  void reportVisibilityAnswer({
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) {
+    if (!_gateway.isConnected) return;
+    _gateway.sendCommand(
+      command: NotificationReportCommandsWire.visibilityAnswer,
+      payload: <String, dynamic>{
+        'query_id': queryId,
+        'session_id': sessionId,
+        'request_id': requestId ?? '',
+        'kind': kind,
+        'event_id': eventId ?? '',
+        'seen': seen,
+      },
+    );
+  }
+
   /// Reports one notification item becoming seen or no longer seen.
   void reportItemSeen({
     required String sessionId,

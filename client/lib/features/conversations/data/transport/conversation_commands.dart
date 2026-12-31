@@ -18,7 +18,6 @@ import 'package:sanad_client/features/conversations/data/mappers/device_event_ma
 import 'package:sanad_client/features/conversations/data/transport/command_response_errors.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
-import 'package:sanad_client/features/conversations/data/transport/notification_report_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
@@ -37,7 +36,6 @@ class ConversationCommands {
   final DeviceEventMapper _mapper;
   final WorkspaceCommands _workspace;
   final ConversationHistoryCommands _history;
-  final NotificationReportCommands _notificationReports;
   final ConversationLatencyTrace _latencyTrace;
 
   /// Bounded wait for one stream repair answer; a repair is advisory, so it
@@ -61,7 +59,6 @@ class ConversationCommands {
          mapper: mapper,
          onSessionHydrated: onSessionHydrated,
        ),
-       _notificationReports = NotificationReportCommands(gateway: gateway),
        _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance;
 
   Future<String?> sendMessage(
@@ -934,24 +931,6 @@ class ConversationCommands {
       );
     }
   }
-
-  /// Reports that this Client is the device on which the user last used Sanad.
-  void reportNotificationDeviceUsed() => _notificationReports.reportDeviceUsed();
-
-  /// Reports one notification item becoming seen or no longer seen.
-  void reportNotificationItemSeen({
-    required String sessionId,
-    required String requestId,
-    required String kind,
-    required String eventId,
-    required bool seen,
-  }) => _notificationReports.reportItemSeen(
-    sessionId: sessionId,
-    requestId: requestId,
-    kind: kind,
-    eventId: eventId,
-    seen: seen,
-  );
 
   Future<void> respondToSuspendedRequest(
     DeviceSuspendedRequest request,

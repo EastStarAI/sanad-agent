@@ -91,7 +91,7 @@ class MobileForegroundPolicy {
     NotificationPresence presence, {
     required bool appInForeground,
   }) {
-    if (!appInForeground || !presence.windowVisible || !presence.atEnd) {
+    if (!appInForeground || !presence.windowVisible || presence.atEnd != true) {
       return null;
     }
     final sessionId = presence.sessionId;

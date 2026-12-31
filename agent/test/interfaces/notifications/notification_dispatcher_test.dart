@@ -64,6 +64,7 @@ final class _Harness {
     bool Function(String sessionId, String requestId)? isRequestOpen,
   }) : notificationsOff = {...?notificationsOff} {
     presence = _Presence(attached);
+    profiles.register(clientInstanceId: _desktopInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: presence,

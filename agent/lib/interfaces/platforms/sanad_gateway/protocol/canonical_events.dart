@@ -323,6 +323,14 @@ class CanonicalEventTypes {
   /// last-used, so the receiver resets its passive interaction throttle.
   static const String notificationLastUsed = 'notification.last_used';
 
+  /// Agent -> Client silent visibility question asked before the first alert.
+  static const String notificationVisibilityCheck =
+      'notification.visibility_check';
+
+  /// Client -> Agent answer to [notificationVisibilityCheck].
+  static const String notificationVisibilityAnswer =
+      'notification.visibility_answer';
+
   /// A visible conversation tells the Agent to cancel its result escalation
   /// timer and withdraw its result notification.
 

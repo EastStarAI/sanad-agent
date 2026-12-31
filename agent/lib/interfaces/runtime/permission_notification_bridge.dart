@@ -88,6 +88,15 @@ class PermissionNotificationBridge {
           clientInstanceId: clientInstanceId,
         );
         return true;
+      case CanonicalEventTypes.notificationVisibilityAnswer:
+        final queryId = event.payload['query_id']?.toString();
+        if (queryId == null || queryId.isEmpty) return true;
+        notifications?.onVisibilityAnswer(
+          queryId: queryId,
+          clientInstanceId: clientInstanceId,
+          seen: event.payload['seen'] == true,
+        );
+        return true;
       default:
         return false;
     }

@@ -112,6 +112,18 @@ mixin SanadGatewayBehavior {
           : <String, dynamic>{},
     );
     envelope['payload'] = payload;
+    if (commandName == CanonicalEventTypes.getSessionHistory &&
+        payload['conversation_opened'] == true) {
+      // The legacy marker's peer identity is routing evidence only: keep the
+      // authenticated origin and discard any client-supplied value so a
+      // policy-capable peer is recognized by the daemon, not by itself.
+      payload.remove('client_instance_id');
+      final clientInstanceId = origin.clientInstanceId;
+      if (clientInstanceId != null &&
+          isValidClientInstanceId(clientInstanceId)) {
+        payload['client_instance_id'] = clientInstanceId.toLowerCase();
+      }
+    }
     if (NotificationReport.isReportCommand(commandName)) {
       // The authenticated origin is the only trusted source of the reporting
       // instance; a client-supplied id is discarded before the dispatcher sees
