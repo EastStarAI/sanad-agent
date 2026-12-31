@@ -288,6 +288,30 @@ Older Agents: an Agent that sends no ability data renders as the chat-only surfa
 
 Rollback notes (kept current as later phases ship): an older Agent ignores `provider_capability_settings`, keeps legacy chat and settings, and ignores the chat-off switch; it can still mark a chat-off instance default, which the upgraded Agent reads as chat unassigned. Later-phase rollback notes are added by their own tasks. Keep a pre-upgrade database backup.
 
+### Transcription source choice (Plan 746h)
+
+The transcription task's current provider is a stored choice separate from chat
+defaults and from the ability switches: `provider_capability_settings` is
+unchanged and `ProviderAbility.transcription` stays `executable: false`. The
+Agent owner is `DictationSourceStore` (`<Sanad Home>/models/stt/dictation-source.json`,
+`{"source": "cloud", "provider_id": "<instance UUID>", "mode": "batch",
+"language": "ar"}`); an absent file means the internal model. The read
+projection rides on `stt_status.source` and the settings snapshot
+`dictation.source` with `source` (`internal`|`cloud`), `provider_id`,
+`provider_name`, `place` (`inside_sanad`|`cloud`), `mode` (`batch`|`streaming`)
+and `language`, never a credential. A failure never rewrites the choice and
+never falls back to another provider or the local model.
+
+Only a bound wire is selectable (`cloud_transcription_bindings.dart`): the Groq
+template id `groq` in `batch` mode (`whisper-large-v3-turbo`, multipart
+`POST https://api.groq.com/openai/v1/audio/transcriptions`,
+`Authorization: Bearer <instance key>`). `custom`, `openai` and any other
+template stay refused with `unsupported_source`; an unknown connection id
+throws `source_not_found`. The Agent-side write surface is
+`DictationService.selectCloudTranscriptionSource` /
+`selectInternalTranscriptionSource`; the socket command and the Models and
+Providers row are the Client card that follows.
+
 ### Client Provider Catalog Freshness & Composer Synchronization
 
 Composer components (`_ModelChip`, `ConversationBottomActions`) display the active model along with its provider's friendly name (e.g., `Custom Provider | llama-3`). Provider display names are a projection of the single accepted owner entry, not a second catalog state machine:

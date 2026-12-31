@@ -82,10 +82,10 @@ rate limits (a 429 is surfaced as its own cause, never retried).
 
 ### G1 — Cloud batch recognizer
 
-- [ ] A batch cloud recognizer behind the existing seam sends one multipart
+- [x] A batch cloud recognizer behind the existing seam sends one multipart
       request per closed segment with the instance credential and language and
       maps the response into the existing transcript events.
-- [ ] Typed, sanitized errors cover missing key, auth, quota, too large,
+- [x] Typed, sanitized errors cover missing key, auth, quota, too large,
       timeout and unreadable response; over-limit segments are refused with a
       reason and nothing is sent.
 
@@ -96,9 +96,24 @@ rate limits (a 429 is surfaced as its own cause, never retried).
       back restores the internal model with no reinstall.
 - [ ] Only the Groq slice is offered; custom/OpenAI batch stays unselectable.
 
+> Agent part landed (2026-12-31, branch `feat/1231-groq-dictation`):
+> `DictationSourceStore` owns `<Sanad Home>/models/stt/dictation-source.json`;
+> `stt_status.source` and the settings snapshot `dictation.source` carry
+> `source` (`internal`|`cloud`), `provider_id`, `provider_name`, `place`
+> (`inside_sanad`|`cloud`), `mode` (`batch`|`streaming`), `language`.
+> `DictationService.selectCloudTranscriptionSource` /
+> `selectInternalTranscriptionSource` write the choice; the session runs the
+> cloud recognizer (cloud readiness needs no local install, no local engine
+> load, no warm residency) and refuses `custom`, `openai` and streaming mode
+> with `unsupported_source`, an unknown connection with `source_not_found`.
+> The Client page still owes the wire command calling those two methods, the
+> row showing those six fields before the press, and a provider connection with
+> template id `groq` (no such template is in `ProviderRegistry` yet; the curated
+> template list is owned by the provider-list review).
+
 ### G3 — Evidence and close
 
-- [ ] Fake-transport tests: nothing before the press; one request per segment;
+- [x] Fake-transport tests: nothing before the press; one request per segment;
       refusal cases send nothing; no fallback or rewrite on failure; logs carry
       counts only; fresh install stays internal.
 - [ ] Live with the owner's Groq key: a press yields finals with no local model
