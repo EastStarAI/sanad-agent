@@ -21,7 +21,8 @@ Pressing the loading mark pauses too. Nothing is read without a press.
 second answer replaces the first, and another conversation, another device,
 leaving the page, losing the connection, or starting a voice call stops the
 sound. A call and reading share the one native output of `mp_audio_stream`, so
-they exclude each other. An error shows one
+they exclude each other. Availability updates on route, presence, capability,
+and call changes, independently of conversation builds. An error shows one
 short localized message and brings the speaker back. This includes an unavailable
 native audio library and 30 seconds without audio or a terminal event for the
 current sentence.

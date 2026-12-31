@@ -81,13 +81,14 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   /// [capable] is the Agent's declaration; the button also needs a live route.
   void setDevice(DeviceConfig? device, {required bool capable}) {
     final available = capable && device != null && _client.isLive(device);
-    if (device?.id != _device?.id || !available) stop();
+    if (device?.id != _device?.id || (state.available && !available)) stop();
     _device = device;
     if (available != state.available) emit(ReadAloudState(available: available));
   }
 
   /// Reads [blocks], the parsed blocks the renderer drew for [answerId].
   void start(String answerId, List<List<md.Node>> blocks) {
+    if (!state.available) return;
     stop();
     final device = _device;
     _sentences = spokenSentencesFromBlocks(blocks);
@@ -136,7 +137,11 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
       status: status,
       answerId: _answerId,
       blockTexts: _blockTexts,
-      sentence: _sentences[_index],
+      sentence: switch (status) {
+        ReadAloudStatus.playing => _sentences[_index],
+        ReadAloudStatus.paused => state.sentence,
+        _ => null,
+      },
     ),
   );
 

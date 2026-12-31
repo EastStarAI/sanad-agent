@@ -297,6 +297,7 @@ void main() {
     await tap(tester);
     expect(tooltip(tester), 'Preparing the voice');
     expect(find.descendant(of: button, matching: find.byType(AppProgressIndicator)), findsOneWidget);
+    expect(highlighted(tester), isEmpty, reason: 'loading does not highlight a sentence before it plays');
     expect(agent.speaks.single, {'request_id': isNotEmpty, 'text': 'Only one.', 'voice': 'male'});
 
     agent.audio(0);
@@ -498,6 +499,23 @@ void main() {
     expect(tooltip(tester), 'Read aloud');
   });
 
+  testWidgets('an unrelated route change leaves the reading and Markdown alone', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    final reading = cubit.state;
+    final markdownBuilds = probe.buildCalls;
+
+    agent.local.setConnected(true);
+    await tester.idle();
+    await settle(tester);
+    expect(cubit.state, same(reading));
+    expect(player.silent, isFalse);
+    expect(probe.buildCalls, markdownBuilds);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a voice call stops the reading and hides the button until it ends', (tester) async {
     await pump(tester);
     await tap(tester);
@@ -514,6 +532,48 @@ void main() {
     await settle(tester);
     await settle(tester);
     expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('call during loading cancels audio and rejects a stale button tap before redraw', (tester) async {
+    await pump(tester);
+    final start = tester.widget<IconButton>(button).onPressed!;
+    await tap(tester);
+    expect(tooltip(tester), 'Preparing the voice');
+    voice.call(true);
+    await tester.idle();
+    expect(agent.cancelled, [agent.speaks.single['request_id']]);
+
+    start();
+    agent.sentence(0);
+    await settle(tester);
+    expect(button, findsNothing);
+    expect(agent.speaks, hasLength(1));
+    expect(player.played, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pause and cancel both drop the final drain immediately', (tester) async {
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    agent.sentence(0);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 1050));
+    expect(player.silent, isFalse);
+    await tap(tester);
+    expect(player.silent, isTrue);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tooltip(tester), 'Resume reading');
+
+    await tap(tester);
+    agent.sentence(1);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 1050));
+    expect(player.silent, isFalse);
+    cubit.stop();
+    expect(player.silent, isTrue);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tooltip(tester), 'Read aloud');
+    expect(agent.asked, ['Only one.', 'Only one.']);
   });
 
   testWidgets('a short tail after an underrun and the last sentence are heard', (tester) async {
