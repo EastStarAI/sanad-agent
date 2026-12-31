@@ -8,8 +8,10 @@ import 'package:sanad_agent/evolution/db/runtime/provider_admission_wait.dart';
 import 'provider_instance.dart';
 import 'provider_ability_service.dart';
 import 'provider_instance_repository.dart';
+import 'provider_model_wire.dart';
 import 'provider_protocol_constants.dart';
 import 'provider_rate_limiter.dart';
+import 'provider_zen_policy.dart';
 import 'recovery_notice_copy.dart';
 import 'recovery_resume_scheduler.dart';
 import 'runtime_failure_reason.dart';
@@ -121,6 +123,7 @@ class RuntimeRecoveryService {
   late final ProviderAbilityService _abilities =
       _abilityServiceOverride ?? ProviderAbilityService(_repo);
   final ProviderAbilityService? _abilityServiceOverride;
+  final ProviderZenPolicy _zen;
 
   RuntimeRecoveryService(
     this._repo,
@@ -131,7 +134,9 @@ class RuntimeRecoveryService {
     DateTime Function()? now,
     Timer Function(Duration, void Function())? scheduleTimer,
     ProviderAbilityService? abilityService,
+    ModelWireEntryLookup? modelsDevLookup,
   }) : _random = random ?? Random(),
+       _zen = ProviderZenPolicy(_repo, modelsDevLookup),
        _now = now ?? DateTime.now,
        _scheduleTimer = scheduleTimer ?? Timer.new,
        _abilityServiceOverride = abilityService {
@@ -745,6 +750,7 @@ class RuntimeRecoveryService {
       if (i.status != InstanceStatus.ready) return false;
       if (!i.allowAutoFailover) return false;
       if (!_abilities.chatEnabled(i.id)) return false;
+      if (!_zen.decide(i, requestedModelId).allowed) return false;
       return true;
     }).toList();
 

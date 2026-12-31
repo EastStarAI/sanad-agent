@@ -10,8 +10,10 @@ import 'provider_endpoint_resolver.dart';
 import 'provider_failure_status.dart';
 import 'provider_instance.dart';
 import 'provider_model_id.dart';
+import 'provider_model_wire.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
+import 'provider_zen_policy.dart';
 
 /// Creates, validates, renames, and deletes [`ProviderInstance`]
 /// connections and drives draft/ready/default lifecycle (Plan 29 §8.1).
@@ -32,8 +34,15 @@ class ProviderInstanceService {
   final ProviderInstanceRepository _repo;
   final Uuid _uuid;
 
-  ProviderInstanceService(this._repo, {Uuid? uuid})
-    : _uuid = uuid ?? const Uuid();
+  /// The one Zen decision, shared with every offer built on this service.
+  final ProviderZenPolicy zen;
+
+  ProviderInstanceService(
+    this._repo, {
+    Uuid? uuid,
+    ModelWireEntryLookup? modelsDevLookup,
+  }) : _uuid = uuid ?? const Uuid(),
+       zen = ProviderZenPolicy(_repo, modelsDevLookup);
 
   // ── Name suggestion ───────────────────────────────────────────────────
 
@@ -141,6 +150,10 @@ class ProviderInstanceService {
       createdAt: ts,
       updatedAt: ts,
     );
+    ProviderZenPolicy.requireWire(instance);
+    if (normalizedDefaultModel != null && normalizedDefaultModel.isNotEmpty) {
+      zen.require(instance, normalizedDefaultModel);
+    }
     _repo.createInstance(instance);
     if (makeDefault && (template?.declaresChat ?? true)) {
       _repo.setDefault(instance.id);
@@ -220,6 +233,7 @@ class ProviderInstanceService {
       allowAutoFailover: allowAutoFailover ?? existing.allowAutoFailover,
       updatedAt: now ?? DateTime.now(),
     );
+    ProviderZenPolicy.requireWire(next);
     _repo.update(next);
     if (next.defaultModel != existing.defaultModel && !changedConfig) {
       final cache = _repo.readModelCache(id, 'models');
@@ -256,6 +270,9 @@ class ProviderInstanceService {
     if (protocol != null && !ProviderProtocol.isValid(protocol)) {
       throw ArgumentError('Unknown provider protocol: $protocol');
     }
+    ProviderZenPolicy.requireWire(
+      existing.copyWith(baseUrl: _normalizeBaseUrl(baseUrl), protocol: protocol),
+    );
     if (defaultModel != null) {
       _validateChatDefault(existing, protocol, defaultModel);
     }
@@ -286,6 +303,7 @@ class ProviderInstanceService {
             rawModelId: existing.defaultModel!,
           );
     if (next != storedDefault) {
+      zen.require(existing, next);
       _requireChatModel(
         instanceId: existing.id,
         templateId: existing.templateId,
@@ -515,6 +533,8 @@ class ProviderInstanceService {
     if (existing.status != InstanceStatus.ready) {
       throw StateError('Only ready provider instances can become default.');
     }
+    final model = defaultModel ?? existing.defaultModel;
+    if (model != null && model.isNotEmpty) zen.require(existing, model);
     if (defaultModel == null) {
       _repo.setDefault(id);
       return;

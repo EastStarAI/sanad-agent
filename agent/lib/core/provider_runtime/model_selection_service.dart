@@ -21,6 +21,10 @@ class ModelSelectionService {
   String recommendedDefault(String providerId) {
     final profile = ProviderRegistry.findByNameOrAlias(providerId);
     if (profile == null) return '';
+    // Instance-only templates (Zen) never read an env-selected model.
+    if (!profile.genericEnvFallback) {
+      return profile.fallbackModels.isNotEmpty ? profile.fallbackModels.first : '';
+    }
     if (profile.envModelName != null) {
       final v = _env.get(profile.envModelName!);
       if (v.trim().isNotEmpty) return v;
@@ -42,13 +46,20 @@ class ModelSelectionService {
     String? baseUrl,
     String? apiKey,
   }) async {
+    final profile = ProviderRegistry.findByNameOrAlias(providerId);
+    // Instance-only templates (Zen) have no legacy setDefault write path.
+    if (profile != null && !profile.genericEnvFallback) {
+      throw ArgumentError(
+        '${profile.displayName} is configured only as a provider instance; '
+        'it has no environment default to save.',
+      );
+    }
     // A supplied address is about to be written to .env: refuse embedded
     // credentials here. An address already stored in .env is not supplied
     // by the caller and keeps propagating unchanged.
     if (baseUrl != null) {
       ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
     }
-    final profile = ProviderRegistry.findByNameOrAlias(providerId);
     final updates = <String, String>{
       'ACTIVE_PROVIDER': profile?.name ?? providerId,
       'LLM_MODEL': model,

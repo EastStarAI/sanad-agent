@@ -12,6 +12,8 @@ import '../../../evolution/db/agent_state_database.dart';
 import '../client/local_gateway_cli_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
+import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
 import '../models/model_provider_resolver.dart';
@@ -489,10 +491,11 @@ Shortcuts:
       );
 
   /// Registry-derived fallback rows: each template's first fallback model
-  /// under its display name (card 1209; no second hard-coded list).
+  /// under its display name (card 1209; no second hard-coded list). An
+  /// instance-only template has nothing to offer before an instance exists.
   List<({String name, String provider})> _registryDefaultModels() => [
     for (final profile in ProviderRegistry.profiles)
-      if (profile.fallbackModels.isNotEmpty)
+      if (profile.genericEnvFallback && profile.fallbackModels.isNotEmpty)
         (name: profile.fallbackModels.first, provider: profile.displayName),
   ];
 
@@ -547,14 +550,15 @@ Shortcuts:
         return;
       }
 
+      final zen = ProviderZenPolicy(repo!, ModelsDevService().modelEntrySync);
       for (final inst in instances) {
         final cache =
-            repo?.readModelCache(inst.id, 'models') ??
-            repo?.readModelCache(inst.id, 'all') ??
-            repo?.readModelCache(inst.id, 'default');
+            repo.readModelCache(inst.id, 'models') ??
+            repo.readModelCache(inst.id, 'all') ??
+            repo.readModelCache(inst.id, 'default');
 
         if (cache != null && cache['models'] is List) {
-          for (final m in cache['models'] as List) {
+          for (final m in zen.offered(inst, cache['models'] as List)) {
             // Plan 746a: the one shared chat-choice rule; decision and
             // embedding entries are never offered as new chat choices.
             if (!ProviderAbility.mayOfferForChat(m)) continue;
@@ -574,7 +578,8 @@ Shortcuts:
               isCurrent ? 'ACTIVE$isDefault' : isDefault.trim(),
             ]);
           }
-        } else if (inst.defaultModel != null) {
+        } else if (inst.defaultModel != null &&
+            zen.decide(inst, inst.defaultModel).allowed) {
           final val = _normalize(inst, inst.defaultModel!);
           final isCurrent = val == _normalize(inst, context.currentModel);
           rows.add([

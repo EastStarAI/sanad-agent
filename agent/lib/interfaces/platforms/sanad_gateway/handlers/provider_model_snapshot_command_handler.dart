@@ -45,7 +45,11 @@ class ProviderModelSnapshotCommandHandler {
     final recent = ProviderModelProjection.normalizeRecentSelections(
       recent: recentService.getRecentSelections(),
       findInstance: instances.findById,
-    ).toList();
+    ).where((entry) {
+      final instance = instances.findById(entry['instance_id'].toString());
+      return instance == null ||
+          instances.zen.decide(instance, entry['model_id']?.toString()).allowed;
+    }).toList();
 
     return bridge.buildAgentEventEnvelope(
       CanonicalEvent(
@@ -54,10 +58,12 @@ class ProviderModelSnapshotCommandHandler {
           'request_id': requestId,
           'instances': list,
           'recent': recent,
-          // A chat-off instance is never a chat default.
+          // A chat-off instance or a refused Zen default is never a chat
+          // default.
           'default_instance_id':
               defaultInstance != null &&
-                  abilities.chatEnabled(defaultInstance.id)
+                  abilities.chatEnabled(defaultInstance.id) &&
+                  !_isRefusedZenDefault(defaultInstance)
               ? defaultInstance.id
               : null,
         },
@@ -107,7 +113,7 @@ class ProviderModelSnapshotCommandHandler {
       'default_model': ProviderModelProjection.normalizeModelId(
         instance.templateId,
         instance.protocol,
-        instance.defaultModel,
+        _isRefusedZenDefault(instance) ? null : instance.defaultModel,
       ),
       'status': instance.status,
       'is_default': instance.isDefault,
@@ -117,7 +123,7 @@ class ProviderModelSnapshotCommandHandler {
       // (issue 339).
       'warning': discovery.error?.summary,
       'models': ProviderModelProjection.normalizeCachedModels(
-        cachedModels,
+        instances.zen.offered(instance, cachedModels),
         templateId: instance.templateId,
         protocol: instance.protocol,
       ),
@@ -125,4 +131,8 @@ class ProviderModelSnapshotCommandHandler {
       'abilities': abilityCommands.statesOf(instance),
     };
   }
+
+  bool _isRefusedZenDefault(ProviderInstance instance) =>
+      (instance.defaultModel ?? '').isNotEmpty &&
+      !instances.zen.decide(instance, instance.defaultModel).allowed;
 }

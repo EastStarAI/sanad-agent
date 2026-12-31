@@ -405,7 +405,10 @@ void setupDI() {
   );
   // Plan 29: instance CRUD + name suggestion + draft/ready lifecycle.
   getIt.registerLazySingleton<ProviderInstanceService>(
-    () => ProviderInstanceService(getIt<ProviderInstanceRepository>()),
+    () => ProviderInstanceService(
+      getIt<ProviderInstanceRepository>(),
+      modelsDevLookup: getIt<ModelsDevService>().modelEntrySync,
+    ),
   );
   getIt.registerLazySingleton<ProviderCredentialStore>(
     () => ProviderCredentialStore(),
@@ -566,6 +569,7 @@ void setupDI() {
       getIt<ProviderInstanceRepository>(),
       getIt<ProviderRateLimiter>(),
       autoFailoverEnabled: getIt<Config>().providerAutoFailover,
+      modelsDevLookup: getIt<ModelsDevService>().modelEntrySync,
     )..attachPersistedState(getIt<PersistedRuntimeStateRepository>()),
   );
   getIt.registerLazySingleton<DaemonRestartCoordinator>(

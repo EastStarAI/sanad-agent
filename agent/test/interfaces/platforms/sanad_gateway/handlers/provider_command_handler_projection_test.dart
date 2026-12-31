@@ -891,7 +891,7 @@ void main() {
       },
     );
 
-    test('model.options resolves one provider or every provider', () async {
+    test('model.options resolves one or all legacy providers', () async {
       final single = await h.modelOptions({
         'request_id': 'req-options',
         'provider_id': 'openai',
@@ -905,9 +905,12 @@ void main() {
       expect((options.single as Map)['source'], 'fallback');
 
       final all = await h.modelOptions(const {});
+      final allOptions = h.payloadOf(all)['options'] as List;
       expect(
-        h.payloadOf(all)['options'],
-        hasLength(ProviderRegistry.profiles.length),
+        allOptions.map((row) => (row as Map)['provider_id']),
+        ProviderRegistry.profiles
+            .where((profile) => profile.genericEnvFallback)
+            .map((profile) => profile.name),
       );
     });
 
