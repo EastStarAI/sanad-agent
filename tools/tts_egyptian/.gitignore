@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+# No binary, model, dictionary or lexicon data in git.
+*.onnx
+*.dylib
+*.so
+*.dll
+*.exe
+*.tsv.gz
+espeak-ng-data/
