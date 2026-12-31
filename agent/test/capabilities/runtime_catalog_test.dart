@@ -474,6 +474,145 @@ Use the review skill.''');
     });
 
     test(
+      'admitted attachments read by link without asking; neighbours, other '
+      'sessions and symlink escapes do not; no-project turns get read tools only',
+      () async {
+        final attachmentDir = Directory('${tempDir.path}/attachments/id1')
+          ..createSync(recursive: true);
+        final arabicName = String.fromCharCodes([
+          0x645, 0x644, 0x641, 0x20, 0x639, 0x631, 0x628, 0x64a,
+        ]);
+        final attachment = File('${attachmentDir.path}/$arabicName.txt')
+          ..writeAsStringSync('attachment hello');
+        final neighbour = File('${attachmentDir.path}/neighbour.txt')
+          ..writeAsStringSync('neighbour secret');
+        final otherSession = File('${tempDir.path}/attachments/id2/payload.txt')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('other session secret');
+        final outside = File('${tempDir.path}/outside-secret.txt')
+          ..writeAsStringSync('outside secret');
+        Link('${attachmentDir.path}/escape.txt').createSync(outside.path);
+        admittedAttachmentPaths = [attachment.path];
+        final link = Uri.file(attachment.path).toString();
+
+        Future<ToolsRegistry> build(
+          String session, {
+          bool workspace = true,
+        }) async {
+          final reg = ToolsRegistry();
+          reg.registerTools(
+            await catalog.buildTools(
+              registry: reg,
+              request: AgentTurnRequest(
+                sessionId: session,
+                message: 'Read the attachment',
+                workspaceId: workspace ? workspaceDir.path : null,
+              ),
+            ),
+          );
+          return reg;
+        }
+
+        // Workspace turn: own attachment by link, no question.
+        final wsReg = await build('thread-att-ws');
+        expect(
+          await wsReg.getTool('file_read')!.execute({'path': link}),
+          contains('attachment hello'),
+        );
+        expect(
+          await wsReg.getTool('search_grep')!.execute({
+            'pattern': 'attachment hello',
+            'path': link,
+          }),
+          contains('attachment hello'),
+        );
+        expect(
+          await wsReg.getTool('search_glob')!.execute({
+            'pattern': '**/*.txt',
+            'path': link,
+          }),
+          contains(arabicName),
+        );
+        expect(fakePlatformBridge.permissionRequestCount, 0);
+
+        // A neighbour and another session's file still ask (and may be refused).
+        fakePlatformBridge.nextDecision = const {
+          'allowed': false,
+          'scope': 'once',
+        };
+        await expectLater(
+          wsReg.getTool('file_read')!.execute({'path': neighbour.path}),
+          throwsA(isA<Exception>()),
+        );
+        await expectLater(
+          wsReg.getTool('file_read')!.execute({'path': otherSession.path}),
+          throwsA(isA<Exception>()),
+        );
+        await expectLater(
+          wsReg.getTool('file_read')!.execute({
+            'path': '${attachmentDir.path}/escape.txt',
+          }),
+          throwsA(isA<Exception>()),
+        );
+        expect(fakePlatformBridge.permissionRequestCount, 3);
+        fakePlatformBridge.nextDecision = const {
+          'allowed': true,
+          'scope': 'session',
+        };
+
+        // No project: read/search/view tools exist for admitted files only.
+        final npReg = await build('thread-att-np', workspace: false);
+        expect(npReg.getTool('file_read'), isNotNull);
+        expect(npReg.getTool('search_glob'), isNotNull);
+        expect(npReg.getTool('search_grep'), isNotNull);
+        expect(npReg.getTool('view_image'), isNotNull);
+        expect(npReg.getTool('file_write'), isNull);
+        expect(npReg.getTool('file_edit'), isNull);
+        expect(npReg.getTool('shell_execute'), isNull);
+
+        final asksBefore = fakePlatformBridge.permissionRequestCount;
+        expect(
+          await npReg.getTool('file_read')!.execute({'path': link}),
+          contains('attachment hello'),
+        );
+        expect(
+          await npReg.getTool('search_grep')!.execute({
+            'pattern': 'attachment hello',
+            'path': link,
+          }),
+          contains('attachment hello'),
+        );
+        // Folder listing, neighbours, other sessions and symlink escapes
+        // are refused without a question and without reading a byte.
+        for (final args in [
+          {'path': attachmentDir.path},
+          {'path': neighbour.path},
+          {'path': otherSession.path},
+          {'path': '${attachmentDir.path}/escape.txt'},
+          {'path': outside.path},
+        ]) {
+          await expectLater(
+            npReg.getTool('file_read')!.execute(args),
+            throwsA(anything),
+            reason: '$args',
+          );
+        }
+        await expectLater(
+          npReg.getTool('search_grep')!.execute({'pattern': 'hello'}),
+          throwsA(anything),
+        );
+        await expectLater(
+          npReg.getTool('search_glob')!.execute({
+            'pattern': '**/*.txt',
+            'path': attachmentDir.path,
+          }),
+          throwsA(anything),
+        );
+        expect(fakePlatformBridge.permissionRequestCount, asksBefore);
+      },
+    );
+
+    test(
       'builds and executes platform-provided tools through the bridge',
       () async {
         final tools = await catalog.buildTools(

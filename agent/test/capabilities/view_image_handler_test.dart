@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:sanad_agent/capabilities/image/image_policy.dart';
 import 'package:sanad_agent/capabilities/image/image_worker.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_path_resolver.dart';
+import 'package:sanad_agent/capabilities/runtime/workspace_tools/local_file_link.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/view_image_handler.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -291,13 +292,10 @@ void main() {
 
       test('use the Windows drive form and refuse a network share', () {
         String? windowsPath(String link) =>
-            ViewImageHandler.localPathFromFileLink(link, windows: true);
+            localPathFromFileLink(link, windows: true);
         expect(windowsPath('file:///C:/My%20Pics/a.png'), 'C:/My Pics/a.png');
         expect(windowsPath('file://localhost/c%3A/a.png'), 'c:/a.png');
-        expect(
-          windowsPath('file:///C:/a%5Cb/../c.png'),
-          r'C:/a\b/../c.png',
-        );
+        expect(windowsPath('file:///C:/a%5Cb/../c.png'), r'C:/a\b/../c.png');
         expect(windowsPath('file:////server/share/a.png'), isNull);
         expect(windowsPath('file:///%5C%5Cserver/share/a.png'), isNull);
         expect(windowsPath('file://server/share/a.png'), isNull);

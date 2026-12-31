@@ -66,6 +66,52 @@ void main() {
       );
     });
 
+    group('local file links', () {
+      test(
+        'reads the file a file:// link names, space and Arabic letters',
+        () async {
+          final arabicName = String.fromCharCodes([
+            0x645,
+            0x644,
+            0x641,
+            0x20,
+            0x639,
+            0x631,
+            0x628,
+            0x64a,
+          ]);
+          final file = File(p.join(tempDir.path, '$arabicName.txt'))
+            ..writeAsStringSync('link hello');
+          final raw = await handler.execute({
+            'path': Uri.file(file.path).toString(),
+          }, tempDir.path);
+          expect(jsonDecode(raw)['file']['content'], contains('link hello'));
+        },
+      );
+
+      test(
+        'refuses a host link, a remote link, and a broken percent code',
+        () async {
+          final file = File(p.join(tempDir.path, 'a.txt'))
+            ..writeAsStringSync('hello');
+          for (final link in [
+            'file://server${file.path}',
+            'file://localhost:80${file.path}',
+            'https://example.test/a.txt',
+            'data:text/plain;base64,aGVsbG8=',
+            'file:///%FF',
+            'file://${file.path}?x=1',
+          ]) {
+            expect(
+              () => handler.execute({'path': link}, tempDir.path),
+              throwsFormatException,
+              reason: link,
+            );
+          }
+        },
+      );
+    });
+
     group('Binary Sniffing and Line Truncation', () {
       test(
         'rejects binary file with non-printable characters (>30% rule)',

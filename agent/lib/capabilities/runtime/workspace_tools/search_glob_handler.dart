@@ -1,6 +1,7 @@
 import 'dart:io';
 import '../../../core/models/tool_execution_result.dart';
 import '../workspace_path_resolver.dart';
+import 'local_file_link.dart';
 import 'workspace_tools_utils.dart';
 
 class SearchGlobHandler {
@@ -42,9 +43,11 @@ class SearchGlobHandler {
     var truncated = false;
     final stopwatch = Stopwatch()..start();
 
-    await for (final entity in WorkspaceToolsUtils.listWorkspaceFiles(
-      searchRoot,
-    )) {
+    final Stream<File> candidates =
+        FileSystemEntity.typeSync(searchRoot) == FileSystemEntityType.file
+        ? Stream.value(File(searchRoot))
+        : WorkspaceToolsUtils.listWorkspaceFiles(searchRoot);
+    await for (final entity in candidates) {
       final relative = _pathResolver.relativeToWorkspace(
         workspaceRoot: workspaceRoot,
         resolvedPath: entity.path,
@@ -104,9 +107,13 @@ class SearchGlobHandler {
         pathArgument.trim() == '.') {
       return workspaceRoot;
     }
+    final plainPath = plainToolPath(pathArgument);
+    if (plainPath == null) {
+      throw const FormatException('search_glob accepts local file paths only.');
+    }
     return _pathResolver.resolveExistingPath(
       workspaceRoot: workspaceRoot,
-      inputPath: pathArgument,
+      inputPath: plainPath,
       authorizedExternalRoot: authorizedExternalRoot,
     );
   }

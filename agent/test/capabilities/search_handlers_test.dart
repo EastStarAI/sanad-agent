@@ -279,6 +279,36 @@ void main() {
       },
     );
 
+    test('accept a file:// link as the path of one file', () async {
+      await Directory(p.join(tempDir.path, 'lib')).create(recursive: true);
+      final file = File(p.join(tempDir.path, 'lib/test.txt'))
+        ..writeAsStringSync('needle here\n');
+      final link = Uri.file(file.path).toString();
+
+      final grepRaw = await grepHandler.execute({
+        'pattern': 'needle',
+        'path': link,
+      }, tempDir.path);
+      final grepResult = jsonDecode(grepRaw) as Map<String, dynamic>;
+      expect(grepResult['filenames'], ['lib/test.txt']);
+      expect(grepResult['numLines'], 1);
+
+      final globRaw = await globHandler.execute({
+        'pattern': '**/*.txt',
+        'path': link,
+      }, tempDir.path);
+      final globResult = jsonDecode(globRaw) as Map<String, dynamic>;
+      expect(globResult['filenames'], ['lib/test.txt']);
+
+      expect(
+        () => grepHandler.execute({
+          'pattern': 'needle',
+          'path': 'file://server${file.path}',
+        }, tempDir.path),
+        throwsFormatException,
+      );
+    });
+
     test('clamps head_limit and truncates pathological long lines', () async {
       final file = File(p.join(tempDir.path, 'large.txt'));
       await file.writeAsString(

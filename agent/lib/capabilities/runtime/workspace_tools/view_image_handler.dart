@@ -11,6 +11,8 @@ import '../../image/image_worker.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/tool_image_preparation.dart';
 import '../workspace_path_resolver.dart';
+import 'admitted_attachment_scope.dart';
+import 'local_file_link.dart';
 
 typedef ExternalImagePathAuthorizer =
     Future<void> Function(
@@ -46,11 +48,8 @@ class ViewImageHandler {
         'view_image requires one local file path.',
       );
     }
-    final trimmedInput = inputPath.trim();
-    final trimmedPath = _isFileLink(trimmedInput)
-        ? localPathFromFileLink(trimmedInput)
-        : trimmedInput;
-    if (trimmedPath == null || _isRemoteOrDataSource(trimmedPath)) {
+    final trimmedPath = plainToolPath(inputPath);
+    if (trimmedPath == null || trimmedPath.isEmpty) {
       return _failure(
         ToolResultErrorCode.invalidInput,
         'view_image accepts local file paths only.',
@@ -97,7 +96,8 @@ class ViewImageHandler {
       );
     }
 
-    final canonicalAttachments = _canonicalAttachmentPaths(
+    final canonicalAttachments = canonicalAdmittedAttachmentPaths(
+      _pathResolver,
       admittedAttachmentPaths,
     );
     final grantedByAttachment = canonicalAttachments.contains(
@@ -206,28 +206,6 @@ class ViewImageHandler {
     );
   }
 
-  Set<String> _canonicalAttachmentPaths(List<String> paths) {
-    final canonical = <String>{};
-    for (final path in paths) {
-      if (path.trim().isEmpty || !p.isAbsolute(path)) {
-        continue;
-      }
-      try {
-        canonical.add(
-          _pathResolver
-              .classifyExistingPath(
-                workspaceRoot: p.dirname(path),
-                inputPath: path,
-              )
-              .resolvedPath,
-        );
-      } on FileSystemException {
-        // Stale grants do not authorize any path.
-      }
-    }
-    return canonical;
-  }
-
   ToolImageDetail? _parseDetail(Object? value) {
     final wireValue = value?.toString() ?? ToolImageDetail.auto.name;
     for (final detail in ToolImageDetail.values) {
@@ -236,55 +214,6 @@ class ViewImageHandler {
       }
     }
     return null;
-  }
-
-  bool _isRemoteOrDataSource(String path) {
-    final lower = path.toLowerCase();
-    return lower.startsWith('http://') ||
-        lower.startsWith('https://') ||
-        lower.startsWith('data:');
-  }
-
-  static const String _fileLinkPrefix = 'file://';
-  static final RegExp _localFileLinkHost = RegExp(
-    r'^localhost(?=/)',
-    caseSensitive: false,
-  );
-  static final RegExp _percentEscapes = RegExp(r'(?:%[0-9a-fA-F]{2})+');
-
-  static bool _isFileLink(String path) =>
-      path.toLowerCase().startsWith(_fileLinkPrefix);
-
-  /// Converts a local `file://` link to the plain path it names, or null when
-  /// the link names another host or no usable path.
-  ///
-  /// Works on the text as written, never on [Uri]: Uri removes `..` segments
-  /// before an encoded separator is decoded and so names another file. Escapes
-  /// are decoded exactly once, and the result carries no authority: it goes
-  /// through the same resolver and scope check as a path the model typed.
-  static String? localPathFromFileLink(String link, {bool? windows}) {
-    final encoded = link
-        .substring(_fileLinkPrefix.length)
-        .replaceFirst(_localFileLinkHost, '');
-    if (!encoded.startsWith('/') || encoded.contains(RegExp('[?#]'))) {
-      return null;
-    }
-    final String path;
-    try {
-      // Only whole escapes are decoded: raw non-ASCII letters and a lone `%`
-      // are already literal.
-      path = encoded.replaceAllMapped(
-        _percentEscapes,
-        (match) => Uri.decodeComponent(match[0]!),
-      );
-    } on FormatException {
-      return null;
-    }
-    if (path.contains('\x00')) return null;
-    if (!(windows ?? Platform.isWindows)) return path;
-    // `//server/share` is a network host written without an authority.
-    if (RegExp(r'^[/\\]{2}').hasMatch(path)) return null;
-    return RegExp(r'^/[A-Za-z]:').hasMatch(path) ? path.substring(1) : path;
   }
 
   static Future<List<int>> _readFileBytes(String path) =>
