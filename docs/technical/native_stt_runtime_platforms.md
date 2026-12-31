@@ -447,6 +447,23 @@ mutates anything, and exits non-zero on any hard failure.
 - every library's header reports the target architecture (Mach-O `cputype`, ELF
   `e_machine`, or PE `Machine`), so a cross-architecture artifact is rejected
   before publication;
+- the shim carries every export the FFI bindings look up (`sttRequiredShimExports`
+  in `agent/tool/stt_native_runtime.dart`: the four core calls plus
+  `sanad_whisper_vad_*`), found as plain strings in the Mach-O/ELF/PE bytes on
+  macOS, Linux and Windows alike. Presence and architecture cannot see a shim
+  built before an export entered `sanad_whisper.c` — that shim reported
+  `native stt ready` while the daemon logged `dictation vad unavailable:
+  missing_symbols` and live text never appeared. A shim missing an export
+  (`missing_shim_export:<name>`) counts as missing in the installer: it is
+  rebuilt or fetched and published through the same atomic rename swap, never
+  overwritten in place. `sanad-dev run` also checks the shim names before it
+  skips detached preparation; a contract test keeps both lists aligned with
+  `whispercpp_bindings.dart`. When no compiler, source, or pinned download can
+  restore it, the installer keeps the batch-capable shim and reports
+  `native_stt_result=stale_kept` (dictation works, live text needs a rebuild).
+  `sanad-dev run` skips another repair for the same shim digest for 24 hours
+  after the failure (`agent/native/.stt-stale-kept`); `sanad-dev setup` always
+  retries stale shims. A current shim is left untouched;
 - on Linux, every library records an `$ORIGIN` search path and the loader
   resolves every shipped member when it is asked from another working directory
   (see [Relocatable runtime](#relocatable-runtime-every-member-carries-its-own-search-path));

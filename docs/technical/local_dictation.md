@@ -19,6 +19,12 @@ captures PCM and displays the transcript.
 | Recognition runtime (native, in-process) | `agent/lib/infrastructure/stt/stt_engine.dart` + worker isolate |
 | Model catalog, download, checksum, activation | `agent/lib/infrastructure/stt/stt_catalog.dart`, `stt_model_store.dart` |
 
+The resumable transfer (`Range` resume, retry budget, hash while writing) and the
+free-space guard live in `agent/lib/infrastructure/stt/artifact_transfer.dart`
+and serve dictation and the Egyptian voice package alike; the model store owns
+only what is a dictation model (several artifacts, the shared VAD assets, the
+selection, the resolution).
+
 Two rules hold the boundary:
 
 - The client never imports a recognizer and never depends on a model format. A
@@ -60,7 +66,8 @@ start, drain, and `audio_ms`/`decode_ms` per final.
 
 ### Press-time capture, buffering, and overflow
 
-Capture opens at the press, before the transport and recognizer exist:
+Capture opens at the press, before the transport and recognizer exist. On
+phones the recorder first waits for any pending [read-aloud audio cleanup](read_aloud.md):
 `dictation_ready` no longer gates recording. While `preparing`, the composer
 shows the recording surface (live meter plus a small loading mark,
 `dictation_loading_mark`) and the mic control is already Stop; `dictation_ready`
