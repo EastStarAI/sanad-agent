@@ -145,6 +145,7 @@ test('a held file line is not committed until it is printed, and the ten-minute 
   const first = events.poll();
   assert.deepEqual(first.level1, [], 'card 9 is not running work');
   assert.deepEqual(events.flushDecision({ localActions: 1, seatFree: false }), [], 'held while local work is busy');
+  assert.equal(events.hasPending(), true, 'a gather can see the D49-held line without new bytes');
   assert.equal(events.commit(cursor), true);
   assert.equal(cursor.external.offset, 0, 'a held line is never committed as handled');
 

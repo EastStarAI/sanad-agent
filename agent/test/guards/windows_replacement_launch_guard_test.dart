@@ -19,6 +19,20 @@ void main() {
     );
   });
 
+  test('passes the resolved artifact mirror to the runtime bundle', () {
+    final source = File(
+      'lib/core/update/agent_update_service.dart',
+    ).readAsStringSync();
+    expect(
+      source,
+      contains('artifactMirrorUri: _artifactMirrorUri'),
+      reason:
+          'the bundle must use the resolved mirror, which also honours '
+          'SANAD_RELEASE_ARTIFACT_MIRROR_URL, not the raw constructor '
+          'parameter.',
+    );
+  });
+
   test('replacement script never combines -LiteralPath with -Parent', () {
     final source = File(
       'lib/core/update/agent_update_service.dart',

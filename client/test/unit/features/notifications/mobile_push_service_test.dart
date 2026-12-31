@@ -695,7 +695,12 @@ void main() {
 
   group('MobilePushService display', () {
     test('the exact session on screen raises no banner', () async {
-      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 's1');
+      presence = const NotificationPresence(
+        windowVisible: true,
+        deviceId: 'd1',
+        sessionId: 's1',
+        atEnd: true,
+      );
 
       final decision = await service.handleDisplay(_push(_notification()));
 
@@ -2393,6 +2398,43 @@ void main() {
         allowWholeSession: true,
       );
       expect(transport.removed.map((entry) => entry.deviceId), <String>['dev-a']);
+      await withdrawalService.dispose();
+    });
+
+    test('result withdrawal removes the matching push copy and leaves asks', () async {
+      transport.delivered = <DeliveredPushAsk>[
+        ask('s1', 'r1', kind: 'completed', deviceId: 'dev-a'),
+        ask('s1', 'r2', kind: 'permission_request', deviceId: 'dev-a'),
+        ask('s1', 'r3', kind: 'completed', deviceId: 'dev-b'),
+      ];
+      final withdrawalService = buildReconcileService();
+
+      // Android delivered entries carry no event id, so the request id decides.
+      await withdrawalService.removeMatchingDeliveredAsks(
+        sessionId: 's1',
+        kind: 'completed',
+        eventId: 'result-1',
+        requestId: 'r1',
+        deviceId: 'dev-a',
+      );
+
+      expect(transport.removed.map((entry) => entry.requestId), <String>['r1']);
+      await withdrawalService.dispose();
+    });
+
+    test('terminal whole-session removal still removes asks only', () async {
+      transport.delivered = <DeliveredPushAsk>[
+        ask('s1', 'r1', kind: 'completed', deviceId: 'dev-a'),
+        ask('s1', 'r2', kind: 'permission_request', deviceId: 'dev-a'),
+      ];
+      final withdrawalService = buildReconcileService();
+
+      await withdrawalService.removeMatchingDeliveredAsks(
+        sessionId: 's1',
+        allowWholeSession: true,
+      );
+
+      expect(transport.removed.map((entry) => entry.kind), <String>['permission_request']);
       await withdrawalService.dispose();
     });
   });

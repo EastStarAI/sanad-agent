@@ -133,6 +133,7 @@ void main() {
       deviceId: 'd1',
       sessionId: 's1',
       requestId: 'r1',
+      atEnd: true,
     );
 
     final decision = await service.handleEvent(_ask());
@@ -258,6 +259,7 @@ void main() {
           deviceId: 'd1',
           sessionId: 's1',
           requestId: 'r1',
+          atEnd: true,
         ),
       );
       final adapterB = FakeNotificationAdapter();

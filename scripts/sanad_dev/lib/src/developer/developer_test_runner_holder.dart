@@ -127,64 +127,50 @@ Future<int> runSharedTestRunnerHolderCommand(
   TestQueueOsLock? pathLock;
   TestAdmissionLedgerLease? lease;
   var settings = SharedTestRunnerSettings.defaultOff;
-  try {
-    var announcedLimit = -1;
-    while (true) {
-      final admission = await withSharedTestRunnerCoordinationLock(
-        root,
-        () async {
-          final current = await readSharedTestRunnerSettings(root);
-          if (!current.queueOn) {
-            return _SharedTestRunnerAdmission(settings: current);
-          }
-          final acquired = await tryAcquireSharedTestRunnerSlot(
-            root,
-            current.limit,
-          );
-          return _SharedTestRunnerAdmission(settings: current, slot: acquired);
-        },
-      );
-      settings = admission.settings;
-      if (!settings.queueOn || admission.slot != null) {
-        slot = admission.slot;
-        break;
+  final admissionRunId = '$testAdmissionFocusedRunIdPrefix${request.runId}';
+  TestAdmissionLedger? pendingLedger;
+  var pendingTicketHeld = false;
+  var handlingSignal = false;
+  final signalSubscriptions = <StreamSubscription<ProcessSignal>>[];
+  Future<void> handleSignal(ProcessSignal signal) async {
+    if (handlingSignal) return;
+    handlingSignal = true;
+    if (pendingTicketHeld && pendingLedger != null) {
+      try {
+        await pendingLedger.releasePending(admissionRunId);
+      } on Object {
+        // Reclaim drops the ticket by owner identity when the process is gone.
       }
-      if (announcedLimit != settings.limit) {
-        announcedLimit = settings.limit;
-        await writeSharedTestRunnerStatus(
-          root,
-          request.statusPath,
-          SharedTestRunnerStatus(
-            state: 'waiting',
-            busy: settings.limit,
-            limit: settings.limit,
-            queueOn: true,
-            logPath: request.logPath,
-          ),
-        );
-      }
-      await Future<void>.delayed(_sharedTestRunnerSlotWaitDelay);
     }
+    exit(128 + (signal == ProcessSignal.sigint ? 2 : 15));
+  }
 
-    // Path safety is separate from resource safety: two workloads that resolve
-    // to the same writable package/build root never overlap, even when the
-    // queue switch is off. A symlinked alias takes the same lock as its target.
-    final canonicalPackagePath = await sharedTestRunnerCanonicalPackagePath(
-      request.packageDirectory,
-    );
-    pathLock = await _acquireSharedTestRunnerPathLock(
-      root: root,
-      request: request,
-      settings: settings,
-      canonicalPackagePath: canonicalPackagePath,
+  if (!Platform.isWindows) {
+    for (final signal in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
+      try {
+        signalSubscriptions.add(signal.watch().listen(handleSignal));
+      } on Object {
+        // A signal that cannot be watched keeps the owner-gone reclaim path.
+      }
+    }
+  }
+
+  try {
+    settings = await withSharedTestRunnerCoordinationLock(
+      root,
+      () => readSharedTestRunnerSettings(root),
     );
 
+    // Admission comes first: a request waiting for memory or its turn holds
+    // no slot, so a small test can start beside it. Fairness stays in the
+    // ledger's common pending order.
     if (settings.queueOn) {
       final singleFile = await _sharedTestRunnerSingleFile(
         request.packageDirectory,
         request.testArguments,
       );
       final ledger =
+          pendingLedger ??
           admissionLedger ??
           TestAdmissionLedger(
             root: resolveTestAdmissionLedgerRoot(Platform.environment),
@@ -192,9 +178,11 @@ Future<int> runSharedTestRunnerHolderCommand(
             costTable: testAdmissionDefaultCostTable,
             retry: const TestAdmissionRetry(attempts: 1),
           );
+      pendingLedger = ledger;
+      pendingTicketHeld = true;
       lease = await admitSharedTestRunnerWorkload(
         ledger: ledger,
-        runId: '$testAdmissionFocusedRunIdPrefix${request.runId}',
+        runId: admissionRunId,
         packageKind: request.packageKind,
         singleFileRun: singleFile,
         policy: admissionWait,
@@ -211,6 +199,7 @@ Future<int> runSharedTestRunnerHolderCommand(
           ),
         ),
       );
+      pendingTicketHeld = false;
       if (lease == null) {
         throw const SharedTestRunnerException(
           'Test admission stayed denied up to the documented maximum; '
@@ -219,6 +208,67 @@ Future<int> runSharedTestRunnerHolderCommand(
         );
       }
     }
+
+    // A slot is taken only when the test is about to start.
+    if (settings.queueOn) {
+      var announcedLimit = -1;
+      while (true) {
+        final admission = await withSharedTestRunnerCoordinationLock(
+          root,
+          () async {
+            final current = await readSharedTestRunnerSettings(root);
+            if (!current.queueOn) {
+              return _SharedTestRunnerAdmission(settings: current);
+            }
+            final acquired = await tryAcquireSharedTestRunnerSlot(
+              root,
+              current.limit,
+            );
+            return _SharedTestRunnerAdmission(
+              settings: current,
+              slot: acquired,
+            );
+          },
+        );
+        settings = admission.settings;
+        if (!settings.queueOn || admission.slot != null) {
+          slot = admission.slot;
+          break;
+        }
+        if (announcedLimit != settings.limit) {
+          announcedLimit = settings.limit;
+          await writeSharedTestRunnerStatus(
+            root,
+            request.statusPath,
+            SharedTestRunnerStatus(
+              state: 'waiting',
+              busy: settings.limit,
+              limit: settings.limit,
+              queueOn: true,
+              logPath: request.logPath,
+            ),
+          );
+        }
+        await Future<void>.delayed(_sharedTestRunnerSlotWaitDelay);
+      }
+      if (!settings.queueOn && lease != null) {
+        await lease.release();
+        lease = null;
+      }
+    }
+
+    // Path safety is separate from resource safety: two workloads that resolve
+    // to the same writable package/build root never overlap, even when the
+    // queue switch is off. A symlinked alias takes the same lock as its target.
+    final canonicalPackagePath = await sharedTestRunnerCanonicalPackagePath(
+      request.packageDirectory,
+    );
+    pathLock = await _acquireSharedTestRunnerPathLock(
+      root: root,
+      request: request,
+      settings: settings,
+      canonicalPackagePath: canonicalPackagePath,
+    );
 
     final slotIndex = slot?.index;
     final slotAt = DateTime.now();
@@ -287,6 +337,9 @@ Future<int> runSharedTestRunnerHolderCommand(
         'duration_ms': endedAt.difference(slotAt).inMilliseconds,
         'exit': exit,
         'package': request.packageKind,
+        if (request.worktree.isNotEmpty) 'worktree': request.worktree,
+        if (request.branch != null) 'branch': request.branch,
+        if (request.tests.isNotEmpty) 'tests': request.tests,
         'queue': settings.queueOn,
         'limit': settings.limit,
         'slot': slotIndex,
@@ -335,6 +388,17 @@ Future<int> runSharedTestRunnerHolderCommand(
       ),
     );
     return error.exitStatus;
+  } finally {
+    for (final subscription in signalSubscriptions) {
+      await subscription.cancel();
+    }
+    if (pendingTicketHeld && pendingLedger != null) {
+      try {
+        await pendingLedger.releasePending(admissionRunId);
+      } on Object {
+        // Reclaim drops the ticket by owner identity when the process is gone.
+      }
+    }
   }
   try {
     await File(requestPath).delete();
@@ -408,11 +472,24 @@ Future<int> _runSharedTestRunnerWorkload(
     File(request.logPath),
     sharedTestRunnerLogByteLimit,
   );
+  final idle = sharedTestRunnerIdlePolicy(Platform.environment);
+  final scriptPath = Platform.script.toFilePath();
+  final native = sanadDevUsesNativeRuntimeExecutable(
+    executablePath: Platform.resolvedExecutable,
+    scriptPath: scriptPath,
+  );
   Process process;
   try {
     process = await Process.start(
-      request.fvm,
-      [request.flutter ? 'flutter' : 'dart', 'test', ...request.testArguments],
+      Platform.resolvedExecutable,
+      [
+        if (!native) scriptPath,
+        sharedTestRunnerWorkloadLeaderArgument,
+        request.fvm,
+        request.flutter ? 'flutter' : 'dart',
+        'test',
+        ...request.testArguments,
+      ],
       workingDirectory: request.packageDirectory,
       environment: {
         ...Platform.environment,
@@ -432,11 +509,15 @@ Future<int> _runSharedTestRunnerWorkload(
       exitStatus: sharedTestRunnerUnsupportedExit,
     );
   }
-  final outputDone = process.stdout.listen(info.add).asFuture<void>();
-  final errorDone = process.stderr.listen(info.add).asFuture<void>();
-  final rawExit = await process.exitCode;
-  await outputDone;
-  await errorDone;
+  final rawExit = await superviseSharedTestRunnerWorkload(
+    process: process,
+    idle: idle,
+    onOutput: info.add,
+    writeFinalNote: info.writeFinalNote,
+    testLabel: request.tests.isNotEmpty
+        ? request.tests
+        : request.testArguments.join(' '),
+  );
   await info.close();
   return sharedTestRunnerShellExit(rawExit);
 }
@@ -482,6 +563,7 @@ class _SharedTestRunnerBoundedLog {
   int _length = 0;
   bool _truncated = false;
   String? _note;
+  String? _finalNote;
 
   void add(List<int> bytes) {
     if (bytes.isEmpty) return;
@@ -508,6 +590,11 @@ class _SharedTestRunnerBoundedLog {
     _note = message;
   }
 
+  /// Written after the output tail so it is the last line of the log.
+  Future<void> writeFinalNote(String message) async {
+    _finalNote = message;
+  }
+
   List<int> _tailBytes() {
     final start = (_write - _length) % byteLimit;
     return [for (var i = 0; i < _length; i++) _ring[(start + i) % byteLimit]];
@@ -526,6 +613,8 @@ class _SharedTestRunnerBoundedLog {
         final note = _note;
         if (note != null) await handle.writeString('$note\n');
         await handle.writeFrom(_tailBytes());
+        final finalNote = _finalNote;
+        if (finalNote != null) await handle.writeString('$finalNote\n');
         await handle.flush();
       } finally {
         await handle.close();
@@ -534,160 +623,6 @@ class _SharedTestRunnerBoundedLog {
       // A failed log write must never fail the workload.
     }
   }
-}
-
-/// Waits until a successful liveness probe finds no process carrying [marker].
-///
-/// Every probe must exit 0 and print its listing; a failed probe is treated as
-/// "still alive" rather than completion, so an unobservable workload keeps its
-/// slot instead of admitting a second one.
-Future<void> _waitForSharedTestRunnerTreeGone(String marker) async {
-  while (true) {
-    final alive = await sharedTestRunnerMarkerProcessAlive(marker);
-    if (!alive) return;
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
-}
-
-/// True while any process carries the workload marker.
-///
-/// Reads `/proc/<pid>/environ` on Linux and `ps -axww -E` on macOS, since
-/// Linux `ps` has no `-E`. Returns `true` (still alive) whenever the probe
-/// itself fails, because an unreadable process table can never prove
-/// containment is gone.
-Future<bool> sharedTestRunnerMarkerProcessAlive(
-  String marker, {
-  String variable = sharedTestRunnerRunMarkerVariable,
-}) async {
-  final token = '$variable=$marker';
-  try {
-    if (Platform.isLinux) {
-      return await _linuxMarkerProcessAlive(token);
-    }
-    final result = await Process.run('ps', [
-      '-axww',
-      '-E',
-      '-o',
-      'pid=,command=',
-    ]);
-    if (result.exitCode != 0) return true;
-    final listing = result.stdout.toString();
-    if (listing.trim().isEmpty) return true;
-    for (final line in listing.split('\n')) {
-      if (!line.contains(token)) continue;
-      final pidText = line.trim().split(RegExp(r'\s+')).first;
-      if (int.tryParse(pidText) == pid) continue;
-      return true;
-    }
-    return false;
-  } on Object {
-    return true;
-  }
-}
-
-Future<bool> _linuxMarkerProcessAlive(String token) async {
-  final proc = Directory('/proc');
-  if (!await proc.exists()) return true;
-  int? ownUid;
-  try {
-    ownUid = _linuxProcUid(File('/proc/self/status').readAsStringSync());
-  } on FileSystemException {
-    return true;
-  }
-  if (ownUid == null) return true;
-  final candidates = <int>[];
-  await for (final entity in proc.list(followLinks: false)) {
-    final entryPid = int.tryParse(p.basename(entity.path));
-    if (entryPid == null || entryPid == pid) continue;
-    String status;
-    try {
-      status = await File('/proc/$entryPid/status').readAsString();
-    } on FileSystemException catch (error) {
-      if (sharedTestRunnerProcEntryVanished(error)) continue;
-      throw error;
-    }
-    // Workload descendants inherit our uid; foreign-owned processes cannot
-    // carry our marker and are unreadable by design.
-    if (_linuxProcUid(status) != ownUid) continue;
-    candidates.add(entryPid);
-  }
-  return sharedTestRunnerProcMarkerProcessAlive(
-    token: token,
-    candidatePids: candidates,
-    ownPid: pid,
-    readEnviron: (entryPid) => File('/proc/$entryPid/environ').readAsBytes(),
-    reportDiagnostic: _reportSharedTestRunnerLinuxProbeFailure,
-  );
-}
-
-/// Parses the real uid from a `/proc/<pid>/status` document, or null if absent.
-int? _linuxProcUid(String status) {
-  for (final line in const LineSplitter().convert(status)) {
-    if (!line.startsWith('Uid:')) continue;
-    final fields = line
-        .substring(4)
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((field) => field.isNotEmpty);
-    if (fields.isEmpty) return null;
-    return int.tryParse(fields.first);
-  }
-  return null;
-}
-
-/// True only when an OS read failure proves the process entry is gone.
-bool sharedTestRunnerProcEntryVanished(FileSystemException error) {
-  final code = error.osError?.errorCode;
-  // ENOENT (2) on Linux/macOS and ESRCH (3) mean the PID vanished.
-  return code == 2 || code == 3;
-}
-
-/// Scans candidate PIDs for [token], failing closed on unreadable entries.
-///
-/// A vanished PID (ENOENT/ESRCH) contributes nothing; any other read failure
-/// reports the workload as alive and emits one diagnostic, so an unreadable
-/// process can never be mistaken for completion.
-Future<bool> sharedTestRunnerProcMarkerProcessAlive({
-  required String token,
-  required Iterable<int> candidatePids,
-  required int ownPid,
-  required Future<List<int>> Function(int entryPid) readEnviron,
-  void Function(String message)? reportDiagnostic,
-}) async {
-  for (final entryPid in candidatePids) {
-    if (entryPid == ownPid) continue;
-    List<int> environ;
-    try {
-      environ = await readEnviron(entryPid);
-    } on FileSystemException catch (error) {
-      if (sharedTestRunnerProcEntryVanished(error)) continue;
-      reportDiagnostic?.call(
-        'Shared test runner liveness probe could not read process $entryPid '
-        '(${error.osError?.errorCode ?? 'unknown'}); treating the workload as '
-        'alive.',
-      );
-      return true;
-    } on Object {
-      reportDiagnostic?.call(
-        'Shared test runner liveness probe could not read process $entryPid; '
-        'treating the workload as alive.',
-      );
-      return true;
-    }
-    if (sharedTestRunnerEnvironHasToken(environ, token)) return true;
-  }
-  return false;
-}
-
-/// Emits one bounded diagnostic when the Linux liveness probe fails closed.
-void _reportSharedTestRunnerLinuxProbeFailure(String message) {
-  stderr.writeln(message);
-}
-
-/// True when NUL-separated environment bytes contain the exact [token] entry.
-bool sharedTestRunnerEnvironHasToken(List<int> environ, String token) {
-  final decoded = utf8.decode(environ, allowMalformed: true);
-  return decoded.split('\u0000').contains(token);
 }
 
 /// Starts the detached holder process for [requestPath].

@@ -33,6 +33,7 @@ NotificationPresence _presence({
     deviceId: sessionId == null ? null : 'device-1',
     sessionId: sessionId,
     requestId: requestId,
+    atEnd: true,
   );
 }
 
@@ -103,6 +104,37 @@ void main() {
       );
 
       expect(decision.outcome, MobileForegroundOutcome.headsUp);
+    });
+
+    test('the owner answer overrides the presence-only ask match', () {
+      expect(
+        MobileForegroundPolicy.decide(
+          payload: _payload(),
+          presence: _presence(),
+          appInForeground: true,
+          seenByUser: false,
+        ).outcome,
+        MobileForegroundOutcome.headsUp,
+      );
+      expect(
+        MobileForegroundPolicy.decide(
+          payload: _payload(),
+          presence: _presence(visible: false),
+          appInForeground: true,
+          seenByUser: true,
+        ).outcome,
+        MobileForegroundOutcome.inAppOnly,
+      );
+    });
+
+    test('a scrolled-up conversation is not mirrored as seen to the native hook', () {
+      expect(
+        MobileForegroundPolicy.visibleSessionForNative(
+          const NotificationPresence(windowVisible: true, sessionId: 's1', atEnd: false),
+          appInForeground: true,
+        ),
+        isNull,
+      );
     });
 
     test('only the exact visible session is mirrored to the native hook', () {

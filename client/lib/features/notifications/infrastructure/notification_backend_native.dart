@@ -149,8 +149,8 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
   /// notification can only show the buttons its own payload offered; iOS
   /// registers one category per kind under the Client-owned identity, so a
   /// delivery that reaches a terminated app still resolves its action set.
-  /// Android is registered here too, because the launcher icon is fixed at the
-  /// same moment; the channels themselves are created after `initialize`
+  /// Android is registered here too, because `@drawable/ic_stat_sanad` is fixed
+  /// at the same moment; the channels themselves are created after `initialize`
   /// succeeds.
   @visibleForTesting
   static InitializationSettings buildSettings({

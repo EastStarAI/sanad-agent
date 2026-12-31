@@ -76,9 +76,35 @@ class ConversationTailFollow {
   double get smoothedTailGrowthPxPerSecond => _smoothedTailGrowthPxPerSecond;
 
   bool get isAtBottom {
-    if (!scrollController.hasClients) return true;
+    if (!scrollController.hasClients || scrollController.positions.length != 1) return true;
     final position = scrollController.position;
+    if (!position.hasContentDimensions) return true;
     return position.maxScrollExtent - position.pixels <= bottomFollowThreshold;
+  }
+
+  /// Tail state for seen reporting, or null until exactly one measured
+  /// timeline scroll position with content dimensions exists.
+  bool? measuredAtBottom(ScrollMetrics metrics) {
+    if (scrollController.positions.length != 1) return null;
+    final position = scrollController.position;
+    if (!position.hasContentDimensions || !position.hasPixels) return null;
+    if (!metrics.hasContentDimensions || !metrics.hasPixels) return null;
+    return metrics.maxScrollExtent - metrics.pixels <= bottomFollowThreshold;
+  }
+
+  /// Tail state for seen reporting from the timeline's own scroll notification.
+  bool? measuredAtBottomFromNotification(Notification notification) {
+    final ScrollMetrics metrics;
+    if (notification is ScrollNotification) {
+      if (notification.depth != 0) return null;
+      metrics = notification.metrics;
+    } else if (notification is ScrollMetricsNotification) {
+      if (notification.depth != 0) return null;
+      metrics = notification.metrics;
+    } else {
+      return null;
+    }
+    return measuredAtBottom(metrics);
   }
 
   bool reachedComposerBoundary({

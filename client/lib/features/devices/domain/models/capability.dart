@@ -92,6 +92,13 @@ class Capability {
   /// of guessing that the peer supports the query.
   final bool supportsStreamSequence;
 
+  /// This Agent evaluates Client `notification.item_seen` / `device_used`
+  /// reports and follows the notification policy (`notification_policy_v1`).
+  ///
+  /// Absent on older Agents: the Client then keeps the earlier notification
+  /// behavior and never sends a report the peer would ignore.
+  final bool supportsNotificationPolicy;
+
   /// This Agent serves `read_workspace_file` (`workspace_file_read_v1`).
   ///
   /// Absent on older daemons: the Client resolves one unsupported state and
@@ -153,6 +160,7 @@ class Capability {
     this.backgroundCapableTools = const {},
     this.supportsBackgroundTaskSource = false,
     this.supportsStreamSequence = false,
+    this.supportsNotificationPolicy = false,
     this.supportsWorkspaceFileRead = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
@@ -244,6 +252,7 @@ class Capability {
               0) >=
           1,
       supportsStreamSequence: _boolOrVersionedMap(caps['stream_sequence_v1']),
+      supportsNotificationPolicy: caps['notification_policy_v1'] == true,
       supportsWorkspaceFileRead: _boolOrVersionedMap(caps['workspace_file_read_v1']),
       supportsStop: _boolField(caps['supports_stop']),
       supportsWorkplace: _boolField(caps['supports_workplace']),
@@ -311,6 +320,7 @@ class Capability {
         _setEquals(other.backgroundCapableTools, backgroundCapableTools) &&
         other.supportsBackgroundTaskSource == supportsBackgroundTaskSource &&
         other.supportsStreamSequence == supportsStreamSequence &&
+        other.supportsNotificationPolicy == supportsNotificationPolicy &&
         other.supportsWorkspaceFileRead == supportsWorkspaceFileRead &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
@@ -362,6 +372,7 @@ class Capability {
     Object.hashAll(backgroundCapableTools),
     supportsBackgroundTaskSource,
     supportsStreamSequence,
+    supportsNotificationPolicy,
     supportsWorkspaceFileRead,
     supportsStop,
     supportsWorkplace,

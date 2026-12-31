@@ -326,7 +326,10 @@ abstract final class NotificationCopy {
       );
     }
     final title = _boundedTitle(sessionTitle) ?? template.titleFor(locale);
-    final body = _fillAsk(template.bodyFor(locale), ask);
+    final trimmedAsk = ask.trim();
+    final body = kind.isResult && trimmedAsk.isNotEmpty
+        ? trimmedAsk
+        : _fillAsk(template.bodyFor(locale), ask);
     return NotificationRenderedText(
       title: title,
       body: body,

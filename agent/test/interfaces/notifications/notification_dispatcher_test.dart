@@ -64,6 +64,7 @@ final class _Harness {
     bool Function(String sessionId, String requestId)? isRequestOpen,
   }) : notificationsOff = {...?notificationsOff} {
     presence = _Presence(attached);
+    profiles.register(clientInstanceId: _desktopInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: presence,
@@ -240,6 +241,30 @@ void main() {
 
       expect(harness.timers.started, hasLength(2));
       expect(harness.dispatcher.pendingCount, 2);
+    });
+
+    test('opening the conversation cancels a result but never an ask', () {
+      final harness = _Harness();
+      harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+      harness.dispatcher.onResultCreated(
+        result: _ask(requestId: 'result-1', kind: NotificationKind.completed),
+        origin: _Harness.origin,
+      );
+      expect(harness.timers.started, hasLength(2));
+
+      harness.dispatcher.onConversationOpened('session-1');
+
+      expect(harness.timers.started.first.cancelled, isFalse);
+      expect(harness.timers.started.last.cancelled, isTrue);
+      expect(harness.dispatcher.pendingCount, 1);
+      expect(harness.withdrawals, hasLength(1));
+      // The ask still escalates if nobody answers it.
+      harness.timers.fireAll();
+      expect(harness.dispatches, hasLength(3));
+      expect(
+        harness.notificationOf(harness.dispatches.last)['step'],
+        'escalation',
+      );
     });
 
     test('the origin step and the escalation keep one ask identity', () {

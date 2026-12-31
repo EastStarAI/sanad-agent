@@ -29,6 +29,7 @@ TestAdmissionLedger admissionLedger(
   DateTime Function()? now,
   TestAdmissionProcessProbe? probe,
   TestAdmissionEscapedWorkProbe? escapedWorkProbe,
+  Future<String?> Function(int pid)? processIdentity,
 }) => TestAdmissionLedger(
   root: TestAdmissionLedgerRoot(root.path),
   readCapacity: () => TestQueueSystemCapacity(
@@ -55,6 +56,7 @@ TestAdmissionLedger admissionLedger(
       probe ?? (target, {group = false}) => TestAdmissionProcessState.alive,
   escapedWorkProbe:
       escapedWorkProbe ?? (_) async => TestAdmissionProcessState.gone,
+  processIdentity: processIdentity ?? (_) async => null,
 );
 
 /// The run ids currently reserved in [admission]'s ledger.
