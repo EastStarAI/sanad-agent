@@ -470,7 +470,9 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
         if (_showTranscription) ...[
           AddProviderGroupLabel(l10n.addProviderUseNowQuestion),
           AddProviderCard(
-            children: [_transcriptionRow(l10n, transcriptionTask, saving: saving)],
+            children: [
+              _transcriptionRow(l10n, transcriptionTask, saving: saving || !_declaresChat),
+            ],
           ),
         ],
       ],

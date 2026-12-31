@@ -502,7 +502,10 @@ provider is bound to a transcription wire — beside the chat row for Groq.
 A transcription-only provider (Deepgram, task 1277: listed as
 “Transcription while you speak”, connected by API key, last step with no
 chat model) shows only that transcription row, and its Done changes
-nothing. Its Manage page shows no Chat switch, no default model and no
+nothing. If the key check cannot reach the provider or the provider is
+unavailable, the last step explains the failure and offers a retry. Use
+stays disabled until the key check succeeds. Its Manage page shows no Chat
+switch, no default model and no
 auto-failover switch; the key editor, Test and Delete remain.
 The default is never set at create, not even on an empty chat slot: a pressed
 Use changes only that task and commits the provider (closing afterwards keeps

@@ -883,6 +883,29 @@ void main() {
     expect(fake.removedIds, isEmpty);
   });
 
+  testWidgets('offline chat provider keeps the model recovery path', (tester) async {
+    final fake = _AddFakeClient()
+      ..testFailure = {'kind': 'network', 'definitive': false}
+      ..modelListUnavailable = true;
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'openrouter');
+    await tester.enterText(
+      find.byKey(const Key('add_provider_api_key_field')),
+      'plain words key',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+
+    expect(find.text('The server did not send its model list.'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_manual_model_field')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_use_transcription')), findsNothing);
+
+    fake.modelListUnavailable = false;
+    await _tap(tester, find.byKey(const Key('add_provider_reload_models')));
+    expect(find.byKey(const Key('add_provider_done_model_row')), findsOneWidget);
+    expect(fake.testCalls, 1);
+    expect(fake.removedIds, isEmpty);
+  });
+
   testWidgets('model list failure keeps typed name, reload recovers', (tester) async {
     final fake = _AddFakeClient()..modelListUnavailable = true;
     await _openSheet(tester, fake: fake);
@@ -1625,6 +1648,8 @@ void main() {
         expect(find.byKey(const Key('add_provider_done_chat_row')), findsNothing);
         expect(find.byKey(const Key('add_provider_done_transcription_row')), findsOneWidget);
         expect(find.byKey(const Key('add_provider_reload_models')), findsOneWidget);
+        final use = find.byKey(const Key('add_provider_use_transcription'));
+        expect(tester.widget<OutlinedButton>(use).onPressed, isNull);
         expect(sent, isEmpty);
 
         fake.testFailure = null;
