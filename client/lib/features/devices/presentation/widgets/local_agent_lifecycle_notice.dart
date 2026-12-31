@@ -143,13 +143,7 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
           tooltipMessage: tooltip,
           action: IconButton(
             key: const Key('sidebar_local_agent_update_retry_button'),
-            tooltip: tooltip,
             onPressed: busy ? null : _retryUpdate,
-            style: IconButton.styleFrom(
-              minimumSize: const Size(28, 28),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.all(4),
-            ),
             iconSize: 16,
             icon: busy
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
@@ -181,29 +175,44 @@ class CompactNoticeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Desktop windows keep the selector-height 28px target; phone-width
+    // windows get the standard 44px minimum tap target (the row grows
+    // there, never on desktop).
+    final compactTarget = MediaQuery.sizeOf(context).width >= 600;
     return Tooltip(
       message: tooltipMessage,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
-        ),
-        child: Row(
-          children: [
-            icon,
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 11, height: 1.35),
-              ),
+      child: Theme(
+        data: theme.copyWith(
+          iconButtonTheme: IconButtonThemeData(
+            style: IconButton.styleFrom(
+              minimumSize: Size(compactTarget ? 28 : 44, compactTarget ? 28 : 44),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.all(4),
             ),
-            action,
-          ],
+          ),
+        ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+          ),
+          child: Row(
+            children: [
+              icon,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 11, height: 1.35),
+                ),
+              ),
+              action,
+            ],
+          ),
         ),
       ),
     );
@@ -226,8 +235,9 @@ ReleaseVersion? _tryParseReleaseVersion(String? value) {
 /// reconnect uses) and parses older than the Client version, and no
 /// higher-priority notice owns the slot: the failed-local-update notice and
 /// the connection (stale-error) banner both win. Its button runs the shared
-/// [DeviceAgentUpdateFlow]; the notice leaves when the new version reports.
-class OldAgentVersionNotice extends StatefulWidget {
+/// [DeviceAgentUpdateFlow], which owns the per-device run state this notice
+/// only listens to; the notice leaves when the new version reports.
+class OldAgentVersionNotice extends StatelessWidget {
   const OldAgentVersionNotice({
     super.key,
     required this.device,
@@ -243,48 +253,41 @@ class OldAgentVersionNotice extends StatefulWidget {
   /// The connection banner is showing for this device.
   final bool hasStaleError;
 
-  @override
-  State<OldAgentVersionNotice> createState() => _OldAgentVersionNoticeState();
-}
-
-class _OldAgentVersionNoticeState extends State<OldAgentVersionNotice> {
-  bool _updating = false;
-
-  Future<void> _runUpdate() async {
-    final flow = widget.updateFlow;
-    if (flow == null || _updating || DeviceAgentUpdateFlow.isRunningFor(widget.device.id)) return;
-    setState(() => _updating = true);
-    try {
-      await flow.update(
-        context: context,
-        device: widget.device,
-        inventory: context.read<DeviceCubit>().agentRepository,
-      );
-    } finally {
-      if (mounted) setState(() => _updating = false);
-    }
+  void _runUpdate(BuildContext context) {
+    final flow = updateFlow;
+    if (flow == null || flow.isRunningFor(device.id)) return;
+    unawaited(
+      flow.update(context: context, device: device, inventory: context.read<DeviceCubit>().agentRepository),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final coordinator = widget.coordinator;
-    if (!widget.device.isOnline || widget.hasStaleError || coordinator == null) {
+    final coordinator = this.coordinator;
+    if (!device.isOnline || hasStaleError || coordinator == null) {
       return const SizedBox.shrink();
     }
+    final flow = updateFlow;
     return StreamBuilder<void>(
       stream: coordinator.changes,
       builder: (context, _) {
         // The failed-local-update notice wins over this one.
-        if (coordinator.isLocalCandidate(widget.device) && (coordinator.localAgentLifecycle?.isFailedUpdate ?? false)) {
+        if (coordinator.isLocalCandidate(device) && (coordinator.localAgentLifecycle?.isFailedUpdate ?? false)) {
           return const SizedBox.shrink();
         }
-        if (DeviceAgentUpdateFlow.isSourceManagedDevice(widget.device.id)) {
+        // The coordinator already knows the local Agent is source-managed,
+        // or an update check answered source-managed for this device.
+        if (coordinator.isLocalCandidate(device) &&
+            coordinator.localAgentLifecycle?.status == AgentLifecycleStatus.sourceManaged) {
+          return const SizedBox.shrink();
+        }
+        if (flow != null && flow.isSourceManagedDevice(device.id)) {
           return const SizedBox.shrink();
         }
         return BlocSelector<DeviceCapabilitiesCubit, DeviceCapabilitiesState, String?>(
-          selector: (state) => state.getForAgent(widget.device.id).agentVersion,
+          selector: (state) => state.getForAgent(device.id).agentVersion,
           builder: (context, capabilityVersion) {
-            final metadataVersion = widget.device.metadata?['version']?.toString().trim();
+            final metadataVersion = device.metadata?['version']?.toString().trim();
             final versionText = (metadataVersion != null && metadataVersion.isNotEmpty)
                 ? metadataVersion
                 : capabilityVersion;
@@ -297,8 +300,7 @@ class _OldAgentVersionNoticeState extends State<OldAgentVersionNotice> {
             final l10n = AppLocalizations.of(context)!;
             final tooltip =
                 '${l10n.agentVersionOlderThanClient(versionText!.trim(), coordinator.expectedVersion)} ${l10n.pressToUpdateAgent}';
-            final busy = _updating || DeviceAgentUpdateFlow.isRunningFor(widget.device.id);
-            return Padding(
+            Widget row(BuildContext rowContext, bool busy) => Padding(
               key: const Key('sidebar_old_agent_version_notice'),
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
               child: Semantics(
@@ -311,13 +313,7 @@ class _OldAgentVersionNoticeState extends State<OldAgentVersionNotice> {
                   tooltipMessage: tooltip,
                   action: IconButton(
                     key: const Key('sidebar_old_agent_update_button'),
-                    tooltip: tooltip,
-                    onPressed: busy ? null : _runUpdate,
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(28, 28),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.all(4),
-                    ),
+                    onPressed: busy || flow == null ? null : () => _runUpdate(rowContext),
                     iconSize: 16,
                     icon: busy
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
@@ -325,6 +321,11 @@ class _OldAgentVersionNoticeState extends State<OldAgentVersionNotice> {
                   ),
                 ),
               ),
+            );
+            if (flow == null) return row(context, false);
+            return ListenableBuilder(
+              listenable: flow,
+              builder: (context, _) => row(context, flow.isRunningFor(device.id)),
             );
           },
         );

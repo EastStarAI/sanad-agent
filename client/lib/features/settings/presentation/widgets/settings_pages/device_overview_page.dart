@@ -55,10 +55,12 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
   String? _runtimeStatus;
   bool _saving = false;
   bool _runtimeBusy = false;
+  DeviceAgentUpdateOutcome? _syncedOutcome;
 
   @override
   void initState() {
     super.initState();
+    _updateFlow.addListener(_onFlowChanged);
     unawaited(_load());
   }
 
@@ -68,14 +70,42 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     if (oldWidget.device.id != widget.device.id) {
       _updateCheck = null;
       _runtimeStatus = null;
+      _syncedOutcome = null;
       unawaited(_load());
     }
   }
 
   @override
   void dispose() {
+    _updateFlow.removeListener(_onFlowChanged);
     _serperKeyController.dispose();
     super.dispose();
+  }
+
+  /// The shared flow owns update runs; this page only listens. A finished
+  /// outcome is applied once, and only ever for the device presented here.
+  void _onFlowChanged() {
+    if (!mounted) return;
+    final outcome = _updateFlow.lastOutcomeFor(widget.device.id);
+    if (outcome != null && !identical(outcome, _syncedOutcome)) {
+      _syncedOutcome = outcome;
+      setState(() => _applyOutcome(outcome));
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _applyOutcome(DeviceAgentUpdateOutcome outcome) {
+    if (outcome.deviceId != widget.device.id) return;
+    if (outcome.appliedVersion != null) {
+      _updateCheck = null;
+      _runtimeStatus = 'Updated to ${outcome.appliedVersion}.';
+    } else if (outcome.check != null) {
+      _updateCheck = outcome.check;
+      _runtimeStatus = _checkStatusLabel(outcome.check!);
+    } else {
+      _runtimeStatus = null;
+    }
   }
 
   Future<void> _load() async {
@@ -90,7 +120,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
   }
 
   Future<void> _checkForAgentUpdates() async {
-    if (_runtimeBusy || !widget.device.isOnline) return;
+    if (_runtimeBusy || _updateFlow.isRunningFor(widget.device.id) || !widget.device.isOnline) return;
     setState(() {
       _runtimeBusy = true;
       _runtimeStatus = AppLocalizations.of(context)!.checkingForUpdates;
@@ -114,39 +144,19 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
   }
 
   Future<void> _applyAgentUpdate() async {
-    if (_runtimeBusy || !widget.device.isOnline) return;
+    if (_runtimeBusy || _updateFlow.isRunningFor(widget.device.id) || !widget.device.isOnline) return;
     final originDeviceId = widget.device.id;
-    setState(() => _runtimeBusy = true);
-    try {
-      final outcome = await _updateFlow.update(
-        context: context,
-        device: widget.device,
-        inventory: context.read<DeviceCubit>().agentRepository,
-        knownCheck: _updateCheck,
-        onPhase: (phase) {
-          if (!mounted || widget.device.id != originDeviceId) return;
-          setState(
-            () => _runtimeStatus = phase == DeviceAgentUpdatePhase.checking
-                ? AppLocalizations.of(context)!.checkingForUpdates
-                : 'Applying update…',
-          );
-        },
-      );
-      if (!mounted || widget.device.id != originDeviceId) return;
-      setState(() {
-        if (outcome.appliedVersion != null) {
-          _updateCheck = null;
-          _runtimeStatus = 'Updated to ${outcome.appliedVersion}.';
-        } else if (outcome.check != null) {
-          _updateCheck = outcome.check;
-          _runtimeStatus = _checkStatusLabel(outcome.check!);
-        } else {
-          _runtimeStatus = null;
-        }
-      });
-    } finally {
-      if (mounted) setState(() => _runtimeBusy = false);
-    }
+    setState(() => _error = null);
+    final outcome = await _updateFlow.update(
+      context: context,
+      device: widget.device,
+      inventory: context.read<DeviceCubit>().agentRepository,
+      knownCheck: _updateCheck,
+    );
+    if (!mounted || outcome.deviceId != originDeviceId || widget.device.id != originDeviceId) return;
+    if (identical(outcome, _syncedOutcome)) return;
+    _syncedOutcome = outcome;
+    setState(() => _applyOutcome(outcome));
   }
 
   Future<void> _restartRemoteAgent() async {
@@ -239,6 +249,17 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     final l10n = AppLocalizations.of(context)!;
     final settings = _settings;
     final route = _coordinator.resolve(widget.device).scope;
+    final updateBusy = _updateFlow.isRunningFor(widget.device.id);
+    final updatePhase = _updateFlow.phaseFor(widget.device.id);
+    final statusText =
+        _runtimeStatus ??
+        (updateBusy
+            ? updatePhase == DeviceAgentUpdatePhase.applying
+                  ? 'Applying update…'
+                  : updatePhase == DeviceAgentUpdatePhase.checking
+                  ? l10n.checkingForUpdates
+                  : null
+            : null);
     return PageFrame(
       title: widget.device.name,
       subtitle: l10n.deviceOverviewSubtitle,
@@ -298,12 +319,12 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   value: route == ConnectionScope.local ? l10n.deviceRouteLocal : l10n.deviceRouteCloud,
                 ),
                 if (route == ConnectionScope.local) LocalAgentLifecycleNotice(coordinator: _coordinator),
-                if (_runtimeStatus != null) ...[
+                if (statusText != null) ...[
                   const SizedBox(height: 8),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      _runtimeStatus!,
+                      statusText,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -316,19 +337,19 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   children: [
                     OutlinedButton.icon(
                       key: const Key('device_check_updates_button'),
-                      onPressed: !widget.device.isOnline || _runtimeBusy ? null : _checkForAgentUpdates,
+                      onPressed: !widget.device.isOnline || _runtimeBusy || updateBusy ? null : _checkForAgentUpdates,
                       icon: const Icon(Icons.system_update_alt),
                       label: Text(l10n.deviceCheckForUpdates),
                     ),
                     OutlinedButton.icon(
                       key: const Key('device_apply_update_button'),
-                      onPressed: !widget.device.isOnline || _runtimeBusy ? null : _applyAgentUpdate,
+                      onPressed: !widget.device.isOnline || _runtimeBusy || updateBusy ? null : _applyAgentUpdate,
                       icon: const Icon(Icons.upgrade),
                       label: Text(l10n.deviceUpdateTitle),
                     ),
                     OutlinedButton.icon(
                       key: const Key('device_restart_agent_button'),
-                      onPressed: !widget.device.isOnline || _runtimeBusy ? null : _restartRemoteAgent,
+                      onPressed: !widget.device.isOnline || _runtimeBusy || updateBusy ? null : _restartRemoteAgent,
                       icon: const Icon(Icons.restart_alt),
                       label: Text(l10n.deviceRestartAgent),
                     ),

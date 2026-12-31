@@ -100,7 +100,9 @@ hover/long-press tooltip names both versions plus **press to update the
 Agent**; the icon button runs the shared `DeviceAgentUpdateFlow` — the same
 check, confirmation dialog, apply, and reconnect wait as the device overview
 page (`_checkForAgentUpdates`/`_applyAgentUpdate` delegate to it) — one run
-at a time per device, with nothing applied before the dialog is confirmed.
+at a time per device (two devices may update concurrently), the flow owns
+the per-device run state and both surfaces only listen, with nothing
+applied before the dialog is confirmed.
 The row stays while an apply fails and leaves once the new version is
 reported.
 
