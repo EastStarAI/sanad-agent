@@ -87,6 +87,7 @@ class DeviceSettingsService {
       'cloud_connection_enabled',
       'computer_use_enabled',
       'web_search_provider',
+      'image_generation_provider',
       'serper_api_key',
       'provider_auto_failover_enabled',
       'dictation_enabled',
@@ -143,6 +144,19 @@ class DeviceSettingsService {
         throw const FormatException('serper_api_key must be a string.');
       }
       updates['SERPER_API_KEY'] = apiKey.trim();
+    }
+    if (changes.containsKey('image_generation_provider')) {
+      requireWritable(
+        'Image generation provider',
+        'IMAGE_GENERATION_PROVIDER',
+      );
+      final provider = changes['image_generation_provider'];
+      if (provider is! String) {
+        throw const FormatException(
+          'image_generation_provider must be a provider instance id.',
+        );
+      }
+      updates['IMAGE_GENERATION_PROVIDER'] = provider.trim();
     }
     if (changes.containsKey('provider_auto_failover_enabled')) {
       requireWritable('Provider Auto Failover', 'PROVIDER_AUTO_FAILOVER');

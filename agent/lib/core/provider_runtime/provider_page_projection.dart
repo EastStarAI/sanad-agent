@@ -1,3 +1,4 @@
+import 'image_generation/image_generation_provider.dart';
 import 'local_provider_routes.dart';
 import 'provider_abilities.dart';
 import 'provider_ability_service.dart';
@@ -23,6 +24,7 @@ class ProviderPageProjection {
     Map<String, ({String? accountLabel, String? accountName})>
     accountIdentities = const {},
     SerperSearchKey? serperKey,
+    ImageGenerationProviderSelection? imageGeneration,
   }) : _repository = repository,
        _abilities = abilities,
        _config = config,
@@ -30,7 +32,8 @@ class ProviderPageProjection {
        _instances = instances,
        _abilityStates = abilityStates,
        _accountIdentities = accountIdentities,
-       _serperKey = serperKey;
+       _serperKey = serperKey,
+       _imageGeneration = imageGeneration;
 
   final ProviderInstanceRepository _repository;
   final ProviderAbilityService _abilities;
@@ -48,6 +51,10 @@ class ProviderPageProjection {
   /// Plan 746d: which Serper key search uses; without it only the `.env` key
   /// and the process override are known.
   final SerperSearchKey? _serperKey;
+
+  /// Which connection serves image generation; absent leaves the row as the
+  /// pre-selection not-ready placeholders.
+  final ImageGenerationProviderSelection? _imageGeneration;
   late final _serper = _serperKey?.resolve();
   bool get _hasSerperKey =>
       (_serper?.key ?? _config?.serperApiKey ?? '').isNotEmpty;
@@ -92,11 +99,7 @@ class ProviderPageProjection {
         'executable': false,
       },
       _searchTask(),
-      {
-        'ability': ProviderAbility.imageGeneration.wireName,
-        'state': 'not_ready',
-        'executable': false,
-      },
+      _imageGenerationTask(),
       const {'ability': 'realtime', 'state': 'not_ready', 'executable': false},
       ..._decisionsTask(instances, statesById),
     ];
@@ -240,6 +243,44 @@ class ProviderPageProjection {
       'search_provider': provider,
       'has_key': _hasSerperKey,
       'place': ProviderPlace.cloud.wireName,
+    };
+  }
+
+  Map<String, dynamic> _imageGenerationTask() {
+    final selection = _imageGeneration;
+    if (selection == null) {
+      return {
+        'ability': ProviderAbility.imageGeneration.wireName,
+        'state': 'not_ready',
+        'executable': false,
+      };
+    }
+    final choice = selection.resolve();
+    if (choice != null && choice.ready) {
+      return {
+        'ability': ProviderAbility.imageGeneration.wireName,
+        'state': 'chosen',
+        'executable': true,
+        'provider_instance_id': choice.instance.id,
+        'provider_name': choice.instance.displayName,
+        'place': placeOf(choice.instance),
+        'model': choice.model,
+      };
+    }
+    if (selection.hasStoredChoice) {
+      return {
+        'ability': ProviderAbility.imageGeneration.wireName,
+        'state': 'not_ready',
+        'executable': true,
+        if (choice != null) 'provider_instance_id': choice.instance.id,
+        if (choice != null) 'provider_name': choice.instance.displayName,
+        'place': ProviderPlace.cloud.wireName,
+      };
+    }
+    return {
+      'ability': ProviderAbility.imageGeneration.wireName,
+      'state': 'not_chosen',
+      'executable': true,
     };
   }
 

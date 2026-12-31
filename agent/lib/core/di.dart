@@ -102,7 +102,7 @@ import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
-import 'package:sanad_agent/core/provider_runtime/image_generation/codex_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_provider.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
@@ -910,8 +910,9 @@ void setupDI() {
       webFetchService: getIt<WebFetchService>(),
       workspacePolicyStore: getIt<WorkspacePolicyStore>(),
       toolResultMediaStore: getIt<ToolResultMediaStore>(),
-      imageGenerationBindingResolver: () => resolveCodexImageGenerationBinding(
+      imageGenerationBindingResolver: () => resolveImageGenerationBinding(
         trialEnabled: getIt<Config>().imageGenerationTrial,
+        config: getIt<Config>(),
         instances: getIt<ProviderInstanceRepository>(),
         credentials: getIt<ProviderCredentialService>(),
       ),
