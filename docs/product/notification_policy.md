@@ -76,6 +76,11 @@ disconnects, the user counts as having left.
   block), the fixed "reply ready" text is used.
 - **One entry per item per device.** A phone can receive one item by two routes (the open
   connection and the push service); both must carry the same identity so the system shows one.
+- **Before the first alert:** the Agent silently asks each connected policy-capable Client
+  whether the item is on screen, waiting at most **1 second** alongside the title wait; the
+  first "seen" answer stops the alert and the question itself displays nothing. The check is
+  needed because a dispatch alone was what let a watching device report seen, so the phone
+  could ring before the desktop answered.
 
 ## 6. Cases
 
@@ -116,6 +121,8 @@ disconnects, the user counts as having left.
 - A user who sends and leaves the desktop at once is still counted as present for up to a
   minute; a reply that ends within it is treated as seen.
 - Sitting down at another device without using Sanad there is invisible to Sanad.
+- An Agent restart between the first alert and the 90-second step loses that pending step;
+  the other devices are not reminded until a new item is raised.
 
 ## 9. Constants
 
@@ -124,6 +131,7 @@ disconnects, the user counts as having left.
 | Presence proof on desktop and web | 1 minute |
 | Step to the other devices | 90 seconds |
 | Longest wait for a generated title | 3 seconds |
+| Longest wait for a visibility answer before the first alert | 1 second |
 
 ## 10. Boundaries
 

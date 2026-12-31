@@ -17,11 +17,11 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 ## Gates
 
 ### G1 — Agent policy
-- [x] One shared constants owner for section 9 values (presence proof 1 min, escalation 90 s, title wait 3 s) — `notification_policy_constants.dart`.
+- [x] One shared constants owner for section 9 values (presence proof 1 min, escalation 90 s, title wait 3 s, pre-alert visibility wait 1 s) — `notification_policy_constants.dart`.
 - [x] Dispatcher selects last-used device first, holds the 90 s escalation, delivers immediately to all when the first device is detached or unknown, and accepts per-item seen / no-longer-seen reports behind an additive capability — `notification_dispatcher.dart`, `notification_policy.dart`, `notification_policy_v1`.
 - [x] Result items end by seen; asks hold the timer when seen, and leaving or seen-device disconnect restarts the normal path; ask ends by answer, cancel or expire.
-- [x] Result title waits at most 3 s then uses the available title, reads a fresh title at the 90 s step, and result body is the first readable sentence (bounded, fallback fixed copy); no new user-visible text — `notification_reply_excerpt.dart`, `notification_copy.dart`, `work_notification_producer.dart`.
-- [x] Red-first and table-driven Agent tests cover section 6; focused tests pass — `notification_policy_cases_test.dart` (23 tests), 168 notification tests and 44 protocol tests pass; analyzer clean.
+- [x] Result title waits at most 3 s then uses the available title, reads a fresh title at the 90 s step, and result body is the first readable sentence (secrets redacted before sentence splitting, bounded, fallback fixed copy); no new user-visible text — `notification_reply_excerpt.dart`, `notification_copy.dart`, `work_notification_producer.dart`.
+- [x] Red-first and table-driven Agent tests cover section 6; focused tests pass — `notification_policy_cases_test.dart` (33 tests), `notification_policy_section6_test.dart` (9 rows), visibility probe tests, notification suites pass; analyzer clean.
 
 ### G2 — Client owner
 - [x] One Client owner evaluates seeing an item from window/lifecycle, end-of-list (`conversation_tail_follow.dart` `isAtBottom`) or visible ask card, and last interaction (1 min proof), continuously with an injected clock — `notification_seen_owner.dart`.
@@ -38,6 +38,13 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 - [x] Additive capability-gated fields/commands; an older Client or Agent keeps section 10 behavior without showing an error.
 - [x] Protocol §7, `mobile_push_delivery.md`, feature `AGENTS.md`, `settings_hub.md` and policy links/Status updated; both analyzers, focused tests and both guard suites pass.
 
+### Round 2 review fixes
+- [x] Hover counts as desktop interaction; explicit open/send always report device used; passive interaction reports again after another device's last-used handoff (`notification_interaction_reporter.dart`, `notification_seen_owner.dart`, `notification_dispatcher.dart`).
+- [x] Legacy `conversation_opened` and user-message admission apply only to known older peers (`socket_conversation_client.dart`, `session_query_handler.dart`, `gateway_manager.dart`).
+- [x] Silent pre-alert visibility question to connected policy-capable Clients (1 s alongside title wait), first seen stops the alert, Client displays nothing (`notification_dispatcher.dart`, `notification_service.dart`, `notification_visibility_query.dart`).
+- [x] Temporary seen withdrawal keeps ask identity reusable; seen set resumes only when last seeing device leaves/disconnects; timeline end starts unknown and unsent seen reports retry once when ready (`notification_seen_owner.dart`, `notification_policy_reporter.dart`).
+- [x] Unknown/unreported origin fans out immediately while known older origin keeps origin-first; secrets redact before sentence split and underscore identifiers survive emphasis stripping (`notification_dispatcher.dart`, `notification_reply_excerpt.dart`).
+
 ## Acceptance Criteria
 
 - [x] Each policy table row in section 6 has one table-driven test per side.
@@ -48,4 +55,4 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 ## Definition of Done
 
 - [x] G1–G4 implemented and committed locally; analyzers, focused tests, guards and plan checks green.
-- [x] Policy text unchanged except Status and links; docs match the shipped behavior.
+- [x] Policy text unchanged except Status and links plus the requested round-2 visibility constant/reason and restart known-limit line; docs match the shipped behavior.

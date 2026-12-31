@@ -44,14 +44,20 @@ This contract applies to `client/lib/features/notifications/`.
   is in front (open, window visible, lifecycle resumed), the item is on screen
   (conversation end at bottom, or visible ask card), and on desktop/web the user
   interacted with Sanad within the last minute; on a phone the first two are
-  enough. It is evaluated continuously with an injected clock/timer, not only on
+  enough. The timeline end starts unknown (`atEnd == null`) until the timeline
+  reports its real scroll position, so an unreported surface never counts as
+  seen. It is evaluated continuously with an injected clock/timer, not only on
   arrival. A result ends when seen; an ask seen holds silently while still seen
-  and resumes the normal path when the user leaves or the seen device
-  disconnects. `NotificationPolicyReporter` reports only `seen: true` /
+  and resumes the normal path when the user leaves or the last seeing device
+  disconnects. Explicit use (opening a conversation, sending a message, or a
+  notification tap) always reports device used; passive interaction stays
+  throttled but reports again after another device's coarse `last_used`
+  handoff. `NotificationPolicyReporter` reports only `seen: true` /
   `seen: false` changes and last-used device to the owning Agent, only after it
   advertises `notification_policy_v1`, never raw pointer/scroll/key activity;
-  an older Agent receives nothing and keeps the earlier behavior without an
-  error.
+  an unsent `seen: true` is retried once when transport and capability become
+  ready if the item is still seen, and an older Agent receives nothing and keeps
+  the earlier behavior without an error.
 - `NotificationService` owns the single path both transports feed. It dedupes by
   canonical `event_id` through a private `EventDeduplicator` called without a
   payload fingerprint: the transport-shared instance keys on `event_id` plus a
@@ -63,7 +69,11 @@ This contract applies to `client/lib/features/notifications/`.
   two route copies of a shown step still collapse to one; a late copy of a
   retired ask cannot ring, a newer ask keeps its own identity and stays
   eligible, and the durable ask record is the same claim across a restart on
-  every platform. It also drops a dispatch the Agent
+  every platform. A temporary `notification.withdraw` with reason `seen` is
+  not a retirement: its identity and seen record are forgotten so the Agent's
+  resumed dispatch can display again. A silent `notification.visibility_check`
+  is answered through the owner without displaying anything, and the Client
+  never shows the query. It also drops a dispatch the Agent
   addressed to another Client instance (`NotificationPayload.isAddressedTo`);
   an unreadable, absent, or unknown target is kept so an older Agent never
   loses a notification. A one-shot `escalation` or `immediate` step bypasses the
