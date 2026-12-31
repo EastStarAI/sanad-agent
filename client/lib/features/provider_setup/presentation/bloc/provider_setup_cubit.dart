@@ -39,6 +39,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       emit: emit,
       clearDraft: _clearDraft,
       nextSnapshotGeneration: () => ++_snapshotGeneration,
+      stopPolling: _stopPolling,
+      invalidateModelSelection: _modelSelection.invalidate,
     );
     _instanceOps = ProviderInstanceOperations(
       client: _client,
@@ -115,6 +117,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     }
   }
 
+  void rememberTypedDisplayName(String name) => _attempts.rememberTypedName(name);
+
   /// Renames the provisional instance after a typed display-name edit in the
   /// add flow. Failure keeps the agent's previous name and stays silent.
   Future<void> renameSelectedInstance(String displayName) async {
@@ -174,53 +178,11 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     }
   }
 
-  Future<bool> checkReadiness() async {
-    try {
-      final readiness = await _client.runtimeCheck(agent: agent);
-      emit(state.copyWith(readiness: readiness));
-      return readiness.runtimeReady;
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> checkReadiness() => _snapshot.checkReadiness();
 
-  void backToInstances() {
-    _stopPolling();
-    _modelSelection.invalidate();
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.instancesList,
-        selectedTemplate: null,
-        selectedInstance: null,
-        modelOptions: null,
-        selectedModel: null,
-        authSession: null,
-        authPollStatus: null,
-        testResult: null,
-        error: null,
-      ),
-    );
-  }
+  void backToInstances() => _snapshot.backToInstances();
 
-  void backToPicker() {
-    _stopPolling();
-    _modelSelection.invalidate();
-    _clearDraft();
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.picker,
-        selectedTemplate: null,
-        selectedInstance: null,
-        provisionalInstanceId: null,
-        modelOptions: null,
-        selectedModel: null,
-        authSession: null,
-        authPollStatus: null,
-        testResult: null,
-        error: null,
-      ),
-    );
-  }
+  void backToPicker() => _snapshot.backToPicker();
 
   /// Cancels a pending auth session, if any. One owner for the three flows that
   /// leave an authenticated step.
@@ -244,21 +206,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     await load();
   }
 
-  Future<void> backToProviderDetails() async {
-    _stopPolling();
-    _modelSelection.invalidate();
-    await _cancelAuthSessionIfAny();
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.instanceForm,
-        modelOptions: null,
-        selectedModel: null,
-        authSession: null,
-        authPollStatus: null,
-        error: null,
-      ),
-    );
-  }
+  Future<void> backToProviderDetails() => _snapshot.backToProviderDetails();
 
   Future<void> discardProvisionalSetup() async {
     _stopPolling();
@@ -537,12 +485,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       );
 
       if (!wasEditingExisting && authMethod == 'api_key' && newApiKey?.trim().isNotEmpty == true) {
-        await _client.updateCredential(
-          providerInstanceId: instance.id,
-          action: 'replace',
-          apiKey: newApiKey!.trim(),
-          agent: agent,
-        );
+        await _writeCredential(instance, 'replace', newApiKey!.trim());
         if (!_attempts.isCurrentFor(token)) return;
         // A new instance may not reach model selection with a rejected key
         // (issue 339): the canonical verification runs first, and a failure
@@ -560,11 +503,10 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
       // Existing credentials change only after an explicit edit action.
       if (wasEditingExisting && credentialAction != null && credentialAction != 'keep') {
-        await _client.updateCredential(
-          providerInstanceId: instance.id,
-          action: credentialAction,
-          apiKey: credentialAction == 'replace' ? newApiKey : null,
-          agent: agent,
+        await _writeCredential(
+          instance,
+          credentialAction,
+          credentialAction == 'replace' ? newApiKey : null,
         );
         // Replacing a credential invalidates the model verification associated
         // with the previous credential revision. Complete the canonical
@@ -660,6 +602,27 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     }
   }
 
+  /// Runs one credential write tracked by the attempt owner, so cleanup can
+  /// order the draft's deletion strictly after this exact write returns.
+  Future<void> _writeCredential(
+    ProviderInstanceDto instance,
+    String action,
+    String? apiKey,
+  ) async {
+    final write = _client.updateCredential(
+      providerInstanceId: instance.id,
+      action: action,
+      apiKey: apiKey,
+      agent: agent,
+    );
+    _attempts.trackCredentialWrite(instance.id, write);
+    try {
+      await write;
+    } finally {
+      _attempts.clearCredentialWrite(instance.id, write);
+    }
+  }
+
   /// Deletes one provisional instance. A failure is recorded and published
   /// ([ProviderSetupState.provisionalDeleteFailed]) instead of swallowed, and
   /// the entry stays in place for a retry.
@@ -704,6 +667,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   /// inert), then removes its provisional instance and pending sign-in
   /// session. Returns false when the delete failed; the entry is kept.
   Future<bool> cleanupProvisional() async {
+    final token = _attempts.capture();
     _attempts.end();
     _stopPolling();
     _modelSelection.invalidate();
@@ -711,7 +675,14 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     final id = state.provisionalInstanceId ?? _attempts.provisionalId;
     var ok = true;
     if (id != null && !_attempts.isCommitted) {
-      ok = await _removeProvisionalAttempt(id);
+      final write = _attempts.credentialWriteFor(id);
+      if (write != null) {
+        // Navigation already ended above and the caller leaves at once; the
+        // delete itself is sent only after this draft's write returns.
+        unawaited(_deleteAfterCredentialWrite(id, write, token));
+      } else {
+        ok = await _removeProvisionalAttempt(id);
+      }
     }
     if (isClosed) return ok;
     if (!ok) {
@@ -731,6 +702,17 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       ),
     );
     return true;
+  }
+
+  Future<void> _deleteAfterCredentialWrite(
+    String instanceId,
+    Future<Object?> write,
+    int? token,
+  ) async {
+    try {
+      await write;
+    } catch (_) {}
+    if (!isClosed) await _removeProvisionalAttempt(instanceId, token: token);
   }
 
   /// Plan 746c: makes [instanceId] the chat default from the done step. A
@@ -924,11 +906,22 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         _stopPolling();
         final instance = state.selectedInstance;
         if (instance != null) {
-          final refreshed = await _client.updateInstance(
+          var refreshed = await _client.updateInstance(
             providerInstanceId: instance.id,
             agent: agent,
           );
           if (isClosed || state.authSession?.sessionId != sessionId || !_attempts.isCurrentFor(token)) return;
+          final typedName = _attempts.typedDisplayName?.trim();
+          if (typedName != null && typedName.isNotEmpty && typedName != refreshed.displayName) {
+            try {
+              refreshed = await _client.renameInstance(
+                providerInstanceId: refreshed.id,
+                displayName: typedName,
+                agent: agent,
+              );
+            } catch (_) {}
+            if (isClosed || !_attempts.isCurrentFor(token)) return;
+          }
           emit(state.copyWith(selectedInstance: refreshed));
           await _enterModelSelection(refreshed, token: token);
         } else {

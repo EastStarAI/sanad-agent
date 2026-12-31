@@ -43,6 +43,9 @@ class _AddFakeClient extends ProviderSetupClient {
   Completer<void>? testGate;
   Completer<void>? authStartGate;
   Completer<void>? setDefaultGate;
+  Completer<void>? credentialGate;
+  bool credentialFails = false;
+  final List<String> credentialWriteReturns = [];
   Object? removeError;
   Completer<void>? firstRemoveGate;
   final List<String> renameCalls = [];
@@ -237,6 +240,10 @@ class _AddFakeClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     credentialCalls.add('$providerInstanceId:$action:${apiKey ?? ''}');
+    final gate = credentialGate;
+    if (gate != null) await gate.future;
+    credentialWriteReturns.add(providerInstanceId);
+    if (credentialFails) throw StateError('credential write failed');
     if (apiKey != null) secrets[providerInstanceId] = apiKey;
     return const CredentialSummaryDto(
       authMethod: 'api_key',
@@ -1168,6 +1175,94 @@ void main() {
       'ChatGPT Freelance',
     );
     await _tap(tester, find.byKey(const Key('add_provider_close')));
+  });
+
+  testWidgets('X during a gated credential write leaves at once; delete waits for the write', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    final gate = Completer<void>();
+    fake.credentialGate = gate;
+    await tester.tap(find.byKey(const Key('add_provider_connect_button')));
+    await _wait(tester, steps: 12);
+    expect(fake.credentialCalls, hasLength(1));
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    expect(fake.removedIds, isEmpty);
+    expect(fake.credentialWriteReturns, isEmpty);
+    expect(fake.instances.map((i) => i.id), contains('inst-1'));
+    gate.complete();
+    fake.credentialGate = null;
+    await _wait(tester, steps: 12);
+    expect(fake.credentialWriteReturns, ['inst-1']);
+    expect(fake.removedIds, contains('inst-1'));
+    expect(fake.instances, isEmpty);
+    expect(fake.secrets, isEmpty);
+  });
+
+  testWidgets('Back during a failing gated credential write leaves at once; delete follows the failure', (tester) async {
+    final fake = _AddFakeClient()..credentialFails = true;
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    final gate = Completer<void>();
+    fake.credentialGate = gate;
+    await tester.tap(find.byKey(const Key('add_provider_connect_button')));
+    await _wait(tester, steps: 12);
+    expect(fake.credentialCalls, hasLength(1));
+    await _tap(tester, find.byKey(const Key('add_provider_back')));
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    expect(fake.removedIds, isEmpty);
+    gate.complete();
+    fake.credentialGate = null;
+    await _wait(tester, steps: 12);
+    expect(fake.credentialWriteReturns, ['inst-1']);
+    expect(fake.removedIds, contains('inst-1'));
+    expect(fake.instances, isEmpty);
+    expect(fake.secrets, isEmpty);
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+  });
+
+  testWidgets('typed sign-in name survives the Copy path through approval to Done', (tester) async {
+    String? clipboard;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+    });
+    final fake = _AddFakeClient(
+      instances: [_instance(id: 'c1', templateId: 'openai-codex', displayName: 'ChatGPT')],
+    );
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'openai-codex');
+    await tester.enterText(find.byKey(const Key('add_provider_name_field')), 'ChatGPT Freelance');
+    await _tap(tester, find.byKey(const Key('add_provider_copy_code')));
+    expect(clipboard, 'KDTM-4821');
+    await _wait(tester, steps: 12);
+    fake.authPollStatus = AuthPollStatus.approved;
+    await tester.pump(const Duration(seconds: 1));
+    await _wait(tester, steps: 12);
+    expect(find.text('Connected ChatGPT Freelance'), findsOneWidget);
+    expect(fake.renameCalls, contains('inst-1:ChatGPT Freelance'));
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      fake.instances.firstWhere((i) => i.id == 'inst-1').displayName,
+      'ChatGPT Freelance',
+    );
+    await tester.pump(const Duration(seconds: 6));
   });
 
   testWidgets('light theme search field uses the scheme surface role', (tester) async {

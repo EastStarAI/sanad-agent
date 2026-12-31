@@ -206,6 +206,9 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
 
   Future<void> _copyCode(String code) async {
     final l10n = AppLocalizations.of(context)!;
+    // Copying is a route to the sign-in page too: carry the typed name now.
+    await context.read<ProviderSetupCubit>().renameSelectedInstance(_nameController.text);
+    if (!mounted) return;
     try {
       await Clipboard.setData(ClipboardData(text: code));
       if (mounted) ToastUtils.showSuccess(context, l10n.providerSetupDeviceCodeCopied);
@@ -277,7 +280,8 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
         fieldKey: const Key('add_provider_name_field'),
         controller: _nameController,
         enabled: editable,
-        onChanged: (_) {
+        onChanged: (value) {
+          context.read<ProviderSetupCubit>().rememberTypedDisplayName(value);
           if (_localError != null) setState(() => _localError = null);
         },
         onSubmitted: (value) {
