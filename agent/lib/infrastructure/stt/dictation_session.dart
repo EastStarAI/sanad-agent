@@ -210,6 +210,15 @@ class DictationSession {
   /// releases the lease only after the engine really finished draining.
   Future<void>? _termination;
 
+  /// Set once the user abandons the take (cancel command or channel close)
+  /// while a Stop drain is in flight: late engine output is suppressed.
+  bool _interrupted = false;
+  bool _interruptStarted = false;
+
+  /// True once a Stop drain's `engine.finish()` has settled (successfully or
+  /// by failure); a late close then needs no interrupt cancel.
+  bool _drainSettled = false;
+
   /// Starts forwarding audio and publishing transcript events.
   Future<void> start() async {
     if (_started || _closing) return;
@@ -228,6 +237,7 @@ class DictationSession {
     }
 
     _eventSubscription = engine.events.listen((event) {
+      if (_interrupted) return;
       switch (event) {
         case SttReadyEvent():
           transport.send('dictation_ready', {
@@ -339,14 +349,39 @@ class DictationSession {
 
   Future<void> _stop({required bool drain}) {
     final existing = _termination;
-    if (existing != null) return existing;
+    if (existing != null) {
+      // A cancel (or the channel closing) during a pending Stop drain
+      // interrupts that drain once; the original termination still owns
+      // teardown exactly once.
+      if (!drain) unawaited(_interrupt());
+      return existing;
+    }
     final termination = _stopOnce(drain: drain);
     _termination = termination;
     return termination;
   }
 
+  /// Interrupts an in-flight drain: cancels the engine once (which settles
+  /// its finish wait without posting `finish`) and suppresses its late
+  /// output. Never starts a second teardown.
+  Future<void> _interrupt() async {
+    if (_interruptStarted) return;
+    _interruptStarted = true;
+    _interrupted = true;
+    if (_drainSettled) return;
+    try {
+      await engine.cancel();
+    } on Object catch (error) {
+      _logger.warning('dictation interrupt cancel failed: $error');
+    }
+  }
+
   Future<void> _stopOnce({required bool drain}) async {
     _closing = true;
+    if (!drain) {
+      _interrupted = true;
+      _interruptStarted = true;
+    }
     _firstAudioTimer?.cancel();
     _firstAudioTimer = null;
     _sessionClock.stop();
@@ -356,6 +391,8 @@ class DictationSession {
       } on SttException {
         // The engine already published the typed failure; cleanup below still
         // releases the lease, microphone and transport.
+      } finally {
+        _drainSettled = true;
       }
     } else {
       await engine.cancel();

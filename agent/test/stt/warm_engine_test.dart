@@ -52,6 +52,37 @@ class _FakeEngine implements SttEngine {
   Future<void> dispose() async => disposed = true;
 }
 
+void _unusedWorker(dynamic port) {}
+
+/// A real engine handle whose last finish ended unsuccessfully, so the
+/// service must retire it instead of parking it warm.
+class _RetiredEngine extends SherpaSttEngine {
+  _RetiredEngine() : super(entryPoint: _unusedWorker);
+
+  bool started = false;
+  bool disposed = false;
+
+  @override
+  bool get warmReusable => false;
+
+  @override
+  Future<void> start(
+    SttModelFiles files, {
+    required String modelId,
+    int threads = 2,
+    bool useGpu = true,
+    String? sherpaNativeDir,
+  }) async {
+    started = true;
+  }
+
+  @override
+  Future<void> reset() async {}
+
+  @override
+  Future<void> dispose() async => disposed = true;
+}
+
 void main() {
   late Directory home;
   late List<_FakeEngine> built;
@@ -121,6 +152,36 @@ void main() {
       // No second model load: the factory built exactly one engine.
       expect(built, hasLength(1));
       expect(stt.hasWarmEngine, isFalse);
+    });
+
+    test('a retired engine is disposed with a limit and never parked warm',
+        () async {
+      final retired = _RetiredEngine();
+      var builds = 0;
+      final stt = DictationService(
+        sanadHome: home.path,
+        platformSupported: true,
+        engineFactory: () {
+          builds++;
+          if (builds == 1) return retired;
+          final engine = _FakeEngine('model-${built.length}');
+          built.add(engine);
+          return engine;
+        },
+      );
+      final first = await stt.acquireEngine(files('m1'));
+      expect(identical(first, retired), isTrue);
+
+      await stt.releaseEngine(first, 'm1');
+
+      expect(retired.disposed, isTrue);
+      expect(stt.hasWarmEngine, isFalse);
+
+      // The next press constructs a healthy replacement instead of reusing
+      // the retired worker.
+      final second = await stt.acquireEngine(files('m1')) as _FakeEngine;
+      expect(identical(second, retired), isFalse);
+      expect(second.started, isTrue);
     });
 
     test('switching models drops the warm one instead of stacking', () async {

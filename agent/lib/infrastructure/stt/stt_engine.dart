@@ -18,6 +18,14 @@ import 'stt_model_store.dart';
 import 'stt_types.dart';
 import 'whispercpp_isolate.dart';
 
+/// Whether [engine] may be parked warm for the next session.
+///
+/// Only the isolate-backed engines can retire themselves (a finish that
+/// ended by error, crash, timeout, a cancel posted behind a long decode, or
+/// dispose). Any other implementation keeps the historical answer: reusable.
+bool sttEngineWarmReusable(SttEngine engine) =>
+    engine is SherpaSttEngine ? engine.warmReusable : true;
+
 abstract class SttEngine {
   /// Typed events for this session. Completes when the worker closes.
   Stream<SttEvent> get events;
@@ -66,6 +74,11 @@ class SherpaSttEngine implements SttEngine {
   /// timeout in disguise: closing early would throw the transcript away.
   static const Duration defaultFinishTimeout = Duration(seconds: 300);
 
+  static const SttException _finishTimeoutError = SttException(
+    'finish_timeout',
+    'the dictation worker did not finish within the finish timeout',
+  );
+
   SherpaSttEngine({
     this.maxQueuedChunks = 200,
     this.entryPoint = sherpaWorkerEntry,
@@ -104,6 +117,20 @@ class SherpaSttEngine implements SttEngine {
   int _droppedChunks = 0;
   Completer<void>? _finished;
   bool _finishRequested = false;
+
+  /// True while a `finish` command has been posted to the worker and its
+  /// `done` has not come back: the worker may be inside a long native decode
+  /// that cannot process a following cancel until it returns.
+  bool _finishPosted = false;
+
+  bool _warmReusable = true;
+
+  /// Whether this engine may be parked warm after a session.
+  ///
+  /// False once a finish ended by error, crash or timeout, once a cancel
+  /// landed behind a posted finish decode, or once disposed: the next take
+  /// must build a fresh engine instead of reusing this worker.
+  bool get warmReusable => _warmReusable;
 
   /// Completes when the worker reports it freed its native handles.
   ///
@@ -195,7 +222,14 @@ class SherpaSttEngine implements SttEngine {
           );
         case 'idle':
           _busy = false;
-          if (_cancelled || _closed) return;
+          if (_closed) return;
+          if (_cancelled) {
+            // The first idle after a cancel proves the worker flushed every
+            // event it sent for the cancelled take before this ack (the
+            // protocol is ordered), so suppression can lift now and queued
+            // frames of the next take may flow.
+            _cancelled = false;
+          }
           if (_queue.isNotEmpty) {
             _flushQueue();
           } else if (_finishRequested) {
@@ -223,6 +257,8 @@ class SherpaSttEngine implements SttEngine {
           if (_finished?.isCompleted ?? true) _flushQueue();
           _failFinish(error);
         case 'closed':
+          _warmReusable = false;
+          _finishPosted = false;
           if (!_workerClosed.isCompleted) _workerClosed.complete();
           _failFinish(
             const SttException('worker_exited', 'the dictation worker exited'),
@@ -245,6 +281,9 @@ class SherpaSttEngine implements SttEngine {
               'the dictation worker exited',
             );
       _emit(SttErrorEvent(error));
+      _warmReusable = false;
+      _finishPosted = false;
+      if (!_workerClosed.isCompleted) _workerClosed.complete();
       _failFinish(error);
       _closeEvents();
     });
@@ -286,8 +325,10 @@ class SherpaSttEngine implements SttEngine {
 
   @override
   void acceptAudio(Uint8List pcm16) {
-    if (_closed || _cancelled || _inbox == null) return;
-    if (_busy) {
+    if (_closed || _inbox == null) return;
+    // While a cancel is unacknowledged the worker still owns the protocol;
+    // queue engine-side (bounded) instead of dropping next-take frames.
+    if (_busy || _cancelled || _queue.isNotEmpty) {
       if (_queue.length >= maxQueuedChunks) {
         _droppedChunks++;
         return;
@@ -308,19 +349,25 @@ class SherpaSttEngine implements SttEngine {
 
   void _sendFinish() {
     if (_closed || _cancelled || _inbox == null) return;
+    _finishPosted = true;
     _inbox!.send({'cmd': 'finish', 'threads': _threads});
   }
 
   void _completeFinish() {
     _finishRequested = false;
+    _finishPosted = false;
     final finished = _finished;
     if (finished != null && !finished.isCompleted) finished.complete();
   }
 
   void _failFinish(SttException error) {
     _finishRequested = false;
+    _finishPosted = false;
     final finished = _finished;
     if (finished != null && !finished.isCompleted) {
+      // A finish that ended by failure retires the worker; an audio error
+      // with no finish pending keeps the FIFO usable for a later stop.
+      _warmReusable = false;
       finished.completeError(error);
     }
   }
@@ -333,29 +380,47 @@ class SherpaSttEngine implements SttEngine {
   /// held until every admitted frame has crossed the protocol and the worker is
   /// idle again; posting it earlier lets the worker decode a prefix and leaves
   /// the queued tail after `done`. The whole wait is bounded by [finishTimeout]
-  /// and ends on worker error, cancellation, reset, or dispose.
+  /// and ends on worker error, cancellation, reset, or dispose. A timeout is a
+  /// failed finish: it throws `finish_timeout`, publishes the same typed
+  /// error, and retires the engine (`warmReusable` false).
   @override
   Future<void> finish() async {
-    if (_closed || _inbox == null || _cancelled) return;
+    if (_closed || _inbox == null) return;
+    // While a cancel is still unacknowledged, `_finishRequested` below waits
+    // for the worker's idle ack (which lifts `_cancelled`) before posting.
     final pending = _finished;
     if (pending != null && !pending.isCompleted) {
-      await pending.future.timeout(finishTimeout, onTimeout: () {});
+      try {
+        await pending.future.timeout(finishTimeout);
+      } on TimeoutException {
+        _retireAfterFinishTimeout();
+        throw _finishTimeoutError;
+      }
       return;
     }
     final finished = Completer<void>();
     _finished = finished;
-    if (_busy || _queue.isNotEmpty) {
+    if (_busy || _cancelled || _queue.isNotEmpty) {
       _finishRequested = true;
     } else {
       _sendFinish();
     }
-    await finished.future.timeout(
-      finishTimeout,
-      onTimeout: () {
-        _finishRequested = false;
-        if (!finished.isCompleted) finished.complete();
-      },
-    );
+    try {
+      await finished.future.timeout(finishTimeout);
+    } on TimeoutException {
+      _retireAfterFinishTimeout();
+      _emit(const SttErrorEvent(_finishTimeoutError));
+      if (!finished.isCompleted) finished.completeError(_finishTimeoutError);
+      throw _finishTimeoutError;
+    }
+  }
+
+  /// A timed-out finish retires the worker: it may still be decoding, or
+  /// wedged without ever acking, and neither state is safe to park warm.
+  void _retireAfterFinishTimeout() {
+    _finishRequested = false;
+    _finishPosted = false;
+    _warmReusable = false;
   }
 
   @override
@@ -363,15 +428,23 @@ class SherpaSttEngine implements SttEngine {
     if (_closed) return;
     _completeFinish();
     _queue.clear();
-    _cancelled = false;
     _finishRequested = false;
     _finished = null;
-    _busy = false;
+    // `_cancelled`/`_busy` deliberately survive: they lift only when the
+    // worker acks idle for the cancel/reset, which is also the proof that
+    // every pre-reset event has crossed the protocol and been suppressed.
+    // Frames accepted meanwhile queue engine-side instead of dropping.
     _inbox?.send({'cmd': 'reset'});
   }
 
   @override
   Future<void> cancel() async {
+    if (_finishPosted) {
+      // The cancel is queued behind a decode the worker cannot abandon
+      // mid-call; when it returns, its late final/done are suppressed here,
+      // but this worker is not a safe warm reuse — retire it.
+      _warmReusable = false;
+    }
     _cancelled = true;
     _queue.clear();
     _finishRequested = false;
@@ -383,6 +456,8 @@ class SherpaSttEngine implements SttEngine {
   Future<void> dispose() async {
     if (_closed) return;
     _closed = true;
+    _warmReusable = false;
+    _finishPosted = false;
     _queue.clear();
     _finishRequested = false;
     _failFinish(

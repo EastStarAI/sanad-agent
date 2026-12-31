@@ -532,7 +532,7 @@ class DictationService implements DictationControlHost {
       _warmEngine = null;
       final sameModel = _warmModelId == files.modelId;
       _warmModelId = null;
-      if (sameModel) {
+      if (sameModel && sttEngineWarmReusable(warm)) {
         await warm.reset();
         _logger.info('dictation reusing warm model=${files.modelId}');
         return warm;
@@ -557,6 +557,26 @@ class DictationService implements DictationControlHost {
 
   /// Takes an engine back from a finished session.
   Future<void> releaseEngine(SttEngine engine, String modelId) async {
+    if (!sttEngineWarmReusable(engine)) {
+      // The finish ended by error, crash or timeout (or a cancel landed
+      // behind its decode): never park this worker warm. Dispose is bounded
+      // inside the engine (it waits a limit for the worker's own cleanup,
+      // then kills the isolate) and runs unawaited so the lease frees at
+      // once and the next press builds a fresh engine instead of waiting
+      // for a stuck worker.
+      await _dropWarmEngine();
+      _logger.warning(
+        'dictation retiring engine after failed finish model=$modelId',
+      );
+      unawaited(() async {
+        try {
+          await engine.dispose();
+        } on Object catch (error) {
+          _logger.warning('dictation retired engine dispose failed: $error');
+        }
+      }());
+      return;
+    }
     if (!_settings.keepsModelWarm) {
       await engine.dispose();
       return;
@@ -700,5 +720,4 @@ class DictationService implements DictationControlHost {
     if (files.engine == SttEngineKind.whisperCpp) return WhisperCppSttEngine();
     return _engineFactory();
   }
-
 }

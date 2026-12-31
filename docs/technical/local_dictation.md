@@ -105,7 +105,28 @@ dropping silently:
   on an idle worker posts at once. Cancel clears the queue and settles the wait
   without posting `finish`; worker error, exit, or dispose ends the wait with
   that error; a worker that never becomes idle is bounded by
-  `SherpaSttEngine.defaultFinishTimeout` (300 s, the existing timeout path).
+  `SherpaSttEngine.defaultFinishTimeout` (300 s). A cancel command — or the
+  channel closing — while a Stop drain is still pending interrupts that drain
+  exactly once (`engine.cancel()` settles its finish wait), suppresses its
+  late output at both the engine and the session, and leaves the original
+  termination as the single teardown that releases the lease, so the next
+  press starts at once instead of waiting out the drain. A cancel that lands
+  after the drain has settled does not touch the engine. **Warm reuse is
+  earned, not assumed:** an engine whose finish ended by
+  error, crash or timeout (`finish_timeout`, also published as the typed
+  `dictation_error`), or whose long native decode was still running when a
+  cancel arrived, is retired — disposed with the engine's existing bounded
+  cleanup (wait a limit for the worker's own free, then kill the isolate)
+  without holding the lease, and the next press constructs a fresh engine.
+  That busy worker cannot abandon a synchronous native decode mid-call: its
+  cancel/dispose messages queue behind the decode, the kill takes effect
+  only when the native call returns, and its late final/done are suppressed
+  engine-side, while the next take proceeds on the new engine after a fresh
+  model load. A successful finish and a healthy cancel (none posted behind a
+  decode) keep the warm engine. Suppression after cancel lifts only on the
+  worker's `idle` ack — the ordered-protocol proof that every pre-cancel
+  event has crossed — and frames accepted in that window queue engine-side
+  instead of dropping.
 
 ### Session lifetime
 

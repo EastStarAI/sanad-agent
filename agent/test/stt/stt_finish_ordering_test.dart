@@ -56,6 +56,15 @@ Future<void> _protocolWorkerLoop(SendPort out) async {
         received.add(pcm.isEmpty ? 0 : pcm[0]);
         out.send({'evt': 'idle'});
       case 'finish':
+        if (scenario == 'crash_on_finish') {
+          // The worker dies mid-decode: no final, no done, no idle.
+          Isolate.exit();
+        }
+        if (scenario == 'slow_finish') {
+          // A long native decode: the cancel posted behind it cannot be
+          // processed until this handler returns.
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
         if (scenario == 'cancel_before_finish' && !sawCancel) {
           // A finish posted while the take was still busy is the defect.
           out.send({
@@ -225,6 +234,8 @@ void main() {
     );
     final event = await errorEvent as SttErrorEvent;
     expect(event.error.message, 'fake worker error');
+    // A finish that ended by error must never be parked warm for reuse.
+    expect(engine.warmReusable, isFalse);
   });
 
   test('a stop after an audio error drains the remaining frames in order', () async {
@@ -275,13 +286,76 @@ void main() {
     engine.acceptAudio(_frame(1));
     engine.acceptAudio(_frame(2));
     final watch = Stopwatch()..start();
-    await engine.finish();
+    // A timeout is a failed finish, not a silent success: it surfaces the
+    // typed code and retires the engine instead of parking it warm.
+    await expectLater(
+      engine.finish(),
+      throwsA(
+        isA<SttException>().having(
+          (error) => error.code,
+          'code',
+          'finish_timeout',
+        ),
+      ),
+    );
     watch.stop();
     await Future<void>.delayed(Duration.zero);
     expect(watch.elapsed, greaterThanOrEqualTo(const Duration(milliseconds: 150)));
     expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
     expect(events.whereType<SttDoneEvent>(), isEmpty);
     expect(events.whereType<SttFinalEvent>(), isEmpty);
+    expect(
+      events.whereType<SttErrorEvent>().single.error.code,
+      'finish_timeout',
+    );
+    expect(engine.warmReusable, isFalse);
+  });
+
+  test(
+      'cancel during a posted long finish retires the engine and suppresses its late text',
+      () async {
+    final engine = await startEngine(
+      scenario: 'slow_finish',
+      finishTimeout: const Duration(seconds: 5),
+    );
+    final events = <SttEvent>[];
+    final sub = engine.events.listen(events.add);
+    addTearDown(sub.cancel);
+    engine.acceptAudio(_frame(1));
+    // Let the frame ack idle so finish posts to the worker at once.
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final finish = engine.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await engine.cancel();
+    // The cancel settles the wait at once; it does not wait out the decode.
+    await finish.timeout(const Duration(seconds: 1));
+    expect(engine.warmReusable, isFalse);
+    // The worker's late final/done arrive after the decode returns; the
+    // cancelled engine must never publish them to a following take.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(events.whereType<SttFinalEvent>(), isEmpty);
+    expect(events.whereType<SttDoneEvent>(), isEmpty);
+  });
+
+  test('a healthy cancel before any finish keeps the engine warm-reusable',
+      () async {
+    final engine = await startEngine();
+    engine.acceptAudio(_frame(1));
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await engine.cancel();
+    expect(engine.warmReusable, isTrue);
+  });
+
+  test('a worker crash during finish ends the wait and retires the engine',
+      () async {
+    final engine = await startEngine(scenario: 'crash_on_finish');
+    engine.acceptAudio(_frame(1));
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await expectLater(
+      engine.finish(),
+      throwsA(isA<SttException>()),
+    );
+    expect(engine.warmReusable, isFalse);
   });
 
   test('a second take right after gets none of the first take audio', () async {
