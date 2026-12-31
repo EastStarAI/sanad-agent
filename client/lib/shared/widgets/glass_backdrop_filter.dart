@@ -232,22 +232,30 @@ class GlassAlertDialog extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (title != null)
-                  DefaultTextStyle(
-                    style: (theme.textTheme.headlineSmall ?? const TextStyle()).copyWith(
-                      color: scheme.onSurface,
-                    ),
-                    child: title!,
-                  ),
-                if (title != null && content != null) const SizedBox(height: 16),
-                if (content != null)
+                if (title != null || content != null)
                   Flexible(
-                    fit: FlexFit.loose,
-                    child: DefaultTextStyle(
-                      style: (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
-                        color: scheme.onSurfaceVariant,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (title != null)
+                            DefaultTextStyle(
+                              style: (theme.textTheme.headlineSmall ?? const TextStyle()).copyWith(
+                                color: scheme.onSurface,
+                              ),
+                              child: title!,
+                            ),
+                          if (title != null && content != null) const SizedBox(height: 16),
+                          if (content != null)
+                            DefaultTextStyle(
+                              style: (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
+                                color: AppGlass.mutedInk(context),
+                              ),
+                              child: content!,
+                            ),
+                        ],
                       ),
-                      child: content!,
                     ),
                   ),
                 if (actions.isNotEmpty) const SizedBox(height: 16),

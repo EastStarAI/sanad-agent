@@ -27,6 +27,9 @@ InputDecoration _glassFieldDecoration(
   return InputDecoration(
     labelText: labelText,
     hintText: hintText,
+    hintStyle: Theme.of(context).brightness == Brightness.light
+        ? TextStyle(color: AppGlass.placeholderInk(context))
+        : null,
     errorText: errorText,
     filled: true,
     fillColor: AppGlass.innerSurface(context),
@@ -314,50 +317,48 @@ class _ProviderAddressDialogState extends State<_ProviderAddressDialog> {
       title: Text(l10n.providerManageAddressField),
       content: SizedBox(
         width: 380,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('provider_manage_address_field'),
+              controller: _addressController,
+              decoration: _glassFieldDecoration(
+                context,
+                labelText: l10n.providerManageAddressField,
+                hintText: l10n.providerManageAddressHint,
+                errorText: _addressError,
+              ),
+              onChanged: (_) => setState(() {
+                _addressError = null;
+                _keyError = null;
+              }),
+            ),
+            if (needsQuestion) ...[
+              const SizedBox(height: 12),
+              Text(
+                l10n.providerManageKeyQuestion,
+                key: const Key('provider_manage_address_key_question'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: manageWarningColor(context),
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 10),
               TextField(
-                key: const Key('provider_manage_address_field'),
-                controller: _addressController,
+                key: const Key('provider_manage_address_key_field'),
+                controller: _keyController,
+                obscureText: true,
                 decoration: _glassFieldDecoration(
                   context,
-                  labelText: l10n.providerManageAddressField,
-                  hintText: l10n.providerManageAddressHint,
-                  errorText: _addressError,
+                  labelText: l10n.providerSetupNewApiKey,
+                  errorText: _keyError,
                 ),
-                onChanged: (_) => setState(() {
-                  _addressError = null;
-                  _keyError = null;
-                }),
               ),
-              if (needsQuestion) ...[
-                const SizedBox(height: 12),
-                Text(
-                  l10n.providerManageKeyQuestion,
-                  key: const Key('provider_manage_address_key_question'),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: manageWarningColor(context),
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('provider_manage_address_key_field'),
-                  controller: _keyController,
-                  obscureText: true,
-                  decoration: _glassFieldDecoration(
-                    context,
-                    labelText: l10n.providerSetupNewApiKey,
-                    errorText: _keyError,
-                  ),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       ),
       actions: [

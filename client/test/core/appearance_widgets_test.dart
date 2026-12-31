@@ -87,6 +87,64 @@ void main() {
     });
   });
 
+  testWidgets('glass alert scrolls to a focused field and returns a result with the keyboard up', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    String? result;
+    const field = Key('alert_field');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return TextButton(
+              onPressed: () async {
+                result = await showDialog<String>(
+                  context: context,
+                  builder: (dialogContext) {
+                    return GlassAlertDialog(
+                      title: const Text('Provider address'),
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(List.filled(15, 'A long explanation of the provider address.').join(' ')),
+                          const TextField(key: field),
+                        ],
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+                        FilledButton(onPressed: () => Navigator.pop(dialogContext, 'saved'), child: const Text('Save')),
+                      ],
+                    );
+                  },
+                );
+              },
+              child: const Text('Open'),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(field).hitTestable(), findsNothing);
+    await tester.ensureVisible(find.byKey(field));
+    await tester.pumpAndSettle();
+    expect(find.byKey(field).hitTestable(), findsOneWidget);
+    await tester.tap(find.byKey(field));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 290);
+    await tester.enterText(find.byKey(field), 'https://example.test');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+    expect(find.byKey(field).hitTestable(), findsOneWidget);
+    expect(find.text('Cancel').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(result, 'saved');
+  });
+
   testWidgets('AppBackgroundWrapper renders defaultTheme scaffoldBackgroundColor', (tester) async {
     await tester.pumpWidget(
       buildTestApp(
