@@ -26,6 +26,7 @@ class ProviderUsagePanel extends StatelessWidget {
     this.onReconnect,
     this.onUpdateCredential,
     this.isApiKeyAuth = false,
+    this.suppressReconnectAction = false,
   });
 
   final DeviceConfig? agent;
@@ -34,6 +35,12 @@ class ProviderUsagePanel extends StatelessWidget {
   final VoidCallback? onReconnect;
   final VoidCallback? onUpdateCredential;
   final bool isApiKeyAuth;
+
+  /// The host already carries the one relink way out (the Manage connection
+  /// card); the attention row then keeps its message without a second
+  /// reconnect button. Non-reconnect actions (Retry, Update API key) are
+  /// unaffected.
+  final bool suppressReconnectAction;
 
   String _deviceId(BuildContext context) =>
       agent?.id ?? context.read<ProviderUsageCubit>().localDeviceId;
@@ -252,6 +259,7 @@ class ProviderUsagePanel extends StatelessWidget {
         result: attention,
         hasStaleSnapshot: hasStaleSnapshot,
         isApiKeyAuth: isApiKeyAuth,
+        suppressReconnectAction: suppressReconnectAction,
         onRetry: () => cubit.refresh(instanceId: instanceId, agent: agent),
         onReconnect: onReconnect,
         onUpdateCredential: onUpdateCredential,
@@ -704,6 +712,7 @@ class _AttentionRow extends StatelessWidget {
     required this.hasStaleSnapshot,
     required this.isApiKeyAuth,
     required this.onRetry,
+    this.suppressReconnectAction = false,
     this.onReconnect,
     this.onUpdateCredential,
   });
@@ -713,6 +722,7 @@ class _AttentionRow extends StatelessWidget {
   final bool hasStaleSnapshot;
   final bool isApiKeyAuth;
   final VoidCallback onRetry;
+  final bool suppressReconnectAction;
   final VoidCallback? onReconnect;
   final VoidCallback? onUpdateCredential;
 
@@ -760,17 +770,20 @@ class _AttentionRow extends StatelessWidget {
               ),
             ),
           ),
-          TextButton(
-            key: Key(
-              useApiKey
-                  ? 'provider_usage_panel_api_key_$instanceId'
-                  : (useReconnect
-                      ? 'provider_usage_panel_reconnect_$instanceId'
-                      : 'provider_usage_panel_retry_$instanceId'),
+          // Suppress only the reconnect duplicate: the host (Manage card)
+          // already offers the one relink way out for this ended sign-in.
+          if (!(suppressReconnectAction && useReconnect))
+            TextButton(
+              key: Key(
+                useApiKey
+                    ? 'provider_usage_panel_api_key_$instanceId'
+                    : (useReconnect
+                        ? 'provider_usage_panel_reconnect_$instanceId'
+                        : 'provider_usage_panel_retry_$instanceId'),
+              ),
+              onPressed: action,
+              child: Text(label),
             ),
-            onPressed: action,
-            child: Text(label),
-          ),
         ],
       ),
     );

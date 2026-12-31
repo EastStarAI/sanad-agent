@@ -172,6 +172,7 @@ class ManageConnectionCard extends StatelessWidget {
     super.key,
     required this.instance,
     required this.ready,
+    this.signInEnded = false,
     required this.statusTitle,
     required this.statusDetail,
     required this.account,
@@ -186,6 +187,10 @@ class ManageConnectionCard extends StatelessWidget {
 
   final ProviderInstanceDto instance;
   final bool ready;
+
+  /// The account's sign-in ended (the list row's effective-auth truth): the
+  /// action reads Relink, matching the list, instead of Reconnect.
+  final bool signInEnded;
   final String statusTitle;
   final String statusDetail;
   final bool account;
@@ -251,7 +256,9 @@ class ManageConnectionCard extends StatelessWidget {
                     key: ProviderManageKeys.reconnect,
                     style: manageSmallButtonStyle(context),
                     onPressed: onReconnect,
-                    child: Text(l10n.providerManageReconnect),
+                    child: Text(
+                      signInEnded ? l10n.modelsActionRelink : l10n.providerManageReconnect,
+                    ),
                   )
                 else
                   OutlinedButton(
