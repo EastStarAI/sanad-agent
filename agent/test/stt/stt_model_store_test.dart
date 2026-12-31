@@ -15,6 +15,7 @@ void main() {
 
   /// Bytes this server serves, keyed by request path.
   final served = <String, List<int>>{};
+  final requests = <String>[];
 
   String urlFor(List<int> payload) {
     final path = '/${sha256.convert(payload)}.onnx';
@@ -25,8 +26,10 @@ void main() {
   setUp(() async {
     home = Directory.systemTemp.createTempSync('stt-store-');
     served.clear();
+    requests.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
+      requests.add(request.uri.path);
       final payload = served[request.uri.path];
       if (payload == null) {
         request.response.statusCode = HttpStatus.notFound;
@@ -75,6 +78,11 @@ void main() {
   void writeVadAsset() {
     Directory(store.sharedDir).createSync(recursive: true);
     File(store.vadPath).writeAsBytesSync(const [1, 2, 3]);
+  }
+
+  void writeWhisperVadAsset() {
+    Directory(store.sharedDir).createSync(recursive: true);
+    File(store.whisperVadPath).writeAsBytesSync(const [4, 5, 6]);
   }
 
   /// Materialises a catalog entry on disk as sparse files: only the declared
@@ -274,6 +282,183 @@ void main() {
       // `stt.language` describes a `stt.model_path` override, which has no
       // catalog metadata, and must never override a catalog row.
       expect(files.language, entry.language);
+    });
+
+    test('a whisper.cpp entry resolves the shared Silero VAD only when present', () {
+      final entry = kSttCatalog.firstWhere(
+        (e) => e.engine == SttEngineKind.whisperCpp,
+      );
+      installCatalogEntry(entry);
+      var files = store.resolve(
+        const SttSettings(),
+        selectedModelId: entry.id,
+      );
+      expect(files, isNotNull);
+      expect(
+        files!.vad,
+        isEmpty,
+        reason: 'without the shared VAD asset the engine keeps today\'s path',
+      );
+
+      writeWhisperVadAsset();
+      files = store.resolve(
+        const SttSettings(),
+        selectedModelId: entry.id,
+      );
+      expect(files, isNotNull);
+      expect(files!.vad, store.whisperVadPath);
+      expect(File(files.vad).existsSync(), isTrue);
+      // The sherpa ONNX VAD stays a different asset.
+      expect(files.vad, isNot(store.vadPath));
+    });
+
+    test('a model_path ggml override resolves the whisper VAD when present', () {
+      final dir = Directory('${home.path}/ggml-model')..createSync();
+      File('${dir.path}/ggml-custom.bin').writeAsBytesSync(const [1]);
+      expect(
+        store.resolve(SttSettings(modelPath: dir.path))!.vad,
+        isEmpty,
+      );
+      writeWhisperVadAsset();
+      final files = store.resolve(SttSettings(modelPath: dir.path));
+      expect(files!.vad, store.whisperVadPath);
+    });
+
+    test('installing a whisper.cpp entry fetches the pinned shared VAD', () async {
+      final payload = utf8.encode('ggml model bytes');
+      final vadPayload = utf8.encode('silero ggml bytes');
+      final vadStore = SttModelStore(
+        sanadHome: home.path,
+        sharedWhisperVadAsset: SttModelFile(
+          name: kSileroWhisperVadFile.name,
+          url: urlFor(vadPayload),
+          sizeBytes: vadPayload.length,
+          sha256: sha256.convert(vadPayload).toString(),
+        ),
+      );
+      final entry = SttCatalogEntry(
+        id: 'whisper-vad-probe',
+        name: 'Whisper VAD probe',
+        description: const {'en': 'Probe.'},
+        mode: SttModelMode.batchVad,
+        engine: SttEngineKind.whisperCpp,
+        files: [
+          SttModelFile(
+            name: 'ggml-probe.bin',
+            url: urlFor(payload),
+            sizeBytes: payload.length,
+            sha256: sha256.convert(payload).toString(),
+          ),
+        ],
+      );
+
+      await vadStore.install(entry);
+
+      expect(File(vadStore.whisperVadPath).existsSync(), isTrue);
+      expect(File(vadStore.whisperVadPath).readAsBytesSync(), vadPayload);
+      expect(File('${vadStore.modelDir(entry.id)}/ggml-probe.bin').existsSync(), isTrue);
+      expect(
+        vadStore.statusOf(entry).installed,
+        isTrue,
+        reason: 'a whisper.cpp entry still installs without the optional VAD',
+      );
+      expect(
+        vadStore.installSeed(entry),
+        (received: 0, total: 0),
+        reason: 'nothing is left to fetch after install',
+      );
+    });
+
+    test('a fresh whisper install keeps the checkpoint when optional VAD fails', () async {
+      final payload = utf8.encode('ggml model bytes');
+      final checkpointUrl = urlFor(payload);
+      final checkpointPath = Uri.parse(checkpointUrl).path;
+      final vadStore = SttModelStore(
+        sanadHome: home.path,
+        sharedWhisperVadAsset: SttModelFile(
+          name: kSileroWhisperVadFile.name,
+          url: 'http://${server.address.address}:${server.port}/missing-vad.bin',
+          sizeBytes: 10,
+          sha256: '0' * 64,
+        ),
+      );
+      final entry = SttCatalogEntry(
+        id: 'whisper-fresh-vad-fail',
+        name: 'Whisper fresh VAD failure',
+        description: const {'en': 'Probe.'},
+        mode: SttModelMode.batchVad,
+        engine: SttEngineKind.whisperCpp,
+        files: [
+          SttModelFile(
+            name: 'ggml-probe.bin',
+            url: checkpointUrl,
+            sizeBytes: payload.length,
+            sha256: sha256.convert(payload).toString(),
+          ),
+        ],
+      );
+      requests.clear();
+
+      await vadStore.install(entry);
+
+      expect(
+        requests,
+        [checkpointPath, '/missing-vad.bin'],
+        reason: 'the checkpoint is fetched before the optional VAD host',
+      );
+      expect(
+        File('${vadStore.modelDir(entry.id)}/ggml-probe.bin').readAsBytesSync(),
+        payload,
+      );
+      expect(File(vadStore.whisperVadPath).existsSync(), isFalse);
+      expect(vadStore.statusOf(entry).installed, isTrue);
+    });
+
+    test('optional VAD bytes are budgeted separately from the checkpoint', () async {
+      final payload = utf8.encode('ggml model bytes');
+      final vadPayload = utf8.encode('silero ggml bytes');
+      final checkpointUrl = urlFor(payload);
+      final vadUrlPath = Uri.parse(urlFor(vadPayload)).path;
+      var probes = 0;
+      final vadStore = SttModelStore(
+        sanadHome: home.path,
+        sharedWhisperVadAsset: SttModelFile(
+          name: kSileroWhisperVadFile.name,
+          url: urlFor(vadPayload),
+          sizeBytes: vadPayload.length,
+          sha256: sha256.convert(vadPayload).toString(),
+        ),
+        freeSpaceProbe: (_) async => ++probes == 1
+            ? payload.length + 256 * 1024 * 1024
+            : vadPayload.length - 1,
+      );
+      final entry = SttCatalogEntry(
+        id: 'whisper-tight-space',
+        name: 'Whisper tight space',
+        description: const {'en': 'Probe.'},
+        mode: SttModelMode.batchVad,
+        engine: SttEngineKind.whisperCpp,
+        files: [
+          SttModelFile(
+            name: 'ggml-probe.bin',
+            url: checkpointUrl,
+            sizeBytes: payload.length,
+            sha256: sha256.convert(payload).toString(),
+          ),
+        ],
+      );
+      requests.clear();
+
+      await vadStore.install(entry);
+
+      expect(
+        File('${vadStore.modelDir(entry.id)}/ggml-probe.bin').readAsBytesSync(),
+        payload,
+        reason: 'room for the checkpoint plus the margin installs it',
+      );
+      expect(File(vadStore.whisperVadPath).existsSync(), isFalse);
+      expect(requests, isNot(contains(vadUrlPath)));
+      expect(vadStore.statusOf(entry).installed, isTrue);
     });
 
     test('an English entry decodes English while stt.language defaults to Arabic', () {

@@ -45,6 +45,7 @@ class DictationService implements DictationControlHost {
     String? checkoutRoot,
     SttEngineAvailability availability = const SttEngineAvailability.build(),
     bool Function()? whisperRuntimeAvailable,
+    SttModelStore? store,
     CloudProviderDirectory? cloudProviders,
     CloudBatchTransport Function()? cloudTransport,
   }) : _engineFactory = engineFactory ?? SherpaSttEngine.new,
@@ -61,7 +62,8 @@ class DictationService implements DictationControlHost {
          nativeRuntimeRoot ??
              '${File(Platform.resolvedExecutable).parent.path}/native',
        ) {
-    _store = SttModelStore(httpClient: httpClient, sanadHome: sanadHome);
+    _store =
+        store ?? SttModelStore(httpClient: httpClient, sanadHome: sanadHome);
     _sourceStore = DictationSourceStore(sanadHome: sanadHome);
     _control = DictationControl(this);
     try {
@@ -71,6 +73,7 @@ class DictationService implements DictationControlHost {
       _settings = const SttSettings();
       _configError = error;
     }
+    _scheduleWhisperVadBackfill();
   }
 
   final Logger _logger = Logger('DictationService');
@@ -131,6 +134,49 @@ class DictationService implements DictationControlHost {
   late final DictationControl _control;
   late SttSettings _settings;
   SttException? _configError;
+  bool _whisperVadBackfillStarted = false;
+
+  /// Upgrades an older Home whose whisper checkpoint predates the optional
+  /// Silero VAD. The fetch is one-shot and detached from takes: a missing or
+  /// failed VAD keeps batch dictation usable until a later daemon start.
+  void _scheduleWhisperVadBackfill() {
+    if (_whisperVadBackfillStarted) return;
+    _whisperVadBackfillStarted = true;
+    final entry = _whisperVadBackfillEntry();
+    if (entry == null) return;
+    unawaited(_runWhisperVadBackfill(entry));
+  }
+
+  SttCatalogEntry? _whisperVadBackfillEntry() {
+    if (!_availability.whisperCpp) return null;
+    if (_configError != null) return null;
+    final selected = sttEntryById(selectedModelId);
+    final candidates = <SttCatalogEntry>[
+      ?selected,
+      ...usableSttEntries(_availability),
+    ];
+    for (final entry in candidates) {
+      if (entry.engine != SttEngineKind.whisperCpp || !entry.hosted) continue;
+      if (entry.files.any((file) => file.url.isEmpty)) continue;
+      if (!_store.statusOf(entry).installed) continue;
+      if (File(_store.whisperVadPath).existsSync()) return null;
+      return entry;
+    }
+    return null;
+  }
+
+  Future<void> _runWhisperVadBackfill(SttCatalogEntry entry) async {
+    try {
+      await _store.install(entry);
+      if (File(_store.whisperVadPath).existsSync()) {
+        _logger.info('dictation whisper VAD ready: ${entry.id}');
+      }
+    } on SttException catch (error) {
+      _logger.warning('dictation whisper VAD unavailable: ${error.code}');
+    } on Object {
+      _logger.warning('dictation whisper VAD unavailable: download_failed');
+    }
+  }
 
   SttModelStore get store => _store;
   SttSettings get settings => _settings;
@@ -675,6 +721,8 @@ class DictationService implements DictationControlHost {
 
   SttEngine? _warmEngine;
   String? _warmModelId;
+  String? _warmVad;
+  final Expando<String> _engineVads = Expando<String>('sttEngineVad');
   Timer? _warmTimer;
 
   /// True while a recogniser is kept loaded but idle.
@@ -719,8 +767,10 @@ class DictationService implements DictationControlHost {
       _warmTimer = null;
       _warmEngine = null;
       final sameModel = _warmModelId == files.modelId;
+      final sameVad = _warmVad == files.vad;
       _warmModelId = null;
-      if (sameModel && warm.warmReusable) {
+      _warmVad = null;
+      if (sameModel && sameVad && warm.warmReusable) {
         await warm.reset();
         _logger.info('dictation reusing warm model=${files.modelId}');
         return warm;
@@ -747,6 +797,7 @@ class DictationService implements DictationControlHost {
       await engine.dispose();
       rethrow;
     }
+    _engineVads[engine] = files.vad;
     return engine;
   }
 
@@ -800,6 +851,7 @@ class DictationService implements DictationControlHost {
     await _dropWarmEngine();
     _warmEngine = engine;
     _warmModelId = modelId;
+    _warmVad = _engineVads[engine] ?? '';
     final minutes = _settings.modelIdleMinutes;
     if (minutes > 0) {
       _warmTimer = Timer(
@@ -822,6 +874,7 @@ class DictationService implements DictationControlHost {
     _warmEngine = null;
     final modelId = _warmModelId;
     _warmModelId = null;
+    _warmVad = null;
     if (engine == null) return;
     _logger.info('dictation unloaded warm model=$modelId');
     await engine.dispose();

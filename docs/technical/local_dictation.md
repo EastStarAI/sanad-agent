@@ -114,8 +114,11 @@ dropping silently:
   Cancel and reset start a new take at once (busy, queue and finish wait clear
   immediately;
   FIFO ordering needs no wait for an old idle), and an error answering a
-  cancel/reset retires the engine. Sherpa batch cancel/reset also reset the
-  VAD, so speech still inside the detector never reaches the next take. A
+  cancel/reset retires the engine. Cancel and reset clear each worker's pending
+  audio: sherpa batch resets its VAD, and the whisper.cpp live VAD path resets
+  its Silero state, open segmenter phrase, and carry frame, so speech still
+  inside either never reaches the next take. Every live segment final carries
+  the take of the audio it came from. A
   cancel command — or the channel closing — while a Stop drain is still
   pending interrupts it exactly once: the session races its finish wait
   against the interruption, cancels the engine best-effort, suppresses late
@@ -222,7 +225,7 @@ when no audio arrives.
 
 | Mode | Runtime | Behaviour |
 |---|---|---|
-| `batchVad` (default, Arabic) | whisper.cpp through `dart:ffi` | Audio is buffered and decoded once at stop: exactly one `final`, no partials |
+| `batchVad` (default, Arabic) | whisper.cpp through `dart:ffi` | Live Silero VAD segments when its ggml asset and shim exports resolve: a qualifying pause flushes a `dictation_final` and continuous speech stays one open segment until the next such pause or Stop; missing VAD falls back to buffered audio decoded once at stop (see below) |
 | `streaming` | sherpa-onnx `OnlineRecognizer` | Text grows while the user speaks; a segment closes on real silence and its `final` replaces the partial |
 
 ### Streaming take isolation
@@ -249,10 +252,72 @@ cut-in-the-middle take and a cancelled take on one warm worker using Test Home
 `client/test/fixtures/dictation/en_streaming_quick_brown_fox.pcm`; it skips when
 that model is not present.
 
-Batch decoding uses a silence-aligned VAD: silence is trimmed, groups stay under
-the decoder's 30 s ceiling, and the groups are joined into one transcript. A
-half-second of trailing silence is appended before decoding, because a segment
-that ends on the last phoneme otherwise loses its final word.
+The sherpa batch path uses sherpa's silence-aligned VAD: silence is trimmed,
+groups stay under the decoder's 30 s ceiling, and the groups are joined into one
+transcript. A half-second of trailing silence is appended before decoding,
+because a segment that ends on the last phoneme otherwise loses its final word.
+
+### Live Silero VAD on the whisper.cpp path
+
+whisper.cpp has no streaming recognizer, so the default `batchVad` path still
+emits finals only. Instead of buffering the whole take, it feeds Silero VAD
+(`ggml-silero-v6.2.0.bin`, 885098 B, `kSileroWhisperVadFile`) in 512-sample
+windows as audio arrives. The pure `SilenceSegmenter`
+([`agent/lib/infrastructure/stt/stt_segmenter.dart`](../../agent/lib/infrastructure/stt/stt_segmenter.dart))
+owns the policy, shared with a cloud batch recognizer through plain
+frame/probability input:
+
+- `S` = 1 s pause threshold, `M` = 4 s minimum speech for a pause flush, `B` = 1 s
+  kept break, `F` = 8.96 s encoder floor (448 mel frames). There is no duration
+  ceiling: live text closes only at a qualifying real pause or at Stop.
+  Measured on the Arabic fixture: VAD sees 4.74 s of speech with a
+  0.16 s trailing pause, and repeated fixtures with 0.5 s breaks stay one
+  segment; the chosen `S` clears short breaths and `M` sits below a measured
+  4.74 s utterance.
+- Short pauses stay in the audio. A long pause keeps `B` and drops the rest only
+  when the segment has at least `M` speech **and** is at least `F` long. Below
+  `F` the cost guard wins: the segment flushes only when the dropped pause
+  (pause − `B`) can repay `F`, otherwise it merges forward. Leading and trailing
+  silence is dropped; the 0.5 s tail pad is appended to every decoded segment.
+- Continuous speech is never split by the VAD or by a clock: it stays one open
+  segment until a qualifying pause or `finish()`. At that point the worker
+  slices the closed segment into the same 100 ms chunks the buffered fallback
+  uses and decodes it through the same long-take grouping helper
+  (`_transcribeChunks`, `agent/lib/infrastructure/stt/whispercpp_isolate.dart:452`),
+  emitting one final. Each VAD-admitted segment applies gain normalisation,
+  tail pad, `audio_ctx` floor, and repetition guard but **no** separate crest
+  veto, so a short voiced Stop tail survives; the whole-take fallback keeps the
+  silence gate. Finals carry the next `seq`; `finish()` stays session end and
+  flushes the remaining open segment; the wire contract is unchanged. Short
+  hesitations stay in one segment; a long pause flushes, and live
+  words/punctuation match the batch path (no invented sentence end).
+- A missing VAD model, missing shim exports, or a VAD load failure logs one line
+  and leaves today's path intact: whole take buffered and decoded at stop
+  through the same grouping helper, no trim, no live segments.
+
+While a segment stays open the worker acknowledges each 100 ms chunk after VAD,
+so the 200-chunk engine queue (20 s) drains instead of accumulating an 80 s
+take; the open audio itself is Float32 pieces (80 s = 5.12 MiB) and `cancel`
+resets the segmenter, freeing it. Measured on the M4 Mac with Metal, a 24 s
+group decoded in 876 ms (and the 5 s remainder in 364 ms); VAD detection itself
+cost 42 ms over 29.2 s of audio. Before/after on the committed Arabic
+fixture (M4 Mac, Metal, RTF = decode ms / audio ms; the continuous row now
+closes only at Stop):
+
+| Pattern | Before | After |
+|---|---|---|
+| long single pause (2 utterances + 4 s + 1 utterance) | 1 final, 18.6 s, RTF 0.035 | 2 finals (10.6 s + 4.7 s, flush before stop), RTF 0.039 |
+| short pauses only (3 utterances, 0.5 s breaks) | 1 final, 15.6 s, RTF 0.035 | 1 final, 15.5 s, RTF 0.043 |
+| continuous 29.2 s take | 1 final, RTF 0.039 | 1 final at stop (29.2 s open segment) |
+| bursty 2 s speech × 5 with 2 s pauses | 1 final, 18.0 s, RTF 0.050 | 2 finals (12.1 s + 2.0 s), RTF 0.049 |
+
+The repeated-identical fixture is collapsed by whisper's own decoding within a
+group, so the table compares decode cost and grouping, not word counts; the
+regressions cover the 24.100 s distinct-words take against the known speech,
+an 80 s no-pause take ending complete at Stop (and an 80 s cancel freeing the
+open group), and hesitation word/punctuation parity, while broader
+Arabic/English word-boundary verification in the composer remains a manual
+`sanad-dev ui` gate.
 
 ### The decode window
 
@@ -682,15 +747,32 @@ directory or a single `.bin` ggml file) and requires no download or checksum;
 that model has no declared language, so `stt.language` is its decode language.
 `stt.model_id` pins an entry, including hidden ones.
 
-### The shared VAD asset
+### The shared VAD assets
 
-A sherpa entry needs the Silero VAD, which is not part of any entry: it is
-downloaded once into `<Sanad Home>/models/stt/_shared/` from the pinned
-`kSileroVadFile` in the catalog. That descriptor is the store's one injectable
-input (`SttModelStore(sharedVadAsset: …)`, defaulting to the catalog entry), so
-a unit test of `install` can serve the asset from its own loopback server
-instead of depending on a live third-party release host. Nothing else about the
-asset is configurable, and the on-disk path stays `<sharedDir>/<name>`.
+Silero VAD is not part of any model entry: each runtime downloads its own file
+once into `<Sanad Home>/models/stt/_shared/` from a pinned catalog descriptor.
+A sherpa entry uses `kSileroVadFile` (`silero_vad.onnx`); a whisper.cpp entry
+uses `kSileroWhisperVadFile` (`ggml-silero-v6.2.0.bin`, 885098 B, upstream
+`ggml-org/whisper-vad`, SHA-256 checked after download). Both descriptors are
+injectable (`SttModelStore(sharedVadAsset: …, sharedWhisperVadAsset: …)`), so a
+unit test of `install` can serve each asset from its own loopback server instead
+of depending on a live third-party release host. Nothing else about the assets
+is configurable, and the on-disk path stays `<sharedDir>/<name>`. A whisperCpp
+install fetches the recognizer first and the ggml VAD afterward;
+the required free-space charge covers the checkpoint plus the margin only, and
+the VAD's own bytes are probed separately inside that best-effort step, so room
+for the checkpoint plus the margin is never refused over the extra 885098 B.
+If the optional VAD download fails (other than a cancel), the checkpoint stays
+installed and usable while the daemon logs one warning. An older Home whose
+recognizer is already installed starts one detached background fetch for the
+VAD; a take never waits for it, a failed fetch is one-shot (no retry loop), and
+the next take resolves the new file and replaces a warm recognizer whose
+resolved VAD path differs; resolution passes the VAD only when present, so a
+device without it keeps the batch fallback. The whisper shim sets its quiet
+whisper/ggml logger
+once through `pthread_once`/`InitOnceExecuteOnce`, and Dart calls
+`sanad_whisper_init_log` before a worker enters native code, so VAD loads and
+overlapping retiring workers never rewrite the global logger.
 
 ## Transcription source: internal model or one cloud provider (Plan 746h)
 
