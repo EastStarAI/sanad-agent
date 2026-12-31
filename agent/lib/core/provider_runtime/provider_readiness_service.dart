@@ -49,6 +49,10 @@ class ProviderReadiness {
     'active_model': activeModel,
     'reason': reason,
     'discovery_error': discoveryError?.toMap(),
+    // Task 794 repair: advertised on every readiness read this build
+    // answers, so a Client can detect atomic chat-default support BEFORE
+    // sending any write. An older Agent omits the key entirely.
+    'supports_atomic_chat_default': true,
   };
 }
 
