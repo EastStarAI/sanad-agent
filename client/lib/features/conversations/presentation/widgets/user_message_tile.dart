@@ -249,6 +249,7 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                               UserAttachmentGrid(
                                 attachments: attachments,
                                 sessionId: _effectiveSessionId,
+                                messageId: widget.event.id,
                                 loader: widget.attachmentMediaLoader,
                               ),
                               if (widget.event.text.isNotEmpty) const SizedBox(height: 10),
