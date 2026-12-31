@@ -371,9 +371,9 @@ test('the retry and continue commands drive a claude task in a live run', async 
 });
 
 // Validation exits the process on the first violation, so it runs in a child.
-function specError(task, env = {}) {
+function specError(task, env = {}, runDir = null) {
   const script = `const { validateSpec } = await import(${JSON.stringify(pathToFileURL(join(SCRIPTS, 'supervisor-spec.mjs')).href)});
-    validateSpec({ tasks: [JSON.parse(process.env.LANE_TASK)] });`;
+    validateSpec({ tasks: [JSON.parse(process.env.LANE_TASK)] }, null, { runDir: ${JSON.stringify(runDir)} });`;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     encoding: 'utf8', env: { ...process.env, ...env, LANE_TASK: JSON.stringify(task) },
   });
@@ -428,6 +428,36 @@ test('sandboxWrite is accepted only inside a root the machine owner listed', () 
   assert.match(error({ sandboxLoopback: 'yes' }), /sandboxLoopback must be a boolean/);
   assert.match(error({ sandboxWrite: [cache], args: [...task.args, '--read-only'] }), /--read-only/);
   assert.match(error({ implementer: 'agy', sandboxLoopback: true }), /only valid for claude/);
+});
+
+test('sandbox additions refuse any launch input inside the writable worktree', () => {
+  const { root, runDir } = fixture();
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  chmodSync(brief(bin, 'claude', '#!/bin/sh\nexit 0\n'), 0o755);
+  const env = { PATH: bin };
+  const base = specTask(root, 'write', { sandboxLoopback: true });
+  const inside = (name) => join(base.workspace, name);
+  const withFlag = (flag, path) => ({ ...base, args: base.args.map((arg, i) => base.args[i - 1] === flag ? path : arg) });
+  const script = brief(base.workspace, 'local-relay.mjs', '');
+  const cli = brief(base.workspace, 'local-claude', '#!/bin/sh\nexit 0\n');
+  chmodSync(cli, 0o755);
+  const aliasBin = join(root, 'alias-bin');
+  mkdirSync(aliasBin);
+  symlinkSync(cli, join(aliasBin, 'claude'));
+  for (const [label, task, expected, context = env, run = runDir] of [
+    ['run folder', base, inside('run'), env, inside('run')],
+    ['out-dir', withFlag('--out-dir', inside('out')), inside('out')],
+    ['brief', withFlag('--brief', brief(base.workspace, 'brief.md', 'brief')), inside('brief.md')],
+    ['allow list', base, inside('delegate-task-supervisor/claude-sandbox.json'), { ...env, XDG_CONFIG_HOME: base.workspace }],
+    ['supervisor scripts', withFlag('--cd', SCRIPTS), SCRIPTS],
+    ['relay script', { ...base, args: [script, ...base.args.slice(1)] }, script],
+    ['CLI target', base, cli, { PATH: aliasBin }],
+  ]) {
+    const error = specError(label === 'supervisor scripts' ? { ...task, workspace: SCRIPTS } : task, context, run);
+    assert.match(error ?? '', /must not overlap/, label);
+    assert.ok(error.includes(expected), `${label}: ${error}`);
+  }
 });
 
 test('a claude sandbox gains only the declared paths, and nothing changes without them', async () => {
@@ -490,6 +520,8 @@ test('a claude sandbox gains only the declared paths, and nothing changes withou
     await send(ctx, { type: 'continue', taskId: 'wide', briefPath: brief(root, 'delta.md', 'second') });
     await settled(ctx, 'wide', 'completed', 2);
     assert.deepEqual(observed().settings, wide.settings);
+    const archived = join(runDir, 'attempts', 'wide', 'attempt-1', 'settings.json');
+    assert.deepEqual(JSON.parse(readFileSync(archived, 'utf8')), wide.settings);
 
     // Without the relay's strict baseline the real CLI never starts.
     const shim = (...args) => spawnSync(join(runDir, 'claude-shim', 'wide', 'claude'), args, { encoding: 'utf8' });

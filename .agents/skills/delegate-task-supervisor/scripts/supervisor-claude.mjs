@@ -11,9 +11,9 @@
 //    the relay's settings in the run folder and then becomes the real CLI with
 //    that copy. A task without these fields gets no shim.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { getArgValue, stripSessionArguments } from './supervisor-core.mjs';
@@ -43,8 +43,9 @@ export function claudeSteerRefusal(id) {
 // attempt shares one out-dir, so they are archived with the attempt.
 const RELAY_FILES = ['brief.txt', 'final.txt', 'stderr.txt', 'profile.json'];
 
-export function claudeAttemptFiles(state) {
-  return state.resultPath ? RELAY_FILES.map((name) => join(dirname(state.resultPath), name)) : [];
+export function claudeAttemptFiles(state, runDir) {
+  const files = state.resultPath ? RELAY_FILES.map((name) => join(dirname(state.resultPath), name)) : [];
+  return [...files, join(runDir, 'claude-shim', state.id, 'settings.json')];
 }
 
 // The directory itself, not its path: a worktree removed and created again under
@@ -149,14 +150,12 @@ function allowedRoots(file) {
 
 /**
  * Canonical `sandboxWrite` paths, or the reason one of them is refused.
- * `reserved` directories hold what decides the sandbox, so no path may reach them.
  */
-function sandboxWritePaths(value, reserved) {
+function sandboxWritePaths(value, file) {
   if (!Array.isArray(value) || value.some((path) => typeof path !== 'string')) {
     return { error: 'sandboxWrite must be an array of absolute directories' };
   }
   if (!value.length) return { paths: [] };
-  const file = join(dirname(watchConfigPath()), 'claude-sandbox.json');
   let roots;
   try {
     roots = allowedRoots(file);
@@ -173,25 +172,40 @@ function sandboxWritePaths(value, reserved) {
     if (!roots.some((root) => contains(root, canonical))) {
       return { error: `sandboxWrite path is not inside a writeRoots directory of ${file}: ${path}` };
     }
-    const overlap = reserved.map(real).find((folder) => contains(canonical, folder) || contains(folder, canonical));
-    if (overlap) return { error: `sandboxWrite path must not overlap ${overlap}: ${path}` };
     paths.push(canonical);
   }
   return { paths };
 }
 
+function sandboxLaunchInputs(task, write, runDir, env) {
+  const file = join(dirname(watchConfigPath()), 'claude-sandbox.json');
+  const checked = sandboxWritePaths(write, file);
+  if (checked.error) return checked;
+  const candidate = env.PATH?.split(delimiter).map((entry) => join(resolve(task.workspace, entry.replace(/^"(.*)"$/, '$1')), 'claude')).find((path) => {
+    try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
+  });
+  if (!candidate) return { error: 'sandbox additions require a claude executable on PATH' };
+  const launcher = realpathSync.native(candidate);
+  const dirs = [runDir, getArgValue(task.args, task.id, '--out-dir'), SCRIPTS].filter(Boolean).map(real);
+  const inputs = [...dirs, ...[task.briefPath, file, resolve(task.workspace, task.args[0])].map(real), launcher];
+  const workspace = real(task.workspace);
+  const overlap = inputs.find((path) => contains(workspace, path)
+    || checked.paths.some((root) => contains(root, path) || (dirs.includes(path) && contains(path, root))));
+  return overlap ? { error: `sandbox launch inputs must not overlap writable directories: ${overlap}` } : { ...checked, launcher };
+}
+
 /** The normalized sandbox fields of one spec item; `{}` when it declares none. */
-export function claudeSandboxFields(item) {
+export function claudeSandboxFields(item, runDir) {
   const { sandboxWrite, sandboxLoopback } = item;
   if (sandboxWrite == null && sandboxLoopback == null) return { fields: {} };
   if (item.implementer !== 'claude') return { error: 'sandboxWrite and sandboxLoopback are only valid for claude tasks' };
   if (sandboxLoopback != null && typeof sandboxLoopback !== 'boolean') return { error: 'sandboxLoopback must be a boolean' };
-  const { paths, error } = sandboxWritePaths(sandboxWrite ?? [], [getArgValue(item.args, item.id, '--out-dir'), SCRIPTS]);
+  const write = sandboxWrite ?? [];
+  if (Array.isArray(write) && !write.length && !sandboxLoopback) return { fields: {} };
+  if (process.platform === 'win32') return { error: 'sandboxWrite and sandboxLoopback are not supported on Windows' };
+  const { paths, error } = sandboxLaunchInputs(item, write, runDir, process.env);
   if (error) return { error };
   if (paths.length && item.args.includes('--read-only')) return { error: 'sandboxWrite cannot be combined with --read-only' };
-  if ((paths.length || sandboxLoopback) && process.platform === 'win32') {
-    return { error: 'sandboxWrite and sandboxLoopback are not supported on Windows' };
-  }
   return {
     fields: {
       ...(paths.length ? { sandboxWrite: paths } : {}),
@@ -203,8 +217,8 @@ export function claudeSandboxFields(item) {
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // `exec` keeps the pid the relay started, so its timeout and kill reach the real
-// CLI. The shim directory leaves PATH first, or it would start itself again.
-function shimScript(directory, policyPath, settingsPath) {
+// CLI. The shim removes itself from the PATH the real CLI inherits.
+function shimScript(directory, policyPath, settingsPath, launcher) {
   return `#!/bin/sh
 ${[process.execPath, join(SCRIPTS, 'claude-sandbox.mjs'), policyPath, settingsPath].map(shellQuote).join(' ')} "$@" </dev/null || exit 2
 settings=${shellQuote(settingsPath)}
@@ -231,7 +245,7 @@ export PATH
 if [ -z "\${GIT_CONFIG_COUNT:-}" ]; then
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
 fi
-exec claude "$@"
+exec ${shellQuote(launcher)} "$@"
 `;
 }
 
@@ -249,7 +263,7 @@ export function prepareClaudeLaunch(task, state, runDir, env) {
   const write = task.sandboxWrite ?? [];
   if (!write.length && !task.sandboxLoopback) return { args, env };
 
-  const checked = sandboxWritePaths(write, [dirname(task.resultPath), runDir, SCRIPTS]);
+  const checked = sandboxLaunchInputs(task, write, runDir, env);
   if (checked.error) throw new Error(checked.error);
   const moved = write.find((path, index) => path !== checked.paths[index]);
   if (moved) throw new Error(`sandboxWrite path changed since it was accepted: ${moved}`);
@@ -258,7 +272,7 @@ export function prepareClaudeLaunch(task, state, runDir, env) {
   const policyPath = join(directory, 'policy.json');
   writeFileSync(policyPath, JSON.stringify({ write, loopback: task.sandboxLoopback === true }));
   const shim = join(directory, 'claude');
-  writeFileSync(shim, shimScript(directory, policyPath, join(directory, 'settings.json')));
+  writeFileSync(shim, shimScript(directory, policyPath, join(directory, 'settings.json'), checked.launcher));
   chmodSync(shim, 0o755);
   return { args, env: { ...env, PATH: `${directory}${delimiter}${env.PATH ?? ''}` } };
 }

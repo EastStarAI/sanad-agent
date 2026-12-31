@@ -348,7 +348,7 @@ function replaceBriefArgument(args, briefPath) {
     const archive = archiveAttemptArtifacts(
       state,
       previousAttempt,
-      claude ? claudeAttemptFiles(state) : [],
+      claude ? claudeAttemptFiles(state, ctx.runDir) : [],
       [task.briefPath, briefPath],
     );
     task.args = nextArgs;

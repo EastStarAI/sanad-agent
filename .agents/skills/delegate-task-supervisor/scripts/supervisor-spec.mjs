@@ -27,7 +27,7 @@ export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SHELL_META = /[|;&<>$`]/;
 const WINDOWS_BATCH_META = /[|;&<>$`%^!]/;
-function validateTask(item, existingIds = new Set()) {
+function validateTask(item, existingIds = new Set(), runDir) {
   if (!item || typeof item !== 'object') fail('each task must be an object');
   if (!TASK_ID.test(item.id || '')) fail(`invalid task id: ${item.id}`);
   if (existingIds.has(item.id)) fail(`duplicate task id: ${item.id}`);
@@ -376,7 +376,7 @@ function validateTask(item, existingIds = new Set()) {
 
   // Optional additions to the relay's sandbox. Without them nothing is recorded
   // and the task launches exactly as before.
-  const sandbox = claudeSandboxFields(item);
+  const sandbox = claudeSandboxFields({ ...item, workspace, briefPath }, runDir);
   if (sandbox.error) fail(`task ${item.id} ${sandbox.error}`);
 
   // These relays accept the separated flag, not --brief=<file>.
@@ -445,7 +445,7 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
   const owners = new Map(Object.entries(existingTasks ?? {}));
   const ids = new Set(owners.keys());
   const tasks = raw.tasks.map((item) => {
-    const task = validateTask(item, ids);
+    const task = validateTask(item, ids, runContext.runDir);
     // A delta added to a run is where a copied spec bites: every task-specific
     // path must be reset. A whole `start` spec is composed deliberately (and
     // may share one checkout), so the guard applies only when a run already

@@ -333,7 +333,7 @@ async function startCommand(options) {
       fail(`--roles-file must be an existing file: ${rolesFile}`);
     }
   }
-  const tasks = spec ? validateSpec(spec, null, { rolesFile }) : null;
+  const tasks = spec ? validateSpec(spec, null, { rolesFile, runDir }) : null;
   // Concurrency is never a hidden default: the effective value is validated,
   // persisted, and printed by `start`. Omitting the flag means one slot per spec
   // task, so a fresh run never silently queues behind a single slot.
