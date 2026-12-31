@@ -539,7 +539,22 @@ centered label in both LTR and RTL layouts.
 
 Primary actions provide semantic labels and tooltips. Narrow layouts retain
 touch-friendly targets, and the composer grows for multiline input without
-hiding send, stop, permission, provider, model, or thinking controls. Phones are
+hiding send, stop, permission, provider, model, or thinking controls. The
+composer card is one 8 pt frame from the conversation edges with a 26 pt top
+radius and a bottom radius of `max(26, displayCorner - 8)`; with the keyboard
+closed its bottom gap is 8 pt plus the bottom safe-area inset, and with the
+keyboard open it sits 8 pt above the keyboard. The text field and controls share
+one composer surface border. Its bottom row is a single 48 pt-tall row with 5 pt
+gaps and no wrapping: add, optional permission chip, thinking control, flexible
+model/provider chip, optional dictation control, and send/stop. When the row is
+narrower than 600 pt or the platform is mobile, the permission and thinking
+controls collapse to 36x36 icon-only buttons that keep their tooltips and
+semantic labels; wide desktop rows keep word labels. The model/provider chip
+stays flexible, shows the model over the provider when both lines fit at the
+system text size, and keeps the model name LTR with end ellipsis. At larger
+sizes the chip gives its space to the model; the full model and provider remain
+in the chip tooltip. Usage fill follows the inner chip edge, not the label
+inset. The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.
 

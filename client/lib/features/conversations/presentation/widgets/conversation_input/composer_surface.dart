@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -32,7 +33,28 @@ class ComposerSurface extends StatelessWidget {
   /// Blur radius of the composer's backdrop.
   static const double blurSigma = 15;
 
-  static const BorderRadius radius = BorderRadius.all(Radius.circular(12));
+  /// Corner radius of the composer's top edge, shared by the activity bar.
+  static const double topRadius = 26;
+
+  /// Gap between the composer card and the screen edge.
+  static const double edgeGap = 8;
+
+  /// The card follows the display's own corner radius below the frame inset,
+  /// so the corners stay concentric instead of cutting across the display curve.
+  static BorderRadius radiusFor(BuildContext context) {
+    final corners = MediaQuery.maybeDisplayCornerRadiiOf(context);
+    Radius bottom(Radius? corner) {
+      final displayRadius = corner?.x ?? 0;
+      return Radius.circular(math.max(topRadius, displayRadius - edgeGap));
+    }
+
+    return BorderRadius.only(
+      topLeft: const Radius.circular(topRadius),
+      topRight: const Radius.circular(topRadius),
+      bottomLeft: bottom(corners?.bottomLeft),
+      bottomRight: bottom(corners?.bottomRight),
+    );
+  }
 
   final Widget child;
   final bool blur;
@@ -70,7 +92,7 @@ class ComposerSurface extends StatelessWidget {
     final surface = Container(
       decoration: BoxDecoration(
         color: color ?? fill(scheme, translucent: translucent),
-        borderRadius: radius,
+        borderRadius: radiusFor(context),
         border: Border.all(
           color: borderColor ?? scheme.outline.withValues(alpha: outlineAlpha),
           width: 1.0,
