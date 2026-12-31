@@ -15,6 +15,10 @@ class DeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> {
   StreamSubscription? _agentSubscription;
   final Map<String, bool> _onlineByAgentId = {};
 
+  /// Fires with the Agent id after each successful capability refresh, even
+  /// when the projection did not change.
+  Stream<String> get refreshedDevices => capabilities.onRefreshed;
+
   DeviceCapabilitiesCubit({
     required this.capabilities,
     required this.agentCubit,

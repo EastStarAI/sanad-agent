@@ -16,10 +16,14 @@ with a ready route, no voice call is active, and either declares the capability
 `read_aloud: true` or answers `read_aloud.state {request_id}` with
 `read_aloud.state_result {request_id, available: true}`; otherwise nothing is
 shown. The Gateway's capability projection drops `read_aloud`, so a phone over
-the cloud relay asks the Agent over the generic device command. The question is
-asked again when the capabilities refresh, on reconnect and when the presented
-device changes, and only the current device's answer is kept. An older Agent
-ignores the command: the Client shows no button and no error. The icon is a
+the cloud relay asks the Agent over the generic device command. That answer
+counts only for the present device, wire target and connection: losing or
+changing the route drops it, and a late answer of an old connection is ignored.
+The question goes out when the route appears or changes and after each
+successful capability refresh, even one with unchanged values; triggers
+arriving together share one question, and the local route uses only the
+declared capability. An older Agent ignores the command: the Client shows no
+button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.

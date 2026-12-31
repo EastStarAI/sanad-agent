@@ -95,8 +95,9 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   Stream<void> get connectionChanges => _client.connectionChanges;
 
-  /// The route can carry a command to [device] now.
-  bool isLive(DeviceConfig device) => _client.isLive(device);
+  /// Identity of the live cloud route to [device] (device, wire target and
+  /// connection epoch), or null when the route is local or not connected.
+  Object? cloudRoute(DeviceConfig device) => _client.cloudRoute(device);
 
   /// Asks the Agent on [device] whether it can read aloud now; null when it
   /// does not answer (an older Agent has no such command).

@@ -7,8 +7,7 @@ import 'package:uuid/uuid.dart';
 
 /// Read-aloud commands and events of one device over its current connection.
 class ReadAloudClient {
-  ReadAloudClient(this._coordinator)
-    : _commands = DeviceCommandClient(connectionCoordinator: _coordinator);
+  ReadAloudClient(this._coordinator) : _commands = DeviceCommandClient(connectionCoordinator: _coordinator);
 
   static const _voice = 'male';
 
@@ -31,6 +30,15 @@ class ReadAloudClient {
 
   /// The Agent is reached over the cloud relay, the phone's route.
   bool isCloud(DeviceConfig device) => _coordinator.resolve(device).scope == ConnectionScope.cloud;
+
+  /// Identity of the route the phone uses: the presented device, its wire
+  /// target and the connection epoch. Null on the local route and whenever
+  /// the cloud route cannot carry a command now.
+  Object? cloudRoute(DeviceConfig device) {
+    if (!isLive(device) || !isCloud(device)) return null;
+    final endpoint = _coordinator.resolve(device);
+    return (device.id, endpoint.protocolDeviceId, _coordinator.transportGenerationFor(endpoint));
+  }
 
   /// The open connection goes through the cloud relay.
   bool get isCloudConnected => _endpoint?.scope == ConnectionScope.cloud;

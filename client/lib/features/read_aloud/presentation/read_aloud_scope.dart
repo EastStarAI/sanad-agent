@@ -53,18 +53,23 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
       );
 
   late final StreamSubscription<void> _connectionChanges;
+  StreamSubscription<String>? _capabilityRefreshes;
 
-  /// The Agent's `read_aloud.state` answers, by device id. The capability
-  /// projection drops `read_aloud`, so a phone over the cloud relay asks.
-  final Map<String, bool> _stateAvailable = {};
-  String? _scheduledAskDeviceId;
+  /// The presented cloud route the Agent's `read_aloud.state` answer belongs
+  /// to, that answer, and the route whose one question is in flight. The
+  /// capability projection drops `read_aloud`, so a phone over the cloud relay
+  /// asks; only the present route's answer counts.
+  Object? _route;
+  bool? _stateAvailable;
+  Object? _askedRoute;
   int _askGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    _syncAvailability(askState: true);
-    _connectionChanges = _cubit.connectionChanges.listen((_) => _syncAvailability(askState: true));
+    _syncAvailability();
+    _connectionChanges = _cubit.connectionChanges.listen((_) => _syncAvailability());
+    _capabilityRefreshes = context.read<DeviceCapabilitiesCubit>().refreshedDevices.listen(_onCapabilitiesRefreshed);
   }
 
   @override
@@ -72,12 +77,13 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
     super.didUpdateWidget(oldWidget);
     final changedDevice = oldWidget.deviceId != widget.deviceId;
     if (changedDevice || oldWidget.sessionId != widget.sessionId) _cubit.stop();
-    if (changedDevice) scheduleMicrotask(() => _syncAvailability(askState: true));
+    if (changedDevice) scheduleMicrotask(_syncAvailability);
   }
 
   @override
   void dispose() {
     unawaited(_connectionChanges.cancel());
+    unawaited(_capabilityRefreshes?.cancel());
     unawaited(_cubit.close());
     super.dispose();
   }
@@ -91,43 +97,59 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
     });
   }
 
-  void _syncAvailability({bool askState = false}) {
-    if (!mounted) return;
-    final deviceId = widget.deviceId ?? '';
+  DeviceConfig? _presented(String deviceId) {
     final agents = switch (context.read<DeviceCubit>().state) {
       DeviceActive(:final activeAgent, :final agents) => [activeAgent, ...agents],
       DeviceNoActive(:final agents) => agents,
       _ => const <DeviceConfig>[],
     };
-    final device = agents.where((agent) => agent.representsDeviceId(deviceId)).firstOrNull;
+    return agents.where((agent) => agent.representsDeviceId(deviceId)).firstOrNull;
+  }
+
+  /// A successful capability refresh may change an Agent's readiness without
+  /// changing the projection, so the presented route is asked again.
+  void _onCapabilitiesRefreshed(String agentId) {
+    final device = _presented(widget.deviceId ?? '');
+    if (device == null || !device.representsDeviceId(agentId)) return;
+    _syncAvailability(refreshed: true);
+  }
+
+  void _syncAvailability({bool refreshed = false}) {
+    if (!mounted) return;
+    final deviceId = widget.deviceId ?? '';
+    final device = _presented(deviceId);
     final declared = context.read<DeviceCapabilitiesCubit>().state.getForAgent(deviceId).supportsReadAloud;
     final inCall = context.read<VoiceStreamCubit>().state.isSessionActive;
-    _cubit.setDevice(device, capable: (declared || _stateAvailable[deviceId] == true) && !inCall);
-    if (askState && device != null && !declared && _cubit.isLive(device)) {
-      _askState(deviceId, device);
+    final route = device == null || declared ? null : _cubit.cloudRoute(device);
+    final changed = route != _route;
+    if (changed) {
+      // The old route's answer and question are retired: a local route only
+      // uses what the Agent declared.
+      _route = route;
+      _stateAvailable = null;
+      _askedRoute = null;
+      _askGeneration++;
     }
+    _cubit.setDevice(device, capable: (declared || _stateAvailable == true) && !inCall);
+    if (device != null && route != null && (changed || refreshed)) _askState(device, route);
   }
 
-  /// Asks the Agent whether it can read aloud now. The triggers of one turn
-  /// share one question; only the current device's latest answer is kept, and
-  /// an old Agent leaves it unknown and shows no error.
-  void _askState(String deviceId, DeviceConfig device) {
-    if (_scheduledAskDeviceId == deviceId) return;
-    _scheduledAskDeviceId = deviceId;
-    scheduleMicrotask(() {
-      _scheduledAskDeviceId = null;
-      unawaited(_runStateAsk(deviceId, device));
-    });
-  }
-
-  Future<void> _runStateAsk(String deviceId, DeviceConfig device) async {
-    if (!mounted || widget.deviceId != deviceId) return;
+  /// One question per route at a time: triggers arriving together share it,
+  /// and an answer counts only while its route is still present. An old Agent
+  /// leaves the answer unknown, which means no button and no error.
+  void _askState(DeviceConfig device, Object route) {
+    if (_askedRoute == route) return;
+    _askedRoute = route;
     final generation = ++_askGeneration;
-    final available = await _cubit.askState(device);
-    if (!mounted || generation != _askGeneration || widget.deviceId != deviceId) return;
-    if (available == null || _stateAvailable[deviceId] == available) return;
-    _stateAvailable[deviceId] = available;
-    _syncAvailability();
+    unawaited(
+      _cubit.askState(device).then((available) {
+        if (!mounted || generation != _askGeneration) return;
+        _askedRoute = null;
+        if (available == null || _stateAvailable == available) return;
+        _stateAvailable = available;
+        _syncAvailability();
+      }),
+    );
   }
 
   @override
@@ -139,9 +161,9 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
           listenWhen: (_, state) => state.error != null,
           listener: _showError,
         ),
-        BlocListener<DeviceCubit, DeviceState>(listener: (_, _) => _syncAvailability(askState: true)),
+        BlocListener<DeviceCubit, DeviceState>(listener: (_, _) => _syncAvailability()),
         BlocListener<DeviceCapabilitiesCubit, DeviceCapabilitiesState>(
-          listener: (_, _) => _syncAvailability(askState: true),
+          listener: (_, _) => _syncAvailability(),
         ),
         // Release the output and disable admission before the call opens it, not on the next frame.
         BlocListener<VoiceStreamCubit, VoiceStreamState>(
