@@ -4,7 +4,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/markdown_block_splitter.dart';
+import 'package:sanad_client/features/conversations/domain/markdown_block_splitter.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_block_cache.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
@@ -177,6 +177,16 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
   MarkdownBlockCache get _cache => _scope?.cache ?? (_localCache ??= MarkdownBlockCache());
 
   MarkdownRenderProbe? get _probe => _scope?.probe;
+
+  /// Clones of the parsed blocks drawn by the latest build, in draw
+  /// order (the sticky whole-document fallback is one block). Callers
+  /// read text positions from these without touching the protected ASTs.
+  List<List<md.Node>> get drawnBlockAsts => <List<md.Node>>[
+        for (final entry in _drawnEntries)
+          cloneMarkdownNodes(entry.cacheEntry?.ast ?? entry.ownedAst ?? const <md.Node>[]),
+      ];
+
+  List<_BlockEntry> _drawnEntries = const <_BlockEntry>[];
 
   @visibleForTesting
   int get debugGeneration => _generation;
@@ -474,6 +484,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
           );
         }
         _syncPins(ordered);
+        _drawnEntries = ordered;
 
         final flat = <Widget>[];
         for (final entry in ordered) {
