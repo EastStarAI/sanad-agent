@@ -930,6 +930,43 @@ always dispatched as `MessageDeliveryIntent.auto`; the daemon alone decides
 whether that becomes a steer or a queued turn, so dictation adds no client-side
 delivery logic.
 
+## The meter while dictating
+
+The live meter is drawn in the composer row (`dictation_row_meter`) beside the
+microphone. Its motion comes from a ticker that runs only while the meter is
+visible and stops when the session ends, the widget disposes, `TickerMode` is
+disabled, `progress` is `0` (it restarts above `0`), or reduced motion is on.
+Loudness is published on `DictationCubit.levelNotifier`, never in
+`DictationState` equality: two identical loud chunks used to produce an equal
+state, Bloc suppressed the emission, and the bars froze. The publish throttle
+resets with each take so a new session's first chunk is never skipped.
+
+Bars follow the approved design (`gen.py` `bars()`): a 30 px strip of 6.2 px
+slots travelling at 11 slots per second, each bar born as a 3 px tick, growing
+with the voice level captured when its slot was born, and shrinking through
+16% end envelopes before it vanishes. Bars are born beside the microphone and
+travel away from it — left to right in Arabic, mirrored right to left in
+English. The widget takes a 0..1 `progress` value (default 1) for the composer
+mode change, which scales heights and opacity; reduced motion snaps it and
+draws static bars for the present level with no ticker.
+
+The dBFS range is adaptive instead of a fixed `-50..-25` window calibrated on a
+weak desktop microphone. Chunks are about 100 ms. The quiet reference is the
+lowest chunk of the last 2 s (speech has dips, a steady fan does not); the
+floor starts as the lowest of the first 3 chunks clamped to `[-60, -40]` dBFS,
+falls to quiet at once, rises towards it by at most 2 dB per second, and never
+goes above `-30`. The top is the 90th percentile of the last 4 s of chunks more
+than 6 dB over the floor, at least `floor + 22` dB and at most `0` dBFS, so one
+knock does not move it and a shout is forgotten after 4 s. The raw level is
+`(db - floor - 4) / (top + 3 - floor - 4)`, clamped to `0..1`, then the
+present attack/release smoothing (fast attack, slow release); drawn height is
+`3 + 27 * level` px at full envelope.
+`client/test/unit/dictation/dictation_level_range_test.dart` drives `update()`
+through silence, a `-35` dBFS fan, weak desktop speech (`-38` with `-52`
+dips), phone speech (`-20..-6`), a knock then `-45` speech, and a 4 s shout
+then a `-48` whisper; `client/test/widget/dictation/dictation_meter_render_test.dart`
+renders Arabic quiet, normal and loud speech evidence.
+
 ### Dictated words rise one by one
 
 Words a dictation write adds appear one by one with rising opacity instead of
@@ -957,6 +994,7 @@ happens only between words — never inside one — so Arabic shaping, combining
 marks and bidi order are untouched, and a live IME composition is never split.
 File and slash tokens in the same field keep their `WidgetSpan`s, and an edit
 inside the fading range (typing while dictating, undo) clears the fade.
+
 
 ## The first-use sheet states the channel reason
 

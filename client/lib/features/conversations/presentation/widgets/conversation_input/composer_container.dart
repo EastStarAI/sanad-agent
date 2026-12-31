@@ -253,8 +253,15 @@ class ComposerContainer extends StatelessWidget {
         borderColor: borderColor,
         dimTextColor: dimTextColor,
         onRetry: (id) {
-          if (cubit.state.isSubmittingMessage) return;
-          cubit.retryFailedSubmission(id);
+          final current = cubit.state;
+          if (current.isSubmittingMessage ||
+              !current.draftAttachments.any((a) => a.id == id && a.status == DraftAttachmentStatus.failed)) {
+            return;
+          }
+          // Let Send explain the block without consuming the failed tile's retry.
+          if (!current.draftAttachments.any((a) => a.isUnavailable)) {
+            cubit.retryFailedSubmission(id);
+          }
           onSendAttempt(
             intent: lastSendIntent,
             sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),

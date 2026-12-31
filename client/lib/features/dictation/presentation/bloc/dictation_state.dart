@@ -276,7 +276,6 @@ class DictationState extends Equatable {
     this.errorCode,
     this.sessionNeedsFirstUseSheet = false,
     this.discardText = false,
-    this.level = 0,
     this.awaitingSend = false,
   });
 
@@ -316,10 +315,6 @@ class DictationState extends Equatable {
   /// True when the session ended by cancel, so its dictated text must leave
   /// the composer instead of staying as user text.
   final bool discardText;
-
-  /// Latest microphone loudness (0..1) used by the voice visualization. It is
-  /// display-only: audio itself never leaves the capture callback.
-  final double level;
 
   /// True between the moment the user asked to send mid-dictation and the
   /// moment the final transcript landed in the composer (or the wait ended).
@@ -376,7 +371,6 @@ class DictationState extends Equatable {
     bool clearError = false,
     bool? sessionNeedsFirstUseSheet,
     bool? discardText,
-    double? level,
     bool? awaitingSend,
   }) {
     return DictationState(
@@ -390,7 +384,6 @@ class DictationState extends Equatable {
       sessionNeedsFirstUseSheet:
           sessionNeedsFirstUseSheet ?? this.sessionNeedsFirstUseSheet,
       discardText: discardText ?? this.discardText,
-      level: level ?? this.level,
       awaitingSend: awaitingSend ?? this.awaitingSend,
     );
   }
@@ -406,9 +399,6 @@ class DictationState extends Equatable {
         errorCode,
         sessionNeedsFirstUseSheet,
         discardText,
-        // The meter only repaints when the state differs, so loudness has to be
-        // part of equality or every level update is suppressed.
-        level,
         awaitingSend,
       ];
 }
