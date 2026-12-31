@@ -1486,6 +1486,27 @@ void main() {
     expect(find.byKey(ProviderManageKeys.chatUnassigned), findsOneWidget);
   });
 
+  testWidgets('legacy readiness still permits warned chat opt-out', (tester) async {
+    final setup = await pumpManagePage(
+      tester,
+      instances: [
+        _instanceJson(isDefault: true)..remove('runtime_ready'),
+        _instanceJson(id: 'legacy', isDefault: false)..remove('runtime_ready'),
+      ],
+    );
+    final l10n = l10nOf(tester);
+    await tester.tap(find.byKey(ProviderManageKeys.chatSwitch));
+    await _pump(tester);
+    expect(find.text(l10n.providerManageChatReplacementBody), findsOneWidget);
+    expect(find.byKey(ProviderManageKeys.chatReplacement('legacy')), findsNothing);
+    await tester.tap(find.byKey(ProviderManageKeys.chatUnassigned));
+    await _pump(tester);
+    final command = setup.client.abilityCalls.single;
+    expect(command['enabled'], isFalse);
+    expect(command['replacementInstanceId'], isNull);
+    expect(find.text(l10n.providerManageChatUnassigned), findsOneWidget);
+  });
+
   testWidgets('deleting the only provider says no provider remains',
       (tester) async {
     await pumpManagePage(

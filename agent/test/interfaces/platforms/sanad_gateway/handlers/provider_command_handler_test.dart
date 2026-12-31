@@ -165,6 +165,45 @@ void main() {
       },
     );
 
+    test('chat replacement needing sign-in is hidden by readiness and refused', () async {
+      final primary = h.createInstance(makeDefault: true);
+      final replacement = h.createInstance(
+        templateId: 'openai-codex',
+        displayName: 'Signed-out account',
+        defaultModel: 'gpt-5.4',
+      );
+      h.instances.markReady(replacement.id);
+      await h.secrets.write(
+        replacement.id,
+        SecretRecord(
+          instanceId: replacement.id,
+          authMethod: ProviderAuthMethod.deviceCode,
+          status: 'relogin_required',
+        ),
+      );
+      final list = h.payloadOf(await h.instancesList())['instances'] as List;
+      final row = list.cast<Map>().singleWhere((row) => row['id'] == replacement.id);
+      expect(row['status'], InstanceStatus.ready);
+      expect(row['runtime_ready'], isFalse);
+
+      final response = await h.abilitySetSequence({
+        'request_id': 'req-signed-out',
+        'provider_instance_id': primary.id,
+        'ability': 'chat',
+        'enabled': false,
+        'replacement_instance_id': replacement.id,
+      });
+      expect(h.payloadOf(response.single)['error_code'], 'replacement_not_ready');
+      expect(h.repo.findDefault()?.id, primary.id);
+      final current = h.payloadOf(await h.instancesList())['instances'] as List;
+      final primaryAbilities = current.cast<Map>().singleWhere(
+        (row) => row['id'] == primary.id,
+      )['abilities'] as List;
+      expect(primaryAbilities.cast<Map>().singleWhere(
+        (ability) => ability['ability'] == 'chat',
+      )['enabled'], isTrue);
+    });
+
     test(
       'provider.instances.list adds page only on opt-in and legacy reads no dictation',
       () async {

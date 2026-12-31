@@ -30,7 +30,7 @@ Map<String, dynamic> _phoneInstance({
 };
 
 void main() {
-  for (final width in [360.0, 390.0]) {
+  for (final width in [360.0, 390.0, 402.0]) {
     for (final locale in const [Locale('en'), Locale('ar')]) {
       testWidgets('phone ${width.toInt()}px $locale keeps all controls tappable', (
         tester,
@@ -92,14 +92,16 @@ void main() {
         await reveal(ModelsPageKeys.providerAction('go'));
         await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
         await tester.pump();
-        await tester.pump();
+        // The entering route can still put the RTL leading edge offscreen.
+        await tester.pump(const Duration(milliseconds: 500));
         expect(find.byType(ProviderManagePage), findsOneWidget);
-        Navigator.of(
-          tester.element(find.byType(ProviderManagePage)),
-        ).pop();
-        await tester.pump(const Duration(milliseconds: 300));
+        final back = find.byKey(ProviderManageKeys.back);
+        expect(back.hitTestable(), findsOneWidget);
+        await tester.tap(back);
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump();
+        expect(find.byType(ProviderManagePage), findsNothing);
 
         for (final filter in [
           'all',
