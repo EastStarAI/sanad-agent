@@ -349,7 +349,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(focusNode.hasFocus, isFalse, reason: 'cancelling the native picker attaches nothing');
 
-    files = [XFile.fromData(Uint8List.fromList(const [1, 2, 3]), name: 'note.txt')];
+    files = [
+      XFile.fromData(Uint8List.fromList(const [1, 2, 3]), name: 'note.txt'),
+    ];
     await tester.tap(find.byKey(const Key('composer_add_attachment')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attachment_source_files')));
@@ -634,9 +636,16 @@ void main() {
     await tester.enterText(find.byKey(const Key('chat_input')), 'follow up');
     await tester.pump();
 
-    expect(find.byTooltip('Enter: steer the reply\n${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue\nShift+Enter: new line'), findsOneWidget);
     expect(
-      find.bySemanticsLabel('Enter: steer the reply, ${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue, Shift+Enter: new line'),
+      find.byTooltip(
+        'Enter: steer the reply\n${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue\nShift+Enter: new line',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(
+        'Enter: steer the reply, ${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue, Shift+Enter: new line',
+      ),
       findsOneWidget,
     );
   });
@@ -1299,8 +1308,14 @@ void main() {
         expect(selector, findsOneWidget);
         expect(
           selector.hitTestable(),
+          findsOneWidget,
+          reason: 'the chip is still fully visible at the fade start (cycle $i)',
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          selector.hitTestable(),
           findsNothing,
-          reason: 'dictation owns the middle slot and hides the control (cycle $i)',
+          reason: 'dictation owns the middle slot once the chip has faded out (cycle $i)',
         );
         dictation.setListening(false);
         await tester.pumpAndSettle();

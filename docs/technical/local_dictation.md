@@ -835,8 +835,10 @@ The row is `ComposerModeRow`, always exactly 48 pt tall (key
 motion snaps with no ticker, and no controller or meter ticker runs when idle):
 the leading add button rotates into x and grows from 30 to 36 pt, the typing
 chips stay mounted and change only opacity, clip and transform (faded, clipped
-and sunk, excluded from pointer, focus and semantics while `DictationCubit`
-state is active), and the meter grows in the same middle box. At the midpoint
+and sunk), and the meter grows in the same middle box. Pointer, focus and
+semantics follow the painted fade at one threshold
+(`ComposerModeRow.chipsUsableOpacity`): usable at half opacity or above,
+excluded below it, in both directions — never keyed to the target state. At the midpoint
 the trailing controls swap look: the mic stays the mic until the red look
 passes half, and Send dims until then; both are 36 pt circles with stable keys,
 taps and semantics. x calls `DictationCubit.abort()` and keeps the composer text

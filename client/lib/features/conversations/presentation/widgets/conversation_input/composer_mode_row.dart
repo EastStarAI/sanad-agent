@@ -11,6 +11,8 @@ double _smooth(double value) {
 /// only fade, sink and scale while the meter grows in the same middle box.
 /// A press during the change reverses from the current position; reduced
 /// motion changes instantly; the controller runs only while changing.
+/// Tap, focus and semantics follow the same fade that is painted: a chip
+/// layer at or above [chipsUsableOpacity] is usable, below it is not.
 class ComposerModeRow extends StatefulWidget {
   const ComposerModeRow({
     super.key,
@@ -27,6 +29,11 @@ class ComposerModeRow extends StatefulWidget {
 
   /// Design change duration (about 350 ms, smoothstep applied to progress).
   static const Duration duration = Duration(milliseconds: 350);
+
+  /// The one availability threshold for the typing chips: at or above this
+  /// painted opacity they take taps, focus and semantics; below it they do
+  /// not. Painting (the fade) and interaction read the same values.
+  static const double chipsUsableOpacity = 0.5;
 
   /// Target mode: true while a dictation session is active.
   final bool dictating;
@@ -119,6 +126,10 @@ class _ComposerModeRowState extends State<ComposerModeRow> with SingleTickerProv
     }
     final distance = (target - _controller.value).abs();
     if (distance == 0) {
+      // Already at the new target (a press reversed before the first tick):
+      // stop the previous run toward the opposite endpoint, or it would
+      // finish the old change after the mode already came back.
+      _controller.stop();
       _recordingLook = _progress() > 0.5;
       return;
     }
@@ -139,13 +150,13 @@ class _ComposerModeRowState extends State<ComposerModeRow> with SingleTickerProv
         final raw = _controller.value;
         final o = _smooth(raw);
         final fade = 1 - _smooth(raw * 2);
-        final hidden = widget.dictating;
+        final unavailable = fade < ComposerModeRow.chipsUsableOpacity;
         return IgnorePointer(
-          ignoring: hidden,
+          ignoring: unavailable,
           child: ExcludeFocus(
-            excluding: hidden,
+            excluding: unavailable,
             child: ExcludeSemantics(
-              excluding: hidden,
+              excluding: unavailable,
               child: Opacity(
                 opacity: fade,
                 child: Transform.translate(

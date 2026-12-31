@@ -324,6 +324,16 @@ void main() {
     final value = chatController.value;
     expect(value.text, transcript);
     expect(lastWordAlpha(), lessThan(1));
+    // Anchor the fade's birth ahead of the wall clock so only ticker frame
+    // age advances it: real time spent rebuilding the composer below can
+    // no longer finish the fade early and flake the fixed pumps.
+    chatController.noteDictationWordFade(
+      start: 0,
+      end: value.text.length,
+      bornAt: DateTime.now().add(const Duration(hours: 1)),
+    );
+    await tester.pump();
+    expect(lastWordAlpha(), lessThan(1));
     await pumpComposer(tester, inputSlice: input, showMic: false);
     expect(mic.mounted, isFalse);
     await pumpComposer(tester, inputSlice: input);
@@ -374,7 +384,9 @@ void main() {
     expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
     expect(find.byKey(const Key('dictation_loading_mark')), findsOneWidget);
     expect(find.byKey(const Key('model_selector_btn')), findsOneWidget);
-    expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsNothing);
+    // The fade has not begun, so the still-visible chip is still usable;
+    // availability follows the painted fade, not the target mode.
+    expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsOneWidget);
 
     transport.eventsController.add({
       'event': 'dictation_ready',

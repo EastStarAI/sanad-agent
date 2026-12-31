@@ -554,7 +554,9 @@ session and keeps the typed text), the typing chips stay mounted while they
 fade, sink and scale out in place, and the live dictation meter grows in the
 same middle space. A press during the change reverses from the current
 position; reduced motion changes at once. While dictation owns the row the
-typing chips cannot be tapped, focused or read by a screen reader. The mic and
+typing chips follow the painted fade: at half opacity or above they stay
+tappable, focusable and screen-reader visible, and once faded past it they
+cannot be tapped, focused or read in either direction of the change. The mic and
 Send/Stop controls are 36 pt circles in both modes and keep their keys, taps and
 semantics. When the row is narrower than 600 pt or the platform is mobile, the
 permission and thinking controls collapse to 36x36 icon-only buttons that keep

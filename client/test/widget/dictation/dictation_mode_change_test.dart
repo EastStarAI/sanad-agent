@@ -305,8 +305,7 @@ void main() {
     return (tester.widget<CustomPaint>(finder).painter! as DictationMeterPainter).progress;
   }
 
-  double rowHeight(WidgetTester tester) =>
-      tester.getSize(find.byKey(const Key('composer_bottom_row'))).height;
+  double rowHeight(WidgetTester tester) => tester.getSize(find.byKey(const Key('composer_bottom_row'))).height;
 
   Future<void> captureEvidence(WidgetTester tester, String fileName) async {
     final evidenceDir = Platform.environment['SANAD_DICTATION_EVIDENCE_DIR']?.trim();
@@ -348,9 +347,11 @@ void main() {
       expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsNothing);
       expect(permission.hitTestable(), findsNothing);
       expect(
-        tester.widget<ExcludeFocus>(
-          find.ancestor(of: chip, matching: find.byType(ExcludeFocus)).first,
-        ).excluding,
+        tester
+            .widget<ExcludeFocus>(
+              find.ancestor(of: chip, matching: find.byType(ExcludeFocus)).first,
+            )
+            .excluding,
         isTrue,
       );
       final semantics = tester.ensureSemantics();
@@ -392,8 +393,9 @@ void main() {
       await tester.pump();
       expect(cubit.state.status, DictationStatus.idle);
       expect(chatController.text, 'hello world');
-      // The row returns to typing at once: chips are active again on this frame.
-      expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsOneWidget);
+      // The row returns to typing at once, but the chips are still faded out
+      // on this frame, so they are not usable until the fade brings them back.
+      expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsNothing);
       final l10n = AppLocalizations.of(tester.element(find.byKey(const Key('composer_add_attachment'))))!;
       expect(find.byTooltip(l10n.attachmentAdd), findsOneWidget);
       await pumpModeChange(tester);
@@ -472,6 +474,155 @@ void main() {
       expect(cubit.state.status, DictationStatus.idle);
       expect(find.byKey(const Key('dictation_row_meter')), findsNothing);
       expect(tester.binding.hasScheduledFrame, isFalse, reason: 'no ticker runs when idle');
+      await settle(tester);
+    });
+
+    testWidgets('microphone then cancel before the first change tick leaves an idle typing row', (
+      tester,
+    ) async {
+      await pumpComposer(tester, width: 360);
+      await seedReadyModel(tester);
+      await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+      await tester.pump();
+      await tester.pump();
+      expect(cubit.state.status, DictationStatus.preparing);
+      expect(meterProgress(tester), closeTo(0, 0.001));
+
+      await tester.tap(find.byKey(const Key('composer_add_attachment')));
+      await tester.pump();
+      expect(cubit.state.status, DictationStatus.idle);
+
+      await pumpModeChange(tester);
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(find.byKey(const Key('dictation_row_meter')), findsNothing);
+      expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsOneWidget);
+      expect(find.byKey(const Key('composer_add_attachment')), findsOneWidget);
+      expect(find.byKey(const Key('dictation_mic_btn')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('dictation_mic_btn')),
+          matching: find.byIcon(Icons.stop_circle_outlined),
+        ),
+        findsNothing,
+      );
+      await settle(tester);
+    });
+
+    testWidgets('microphone, x, microphone before the first reverse tick stays dictating', (tester) async {
+      await pumpComposer(tester);
+      await seedReadyModel(tester);
+      await startSession(tester);
+      await pumpModeChange(tester);
+      expect(cubit.state.status, DictationStatus.listening);
+      expect(meterProgress(tester), closeTo(1, 0.001));
+
+      await tester.tap(find.byKey(const Key('composer_add_attachment')));
+      await tester.pump();
+      await tester.pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(meterProgress(tester), closeTo(1, 0.001));
+
+      await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+      await tester.pump();
+      expect(cubit.state.status, DictationStatus.preparing);
+      await emit(tester, {'event': 'dictation_ready', 'model_id': 'whisper-base-int8', 'load_ms': 12});
+      expect(cubit.state.status, DictationStatus.listening);
+
+      await pumpModeChange(tester);
+      expect(cubit.state.status, DictationStatus.listening);
+      expect(meterProgress(tester), closeTo(1, 0.001));
+      expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('dictation_mic_btn')),
+          matching: find.byIcon(Icons.stop_circle_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsNothing);
+      await settle(tester);
+    });
+
+    testWidgets('typing chips follow the on-screen fade on entry', (tester) async {
+      await pumpComposer(tester);
+      await seedReadyModel(tester);
+      final chip = find.byKey(const Key('model_selector_btn'));
+      final semantics = tester.ensureSemantics();
+
+      bool spoken() =>
+          tester.semantics.simulatedAccessibilityTraversal().any((node) => node.label.contains('deepseek'));
+      bool focusExcluded() =>
+          tester.widget<ExcludeFocus>(find.ancestor(of: chip, matching: find.byType(ExcludeFocus)).first).excluding;
+      double chipOpacity() =>
+          tester.widget<Opacity>(find.ancestor(of: chip, matching: find.byType(Opacity)).first).opacity;
+
+      await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+      await tester.pump();
+      await tester.pump();
+      expect(cubit.state.status, DictationStatus.preparing);
+      expect(chipOpacity(), greaterThan(0.5));
+      expect(chip.hitTestable(), findsOneWidget);
+      expect(focusExcluded(), isFalse);
+      expect(spoken(), isTrue);
+
+      // Still clearly on screen partway in: usable in every sense.
+      await tester.pump(const Duration(milliseconds: 63));
+      expect(chipOpacity(), greaterThan(0.5));
+      expect(chip.hitTestable(), findsOneWidget);
+      expect(focusExcluded(), isFalse);
+      expect(spoken(), isTrue);
+
+      // Past the fade: mounted, but invisible and unavailable.
+      await tester.pump(const Duration(milliseconds: 112));
+      expect(chipOpacity(), 0);
+      expect(chip, findsOneWidget);
+      expect(chip.hitTestable(), findsNothing);
+      expect(focusExcluded(), isTrue);
+      expect(spoken(), isFalse);
+      semantics.dispose();
+      await settle(tester);
+    });
+
+    testWidgets('typing chips follow the on-screen fade on exit', (tester) async {
+      await pumpComposer(tester);
+      await seedReadyModel(tester);
+      await startSession(tester);
+      await pumpModeChange(tester);
+      expect(cubit.state.status, DictationStatus.listening);
+      final chip = find.byKey(const Key('model_selector_btn'));
+      final semantics = tester.ensureSemantics();
+
+      bool spoken() =>
+          tester.semantics.simulatedAccessibilityTraversal().any((node) => node.label.contains('deepseek'));
+      bool focusExcluded() =>
+          tester.widget<ExcludeFocus>(find.ancestor(of: chip, matching: find.byType(ExcludeFocus)).first).excluding;
+      double chipOpacity() =>
+          tester.widget<Opacity>(find.ancestor(of: chip, matching: find.byType(Opacity)).first).opacity;
+
+      await tester.tap(find.byKey(const Key('composer_add_attachment')));
+      await tester.pump();
+      await tester.pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      // The reverse has just begun: the chips are still invisible, so they
+      // must already be unavailable even though typing is the target mode.
+      expect(chipOpacity(), 0);
+      expect(chip.hitTestable(), findsNothing);
+      expect(focusExcluded(), isTrue);
+      expect(spoken(), isFalse);
+
+      await tester.pump(const Duration(milliseconds: 175));
+      expect(chipOpacity(), 0);
+      expect(chip.hitTestable(), findsNothing);
+      expect(focusExcluded(), isTrue);
+      expect(spoken(), isFalse);
+
+      // Mostly faded back in: usable again in every sense.
+      await tester.pump(const Duration(milliseconds: 112));
+      expect(chipOpacity(), greaterThan(0.5));
+      expect(chip.hitTestable(), findsOneWidget);
+      expect(focusExcluded(), isFalse);
+      expect(spoken(), isTrue);
+      semantics.dispose();
       await settle(tester);
     });
 
