@@ -1,5 +1,7 @@
 import 'package:logging/logging.dart';
 import '../core/models/message.dart';
+import '../core/models/tool_call.dart';
+import '../core/provider_runtime/image_generation/image_generation_binding.dart';
 import '../core/utils/turn_stage_trace.dart';
 import '../evolution/db/persisted_runtime_state_repository.dart';
 import '../evolution/session_manager.dart';
@@ -178,12 +180,18 @@ class HistoryHealer {
             insertIndex++;
           }
 
+          final toolNamesById = {
+            for (final toolCall in msg.toolCalls ?? const <ToolCall>[])
+              toolCall.id: toolCall.name,
+          };
           final healMessages = pendingToolCallIds
               .map(
                 (id) => Message(
                   role: MessageRole.tool,
                   content:
-                      'The tool execution was interrupted because the agent stopped unexpectedly. Its outcome is unknown.',
+                      toolNamesById[id] == 'generate_image'
+                          ? imageGenerationUnknownOutcomeMessage
+                          : 'The tool execution was interrupted because the agent stopped unexpectedly. Its outcome is unknown.',
                   toolCallId: id,
                   metadata: const {
                     'status': 'interrupted',

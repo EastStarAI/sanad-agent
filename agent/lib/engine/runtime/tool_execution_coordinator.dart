@@ -3,6 +3,7 @@ import 'package:logging/logging.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/view_image_media_metadata.dart';
+import '../../core/provider_runtime/image_generation/image_generation_binding.dart';
 import '../../capabilities/hooks/tool_hooks.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../capabilities/tools/background_call_arguments.dart';
@@ -238,7 +239,9 @@ class ToolExecutionCoordinator {
       } else if (currentlyExecuting.contains(toolCall.id) &&
           toolReplaySafety[toolCall.id] != true) {
         final errMsg =
-            'Error: Tool execution was interrupted by a daemon crash/restart. Non-idempotent tool cannot be safely re-run.';
+            toolCall.name == 'generate_image'
+                ? imageGenerationUnknownOutcomeMessage
+                : 'Error: Tool execution was interrupted by a daemon crash/restart. Non-idempotent tool cannot be safely re-run.';
         finalResults[toolCall.id] = errMsg;
         interruptedTools[toolCall.id] = errMsg;
         typedResults[toolCall.id] = ToolExecutionResult.text(

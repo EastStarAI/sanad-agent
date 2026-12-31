@@ -22,13 +22,16 @@ import 'package:sanad_agent/capabilities/tools/system/mouse_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/keyboard_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 
 import 'interactive_user_input.dart';
 import 'tool_builders/ask_user_tool.dart';
+import 'tool_builders/generate_image_tool.dart';
 import 'tool_builders/platform_tool_specs.dart';
 import 'tool_builders/secret_tools.dart';
 import 'tool_builders/view_image_tool.dart';
@@ -57,9 +60,13 @@ class LocalRuntimeCatalog {
     ToolGroupStore? toolGroupStore,
     Map<String, String>? hostEnvironment,
     UserSecretVault? userSecrets,
+    ImageGenerationBindingResolver? imageGenerationBindingResolver,
+    ToolResultMediaStore? toolResultMediaStore,
   }) : _workspaceRuntimeService = workspaceRuntimeService,
        _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _hostEnvironment = hostEnvironment,
+       _imageGenerationBindingResolver = imageGenerationBindingResolver,
+       _toolResultMediaStore = toolResultMediaStore,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
        _platformRuntimeBridge =
@@ -110,6 +117,8 @@ class LocalRuntimeCatalog {
   final ToolGroupStore _toolGroupStore;
   final Map<String, String>? _hostEnvironment;
   final UserSecretVault? _userSecrets;
+  final ImageGenerationBindingResolver? _imageGenerationBindingResolver;
+  final ToolResultMediaStore? _toolResultMediaStore;
 
   late final InteractiveUserInput _userInput = InteractiveUserInput(
     bridge: _platformRuntimeBridge,
@@ -253,6 +262,20 @@ class LocalRuntimeCatalog {
     }
 
     final hasConfig = getIt.isRegistered<Config>();
+    final imageGenerationBinding =
+        hasConfig && getIt<Config>().imageGenerationTrial
+            ? _imageGenerationBindingResolver?.call()
+            : null;
+    if (imageGenerationBinding != null) {
+      tools.add(
+        buildGenerateImageTool(
+          binding: imageGenerationBinding,
+          permissionManager: _permissionManager,
+          mediaStore: _toolResultMediaStore,
+        ),
+      );
+    }
+
     final computerUse = hasConfig && getIt<Config>().computerUse;
     if (computerUse) {
       tools.addAll([ScreenshotTool(), MouseTool(), KeyboardTool()]);

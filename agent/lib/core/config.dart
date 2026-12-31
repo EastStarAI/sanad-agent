@@ -350,6 +350,14 @@ class Config {
     return _readBool('COMPUTER_USE', defaultValue: false);
   }
 
+  /// Trial switch for the Agent-only Codex image connection and `generate_image`
+  /// tool. Off by default; the tool enters the per-turn catalog only when this
+  /// is true and a signed-in Codex instance exists.
+  bool get imageGenerationTrial {
+    _ensureFreshEnv();
+    return _readBool('IMAGE_GENERATION_TRIAL', defaultValue: false);
+  }
+
   /// Plan 30 §8.1: when true, the runtime may automatically switch a session
   /// to a qualified provider instance when the current one fails
   /// (rate limit / billing / quota). Defaults to true; individual instances

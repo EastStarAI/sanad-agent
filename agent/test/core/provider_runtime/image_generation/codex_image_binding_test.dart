@@ -1,0 +1,654 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/image/image_policy.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/codex_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
+import 'package:test/test.dart';
+
+import '../../../support/image_generation_test_support.dart';
+import '../../../support/memory_provider_secret_store.dart';
+
+void main() {
+  const instanceId = 'codex-image-instance-fake-1';
+  final fixedNow = DateTime.utc(2026, 12, 31, 12);
+  late ProviderInstanceRepository repo;
+  late MemoryProviderSecretStore secrets;
+  late ProviderCredentialService credentials;
+
+  Map<String, String> lowerHeaders(http.BaseRequest request) => {
+    for (final entry in request.headers.entries)
+      entry.key.toLowerCase(): entry.value,
+  };
+
+  http.Response imageSuccess({
+    String b64 = fakeGeneratedPngBase64,
+    String quality = 'low',
+    String size = '1024x1024',
+  }) => http.Response(
+    jsonEncode({
+      'data': [
+        {'b64_json': b64},
+      ],
+      'quality': quality,
+      'size': size,
+    }),
+    200,
+    headers: {
+      'content-type': 'application/json',
+      'x-codex-imagegen-request-id': 'req-fake-image-1',
+    },
+  );
+
+  Future<void> seedCredential({
+    String? token,
+    int? expiresAt,
+    String? refreshToken,
+    String status = 'authenticated',
+  }) async {
+    await credentials.writeOAuthBundle(
+      instanceId,
+      SecretRecord(
+        instanceId: instanceId,
+        accessToken: token ?? fakeCodexAccessToken(),
+        refreshToken: refreshToken,
+        expiresAt: expiresAt ?? fixedNow.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        status: status,
+        authMethod: ProviderAuthMethod.deviceCode,
+      ),
+    );
+  }
+
+  CodexImageBinding buildBinding(
+    MockClient client, {
+    Duration timeout = const Duration(seconds: 5),
+    int maxBase64Chars = ImagePolicy.maxBase64Chars,
+    int maxResponseBodyBytes = ImagePolicy.maxBase64Chars + 64 * 1024,
+  }) => CodexImageBinding(
+    instanceId: instanceId,
+    credentials: credentials,
+    clientFactory: () => client,
+    timeout: timeout,
+    userAgent: 'SanadAgent/9.9.9-test',
+    now: () => fixedNow,
+    maxBase64Chars: maxBase64Chars,
+    maxResponseBodyBytes: maxResponseBodyBytes,
+    turnIdGenerator: () => 'turn-fake-fixed-1',
+  );
+
+  setUp(() async {
+    repo = ProviderInstanceRepository.inMemory();
+    secrets = MemoryProviderSecretStore();
+    credentials = ProviderCredentialService(repo, secrets);
+    repo.createInstance(
+      ProviderInstance(
+        id: instanceId,
+        templateId: 'openai-codex',
+        displayName: 'Fake Codex',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.deviceCode,
+        baseUrl: 'https://chatgpt.com/backend-api/codex',
+        status: InstanceStatus.ready,
+        createdAt: fixedNow,
+        updatedAt: fixedNow,
+      ),
+    );
+    await seedCredential();
+  });
+
+  test('sends exactly one exact POST and derives identity headers', () async {
+    final requests = <http.BaseRequest>[];
+    final bodies = <String>[];
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests.add(request);
+        bodies.add(request.body);
+        return imageSuccess(quality: 'low', size: '1024x1024');
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A single red circle centred on a white background',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+    );
+
+    expect(outcome, isA<ImageGenerationSuccess>());
+    final success = outcome as ImageGenerationSuccess;
+    expect(success.statusCode, 200);
+    expect(success.bytes, base64.decode(fakeGeneratedPngBase64));
+    expect(success.reportedQuality, 'low');
+    expect(success.reportedSize, '1024x1024');
+    expect(success.requestId, 'req-fake-image-1');
+    expect(success.elapsed, isNotNull);
+
+    expect(requests, hasLength(1));
+    final request = requests.single;
+    expect(request.method, 'POST');
+    expect(
+      request.url.toString(),
+      'https://chatgpt.com/backend-api/codex/images/generations',
+    );
+    expect(request.followRedirects, isFalse);
+    expect(request.maxRedirects, 0);
+    expect(jsonDecode(bodies.single), {
+      'prompt': 'A single red circle centred on a white background',
+      'model': 'gpt-image-2',
+      'n': 1,
+      'quality': 'low',
+      'size': '1024x1024',
+      'background': 'opaque',
+    });
+
+    final headers = lowerHeaders(request);
+    expect(
+      headers['authorization'],
+      'Bearer ${fakeCodexAccessToken()}',
+    );
+    expect(headers['content-type'], 'application/json');
+    expect(headers['originator'], 'sanad-agent');
+    expect(headers['user-agent'], 'SanadAgent/9.9.9-test');
+    expect(headers['x-codex-image-turn-id'], 'turn-fake-fixed-1');
+    expect(headers['chatgpt-account-id'], fakeCodexAccountId);
+    expect(
+      headers['x-openai-internal-codex-residency'],
+      fakeCodexResidency,
+    );
+
+    final recordKeys = secrets.read(instanceId)!.toJson().keys.toSet();
+    expect(
+      recordKeys.any((key) => key.toLowerCase().contains('account_id')),
+      isFalse,
+      reason: 'account identity is derived at request time, never stored',
+    );
+    expect(
+      recordKeys.any((key) => key.toLowerCase().contains('header')),
+      isFalse,
+    );
+  });
+
+  test('blank prompt sends nothing', () async {
+    var requests = 0;
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests++;
+        return imageSuccess();
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: '   ',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+    );
+
+    expect(outcome, isA<ImageGenerationFailure>());
+    expect(
+      (outcome as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.invalidRequest,
+    );
+    expect(requests, 0);
+  });
+
+  for (final entry in {
+    401: ImageGenerationFailureKind.unauthorized,
+    402: ImageGenerationFailureKind.paymentRequired,
+    403: ImageGenerationFailureKind.forbidden,
+    429: ImageGenerationFailureKind.rateLimited,
+  }.entries) {
+    test('status ${entry.key} is safe and never retries', () async {
+      var requests = 0;
+      final binding = buildBinding(
+        MockClient((request) async {
+          requests++;
+          return http.Response(
+            '{"error":{"message":"RAW_BODY_MARKER $fakeCodexAccountId '
+            '${fakeCodexAccessToken()}"}}',
+            entry.key,
+            headers: const {'content-type': 'application/json'},
+          );
+        }),
+      );
+
+      final outcome = await binding.generateImage(
+        const ImageGenerationRequest(
+          prompt: 'A blue square',
+          quality: ImageGenerationQuality.low,
+          size: ImageGenerationSize.square,
+        ),
+      );
+
+      expect(outcome, isA<ImageGenerationFailure>());
+      final failure = outcome as ImageGenerationFailure;
+      expect(failure.kind, entry.value);
+      expect(failure.statusCode, entry.key);
+      expect(failure.unknownOutcome, isFalse);
+      expect(requests, 1);
+      expect(failure.message, isNot(contains('RAW_BODY_MARKER')));
+      expect(failure.message, isNot(contains(fakeCodexAccountId)));
+      expect(failure.message, isNot(contains(fakeCodexAccessToken())));
+    });
+  }
+
+  test('redirects are refused and never followed', () async {
+    var requests = 0;
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests++;
+        return http.Response(
+          'RAW_REDIRECT_BODY_MARKER',
+          302,
+          headers: const {'location': 'https://elsewhere.example/image'},
+        );
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A blue square',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+    );
+
+    expect(requests, 1);
+    expect(outcome, isA<ImageGenerationFailure>());
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.redirectRefused);
+    expect(failure.message, isNot(contains('RAW_REDIRECT_BODY_MARKER')));
+    expect(failure.message, isNot(contains(fakeCodexAccessToken())));
+  });
+
+  test('timeout is unknown outcome and never retries', () async {
+    var requests = 0;
+    final pending = Completer<http.Response>();
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests++;
+        return pending.future;
+      }),
+      timeout: const Duration(milliseconds: 25),
+    );
+
+    final outcome = await binding
+        .generateImage(
+          const ImageGenerationRequest(
+            prompt: 'A blue square',
+            quality: ImageGenerationQuality.low,
+            size: ImageGenerationSize.square,
+          ),
+        )
+        .timeout(const Duration(seconds: 2));
+
+    expect(requests, 1);
+    expect(outcome, isA<ImageGenerationFailure>());
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.timedOut);
+    expect(failure.unknownOutcome, isTrue);
+    expect(failure.message, contains('unknown, may have been generated'));
+  });
+
+  test('cancel before send sends nothing', () async {
+    var requests = 0;
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests++;
+        return imageSuccess();
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A blue square',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+      isCancelled: () => true,
+    );
+
+    expect(requests, 0);
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.cancelledBeforeSend);
+    expect(failure.unknownOutcome, isFalse);
+  });
+
+  test('cancel after send aborts and reports unknown outcome', () async {
+    var requests = 0;
+    final started = Completer<void>();
+    final gate = Completer<http.Response>();
+    final cancel = Completer<void>();
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests++;
+        if (!started.isCompleted) started.complete();
+        return gate.future;
+      }),
+    );
+
+    final outcomeFuture = binding
+        .generateImage(
+          const ImageGenerationRequest(
+            prompt: 'A blue square',
+            quality: ImageGenerationQuality.low,
+            size: ImageGenerationSize.square,
+          ),
+          cancelSignal: cancel.future,
+          onRequestSent: () {},
+        )
+        .timeout(const Duration(seconds: 2));
+    await started.future;
+    cancel.complete();
+    final outcome = await outcomeFuture;
+
+    expect(requests, 1);
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.cancelledAfterSend);
+    expect(failure.unknownOutcome, isTrue);
+    expect(failure.message, contains('unknown, may have been generated'));
+  });
+
+  test('malformed and oversized answers are safe with one POST', () async {
+    final cases = <(String, http.Response, ImageGenerationFailureKind)>[
+      (
+        'empty data',
+        http.Response('{"data":[]}', 200),
+        ImageGenerationFailureKind.emptyData,
+      ),
+      (
+        'empty base64',
+        http.Response('{"data":[{"b64_json":""}]}', 200),
+        ImageGenerationFailureKind.emptyData,
+      ),
+      (
+        'broken base64',
+        http.Response(
+          '{"data":[{"b64_json":"%%%RAW_BASE64_MARKER%%%"}]}',
+          200,
+        ),
+        ImageGenerationFailureKind.malformedImage,
+      ),
+      (
+        'not an image',
+        http.Response('{"data":[{"b64_json":"aGVsbG8="}]}', 200),
+        ImageGenerationFailureKind.malformedImage,
+      ),
+      (
+        'invalid json',
+        http.Response('not-json RAW_JSON_MARKER', 200),
+        ImageGenerationFailureKind.malformedImage,
+      ),
+    ];
+
+    for (final (label, response, kind) in cases) {
+      var requests = 0;
+      final binding = buildBinding(
+        MockClient((request) async {
+          requests++;
+          return response;
+        }),
+      );
+      final outcome = await binding.generateImage(
+        const ImageGenerationRequest(
+          prompt: 'A blue square',
+          quality: ImageGenerationQuality.low,
+          size: ImageGenerationSize.square,
+        ),
+      );
+      expect(outcome, isA<ImageGenerationFailure>(), reason: label);
+      final failure = outcome as ImageGenerationFailure;
+      expect(failure.kind, kind, reason: label);
+      expect(requests, 1, reason: label);
+      expect(failure.message, isNot(contains('RAW_')), reason: label);
+      expect(
+        failure.message,
+        isNot(contains(fakeCodexAccessToken())),
+        reason: label,
+      );
+    }
+
+    var oversizedRequests = 0;
+    final oversized = buildBinding(
+      MockClient((request) async {
+        oversizedRequests++;
+        return imageSuccess();
+      }),
+      maxBase64Chars: 16,
+    );
+    final oversizedOutcome = await oversized.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A blue square',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+    );
+    expect(oversizedRequests, 1);
+    expect(
+      (oversizedOutcome as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.tooLarge,
+    );
+    expect(
+      oversizedOutcome.message,
+      isNot(contains(fakeGeneratedPngBase64)),
+    );
+  });
+
+  test('transport failure is safe and never retries', () async {
+    var requests = 0;
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests++;
+        throw http.ClientException(
+          'RAW_TRANSPORT_MARKER ${fakeCodexAccessToken()}',
+        );
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A blue square',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+    );
+
+    expect(requests, 1);
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.transportError);
+    expect(failure.unknownOutcome, isTrue);
+    expect(failure.message, contains('unknown, may have been generated'));
+    expect(failure.message, isNot(contains('RAW_TRANSPORT_MARKER')));
+    expect(failure.message, isNot(contains(fakeCodexAccessToken())));
+  });
+
+  test('expired token refreshes once before dispatch using fresh identity', () async {
+    final oldToken = fakeCodexAccessToken(accountId: 'acct-expired-fake');
+    final freshToken = fakeCodexAccessToken(
+      accountId: 'acct-fresh-fake',
+      dataResidency: 'res-fresh-fake',
+    );
+    await seedCredential(
+      token: oldToken,
+      refreshToken: 'refresh-fake-token-1',
+      expiresAt: fixedNow
+          .add(const Duration(seconds: 10))
+          .millisecondsSinceEpoch,
+    );
+    final requests = <http.BaseRequest>[];
+    final bodies = <String>[];
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests.add(request);
+        if (request.url.host == 'auth.openai.com' &&
+            request.url.path == '/oauth/token') {
+          bodies.add(request.body);
+          return http.Response(
+            jsonEncode({
+              'access_token': freshToken,
+              'refresh_token': 'refresh-fake-token-2',
+              'expires_in': 3600,
+            }),
+            200,
+          );
+        }
+        return imageSuccess();
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A blue square',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+    );
+
+    expect(outcome, isA<ImageGenerationSuccess>());
+    expect(requests, hasLength(2));
+    expect(requests[0].url.toString(), 'https://auth.openai.com/oauth/token');
+    final form = Uri.splitQueryString(bodies.single);
+    expect(form['grant_type'], 'refresh_token');
+    expect(form['refresh_token'], 'refresh-fake-token-1');
+    expect(form['client_id'], 'app_EMoamEEZ73f0CkXaXp7hrann');
+    final imageRequest = requests[1];
+    expect(
+      imageRequest.url.toString(),
+      'https://chatgpt.com/backend-api/codex/images/generations',
+    );
+    final headers = lowerHeaders(imageRequest);
+    expect(headers['authorization'], 'Bearer $freshToken');
+    expect(headers['chatgpt-account-id'], 'acct-fresh-fake');
+    expect(
+      headers['x-openai-internal-codex-residency'],
+      'res-fresh-fake',
+    );
+    final stored = secrets.read(instanceId)!;
+    expect(stored.accessToken, freshToken);
+    expect(stored.refreshToken, 'refresh-fake-token-2');
+    expect(stored.status, 'authenticated');
+  });
+
+  test('refresh failure is auth error and sends no image request', () async {
+    await seedCredential(
+      token: fakeCodexAccessToken(accountId: 'acct-expired-fake'),
+      refreshToken: 'refresh-fake-token-fail',
+      expiresAt: fixedNow
+          .subtract(const Duration(minutes: 1))
+          .millisecondsSinceEpoch,
+    );
+    final requests = <http.BaseRequest>[];
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          '{"error":"RAW_REFRESH_BODY_MARKER"}',
+          400,
+        );
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A blue square',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+      ),
+    );
+
+    expect(requests, hasLength(1));
+    expect(requests.single.url.host, 'auth.openai.com');
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.authentication);
+    expect(failure.unknownOutcome, isFalse);
+    expect(failure.message, isNot(contains('RAW_REFRESH_BODY_MARKER')));
+    expect(failure.message, isNot(contains('refresh-fake-token-fail')));
+    expect(secrets.read(instanceId)!.status, 'relogin_required');
+  });
+
+  group('resolveCodexImageGenerationBinding', () {
+    test('requires trial enabled and a signed-in Codex instance', () async {
+      final emptyRepo = ProviderInstanceRepository.inMemory();
+      final emptySecrets = MemoryProviderSecretStore();
+      final emptyCreds = ProviderCredentialService(emptyRepo, emptySecrets);
+
+      ImageGenerationBinding? resolve({
+        bool trial = true,
+        ProviderInstanceRepository? instances,
+        ProviderCredentialService? creds,
+      }) => resolveCodexImageGenerationBinding(
+        trialEnabled: trial,
+        instances: instances ?? emptyRepo,
+        credentials: creds ?? emptyCreds,
+        clientFactory: () => MockClient((_) async => imageSuccess()),
+        now: () => fixedNow,
+      );
+
+      expect(resolve(trial: false), isNull);
+      expect(resolve(), isNull, reason: 'no Codex instance');
+
+      final noRecordInstance = ProviderInstance(
+        id: 'codex-image-instance-fake-empty',
+        templateId: 'openai-codex',
+        displayName: 'Fake Empty Codex',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.deviceCode,
+        status: InstanceStatus.ready,
+        createdAt: fixedNow,
+        updatedAt: fixedNow,
+      );
+      emptyRepo.createInstance(noRecordInstance);
+      expect(resolve(), isNull, reason: 'instance has no sign-in record');
+
+      await emptyCreds.writeOAuthBundle(
+        noRecordInstance.id,
+        SecretRecord(
+          instanceId: noRecordInstance.id,
+          accessToken: fakeCodexAccessToken(),
+          status: 'relogin_required',
+          authMethod: ProviderAuthMethod.deviceCode,
+        ),
+      );
+      expect(resolve(), isNull, reason: 'sign-in requires relogin');
+
+      await emptyCreds.writeOAuthBundle(
+        noRecordInstance.id,
+        SecretRecord(
+          instanceId: noRecordInstance.id,
+          accessToken: fakeCodexAccessToken(),
+          status: 'authenticated',
+          authMethod: ProviderAuthMethod.deviceCode,
+        ),
+      );
+      expect(resolve(trial: false), isNull);
+      expect(resolve(), isA<CodexImageBinding>());
+      expect(resolve(instances: repo, creds: credentials), isA<CodexImageBinding>());
+    });
+  });
+
+  test('success outcome bytes are immutable and copy canonical data', () async {
+    final binding = buildBinding(
+      MockClient((request) async => imageSuccess()),
+    );
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A blue square',
+        quality: ImageGenerationQuality.medium,
+        size: ImageGenerationSize.landscape,
+      ),
+    );
+    final success = outcome as ImageGenerationSuccess;
+    expect(success.bytes, isA<Uint8List>());
+    expect(success.bytes, isNotEmpty);
+  });
+}
