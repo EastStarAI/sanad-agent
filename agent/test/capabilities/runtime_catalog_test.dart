@@ -644,6 +644,49 @@ Use the review skill.''');
           throwsA(predicate((Object e) => e.toString().contains('Attachment is not available'))),
         );
         expect(fakePlatformBridge.permissionRequestCount, asksBefore);
+
+        final unavailable = throwsA(
+          isA<FileSystemException>().having(
+            (error) => error.message,
+            'message',
+            'Attachment is not available.',
+          ),
+        );
+        Future<void> expectUnavailable(ToolsRegistry registry, String shape) async {
+          final args = {'path': link};
+          for (final tool in ['file_read', 'search_grep', 'search_glob']) {
+            await expectLater(
+              registry.getTool(tool)!.execute({
+                ...args,
+                if (tool != 'file_read') 'pattern': 'attachment',
+              }),
+              unavailable,
+              reason: '$tool: $shape',
+            );
+          }
+          final image = await registry.getTool('view_image')!.executeResult(
+            args,
+            context: ToolContext(
+              sessionId: identical(registry, wsReg) ? 'thread-att-ws' : 'thread-att-np',
+              imageSupport: RouteImageSupport.supported,
+            ),
+          );
+          expect(image.isError, isTrue, reason: 'view_image: $shape');
+          expect(image.displayText, 'Attachment is not available.');
+          expect(fakePlatformBridge.permissionRequestCount, asksBefore);
+        }
+
+        Directory(attachment.path).deleteSync(recursive: true);
+        await expectUnavailable(npReg, 'missing payload');
+        await expectUnavailable(wsReg, 'missing payload in project turn');
+
+        final movedDir = p.join(workspaceDir.path, 'moved-attachment');
+        attachmentDir.renameSync(movedDir);
+        File(p.join(movedDir, p.basename(attachment.path)))
+            .writeAsStringSync('fixture attachment');
+        Link(attachmentDir.path).createSync(movedDir);
+        await expectUnavailable(npReg, 'linked attachment directory');
+        await expectUnavailable(wsReg, 'linked directory into the workspace');
       },
     );
 

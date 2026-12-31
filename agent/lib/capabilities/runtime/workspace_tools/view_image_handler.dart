@@ -77,6 +77,17 @@ class ViewImageHandler {
       );
     }
 
+    final attachmentMatch = matchAdmittedAttachment(
+      trimmedPath,
+      workspacePath,
+      admittedAttachmentPaths,
+    );
+    if (attachmentMatch.matched && attachmentMatch.availablePath == null) {
+      return _failure(
+        ToolResultErrorCode.notFound,
+        attachmentNotAvailableMessage,
+      );
+    }
     WorkspacePathResolution resolution;
     try {
       resolution = _resolveTarget(
@@ -96,17 +107,6 @@ class ViewImageHandler {
       );
     }
 
-    final attachmentMatch = matchAdmittedAttachment(
-      _pathResolver,
-      resolution.resolvedPath,
-      admittedAttachmentPaths,
-    );
-    if (attachmentMatch.matched && attachmentMatch.availablePath == null) {
-      return _failure(
-        ToolResultErrorCode.notFound,
-        attachmentNotAvailableMessage,
-      );
-    }
     final grantedByAttachment = attachmentMatch.availablePath != null;
     if (!grantedByAttachment &&
         (workspacePath == null || workspacePath.trim().isEmpty)) {

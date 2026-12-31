@@ -325,28 +325,21 @@ authorizeReadPath({
         plainPath,
       );
     }
-    final resolutionRoot =
-        workspacePath ?? p.dirname(admittedAttachmentPaths.first);
-    final exact = await exactAdmittedAttachmentPath(
-      pathResolver,
-      resolutionRoot: resolutionRoot,
-      plainPath: plainPath,
-      admittedAttachmentPaths: admittedAttachmentPaths,
+    final attachment = matchAdmittedAttachment(
+      plainPath,
+      workspacePath,
+      admittedAttachmentPaths,
     );
-    if (exact != null) {
+    if (attachment.matched) {
+      final exact = attachment.availablePath;
+      if (exact == null) {
+        throw FileSystemException(attachmentNotAvailableMessage, plainPath);
+      }
       return (
         arguments: converted,
         authorizedExternalRoot: exact,
         exactAttachment: true,
       );
-    }
-    if (await namesAdmittedAttachment(
-      pathResolver,
-      resolutionRoot: resolutionRoot,
-      plainPath: plainPath,
-      admittedAttachmentPaths: admittedAttachmentPaths,
-    )) {
-      throw FileSystemException(attachmentNotAvailableMessage, plainPath);
     }
   }
   if (workspacePath == null) {
