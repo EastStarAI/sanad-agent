@@ -8,7 +8,7 @@ import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubi
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
@@ -54,6 +54,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   bool _settingsError = false;
   bool _savingFailover = false;
   String _activeFilter = 'all';
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -71,7 +72,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
     }
   }
 
+  bool _isCurrentLoad(int generation, DeviceConfig device) =>
+      mounted && generation == _loadGeneration && widget.device.id == device.id;
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    final device = widget.device;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -80,10 +86,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _settingsError = false;
       });
     }
-    final pageFuture = _readPage();
-    final settingsFuture = _readSettings();
+    final pageFuture = _readPage(device);
+    final settingsFuture = _readSettings(device);
     final snapshot = await pageFuture;
-    if (!mounted) return;
+    if (!_isCurrentLoad(generation, device)) return;
     setState(() {
       _loading = false;
       _offline = snapshot == null;
@@ -95,7 +101,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _activeFilter = 'all';
     });
     final settings = await settingsFuture;
-    if (!mounted) return;
+    if (!_isCurrentLoad(generation, device)) return;
     setState(() {
       _settingsLoading = false;
       _settingsError = settings == null;
@@ -103,17 +109,17 @@ class _ProvidersPageState extends State<ProvidersPage> {
     });
   }
 
-  Future<ProviderPageSnapshot?> _readPage() async {
+  Future<ProviderPageSnapshot?> _readPage(DeviceConfig device) async {
     try {
-      return await _pageClient.load(widget.device);
+      return await _pageClient.load(device);
     } catch (_) {
       return null;
     }
   }
 
-  Future<DeviceSettingsSnapshot?> _readSettings() async {
+  Future<DeviceSettingsSnapshot?> _readSettings(DeviceConfig device) async {
     try {
-      return await _settingsClient.load(widget.device);
+      return await _settingsClient.load(device);
     } catch (_) {
       return null;
     }
@@ -121,21 +127,23 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   Future<void> _toggleFailover(bool enabled) async {
     if (_savingFailover) return;
+    final device = widget.device;
+    final generation = _loadGeneration;
     setState(() => _savingFailover = true);
     try {
-      final value = await _settingsClient.update(widget.device, {
+      final value = await _settingsClient.update(device, {
         'provider_auto_failover_enabled': enabled,
       });
-      if (mounted) {
+      if (_isCurrentLoad(generation, device)) {
         setState(() {
           _settings = value;
           _settingsError = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _settingsError = true);
+      if (_isCurrentLoad(generation, device)) setState(() => _settingsError = true);
     } finally {
-      if (mounted) setState(() => _savingFailover = false);
+      if (_isCurrentLoad(generation, device)) setState(() => _savingFailover = false);
     }
   }
 
@@ -154,77 +162,23 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (mounted) await _load();
   }
 
-  Future<void> _openProviderFlow({
-    String? instanceId,
-    bool forcePicker = false,
-  }) async {
-    final client =
-        widget.providerSetupClient ?? getIt<ProviderSetupClient>();
+  Future<void> _openAddProviderSheet() async {
+    final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
+    final device = widget.device;
+    final tasks = _page?.tasks ?? const <ProviderPageTaskDto>[];
     final cubit = ProviderSetupCubit(
       client: client,
-      agent: widget.device,
+      agent: device,
       showReadyState: false,
+      addFlow: true,
     );
     try {
-      await cubit.load(forcePicker: forcePicker);
-      if (instanceId != null) {
-        for (final instance in cubit.state.instances) {
-          if (instance.id == instanceId) {
-            cubit.selectInstanceForEdit(instance);
-            break;
-          }
-        }
-      }
       if (!mounted) return;
-      final usage =
-          widget.usageCubit ??
-          (getIt.isRegistered<ProviderUsageCubit>()
-              ? getIt<ProviderUsageCubit>()
-              : null);
-      await showDialog<void>(
+      await showAddProviderSheet(
         context: context,
-        builder: (dialogContext) {
-          final l10n = AppLocalizations.of(dialogContext)!;
-          return Dialog(
-            key: const Key('models_provider_flow_dialog'),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: 780,
-                maxHeight: 680,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: IconButton(
-                        key: const Key('models_provider_flow_close'),
-                        tooltip: l10n.close,
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: ProviderSetupFlow(
-                        device: widget.device,
-                        showReadyState: false,
-                        autoLoad: false,
-                        cubit: cubit,
-                        client: client,
-                        usageCubit: usage,
-                        globalAutoFailoverEnabled:
-                            _settings?.providerAutoFailover.enabled ?? true,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
+        cubit: cubit,
+        deviceName: device.name,
+        tasks: tasks,
       );
     } finally {
       await cubit.close();
@@ -362,8 +316,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           activeFilter: _activeFilter,
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
-          onAddProvider: () =>
-              unawaited(_openProviderFlow(forcePicker: true)),
+          onAddProvider: () => unawaited(_openAddProviderSheet()),
           onModels: () => unawaited(_openSanadModelsPage()),
           onManage: (provider) =>
               unawaited(_openProviderManage(provider)),

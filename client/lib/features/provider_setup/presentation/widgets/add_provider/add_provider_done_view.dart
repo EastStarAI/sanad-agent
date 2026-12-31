@@ -1,0 +1,359 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_widgets.dart';
+import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+
+/// Plan 746c step 3: the connected provider's chat model, then one Use row per
+/// executable task it serves. Nothing else changes; Done only commits.
+class AddProviderDoneView extends StatefulWidget {
+  const AddProviderDoneView({
+    super.key,
+    required this.cubit,
+    required this.template,
+    required this.instance,
+    required this.tasks,
+    required this.chatInUse,
+    required this.onUseChat,
+    required this.onDone,
+    required this.onManualModelSaved,
+    required this.onReloadModels,
+    this.modelFailed = false,
+    this.loadingModels = false,
+  });
+
+  final ProviderSetupCubit cubit;
+  final ProviderTemplateDto template;
+  final ProviderInstanceDto instance;
+  final List<ProviderPageTaskDto> tasks;
+  final bool chatInUse;
+  final Future<bool> Function() onUseChat;
+  final Future<void> Function() onDone;
+  final VoidCallback onManualModelSaved;
+  final Future<void> Function() onReloadModels;
+  final bool modelFailed;
+  final bool loadingModels;
+
+  @override
+  State<AddProviderDoneView> createState() => _AddProviderDoneViewState();
+}
+
+class _AddProviderDoneViewState extends State<AddProviderDoneView> {
+  late final TextEditingController _manualController;
+  String? _manualError;
+  String? _useError;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.instance.defaultModel ?? widget.cubit.state.selectedModel ?? '';
+    _manualController = TextEditingController(text: initial);
+  }
+
+  @override
+  void dispose() {
+    _manualController.dispose();
+    super.dispose();
+  }
+
+  String get _providerLabel => widget.instance.displayName;
+
+  String _currentValueFor(
+    AppLocalizations l10n,
+    ProviderPageTaskDto? task,
+  ) {
+    if (task == null || task.state != 'chosen') {
+      return l10n.modelsNotChosenYet;
+    }
+    final model = task.modelName?.trim();
+    if (model != null && model.isNotEmpty) return model;
+    final raw = task.model?.trim();
+    if (raw != null && raw.isNotEmpty) return raw;
+    final provider = task.providerName?.trim();
+    if (provider != null && provider.isNotEmpty) return provider;
+    return l10n.modelsNotChosenYet;
+  }
+
+  List<String> _executableAbilities() {
+    if (widget.template.abilities.isEmpty) return const ['chat'];
+    return [
+      for (final ability in widget.template.abilities)
+        if (ability.executable && ability.ability == 'chat') ability.ability,
+    ];
+  }
+
+  Future<void> _pickModel() async {
+    final l10n = AppLocalizations.of(context)!;
+    final state = widget.cubit.state;
+    final models = <String>{
+      ...?state.modelOptions?.models,
+      ...widget.template.fallbackModels,
+    }.toList(growable: false);
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return Dialog(
+          key: const Key('add_provider_model_picker'),
+          backgroundColor: dialogContext.ap.sheet,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380, maxHeight: 460),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.addProviderChatModelPicker,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: dialogContext.ap.text,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: l10n.close,
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        icon: const Icon(Icons.close),
+                        color: dialogContext.ap.muted,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (models.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 18),
+                      child: Text(
+                        l10n.addProviderModelListFailed,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 12.5,
+                          color: dialogContext.ap.muted,
+                        ),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < models.length; i++)
+                              AddProviderRow(
+                                key: Key('add_provider_model_option_${models[i]}'),
+                                title: models[i],
+                                divider: i > 0,
+                                onTap: () => Navigator.of(dialogContext).pop(models[i]),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (selected != null && selected.isNotEmpty) {
+      widget.cubit.selectModel(selected);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _useManualModel() async {
+    final l10n = AppLocalizations.of(context)!;
+    if (!mounted) return;
+    final name = _manualController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _manualError = l10n.addProviderModelNameRequired);
+      return;
+    }
+    setState(() {
+      _manualError = null;
+      _useError = null;
+    });
+    widget.cubit.selectModel(name);
+    final saved = await widget.cubit.confirmModel(finishSetup: false);
+    if (!mounted) return;
+    if (saved) {
+      widget.onManualModelSaved();
+    } else {
+      setState(() => _useError = l10n.addProviderSaveFailed);
+    }
+  }
+
+  Future<void> _useChat() async {
+    if (mounted) setState(() => _useError = null);
+    final ok = await widget.onUseChat();
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _useError = AppLocalizations.of(context)!.addProviderSaveFailed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
+      builder: (context, state) {
+        final saving = state.operation == ProviderSetupOperation.savingModel;
+        if (widget.modelFailed) {
+          return _buildModelFailure(context, l10n, state, saving);
+        }
+        final selectedModel = state.selectedModel?.trim().isNotEmpty == true
+            ? state.selectedModel!.trim()
+            : (widget.instance.defaultModel ?? '');
+        final chatTask = widget.tasks.where((task) => task.ability == 'chat').firstOrNull;
+        final rows = <Widget>[];
+        final abilities = _executableAbilities();
+        for (var i = 0; i < abilities.length; i++) {
+          final ability = abilities[i];
+          final inUse = widget.chatInUse && ability == 'chat';
+          rows.add(
+            AddProviderRow(
+              key: const Key('add_provider_done_chat_row'),
+              title: l10n.modelsTaskChat,
+              subtitle: inUse
+                  ? l10n.addProviderInUse
+                  : l10n.addProviderNow(
+                      _currentValueFor(l10n, chatTask),
+                    ),
+              divider: i > 0,
+              trailing: inUse
+                  ? null
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: OutlinedButton(
+                        key: const Key('add_provider_use_chat'),
+                        onPressed: saving ? null : () => unawaited(_useChat()),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 36),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          foregroundColor: context.ap.text,
+                          side: BorderSide(color: context.ap.fieldBorder),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        child: Text(l10n.addProviderUseNamed(_providerLabel), overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AddProviderGroupLabel(l10n.addProviderChatModelAt(_providerLabel)),
+            AddProviderCard(
+              children: [
+                AddProviderRow(
+                  key: const Key('add_provider_done_model_row'),
+                  title: selectedModel,
+                  trailing: const AddProviderChevron(),
+                  onTap: saving ? null : () => unawaited(_pickModel()),
+                ),
+              ],
+            ),
+            if (rows.isNotEmpty) ...[
+              AddProviderGroupLabel(l10n.addProviderUseNowQuestion),
+              AddProviderCard(children: rows),
+            ],
+            AddProviderNote(
+              abilities.contains('transcription')
+                  ? l10n.addProviderDoneNoteTranscription(_providerLabel)
+                  : l10n.addProviderDoneNote,
+              top: 8,
+            ),
+            if (_useError != null || state.error != null)
+              AddProviderMessageRow(
+                icon: Icons.error_outline,
+                text: _useError ?? l10n.addProviderSaveFailed,
+                color: context.ap.error,
+                top: 12,
+              ),
+            const SizedBox(height: 16),
+            AddProviderPrimaryButton(
+              keyName: 'add_provider_done_button',
+              label: l10n.addProviderDone,
+              onPressed: saving ? null : () => unawaited(widget.onDone()),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildModelFailure(
+    BuildContext context,
+    AppLocalizations l10n,
+    ProviderSetupState state,
+    bool saving,
+  ) {
+    final busy = saving || widget.loadingModels;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AddProviderMessageRow(
+          icon: Icons.warning_amber_rounded,
+          text: l10n.addProviderModelListFailed,
+          color: context.ap.warning,
+          top: 8,
+        ),
+        if (widget.loadingModels)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+            child: LinearProgressIndicator(
+              key: const Key('add_provider_model_reload_progress'),
+              minHeight: 3,
+              color: context.ap.primary,
+              backgroundColor: context.ap.field,
+            ),
+          ),
+        AddProviderLabeledField(
+          label: l10n.addProviderModelManualLabel,
+          error: _manualError,
+          child: AddProviderInput(
+            fieldKey: const Key('add_provider_manual_model_field'),
+            controller: _manualController,
+            dirLtr: true,
+            enabled: !busy,
+            error: _manualError != null,
+            onChanged: (_) {
+              if (_manualError != null) setState(() => _manualError = null);
+            },
+          ),
+        ),
+        AddProviderLinkRow(
+          keyName: 'add_provider_reload_models',
+          icon: Icons.refresh,
+          text: l10n.addProviderReloadModels,
+          onTap: busy ? null : () => unawaited(widget.onReloadModels()),
+        ),
+        if (_useError != null || state.error != null)
+          AddProviderMessageRow(
+            icon: Icons.error_outline,
+            text: _useError ?? l10n.addProviderSaveFailed,
+            color: context.ap.error,
+            top: 12,
+          ),
+        const SizedBox(height: 16),
+        AddProviderPrimaryButton(
+          keyName: 'add_provider_use_manual_model',
+          label: l10n.addProviderUseThisModel,
+          onPressed: busy ? null : () => unawaited(_useManualModel()),
+        ),
+      ],
+    );
+  }
+}

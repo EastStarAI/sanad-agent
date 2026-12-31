@@ -132,6 +132,7 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
     int? requestsPerMinute,
     bool? allowAutoFailover,
     bool isDefault = false,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) => throw UnimplementedError();
 
@@ -144,6 +145,7 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) => throw UnimplementedError();
 

@@ -78,7 +78,9 @@ class ModelOption {
 
   factory ModelOption.fromJson(Map<String, dynamic> json) {
     final value = json['value']?.toString() ?? json['id']?.toString() ?? '';
-    final label = json['label']?.toString() ?? (value.isNotEmpty ? value : 'Unknown Model');
+    final label =
+        json['label']?.toString() ??
+        (value.isNotEmpty ? value : 'Unknown Model');
     final Map<String, Object?> metadata;
     if (json.containsKey('model_metadata')) {
       metadata = _modelMetadataFromJson(json['model_metadata']);
@@ -175,6 +177,12 @@ class AgentCapabilities {
   /// connect and would otherwise go stale.
   final bool supportsDictation;
 
+  /// Additive flag: this Agent accepts `selectTranscriptionSource` on the
+  /// dictation channel and refuses a cloud `start` that does not name the
+  /// source it saw. Announced positively so a Client knows before it sends;
+  /// an older Agent omits it and the Client never offers the source row.
+  final bool supportsDictationSourceSelection;
+
   /// The stable refusal code for a device that cannot dictate at all.
   ///
   /// The Gateway accepts this only beside `supports_dictation: false` and only
@@ -257,6 +265,7 @@ class AgentCapabilities {
     this.supportsLocalToolRuntime = true,
     this.supportsSlashCommands = true,
     this.supportsDictation = false,
+    this.supportsDictationSourceSelection = false,
     this.dictationUnavailableReason,
     this.dictationRelay,
     this.backgroundTools,
@@ -299,6 +308,8 @@ class AgentCapabilities {
       'supports_local_tool_runtime': supportsLocalToolRuntime,
       'supports_slash_commands': supportsSlashCommands,
       'supports_dictation': supportsDictation,
+      if (supportsDictationSourceSelection)
+        'supports_dictation_source_selection': true,
       if (_advertisedDictationReason != null)
         'dictation_unavailable_reason': _advertisedDictationReason,
       if (dictationRelay != null) 'dictation_relay_v1': dictationRelay,

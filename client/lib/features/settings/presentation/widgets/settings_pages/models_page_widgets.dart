@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/theme/app_color_scheme.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -392,7 +393,7 @@ class ModelsProvidersSection extends StatelessWidget {
       onPressed: onAddProvider,
       style: FilledButton.styleFrom(
         foregroundColor: Colors.white,
-        backgroundColor: theme.colorScheme.primary,
+        backgroundColor: theme.colorScheme.solidActionColor,
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),

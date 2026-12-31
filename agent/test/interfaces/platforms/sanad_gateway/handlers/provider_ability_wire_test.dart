@@ -33,6 +33,144 @@ void main() {
     ]);
     final custom = templates.firstWhere((t) => (t['name']) == 'custom');
     expect((custom['abilities'] as List).map((a) => a['ability']), ['chat']);
+    expect(custom['place'], isNull);
+    expect(go['place'], 'cloud');
+    final local = templates.firstWhere((t) => t['name'] == 'ollama');
+    expect(local['place'], 'local');
+  });
+
+  test('create accepts a declared executable ability state', () async {
+    final envelope = await harness.instanceCreate({
+      'request_id': 'req-create-abilities',
+      'template_id': 'groq',
+      'display_name': 'Groq Off',
+      'auth_method': 'api_key',
+      'is_default': false,
+      'abilities': [
+        {'ability': 'chat', 'enabled': false},
+      ],
+    });
+    final payload = harness.payloadOf(envelope);
+    expect(payload['error'], isNull);
+    final instance = payload['instance'] as Map;
+    final abilities = (instance['abilities'] as List).cast<Map>();
+    expect(
+      abilities.firstWhere((a) => a['ability'] == 'chat')['enabled'],
+      isFalse,
+    );
+    expect(harness.repo.findDefault(), isNull);
+    expect(
+      ProviderCapabilitySettingsRepository(harness.repo.db)
+          .readFor(instance['id'] as String)[ProviderAbility.chat]
+          ?.enabled,
+      isFalse,
+    );
+  });
+
+  test('create refusal for unknown, undeclared or unexecutable abilities writes nothing', () async {
+    final bodies = [
+      (
+        'unknown_ability',
+        {
+          'template_id': 'groq',
+          'abilities': [
+            {'ability': 'telepathy', 'enabled': true},
+          ],
+        },
+      ),
+      (
+        'ability_not_declared',
+        {
+          'template_id': 'openai',
+          'abilities': [
+            {'ability': 'transcription', 'enabled': true},
+          ],
+        },
+      ),
+      (
+        'ability_not_executable',
+        {
+          'template_id': 'groq',
+          'abilities': [
+            {'ability': 'transcription', 'enabled': true},
+          ],
+        },
+      ),
+      (
+        'invalid_enabled',
+        {
+          'template_id': 'groq',
+          'abilities': [
+            {'ability': 'chat', 'enabled': 'true'},
+          ],
+        },
+      ),
+    ];
+    for (final (code, partial) in bodies) {
+      final payload = harness.payloadOf(
+        await harness.instanceCreate({
+          'request_id': 'req-create-refused-$code',
+          'display_name': 'Refused',
+          'auth_method': 'api_key',
+          'is_default': true,
+          ...partial,
+        }),
+      );
+      expect(payload['error_code'], code, reason: partial.toString());
+      expect(payload['instance'], isNull);
+      expect(harness.repo.findAll(), isEmpty, reason: code);
+      expect(harness.repo.findDefault(), isNull, reason: code);
+      expect(
+        ProviderCapabilitySettingsRepository(harness.repo.db).readAll(),
+        isEmpty,
+        reason: code,
+      );
+    }
+  });
+
+  test('update validates abilities before any write and keeps prior values', () async {
+    final id = await createGo(name: 'Keep');
+    final refused = harness.payloadOf(
+      await harness.instanceUpdate({
+        'request_id': 'req-update-refused',
+        'provider_instance_id': id,
+        'display_name': 'Should Not Change',
+        'abilities': [
+          {'ability': 'decisions', 'enabled': true},
+        ],
+      }),
+    );
+    expect(refused['error_code'], 'ability_not_executable');
+    expect(harness.repo.findById(id)!.displayName, 'Keep');
+    expect(
+      ProviderCapabilitySettingsRepository(harness.repo.db).readFor(id),
+      isEmpty,
+    );
+
+    final accepted = harness.payloadOf(
+      await harness.instanceUpdate({
+        'request_id': 'req-update-accepted',
+        'provider_instance_id': id,
+        'display_name': 'Kept',
+        'abilities': [
+          {'ability': 'chat', 'enabled': false},
+        ],
+      }),
+    );
+    expect(accepted['error'], isNull);
+    final instance = accepted['instance'] as Map;
+    expect(instance['display_name'], 'Kept');
+    final abilities = (instance['abilities'] as List).cast<Map>();
+    expect(
+      abilities.firstWhere((a) => a['ability'] == 'chat')['enabled'],
+      isFalse,
+    );
+    expect(
+      ProviderCapabilitySettingsRepository(harness.repo.db)
+          .readFor(id)[ProviderAbility.chat]
+          ?.enabled,
+      isFalse,
+    );
   });
 
   test('instance projection carries per-ability state', () async {

@@ -155,6 +155,7 @@ class _FakeClient extends ProviderSetupClient {
     int? requestsPerMinute,
     bool? allowAutoFailover,
     bool isDefault = false,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async {
     return ProviderInstanceDto(
@@ -183,6 +184,7 @@ class _FakeClient extends ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async {
     if (updateInstanceError case final error?) throw error;

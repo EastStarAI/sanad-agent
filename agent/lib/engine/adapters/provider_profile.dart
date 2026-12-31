@@ -92,6 +92,11 @@ class ProviderProfile {
   /// [abilityDeclarations]. The curated list is pending its separate review.
   final List<ProviderAbility> abilities;
 
+  /// Plan 746c: where this template runs. Local engine templates are `local`,
+  /// official cloud templates are `cloud`, and the user-defined `custom`
+  /// template carries no fixed place (its address decides at runtime).
+  final ProviderPlace? place;
+
   const ProviderProfile({
     required this.name,
     this.displayName = '',
@@ -118,6 +123,7 @@ class ProviderProfile {
     this.thinkingPolicyId,
     this.catalogModelWire = false,
     this.abilities = const [ProviderAbility.chat],
+    this.place = ProviderPlace.cloud,
   });
 
   /// This template's declared abilities with their wire binding: chat is
@@ -190,6 +196,7 @@ class ProviderProfile {
     supportsMultipleInstances: supportsMultipleInstances,
     defaultRequestsPerMinute: defaultRequestsPerMinute,
     abilities: abilities,
+    place: place,
   );
 
   /// Resolves the effective auth flow, deriving from authType when authFlow
@@ -277,5 +284,6 @@ class ProviderProfile {
     'aliases': aliases,
     'default_requests_per_minute': defaultRequestsPerMinute,
     'abilities': abilityDeclarations.map((d) => d.toMap()).toList(),
+    if (place != null) 'place': place!.wireName,
   };
 }
