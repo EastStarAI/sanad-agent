@@ -68,8 +68,9 @@ Codex instance nothing in the catalog changes for any user.
 - [x] Token targets only `https://chatgpt.com` and is never sent after any
       redirect; account/residency identity headers are derived from the token at
       request time and never stored.
-- [x] Expired token with a refresh token refreshes once before dispatch; a
-      refresh failure is an auth error with no image POST.
+- [x] Missing or expired sign-in returns a safe re-sign-in message before any
+      HTTP request, even when a refresh token exists. The binding does not
+      refresh or write credentials.
 - [x] HTTP 401/402/403/429 produce safe messages and no retry; broken base64,
       non-image, oversized, and empty data are rejected with typed safe errors.
 - [x] Token, account id, and raw HTTP body never reach logs, errors, events,

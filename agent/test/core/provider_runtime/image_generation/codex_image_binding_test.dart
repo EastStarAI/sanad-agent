@@ -64,6 +64,7 @@ void main() {
   Future<void> seedCredential({
     String? token,
     int? expiresAt,
+    String? refreshToken,
     String status = 'authenticated',
   }) async {
     await credentials.writeOAuthBundle(
@@ -71,6 +72,7 @@ void main() {
       SecretRecord(
         instanceId: instanceId,
         accessToken: token ?? fakeCodexAccessToken(),
+        refreshToken: refreshToken,
         expiresAt:
             expiresAt ??
             fixedNow.add(const Duration(hours: 1)).millisecondsSinceEpoch,
@@ -535,6 +537,7 @@ void main() {
 
     await seedCredential(
       expiresAt: fixedNow.add(const Duration(seconds: 10)).millisecondsSinceEpoch,
+      refreshToken: 'unused-synthetic-refresh-token',
     );
     final expired = await binding.generateImage(request);
     expect(expired, isA<ImageGenerationFailure>());
