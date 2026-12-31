@@ -10,14 +10,13 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
-import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
-import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:test/test.dart';
 
+import '../../support/image_generation_test_support.dart';
 import '../../support/isolated_sanad_test_home.dart';
 import '../../support/memory_workspace_policy_store.dart';
 
@@ -41,23 +40,6 @@ class _FakePlatformRuntimeBridge extends PlatformRuntimeBridge {
     required Map<String, dynamic> payload,
     Duration timeout = const Duration(seconds: 60),
   }) async => '{}';
-}
-
-class _NoopCheckpointStore extends SuspendedCheckpointStore {
-  @override
-  Future<void> save(SuspendedCheckpoint checkpoint) async {}
-
-  @override
-  Future<SuspendedCheckpoint?> getByRequestId(String requestId) async => null;
-
-  @override
-  Future<void> updateStatus({
-    required String requestId,
-    required String status,
-  }) async {}
-
-  @override
-  Future<void> deleteByRequestId(String requestId) async {}
 }
 
 class _FakeSessionManager implements SessionManager {
@@ -103,7 +85,7 @@ void main() {
     permissionManager = PermissionManager(
       policyStore: policyStore,
       platformRuntimeBridge: bridge,
-      checkpointStore: _NoopCheckpointStore(),
+      checkpointStore: NoopSuspendedCheckpointStore(),
     );
     if (getIt.isRegistered<SessionManager>()) {
       getIt.unregister<SessionManager>();

@@ -166,6 +166,7 @@ class ToolExecutionCoordinator {
     final typedResults = <String, ToolExecutionResult>{};
     final toolCallsToRun = <ToolCall>[];
     final interruptedTools = <String, String>{};
+    final paidImageCallIds = <String>{};
     final toolReplaySafety = _runner.moveGate.restartReplaySafety(toolCalls);
 
     checkpointCoordinator.saveCheckpoint(
@@ -252,6 +253,11 @@ class ToolExecutionCoordinator {
         _logger.warning(
           '⚠️ [Agent] Tool call ${toolCall.name} was interrupted in a non-idempotent state. Skipping re-execution for safety.',
         );
+      } else if (toolCall.name == 'generate_image' &&
+          !paidImageCallIds.add(toolCall.id)) {
+        // One paid image admission per tool-call identity in a batch, even
+        // when the same call id is queued twice against the same snapshot.
+        continue;
       } else {
         toolCallsToRun.add(toolCall);
       }

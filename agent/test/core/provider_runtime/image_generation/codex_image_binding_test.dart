@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -59,16 +58,12 @@ void main() {
       'size': size,
     }),
     200,
-    headers: {
-      'content-type': 'application/json',
-      'x-codex-imagegen-request-id': 'req-fake-image-1',
-    },
+    headers: const {'content-type': 'application/json'},
   );
 
   Future<void> seedCredential({
     String? token,
     int? expiresAt,
-    String? refreshToken,
     String status = 'authenticated',
   }) async {
     await credentials.writeOAuthBundle(
@@ -76,8 +71,9 @@ void main() {
       SecretRecord(
         instanceId: instanceId,
         accessToken: token ?? fakeCodexAccessToken(),
-        refreshToken: refreshToken,
-        expiresAt: expiresAt ?? fixedNow.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        expiresAt:
+            expiresAt ??
+            fixedNow.add(const Duration(hours: 1)).millisecondsSinceEpoch,
         status: status,
         authMethod: ProviderAuthMethod.deviceCode,
       ),
@@ -185,8 +181,6 @@ void main() {
     expect(success.bytes, base64.decode(fakeGeneratedPngBase64));
     expect(success.reportedQuality, 'low');
     expect(success.reportedSize, '1024x1024');
-    expect(success.requestId, 'req-fake-image-1');
-    expect(success.elapsed, isNotNull);
 
     expect(requests, hasLength(1));
     final request = requests.single;
@@ -529,108 +523,37 @@ void main() {
     expect(failure.message, isNot(contains(fakeCodexAccessToken())));
   });
 
-  test('expired token refreshes once before dispatch using fresh identity', () async {
-    final oldToken = fakeCodexAccessToken(accountId: 'acct-expired-fake');
-    final freshToken = fakeCodexAccessToken(
-      accountId: 'acct-fresh-fake',
-      dataResidency: 'res-fresh-fake',
-    );
-    await seedCredential(
-      token: oldToken,
-      refreshToken: 'refresh-fake-token-1',
-      expiresAt: fixedNow
-          .add(const Duration(seconds: 10))
-          .millisecondsSinceEpoch,
-    );
-    final requests = <http.BaseRequest>[];
-    final bodies = <String>[];
+  test('expired or missing sign-in returns safe auth error before request', () async {
+    var requests = 0;
     final binding = buildBinding(
       MockClient((request) async {
-        requests.add(request);
-        if (request.url.host == 'auth.openai.com' &&
-            request.url.path == '/oauth/token') {
-          bodies.add(request.body);
-          return http.Response(
-            jsonEncode({
-              'access_token': freshToken,
-              'refresh_token': 'refresh-fake-token-2',
-              'expires_in': 3600,
-            }),
-            200,
-          );
-        }
+        requests++;
         return imageSuccess();
       }),
     );
+    const request = ImageGenerationRequest(prompt: 'A blue square');
 
-    final outcome = await binding.generateImage(
-      const ImageGenerationRequest(
-        prompt: 'A blue square',
-        quality: ImageGenerationQuality.low,
-        size: ImageGenerationSize.square,
-      ),
-    );
-
-    expect(outcome, isA<ImageGenerationSuccess>());
-    expect(requests, hasLength(2));
-    expect(requests[0].url.toString(), 'https://auth.openai.com/oauth/token');
-    final form = Uri.splitQueryString(bodies.single);
-    expect(form['grant_type'], 'refresh_token');
-    expect(form['refresh_token'], 'refresh-fake-token-1');
-    expect(form['client_id'], 'app_EMoamEEZ73f0CkXaXp7hrann');
-    final imageRequest = requests[1];
-    expect(
-      imageRequest.url.toString(),
-      'https://chatgpt.com/backend-api/codex/images/generations',
-    );
-    final headers = lowerHeaders(imageRequest);
-    expect(headers['authorization'], 'Bearer $freshToken');
-    expect(headers['chatgpt-account-id'], 'acct-fresh-fake');
-    expect(
-      headers['x-openai-internal-codex-residency'],
-      'res-fresh-fake',
-    );
-    final stored = secrets.read(instanceId)!;
-    expect(stored.accessToken, freshToken);
-    expect(stored.refreshToken, 'refresh-fake-token-2');
-    expect(stored.status, 'authenticated');
-  });
-
-  test('refresh failure is auth error and sends no image request', () async {
     await seedCredential(
-      token: fakeCodexAccessToken(accountId: 'acct-expired-fake'),
-      refreshToken: 'refresh-fake-token-fail',
-      expiresAt: fixedNow
-          .subtract(const Duration(minutes: 1))
-          .millisecondsSinceEpoch,
+      expiresAt: fixedNow.add(const Duration(seconds: 10)).millisecondsSinceEpoch,
     );
-    final requests = <http.BaseRequest>[];
-    final binding = buildBinding(
-      MockClient((request) async {
-        requests.add(request);
-        return http.Response(
-          '{"error":"RAW_REFRESH_BODY_MARKER"}',
-          400,
-        );
-      }),
+    final expired = await binding.generateImage(request);
+    expect(expired, isA<ImageGenerationFailure>());
+    expect(
+      (expired as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.authentication,
     );
+    expect(expired.unknownOutcome, isFalse);
+    expect(expired.message, contains('Sign in to ChatGPT again'));
+    expect(secrets.read(instanceId)!.status, 'authenticated');
 
-    final outcome = await binding.generateImage(
-      const ImageGenerationRequest(
-        prompt: 'A blue square',
-        quality: ImageGenerationQuality.low,
-        size: ImageGenerationSize.square,
-      ),
+    await credentials.deleteSecret(instanceId);
+    final missing = await binding.generateImage(request);
+    expect(missing, isA<ImageGenerationFailure>());
+    expect(
+      (missing as ImageGenerationFailure).message,
+      contains('Sign in to ChatGPT again'),
     );
-
-    expect(requests, hasLength(1));
-    expect(requests.single.url.host, 'auth.openai.com');
-    final failure = outcome as ImageGenerationFailure;
-    expect(failure.kind, ImageGenerationFailureKind.authentication);
-    expect(failure.unknownOutcome, isFalse);
-    expect(failure.message, isNot(contains('RAW_REFRESH_BODY_MARKER')));
-    expect(failure.message, isNot(contains('refresh-fake-token-fail')));
-    expect(secrets.read(instanceId)!.status, 'relogin_required');
+    expect(requests, 0);
   });
 
   group('resolveCodexImageGenerationBinding', () {
@@ -693,19 +616,4 @@ void main() {
     });
   });
 
-  test('success outcome bytes are immutable and copy canonical data', () async {
-    final binding = buildBinding(
-      MockClient((request) async => imageSuccess()),
-    );
-    final outcome = await binding.generateImage(
-      const ImageGenerationRequest(
-        prompt: 'A blue square',
-        quality: ImageGenerationQuality.medium,
-        size: ImageGenerationSize.landscape,
-      ),
-    );
-    final success = outcome as ImageGenerationSuccess;
-    expect(success.bytes, isA<Uint8List>());
-    expect(success.bytes, isNotEmpty);
-  });
 }

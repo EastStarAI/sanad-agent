@@ -4,11 +4,23 @@ import 'dart:io';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/tool_builders/generate_image_tool.dart';
+import 'package:sanad_agent/core/agent_runtime_service.dart';
+import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
+import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
+import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
+import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/history_healer.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
@@ -17,11 +29,10 @@ import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
-import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/runtime/interrupted_tool_resolver.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
-import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:test/test.dart';
 
@@ -43,21 +54,44 @@ class _AllowBridge extends PlatformRuntimeBridge {
   }
 }
 
-class _NoopCheckpointStore extends SuspendedCheckpointStore {
-  @override
-  Future<void> save(SuspendedCheckpoint checkpoint) async {}
+class _ScriptedAdapter implements LLMAdapter {
+  _ScriptedAdapter(this._steps);
+
+  final List<Future<AgentResponse> Function()> _steps;
+  int calls = 0;
 
   @override
-  Future<SuspendedCheckpoint?> getByRequestId(String requestId) async => null;
+  Future<AgentResponse> generateResponse(
+    List<dynamic> history, {
+    List<dynamic>? tools,
+    String? modelOverride,
+    LLMRequestOptions options = const LLMRequestOptions(),
+  }) {
+    final step = _steps[calls < _steps.length ? calls : _steps.length - 1];
+    calls++;
+    return step();
+  }
 
   @override
-  Future<void> updateStatus({
-    required String requestId,
-    required String status,
-  }) async {}
+  Stream<AgentResponse> generateStream(
+    List<dynamic> history, {
+    List<dynamic>? tools,
+    String? modelOverride,
+    LLMRequestOptions options = const LLMRequestOptions(),
+  }) async* {
+    yield await generateResponse(
+      history,
+      tools: tools,
+      modelOverride: modelOverride,
+      options: options,
+    );
+  }
 
   @override
-  Future<void> deleteByRequestId(String requestId) async {}
+  Future<int> getContextLimit([String? modelOverride]) async => 4096;
+
+  @override
+  Future<List<ModelOption>> getAvailableModels() async => const [];
 }
 
 class _FakeImageBinding implements ImageGenerationBinding {
@@ -123,9 +157,41 @@ void main() {
     statusCode: 200,
     reportedQuality: 'low',
     reportedSize: '1024x1024',
-    requestId: 'req-fake',
-    elapsed: const Duration(milliseconds: 10),
   );
+
+  PermissionManager allowAll(MemoryWorkspacePolicyStore policyStore) =>
+      PermissionManager(
+        policyStore: policyStore,
+        platformRuntimeBridge: _AllowBridge(),
+        checkpointStore: NoopSuspendedCheckpointStore(),
+      );
+
+  ToolExecutionCoordinator coordinatorFor(ToolsRegistry registry) =>
+      ToolExecutionCoordinator(
+        sessionId: sessionId,
+        registry: registry,
+        sessionManager: SessionManager(),
+        pluginManager: PluginManager(),
+        checkpointCoordinator: ContinuationCheckpointCoordinator(
+          sessionId: sessionId,
+        ),
+      );
+
+  ToolsRegistry registryFor(
+    _FakeImageBinding binding,
+    MemoryWorkspacePolicyStore policyStore, {
+    String mediaHome = '/unused',
+  }) => ToolsRegistry()
+    ..registerTool(
+      buildGenerateImageTool(
+        binding: binding,
+        permissionManager: allowAll(policyStore),
+        mediaStore: ToolResultMediaStore(
+          stateHome: mediaHome,
+          enforcePermissions: false,
+        ),
+      ),
+    );
 
   test('crash interrupted generate_image reports unknown, may have been generated', () async {
     final resolver = const InterruptedToolResolver();
@@ -309,32 +375,10 @@ void main() {
     final binding = _FakeImageBinding(pngSuccess);
     final policyStore = MemoryWorkspacePolicyStore();
     addTearDown(policyStore.dispose);
-    final permissionManager = PermissionManager(
-      policyStore: policyStore,
-      platformRuntimeBridge: _AllowBridge(),
-      checkpointStore: _NoopCheckpointStore(),
-    );
-    final tool = buildGenerateImageTool(
-      binding: binding,
-      permissionManager: permissionManager,
-      mediaStore: ToolResultMediaStore(
-        stateHome: '${Directory.systemTemp.path}/image-generation-unused',
-        enforcePermissions: false,
-      ),
-    );
-    expect(tool.restartReplaySafe, isFalse);
-    final registry = ToolsRegistry()..registerTool(tool);
-    final coordinator = ToolExecutionCoordinator(
-      sessionId: sessionId,
-      registry: registry,
-      sessionManager: SessionManager(),
-      pluginManager: PluginManager(),
-      checkpointCoordinator: ContinuationCheckpointCoordinator(
-        sessionId: sessionId,
-      ),
-    );
+    final registry = registryFor(binding, policyStore);
+    expect(registry.getTool('generate_image')!.restartReplaySafe, isFalse);
     final callbacks = _RecordingCallbacks();
-    await coordinator.executeToolCalls(
+    await coordinatorFor(registry).executeToolCalls(
       [
         ToolCall(
           id: toolCallId,
@@ -357,7 +401,7 @@ void main() {
     );
   });
 
-  test('provider failover and history resume reuse the completed result without another request', () async {
+  test('duplicate generate_image call id in one batch sends one paid request', () async {
     final state = AgentStateDatabase.inMemory();
     addTearDown(state.dispose);
     final persisted = PersistedRuntimeStateRepository.fromState(state);
@@ -373,66 +417,121 @@ void main() {
       state: SessionWorkState.running,
       continuationMetadata: const {},
     );
-    final temp = Directory.systemTemp.createTempSync('image-recovery-media-');
+    final temp = Directory.systemTemp.createTempSync('image-dup-media-');
     addTearDown(() => temp.deleteSync(recursive: true));
     final binding = _FakeImageBinding(pngSuccess);
     final policyStore = MemoryWorkspacePolicyStore();
     addTearDown(policyStore.dispose);
-    final tool = buildGenerateImageTool(
-      binding: binding,
-      permissionManager: PermissionManager(
-        policyStore: policyStore,
-        platformRuntimeBridge: _AllowBridge(),
-        checkpointStore: _NoopCheckpointStore(),
-      ),
-      mediaStore: ToolResultMediaStore(
-        stateHome: temp.path,
-        enforcePermissions: false,
-      ),
-    );
-    final registry = ToolsRegistry()..registerTool(tool);
-    ToolExecutionCoordinator coordinator() => ToolExecutionCoordinator(
-      sessionId: sessionId,
-      registry: registry,
-      sessionManager: SessionManager(),
-      pluginManager: PluginManager(),
-      checkpointCoordinator: ContinuationCheckpointCoordinator(
-        sessionId: sessionId,
-      ),
-    );
+    final callbacks = _RecordingCallbacks();
     final call = ToolCall(
       id: toolCallId,
       name: 'generate_image',
       arguments: const {'prompt': 'A red circle'},
     );
-    final firstCallbacks = _RecordingCallbacks();
-    await coordinator().executeToolCalls(
-      [call],
+    await coordinatorFor(
+      registryFor(binding, policyStore, mediaHome: temp.path),
+    ).executeToolCalls(
+      [call, call],
       parallel: false,
-      callbacks: firstCallbacks,
-      ctx: (
-        currentTurnStartIndex: 0,
-        currentModelStepId: 'step-fake-provider',
-      ),
+      callbacks: callbacks,
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-duplicate'),
     );
     expect(binding.requests, hasLength(1));
-    expect(firstCallbacks.results[toolCallId], contains('Generated image'));
+    expect(callbacks.results, hasLength(1));
+    expect(callbacks.results[toolCallId], contains('Generated image'));
+  });
 
-    final resumedCallbacks = _RecordingCallbacks();
-    await coordinator().executeToolCalls(
-      [call],
-      parallel: false,
-      callbacks: resumedCallbacks,
-      ctx: (
-        currentTurnStartIndex: 0,
-        currentModelStepId: 'step-fake-provider',
+  test('real provider failover resumes after image result with one send', () async {
+    final state = AgentStateDatabase.inMemory();
+    addTearDown(state.dispose);
+    final repo = ProviderInstanceRepository.fromDatabase(state.db);
+    final now = DateTime.utc(2026, 12, 31, 12);
+    for (final id in ['provider-old', 'provider-new']) {
+      repo.createInstance(
+        ProviderInstance(
+          id: id,
+          templateId: 'openai',
+          displayName: id,
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'model-a',
+          status: InstanceStatus.ready,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+    final recovery = RuntimeRecoveryService(
+      repo,
+      ProviderRateLimiter(),
+      autoFailoverEnabled: true,
+    );
+    getIt.registerSingleton<RuntimeRecoveryService>(recovery);
+    final oldAdapter = _ScriptedAdapter([
+      () async => AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(
+              id: toolCallId,
+              name: 'generate_image',
+              arguments: const {'prompt': 'A red circle'},
+            ),
+          ],
+        ),
+      ),
+      () async => throw const LlmHttpException(
+        statusCode: 429,
+        body: '{"error":{"message":"rate limit"}}',
+        headers: {},
+        operation: 'chat.completions',
+      ),
+    ]);
+    final newAdapter = _ScriptedAdapter([
+      () async => AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Recovered on new provider',
+        ),
+      ),
+    ]);
+    getIt.registerSingleton<AgentRuntimeService>(
+      AgentRuntimeService(
+        Config(),
+        repo,
+        rateLimiter: ProviderRateLimiter(),
+        recoveryService: recovery,
+        adapterFactory: (signature) =>
+            signature.providerInstanceId == 'provider-old'
+            ? oldAdapter
+            : newAdapter,
       ),
     );
+    final temp = Directory.systemTemp.createTempSync('image-failover-media-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final binding = _FakeImageBinding(pngSuccess);
+    final policyStore = MemoryWorkspacePolicyStore();
+    addTearDown(policyStore.dispose);
+    final registry = registryFor(binding, policyStore, mediaHome: temp.path);
+    final sessionManager = SessionManager();
+    final session = sessionManager.createSession('model-a');
+    sessionManager.updateSessionProviderId(session.sessionId, 'provider-old');
+    final runner = AgentRunner(
+      oldAdapter,
+      registry,
+      sessionManager,
+      existingSessionId: session.sessionId,
+    );
 
-    expect(binding.requests, hasLength(1), reason: 'no second image request');
+    final response = await runner.sendMessage('Draw a red circle');
+
+    expect(binding.requests, hasLength(1));
+    expect(oldAdapter.calls, 2);
+    expect(newAdapter.calls, 1);
+    expect(response.content, 'Recovered on new provider');
     expect(
-      resumedCallbacks.results[toolCallId],
-      firstCallbacks.results[toolCallId],
+      sessionManager.getSession(session.sessionId)?.providerId,
+      'provider-new',
     );
   });
 }

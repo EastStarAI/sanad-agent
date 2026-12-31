@@ -628,30 +628,30 @@ void main() {
       () => terminalFor(runId) != null && terminalFor('req-after-1099') != null,
       reason: 'the empty turn must fail visibly and release the queue',
     );
-    final failed = terminalFor(runId)!;
-    expect(failed.message.metadata?['display_kind'], 'failed_turn');
-    expect(failed.message.content, contains('could not run'));
-    expect(
-      failed.message.metadata?['actions'],
-      contains('retry'),
-      reason: 'the failed card carries Retry like any failed turn',
-    );
-    // The same durable row a later Client connection reads from history.
-    final durableFailed = sessions
-        .getMessages(sessionId)
-        .where(
-          (m) =>
-              m.role == MessageRole.assistant &&
-              m.metadata?['display_kind'] == 'failed_turn' &&
-              m.metadata?['request_id'] == requestId,
-        )
-        .toList();
-    expect(
-      durableFailed,
-      hasLength(1),
-      reason: 'a durable failed_turn row survives reconnect',
-    );
-    expect(durableFailed.single.metadata?['actions'], contains('retry'));
+      final failed = terminalFor(runId)!;
+      expect(failed.message.metadata?['display_kind'], 'failed_turn');
+      expect(failed.message.content, contains('could not run'));
+      expect(
+        failed.message.metadata?['actions'],
+        contains('retry'),
+        reason: 'the failed card carries Retry like any failed turn',
+      );
+      // The same durable row a later Client connection reads from history.
+      final durableFailed = sessions
+          .getMessages(sessionId)
+          .where(
+            (m) =>
+                m.role == MessageRole.assistant &&
+                m.metadata?['display_kind'] == 'failed_turn' &&
+                m.metadata?['request_id'] == requestId,
+          )
+          .toList();
+      expect(
+        durableFailed,
+        hasLength(1),
+        reason: 'a durable failed_turn row survives reconnect',
+      );
+      expect(durableFailed.single.metadata?['actions'], contains('retry'));
     expect(
       runtime.workItems.findByRequestId(sessionId, requestId)?.state,
       SessionWorkState.cancelled,

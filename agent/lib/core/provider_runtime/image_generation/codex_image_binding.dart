@@ -8,11 +8,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../../capabilities/image/image_policy.dart';
 import '../../constants.dart';
-import '../credential_redirect_client.dart';
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import '../provider_protocol_constants.dart';
-import '../secret_record.dart';
 import 'codex_image_headers.dart';
 import 'image_generation_binding.dart';
 
@@ -23,9 +21,6 @@ const String codexImageEndpoint =
 const String codexImageModel = 'gpt-image-2';
 const String codexImageBackground = 'opaque';
 const Duration codexImageTimeout = Duration(seconds: 300);
-const String codexImageRefreshEndpoint = 'https://auth.openai.com/oauth/token';
-const String codexImageOAuthClientId = 'app_EMoamEEZ73f0CkXaXp7hrann';
-const Duration codexImageRefreshTimeout = Duration(seconds: 30);
 
 /// Default response cap: enough JSON envelope for the largest accepted base64
 /// image payload; anything larger is rejected as too large without decoding.
@@ -74,7 +69,6 @@ class CodexImageBinding implements ImageGenerationBinding {
     bool Function()? isCancelled,
     void Function()? onRequestSent,
   }) async {
-    final stopwatch = Stopwatch()..start();
     final prompt = request.prompt.trim();
     if (prompt.isEmpty) {
       return const ImageGenerationFailure(
@@ -89,15 +83,11 @@ class CodexImageBinding implements ImageGenerationBinding {
       );
     }
 
-    final tokenResult = await _resolveAccessToken(isCancelled: isCancelled);
+    final tokenResult = _accessTokenOrFailure();
     if (tokenResult.failure != null) return tokenResult.failure!;
-    if (isCancelled?.call() == true) {
-      return const ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.cancelledBeforeSend,
-        message: 'Image generation was cancelled before a request was sent.',
-      );
-    }
 
+    // The client is opened and the credential is read at the last moment: a
+    // sign-out before this synchronous sequence wins and sends nothing.
     final client = _clientFactory();
     http.Request buildRequest() {
       final wireRequest = http.Request('POST', Uri.parse(codexImageEndpoint))
@@ -152,7 +142,6 @@ class CodexImageBinding implements ImageGenerationBinding {
         client: client,
         request: imageRequest,
         cancelSignal: cancelSignal,
-        stopwatch: stopwatch,
       );
     } finally {
       client.close();
@@ -163,7 +152,6 @@ class CodexImageBinding implements ImageGenerationBinding {
     required http.Client client,
     required http.Request request,
     required Future<void>? cancelSignal,
-    required Stopwatch stopwatch,
   }) async {
     final operation = () async {
       final response = await client.send(request);
@@ -189,7 +177,7 @@ class CodexImageBinding implements ImageGenerationBinding {
           statusCode: 200,
         );
       }
-      return _interpretSuccess(response, body.bytes!, stopwatch.elapsed);
+      return _interpretSuccess(response, body.bytes!);
     }();
 
     ImageGenerationFailure unknown(ImageGenerationFailureKind kind) =>
@@ -238,7 +226,6 @@ class CodexImageBinding implements ImageGenerationBinding {
   ImageGenerationOutcome _interpretSuccess(
     http.StreamedResponse response,
     Uint8List body,
-    Duration elapsed,
   ) {
     final Object? decoded;
     try {
@@ -320,9 +307,6 @@ class CodexImageBinding implements ImageGenerationBinding {
     // Only known wire values may cross from the raw reply into tool history.
     final quality = payload['quality'];
     final size = payload['size'];
-
-    final turnRequestId = response.headers['x-codex-imagegen-request-id']
-        ?.trim();
     return ImageGenerationSuccess(
       bytes: bytes,
       statusCode: response.statusCode,
@@ -333,10 +317,6 @@ class CodexImageBinding implements ImageGenerationBinding {
           ImageGenerationSize.values.any((s) => s.wirePixelSize == size)
           ? size as String
           : null,
-      requestId: turnRequestId == null || turnRequestId.isEmpty
-          ? null
-          : turnRequestId,
-      elapsed: elapsed,
     );
   }
 
@@ -378,128 +358,27 @@ class CodexImageBinding implements ImageGenerationBinding {
     );
   }
 
-  Future<_TokenResult> _resolveAccessToken({
-    bool Function()? isCancelled,
-  }) async {
-    var record = _credentials.rawForResolver(instanceId);
+  _TokenResult _accessTokenOrFailure() {
+    final record = _credentials.rawForResolver(instanceId);
+    final token = record?.accessToken?.trim() ?? '';
+    final expiresAt = record?.expiresAt;
+    final expired =
+        expiresAt != null &&
+        _now().millisecondsSinceEpoch >= expiresAt - 60000;
     if (record == null ||
         record.status == 'relogin_required' ||
-        (record.accessToken?.trim() ?? '').isEmpty) {
-      return const _TokenResult.failure(
-        ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.authentication,
-          message: 'ChatGPT is not signed in for image generation.',
-        ),
-      );
-    }
-    if (!_isExpired(record)) {
-      return _TokenResult.token(record.accessToken!.trim());
-    }
-    final refreshToken = record.refreshToken?.trim() ?? '';
-    if (refreshToken.isEmpty) {
-      await _markReloginRequired(record);
-      return const _TokenResult.failure(
-        ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.authentication,
-          message: 'ChatGPT session expired. Sign in to ChatGPT again.',
-        ),
-      );
-    }
-    if (isCancelled?.call() == true) {
-      return const _TokenResult.failure(
-        ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.cancelledBeforeSend,
-          message: 'Image generation was cancelled before a request was sent.',
-        ),
-      );
-    }
-    final refreshed = await _refreshRecord(record, refreshToken);
-    if (refreshed == null) {
+        token.isEmpty ||
+        expired) {
       return const _TokenResult.failure(
         ImageGenerationFailure(
           kind: ImageGenerationFailureKind.authentication,
           message:
-              'The ChatGPT session could not be refreshed. Sign in to ChatGPT '
-              'again.',
+              'ChatGPT is not signed in for image generation. Sign in to '
+              'ChatGPT again.',
         ),
       );
     }
-    return _TokenResult.token(refreshed.accessToken!.trim());
-  }
-
-  bool _isExpired(SecretRecord record) {
-    final expiresAt = record.expiresAt;
-    if (expiresAt == null) return false;
-    return _now().millisecondsSinceEpoch >= expiresAt - 60000;
-  }
-
-  Future<SecretRecord?> _refreshRecord(
-    SecretRecord record,
-    String refreshToken,
-  ) async {
-    final client = CredentialRedirectClient.wrap(_clientFactory());
-    try {
-      final response = await client
-          .post(
-            Uri.parse(codexImageRefreshEndpoint),
-            headers: const {
-              'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            body: {
-              'grant_type': 'refresh_token',
-              'refresh_token': refreshToken,
-              'client_id': codexImageOAuthClientId,
-            },
-          )
-          .timeout(codexImageRefreshTimeout);
-      if (response.statusCode != 200) {
-        await _markReloginRequired(record);
-        return null;
-      }
-      final decoded = jsonDecode(response.body);
-      if (decoded is! Map) {
-        await _markReloginRequired(record);
-        return null;
-      }
-      final accessToken = decoded['access_token'];
-      if (accessToken is! String || accessToken.trim().isEmpty) {
-        await _markReloginRequired(record);
-        return null;
-      }
-      final expiresIn = decoded['expires_in'];
-      final newRefresh = decoded['refresh_token'];
-      final updated = record.copyWith(
-        accessToken: accessToken.trim(),
-        refreshToken: newRefresh is String && newRefresh.trim().isNotEmpty
-            ? newRefresh.trim()
-            : record.refreshToken,
-        expiresAt: expiresIn is num
-            ? _now()
-                  .add(Duration(seconds: expiresIn.toInt()))
-                  .millisecondsSinceEpoch
-            : null,
-        lastRefreshAt: _now().millisecondsSinceEpoch,
-        status: 'authenticated',
-      );
-      await _credentials.writeOAuthBundle(instanceId, updated);
-      return updated;
-    } catch (_) {
-      await _markReloginRequired(record);
-      return null;
-    } finally {
-      client.close();
-    }
-  }
-
-  Future<void> _markReloginRequired(SecretRecord record) async {
-    try {
-      await _credentials.writeOAuthBundle(
-        instanceId,
-        record.copyWith(status: 'relogin_required'),
-      );
-    } catch (_) {
-      // The safe auth failure is returned regardless of persistence outcome.
-    }
+    return _TokenResult.token(token);
   }
 }
 

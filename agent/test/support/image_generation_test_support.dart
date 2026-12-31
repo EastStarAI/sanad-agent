@@ -1,5 +1,26 @@
 import 'dart:convert';
 
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
+
+/// Shared no-op checkpoint store for image-generation permission fixtures.
+class NoopSuspendedCheckpointStore extends SuspendedCheckpointStore {
+  @override
+  Future<void> save(SuspendedCheckpoint checkpoint) async {}
+
+  @override
+  Future<SuspendedCheckpoint?> getByRequestId(String requestId) async => null;
+
+  @override
+  Future<void> updateStatus({
+    required String requestId,
+    required String status,
+  }) async {}
+
+  @override
+  Future<void> deleteByRequestId(String requestId) async {}
+}
+
 /// Clearly fake, unverified JWT-shaped tokens for image-generation tests.
 ///
 /// The values are synthetic and never issued by any provider.

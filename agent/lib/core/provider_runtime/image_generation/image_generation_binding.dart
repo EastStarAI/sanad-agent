@@ -80,16 +80,12 @@ final class ImageGenerationSuccess extends ImageGenerationOutcome {
     required this.statusCode,
     required this.reportedQuality,
     required this.reportedSize,
-    required this.requestId,
-    required this.elapsed,
   }) : bytes = Uint8List.fromList(bytes);
 
   final Uint8List bytes;
   final int statusCode;
   final String? reportedQuality;
   final String? reportedSize;
-  final String? requestId;
-  final Duration elapsed;
 }
 
 final class ImageGenerationFailure extends ImageGenerationOutcome {

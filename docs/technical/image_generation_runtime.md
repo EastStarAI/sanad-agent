@@ -37,10 +37,10 @@ mask, variation, or multiple-image output.
 | quality | `low`, `medium`, `high` (tool default `low`) |
 | size | `square` → `1024x1024`, `portrait` → `1024x1536`, `landscape` → `1536x1024` (tool default `square`) |
 | read timeout | 300 seconds for the image POST; the tool execution timeout is 330 seconds |
-| retries | none; each call uses a fresh native HTTP client rather than an ambient retry client |
+| retries | none; each call uses a fresh native HTTP client rather than an ambient retry client; never refreshes or writes credentials |
 | redirects | never followed; any 3xx answer is refused and discarded without reading it for success |
 | response | first `data[0].b64_json` only, decoded and validated as PNG/JPEG/WebP within the shared `ImagePolicy` limits |
-| correlation | fresh `x-codex-image-turn-id` per attempt; `x-codex-imagegen-request-id` response header is kept when present |
+| correlation | fresh `x-codex-image-turn-id` per attempt |
 
 Headers are rebuilt at request time from the current OAuth access token:
 `Authorization: Bearer`, `Content-Type`, `Accept`, `originator: sanad-agent`,
@@ -51,16 +51,16 @@ secret records. Sanad's originator and user agent are deliberately its own, not
 the reference client's strings; acceptance of this exact wire, originator, and
 user agent is unproven until the live trial below.
 
-An expired access token (within 60 seconds of expiry) refreshes once before the
-image POST through `POST https://auth.openai.com/oauth/token` using the existing
-provider OAuth refresh client id and redirect-refusal client. A successful
-refresh persists the refreshed OAuth bundle through the existing credential
-owner. A failed refresh marks the record `relogin_required` and returns an
-authentication failure; no image POST follows. Unknown body fields, empty
-`data`, malformed/empty base64, non-image bytes, and responses over the bounded
-body or 4 MiB image limit are typed safe failures. HTTP 401, 402, 403, and 429
-map to fixed safe messages; other non-200 statuses report only the status code.
-No raw provider body, token, account id, or prompt enters errors or logs.
+The binding reads the credential immediately before request construction and
+the single POST, and never refreshes a token or writes credential state. A
+missing, disconnected, relogin-required, or expired (within 60 seconds of
+expiry) sign-in returns a safe authentication failure asking to sign in to
+ChatGPT again before any HTTP request; a disconnect before that read wins and
+sends nothing. Unknown body fields, empty `data`, malformed/empty base64,
+non-image bytes, and responses over the bounded body or 4 MiB image limit are
+typed safe failures. HTTP 401, 402, 403, and 429 map to fixed safe messages;
+other non-200 statuses report only the status code. No raw provider body, token,
+account id, or prompt enters errors or logs.
 
 ## `generate_image` tool contract
 

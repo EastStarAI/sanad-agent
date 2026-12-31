@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
@@ -12,15 +14,20 @@ import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/core/models/persisted_tool_media.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/codex_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
-import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
-import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:test/test.dart';
 
 import '../../support/image_generation_test_support.dart';
 import '../../support/isolated_sanad_test_home.dart';
+import '../../support/memory_provider_secret_store.dart';
 import '../../support/memory_workspace_policy_store.dart';
 
 class _FakePermissionBridge extends PlatformRuntimeBridge {
@@ -41,23 +48,6 @@ class _FakePermissionBridge extends PlatformRuntimeBridge {
     lastPermissionPayload = payload;
     return nextDecision;
   }
-}
-
-class _NoopCheckpointStore extends SuspendedCheckpointStore {
-  @override
-  Future<void> save(SuspendedCheckpoint checkpoint) async {}
-
-  @override
-  Future<SuspendedCheckpoint?> getByRequestId(String requestId) async => null;
-
-  @override
-  Future<void> updateStatus({
-    required String requestId,
-    required String status,
-  }) async {}
-
-  @override
-  Future<void> deleteByRequestId(String requestId) async {}
 }
 
 class _FakeImageBinding implements ImageGenerationBinding {
@@ -115,7 +105,7 @@ void main() {
     permissionManager = PermissionManager(
       policyStore: policyStore,
       platformRuntimeBridge: bridge,
-      checkpointStore: _NoopCheckpointStore(),
+      checkpointStore: NoopSuspendedCheckpointStore(),
     );
   });
 
@@ -148,8 +138,6 @@ void main() {
     statusCode: 200,
     reportedQuality: reportedQuality,
     reportedSize: reportedSize,
-    requestId: 'req-fake-image-1',
-    elapsed: const Duration(milliseconds: 123),
   );
 
   test('tool spec carries defaults, approval, and one-attempt contract', () {
@@ -434,81 +422,95 @@ void main() {
     expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
   });
 
-  test('malformed, empty, and oversized answers map to safe typed errors', () async {
-    final cases = <(ImageGenerationFailure, ToolResultErrorCode)>[
-      (
-        const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.malformedImage,
-          message: 'The image service returned data that is not an image.',
-          statusCode: 200,
-        ),
-        ToolResultErrorCode.unsupportedFormat,
+  test('wire failures map to final typed tool errors with no media', () async {
+    final repo = ProviderInstanceRepository.inMemory();
+    final secrets = MemoryProviderSecretStore();
+    final credentials = ProviderCredentialService(repo, secrets);
+    const instanceId = 'wire-image-instance';
+    final now = DateTime.utc(2026, 12, 31, 12);
+    repo.createInstance(
+      ProviderInstance(
+        id: instanceId,
+        templateId: 'openai-codex',
+        displayName: 'Wire Codex',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.deviceCode,
+        status: InstanceStatus.ready,
+        createdAt: now,
+        updatedAt: now,
       ),
+    );
+    await credentials.writeOAuthBundle(
+      instanceId,
+      SecretRecord(
+        instanceId: instanceId,
+        accessToken: fakeCodexAccessToken(),
+        expiresAt: now.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        status: 'authenticated',
+        authMethod: ProviderAuthMethod.deviceCode,
+      ),
+    );
+    ImageGenerationBinding wire(
+      http.Response response, {
+      int? maxBase64Chars,
+    }) => CodexImageBinding(
+      instanceId: instanceId,
+      credentials: credentials,
+      clientFactory: () => MockClient((_) async => response),
+      timeout: const Duration(seconds: 2),
+      userAgent: 'SanadAgent/test',
+      now: () => now,
+      maxBase64Chars: maxBase64Chars ?? 65536,
+      turnIdGenerator: () => 'wire-turn-1',
+    );
+
+    final marker = '{"error":"RAW_BODY_MARKER ${fakeCodexAccessToken()}"}';
+    final cases = <(String, http.Response, ToolResultErrorCode, int?)>[
+      ('401', http.Response(marker, 401), ToolResultErrorCode.executionFailed, null),
+      ('402', http.Response(marker, 402), ToolResultErrorCode.executionFailed, null),
+      ('403', http.Response(marker, 403), ToolResultErrorCode.executionFailed, null),
+      ('429', http.Response(marker, 429), ToolResultErrorCode.executionFailed, null),
       (
-        const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.emptyData,
-          message: 'The image service returned no image data.',
-          statusCode: 200,
-        ),
+        'empty',
+        http.Response('{"data":[]}', 200),
         ToolResultErrorCode.executionFailed,
+        null,
       ),
       (
-        const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.tooLarge,
-          message: 'The generated image exceeded the 4 MiB image limit.',
-          statusCode: 200,
+        'malformed',
+        http.Response('{"data":[{"b64_json":"%%%RAW_BODY_MARKER%%%"}]}', 200),
+        ToolResultErrorCode.unsupportedFormat,
+        null,
+      ),
+      (
+        'oversized',
+        http.Response(
+          jsonEncode({'data': [{'b64_json': fakeGeneratedPngBase64}]}),
+          200,
         ),
         ToolResultErrorCode.tooLarge,
-      ),
-      (
-        const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.unauthorized,
-          message: 'ChatGPT did not accept the image-generation sign-in.',
-          statusCode: 401,
-        ),
-        ToolResultErrorCode.executionFailed,
-      ),
-      (
-        const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.paymentRequired,
-          message: 'Image generation is not available for this ChatGPT plan.',
-          statusCode: 402,
-        ),
-        ToolResultErrorCode.executionFailed,
-      ),
-      (
-        const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.forbidden,
-          message: 'ChatGPT refused image generation for this account.',
-          statusCode: 403,
-        ),
-        ToolResultErrorCode.executionFailed,
-      ),
-      (
-        const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.rateLimited,
-          message: 'Image generation is rate limited. Try again later.',
-          statusCode: 429,
-        ),
-        ToolResultErrorCode.executionFailed,
+        16,
       ),
     ];
-
-    for (final (failure, code) in cases) {
-      final binding = _FakeImageBinding(
-        (request, {cancelSignal, isCancelled, onRequestSent}) async => failure,
+    for (final (label, response, code, max) in cases) {
+      final result = await buildTool(
+        wire(response, maxBase64Chars: max),
+      ).executeResult({'prompt': prompt}, context: context());
+      expect(result.isError, isTrue, reason: label);
+      expect(result.errorCode, code, reason: label);
+      expect(result.blocks.whereType<ToolImageBlock>(), isEmpty, reason: label);
+      expect(result.displayText, isNot(contains('RAW_BODY_MARKER')), reason: label);
+      expect(
+        result.displayText,
+        isNot(contains(fakeCodexAccessToken())),
+        reason: label,
       );
-      final tool = buildTool(binding);
-      final result = await tool.executeResult(
-        {'prompt': prompt},
-        context: context(),
-      );
-      expect(result.isError, isTrue, reason: failure.kind.name);
-      expect(result.errorCode, code, reason: failure.kind.name);
-      expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
-      expect(result.displayText, failure.message);
-      expect(jsonEncode(result.toJson()), isNot(contains('b64_json')));
     }
+    final mediaFile = File(
+      '${tempDir.path}/state/tool-media/$sessionId/'
+      '${ViewImageMediaMetadata.mediaIdFor(sessionId: sessionId, toolCallId: toolCallId, blockIndex: 1)}',
+    );
+    expect(mediaFile.existsSync(), isFalse);
   });
 
   test('one clean log line carries only safe facts', () async {
