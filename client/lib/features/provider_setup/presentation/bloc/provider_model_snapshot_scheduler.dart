@@ -121,6 +121,19 @@ class ProviderModelSnapshotScheduler {
     _cache.clearLoading(slot);
   }
 
+  /// A failed dispatch binding lookup is terminal for a slot with no accepted
+  /// snapshot: end loading and any display-only copy so Retry can render.
+  void _settleLookupFailure(ProviderModelSnapshotSlot slot) {
+    if (slot.pendingLookups > 0) return;
+    if (slot.activeRaw.isNotEmpty) return;
+    if (_ensureFlights.values.any((flight) => flight.logicalKey == slot.logicalKey && !flight.completed)) {
+      return;
+    }
+    if (!_cache.recordLookupFailure(slot)) {
+      _cache.clearLoading(slot);
+    }
+  }
+
   bool hasActiveActivityForKey(String logicalKey) {
     if (_rawFlights.values.any((flight) => flight.logicalKey == logicalKey && !flight.completed)) {
       return true;
@@ -152,6 +165,7 @@ class ProviderModelSnapshotScheduler {
     String? providerId,
     String? modelId,
     bool force = false,
+    String? displayOwnerKey,
   }) async {
     if (_closed) return null;
     // An incomplete thinking pair is not a target: reject it before mutating
@@ -203,7 +217,11 @@ class ProviderModelSnapshotScheduler {
       // Authority produced under a different transport binding must not be
       // shown or allowed to win for the current caller. Retire it so the
       // current binding fetches once through the normal ordered path.
-      _cache.retireForBindingChange(slot, clientStartSequence);
+      _cache.retireForBindingChange(
+        slot,
+        clientStartSequence,
+        displayOwnerKey: displayOwnerKey,
+      );
       _completeFollowUpsFor(slot.logicalKey);
     }
     slot.updateTarget(
@@ -237,7 +255,7 @@ class ProviderModelSnapshotScheduler {
     if (bindingKey == null) {
       // Lookup failure is not no-key support: never install `''` over a known
       // binding or treat unknown evidence as another caller's binding.
-      _settleLookupLoading(slot);
+      _settleLookupFailure(slot);
       return null;
     }
     if (!_cache.applyBinding(slot, bindingKey, ordinal)) {
@@ -279,6 +297,7 @@ class ProviderModelSnapshotScheduler {
   Future<ModelSnapshotAcceptanceToken?> ensureCatalogSnapshot({
     DeviceConfig? agent,
     bool force = false,
+    String? displayOwnerKey,
   }) async {
     if (_closed) return null;
     final logicalKey = logicalDeviceIdFor(agent);
@@ -298,7 +317,11 @@ class ProviderModelSnapshotScheduler {
       }
     }
     if (bindingMismatch) {
-      _cache.retireForBindingChange(slot, clientStartSequence);
+      _cache.retireForBindingChange(
+        slot,
+        clientStartSequence,
+        displayOwnerKey: displayOwnerKey,
+      );
     }
     final invalidationEpoch = slot.invalidationEpoch;
     final capabilityEpoch = slot.capabilityEpoch;
@@ -324,7 +347,7 @@ class ProviderModelSnapshotScheduler {
       // Lookup failure is not no-key support: never install `''` over a known
       // binding, never bless mismatched authority, and add no per-rebuild
       // request.
-      _settleLookupLoading(slot);
+      _settleLookupFailure(slot);
       return null;
     }
     if (!_cache.applyBinding(slot, bindingKey, ordinal)) {

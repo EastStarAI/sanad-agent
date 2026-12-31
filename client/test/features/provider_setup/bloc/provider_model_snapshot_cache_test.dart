@@ -259,7 +259,7 @@ void main() {
     );
     final revision = slot.snapshotState.snapshotRevision;
 
-    cache.retireForBindingChange(slot, 2);
+    cache.retireForBindingChange(slot, 2, displayOwnerKey: 'owner-a');
     final retired = entries['local']!;
     expect(retired.snapshot, isNull, reason: 'retired authority is not an accepted snapshot');
     expect(retired.displayNames, isEmpty, reason: 'retired names are not accepted names');
@@ -267,10 +267,17 @@ void main() {
     expect(retired.hasCatalogState, isFalse);
     expect(identical(retired.retainedDisplay?.snapshot, accepted), isTrue);
     expect(retired.retainedDisplay?.displayNames, {'provider': 'Provider One'});
-    expect(retired.displaySnapshot, same(accepted));
-    expect(retired.visibleDisplayNames, {'provider': 'Provider One'});
+    expect(retired.displaySnapshotFor('owner-a'), isNull, reason: 'no display outside a running reload');
     expect(retired.snapshotRevision, revision, reason: 'retiring is not a new acceptance');
     expect(cache.isFresh(slot), isFalse);
+
+    cache.markLoading(slot, resetAuthoritative: false);
+    final loading = entries['local']!;
+    expect(loading.isLoading, isTrue);
+    expect(loading.displaySnapshotFor('owner-a'), same(accepted));
+    expect(loading.visibleDisplayNamesFor('owner-a'), {'provider': 'Provider One'});
+    expect(loading.displaySnapshotFor('owner-b'), isNull, reason: 'another conversation never sees it');
+    expect(loading.visibleDisplayNamesFor('owner-b'), isEmpty);
 
     expect(cache.applyBinding(slot, 'binding-b', 2), isTrue);
     final replacement = _snapshot('two', displayName: 'Provider Two');
@@ -310,13 +317,13 @@ void main() {
       ),
       order: cache.allocateOrder(),
     );
-    cache.retireForBindingChange(slot, 2);
+    cache.retireForBindingChange(slot, 2, displayOwnerKey: 'owner-a');
     expect(slot.snapshotState.retainedDisplay, isNotNull);
 
     cache.retireForTargetChange(slot, 3);
     expect(slot.snapshotState.retainedDisplay, isNull);
-    expect(slot.snapshotState.displaySnapshot, isNull);
-    expect(entries['local']?.displaySnapshot, isNull);
+    expect(slot.snapshotState.displaySnapshotFor('owner-a'), isNull);
+    expect(entries['local']?.displaySnapshotFor('owner-a'), isNull);
   });
 
   test('recovery intent migrates to the new binding epoch', () {

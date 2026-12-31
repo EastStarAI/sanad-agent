@@ -126,6 +126,10 @@ class _ResumeClient implements ProviderSetupClient {
       ],
     ),
   );
+  bool failBindingLookup = false;
+  bool failSnapshotRead = false;
+  int readCalls = 0;
+  int bindingLookupCalls = 0;
   int _sequence = 0;
   final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
   final modelSnapshotsController = StreamController<ModelSnapshotPublication>.broadcast();
@@ -137,7 +141,11 @@ class _ResumeClient implements ProviderSetupClient {
   int get modelSnapshotProvenanceSequence => _sequence;
 
   @override
-  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => bindingKey;
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async {
+    bindingLookupCalls += 1;
+    if (failBindingLookup) throw StateError('binding lookup failed');
+    return bindingKey;
+  }
 
   @override
   String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) => currentBindingKey;
@@ -149,8 +157,10 @@ class _ResumeClient implements ProviderSetupClient {
 
   @override
   Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
+    readCalls += 1;
     _sequence += 1;
     final start = _sequence;
+    if (failSnapshotRead) throw StateError('snapshot read failed');
     final pending = pendingSnapshot;
     final snapshot = pending != null ? await pending.future : snapshotResult;
     return ModelSnapshotReadResult(
@@ -197,6 +207,8 @@ class _ResumeClient implements ProviderSetupClient {
 
 class _ResumeSessionCubit extends Cubit<SessionState> implements SessionCubit {
   _ResumeSessionCubit(Session? session) : super(SessionState(selectedSession: session));
+
+  void setSession(Session? session) => emit(SessionState(selectedSession: session));
 
   void setThinkingMode(String? thinkingMode) {
     final session = state.selectedSession;
@@ -272,6 +284,16 @@ void main() {
 
   final agent = DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true);
   final agentSlice = ConversationInputAgentSlice(activeAgent: agent, agents: [agent]);
+
+  Session sessionFor(String id, {DateTime? updatedAt, String? thinkingMode}) => Session(
+    id: id,
+    title: id,
+    createdAt: DateTime.utc(2026, 1, 1),
+    updatedAt: updatedAt ?? DateTime.utc(2026, 1, 1),
+    modelProvider: _providerId,
+    model: _modelId,
+    thinkingMode: thinkingMode,
+  );
   const workspace = DeviceWorkspace(id: 'workspace-1', name: 'Project', path: '/project');
   const capabilities = Capability(
     supportsModelChange: true,
@@ -421,16 +443,7 @@ void main() {
     focusNode = FocusNode();
     slashCubit = ComposerSlashCommandsCubit(searcher: ({query, workspaceId}) async => const []);
     voiceCubit = FakeVoiceStreamCubit();
-    sessionCubit = _ResumeSessionCubit(
-      Session(
-        id: 'session-1',
-        title: 'Session 1',
-        createdAt: DateTime.utc(2026, 1, 1),
-        updatedAt: DateTime.utc(2026, 1, 1),
-        modelProvider: _providerId,
-        model: _modelId,
-      ),
-    );
+    sessionCubit = _ResumeSessionCubit(sessionFor('session-1'));
     messagesCubit = _ResumeSessionMessagesCubit();
     inputCubit = _RecordingInputCubit(sessionCubit);
     boundaryKey = GlobalKey();
@@ -482,13 +495,8 @@ void main() {
     client.currentBindingKey = 'binding-2';
     client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
     client.snapshotResult = _maxSnapshot();
-    unawaited(
-      usageCubit.ensureModelSnapshot(
-        agent: agent,
-        providerId: _providerId,
-        modelId: _modelId,
-      ),
-    );
+    // A return refreshes the still-selected conversation on its new binding.
+    sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
@@ -597,13 +605,7 @@ void main() {
     client.currentBindingKey = 'binding-2';
     client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
     client.snapshotResult = _maxSnapshot();
-    unawaited(
-      usageCubit.ensureModelSnapshot(
-        agent: agent,
-        providerId: _providerId,
-        modelId: _modelId,
-      ),
-    );
+    sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
     await pumpFixed(tester);
     expect(find.text('High'), findsOneWidget);
 
@@ -628,6 +630,139 @@ void main() {
     client.pendingSnapshot!.complete(_maxSnapshot());
     await pumpFixed(tester);
     expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+  });
+
+  testWidgets('opening another conversation on the same route starts without the retained display', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
+
+    await pumpComposer(tester, slice: sliceFor());
+    await pumpFixed(tester);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    final baselineReads = client.readCalls;
+
+    client.bindingKey = 'binding-2';
+    client.currentBindingKey = 'binding-2';
+    client.snapshotResult = _maxSnapshot();
+    client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+    sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
+    await pumpFixed(tester);
+    expect(find.text('High'), findsOneWidget, reason: 'A keeps its own retained level');
+    expect(find.text('OpenCode Go'), findsOneWidget, reason: 'A keeps its own retained provider');
+    expect(client.readCalls, baselineReads + 1, reason: 'A refresh issued one read');
+    final readsAfterA = client.readCalls;
+
+    // B opens on the same device/provider/model before A's refresh settles.
+    sessionCubit.setSession(sessionFor('session-2', updatedAt: DateTime.utc(2026, 1, 2)));
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
+    expect(find.text('High'), findsNothing, reason: 'A retained level never shows in B');
+    expect(find.text('Max'), findsNothing);
+    expect(find.text('OpenCode Go'), findsNothing, reason: 'A retained provider name never shows in B');
+    expect(find.text('Provider 1'), findsOneWidget);
+    expect(client.readCalls, readsAfterA, reason: 'same-route B shares the pending read');
+    expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.snapshot, isNull);
+
+    client.pendingSnapshot!.complete(_maxSnapshot());
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+    expect(find.text('Max'), findsOneWidget);
+    expect(find.text('Provider Two'), findsOneWidget);
+    expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.retainedDisplay, isNull);
+  });
+
+  testWidgets('a failed snapshot reload clears the retained display and shows Retry that recovers', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+    await pumpComposer(tester, slice: sliceFor());
+    await pumpFixed(tester);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    final loadedHeight = heightOf(tester, 'route_thinking_mode_selector_button');
+    final cardHeight = heightOf(tester, 'composer_focus_surface');
+
+    client.bindingKey = 'binding-2';
+    client.currentBindingKey = 'binding-2';
+    client.snapshotResult = _highSnapshot();
+    client.failSnapshotRead = true;
+    sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+    expect(find.text(l10n.thinkingModeRetryLabel), findsOneWidget);
+    expect(find.text('High'), findsNothing, reason: 'the retained level goes on failure');
+    expect(find.text('OpenCode Go'), findsNothing, reason: 'the retained provider name goes on failure');
+    expect(find.text('Provider 1'), findsOneWidget);
+    expect(heightOf(tester, 'route_thinking_mode_fetch_failure'), loadedHeight, reason: 'failure keeps the chip height');
+    expect(heightOf(tester, 'composer_focus_surface'), cardHeight);
+    final failed = usageCubit.state.modelSnapshotStateFor(agent.id);
+    expect(failed?.retainedDisplay, isNull);
+    expect(failed?.snapshot, isNull);
+    expect(failed?.hasError, isTrue);
+    expect(failed?.isLoading, isFalse);
+
+    client.failSnapshotRead = false;
+    await tester.tap(find.byKey(const Key('route_thinking_mode_fetch_failure')));
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.isAuthoritative, isTrue);
+  });
+
+  testWidgets('a failed binding-lookup reload clears the retained display and shows Retry that recovers', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+    await pumpComposer(tester, slice: sliceFor());
+    await pumpFixed(tester);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    final loadedHeight = heightOf(tester, 'route_thinking_mode_selector_button');
+    final cardHeight = heightOf(tester, 'composer_focus_surface');
+
+    client.bindingKey = 'binding-2';
+    client.currentBindingKey = 'binding-2';
+    client.snapshotResult = _highSnapshot();
+    client.failBindingLookup = true;
+    sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+    expect(find.text(l10n.thinkingModeRetryLabel), findsOneWidget);
+    expect(find.text('High'), findsNothing, reason: 'the retained level goes on lookup failure');
+    expect(find.text('OpenCode Go'), findsNothing);
+    expect(heightOf(tester, 'route_thinking_mode_fetch_failure'), loadedHeight);
+    expect(heightOf(tester, 'composer_focus_surface'), cardHeight);
+    final failed = usageCubit.state.modelSnapshotStateFor(agent.id);
+    expect(failed?.retainedDisplay, isNull);
+    expect(failed?.snapshot, isNull);
+    expect(failed?.hasError, isTrue);
+
+    client.failBindingLookup = false;
+    await tester.tap(find.byKey(const Key('route_thinking_mode_fetch_failure')));
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.isAuthoritative, isTrue);
   });
 
   for (final entry in <({String name, double width, bool mobile, String file, bool placeholder})>[
@@ -696,13 +831,7 @@ void main() {
         client.currentBindingKey = 'binding-2';
         client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
         client.snapshotResult = _maxSnapshot();
-        unawaited(
-          usageCubit.ensureModelSnapshot(
-            agent: agent,
-            providerId: _providerId,
-            modelId: _modelId,
-          ),
-        );
+        sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
         await pumpFixed(tester);
         expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
         expect(find.text(l10n.thinkingModeLoadingLabel), findsNothing);

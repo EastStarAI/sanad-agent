@@ -311,8 +311,10 @@ void main() {
       isNot('model-a'),
       reason: 'mismatched A authority is never shown as B after a failed lookup',
     );
+    expect(entries['device-1']?.hasError, isTrue, reason: 'a failed reload is the failure state');
+    expect(entries['device-1']?.retainedDisplay, isNull, reason: 'the retained display ends on failure');
 
-    // Once the valid transition resolves, exactly one B request is admitted.
+    // Retry (explicit force) resolves the valid transition with one B request.
     client
       ..failBindingLookup = false
       ..bindingKey = 'binding-b'
@@ -321,6 +323,7 @@ void main() {
       agent: _device('device-1'),
       providerId: 'provider',
       modelId: 'model-a',
+      force: true,
     );
     expect(client.readSnapshotCalls, 2);
     expect(b?.instances.single.models.single.id, 'model-b');
@@ -410,6 +413,7 @@ void main() {
       agent: _device('device-1'),
       providerId: 'provider',
       modelId: 'model-a',
+      displayOwnerKey: 'owner-a',
     );
     await pumpEventQueue();
     final retained = entries['device-1'];
@@ -418,8 +422,10 @@ void main() {
     expect(retained?.isAuthoritative, isFalse);
     expect(retained?.isLoading, isTrue);
     expect(identical(retained?.retainedDisplay?.snapshot, accepted), isTrue);
-    expect(retained?.displaySnapshot?.instances.single.models.single.id, 'model-a');
-    expect(retained?.visibleDisplayNames, {'provider': 'Provider A'});
+    expect(retained?.displaySnapshotFor('owner-a')?.instances.single.models.single.id, 'model-a');
+    expect(retained?.visibleDisplayNamesFor('owner-a'), {'provider': 'Provider A'});
+    expect(retained?.displaySnapshotFor('owner-b'), isNull, reason: 'another conversation never sees it');
+    expect(retained?.visibleDisplayNamesFor('owner-b'), isEmpty);
 
     gate.complete();
     client.readGate = null;
@@ -427,7 +433,7 @@ void main() {
     expect(entries['device-1']?.retainedDisplay, isNull);
     expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-b');
     expect(entries['device-1']?.displayNames, {'provider': 'Provider B'});
-    expect(entries['device-1']?.visibleDisplayNames, {'provider': 'Provider B'});
+    expect(entries['device-1']?.visibleDisplayNamesFor('owner-a'), {'provider': 'Provider B'});
   });
 
   test('a route target change drops the display-only retained snapshot', () async {
@@ -453,6 +459,7 @@ void main() {
       agent: _device('device-1'),
       providerId: 'provider',
       modelId: 'model-a',
+      displayOwnerKey: 'owner-a',
     );
     await pumpEventQueue();
     expect(entries['device-1']?.retainedDisplay, isNotNull);
@@ -468,7 +475,7 @@ void main() {
       isNull,
       reason: 'a real route/provider change must not keep the old display snapshot',
     );
-    expect(entries['device-1']?.displaySnapshot, isNull);
+    expect(entries['device-1']?.displaySnapshotFor('owner-a'), isNull);
 
     refreshGate.complete();
     client.readGate = null;

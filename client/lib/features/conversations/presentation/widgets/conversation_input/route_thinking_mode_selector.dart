@@ -69,6 +69,16 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     return owner.state.isModelSnapshotAuthoritative(_logicalDeviceKey(owner));
   }
 
+  String _displayOwnerKey({
+    required ProviderUsageCubit? owner,
+    required Session? session,
+  }) => ProviderModelSnapshotDisplay.ownerKeyFor(
+    conversationId: session?.id,
+    logicalDeviceKey: _logicalDeviceKey(owner),
+    providerId: RouteThinkingControl.activeProviderId(session: session, inputSlice: widget.inputSlice),
+    modelId: RouteThinkingControl.activeModelId(session: session, inputSlice: widget.inputSlice),
+  );
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -155,6 +165,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       providerId: providerId,
       modelId: modelId,
       force: force,
+      displayOwnerKey: _displayOwnerKey(owner: owner, session: activeSession),
     );
     if (!mounted || owner.isClosed || _applyToken != token || snapshot == null) return;
     final entry = owner.state.modelSnapshots[key];
@@ -451,8 +462,10 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       }
     }
     // Display projects the accepted snapshot, or the display-only retained copy
-    // while a binding refresh runs; authority flags stay the accepted ones.
-    final snapshot = entry.displaySnapshot;
+    // only while a reload for this same conversation route runs.
+    final snapshot = entry.displaySnapshotFor(
+      _displayOwnerKey(owner: _usageCubit(), session: session),
+    );
     final descriptor = usesModelControls
         ? _descriptorForSession(
             session,

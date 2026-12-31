@@ -93,13 +93,31 @@ class ProviderModelSnapshotDisplay extends Equatable {
   final ModelCacheSnapshotDto? snapshot;
   final Map<String, String> displayNames;
 
+  /// Conversation, device, provider, and model the copy belongs to; a different
+  /// on-screen conversation or route never renders it.
+  final String ownerKey;
+
   const ProviderModelSnapshotDisplay({
     required this.snapshot,
     required this.displayNames,
+    required this.ownerKey,
   });
 
+  /// Builds the display ownership key for one on-screen conversation route.
+  static String ownerKeyFor({
+    required String? conversationId,
+    required String? logicalDeviceKey,
+    required String? providerId,
+    required String? modelId,
+  }) => [
+    conversationId?.trim() ?? '',
+    logicalDeviceKey?.trim() ?? '',
+    providerId?.trim() ?? '',
+    modelId?.trim() ?? '',
+  ].join('\u0000');
+
   @override
-  List<Object?> get props => [snapshot, displayNames];
+  List<Object?> get props => [snapshot, displayNames, ownerKey];
 }
 
 /// Owner-cached `model.snapshot` state for one logical device.
@@ -148,14 +166,28 @@ class ProviderModelSnapshotState extends Equatable {
     this.retainedDisplay,
   });
 
-  /// Snapshot to project for display: the accepted snapshot, or the
-  /// display-only retained copy while its authority refreshes.
-  ModelCacheSnapshotDto? get displaySnapshot => snapshot ?? retainedDisplay?.snapshot;
+  /// Snapshot to project for [ownerKey]: the accepted snapshot, or the
+  /// display-only retained copy only while a reload for the same conversation
+  /// route is running.
+  ModelCacheSnapshotDto? displaySnapshotFor(String? ownerKey) {
+    if (snapshot != null) return snapshot;
+    final retained = retainedDisplay;
+    if (retained == null || !isLoading || hasError || ownerKey == null || ownerKey.isEmpty) {
+      return null;
+    }
+    return retained.ownerKey == ownerKey ? retained.snapshot : null;
+  }
 
-  /// Provider names to render: accepted names, or the retained names while the
-  /// accepted projection is empty.
-  Map<String, String> get visibleDisplayNames =>
-      displayNames.isNotEmpty ? displayNames : retainedDisplay?.displayNames ?? const <String, String>{};
+  /// Provider names to render for [ownerKey]: accepted names, or the retained
+  /// names only while a reload for the same conversation route is running.
+  Map<String, String> visibleDisplayNamesFor(String? ownerKey) {
+    if (displayNames.isNotEmpty) return displayNames;
+    final retained = retainedDisplay;
+    if (retained == null || !isLoading || hasError || ownerKey == null || ownerKey.isEmpty) {
+      return const <String, String>{};
+    }
+    return retained.ownerKey == ownerKey ? retained.displayNames : const <String, String>{};
+  }
 
   /// True when this entry carries a snapshot, display-name projection
   /// (including an authoritative empty map), or an in-flight/failed read that
@@ -284,10 +316,11 @@ class ProviderUsageState extends Equatable {
     this.modelSnapshots = const {},
   });
 
-  /// Provider display names for canonical logical device [logicalDeviceKey],
-  /// including the display-only retained names while a binding refresh runs.
-  Map<String, String> displayNamesFor(String logicalDeviceKey) =>
-      modelSnapshots[logicalDeviceKey]?.visibleDisplayNames ?? const <String, String>{};
+  /// Provider display names for canonical logical device [logicalDeviceKey].
+  /// When [ownerKey] identifies the on-screen conversation route, the
+  /// display-only retained names are included while its binding refresh runs.
+  Map<String, String> displayNamesFor(String logicalDeviceKey, {String? ownerKey}) =>
+      modelSnapshots[logicalDeviceKey]?.visibleDisplayNamesFor(ownerKey) ?? const <String, String>{};
 
   /// Whether [instanceId] has a resolved support answer (either direction) on
   /// [deviceId], i.e. the daemon has answered for it at least once.

@@ -260,12 +260,14 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     String? providerId,
     String? modelId,
     bool force = false,
+    String? displayOwnerKey,
   }) {
     return _snapshotOwner.ensureModelSnapshot(
       agent: agent,
       providerId: providerId,
       modelId: modelId,
       force: force,
+      displayOwnerKey: displayOwnerKey,
     );
   }
 
@@ -278,8 +280,13 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   Future<void> ensureProviderDisplayNames({
     required DeviceConfig? agent,
     bool force = false,
+    String? displayOwnerKey,
   }) {
-    return _snapshotOwner.ensureDisplayNames(agent: agent, force: force);
+    return _snapshotOwner.ensureDisplayNames(
+      agent: agent,
+      force: force,
+      displayOwnerKey: displayOwnerKey,
+    );
   }
 
   /// Invalidates the owner entry (snapshot plus display names) for [agent]'s

@@ -182,7 +182,11 @@ class ProviderModelSnapshotCache {
   /// no longer matches the caller, while keeping the logical route target so
   /// the current binding refetches once through the ordered path. The last
   /// accepted snapshot and display names stay only as display-retained copies.
-  void retireForBindingChange(ProviderModelSnapshotSlot slot, int cutoff) {
+  void retireForBindingChange(
+    ProviderModelSnapshotSlot slot,
+    int cutoff, {
+    String? displayOwnerKey,
+  }) {
     slot.provenance.invalidationEpoch += 1;
     slot.provenance.invalidationCutoff = cutoff;
     slot.provenance.authorityVersion += 1;
@@ -192,10 +196,15 @@ class ProviderModelSnapshotCache {
     slot.needsCapabilityRefresh = false;
     slot.recoveryIntent = null;
     final current = slot.snapshotState;
-    final retained = current.snapshot != null || current.displayNames.isNotEmpty
+    final owner = displayOwnerKey?.trim();
+    final hasAccepted = current.snapshot != null || current.displayNames.isNotEmpty;
+    final retained = owner == null || owner.isEmpty
+        ? current.retainedDisplay
+        : hasAccepted
         ? ProviderModelSnapshotDisplay(
             snapshot: current.snapshot,
             displayNames: current.displayNames,
+            ownerKey: owner,
           )
         : current.retainedDisplay;
     slot.snapshotState = ProviderModelSnapshotState(
@@ -459,16 +468,30 @@ class ProviderModelSnapshotCache {
     if (slot.acceptanceOrder > dispatchOrder) {
       // A newer publication/result owns authority; do not mark it failed or
       // roll back its selection state.
-      if (current.isLoading) {
-        slot.snapshotState = current.copyWith(isLoading: false);
+      if (current.isLoading || current.retainedDisplay != null) {
+        slot.snapshotState = current.copyWith(isLoading: false, retainedDisplay: null);
         _emit(slot);
       }
       return false;
     }
-    if (current.isLoading || !current.hasError) {
-      slot.snapshotState = current.copyWith(isLoading: false, hasError: true);
+    if (current.isLoading || !current.hasError || current.retainedDisplay != null) {
+      slot.snapshotState = current.copyWith(isLoading: false, hasError: true, retainedDisplay: null);
       _emit(slot);
     }
+    return true;
+  }
+
+  /// Records a terminal dispatch binding-lookup failure for a slot with no
+  /// accepted snapshot: loading and any display-only copy end so the failure
+  /// state with Retry can render.
+  bool recordLookupFailure(ProviderModelSnapshotSlot slot) {
+    if (closed) return false;
+    final current = slot.snapshotState;
+    if (current.snapshot != null) return false;
+    final next = current.copyWith(isLoading: false, hasError: true, retainedDisplay: null);
+    if (next == current) return false;
+    slot.snapshotState = next;
+    _emit(slot);
     return true;
   }
 

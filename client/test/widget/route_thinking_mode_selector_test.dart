@@ -20,6 +20,7 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -570,11 +571,11 @@ void main() {
       );
       fakeClient.snapshotResult = oldSnapshot;
 
-      Session sessionFor(String id) => Session(
+      Session sessionFor(String id, {DateTime? updatedAt}) => Session(
         id: id,
         title: id,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: updatedAt ?? DateTime.utc(2026, 1, 1),
         modelProvider: 'provider-1',
         model: 'model-a',
       );
@@ -604,7 +605,7 @@ void main() {
       fakeClient.currentBindingKey = 'binding-2';
       fakeClient.snapshotResult = newSnapshot;
       fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
-      sessionCubit.setSession(sessionFor('session-2'));
+      sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
       await tester.pump();
       await tester.pump();
 
@@ -638,6 +639,115 @@ void main() {
       expect(replaced?.snapshot, isNotNull);
       expect(replaced?.isAuthoritative, isTrue);
       expect(inputCubit.admittedThinkingMode, 'max');
+    },
+  );
+
+  testWidgets(
+    'opening another conversation on the same route starts without the retained display',
+    (tester) async {
+      const oldSnapshot = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'high',
+                  options: [
+                    ThinkingControlOptionDto(id: 'high', label: 'High'),
+                    ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      );
+      const newSnapshot = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P2',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'max',
+                  options: [
+                    ThinkingControlOptionDto(id: 'max', label: 'Max'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      );
+      fakeClient.snapshotResult = oldSnapshot;
+
+      Session sessionFor(String id, {DateTime? updatedAt}) => Session(
+        id: id,
+        title: id,
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: updatedAt ?? DateTime.utc(2026, 1, 1),
+        modelProvider: 'provider-1',
+        model: 'model-a',
+      );
+      final sessionCubit = _TestSessionCubit(sessionFor('session-1'));
+      final inputCubit = _TestConversationInputCubit(mirrorSessionCubit: sessionCubit);
+      addTearDown(inputCubit.close);
+
+      await tester.pumpWidget(
+        createWidget(
+          inputSlice: createInputSlice(
+            nextMessageProviderId: 'provider-1',
+            nextMessageModel: 'model-a',
+          ),
+          inputCubit: inputCubit,
+          sessionCubit: sessionCubit,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chip_High')), findsOneWidget);
+      final baselineCalls = fakeClient.callCount;
+
+      fakeClient.bindingKey = 'binding-2';
+      fakeClient.currentBindingKey = 'binding-2';
+      fakeClient.snapshotResult = newSnapshot;
+      fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
+      sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('chip_High')), findsOneWidget, reason: 'A keeps its retained level');
+      expect(fakeClient.callCount, baselineCalls + 1, reason: 'A refresh issued one read');
+      final callsAfterA = fakeClient.callCount;
+
+      sessionCubit.setSession(sessionFor('session-2', updatedAt: DateTime.utc(2026, 1, 2)));
+      await tester.pump();
+      await tester.pump();
+
+      expectLoadingPlaceholder(tester, label: 'Loading...');
+      expect(find.byKey(const Key('chip_High')), findsNothing, reason: 'A retained level never shows in B');
+      expect(find.byKey(const Key('chip_Max')), findsNothing);
+      expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsNothing);
+      expect(fakeClient.callCount, callsAfterA, reason: 'same-route B shares the pending read');
+
+      fakeClient.pendingSnapshotCompleter!.complete(newSnapshot);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('chip_Max')), findsOneWidget);
+      expect(find.byKey(const Key('chip_High')), findsNothing);
     },
   );
 
@@ -698,10 +808,10 @@ void main() {
       fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
       sessionCubit.setSession(
         Session(
-          id: 'session-2',
-          title: 'Session 2',
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
+          id: 'session-1',
+          title: 'Session 1',
+          createdAt: DateTime.utc(2026, 1, 1),
+          updatedAt: DateTime.utc(2026, 1, 2),
           modelProvider: 'provider-1',
           model: 'model-a',
         ),
@@ -730,7 +840,13 @@ void main() {
         isNull,
         reason: 'a route change drops the display-only old snapshot',
       );
-      expect(usageCubit!.state.modelSnapshotStateFor('hardware-1')?.displaySnapshot, isNull);
+      final ownerKey = ProviderModelSnapshotDisplay.ownerKeyFor(
+        conversationId: 'session-1',
+        logicalDeviceKey: 'hardware-1',
+        providerId: 'provider-1',
+        modelId: 'model-a',
+      );
+      expect(usageCubit!.state.modelSnapshotStateFor('hardware-1')?.displaySnapshotFor(ownerKey), isNull);
       expect(find.byKey(const Key('chip_High')), findsNothing);
       expect(
         find.byKey(const Key('route_thinking_mode_selector_button')),

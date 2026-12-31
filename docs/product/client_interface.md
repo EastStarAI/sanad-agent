@@ -192,6 +192,20 @@ inventing one. A budget is never presented as a vendor effort level, and boolean
 native controls keep their `On`/`Off` labels. The menu, not the Client, owns the
 level set: the Client adds no Tier, alias, or inferred budget.
 
+When a return or reconnect moves the transport binding, the composer keeps the
+last accepted thinking level, provider display name, model, permission mode and
+usage fill visible only for the same conversation on screen and only while the
+replacement snapshot reload is running. That kept display is display-only: it
+never admits a route default and never changes what a send carries. Opening
+another conversation, changing device, provider or model, or the reload failing
+ends it: another conversation starts from its own values or the loading
+placeholder, and a failed reload shows the existing failure state with Retry at
+the same height, which recovers when the Agent becomes reachable. An accepted
+replacement snapshot applies in one step. A never-known loading route shows a
+fixed-size placeholder whose loading copy lives only in the tooltip and semantic
+label, never as visible chip text. A pending permission reload keeps the
+previous mode visible, styled and disabled until the new mode arrives.
+
 Composer suggestions have distinct interaction types. A no-argument runtime
 action is available only from a leading slash and executes as soon as the user
 chooses it with Enter or the pointer. A skill can be inserted at any slash
