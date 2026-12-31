@@ -128,9 +128,10 @@ generating again.
 Inside one user turn, a call id repeated with the same arguments reaches the
 binding at most once, also when a later provider request or a fallback provider
 emits it: the result already in the turn's history answers the repeat (errors and
-unknown outcomes included). A new user turn is a fresh call. A call repeated
-under one id inside a single reply is dropped before the assistant message is
-stored, so every wire can pair that history.
+unknown outcomes included). A new user turn is a fresh call. Within a single
+reply, only repeats with the same id and arguments are dropped before the
+assistant message is stored. Distinct calls still require distinct provider ids
+for reliable result pairing.
 
 ## Out of scope for this card
 

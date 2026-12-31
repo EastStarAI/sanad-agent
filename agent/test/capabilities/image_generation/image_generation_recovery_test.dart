@@ -444,19 +444,20 @@ void main() {
     expect(callbacks.results[toolCallId], contains('Generated image'));
   });
 
-  AgentResponse imageCalls(int copies) => AgentResponse(
-    message: Message(
-      role: MessageRole.assistant,
-      toolCalls: List.filled(
-        copies,
-        ToolCall(
-          id: toolCallId,
-          name: 'generate_image',
-          arguments: const {'prompt': 'A red circle'},
+  AgentResponse imageCalls(int copies, {String prompt = 'A red circle'}) =>
+      AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          toolCalls: List.filled(
+            copies,
+            ToolCall(
+              id: toolCallId,
+              name: 'generate_image',
+              arguments: {'prompt': prompt},
+            ),
+          ),
         ),
-      ),
-    ),
-  );
+      );
 
   AgentResponse reply(String content) => AgentResponse(
     message: Message(role: MessageRole.assistant, content: content),
@@ -488,6 +489,56 @@ void main() {
 
   for (final streaming in [false, true]) {
     final path = streaming ? 'stream' : 'non-stream';
+    test(
+      'same id with different image arguments is not a repeat ($path)',
+      () async {
+        final temp = Directory.systemTemp.createTempSync(
+          'image-distinct-media-',
+        );
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final binding = _FakeImageBinding(pngSuccess);
+        final policyStore = MemoryWorkspacePolicyStore();
+        addTearDown(policyStore.dispose);
+        final red = imageCalls(1).message;
+        final blue = imageCalls(1, prompt: 'A blue square').message;
+        final adapter = _ScriptedAdapter([
+          () async => AgentResponse(
+            message: red.copyWith(
+              toolCalls: [
+                ...red.toolCalls!,
+                ...blue.toolCalls!,
+                ...imageCalls(1, prompt: 'A blue square').message.toolCalls!,
+              ],
+            ),
+          ),
+          () async => reply('done'),
+        ]);
+        final manager = SessionManager();
+        final runner = AgentRunner(
+          adapter,
+          registryFor(binding, policyStore, mediaHome: temp.path),
+          manager,
+          existingSessionId: manager.createSession('model-a').sessionId,
+        );
+        if (streaming) {
+          await runner.streamMessage('Draw both').drain<void>();
+        } else {
+          await runner.sendMessage('Draw both');
+        }
+
+        expect(binding.requests.map((request) => request.prompt), [
+          'A red circle',
+          'A blue square',
+        ]);
+        expect(
+          runner.history
+              .expand((message) => message.toolCalls ?? const <ToolCall>[])
+              .map((call) => call.arguments['prompt']),
+          ['A red circle', 'A blue square'],
+        );
+      },
+    );
+
     test('a repeated call in one batch stays projectable ($path)', () async {
       final temp = Directory.systemTemp.createTempSync('image-batch-media-');
       addTearDown(() => temp.deleteSync(recursive: true));

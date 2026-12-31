@@ -25,17 +25,27 @@ import 'tool_start_freeze.dart';
 
 export 'tool_execution_callbacks.dart';
 
-/// Drops a paid call repeated under one call id, before the assistant message
-/// is stored, so every wire can pair the stored history.
+/// Drops only paid calls repeated with the same id and arguments.
 List<ToolCall>? withoutRepeatedPaidCalls(List<ToolCall>? calls) {
-  final ids = <String>{};
-  return calls
-      ?.where((call) => call.name != 'generate_image' || ids.add(call.id))
-      .toList();
+  final paidArgumentsById = <String, List<Map<String, dynamic>>>{};
+  return calls?.where((call) {
+    if (call.name != 'generate_image') return true;
+    final previous = paidArgumentsById.putIfAbsent(call.id, () => []);
+    if (previous.any(
+      (arguments) => ContinuationCheckpointCoordinator.jsonLikeEquals(
+        arguments,
+        call.arguments,
+      ),
+    )) {
+      return false;
+    }
+    previous.add(call.arguments);
+    return true;
+  }).toList();
 }
 
 /// [message] with [withoutRepeatedPaidCalls] applied.
-Message withOnePaidCallPerId(Message message) =>
+Message withExactPaidRepeatsRemoved(Message message) =>
     message.copyWith(toolCalls: withoutRepeatedPaidCalls(message.toolCalls));
 
 /// Executes tool-call batches (sequential or parallel), persists per-tool
@@ -136,7 +146,7 @@ class ToolExecutionCoordinator {
     toolStartFreeze?.batchStarted();
     try {
       await _executeToolCallsBatch(
-        toolCalls,
+        withoutRepeatedPaidCalls(toolCalls)!,
         parallel: parallel,
         callbacks: callbacks,
         ctx: ctx,
@@ -180,7 +190,6 @@ class ToolExecutionCoordinator {
     final typedResults = <String, ToolExecutionResult>{};
     final toolCallsToRun = <ToolCall>[];
     final interruptedTools = <String, String>{};
-    final paidImageCallIds = <String>{};
     final repeatedPaidCallIds = <String>{};
     final paidHistory = callbacks is PaidToolHistory
         ? callbacks as PaidToolHistory
@@ -281,11 +290,6 @@ class ToolExecutionCoordinator {
         _logger.warning(
           '⚠️ [Agent] Tool call ${toolCall.name} was interrupted in a non-idempotent state. Skipping re-execution for safety.',
         );
-      } else if (toolCall.name == 'generate_image' &&
-          !paidImageCallIds.add(toolCall.id)) {
-        // One paid image admission per tool-call identity in a batch, even
-        // when the same call id is queued twice against the same snapshot.
-        continue;
       } else {
         toolCallsToRun.add(toolCall);
       }
