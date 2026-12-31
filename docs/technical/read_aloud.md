@@ -162,15 +162,32 @@ The Agent can turn a sentence into sound with the Egyptian voice (two voices,
 Egyptian Arabic with English words mixed in). The voice lives in a separate
 GPL-3.0 helper program; the Agent starts it as a child process and talks to it
 over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
-directly to the local Agent, using the `read_aloud.*` commands. No download or
-model catalog row exists yet — those are later cards.
+directly to the local Agent, using the `read_aloud.*` commands. The package
+catalog and its installer exist in the Agent
+(`tts_voice_catalog.dart`, `tts_voice_store.dart`); the wire commands that drive
+them and the Client voice list are later cards.
 
 ### Layout
 
 - `tools/tts_egyptian/` — the helper source (`helper.py`), its PyInstaller spec
   (`eghelper.spec`, GPL-3.0-only SPDX), `NOTICE`, `LICENSE` (GPL-3.0) and
   `README.md` with the exact upstream revisions/checksums and the build
-  command. No binary, model, dictionary or lexicon data is tracked.
+  commands. `pins.txt` pins every fetched file (Python archive, wheels, model
+  repository files at Hugging Face commit `608ae276…`) by SHA-256;
+  `build_helper.sh` (macos-arm64, macos-x64, linux-x64, linux-arm64) and
+  `build_helper.ps1` (windows-x64) build one target each and write
+  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json` inside. Both apply
+  `windows_frontend.patch` to the verified frontend to select `espeak-ng.exe`
+  on Windows and use UTF-8 for espeak; the helper's JSON pipes also use UTF-8.
+  `check_helper.py` writes that manifest and compares the archived copy with
+  the verified folder (digests, sizes, executable bits, the lowest macOS
+  version of each target Mach-O slice — 14.0 for arm64 from onnxruntime
+  1.32.0, 13.4 for x64 from
+  onnxruntime 1.23.2, the rest built for 12.0 — and one spoken Egyptian sentence
+  that must not be silent). `.github/workflows/tts-helper-manual.yml` builds
+  one target or all by hand only: read-only token, no secret, no release,
+  artifacts only, never referenced by `ci.yml` or `release.yml`. No binary,
+  model, dictionary or lexicon data is tracked.
 - `agent/lib/infrastructure/tts/tts_engine.dart` — the small engine boundary:
   `voices`, `speak(text, id, voice, speed) -> Stream<Uint8List>` of 24 kHz
   mono 16-bit little-endian PCM, `cancel(id)`, `close()`, and the typed
@@ -180,10 +197,60 @@ model catalog row exists yet — those are later cards.
   shutdown timeout 3 seconds, progress timeout 15 seconds, daemon exit-close
   bound 500 ms, stdout line byte limit 16 KiB (`egyptianTtsMaxLineBytes`), and
   largest PCM chunk 4096 bytes (`egyptianTtsMaxChunkBytes`). The helper folder
-  itself comes from the existing configuration owner:
+  comes from the existing configuration owner:
   `ModelAwareRuntimePolicy.ttsEgyptianHelperDir` (`tts.egyptian_helper_dir` in
   `<sanadHome>/config.yaml`; a wrong-shaped `tts` block fails the strict loader
-  at startup).
+  at startup). When the key is absent the helper folder is the folder the voice
+  package for this device installs into,
+  `<sanadHome>/models/tts/eghelper/<version>/<target>/`; a typed key wins.
+- `agent/lib/infrastructure/tts/tts_voice_catalog.dart` — the pinned package
+  catalog: one `TtsVoicePackage` row per shipped target (`macos-arm64`,
+  `macos-x64`, `windows-x64`, `linux-x64`, `linux-arm64`; Windows arm64 has no
+  row because the Agent ships no build for it) carrying the package version,
+  address, SHA-256, packed and unpacked size, and the members that must keep
+  the executable bit. Address and digest are empty until the package is hosted:
+  that is the `not_hosted` state, and `currentTtsVoicePackage()` answers null on
+  a target with no row (`unsupported_platform`).
+- `agent/lib/infrastructure/tts/tts_voice_store.dart` — `TtsVoiceStore` installs
+  and deletes the package under `<sanadHome>/models/tts/eghelper/`: the archive
+  downloads to `.partial/eghelper-<version>-<target>.tar.gz` through the shared
+  resumable transfer (`agent/lib/infrastructure/stt/artifact_transfer.dart`,
+  the same one dictation uses: `Range` resume, bounded retries, digest while
+  writing), and a cancel keeps the partial so a later install resumes it. A
+  cancel is honoured after the last chunk and again after unpacking, before the
+  swap: the checked archive stays and the retry reuses it without downloading
+  again. The digest is compared with the pinned SHA-256 before anything is
+  unpacked; a mismatch deletes the partial and extracts nothing
+  (`checksum_mismatch`). The free-space guard charges the archive plus the
+  unpacked size and the shared 256 MB margin before the first byte
+  (`storage_full`), and a starting address must be https on the pinned
+  GitHub release path for the `SanadAgent` repository named in the catalog URL,
+  or loopback with the injected test transport
+  (`download_failed`). Redirects are followed by the store, never
+  automatically: at most five hops, every one https, only the pinned repository
+  path on github.com and `*.githubusercontent.com` (a loopback fixture only to
+  loopback), so a redirect cannot move the request to another host or downgrade
+  it; dictation keeps its automatic redirects. The archive is unpacked into a
+  private `.staging/<target>` folder and the result is then checked: only files
+  and folders, a link must stay inside the folder (the macOS build carries one
+  internal link), the unpacked total may not exceed the declared unpacked size
+  plus 5 %, and every declared executable must exist (and keep its +x bit on
+  POSIX). A failure removes the staging folder (`extract_failed`); no listing
+  pass or tar parser of its own runs, because the digest already pins the
+  content. One change runs at a time per store: a second install of the same
+  target joins the running one, any other install or a delete is refused with
+  `busy`. The partial, the staging folder and the rollback folder are per
+  target, and an install first restores a `.rollback/<target>` left without a
+  current folder. Activation quiesces the running helper through
+  `EgyptianTtsWorker.withPackageStopped`: in-flight requests and new reads during
+  the swap fail with `stopped`. After the swap the same worker starts the new
+  helper on the next sentence. A helper from an explicitly configured folder is
+  not stopped by package changes. The previous folder is parked in
+  `.rollback/<target>`, the staged folder moves in, the old one is restored on
+  failure, and the archive is deleted after the swap; `delete` quiesces the
+  helper the same way and removes the installed folder (refusing a package a
+  sentence is sounding from belongs to the owner that knows the session). No
+  helper is started and nothing is unpacked before the digest matches.
 - `agent/lib/infrastructure/tts/egyptian_tts_protocol.dart` — the wire owner:
   `TtsLineBuffer` caps every stdout line's bytes before UTF-8/JSON decoding and
   `decodeTtsFrame` validates frame field types, returning typed frames or
@@ -278,7 +345,7 @@ the 15 s progress watchdog; no frame for 15 s tears the helper down with
 `helper_stalled`. A child whose stdout closes while the process still lives is
 treated as a crash and killed/reaped. The worker adds `not_installed`,
 `helper_failed`, `helper_crashed`, `ready_timeout`, `protocol_error`,
-`helper_stalled`, `bad_request` and `closed` to the stable helper codes
+`helper_stalled`, `bad_request`, `stopped` and `closed` to the stable helper codes
 (`bad_message`, `unknown_command`, `unsupported_voice`, `invalid_speed`,
 `empty_text`, `nothing_to_pronounce`, `too_long`, `synthesis_failed`,
 `lexicon_missing`, `model_missing`).
