@@ -102,8 +102,25 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   /// Replays a write that was deferred while the IME composition was live.
   void _onControllerChanged() {
     if (_insertion.hasPending && !widget.chatController.value.composing.isValid) {
-      _insertion.flushPending(widget.chatController);
+      _insertion.flushPending(widget.chatController, reduceMotion: _reduceMotion());
+      _transferWordFade();
     }
+  }
+
+  bool _reduceMotion() =>
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+      WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+
+  /// Hands the last dictation write’s fade to the composer controller.
+  void _transferWordFade() {
+    final fade = _insertion.takePendingWordFade();
+    if (fade == null) return;
+    widget.chatController.noteDictationWordFade(
+      start: fade.start,
+      end: fade.end,
+      bornAt: fade.bornAt,
+      reduceMotion: fade.reduceMotion,
+    );
   }
 
   /// One first-use sheet per session-ending refusal, not one per rebuild.
@@ -120,6 +137,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // Cancel/discard is one step: the whole session range leaves the
       // composer, and user edits outside it are untouched.
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     } else {
       // `previous` is what this session already wrote: if the range was lost,
       // the new text replaces it instead of being appended to it.
@@ -127,7 +145,9 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         widget.chatController,
         text,
         previous: previous,
+        reduceMotion: _reduceMotion(),
       );
+      _transferWordFade();
     }
   }
 
@@ -143,6 +163,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   void _settle(DictationState state) {
     if (state.discardText) {
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     }
   }
 
@@ -185,12 +206,12 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         _insertion.begin(widget.chatController);
         await cubit.start(device);
       case DictationStatus.listening:
+      case DictationStatus.preparing:
         await cubit.stop();
         if (!AppPlatform.isMobile) {
           if (!mounted) return;
           widget.focusNode?.requestFocus();
         }
-      case DictationStatus.preparing:
       case DictationStatus.finalizing:
         break;
     }
@@ -213,6 +234,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
     final message = switch (code) {
       'no_speech' => l10n.dictationNoSpeechDetected,
       'session_limit' => l10n.dictationLimitReached,
+      'audio_overflow' => l10n.dictationAudioOverflow,
       'microphone_denied' => l10n.dictationMicrophoneDenied,
       'dictation_busy' => l10n.dictationBusy,
       'native_runtime_preparing' => l10n.dictationRuntimePreparing,
@@ -240,6 +262,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       'engine_load_failed' => l10n.dictationEngineLoadFailed,
       'storage_full' => l10n.dictationStorageFull,
       'audio_gap' => l10n.dictationFailedGeneric,
+      'load_timeout' => l10n.dictationFailedGeneric,
       'prepare_unavailable' => l10n.dictationFailedGeneric,
       // Unknown refusals are still a refusal: one localized generic notice, never
       // the raw daemon code. Lifecycle/preparing/ready states stay inline.
@@ -288,7 +311,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           _syncText(state);
         }
         if (!AppPlatform.isMobile) {
-          if (state.status == DictationStatus.listening) {
+          if (state.isRecording) {
             widget.focusNode?.unfocus();
           }
           if (state.status == DictationStatus.idle) {
@@ -300,13 +323,15 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       },
       builder: (context, state) {
         final isActive = state.isActive;
-        final isBusy = state.status == DictationStatus.preparing || state.status == DictationStatus.finalizing;
+        final isBusy = state.status == DictationStatus.finalizing;
         final notReady = !state.model.isReady || state.model.blockedReason != null;
         final heldByPeer = !isActive && state.model.busy;
-        if (state.status == DictationStatus.listening) {
+        if (state.isRecording) {
           // The session control IS the product's stop control: the same widget
-          // the conversation composer uses, so the two cannot drift apart. Only
-          // the key and the action belong to dictation.
+          // the conversation composer uses to stop a reply, so the two cannot
+          // drift apart. Capture opens at the press, so it is a Stop at once;
+          // the recording surface carries the loading mark until the recognizer
+          // is ready.
           return StopActionButton(
             buttonKey: const Key('dictation_mic_btn'),
             tooltip: l10n.dictationStopTooltip,

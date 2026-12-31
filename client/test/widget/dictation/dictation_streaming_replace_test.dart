@@ -191,6 +191,34 @@ void main() {
     expect(chatController.text, finalText);
   });
 
+  testWidgets('a dictated write arms the word fade on the composer controller', (
+    tester,
+  ) async {
+    await tester.pumpWidget(build());
+    await seedReadyModel(tester);
+    await startSession(tester);
+
+    await emit(tester, {
+      'event': 'dictation_partial',
+      'seq': 0,
+      'text': partial,
+    });
+    expect(chatController.text, partial);
+    expect(
+      chatController.isDictationWordFadeActive,
+      isTrue,
+      reason: 'the mic write hook must transfer the fade to the controller',
+    );
+
+    await emit(tester, {
+      'event': 'dictation_final',
+      'seq': 0,
+      'text': finalText,
+    });
+    expect(chatController.text, finalText);
+    expect(chatController.isDictationWordFadeActive, isTrue);
+  });
+
   testWidgets('each closed segment is committed exactly once', (tester) async {
     await tester.pumpWidget(build());
     await seedReadyModel(tester);

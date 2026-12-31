@@ -7,15 +7,20 @@ import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:test/test.dart';
 
-class _FakeEngine implements SttEngine {
+class _FakeEngine extends SttEngine {
   final _events = StreamController<SttEvent>.broadcast();
   final audio = <int>[];
   bool finishCalled = false;
   bool cancelCalled = false;
+  int cancelCount = 0;
   bool resetCalled = false;
   bool disposed = false;
   bool started = false;
+  bool get invalidated => !warmReusable;
+  bool cancelSettlesFinish = true;
+  bool cancelThrows = false;
   Completer<void>? finishGate;
+  Object? finishError;
 
   @override
   Stream<SttEvent> get events => _events.stream;
@@ -44,11 +49,26 @@ class _FakeEngine implements SttEngine {
     finishCalled = true;
     final gate = finishGate;
     if (gate != null) await gate.future;
+    final error = finishError;
+    if (error != null) throw error;
+    emit(
+      const SttFinalEvent(seq: 0, text: 'late', audioMs: 0, decodeMs: 0),
+    );
     emit(const SttDoneEvent(droppedChunks: 0));
   }
 
   @override
-  Future<void> cancel() async => cancelCalled = true;
+  Future<void> cancel() async {
+    cancelCalled = true;
+    cancelCount++;
+    if (cancelThrows) throw StateError('cancel failed');
+    if (!cancelSettlesFinish) return;
+    // Like the real engine, cancelling settles a pending finish wait; the
+    // gated finish then still emits its (late) final/done, which the session
+    // must suppress.
+    final gate = finishGate;
+    if (gate != null && !gate.isCompleted) gate.complete();
+  }
 
   @override
   Future<void> reset() async => resetCalled = true;
@@ -67,12 +87,17 @@ class _FakeChannel implements DictationChannel {
   final _commands = StreamController<DictationMessage>.broadcast();
   final sent = <(String, Map<String, dynamic>)>[];
   bool closed = false;
+  int dropped = 0;
+  int lost = 0;
 
   @override
   Stream<Uint8List> get audio => _audio.stream;
 
   @override
-  int get droppedFrames => 0;
+  int get droppedFrames => dropped;
+
+  @override
+  int get lostChunks => lost;
 
   @override
   Stream<DictationMessage> get commands => _commands.stream;
@@ -110,12 +135,14 @@ void main() {
 
   DictationSession sessionWith({
     Duration maxSessionDuration = const Duration(minutes: 5),
+    Future<void> Function(SttEngine engine)? onRelease,
   }) {
     return DictationSession(
       transport: channel,
       engine: engine,
       modelId: 'test-model',
       maxSessionDuration: maxSessionDuration,
+      onRelease: onRelease,
     );
   }
 
@@ -184,6 +211,23 @@ void main() {
   });
 
   group('dictation session', () {
+    test('a finish failure still releases the engine and closes the transport',
+        () async {
+      engine.finishError = const SttException('decode_failed', 'worker failed');
+      final session = sessionWith();
+      await session.start();
+      channel.addAudio([1, 2, 3, 4]);
+      await Future<void>.delayed(Duration.zero);
+      channel.sendCommand(DictationCommand.stop);
+      for (var i = 0; i < 50 && !engine.finishCalled; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      expect(engine.finishCalled, isTrue);
+      await session.close();
+      expect(engine.disposed, isTrue);
+      expect(channel.closed, isTrue);
+    });
+
     test('republishes ready and final events with client-safe payloads', () async {
       final session = sessionWith();
       await session.start();
@@ -285,6 +329,114 @@ void main() {
       expect(engine.disposed, isTrue);
     });
 
+    test(
+        'cancel during a pending stop interrupts the drain once and suppresses late output',
+        () async {
+      final gate = Completer<void>();
+      engine.finishGate = gate;
+      var releaseCount = 0;
+      final session = sessionWith(
+        onRelease: (_) async => releaseCount++,
+      );
+      await session.start();
+      channel.addAudio([1, 2, 3, 4]);
+      await Future<void>.delayed(Duration.zero);
+      channel.sendCommand(DictationCommand.stop);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.finishCalled, isTrue);
+      expect(channel.closed, isFalse);
+
+      // The user abandons the take while the drain is still gated (the fake
+      // only settles finish from cancel, like the real engine). Teardown must
+      // complete without the gate being released by anyone else, exactly
+      // once, and the late done the gated finish emits must not reach the
+      // client.
+      channel.sendCommand(DictationCommand.cancel);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(engine.cancelCount, 1);
+      expect(channel.closed, isTrue);
+      expect(channel.eventsOf('dictation_done'), isEmpty);
+      expect(channel.eventsOf('dictation_final'), isEmpty);
+      expect(releaseCount, 1);
+      expect(engine.disposed, isFalse);
+      // The finish had not settled when the interrupt landed: not reusable.
+      expect(engine.invalidated, isTrue);
+
+      // A second close observes the same single teardown.
+      await session.close();
+      await Future<void>.delayed(Duration.zero);
+      expect(engine.cancelCount, 1);
+      expect(releaseCount, 1);
+    });
+
+    test('closing the channel during a pending stop interrupts the drain once',
+        () async {
+      final gate = Completer<void>();
+      engine.finishGate = gate;
+      var releaseCount = 0;
+      final session = sessionWith(
+        onRelease: (_) async => releaseCount++,
+      );
+      await session.start();
+      channel.sendCommand(DictationCommand.stop);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.finishCalled, isTrue);
+
+      await session.close();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(engine.cancelCount, 1);
+      expect(channel.closed, isTrue);
+      expect(channel.eventsOf('dictation_done'), isEmpty);
+      expect(releaseCount, 1);
+    });
+
+    test(
+        'a cancel that never settles finish still tears down once and retires the engine',
+        () async {
+      // A recognizer that is not SherpaSttEngine: its finish never ends and
+      // its cancel does not settle it. The session owns the interruption.
+      engine.finishGate = Completer<void>();
+      engine.cancelSettlesFinish = false;
+      var releaseCount = 0;
+      final session = sessionWith(
+        onRelease: (_) async => releaseCount++,
+      );
+      await session.start();
+      channel.sendCommand(DictationCommand.stop);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.finishCalled, isTrue);
+
+      channel.sendCommand(DictationCommand.cancel);
+      await session.close().timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(engine.cancelCount, 1);
+      expect(releaseCount, 1);
+      expect(engine.invalidated, isTrue);
+      expect(channel.closed, isTrue);
+      expect(channel.eventsOf('dictation_done'), isEmpty);
+      expect(channel.eventsOf('dictation_final'), isEmpty);
+    });
+
+    test('a throwing cancel still tears down exactly once', () async {
+      engine.cancelThrows = true;
+      var releaseCount = 0;
+      final session = sessionWith(
+        onRelease: (_) async => releaseCount++,
+      );
+      await session.start();
+      channel.sendCommand(DictationCommand.cancel);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(channel.closed, isTrue);
+      expect(releaseCount, 1);
+      expect(engine.invalidated, isTrue);
+      await session.close();
+      expect(releaseCount, 1);
+    });
+
     test('a stop command drains the engine and closes the channel', () async {
       final session = sessionWith();
       await session.start();
@@ -331,6 +483,33 @@ void main() {
       final error = channel.eventsOf('dictation_error').single;
       expect(error['code'], 'decode_failed');
       expect(error['message'], 'boom');
+      await session.close();
+    });
+
+    test('duplicate relay frames are counted but not reported as lost audio', () async {
+      channel.dropped = 3;
+      final session = sessionWith();
+      await session.start();
+      engine.emit(const SttDoneEvent(droppedChunks: 0));
+      await Future<void>.delayed(Duration.zero);
+
+      final done = channel.eventsOf('dictation_done').single;
+      expect(done['dropped_chunks'], 3);
+      expect(done['lost_chunks'], 0);
+      await session.close();
+    });
+
+    test('engine queue drops and pre-session loss both reach done as lost chunks', () async {
+      channel.dropped = 3;
+      channel.lost = 4;
+      final session = sessionWith();
+      await session.start();
+      engine.emit(const SttDoneEvent(droppedChunks: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      final done = channel.eventsOf('dictation_done').single;
+      expect(done['dropped_chunks'], 5);
+      expect(done['lost_chunks'], 6);
       await session.close();
     });
   });

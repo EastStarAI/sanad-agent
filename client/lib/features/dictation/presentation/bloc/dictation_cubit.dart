@@ -24,11 +24,13 @@ class DictationCubit extends Cubit<DictationState> {
     String Function()? sessionIdFactory,
     DateTime Function()? now,
     Future<void> Function(Duration)? delay,
+    Duration preReadyStopTimeout = DictationCubit.preReadyStopTimeout,
   })  : _resolver = resolver,
         _capture = capture,
         _sessionIdFactory = sessionIdFactory ?? DictationIdentity.next,
         _now = now ?? DateTime.now,
         _delay = delay ?? _defaultDelay,
+        _preReadyStopTimeout = preReadyStopTimeout,
         super(DictationState(previewPolicy: previewPolicy));
 
   static Future<void> _defaultDelay(Duration duration) =>
@@ -43,6 +45,13 @@ class DictationCubit extends Cubit<DictationState> {
   static const Duration modelProjectionMaxAge = Duration(seconds: 30);
 
   static const Duration _stopTimeout = Duration(seconds: 240);
+
+  /// Bound for a stop held before `dictation_ready`. The Agent's model load
+  /// timeout is 60 s, so 75 s gives it room to answer with its own cause before
+  /// the Client ends the wait.
+  static const Duration preReadyStopTimeout = Duration(seconds: 75);
+
+  final Duration _preReadyStopTimeout;
 
   final DictationResolver _resolver;
   final DictationCapture _capture;
@@ -87,6 +96,28 @@ class DictationCubit extends Cubit<DictationState> {
   /// Metadata counters for the audio path: the level bars prove frames are
   /// captured, these prove whether the same frames left the client.
   int _sentChunks = 0;
+
+  /// Bound of the Client capture queue, about two minutes of 16 kHz PCM16.
+  /// Frames captured before the transport exists wait here; overflowing ends
+  /// the session with a visible cause instead of dropping them silently.
+  static const int pendingAudioMaxBytes = 4 * 1024 * 1024;
+
+  final List<List<int>> _pendingAudio = <List<int>>[];
+  int _pendingAudioBytes = 0;
+
+  /// A stop that arrived before the transport and `start` command existed, or
+  /// before `dictation_ready`; the Client holds it and sends `stop` only after
+  /// ready so every Agent version accepts it.
+  bool _stopLatched = false;
+
+  /// True once `start` left for the current session.
+  bool _sessionCommandSent = false;
+
+  /// True once the daemon announced `dictation_ready` for this session.
+  bool _sessionReady = false;
+
+  /// Invalidates an in-flight `start` when the session is reset or cancelled.
+  int _attempt = 0;
 
   /// Completes when the recorder's own stream is done, so stop() can wait for
   /// the last frames to reach the daemon before asking it to decode.
@@ -136,6 +167,12 @@ class DictationCubit extends Cubit<DictationState> {
     _device = device;
     _sessionId = _sessionIdFactory();
     _closing = false;
+    _stopLatched = false;
+    _sessionCommandSent = false;
+    _sessionReady = false;
+    _pendingAudio.clear();
+    _pendingAudioBytes = 0;
+    final attempt = ++_attempt;
     emit(
       state.copyWith(
         status: DictationStatus.preparing,
@@ -148,19 +185,31 @@ class DictationCubit extends Cubit<DictationState> {
     );
 
     try {
+      // Capture opens at the press: the recorder starts now, and its frames
+      // either reach the transport or wait in the bounded capture queue while
+      // the transport and the recognizer come up.
+      _clock..reset()..start();
+      if (!await _startCapture(attempt)) return;
+      if (attempt != _attempt || _closing) return;
       // One connection per session: status refreshes and the session itself share
       // the transport, so a press never opens a second socket.
       final transport = await _ensureTransport(device);
+      if (attempt != _attempt || _closing) {
+        if (transport != null) await _detachTransport(transport);
+        return;
+      }
       if (transport == null) {
         await _reset(clearText: true, errorCode: state.errorCode ?? 'connect_failed');
         return;
       }
-      _capturing = false;
       transport.sendCommand('start');
-      // Capture waits for `dictation_ready`: the daemon drops audio that
-      // arrives before the recognizer exists, so speaking during the load
-      // would silently lose the first words.
-      _clock..reset()..start();
+      _sessionCommandSent = true;
+      final pending = List<List<int>>.of(_pendingAudio);
+      _pendingAudio.clear();
+      _pendingAudioBytes = 0;
+      for (final chunk in pending) {
+        transport.sendAudio(chunk);
+      }
     } on DictationTransportUnavailable catch (error) {
       _logger.info('dictation transport unavailable: ${error.reason}');
       await _reset(clearText: true, errorCode: error.reason);
@@ -170,8 +219,8 @@ class DictationCubit extends Cubit<DictationState> {
     }
   }
 
-  Future<void> _startCapture(DictationTransport transport) async {
-    if (_capturing) return;
+  Future<bool> _startCapture(int attempt) async {
+    if (_capturing) return true;
     _capturing = true;
     _captureDrained = Completer<void>();
     _sentChunks = 0;
@@ -179,17 +228,21 @@ class DictationCubit extends Cubit<DictationState> {
     try {
       stream = await _capture.start();
     } on DictationMicrophoneDenied {
-      // Capture starts when the daemon is ready, which is after `start` returned:
-      // a denied microphone has to terminate the session from here.
       _capturing = false;
       _fail('microphone_denied');
-      return;
+      return false;
     } on Object catch (error) {
       _capturing = false;
       _logger.warning('dictation capture failed: ${error.runtimeType}');
       _fail('microphone_error');
-      return;
+      return false;
     }
+    if (_closing || attempt != _attempt) {
+      _capturing = false;
+      await _capture.stop();
+      return false;
+    }
+    final stoppedWhileStarting = !state.isRecording || !_capturing;
     _audioSubscription = stream.listen(
       (chunk) {
         // The cap is measured on the audio path, so it needs no timer: a
@@ -199,13 +252,26 @@ class DictationCubit extends Cubit<DictationState> {
           return;
         }
         _sentChunks++;
+        final transport = _transport;
         if (_sentChunks == 1) {
           _logger.info(
             'dictation audio out: first chunk bytes=${chunk.length} '
-            'open=${transport.isOpen}',
+            'open=${transport?.isOpen ?? false}',
           );
         }
-        transport.sendAudio(chunk);
+        if (_sessionCommandSent && transport != null) {
+          transport.sendAudio(chunk);
+        } else if (_pendingAudioBytes + chunk.length > pendingAudioMaxBytes) {
+          _logger.warning(
+            'dictation audio buffer overflow: '
+            'bytes=$_pendingAudioBytes limit=$pendingAudioMaxBytes',
+          );
+          _fail('audio_overflow');
+          return;
+        } else {
+          _pendingAudio.add(chunk);
+          _pendingAudioBytes += chunk.length;
+        }
         _publishLevel(chunk);
       },
       onError: (Object _) => _fail('microphone_error'),
@@ -217,6 +283,27 @@ class DictationCubit extends Cubit<DictationState> {
       },
       cancelOnError: true,
     );
+    if (stoppedWhileStarting) {
+      // Stop was pressed while the OS was still opening the microphone. Close
+      // it as soon as initialization resolves, but keep any frames it flushed
+      // so already-captured speech is still transcribed.
+      _capturing = false;
+      await _capture.stop();
+      final drained = _captureDrained;
+      if (drained != null) {
+        await drained.future.timeout(
+          const Duration(milliseconds: 800),
+          onTimeout: () {},
+        );
+      }
+      await _audioSubscription?.cancel();
+      _audioSubscription = null;
+      if (_sentChunks == 0) {
+        await _reset(clearText: false);
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Publishes loudness for the visualization, at most sixteen times a second.
@@ -259,7 +346,7 @@ class DictationCubit extends Cubit<DictationState> {
     emit(state.copyWith(status: DictationStatus.finalizing, level: 0));
     _capturing = false;
     await _capture.stop();
-    final drained = _captureDrained;
+    final drained = _audioSubscription != null ? _captureDrained : null;
     if (drained != null) {
       await drained.future.timeout(
         const Duration(milliseconds: 800),
@@ -268,7 +355,33 @@ class DictationCubit extends Cubit<DictationState> {
     }
     await _audioSubscription?.cancel();
     _audioSubscription = null;
-    _transport?.sendCommand('stop');
+    final transport = _transport;
+    if (_sessionReady && _sessionCommandSent && transport != null) {
+      transport.sendCommand('stop');
+      _armStopTimer();
+    } else {
+      // Hold stop until `dictation_ready`: older Agents ignore it before the
+      // session exists, while the captured audio is already on its way. A
+      // failed load ends the wait through its own `dictation_error`.
+      _stopLatched = true;
+      _armPreReadyStopTimer();
+    }
+  }
+
+  void _armPreReadyStopTimer() {
+    _stopTimer?.cancel();
+    _stopTimer = Timer(_preReadyStopTimeout, () {
+      _logger.warning('dictation stop held before ready timed out');
+      // Close both sides: cancel tells the Agent to abandon the load, and the
+      // reset closes the transport and returns the control to idle with a
+      // visible cause.
+      _transport?.sendCommand('cancel');
+      unawaited(_reset(clearText: false, errorCode: 'load_timeout'));
+    });
+  }
+
+  void _armStopTimer() {
+    _stopTimer?.cancel();
     _stopTimer = Timer(_stopTimeout, () {
       _logger.warning('dictation stop timed out');
       unawaited(_reset(clearText: false));
@@ -518,6 +631,7 @@ class DictationCubit extends Cubit<DictationState> {
           ),
         );
       case 'dictation_ready':
+        _sessionReady = true;
         // The daemon names the model it actually loaded. That answer is
         // authoritative for the projection, so a selection another Client
         // changed is corrected here instead of surviving as a stale label.
@@ -536,16 +650,24 @@ class DictationCubit extends Cubit<DictationState> {
               clearReadinessReason: true,
               fetchedAt: _now(),
             ),
-            // The recognizer exists now, so the user can speak. Until this
-            // event the mic shows a loading affordance.
+            // The recognizer exists now, so the loading mark clears. Capture
+            // has been running since the press; a session already stopped stays
+            // finalizing while the latched stop drains.
             status: state.status == DictationStatus.preparing
                 ? DictationStatus.listening
                 : state.status,
           ),
         );
-        final transport = _transport;
-        if (transport != null && state.status == DictationStatus.listening) {
-          unawaited(_startCapture(transport));
+        if (_stopLatched) {
+          _stopLatched = false;
+          final transport = _transport;
+          if (_sessionCommandSent && transport != null) {
+            transport.sendCommand('stop');
+            _armStopTimer();
+          } else {
+            _stopLatched = true;
+            _armPreReadyStopTimer();
+          }
         }
       case 'dictation_partial':
         final text = (event['text'] as String?) ?? '';
@@ -592,7 +714,11 @@ class DictationCubit extends Cubit<DictationState> {
         );
       case 'dictation_done':
         final segments = (event['segments'] as num?)?.toInt() ?? 0;
-        _logger.info('dictation drained: segments=$segments');
+        final dropped = (event['dropped_chunks'] as num?)?.toInt() ?? 0;
+        final lost = (event['lost_chunks'] as num?)?.toInt() ?? 0;
+        _logger.info(
+          'dictation drained: segments=$segments dropped=$dropped lost=$lost',
+        );
         final noSpeech = segments == 0 && state.committedText.isEmpty;
         // Hold the transcript: the reset below clears it from the state, but the
         // pending send still has to know whether anything was recognised.
@@ -600,7 +726,13 @@ class DictationCubit extends Cubit<DictationState> {
         unawaited(
           _reset(
             clearText: false,
-            errorCode: noSpeech ? 'no_speech' : null,
+            // `dropped_chunks` also counts duplicate relay frames, which are no
+            // loss; only `lost_chunks` means audio was actually missing.
+            errorCode: lost > 0
+                ? 'audio_overflow'
+                : noSpeech
+                ? 'no_speech'
+                : null,
           ),
         );
       case 'dictation_error':
@@ -750,9 +882,15 @@ class DictationCubit extends Cubit<DictationState> {
   Future<void> _reset({required bool clearText, String? errorCode}) async {
     if (_closing) return;
     _closing = true;
+    _attempt++;
     _clock.stop();
     _lastLevel = 0;
     _capturing = false;
+    _stopLatched = false;
+    _sessionCommandSent = false;
+    _sessionReady = false;
+    _pendingAudio.clear();
+    _pendingAudioBytes = 0;
     final limitReached = _limitReached;
     _limitReached = false;
     _stopTimer?.cancel();

@@ -236,7 +236,7 @@ class ComposerContainer extends StatelessWidget {
     final surface = AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
     return _ComposerDeviceOnlineEdge(
       activeAgent: agentSlice.activeAgent,
-      child: surface,
+      child: _ComposerWordFadeVsync(controller: chatController, child: surface),
     );
   }
 
@@ -363,7 +363,7 @@ class ComposerContainer extends StatelessWidget {
       buildWhen: (previous, current) => previous.status != current.status || previous.isActive != current.isActive,
       builder: (context, state) => _buildBottomRowContent(
         context,
-        dictationActive: state.status == DictationStatus.listening,
+        dictationActive: state.isRecording,
       ),
     );
   }
@@ -624,6 +624,42 @@ class _ComposerDeviceOnlineEdgeState extends State<_ComposerDeviceOnlineEdge> {
     if (previous.isOnline || !current.isOnline) return;
     if (!getIt.isRegistered<ProviderUsageCubit>()) return;
     getIt<ProviderUsageCubit>().noteDeviceCameOnline(agent: current);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Supplies vsync for the editor, independently of the lifetime of its mic.
+class _ComposerWordFadeVsync extends StatefulWidget {
+  const _ComposerWordFadeVsync({required this.controller, required this.child});
+
+  final SlashCommandTextController controller;
+  final Widget child;
+
+  @override
+  State<_ComposerWordFadeVsync> createState() => _ComposerWordFadeVsyncState();
+}
+
+class _ComposerWordFadeVsyncState extends State<_ComposerWordFadeVsync> with TickerProviderStateMixin {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.setDictationFadeVsync(this);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ComposerWordFadeVsync oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller == widget.controller) return;
+    oldWidget.controller.setDictationFadeVsync(null);
+    widget.controller.setDictationFadeVsync(this);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.setDictationFadeVsync(null);
+    super.dispose();
   }
 
   @override

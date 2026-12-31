@@ -180,6 +180,7 @@ void main() {
     WidgetTester tester, {
     required ConversationInputSlice inputSlice,
     Locale locale = const Locale('en'),
+    bool showMic = true,
   }) async {
     await tester.pumpWidget(
       MultiBlocProvider(
@@ -198,7 +199,7 @@ void main() {
             body: ConversationInputComposer(
               chatController: chatController,
               chatFocusNode: focusNode,
-              agentSlice: agentSlice,
+              agentSlice: showMic ? agentSlice : ConversationInputAgentSlice(activeAgent: null, agents: [agent]),
               inputSlice: inputSlice,
               capabilities: const Capability(
                 supportsDictation: true,
@@ -285,6 +286,50 @@ void main() {
     await settleRow(tester);
   }
 
+  testWidgets('final words finish fading when the real composer replaces the mic', (tester) async {
+    final input = idleSlice();
+    await pumpComposer(tester, inputSlice: input);
+    await seedReadyModel(tester);
+    await startSession(tester);
+    final mic = tester.state(find.byType(DictationMicButton));
+    final editor = tester.state<EditableTextState>(find.byType(EditableText));
+    const transcript = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen';
+
+    await stopSession(tester);
+    await emit(tester, {'event': 'dictation_final', 'seq': 0, 'text': transcript});
+    await emit(tester, {'event': 'dictation_done', 'segments': 1});
+    await settleRow(tester);
+    expect(cubit.state.status, DictationStatus.idle);
+    expect(tester.state(find.byType(DictationMicButton)), same(mic));
+
+    double lastWordAlpha() {
+      var alpha = 1.0;
+      editor.renderEditable.text!.visitChildren((span) {
+        if (span is TextSpan && (span.text?.contains('fourteen') ?? false)) {
+          alpha = span.style?.color?.a ?? 1.0;
+        }
+        return true;
+      });
+      return alpha;
+    }
+
+    final value = chatController.value;
+    expect(value.text, transcript);
+    expect(lastWordAlpha(), lessThan(1));
+    await pumpComposer(tester, inputSlice: input, showMic: false);
+    expect(mic.mounted, isFalse);
+    await pumpComposer(tester, inputSlice: input);
+    expect(tester.state(find.byType(DictationMicButton)), isNot(same(mic)));
+    expect(tester.state(find.byType(EditableText)), same(editor));
+    expect(lastWordAlpha(), lessThan(1));
+
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(lastWordAlpha(), allOf(greaterThan(0), lessThan(1)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(lastWordAlpha(), 1);
+    expect(chatController.value, value);
+  });
+
   testWidgets('the idle row keeps every selector and draws no meter', (
     tester,
   ) async {
@@ -301,6 +346,38 @@ void main() {
     expect(find.byKey(const Key('dictation_row_meter')), findsNothing);
     expect(find.byKey(const Key('dictation_mic_btn')), findsOneWidget);
     expect(find.byIcon(Symbols.mic), findsOneWidget);
+  });
+
+  testWidgets('the meter and loading mark appear at the press before ready', (
+    tester,
+  ) async {
+    await pumpComposer(
+      tester,
+      inputSlice: idleSlice(
+        selectedWorkspace: const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
+      ),
+    );
+    await seedReadyModel(tester);
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+
+    expect(cubit.state.status, DictationStatus.preparing);
+    expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
+    expect(find.byKey(const Key('dictation_loading_mark')), findsOneWidget);
+    expect(find.byKey(const Key('model_selector_btn')), findsNothing);
+
+    transport.eventsController.add({
+      'event': 'dictation_ready',
+      'model_id': 'whisper-base-int8',
+      'load_ms': 12,
+    });
+    await tester.pump();
+    await tester.pump();
+
+    expect(cubit.state.status, DictationStatus.listening);
+    expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
+    expect(find.byKey(const Key('dictation_loading_mark')), findsNothing);
   });
 
   testWidgets('listening hides the row selectors and shows the meter', (

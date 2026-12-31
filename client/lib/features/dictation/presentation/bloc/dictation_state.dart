@@ -331,7 +331,11 @@ class DictationState extends Equatable {
       status == DictationStatus.listening ||
       status == DictationStatus.finalizing;
 
-  bool get isRecording => status == DictationStatus.listening;
+  /// True while capture is open: from the press through the recognizer load
+  /// until the user stops.
+  bool get isRecording =>
+      status == DictationStatus.preparing ||
+      status == DictationStatus.listening;
 
   /// What the composer should show for this session right now.
   /// What the composer shows while dictating.

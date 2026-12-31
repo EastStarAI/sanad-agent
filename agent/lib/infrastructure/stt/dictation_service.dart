@@ -3,14 +3,13 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_release_contract/release_contract.dart';
 import 'package:sanad_stt_sherpa/sanad_stt_sherpa.dart'
     show sherpaNativeSourceDirectory;
 
-import 'dictation_audio_buffer.dart';
+import 'dictation_connection.dart';
 import 'dictation_control.dart';
 import 'dictation_session.dart';
 import 'dictation_status.dart';
@@ -533,12 +532,19 @@ class DictationService implements DictationControlHost {
       _warmEngine = null;
       final sameModel = _warmModelId == files.modelId;
       _warmModelId = null;
-      if (sameModel) {
+      if (sameModel && warm.warmReusable) {
         await warm.reset();
         _logger.info('dictation reusing warm model=${files.modelId}');
         return warm;
       }
       await warm.dispose();
+    }
+    // At most one retired worker may still be freeing while a replacement
+    // loads. The first replacement press does not wait; a further press
+    // waits for the serialized retiree disposals before loading a third
+    // model, so native models never stack without bound.
+    while (_pendingRetiredDisposals > 1) {
+      await _retiredDisposals;
     }
     final engine = createEngineFor(files);
     try {
@@ -556,10 +562,45 @@ class DictationService implements DictationControlHost {
     return engine;
   }
 
+  /// Serialized disposals of retired engines, and how many are still
+  /// freeing their native model. At most one disposal runs at a time and a
+  /// press that would load a third model waits for these (see
+  /// [acquireEngine]); the lease itself never waits.
+  Future<void> _retiredDisposals = Future<void>.value();
+  int _pendingRetiredDisposals = 0;
+
+  void _queueRetiredDispose(SttEngine engine, String modelId) {
+    _logger.warning(
+      'dictation disposing released engine model=$modelId',
+    );
+    _pendingRetiredDisposals++;
+    _retiredDisposals = _retiredDisposals.then((_) async {
+      try {
+        await engine.dispose();
+      } on Object catch (error) {
+        _logger.warning('dictation retired engine dispose failed: $error');
+      } finally {
+        _pendingRetiredDisposals--;
+      }
+    });
+  }
+
   /// Takes an engine back from a finished session.
   Future<void> releaseEngine(SttEngine engine, String modelId) async {
+    if (!engine.warmReusable) {
+      // The finish ended by error, crash or timeout, a cancel landed behind
+      // its decode, or the session invalidated it: never park this worker
+      // warm. Its dispose waits for the worker's own native free (bounded
+      // by the finish timeout, never a kill) and is detached from the
+      // lease in the serialized retiree chain, so the next press builds a
+      // fresh engine at once while at most one retiree frees at a time.
+      await _dropWarmEngine();
+      _queueRetiredDispose(engine, modelId);
+      return;
+    }
     if (!_settings.keepsModelWarm) {
-      await engine.dispose();
+      // Free the lease without bypassing the replacement admission limit.
+      _queueRetiredDispose(engine, modelId);
       return;
     }
     await _dropWarmEngine();
@@ -687,7 +728,7 @@ class DictationService implements DictationControlHost {
   /// The local socket and the hosted relay differ only in framing; the session,
   /// lease, engine, and event vocabulary are this one implementation.
   Future<void> handleChannel(DictationChannel channel) {
-    final connection = _DictationConnection(service: this, transport: channel);
+    final connection = DictationConnection(service: this, transport: channel);
     return connection.run();
   }
 
@@ -701,284 +742,4 @@ class DictationService implements DictationControlHost {
     if (files.engine == SttEngineKind.whisperCpp) return WhisperCppSttEngine();
     return _engineFactory();
   }
-
-  void _applySettingsFromDisk() => reloadSettings();
-}
-
-class _DictationConnection {
-  _DictationConnection({required this.service, required this.transport});
-
-  final DictationService service;
-  final DictationChannel transport;
-  final Logger _logger = Logger('DictationConnection');
-
-  /// Microphone frames can arrive before the engine finished loading its
-  /// model. Dropping them loses the first words, so they are buffered here
-  /// (bounded) and flushed once the session is running.
-  final DictationAudioBuffer _preSession = DictationAudioBuffer();
-
-  DictationSession? _session;
-  StreamSubscription<DictationMessage>? _commands;
-  StreamSubscription<Uint8List>? _audio;
-  StreamController<Uint8List>? _audioIn;
-  Future<void>? _startAttempt;
-  bool _sessionReady = false;
-  bool _starting = false;
-  bool _closed = false;
-
-  /// Bumped whenever this connection abandons the start it is waiting on, so a
-  /// model load that finishes afterwards frees its recognizer instead of
-  /// publishing a session nobody owns.
-  int _startGeneration = 0;
-
-  /// Metadata counters only — never audio content — so a session that decodes
-  /// nothing can be traced to the side that dropped the frames.
-  int _inChunks = 0;
-
-  Future<void> run() async {
-    transport.send('stt_status', service.statusPayload());
-    _commands = transport.commands.listen((message) {
-      unawaited(_handleCommand(message));
-    });
-    _audio = transport.audio.listen(
-      _onAudio,
-      onError: (Object _) {},
-      onDone: () {},
-      cancelOnError: false,
-    );
-    // The socket stays open until the peer closes it; the audio stream done
-    // event triggers teardown through the session.
-    await transport.audio.drain<void>().catchError((Object _) {});
-    await _teardown();
-  }
-
-  void _onAudio(Uint8List chunk) {
-    if (chunk.isEmpty) return;
-    _inChunks++;
-    if (_inChunks == 1) {
-      _logger.info(
-        'dictation audio in: first chunk bytes=${chunk.length} '
-        'ready=$_sessionReady closed=$_closed',
-      );
-    }
-    if (_closed) return;
-    final controller = _audioIn;
-    if (_sessionReady && controller != null && !controller.isClosed) {
-      controller.add(chunk);
-      return;
-    }
-    _preSession.add(chunk);
-  }
-
-  Future<void> _teardown() async {
-    if (_closed) return;
-    _closed = true;
-    _sessionReady = false;
-    // A publish or a model load in flight must observe the abandonment before
-    // the lease is released; teardown waits for it so the engine is disposed
-    // first and a new session never overlaps the old one.
-    _startGeneration++;
-    // The install is daemon-scoped: this connection only stops listening to it.
-    // Cancelling here is what used to delete a half-downloaded model merely
-    // because a client closed its socket.
-    service.control.detachInstallChannel(this);
-    await _commands?.cancel();
-    _commands = null;
-    await _audio?.cancel();
-    _audio = null;
-    final controller = _audioIn;
-    _audioIn = null;
-    final starting = _startAttempt;
-    if (starting != null) {
-      try {
-        await starting;
-      } on Object {
-        // A failed start reports itself to its own channel.
-      }
-    }
-    final session = _session;
-    _session = null;
-    if (session != null) await session.close();
-    if (controller != null && !controller.isClosed) await controller.close();
-    // Only the token this connection acquired is released: a status-only,
-    // refused, or busy channel closing must never free a live session.
-    service.releaseSession(this);
-    await transport.close();
-  }
-
-  Future<void> _handleCommand(DictationMessage message) async {
-    switch (message.command) {
-      case DictationCommand.start:
-        await _startSession();
-      case DictationCommand.stop:
-      case DictationCommand.cancel:
-        // Owned by the active session; a cancel during a model load abandons
-        // that load instead of letting it publish a session afterwards.
-        if (message.command == DictationCommand.cancel) _startGeneration++;
-        if (_session == null) {
-          transport.send('stt_status', service.statusPayload());
-        }
-      case DictationCommand.status:
-      case DictationCommand.install:
-      case DictationCommand.cancelInstall:
-      case DictationCommand.select:
-      case DictationCommand.prepareRuntime:
-        await service.control.handle(
-          message,
-          owner: this,
-          emit: transport.send,
-        );
-    }
-  }
-
-  Future<void> _startSession() async {
-    // A client may repeat `start` (a double press, or a reconnect) while the
-    // recognizer is still loading. The second command must be ignored, not
-    // answered with `dictation_busy`, which would look like a stuck session.
-    if (_session != null || _starting || _closed) return;
-    _starting = true;
-    final attempt = _startSessionOnce();
-    _startAttempt = attempt;
-    try {
-      await attempt;
-    } finally {
-      _starting = false;
-      if (identical(_startAttempt, attempt)) _startAttempt = null;
-    }
-  }
-
-  Future<void> _startSessionOnce() async {
-    if (_session != null || _closed) return;
-    final generation = _startGeneration;
-    service._applySettingsFromDisk();
-    final readiness = service.readiness();
-    if (!readiness.isReady) {
-      transport.send('dictation_error', {
-        'code': 'unavailable',
-        'reason': readiness.reason ?? 'dictation unavailable',
-        'message': readiness.reason ?? 'dictation unavailable',
-      });
-      return;
-    }
-    final files = service.store.resolve(
-      service.settings,
-      selectedModelId: service.selectedModelId,
-    );
-    if (files == null) {
-      transport.send('dictation_error', {
-        'code': 'model_not_installed',
-        'message': 'install a dictation model first',
-      });
-      return;
-    }
-    if (!service.acquireSession(this)) {
-      _logger.info('dictation refused: another session holds the engine');
-      transport.send('dictation_error', {
-        'code': 'dictation_busy',
-        'message': 'another dictation session is running',
-      });
-      return;
-    }
-    final SttEngine engine;
-    try {
-      engine = await service.acquireEngine(files);
-    } on SttException catch (error) {
-      // An engine that exists but cannot load is the same class of fact as a
-      // missing one, and it is never a daemon failure: rethrowing here reached
-      // the process top level, exited 255, and killed every client socket
-      // (v1.0.22 on arm64: `libggml.so.0: cannot open shared object file`).
-      service.releaseSession(this);
-      _publishEngineFailure(error.code, error);
-      return;
-    } on Object catch (error) {
-      // A non-typed failure still must not take the daemon down; it reports the
-      // code the readiness path already uses for "cannot dictate here".
-      service.releaseSession(this);
-      _publishEngineFailure('unavailable', error);
-      return;
-    }
-    if (_closed || generation != _startGeneration) {
-      // The channel closed (or cancelled) while the model was loading. Free the
-      // recognizer instead of publishing an orphan session, and keep the lease
-      // until it is gone.
-      _logger.info('dictation start abandoned during load: model=${files.modelId}');
-      await engine.dispose();
-      service.releaseSession(this);
-      return;
-    }
-    final audioIn = StreamController<Uint8List>();
-    _audioIn = audioIn;
-    final session = DictationSession(
-      transport: _SessionChannel(transport, audioIn.stream),
-      engine: engine,
-      modelId: files.modelId,
-      // The service owns the recogniser's lifetime now: it parks it warm or
-      // frees it according to `stt.model_idle_minutes`.
-      onRelease: (finished) => service.releaseEngine(finished, files.modelId),
-    );
-    _session = session;
-    await session.start();
-    _sessionReady = true;
-    final pending = _preSession.drain();
-    for (final chunk in pending) {
-      audioIn.add(chunk);
-    }
-    if (pending.isNotEmpty) {
-      _logger.info(
-        'dictation pre-session audio flushed: chunks=${pending.length} '
-        'dropped_bytes=${_preSession.droppedBytes}',
-      );
-    }
-    _logger.info('dictation session started: model=${files.modelId}');
-  }
-
-  /// Reports a failed engine acquisition as a typed status, never as a crash.
-  ///
-  /// The two events mirror the missing-runtime path in the same connection: the
-  /// status says why this device cannot dictate right now, and `dictation_error`
-  /// carries the stable code a client renders. The detail (which library the
-  /// loader refused) stays in the local log: a `dictation_error` also travels
-  /// over the hosted relay, and a host filesystem path is never part of a wire
-  /// payload.
-  void _publishEngineFailure(String code, Object error) {
-    _logger.warning('dictation engine load failed: $error');
-    transport.send(
-      'stt_status',
-      service.statusPayload(
-        readiness: SttReadiness.unavailable(code, isSupported: true),
-      ),
-    );
-    transport.send('dictation_error', {
-      'code': code,
-      'reason': code,
-      'message': code == 'engine_load_failed'
-          ? 'the local dictation runtime could not be loaded'
-          : 'the local dictation engine is unavailable',
-    });
-  }
-}
-
-/// Wraps the socket channel so a session consumes the connection's audio
-/// controller instead of the raw socket stream.
-class _SessionChannel implements DictationChannel {
-  _SessionChannel(this._inner, this._audio);
-
-  final DictationChannel _inner;
-  final Stream<Uint8List> _audio;
-
-  @override
-  Stream<Uint8List> get audio => _audio;
-
-  @override
-  Stream<DictationMessage> get commands => _inner.commands;
-
-  @override
-  int get droppedFrames => _inner.droppedFrames;
-
-  @override
-  void send(String event, [Map<String, dynamic> payload = const {}]) =>
-      _inner.send(event, payload);
-
-  @override
-  Future<void> close() => _inner.close();
 }

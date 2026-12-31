@@ -834,6 +834,7 @@
   "dictationUpdateRequired": "حدّث الوكيل لاستخدام الإملاء على هذا الجهاز.",
   "dictationUnavailable": "الإملاء غير متاح على هذا الجهاز.",
   "dictationFailedGeneric": "لم يبدأ الإملاء. حاول مرة أخرى.",
+  "dictationAudioOverflow": "ضاع جزء من الصوت، وقد يكون النص ناقصاً.",
   "dictationPathOverrideModel": "ملف نموذج محدد من إعدادات الوكيل",
   "dictationModelSizeMb": "{size} م.ب",
   "@dictationModelSizeMb": {

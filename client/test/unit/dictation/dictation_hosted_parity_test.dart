@@ -201,6 +201,30 @@ void main() {
       expect(await sent, isFalse);
       expect(cubit.state.errorCode, 'no_speech');
     });
+
+    test('a real loss keeps the transcript and surfaces its cause', () async {
+      await startSession();
+      final sent = cubit.sendWhenSettled(
+        timeout: const Duration(seconds: 5),
+      );
+      await settle();
+      transport.controller.add({
+        'event': 'dictation_final',
+        'seq': 0,
+        'text': 'spoken words',
+      });
+      await settle();
+      transport.controller.add({
+        'event': 'dictation_done',
+        'segments': 1,
+        'dropped_chunks': 2,
+        'lost_chunks': 2,
+      });
+
+      expect(await sent, isTrue);
+      expect(cubit.state.errorCode, 'audio_overflow');
+      expect(cubit.state.discardText, isFalse);
+    });
   });
 
   group('daemon status projection', () {

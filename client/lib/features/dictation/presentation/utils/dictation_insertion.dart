@@ -28,6 +28,53 @@ class DictationInsertion {
   String? _pending;
   int? _anchor;
 
+  // The range the last write changed, for the composer's word fade. One
+  // timestamp for the whole write; the changed suffix starts after the
+  // common prefix with what this session already showed (backed off to a
+  // word boundary, so a corrected word fades whole and unchanged words
+  // stay solid). Consumed by the mic button's write hook.
+  ({int start, int end, DateTime bornAt, bool reduceMotion})? _pendingWordFade;
+
+  ({int start, int end, DateTime bornAt, bool reduceMotion})? takePendingWordFade() {
+    final fade = _pendingWordFade;
+    _pendingWordFade = null;
+    return fade;
+  }
+
+  void _recordWordFade(int start, int end, bool reduceMotion) {
+    _pendingWordFade = end > start
+        ? (start: start, end: end, bornAt: DateTime.now(), reduceMotion: reduceMotion)
+        : null;
+  }
+
+  /// Offset in [newText] where the fade starts: the common prefix with
+  /// [oldText], backed off to just after the last whitespace when the
+  /// prefix ends inside a word (a correction like jump -> jumps must fade
+  /// the whole word, never split it).
+  static int wordFadeStartOf(String oldText, String newText) {
+    final limit = oldText.length < newText.length ? oldText.length : newText.length;
+    var prefix = 0;
+    while (prefix < limit && oldText.codeUnitAt(prefix) == newText.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    if (prefix == 0 || prefix >= newText.length) return prefix;
+    if (newText[prefix].trim().isEmpty && newText[prefix - 1].trim().isNotEmpty) {
+      // The old text ended right before the separating whitespace: the new
+      // word starts after that whitespace run.
+      var start = prefix;
+      while (start < newText.length && newText[start].trim().isEmpty) {
+        start++;
+      }
+      return start;
+    }
+    if (newText[prefix - 1].trim().isEmpty || newText[prefix].trim().isEmpty) return prefix;
+    var start = prefix;
+    while (start > 0 && newText[start - 1].trim().isNotEmpty) {
+      start--;
+    }
+    return start;
+  }
+
   /// The insertion record of one composer controller.
   ///
   /// A session's range is written by whichever `State` currently draws the mic
@@ -77,6 +124,7 @@ class DictationInsertion {
     _owned = '';
     _pending = null;
     _anchor = null;
+    _pendingWordFade = null;
   }
 
   /// Applies [text] (the full session text so far) to [controller].
@@ -89,6 +137,7 @@ class DictationInsertion {
     TextEditingController controller,
     String text, {
     String? previous,
+    bool reduceMotion = false,
   }) {
     if (text.isEmpty) {
       removeOwned(controller);
@@ -109,10 +158,16 @@ class DictationInsertion {
     if (start == null || end == null) {
       final recovered = _recoverRange(controller, previous);
       if (recovered != null) {
+        final replaced = value.text.substring(recovered.$1, recovered.$2);
         _replace(controller, value, recovered.$1, recovered.$2, text);
         _start = recovered.$1;
         _end = recovered.$1 + text.length;
         _owned = text;
+        _recordWordFade(
+          recovered.$1 + wordFadeStartOf(replaced, text),
+          recovered.$1 + text.length,
+          reduceMotion,
+        );
         return;
       }
       final caret = (_anchor ?? _caretOffset(value)).clamp(0, value.text.length);
@@ -122,6 +177,7 @@ class DictationInsertion {
       _start = insertAt;
       _end = insertAt + text.length;
       _owned = text;
+      _recordWordFade(insertAt, insertAt + text.length, reduceMotion);
       return;
     }
 
@@ -130,9 +186,15 @@ class DictationInsertion {
     final intact = value.text.substring(safeStart, safeEnd) == _owned;
 
     if (intact) {
+      final previousOwned = _owned;
       _replace(controller, value, safeStart, safeEnd, text);
       _end = safeStart + text.length;
       _owned = text;
+      _recordWordFade(
+        safeStart + wordFadeStartOf(previousOwned, text),
+        safeStart + text.length,
+        reduceMotion,
+      );
       return;
     }
 
@@ -142,18 +204,18 @@ class DictationInsertion {
       reset();
       return;
     }
-    final caret =
-        (_anchor ?? _caretOffset(value)).clamp(0, value.text.length);
+    final caret = (_anchor ?? _caretOffset(value)).clamp(0, value.text.length);
     final separator = _needsSeparator(value.text, caret) ? ' ' : '';
     final insertAt = caret + separator.length;
     _replace(controller, value, caret, caret, '$separator$tail');
     _start = insertAt;
     _end = insertAt + tail.length;
     _owned = tail;
+    _recordWordFade(insertAt, insertAt + tail.length, reduceMotion);
   }
 
   /// Applies a write that was deferred while an IME composition was live.
-  void flushPending(TextEditingController controller) {
+  void flushPending(TextEditingController controller, {bool reduceMotion = false}) {
     final pending = _pending;
     if (pending == null) return;
     _pending = null;
@@ -161,7 +223,7 @@ class DictationInsertion {
       _pending = pending;
       return;
     }
-    apply(controller, pending, previous: _owned);
+    apply(controller, pending, previous: _owned, reduceMotion: reduceMotion);
   }
 
   /// Locates the exact text this session last wrote, nearest the anchor.
@@ -176,8 +238,7 @@ class DictationInsertion {
     if (target == null || target.isEmpty) return null;
     final haystack = controller.text;
     if (haystack.isEmpty) return null;
-    final anchor = (_anchor ?? _caretOffset(controller.value))
-        .clamp(0, haystack.length);
+    final anchor = (_anchor ?? _caretOffset(controller.value)).clamp(0, haystack.length);
     final matches = <int>[];
     var index = haystack.indexOf(target);
     while (index >= 0) {
@@ -241,8 +302,7 @@ class DictationInsertion {
     }
     if (start == end) {
       // Pure insertion at the caret: everything at or after it shifts.
-      int shift(int offset) =>
-          offset >= start ? offset + replacementLength : offset;
+      int shift(int offset) => offset >= start ? offset + replacementLength : offset;
       return TextSelection(
         baseOffset: shift(selection.baseOffset),
         extentOffset: shift(selection.extentOffset),
