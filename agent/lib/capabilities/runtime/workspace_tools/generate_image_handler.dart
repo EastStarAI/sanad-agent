@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:logging/logging.dart';
 
 import '../../../core/models/tool_execution_result.dart';
@@ -97,6 +95,9 @@ class GenerateImageHandler {
 
     final stopwatch = Stopwatch()..start();
     ImageGenerationOutcome outcome;
+    var requestSent = false;
+    ToolExecutionResult failed(ToolResultErrorCode code, String message) =>
+        _failure(code, '$message $imageGenerationRequestSentNotice');
     try {
       outcome = await _binding.generateImage(
         request,
@@ -107,26 +108,42 @@ class GenerateImageHandler {
             'tool_name': 'generate_image',
             'request_sent': true,
           });
+          requestSent = true;
         },
       );
     } catch (_) {
-      outcome = const ImageGenerationFailure(
+      outcome = ImageGenerationFailure(
         kind: ImageGenerationFailureKind.transportError,
-        message: imageGenerationUnknownOutcomeMessage,
-        unknownOutcome: true,
+        message: requestSent
+            ? imageGenerationUnknownOutcomeMessage
+            : 'The image request could not be started safely.',
+        unknownOutcome: requestSent,
       );
     }
 
     if (outcome is ImageGenerationFailure) {
       stopwatch.stop();
       _logFailure(outcome, request, stopwatch.elapsedMilliseconds);
-      final message =
-          outcome.unknownOutcome
-              ? imageGenerationUnknownOutcomeMessage
-              : outcome.message.trim().isEmpty
-              ? 'Image generation failed.'
-              : outcome.message;
-      return _failure(_errorCodeFor(outcome.kind), message);
+      final message = outcome.unknownOutcome
+          ? imageGenerationUnknownOutcomeMessage
+          : outcome.message.trim().isEmpty
+          ? 'Image generation failed.'
+          : outcome.message;
+      final code = _errorCodeFor(outcome.kind);
+      if (outcome.unknownOutcome) return _failure(code, message);
+      return switch (outcome.kind) {
+        ImageGenerationFailureKind.unauthorized ||
+        ImageGenerationFailureKind.paymentRequired ||
+        ImageGenerationFailureKind.forbidden ||
+        ImageGenerationFailureKind.rateLimited => _failure(
+          code,
+          '$message Ask the user to resolve this before trying again.',
+        ),
+        _ =>
+          requestSent || outcome.statusCode == 200
+              ? failed(code, message)
+              : _failure(code, message),
+      };
     }
 
     final success = outcome as ImageGenerationSuccess;
@@ -134,7 +151,7 @@ class GenerateImageHandler {
     try {
       prepared = await prepareToolImageBytes(
         preparation: _preparation,
-        bytes: Uint8List.fromList(success.bytes),
+        bytes: success.bytes,
         detail: ToolImageDetail.auto,
         context: permissionContext,
       );
@@ -151,7 +168,7 @@ class GenerateImageHandler {
         message: error.safeMessage,
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(
+      return failed(
         error.code ?? ToolResultErrorCode.executionFailed,
         error.safeMessage,
       );
@@ -162,7 +179,7 @@ class GenerateImageHandler {
         message: 'Image processing failed.',
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(
+      return failed(
         ToolResultErrorCode.processingFailed,
         'Image processing failed.',
       );
@@ -178,7 +195,7 @@ class GenerateImageHandler {
         message: prepared.message,
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(prepared.code, prepared.message);
+      return failed(prepared.code, prepared.message);
     }
 
     final image = (prepared as ImagePreparationSuccess).image;
@@ -191,7 +208,7 @@ class GenerateImageHandler {
         message: 'Image processing failed.',
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(
+      return failed(
         ToolResultErrorCode.processingFailed,
         'Image processing failed.',
       );
