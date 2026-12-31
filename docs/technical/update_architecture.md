@@ -300,7 +300,11 @@ effective `SANAD_HOME` and service instance, safely PowerShell-escaped, into
 both `service install` paths; a default installation keeps the same values. It
 is started through WMI `Win32_Process.Create` so it runs outside the packaged
 launcher's kill-on-close job object, and waits for its explicit acceptance
-marker before the daemon may stop. One random attempt id names the script,
+marker before the daemon may stop. The `Create` call passes a client-only
+`Win32_ProcessStartup` instance with `ShowWindow = [uint16]0`, so no console
+window is shown before `-WindowStyle Hidden` applies, and the runtime bundle
+downloads through the same resolved artifact mirror as the Agent artifact.
+One random attempt id names the script,
 ready and go paths of each schedule, so no earlier attempt can release this
 worker. After its ready marker the worker touches nothing until the Agent
 writes that attempt's commit (`go`) file by writing a temporary name and
