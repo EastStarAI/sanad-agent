@@ -3,6 +3,7 @@ import 'provider_abilities.dart';
 import 'provider_ability_service.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
+import 'serper_search_key.dart';
 import '../config.dart';
 
 /// Plan 746b G1: the one read projection behind the Models and Providers page.
@@ -21,13 +22,15 @@ class ProviderPageProjection {
     Map<String, List<ProviderAbilityState>>? abilityStates,
     Map<String, ({String? accountLabel, String? accountName})>
     accountIdentities = const {},
+    SerperSearchKey? serperKey,
   }) : _repository = repository,
        _abilities = abilities,
        _config = config,
        _dictation = dictationSnapshot,
        _instances = instances,
        _abilityStates = abilityStates,
-       _accountIdentities = accountIdentities;
+       _accountIdentities = accountIdentities,
+       _serperKey = serperKey;
 
   final ProviderInstanceRepository _repository;
   final ProviderAbilityService _abilities;
@@ -41,6 +44,13 @@ class ProviderPageProjection {
   /// the credential store itself.
   final Map<String, ({String? accountLabel, String? accountName})>
   _accountIdentities;
+
+  /// Plan 746d: which Serper key search uses; without it only the `.env` key
+  /// and the process override are known.
+  final SerperSearchKey? _serperKey;
+  late final _serper = _serperKey?.resolve();
+  bool get _hasSerperKey =>
+      (_serper?.key ?? _config?.serperApiKey ?? '').isNotEmpty;
 
   static const Map<String, String> _searchProviderNames = {
     'ddg': 'DuckDuckGo',
@@ -105,9 +115,9 @@ class ProviderPageProjection {
       'search': {
         'provider': searchProvider,
         'provider_name': hasSearchProvider
-            ? _searchProviderNames[searchProvider]
+            ? _searchProviderName(searchProvider)
             : null,
-        'has_key': _config?.serperApiKey.isNotEmpty ?? false,
+        'has_key': _hasSerperKey,
       },
     };
   }
@@ -207,6 +217,11 @@ class ProviderPageProjection {
     'reason': reason,
   };
 
+  /// A Serper connection is named only while it supplies the key.
+  String? _searchProviderName(String? provider) =>
+      (provider == 'serper' ? _serper?.connection?.displayName : null) ??
+      _searchProviderNames[provider];
+
   Map<String, dynamic> _searchTask() {
     final provider = _searchProvider();
     if (!_searchProviderNames.containsKey(provider)) {
@@ -221,9 +236,9 @@ class ProviderPageProjection {
       'state': 'chosen',
       'executable': true,
       'provider_kind': 'search',
-      'provider_name': _searchProviderNames[provider],
+      'provider_name': _searchProviderName(provider),
       'search_provider': provider,
-      'has_key': _config?.serperApiKey.isNotEmpty ?? false,
+      'has_key': _hasSerperKey,
       'place': ProviderPlace.cloud.wireName,
     };
   }

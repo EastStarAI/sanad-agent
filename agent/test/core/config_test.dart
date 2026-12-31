@@ -177,6 +177,21 @@ LLM_MODEL=llama3
     expect(Config(environment: const {}).turnStageTrace, isTrue);
   });
 
+  test('image generation trial is off by default and opt-in from environment or .env', () {
+    File('${tempSanadHome.path}/.env').writeAsStringSync('');
+    expect(Config(environment: const {}).imageGenerationTrial, isFalse);
+    expect(
+      Config(
+        environment: const {'IMAGE_GENERATION_TRIAL': 'true'},
+      ).imageGenerationTrial,
+      isTrue,
+    );
+    File(
+      '${tempSanadHome.path}/.env',
+    ).writeAsStringSync('IMAGE_GENERATION_TRIAL=true\n');
+    expect(Config(environment: const {}).imageGenerationTrial, isTrue);
+  });
+
   test('cached turnStageTrace ignores .env edits until reload', () async {
     final envFile = File('${tempSanadHome.path}/.env');
     await envFile.writeAsString('TURN_STAGE_TRACE=false\n');

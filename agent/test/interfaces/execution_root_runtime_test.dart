@@ -50,7 +50,7 @@ class RecordingRuntimeContextBuilder extends RuntimeContextBuilder {
   }
 
   @override
-  String buildWithoutWorkspace() {
+  String buildWithoutWorkspace({bool hasAttachmentTools = false}) {
     buildWithoutWorkspaceCalls++;
     return 'No workspace context';
   }

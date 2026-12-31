@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
@@ -218,7 +219,12 @@ class ProviderInstanceVerifier {
     // Task 1277: a transcription-only template (Deepgram) has no chat model
     // list and no generation probe. One cheap authenticated GET proves the
     // key instead; its typed outcome alone decides the connection state.
+    // Plan 746d: a search-only template (Serper) has neither a model list nor
+    // a setup probe; a stored key alone decides it.
     if (!instance.declaresChat) {
+      if (instance.template!.abilities.contains(ProviderAbility.search)) {
+        return _verifySearchOnly(instance);
+      }
       return _verifyTranscriptionOnly(instance);
     }
     final modelsEndpoint = _modelsEndpoint(instance);
@@ -447,6 +453,33 @@ class ProviderInstanceVerifier {
       _logger.fine('Transcription key check failed: ${failure.kind}');
       return _fail(instance, failure, 0);
     }
+  }
+
+  /// Plan 746d: the whole verification of a search-only connection.
+  ///
+  /// Serper has no chat model list and setup never probes an entitlement or
+  /// spends credits, so no request leaves this build: a stored key marks the
+  /// connection ready and a missing key is the one definitive refusal.
+  Future<InstanceVerification> _verifySearchOnly(
+    ProviderInstance instance,
+  ) async {
+    final apiKey = _credentials.rawForResolver(instance.id)?.apiKey?.trim();
+    if (apiKey == null || apiKey.isEmpty) {
+      return _fail(
+        instance,
+        const ProviderDiscoveryError(
+          kind: ProviderFailureCategory.invalidCredential,
+          message: 'API key is missing',
+        ),
+        0,
+      );
+    }
+    _applyVerified(instance);
+    return const InstanceVerification(
+      success: true,
+      modelsCount: 0,
+      probeState: ProbeState.skipped,
+    );
   }
 
   /// The projects endpoint of the instance's own base address (the shipped

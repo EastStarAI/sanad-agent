@@ -203,6 +203,10 @@ body. A plain \`continue\` on a task that pins an existing session does not rese
 session already holds; pass those flags explicitly to switch the route for that
 attempt, or \`--new-session\` to start a fresh conversation with the task's route.
 
+A claude task continues in the session its last attempt recorded, in the same
+worktree; only --model applies. Its \`retry\` runs a failed attempt again with the
+same brief in a fresh session, and \`steer\` is refused: it takes no input.
+
 \`retry\` resumes a task the daemon left \`blocked\` or \`waiting\` by sending\n\`sanad session retry <session-id>\`, so a headless worker recovers the same way
 the Client's Retry action does. With --auto-retry (or a per-task \"autoRetry\"
 spec field) the supervisor applies the policy itself: a transient cause
@@ -329,7 +333,7 @@ async function startCommand(options) {
       fail(`--roles-file must be an existing file: ${rolesFile}`);
     }
   }
-  const tasks = spec ? validateSpec(spec, null, { rolesFile }) : null;
+  const tasks = spec ? validateSpec(spec, null, { rolesFile, runDir }) : null;
   // Concurrency is never a hidden default: the effective value is validated,
   // persisted, and printed by `start`. Omitting the flag means one slot per spec
   // task, so a fresh run never silently queues behind a single slot.

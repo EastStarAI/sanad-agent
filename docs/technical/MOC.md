@@ -28,6 +28,7 @@ This directory owns the technical specifications of "HOW" the system is structur
 - **[Device Runtime Settings Protocol](device_runtime_settings_protocol.md):** Client/daemon settings commands, ownership, validation, and synchronization.
 - **[Workspace Tool Control](tool_groups.md):** The agent-level baseline and per-workspace narrowing, the versioned document, catalog and executor enforcement, the tool-control protocol, and the device/workspace capability surfaces.
 - **[Web Search Runtime](web_search_runtime.md):** Daemon-owned providers, DuckDuckGo redirect normalization, fallback behavior, and SSRF filtering.
+- **[Image Generation Runtime](image_generation_runtime.md):** Agent-only Codex image binding, trial switch, `generate_image` contract, safe failures, recovery, and the owner live trial.
 - **[Message Turn Replay Protocol](message_turn_replay_protocol.md):** Latest-root-turn identity, soft rewind, authoritative idle boundary, steer exclusion, and route payload contract.
 - **[Session Fork Protocol](session_fork_protocol.md):** Daemon-authoritative materialized fork, lineage, atomic prefix copy, and idle child admission.
 - **[Run Cancellation and Process Ownership](run_cancellation_and_process_ownership.md):** Run-scoped Stop, provider/tool interruption, process containment, bounded cleanup, and live/history terminal parity.

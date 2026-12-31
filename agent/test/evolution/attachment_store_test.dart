@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
@@ -844,6 +845,258 @@ void main() {
   );
 
   test(
+    'new payloads carry the verified type extension, else a safe name extension',
+    () async {
+      final png = <int>[
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+        1,
+        2,
+        3,
+      ];
+      final jpeg = <int>[0xff, 0xd8, 0xff, 0xe0, 1, 2];
+      final cases = <(List<int>, String, String)>[
+        (png, 'photo.exe', 'payload.png'),
+        (jpeg, 'scan.bin', 'payload.jpg'),
+        (utf8.encode('%PDF-1.4 bounded'), 'report.bin', 'payload.pdf'),
+        (utf8.encode('hello'), 'Notes.TXT', 'payload.txt'),
+        (<int>[0, 1, 2, 3], 'blob.abcdefghijk', 'payload'),
+        (utf8.encode('hello'), 'noext', 'payload'),
+      ];
+      for (var i = 0; i < cases.length; i++) {
+        final (bytes, fileName, expectedName) = cases[i];
+        final attachment = await _commit(
+          store,
+          fileName: fileName,
+          bytes: bytes,
+          admissionId: 'req-ext-$i',
+        );
+        expect(
+          attachment.agentLocalReference.split(Platform.pathSeparator).last,
+          expectedName,
+          reason: '$fileName must be stored as $expectedName',
+        );
+        final resolved = store.resolveAttachmentPath(attachment);
+        expect(resolved, isNotNull);
+        expect(resolved!.split(Platform.pathSeparator).last, expectedName);
+        expect(await File(resolved).readAsBytes(), bytes);
+        final directory = File(resolved).parent;
+        expect(
+          directory.listSync().whereType<File>(),
+          hasLength(1),
+          reason: 'exactly one payload per attachment id',
+        );
+      }
+    },
+  );
+
+  test(
+    'a repeated commit of one upload never leaves a second payload',
+    () async {
+      final upload = await store.create(fileName: 'retry.png');
+      await store.write(upload, [
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+        1,
+      ]);
+      final attachment = await store.commit(
+        upload,
+        sessionId: 'session-a',
+        admissionId: 'req-retry-commit',
+      );
+      await expectLater(
+        store.commit(
+          upload,
+          sessionId: 'session-a',
+          admissionId: 'req-retry-commit',
+        ),
+        throwsA(
+          isA<AttachmentStoreException>().having(
+            (error) => error.code,
+            'code',
+            AttachmentStoreErrorCode.unknownUpload,
+          ),
+        ),
+      );
+      final resolved = store.resolveAttachmentPath(attachment)!;
+      expect(File(resolved).parent.listSync().whereType<File>(), hasLength(1));
+    },
+  );
+
+  test(
+    'the store owner resolves old plain and new extended payloads by id',
+    () async {
+      final png = await _commit(
+        store,
+        fileName: 'photo.png',
+        bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7],
+        admissionId: 'req-owner-png',
+      );
+      final plain = await _commit(
+        store,
+        fileName: 'noext',
+        bytes: utf8.encode('legacy'),
+        admissionId: 'req-owner-plain',
+      );
+      UserAttachment foreign(UserAttachment source) => UserAttachment(
+        id: source.id,
+        safeName: source.safeName,
+        mimeType: source.mimeType,
+        sizeBytes: source.sizeBytes,
+        sha256: source.sha256,
+        kind: source.kind,
+        agentLocalReference: '../outside/payload',
+        mediaId: source.mediaId,
+      );
+      expect(
+        store
+            .resolveAttachmentPath(foreign(png))!
+            .split(Platform.pathSeparator)
+            .last,
+        'payload.png',
+      );
+      expect(
+        store
+            .resolveAttachmentPath(foreign(plain))!
+            .split(Platform.pathSeparator)
+            .last,
+        'payload',
+      );
+      final root =
+          '${home.path}${Platform.pathSeparator}${AttachmentStore.storageDirectoryName}';
+      expect(
+        AttachmentStore.payloadPathForId(
+          root,
+          png.id,
+        )!.split(Platform.pathSeparator).last,
+        'payload.png',
+      );
+      expect(
+        AttachmentStore.payloadPathForId(
+          root,
+          plain.id,
+        )!.split(Platform.pathSeparator).last,
+        'payload',
+      );
+      expect(AttachmentStore.payloadPathForId(root, '../escape'), isNull);
+    },
+  );
+
+  test('fallback never selects fork staging files or linked payloads', () async {
+    final root = Directory(
+      '${home.path}${Platform.pathSeparator}${AttachmentStore.storageDirectoryName}',
+    );
+    final owner = await root.createTemp('interrupted-');
+    final prefix = '${owner.path}${Platform.pathSeparator}';
+    await File('${prefix}payload.png.part').writeAsString('unfinished');
+    final id = owner.path.split(Platform.pathSeparator).last;
+    expect(AttachmentStore.payloadPathForId(root.path, id), '${prefix}payload');
+    if (!Platform.isWindows) {
+      final outside = await File(
+        '${home.path}${Platform.pathSeparator}other-file',
+      ).writeAsString('not an attachment');
+      await Link('${prefix}payload.png').create(outside.path);
+      expect(
+        AttachmentStore.payloadPathForId(root.path, id),
+        '${prefix}payload',
+      );
+      await Link('${prefix}payload').create(outside.path);
+      expect(AttachmentStore.payloadPathForId(root.path, id), isNull);
+      final alias = '${root.path}${Platform.pathSeparator}alias';
+      await Link(alias).create(owner.path);
+      expect(AttachmentStore.payloadPathForId(root.path, 'alias'), isNull);
+    }
+    await File('${prefix}payload.pdf').writeAsString('first candidate');
+    expect(
+      AttachmentStore.payloadPathForId(root.path, id),
+      '${prefix}payload.pdf',
+    );
+    await File('${prefix}payload.txt').writeAsString('second candidate');
+    expect(AttachmentStore.payloadPathForId(root.path, id), isNull);
+  });
+
+  test(
+    'fork adoption stores payload.<ext> and keeps old plain payloads',
+    () async {
+      final png = await _commit(
+        store,
+        fileName: 'photo.exe',
+        bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9],
+        admissionId: 'req-fork-png',
+      );
+      _claim(
+        store,
+        sessionId: 'session-a',
+        admissionId: 'req-fork-png',
+        messageId: 'message-a',
+        attachmentId: png.id,
+      );
+      final adoptedPng = store.adoptForForkSync(
+        sessionId: 'session-b',
+        messageId: 'message-b',
+        attachment: png,
+      );
+      expect(adoptedPng, isNotNull);
+      expect(
+        adoptedPng!.agentLocalReference.split(Platform.pathSeparator).last,
+        'payload.png',
+      );
+      final adoptedPngPath = store.resolveAttachmentPath(adoptedPng)!;
+      expect(await File(adoptedPngPath).readAsBytes(), [
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+        9,
+      ]);
+      expect(
+        File(adoptedPngPath).parent.listSync().whereType<File>(),
+        hasLength(1),
+      );
+
+      final plain = await _commit(
+        store,
+        fileName: 'noext',
+        bytes: utf8.encode('legacy'),
+        admissionId: 'req-fork-plain',
+      );
+      _claim(
+        store,
+        sessionId: 'session-a',
+        admissionId: 'req-fork-plain',
+        messageId: 'message-a',
+        attachmentId: plain.id,
+      );
+      final adoptedPlain = store.adoptForForkSync(
+        sessionId: 'session-b',
+        messageId: 'message-b',
+        attachment: plain,
+      );
+      expect(adoptedPlain, isNotNull);
+      expect(
+        adoptedPlain!.agentLocalReference.split(Platform.pathSeparator).last,
+        'payload',
+      );
+    },
+  );
+
+  test(
     'safe-name logic is separator-neutral for Windows, macOS, and Linux',
     () {
       expect(
@@ -862,6 +1115,17 @@ void main() {
       expect(AttachmentStore.sanitizeFileName('\u0000'), 'attachment');
     },
   );
+}
+
+Future<UserAttachment> _commit(
+  AttachmentStore store, {
+  required String fileName,
+  required List<int> bytes,
+  required String admissionId,
+}) async {
+  final upload = await store.create(fileName: fileName);
+  await store.write(upload, bytes);
+  return store.commit(upload, sessionId: 'session-a', admissionId: admissionId);
 }
 
 void _claim(
