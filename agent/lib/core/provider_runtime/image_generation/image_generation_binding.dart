@@ -135,6 +135,9 @@ abstract interface class ImageGenerationProviderInfo {
   /// Provider display name shown in the permission card.
   String get providerName;
 
+  /// Wire model shown in the permission card.
+  String get model;
+
   /// Place shown in the permission card.
   String get providerPlace;
 

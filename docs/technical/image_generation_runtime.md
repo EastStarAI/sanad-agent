@@ -27,7 +27,7 @@ when the trial switch is true. The daemon wires the resolver to
 The selection is the single owner of which connection makes pictures:
 `IMAGE_GENERATION_PROVIDER` is the stored choice (the chosen connection's
 instance id, written through the device setting `image_generation_provider`;
-empty clears it), and when stored it is authoritative. Without a stored choice
+only letters, digits, hyphens and underscores are accepted; empty clears it), and when stored it is authoritative. Without a stored choice
 a signed-in `openai-codex` provider instance (OAuth record that is not
 `relogin_required` and still carries an access token) comes first, then an
 `openai` connection whose API key exists and whose effective base URL is the
@@ -96,8 +96,10 @@ reference were read on 2027-01-01 (`developers.openai.com/api/docs/guides/image-
 | retries | none; one POST per call |
 
 The connection address is fixed: a connection whose effective base URL is not
-`https://api.openai.com/v1` (trailing slash ignored) is refused before anything
-is read or sent. The API key is read at request time from the instance
+`https://api.openai.com/v1` (trailing slash ignored) is refused before the key
+is read or anything is sent. The binding checks the current address after
+approval, so a pending request cannot use a stale connection address. The API
+key is read at request time from the instance
 credential and only enters the `Authorization` header; it never appears in a
 failure message, log, or tool result. A missing key returns an authentication
 failure naming OpenAI. HTTP 401, 402, 403, and 429 map to fixed OpenAI-worded
@@ -112,9 +114,10 @@ unknown-outcome wrapper for timeout, cancel-after-send, and transport failure.
 Both real bindings expose non-secret provider facts through
 `ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`
 or `openai:<instance id>`), `providerName` (the connection's display name),
-`providerPlace` (`cloud`), and `isPaid` (true only for the API-key binding).
-The models-page task row in `ProviderPageProjection` uses the same selection:
-a ready choice is `chosen`, `executable: true` with `provider_instance_id`,
+`providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the API-key binding).
+The models-page task row in `ProviderPageProjection` stays non-executable
+and `not_ready` while the trial is off. With the trial on, it uses the same
+selection: a ready choice is `chosen`, `executable: true` with `provider_instance_id`,
 `provider_name`, `place`, and `model`; a stored choice that cannot run is
 `not_ready`; no stored choice and no usable connection is `not_chosen`.
 
@@ -136,14 +139,15 @@ Validation runs before permission. A blank prompt, unknown argument, invalid
 quality or size, or pre-cancelled call returns a typed invalid-input or
 execution failure without asking or sending. In `default` mode the call asks
 once through `PermissionManager` with display arguments containing the prompt,
-quality, size, and a note; a real provider binding adds `provider` and `place`
+quality, size, and a note; a real provider binding adds `provider`, `model`, and `place`
 and words the note for the spend: `One paid image on your API key.` for the
 paid OpenAI API-key binding, `One paid image.` for the ChatGPT binding. A
 binding that does not carry provider facts keeps the provider-neutral ask.
 Denial returns `permissionDenied` without sending. `full_access` runs without
 asking. The non-secret `providerIdentity` is bound into the approval key
-(`generate_image::<providerIdentity>`) and the replay arguments, matching the
-paid search pattern, so an approval for one provider never covers the other.
+(`generate_image::<providerIdentity>`) and the permission call identity, so an
+approval for one provider never covers the other. Restart recovery replays the
+original tool arguments without the permission-only identity.
 
 The handler marks the attempt through the existing execution-progress callback
 (`request_sent: true`) immediately before the single POST. On success it

@@ -248,7 +248,7 @@ class ProviderPageProjection {
 
   Map<String, dynamic> _imageGenerationTask() {
     final selection = _imageGeneration;
-    if (selection == null) {
+    if (selection == null || _config?.imageGenerationTrial != true) {
       return {
         'ability': ProviderAbility.imageGeneration.wireName,
         'state': 'not_ready',

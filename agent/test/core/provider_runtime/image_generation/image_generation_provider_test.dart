@@ -103,11 +103,16 @@ void main() {
         credentials: credentials,
       );
 
-  Map<dynamic, dynamic> imageRow(ImageGenerationProviderSelection? pick) =>
+  Map<dynamic, dynamic> imageRow(
+    ImageGenerationProviderSelection? pick, {
+    bool trialEnabled = true,
+  }) =>
       ProviderPageProjection(
         repository: repo,
         abilities: abilities,
-        config: Config(environment: const {}),
+        config: Config(
+          environment: {'IMAGE_GENERATION_TRIAL': '$trialEnabled'},
+        ),
         imageGeneration: pick,
       ).build()['tasks'].cast<Map>().firstWhere(
         (task) => task['ability'] == ProviderAbility.imageGeneration.wireName,
@@ -166,6 +171,23 @@ void main() {
     );
   });
 
+  test('an address edited after selection is refused at send time', () async {
+    addOpenAi();
+    await addOpenAiKey();
+    final binding = selection(stored: openAiId).binding()!;
+    repo.update(
+      repo.findById(openAiId)!.copyWith(baseUrl: 'https://example.invalid/v1'),
+    );
+
+    final result = await binding.generateImage(
+      const ImageGenerationRequest(prompt: 'A cat'),
+    );
+    expect(
+      (result as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.invalidRequest,
+    );
+  });
+
   test('trial switch off resolves no binding', () async {
     addCodex();
     await signInCodex();
@@ -185,7 +207,12 @@ void main() {
     addOpenAi();
     await signInCodex();
     await addOpenAiKey();
-    final chosen = imageRow(selection(stored: openAiId));
+    final pick = selection(stored: openAiId);
+    final disabled = imageRow(pick, trialEnabled: false);
+    expect(disabled['state'], 'not_ready');
+    expect(disabled['executable'], isFalse);
+    expect(disabled['provider_instance_id'], isNull);
+    final chosen = imageRow(pick);
     expect(chosen['state'], 'chosen');
     expect(chosen['executable'], isTrue);
     expect(chosen['provider_instance_id'], openAiId);

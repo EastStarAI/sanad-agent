@@ -25,6 +25,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:test/test.dart';
 
@@ -51,6 +52,13 @@ class _FakePermissionBridge extends PlatformRuntimeBridge {
     lastPermissionPayload = payload;
     return nextDecision;
   }
+}
+
+class _RecordingCheckpointStore extends NoopSuspendedCheckpointStore {
+  late SuspendedCheckpoint last;
+
+  @override
+  Future<void> save(SuspendedCheckpoint checkpoint) async => last = checkpoint;
 }
 
 class _FakeImageBinding implements ImageGenerationBinding {
@@ -89,6 +97,7 @@ class _ProviderImageBinding extends _FakeImageBinding
     super._generate, {
     required this.providerIdentity,
     required this.providerName,
+    required this.model,
     required this.isPaid,
   });
 
@@ -96,6 +105,8 @@ class _ProviderImageBinding extends _FakeImageBinding
   final String providerIdentity;
   @override
   final String providerName;
+  @override
+  final String model;
   @override
   String get providerPlace => 'cloud';
   @override
@@ -113,6 +124,7 @@ void main() {
   late ToolResultMediaStore mediaStore;
   late MemoryWorkspacePolicyStore policyStore;
   late _FakePermissionBridge bridge;
+  late _RecordingCheckpointStore checkpoints;
   late PermissionManager permissionManager;
 
   setUp(() async {
@@ -124,10 +136,11 @@ void main() {
     );
     policyStore = MemoryWorkspacePolicyStore();
     bridge = _FakePermissionBridge();
+    checkpoints = _RecordingCheckpointStore();
     permissionManager = PermissionManager(
       policyStore: policyStore,
       platformRuntimeBridge: bridge,
-      checkpointStore: NoopSuspendedCheckpointStore(),
+      checkpointStore: checkpoints,
     );
   });
 
@@ -318,46 +331,83 @@ void main() {
     expect(stored, bytes);
   });
 
-  test('permission card names the provider and the API key spend, scoped to it', () async {
-    Future<Map<String, dynamic>> ask(_ProviderImageBinding binding) async {
-      final tool = buildTool(binding);
-      final result = await tool.executeResult({'prompt': prompt}, context: context());
+  test(
+    'permission card names the provider and the API key spend, scoped to it',
+    () async {
+      Future<Map<String, dynamic>> ask(_ProviderImageBinding binding) async {
+        final tool = buildTool(binding);
+        final result = await tool.executeResult({
+          'prompt': prompt,
+        }, context: context());
+        expect(result.isError, isFalse, reason: result.displayText);
+        return bridge.lastPermissionPayload!;
+      }
+
+      final apiKey = _ProviderImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async {
+          onRequestSent?.call();
+          return pngSuccess();
+        },
+        providerIdentity: 'openai:openai-inst-1',
+        providerName: 'My OpenAI',
+        model: 'gpt-image-2.6-flare',
+        isPaid: true,
+      );
+      bridge.nextDecision = const {'allowed': true, 'scope': 'session'};
+      final got = await ask(apiKey);
+      final apiKeyInput = got['tool_input'] as Map<String, dynamic>;
+      expect(apiKeyInput['provider'], 'My OpenAI');
+      expect(apiKeyInput['model'], 'gpt-image-2.6-flare');
+      expect(apiKeyInput['place'], 'cloud');
+      expect(apiKeyInput['note'], contains('paid'));
+      expect(apiKeyInput['note'], contains('API key'));
+      expect(got['approval_key'], 'generate_image::openai:openai-inst-1');
+
+      final checkpoint = checkpoints.last;
+      final resumed = PermissionManager(
+        policyStore: policyStore,
+        platformRuntimeBridge: bridge,
+        checkpointStore: checkpoints,
+      );
+      await resumed.applyResolvedDecision(
+        permissionPayload: checkpoint.permissionPayload,
+        decision: const {'allowed': true, 'scope': 'once'},
+      );
+      final resumedTool = buildGenerateImageTool(
+        binding: apiKey,
+        permissionManager: resumed,
+        mediaStore: mediaStore,
+      );
+      final result = await resumedTool.executeResult(
+        checkpoint.toolArguments,
+        context: context(),
+      );
       expect(result.isError, isFalse, reason: result.displayText);
-      return bridge.lastPermissionPayload!;
-    }
+      expect(bridge.requestCount, 1, reason: 'Resume uses the matching answer');
 
-    final apiKey = _ProviderImageBinding(
-      (request, {cancelSignal, isCancelled, onRequestSent}) async {
-        onRequestSent?.call();
-        return pngSuccess();
-      },
-      providerIdentity: 'openai:openai-inst-1',
-      providerName: 'My OpenAI',
-      isPaid: true,
-    );
-    final got = await ask(apiKey);
-    final apiKeyInput = got['tool_input'] as Map<String, dynamic>;
-    expect(apiKeyInput['provider'], 'My OpenAI');
-    expect(apiKeyInput['place'], 'cloud');
-    expect(apiKeyInput['note'], contains('paid'));
-    expect(apiKeyInput['note'], contains('API key'));
-    expect(got['approval_key'], 'generate_image::openai:openai-inst-1');
-
-    final chatGpt = _ProviderImageBinding(
-      (request, {cancelSignal, isCancelled, onRequestSent}) async {
-        onRequestSent?.call();
-        return pngSuccess();
-      },
-      providerIdentity: 'openai-codex:codex-inst-1',
-      providerName: 'My ChatGPT',
-      isPaid: false,
-    );
-    final chatGptGot = await ask(chatGpt);
-    final chatGptInput = chatGptGot['tool_input'] as Map<String, dynamic>;
-    expect(chatGptInput['provider'], 'My ChatGPT');
-    expect(chatGptInput['note'], 'One paid image.');
-    expect(chatGptGot['approval_key'], 'generate_image::openai-codex:codex-inst-1');
-  });
+      final chatGpt = _ProviderImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async {
+          onRequestSent?.call();
+          return pngSuccess();
+        },
+        providerIdentity: 'openai-codex:codex-inst-1',
+        providerName: 'My ChatGPT',
+        model: 'gpt-image-2',
+        isPaid: false,
+      );
+      bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
+      final chatGptGot = await ask(chatGpt);
+      expect(bridge.requestCount, 2, reason: 'OpenAI grant does not cover Codex');
+      final chatGptInput = chatGptGot['tool_input'] as Map<String, dynamic>;
+      expect(chatGptInput['provider'], 'My ChatGPT');
+      expect(chatGptInput['model'], 'gpt-image-2');
+      expect(chatGptInput['note'], 'One paid image.');
+      expect(
+        chatGptGot['approval_key'],
+        'generate_image::openai-codex:codex-inst-1',
+      );
+    },
+  );
 
   test('explicit quality and size pass through to the binding', () async {
     final binding = _FakeImageBinding(

@@ -68,17 +68,15 @@ class GenerateImageHandler {
     }
 
     // A real provider binding names its connection and spend in the card and
-    // binds its nonsecret identity into both the approval key and the replay
-    // arguments, so an approval for one provider never covers the other.
+    // binds its nonsecret identity into the approval key and resumed decision.
     final provider = _binding is ImageGenerationProviderInfo
         ? _binding as ImageGenerationProviderInfo
         : null;
     try {
       await _permissionManager.ensureAuthorized(
         tool: _toolSpec,
-        arguments: provider == null
-            ? arguments
-            : {...arguments, 'provider_identity': provider.providerIdentity},
+        arguments: arguments,
+        approvalIdentity: provider?.providerIdentity,
         context: permissionContext,
         approvalKeyOverride: provider == null
             ? null
@@ -91,6 +89,7 @@ class GenerateImageHandler {
               ? 'One paid image on your API key.'
               : 'One paid image.',
           'provider': ?provider?.providerName,
+          'model': ?provider?.model,
           'place': ?provider?.providerPlace,
         },
       );

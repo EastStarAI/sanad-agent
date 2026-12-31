@@ -56,15 +56,14 @@ void main() {
     );
   });
 
-  OpenAiImageBinding binding(MockClient client, {String? baseUrl}) =>
-      OpenAiImageBinding(
-        instanceId: instanceId,
-        credentials: credentials,
-        baseUrl: baseUrl ?? 'https://api.openai.com/v1',
-        clientFactory: () => client,
-        timeout: const Duration(seconds: 5),
-        userAgent: 'SanadAgent/9.9.9-test',
-      );
+  OpenAiImageBinding binding(MockClient client) => OpenAiImageBinding(
+    instanceId: instanceId,
+    credentials: credentials,
+    instances: repo,
+    clientFactory: () => client,
+    timeout: const Duration(seconds: 5),
+    userAgent: 'SanadAgent/9.9.9-test',
+  );
 
   test(
     'posts the fixed endpoint shape with the API key in the header only',
@@ -116,9 +115,13 @@ void main() {
       requests++;
       return http.Response('{}', 200);
     });
+    repo.update(
+      repo
+          .findById(instanceId)!
+          .copyWith(baseUrl: 'https://proxy.example.com/v1'),
+    );
     final outcome = await binding(
       client,
-      baseUrl: 'https://proxy.example.com/v1',
     ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
     expect(requests, 0);
     final failure = outcome as ImageGenerationFailure;
@@ -156,6 +159,7 @@ void main() {
         await OpenAiImageBinding(
               instanceId: instanceId,
               credentials: credentials,
+              instances: repo,
               clientFactory: () => client,
               timeout: const Duration(milliseconds: 25),
             )
@@ -182,6 +186,7 @@ void main() {
     final small = await OpenAiImageBinding(
       instanceId: instanceId,
       credentials: credentials,
+      instances: repo,
       clientFactory: () => client,
       maxBase64Chars: 8,
     ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
@@ -192,6 +197,7 @@ void main() {
     final bigBody = await OpenAiImageBinding(
       instanceId: instanceId,
       credentials: credentials,
+      instances: repo,
       clientFactory: () => client,
       maxResponseBodyBytes: 16,
     ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));

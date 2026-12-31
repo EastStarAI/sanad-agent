@@ -1,10 +1,12 @@
 import '../provider_credential_service.dart';
+import '../provider_instance_repository.dart';
 import 'image_generation_binding.dart';
 import 'image_generation_http.dart';
 
 /// The only OpenAI image endpoint Sanad calls. The API key is never sent to
 /// any other host or path, and redirects are never followed.
-const String openAiImageEndpoint = 'https://api.openai.com/v1/images/generations';
+const String openAiImageEndpoint =
+    'https://api.openai.com/v1/images/generations';
 
 /// The one connection address accepted for OpenAI image generation. A
 /// connection with a changed address is refused before anything is sent.
@@ -35,7 +37,7 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
   OpenAiImageBinding({
     required this.instanceId,
     required ProviderCredentialService credentials,
-    String baseUrl = openAiImageBaseUrl,
+    required ProviderInstanceRepository instances,
     super.clientFactory,
     super.timeout = openAiImageTimeout,
     super.userAgent,
@@ -43,11 +45,11 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
     super.maxResponseBodyBytes,
     this.providerName = 'OpenAI',
   }) : _credentials = credentials,
-       _baseUrl = baseUrl;
+       _instances = instances;
 
   final String instanceId;
   final ProviderCredentialService _credentials;
-  final String _baseUrl;
+  final ProviderInstanceRepository _instances;
   @override
   final String providerName;
 
@@ -56,6 +58,9 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
 
   @override
   String get providerIdentity => 'openai:$instanceId';
+
+  @override
+  String get model => openAiImageModel;
 
   @override
   String get providerPlace => 'cloud';
@@ -69,7 +74,8 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
   }) {
-    if (!isOpenAiImageAddress(_baseUrl)) {
+    final instance = _instances.findById(instanceId);
+    if (!isOpenAiImageAddress(instance?.effectiveBaseUrl ?? '')) {
       return const RefusedImageRequest(
         ImageGenerationFailure(
           kind: ImageGenerationFailureKind.invalidRequest,
@@ -98,7 +104,7 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
         },
         body: {
           'prompt': prompt,
-          'model': openAiImageModel,
+          'model': model,
           'n': 1,
           'quality': quality.name,
           'size': size.wirePixelSize,

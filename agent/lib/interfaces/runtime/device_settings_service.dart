@@ -146,17 +146,15 @@ class DeviceSettingsService {
       updates['SERPER_API_KEY'] = apiKey.trim();
     }
     if (changes.containsKey('image_generation_provider')) {
-      requireWritable(
-        'Image generation provider',
-        'IMAGE_GENERATION_PROVIDER',
-      );
-      final provider = changes['image_generation_provider'];
-      if (provider is! String) {
+      requireWritable('Image generation provider', 'IMAGE_GENERATION_PROVIDER');
+      final rawProvider = changes['image_generation_provider'];
+      final provider = rawProvider is String ? rawProvider.trim() : null;
+      if (provider == null || RegExp(r'[^a-zA-Z0-9_-]').hasMatch(provider)) {
         throw const FormatException(
           'image_generation_provider must be a provider instance id.',
         );
       }
-      updates['IMAGE_GENERATION_PROVIDER'] = provider.trim();
+      updates['IMAGE_GENERATION_PROVIDER'] = provider;
     }
     if (changes.containsKey('provider_auto_failover_enabled')) {
       requireWritable('Provider Auto Failover', 'PROVIDER_AUTO_FAILOVER');

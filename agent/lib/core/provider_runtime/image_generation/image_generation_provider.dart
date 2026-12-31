@@ -107,7 +107,7 @@ class ImageGenerationProviderSelection {
     return OpenAiImageBinding(
       instanceId: instance.id,
       credentials: _credentials,
-      baseUrl: instance.effectiveBaseUrl ?? '',
+      instances: _instances,
       clientFactory: _clientFactory,
       timeout: _timeout ?? openAiImageTimeout,
       userAgent: _userAgent,

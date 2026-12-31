@@ -61,6 +61,9 @@ class CodexImageBinding extends HttpImageGenerationBinding
   String get providerIdentity => 'openai-codex:$instanceId';
 
   @override
+  String get model => codexImageModel;
+
+  @override
   String get providerPlace => 'cloud';
 
   @override
@@ -85,7 +88,7 @@ class CodexImageBinding extends HttpImageGenerationBinding
         ),
         body: {
           'prompt': prompt,
-          'model': codexImageModel,
+          'model': model,
           'n': 1,
           'quality': quality.name,
           'size': size.wirePixelSize,

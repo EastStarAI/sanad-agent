@@ -75,30 +75,31 @@ void main() {
     },
   );
 
-  test(
-    'stores and clears the chosen image generation connection id',
-    () async {
-      final env = File('${home.path}/.env');
-      await env.writeAsString('');
-      final service = createService();
+  test('stores and clears the chosen image generation connection id', () async {
+    final env = File('${home.path}/.env');
+    await env.writeAsString('');
+    final service = createService();
 
-      await service.update({
-        'image_generation_provider': '  openai-instance-1  ',
-      });
-      expect(
-        await env.readAsString(),
-        contains('IMAGE_GENERATION_PROVIDER=openai-instance-1'),
-      );
+    await service.update({
+      'image_generation_provider': '  openai-instance-1  ',
+    });
+    expect(
+      await env.readAsString(),
+      contains('IMAGE_GENERATION_PROVIDER=openai-instance-1'),
+    );
 
+    final saved = await env.readAsString();
+    for (final invalid in [7, 'openai-instance-1\n# not a provider id']) {
       await expectLater(
-        service.update({'image_generation_provider': 7}),
+        service.update({'image_generation_provider': invalid}),
         throwsA(isA<FormatException>()),
       );
+    }
+    expect(await env.readAsString(), saved);
 
-      await service.update({'image_generation_provider': ''});
-      expect(await env.readAsString(), isNot(contains('openai-instance-1')));
-    },
-  );
+    await service.update({'image_generation_provider': ''});
+    expect(await env.readAsString(), isNot(contains('openai-instance-1')));
+  });
 
   test(
     'validates every change before writing and marks gateway restart',
