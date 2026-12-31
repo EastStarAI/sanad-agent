@@ -503,6 +503,26 @@ void main() {
       expect(inner.closed, isTrue);
     });
 
+    test('an allowed redirect with a broken body is not followed', () async {
+      final failure = StateError('redirect body interrupted');
+      final inner = _RecordingClient({
+        'https://api.example.com/start': (_) => http.StreamedResponse(
+          Stream<List<int>>.error(failure),
+          302,
+          headers: {'location': '/next'},
+        ),
+        'https://api.example.com/next': (_) => _respond(200),
+      });
+      final client = CredentialRedirectClient(inner);
+      addTearDown(client.close);
+
+      await expectLater(
+        client.get(Uri.parse('https://api.example.com/start')),
+        throwsA(same(failure)),
+      );
+      expect(inner.requests, hasLength(1));
+    });
+
     test('closing the guard closes the wrapped client', () {
       final inner = _RecordingClient({});
       CredentialRedirectClient(inner).close();

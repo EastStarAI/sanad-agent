@@ -140,7 +140,8 @@ class CredentialRedirectClient extends http.BaseClient {
       if (!followsNatively || !canReplay || hop >= _maxRedirects) {
         return response;
       }
-      await _drainAllowed(response);
+      // Like Dart's native client, follow only after a successful drain.
+      await response.stream.drain<void>();
       final becomesGet = method == 'POST' && response.statusCode == 303;
       if (becomesGet) {
         method = 'GET';
@@ -168,18 +169,6 @@ class CredentialRedirectClient extends http.BaseClient {
   Future<void> _cancelRefused(http.StreamedResponse response) async {
     final subscription = response.stream.listen((_) {}, onError: (_) {});
     await subscription.cancel();
-  }
-
-  /// Drains an allowed hop's body like the native client, so the connection
-  /// stays reusable. A close/Stop lands here as a stream error (or a
-  /// completed close) and ends the drain; the next send then surfaces the
-  /// closed client instead of following the hop.
-  Future<void> _drainAllowed(http.StreamedResponse response) async {
-    try {
-      await response.stream.drain<void>();
-    } on Object {
-      // Interrupted by close; the following send reports the closed client.
-    }
   }
 
   @override
