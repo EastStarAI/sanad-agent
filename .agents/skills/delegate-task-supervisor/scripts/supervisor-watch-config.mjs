@@ -23,6 +23,7 @@ const CONFIG_NAME = 'watch.json';
 const OWNER_DIR = 'delegate-task-supervisor';
 const HOOK_KEYS = ['health', 'after', 'work'];
 const KNOWN_KEYS = new Set(['version', 'run', 'cursor', 'external', 'runningCards', 'idleMin', 'gatherSec', ...HOOK_KEYS]);
+const MAX_GATHER_SEC = 3600;
 
 export function watchConfigPath({ configDir = configRoot() } = {}) {
   return join(configDir, OWNER_DIR, CONFIG_NAME);
@@ -92,8 +93,12 @@ function readConfigFile(path) {
     config.idleMin = idle;
   }
   if (value.gatherSec != null) {
-    const gather = Number(value.gatherSec);
-    if (!Number.isFinite(gather) || gather < 0) throw new Error('watch config gatherSec must be a non-negative number');
+    // A JSON number from 0 to 3600 only: a string, boolean, or array is not a
+    // duration, and the converted milliseconds stay a safe integer.
+    const gather = value.gatherSec;
+    if (typeof gather !== 'number' || !Number.isFinite(gather) || gather < 0 || gather > MAX_GATHER_SEC) {
+      throw new Error(`watch config gatherSec must be a number from 0 to ${MAX_GATHER_SEC}`);
+    }
     config.gatherSec = gather;
   }
   for (const key of HOOK_KEYS) {

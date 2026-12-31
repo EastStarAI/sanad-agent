@@ -147,8 +147,9 @@ function transition(runDir, seq, taskId, from, to, extra = {}) {
   };
 }
 
-function appendTransition(runDir, seq, taskId, from, to, extra = {}) {
-  appendFileSync(join(runDir, 'events.jsonl'), `${JSON.stringify(transition(runDir, seq, taskId, from, to, extra))}\n`, 'utf8');
+function appendEvent(runDir, { seq, taskId, from, to, atMs, extra = {} }) {
+  const event = { ...transition(runDir, seq, taskId, from, to, extra), at: new Date(atMs).toISOString() };
+  appendFileSync(join(runDir, 'events.jsonl'), `${JSON.stringify(event)}\n`, 'utf8');
 }
 
 function setTaskStatus(runDir, taskId, status) {
@@ -372,7 +373,7 @@ test('explicit options win over the config, and the seat supplies the default ru
     assert.equal(fromConfigAndSeat.cursor, join(fx.root, 'config.cursor'));
     assert.deepEqual(fromConfigAndSeat.external, ['file:/config/inbox.log']);
     assert.equal(fromConfigAndSeat.idleMs, 30 * 60_000);
-    assert.equal(fromConfigAndSeat.gatherMs, 0, 'gatherSec defaults to zero, the immediate batch');
+    assert.equal(fromConfigAndSeat.gatherMs, 0, 'gatherSec defaults to zero');
 
     fx.writeConfig({ version: 'delegate-watch-config.v1', cursor: join(fx.root, 'config.cursor'), gatherSec: 120 });
     const gathered = loadWatchSettings({ configDir: fx.config, options: { runs: [seatRun], sizeCaps: [] } });
@@ -589,11 +590,16 @@ test('missing-report fallback names REVIEW.md, and unknown/malformed watch confi
     assert.notEqual(guardUnknown.status, 0);
     assert.match(guardUnknown.stderr, /unknown.*bogusKey/i);
 
-    // Invalid gatherSec.
-    fx.writeConfig({ version: 'delegate-watch-config.v1', cursor: join(fx.root, 'c.json'), gatherSec: -1 });
-    const watchGather = runSupervisor(['watch', '--once'], env, { allowFail: true });
-    assert.notEqual(watchGather.status, 0);
-    assert.match(watchGather.stderr, /gatherSec must be a non-negative number/);
+    // gatherSec takes a finite JSON number from 0 to 3600 only.
+    for (const bad of ['120', true, [120], -1, 3601]) {
+      fx.writeConfig({ version: 'delegate-watch-config.v1', cursor: join(fx.root, 'c.json'), gatherSec: bad });
+      const watchGather = runSupervisor(['watch', '--once'], env, { allowFail: true });
+      assert.notEqual(watchGather.status, 0, `gatherSec ${JSON.stringify(bad)} is refused`);
+      assert.match(watchGather.stderr, /gatherSec must be a number from 0 to 3600/);
+    }
+    fx.writeConfig({ version: 'delegate-watch-config.v1', cursor: join(fx.root, 'c.json'), gatherSec: 3600 });
+    const watchBound = runSupervisor(['watch', '--once'], env, { allowFail: true });
+    assert.doesNotMatch(watchBound.stderr, /gatherSec/);
 
     // Malformed JSON.
     writeFileSync(join(fx.configDir, 'watch.json'), '{not-json', 'utf8');
@@ -747,84 +753,45 @@ test('a blocked task is kept out of running, reminded every 10 minutes across re
   }
 });
 
-test('gatherSec holds ordinary events and prints the batch once when nothing is left running', async () => {
-  const fx = createFixture('delegate-watch-gather-batch-');
-  let handle;
-  try {
-    const runDir = writeRun(fx.root, {
-      tasks: { 'task-a': { status: 'running' }, 'task-b': { status: 'running' } },
-      active: 2,
-      max: 2,
-    });
-    const cursorPath = join(runDir, 'coordinator.cursor');
-    const afterLog = join(fx.root, 'after.log');
-    const afterScript = join(fx.root, 'after.mjs');
-    writeFileSync(afterScript, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(afterLog)}, 'after\\n');\n`, 'utf8');
-    fx.writeConfig({
-      version: 'delegate-watch-config.v1',
-      run: runDir,
-      cursor: cursorPath,
-      gatherSec: 120,
-      after: `${JSON.stringify(process.execPath)} ${JSON.stringify(afterScript)}`,
-    });
-
-    handle = startSupervisor(['watch', '--once'], fx.env);
-    appendTransition(runDir, 1, 'task-a', 'running', 'completed');
-    setTaskStatus(runDir, 'task-a', 'completed');
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
-    assert.equal(handle.out(), '', 'the first ordinary event is held inside its window');
-    assert.equal(handle.child.exitCode, null, 'the watch stays up while it gathers');
-    assert.equal(cursorSeqAt(cursorPath, runDir), 0, 'the cursor has not passed an unprinted event');
-
-    appendTransition(runDir, 2, 'task-b', 'running', 'completed');
-    setTaskStatus(runDir, 'task-b', 'completed');
-    const closed = await closeWithin(handle);
-    handle = null;
-    assert.equal(closed.status, 0, closed.stderr);
-    assert.equal((closed.stdout.match(/^EVENTS /gm) ?? []).length, 1, closed.stdout);
-    assert.match(closed.stdout, /^EVENTS 2 {2}task-a task-b$/m, closed.stdout);
-    assert.match(closed.stdout, /task-a {2}running -> completed/);
-    assert.match(closed.stdout, /task-b {2}running -> completed/);
-    assert.equal((closed.stdout.match(/^now: /gm) ?? []).length, 1, 'one closing now: line for the batch');
-    assert.equal(readFileSync(afterLog, 'utf8').trim().split('\n').length, 1, 'after runs once per printed batch');
-    assert.equal(cursorSeqAt(cursorPath, runDir), 2);
-  } finally {
-    if (handle) await stop(handle);
-    fx.cleanup();
-  }
-});
-
-test('gatherSec ends the window measured from the first ordinary event', async () => {
+test('gatherSec waits from the first task event and prints 0 s and +40 s events once at +120', async () => {
   const fx = createFixture('delegate-watch-gather-window-');
   let handle;
   try {
     const runDir = writeRun(fx.root, {
-      tasks: { 'task-a': { status: 'running' }, 'task-b': { status: 'running' } },
-      active: 2,
-      max: 2,
+      tasks: {
+        'task-a': { status: 'running' },
+        'task-b': { status: 'running' },
+        'task-c': { status: 'running' },
+      },
+      active: 3,
+      max: 3,
     });
     const cursorPath = join(runDir, 'coordinator.cursor');
     fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, cursor: cursorPath, gatherSec: 120 });
 
-    handle = startSupervisor(['watch', '--once'], fx.env);
-    appendTransition(runDir, 1, 'task-a', 'running', 'completed');
+    // --timeout-sec is real and short: it must not cut the wait short.
+    handle = startSupervisor(['watch', '--once', '--timeout-sec', '0.3'], fx.env);
+    appendEvent(runDir, { seq: 1, taskId: 'task-a', from: 'running', to: 'completed', atMs: BASE_NOW_MS });
     setTaskStatus(runDir, 'task-a', 'completed');
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
-    // A stall notice is ordinary too, and task-b stays non-terminal, so only
-    // the window can close this gathering.
-    appendTransition(runDir, 2, 'task-b', 'running', 'progress_stall', { kind: 'progress_stall' });
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
-    assert.equal(handle.out(), '', 'both events stay held until the window closes');
-    assert.equal(handle.child.exitCode, null);
+    assert.equal(handle.out(), '', 'the event at +0 s is not printed yet');
 
-    fx.advance(122_000);
+    fx.advance(40_000);
+    appendEvent(runDir, { seq: 2, taskId: 'task-b', from: 'running', to: 'completed', atMs: BASE_NOW_MS + 40_000 });
+    setTaskStatus(runDir, 'task-b', 'completed');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
+    assert.equal(handle.out(), '', 'the +40 s event joins the same window');
+    assert.equal(handle.child.exitCode, null, 'the watch is still waiting');
+
+    fx.advance(80_000);
     const closed = await closeWithin(handle);
     handle = null;
     assert.equal(closed.status, 0, closed.stderr);
+    assert.doesNotMatch(closed.stderr, /watch timed out/);
     assert.equal((closed.stdout.match(/^EVENTS /gm) ?? []).length, 1, closed.stdout);
     assert.match(closed.stdout, /^EVENTS 2 {2}task-a task-b$/m, closed.stdout);
     assert.match(closed.stdout, /task-a {2}running -> completed/);
-    assert.match(closed.stdout, /task-b {2}running -> progress_stall/);
+    assert.match(closed.stdout, /task-b {2}running -> completed/);
     assert.equal((closed.stdout.match(/^now: /gm) ?? []).length, 1);
     assert.equal(cursorSeqAt(cursorPath, runDir), 2);
   } finally {
@@ -833,38 +800,7 @@ test('gatherSec ends the window measured from the first ordinary event', async (
   }
 });
 
-test('a caller timeout re-arms while gathering instead of cutting the window short', async () => {
-  const fx = createFixture('delegate-watch-gather-timeout-');
-  let handle;
-  try {
-    const runDir = writeRun(fx.root, {
-      tasks: { 'task-a': { status: 'running' }, 'task-b': { status: 'running' } },
-      active: 2,
-      max: 2,
-    });
-    const cursorPath = join(runDir, 'coordinator.cursor');
-    fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, cursor: cursorPath, gatherSec: 120 });
-
-    handle = startSupervisor(['watch', '--once', '--timeout-sec', '0.3'], fx.env);
-    appendTransition(runDir, 1, 'task-a', 'running', 'completed');
-    setTaskStatus(runDir, 'task-a', 'completed');
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 1_000));
-    assert.equal(handle.out(), '', 'the timeout does not flush the gathering early');
-    assert.equal(handle.child.exitCode, null, 'the watch is still gathering');
-
-    fx.advance(122_000);
-    const closed = await closeWithin(handle);
-    handle = null;
-    assert.equal(closed.status, 0, closed.stderr);
-    assert.doesNotMatch(closed.stderr, /watch timed out/);
-    assert.match(closed.stdout, /task-a {2}running -> completed/);
-  } finally {
-    if (handle) await stop(handle);
-    fx.cleanup();
-  }
-});
-
-test('a board event ends the gathering at once and prints everything gathered so far', async () => {
+test('a level-3 comment with full seats and a task event in the same moment prints once, immediately', async () => {
   const fx = createFixture('delegate-watch-gather-board-');
   let handle;
   try {
@@ -876,7 +812,11 @@ test('a board event ends the gathering at once and prints everything gathered so
     const inbox = join(fx.root, 'inbox.log');
     writeFileSync(inbox, '', 'utf8');
     const runningCards = join(fx.root, 'running-cards.txt');
-    writeFileSync(runningCards, '123\n', 'utf8');
+    // Card 123 is not running, so the comment is D49 level 3 and the seats are full.
+    writeFileSync(runningCards, '999\n', 'utf8');
+    const afterLog = join(fx.root, 'after.log');
+    const afterScript = join(fx.root, 'after.mjs');
+    writeFileSync(afterScript, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(afterLog)}, 'after\\n');\n`, 'utf8');
     const cursorPath = join(runDir, 'coordinator.cursor');
     fx.writeConfig({
       version: 'delegate-watch-config.v1',
@@ -885,31 +825,65 @@ test('a board event ends the gathering at once and prints everything gathered so
       external: [`file:${inbox}`],
       runningCards,
       gatherSec: 120,
+      after: `${JSON.stringify(process.execPath)} ${JSON.stringify(afterScript)}`,
     });
 
     handle = startSupervisor(['watch', '--once'], fx.env);
-    appendTransition(runDir, 1, 'task-a', 'running', 'completed');
+    appendEvent(runDir, { seq: 1, taskId: 'task-a', from: 'running', to: 'completed', atMs: BASE_NOW_MS });
     setTaskStatus(runDir, 'task-a', 'completed');
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
-    assert.equal(handle.out(), '', 'the task event is held');
+    assert.equal(handle.out(), '', 'the task event waits in the journal');
 
     appendFileSync(inbox, 'op: #123 owner asked for a change\n', 'utf8');
+    appendEvent(runDir, { seq: 2, taskId: 'task-b', from: 'running', to: 'progress_stall', atMs: BASE_NOW_MS + 5_000, extra: { kind: 'progress_stall' } });
     const closed = await closeWithin(handle);
     handle = null;
     assert.equal(closed.status, 0, closed.stderr);
-    assert.match(closed.stdout, /^EVENTS 2 {2}task-a #123$/m, closed.stdout);
-    assert.match(closed.stdout, /task-a {2}running -> completed/);
+    assert.equal((closed.stdout.match(/^EVENTS /gm) ?? []).length, 1, closed.stdout);
     assert.match(closed.stdout, /owner asked for a change/);
+    assert.match(closed.stdout, /task-a {2}running -> completed/);
+    assert.match(closed.stdout, /task-b {2}running -> progress_stall/);
     assert.equal((closed.stdout.match(/^now: /gm) ?? []).length, 1);
-    assert.equal(cursorSeqAt(cursorPath, runDir), 1);
-    assert.ok(JSON.parse(readFileSync(cursorPath, 'utf8')).external.offset > 0, 'the settled board line advances the source offset');
+    assert.equal(readFileSync(afterLog, 'utf8').trim().split('\n').length, 1, 'after runs once for the one print');
+    assert.ok(cursorSeqAt(cursorPath, runDir) === 2, 'both task events are handled in that print');
   } finally {
     if (handle) await stop(handle);
     fx.cleanup();
   }
 });
 
-test('a signal during the gathering leaves the unprinted events unread and replays them once', async () => {
+test('the last task ending closes the wait at once', async () => {
+  const fx = createFixture('delegate-watch-gather-last-');
+  let handle;
+  try {
+    const runDir = writeRun(fx.root, {
+      tasks: { 'task-a': { status: 'running' }, 'task-b': { status: 'running' } },
+      active: 2,
+      max: 2,
+    });
+    const cursorPath = join(runDir, 'coordinator.cursor');
+    fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, cursor: cursorPath, gatherSec: 120 });
+
+    handle = startSupervisor(['watch', '--once'], fx.env);
+    appendEvent(runDir, { seq: 1, taskId: 'task-a', from: 'running', to: 'completed', atMs: BASE_NOW_MS });
+    setTaskStatus(runDir, 'task-a', 'completed');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
+    assert.equal(handle.out(), '', 'the first event waits while task-b is still live');
+
+    appendEvent(runDir, { seq: 2, taskId: 'task-b', from: 'running', to: 'completed', atMs: BASE_NOW_MS + 40_000 });
+    setTaskStatus(runDir, 'task-b', 'completed');
+    const closed = await closeWithin(handle, 4_000);
+    handle = null;
+    assert.equal(closed.status, 0, closed.stderr);
+    assert.match(closed.stdout, /^EVENTS 2 {2}task-a task-b$/m, closed.stdout);
+    assert.equal((closed.stdout.match(/^now: /gm) ?? []).length, 1);
+  } finally {
+    if (handle) await stop(handle);
+    fx.cleanup();
+  }
+});
+
+test('a signal while waiting loses nothing and the next watch prints the event once', async () => {
   const fx = createFixture('delegate-watch-gather-signal-');
   let handle;
   try {
@@ -922,23 +896,21 @@ test('a signal during the gathering leaves the unprinted events unread and repla
     fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, cursor: cursorPath, gatherSec: 120 });
 
     handle = startSupervisor(['watch', '--once'], fx.env);
-    appendTransition(runDir, 1, 'task-a', 'running', 'completed');
+    appendEvent(runDir, { seq: 1, taskId: 'task-a', from: 'running', to: 'completed', atMs: BASE_NOW_MS });
     setTaskStatus(runDir, 'task-a', 'completed');
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
-    assert.equal(handle.out(), '', 'nothing was printed yet');
-    assert.equal(handle.child.exitCode, null, 'the watch is still gathering');
+    assert.equal(handle.out(), '', 'nothing was printed while waiting');
+    assert.equal(handle.child.exitCode, null, 'the watch is waiting');
 
-    // The kill lands after the event was gathered and before any print: the
-    // cursor must not have passed an event that was never printed.
     handle.child.kill('SIGTERM');
     await handle.closed;
     handle = null;
-    assert.equal(cursorSeqAt(cursorPath, runDir), 0, 'the cursor did not move over the unprinted event');
+    assert.equal(cursorSeqAt(cursorPath, runDir), 0, 'nothing was read or marked while waiting');
 
     fx.advance(122_000);
     const replay = runSupervisor(['watch', '--once'], fx.env);
     assert.equal(replay.status, 0, replay.stderr);
-    assert.equal((replay.stdout.match(/task-a {2}running -> completed/g) ?? []).length, 1, 'the event is printed once');
+    assert.equal((replay.stdout.match(/task-a {2}running -> completed/g) ?? []).length, 1, 'the event prints once');
     assert.equal(cursorSeqAt(cursorPath, runDir), 1);
   } finally {
     if (handle) await stop(handle);
@@ -946,8 +918,8 @@ test('a signal during the gathering leaves the unprinted events unread and repla
   }
 });
 
-test('a health event joins the gathering without ending it', async () => {
-  const fx = createFixture('delegate-watch-gather-health-');
+test('a reminder cancelled during the wait is not printed', async () => {
+  const fx = createFixture('delegate-watch-gather-reminder-');
   let handle;
   try {
     const runDir = writeRun(fx.root, {
@@ -956,43 +928,61 @@ test('a health event joins the gathering without ending it', async () => {
       max: 2,
     });
     const cursorPath = join(runDir, 'coordinator.cursor');
-    const callsFile = join(fx.root, 'health-calls.txt');
-    fx.writeConfig({
-      version: 'delegate-watch-config.v1',
-      run: runDir,
-      cursor: cursorPath,
-      gatherSec: 300,
-      health: `echo call >> ${JSON.stringify(callsFile)}; echo "watcher: failed tunnel"; exit 1`,
-    });
+    fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, cursor: cursorPath, gatherSec: 120 });
+    const created = runSupervisor(['remind', '--card', '713', '--at', '30s', '--text', 'owner check', '--json'], fx.env);
+    const reminderId = JSON.parse(created.stdout.trim().split('\n').pop()).id;
 
     handle = startSupervisor(['watch', '--once'], fx.env);
-    appendTransition(runDir, 1, 'task-a', 'running', 'completed');
+    appendEvent(runDir, { seq: 1, taskId: 'task-a', from: 'running', to: 'completed', atMs: BASE_NOW_MS });
     setTaskStatus(runDir, 'task-a', 'completed');
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 500));
-    assert.equal(handle.out(), '');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
+    fx.advance(40_000);
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
+    assert.equal(handle.out(), '', 'the due reminder is not read while waiting');
 
-    for (let call = 1; call <= 3; call += 1) {
-      fx.advance(62_000);
-      await waitFor(
-        () => existsSync(callsFile) && (readFileSync(callsFile, 'utf8').match(/call/g) ?? []).length >= call,
-        `health call ${call}`,
-      );
-    }
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 800));
-    assert.equal(handle.out(), '', 'the health event joins the gathering instead of ending it');
-    assert.equal(handle.child.exitCode, null);
-    assert.equal(cursorSeqAt(cursorPath, runDir), 0, 'persisted hook state never moves the run cursor');
-
-    fx.advance(120_000);
+    runSupervisor(['cancel-reminder', '--id', reminderId], fx.env);
+    fx.advance(82_000);
     const closed = await closeWithin(handle);
     handle = null;
     assert.equal(closed.status, 0, closed.stderr);
-    assert.equal((closed.stdout.match(/^EVENTS /gm) ?? []).length, 1, closed.stdout);
-    assert.match(closed.stdout, /^EVENTS 2\b/m, closed.stdout);
-    assert.match(closed.stdout, /task-a {2}running -> completed/);
-    assert.match(closed.stdout, /HEALTH {2}failed 3 times in a row/);
+    assert.match(closed.stdout, /^EVENTS 1 {2}task-a$/m, closed.stdout);
+    assert.doesNotMatch(closed.stdout, /REMINDER|owner check/);
+    assert.equal(cursorSeqAt(cursorPath, runDir), 1);
   } finally {
     if (handle) await stop(handle);
     fx.cleanup();
+  }
+});
+
+test('absent or zero gatherSec never waits for a task event window', async () => {
+  for (const gatherSec of [undefined, 0]) {
+    const fx = createFixture('delegate-watch-gather-off-');
+    let handle;
+    try {
+      const runDir = writeRun(fx.root, {
+        tasks: { 'task-a': { status: 'running' }, 'task-b': { status: 'running' } },
+        active: 2,
+        max: 2,
+      });
+      const cursorPath = join(runDir, 'coordinator.cursor');
+      fx.writeConfig({
+        version: 'delegate-watch-config.v1',
+        run: runDir,
+        cursor: cursorPath,
+        ...(gatherSec === undefined ? {} : { gatherSec }),
+      });
+
+      handle = startSupervisor(['watch', '--once'], fx.env);
+      appendEvent(runDir, { seq: 1, taskId: 'task-a', from: 'running', to: 'completed', atMs: BASE_NOW_MS });
+      setTaskStatus(runDir, 'task-a', 'completed');
+      const closed = await closeWithin(handle, 4_000);
+      handle = null;
+      assert.equal(closed.status, 0, closed.stderr);
+      assert.match(closed.stdout, /task-a {2}running -> completed/);
+      assert.equal(cursorSeqAt(cursorPath, runDir), 1);
+    } finally {
+      if (handle) await stop(handle);
+      fx.cleanup();
+    }
   }
 });

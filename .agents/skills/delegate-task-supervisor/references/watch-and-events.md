@@ -15,29 +15,31 @@ Read this when you run `watch` with an external source, use a linger window, or 
 the coordinator runs no caller loop and sets no caller timeout. The config
 holds `run` (a string or array; default the live run of the per-user seat),
 `cursor`, `external` (one or more `command` / `file:<path>` sources),
-`runningCards`, `idleMin`, `gatherSec` (default `0`), and the optional command
-hooks `health`, `after`, and
+`runningCards`, `idleMin`, `gatherSec` (default `0`), and the optional command hooks `health`, `after`, and
 `work`. Explicit options still win over the file. In that configured text mode a
 batch prints `EVENTS <n>` with its task and external ids, every event complete
 (an external comment is never cut), a finished task's verdict, merge-blocking
 lines, and report path, a `!!!` failed card hook, and one closing `now:` line.
 
-**Gathering a batch (`gatherSec`).** `gatherSec` (seconds, default `0`) batches
-events that arrive close together into one printed batch and one coordinator
-wake-up. Zero is the immediate batch above: a `--once` watch that printed a batch
-ends at once. With a value such as `120`, the first ordinary event — a task
-transition (completed, failed, timeout), a stall notice, a reminder, or an idle
-work list — opens a gathering whose window runs from that event; everything
-collected inside the window is added and printed together once, complete, with
-one `EVENTS` header, one closing `now:` line, and one `after` run. A health event
-joins the gathering without ending it. An external event from the board (a line
-from the configured external source) ends the gathering at once and prints
-everything gathered so far with it. When every watched run has ended, or no
-task is running, stopped, held, or queued is left, the gathering ends at once
-because nothing else can come. Nothing is printed and the cursor advances over
-nothing while a gathering is held: a watch ended by a signal or a crash before
-the window ends leaves the gathered events unread, and the next watch prints
-them once. The timeout re-arms instead of cutting the window short.
+**Gathering a batch (`gatherSec`).** `gatherSec` (a JSON number from `0` to
+`3600`, default `0`) batches events that arrive close together instead of waking
+`watch --once` once per event. Before each cycle the watch makes a side-effect-free
+look at the journals: an actionable task event after the cursor is not printed
+yet, and the watch waits until that event's time plus `gatherSec`, then runs the
+one ordinary cycle that prints everything that arrived in between as one batch
+(one `EVENTS` header, one `now:` line, one `after` run). Nothing is read, held,
+or marked while waiting: the cursor, reminders, hooks, and the manifest snapshot
+are touched only by that cycle. The wait ends at once — and the cycle runs with
+`forceExternal` — when any new line stands in an external source, at every D49
+level, so a person's comment joins the same print. It also ends at once, without
+`forceExternal`, when a queued health alert is waiting, or when a fresh manifest
+look (read before the journal look) finds no task running, queued, or held in
+any watched run (an unreadable manifest keeps waiting). A trigger other than a
+task event (reminder, idle work, health, external line) prints as it always did
+and opens no wait, `--once --timeout-sec` re-arms instead of cutting the wait
+short, and `gatherSec` absent or `0` never looks at all. A crash between the
+printed line and the cursor write is not exactly-once: the cursor advances only
+after the flush, so that boundary replays the batch (at-least-once).
 
 The hooks are the machine's own commands: `health` runs on every quiet minute
 and three consecutive failures become one event (an unchanged failure never
