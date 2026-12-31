@@ -175,6 +175,38 @@ end after a local refusal therefore left every press on every client answered
 `busy` for a minute after a single failed one. The packet costs nothing when the
 route is already gone, and a Client sends it at most once per session.
 
+### Leaving a session
+
+Every session exit settles the state before cleanup. `DictationCubit.abort()` is
+synchronous and keeps the composer text: it bumps the take token, cancels the
+stop timer, clears session flags, resets the meter range, smoother, throttle,
+and notifier, emits idle (`discardText: false`, `awaitingSend: false`, no
+error), resolves `stopAndWait`/`sendWhenSettled` as
+not-sent, and runs cleanup behind the call (cancel/close transport, cancel audio
+subscription); recorder release is queued through the recorder gate and never
+waits the state. `cancel()` is the same exit with `discardText: true`; red Stop
+emits `finalizing` synchronously and returns, keeping its wait for the last words
+and its 75 s pre-ready / 240 s stop bounds. Its physical stop, recorder drain
+(`drainTimeout`, 800 ms), and daemon `stop` run behind that state; socket close
+and subscription cancellation remain bounded by `cleanupTimeout` (2 s).
+
+The take token invalidates late answers of an old take: daemon events, stop
+timers, resolver/transport replies, and recorder callbacks check the token (or
+transport/event generation) and never emit, reset, or close a newer take. One
+recorder is shared across takes and owned by `DictationRecorderGate`
+(`client/lib/features/dictation/domain/dictation_recorder_gate.dart`). The gate
+serializes every open, stop,
+and dispose through their real platform completion; a timed-out UI wait never
+marks a physical operation finished. An abandoned opening stops the recorder as
+soon as it resolves and before the newest present take may open; a take
+abandoned while waiting never opens. Waiting for the gate and opening native
+capture after permission each have a 2 s `openingTimeout`; waiting for an OS
+permission answer does not count. Past the limit the take ends idle with `microphone_error`,
+never shows `listening`, never sends Agent `start`, and the gate still stops the
+recorder when the opening finally resolves. A stop requested while opening is
+queued after the open, so its flushed frames are kept and the recorder really
+stops before the next take opens.
+
 ## Batch and streaming
 
 `DeepgramSttEngine` is a single-press adapter, not yet a selectable source.
@@ -830,8 +862,10 @@ visible and stops when the session ends, the widget disposes, `TickerMode` is
 disabled, `progress` is `0` (it restarts above `0`), or reduced motion is on.
 Loudness is published on `DictationCubit.levelNotifier`, never in
 `DictationState` equality: two identical loud chunks used to produce an equal
-state, Bloc suppressed the emission, and the bars froze. The publish throttle
-resets with each take so a new session's first chunk is never skipped.
+state, Bloc suppressed the emission, and the bars froze. The adaptive range,
+smoother, publish throttle, and notifier reset at every take start and at every
+take exit (`stop`, `abort`, `cancel`, `reset`, `close`), so a new session's
+first chunk is never skipped and an old take's level never shows in a new one.
 
 Bars follow the approved design (`gen.py` `bars()`): a 30 px strip of 6.2 px
 slots travelling at 11 slots per second, each bar born as a 3 px tick, growing
