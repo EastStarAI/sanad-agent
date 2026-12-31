@@ -81,7 +81,7 @@ class _FakePlayer implements ReadAloudPlayer {
   bool missingNativeLibrary = false;
 
   @override
-  bool push(Uint8List pcm, int sampleRate) {
+  Future<bool> push(Uint8List pcm, int sampleRate) async {
     if (missingNativeLibrary) throw ArgumentError('Failed to load dynamic library');
     played.add(pcm[0]);
     silent = false;
@@ -90,22 +90,33 @@ class _FakePlayer implements ReadAloudPlayer {
 
   @override
   void stop() => silent = true;
+
+  @override
+  void supersede() {}
 }
 
-/// Records session calls and lets a test raise an interruption.
+/// Records session calls; [activate] futures are completed by hand.
 class _FakeSession implements ReadAloudAudioSession {
   _FakeSession({this.order});
 
   final List<String>? order;
   final _interruptions = StreamController<void>.broadcast();
+  final _pending = <Completer<bool>>[];
   var activations = 0;
   var deactivations = 0;
 
   @override
-  Future<void> activate() async {
+  Future<bool> activate() {
     activations++;
     order?.add('activate');
+    final completer = Completer<bool>();
+    _pending.add(completer);
+    return completer.future;
   }
+
+  void grant(int index) => _pending[index].complete(true);
+
+  void deny(int index) => _pending[index].complete(false);
 
   @override
   Future<void> deactivate() async {
@@ -727,17 +738,107 @@ void main() {
     ]);
   });
 
-  test('the phone session is applied after the stream opens and released on stop', () {
+  test('first PCM waits for setup granted after open; stop releases exactly once', () async {
     final backend = _BackendStream();
     final phone = _FakeSession(order: backend.order);
     final player = ReadAloudPlayer(createStream: () => backend, session: phone);
-    final pcm = Uint8List(200);
-    expect(player.push(pcm, 24000), isTrue);
+    final pushed = player.push(Uint8List(200), 24000);
+    expect(backend.order, ['init', 'activate'], reason: 'nothing is pushed while setup is pending');
+    phone.grant(0);
+    expect(await pushed, isTrue);
     expect(backend.order, ['init', 'activate', 'push']);
     player.stop();
     expect(backend.order, ['init', 'activate', 'push', 'uninit', 'deactivate']);
     player.stop();
     expect(phone.deactivations, 1);
+  });
+
+  test('stop during setup: the late grant is released and nothing plays', () async {
+    final backend = _BackendStream();
+    final phone = _FakeSession(order: backend.order);
+    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
+    final pushed = player.push(Uint8List(200), 24000);
+    player.stop();
+    phone.grant(0);
+    expect(await pushed, isFalse);
+    expect(phone.deactivations, 1);
+    expect(backend.order, isNot(contains('push')));
+  });
+
+  test('stop during setup, then another owner takes the session: no release', () async {
+    final backend = _BackendStream();
+    final phone = _FakeSession(order: backend.order);
+    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
+    final pushed = player.push(Uint8List(200), 24000);
+    player.stop();
+    player.supersede();
+    phone.grant(0);
+    expect(await pushed, isFalse);
+    expect(phone.deactivations, 0, reason: 'a late release must not undo the new owner');
+    expect(backend.order, isNot(contains('push')));
+  });
+
+  test('sentence two on an open stream does not reacquire; resume after stop does', () async {
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
+    final first = player.push(Uint8List(200), 24000);
+    phone.grant(0);
+    expect(await first, isTrue);
+    expect(await player.push(Uint8List(200), 24000), isTrue);
+    expect(phone.activations, 1);
+    player.stop();
+    final resumed = player.push(Uint8List(200), 24000);
+    expect(phone.activations, 2);
+    expect(backend.order.where((entry) => entry == 'push'), hasLength(2), reason: 'resume waits for its own grant');
+    phone.grant(1);
+    expect(await resumed, isTrue);
+  });
+
+  testWidgets('an interruption during setup pauses and the late grant plays nothing', (tester) async {
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    session = phone;
+    realPlayer = ReadAloudPlayer(createStream: () => backend, session: phone);
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    expect(phone.activations, 1);
+    expect(backend.order, isNot(contains('push')));
+
+    phone.interrupt();
+    await tester.idle();
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading');
+    phone.grant(0);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 5));
+    expect(tooltip(tester), 'Resume reading');
+    expect(backend.order, isNot(contains('push')));
+    expect(phone.deactivations, 1, reason: 'the cancelled setup releases what it got, once');
+  });
+
+  testWidgets('denied focus is the normal playback failure and nothing plays', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    session = phone;
+    realPlayer = ReadAloudPlayer(createStream: () => backend, session: phone);
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    phone.deny(0);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+    expect(shown, ['Reading aloud failed.']);
+    expect(backend.order, isNot(contains('push')));
+    expect(phone.deactivations, 0);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('an interruption pauses at the sentence and never resumes by itself', (tester) async {
@@ -747,7 +848,6 @@ void main() {
     await tap(tester);
     agent.sentence(0);
     await settle(tester);
-    expect(phone.activations, greaterThan(0));
     expect(tooltip(tester), 'Pause reading');
 
     phone.interrupt();

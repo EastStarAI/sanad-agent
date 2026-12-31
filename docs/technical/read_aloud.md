@@ -48,22 +48,29 @@ which would keep a shorter tail silent after an underrun. Pause silences the out
 at once and cancels both requests; resume asks for the same sentence again.
 
 On phones only (`PhoneReadAloudSession`, `audio_session`), the reading holds
-the spoken-audio session: iOS `Playback` category (heard with the silent
-switch on) with `spokenAudio` mode, Android speech attributes with transient
-audio focus. `mp_audio_stream` uses miniaudio with its default context
-configuration, which sets iOS `PlayAndRecord` + `DefaultToSpeaker` and
-activates the session every time it opens, so that category would win over
-any configuration made beforehand. The player therefore applies the phone
-session right after the stream opens — the last category/focus writer before
-the first samples are pushed — and the cubit applies it again at each
-sentence start. Closing the output (pause, stop, end, failure, leaving)
-deactivates the session/abandons focus so other apps sound again; a voice
-call or dictation reconfigures its own session when it starts, as before.
-An interruption (a call, another app taking focus) pauses the reading at the
-present sentence exactly like the user's pause and never resumes it by
-itself when the interruption ends. Desktop and web never touch the session.
-Only a real iPhone/Android can prove the silent-switch audibility, the
-focus/interruption behavior, and the speaker route.
+the spoken-audio session: iOS `Playback` category (required for the
+`spokenAudio` mode; Apple's category table lists neither `Playback` nor
+`PlayAndRecord` as silenced by Ring/Silent) with `spokenAudio` mode, Android
+speech attributes with transient audio focus. `mp_audio_stream` uses
+miniaudio with its default context configuration, which sets iOS
+`PlayAndRecord` + `DefaultToSpeaker` and activates the session every time it
+opens, so that category would win over any configuration made beforehand,
+and `spokenAudio` cannot be used with it. One player-owned, generation-
+stamped session lifetime therefore opens the stream empty, awaits the
+post-open configuration and focus before the first PCM is queued (denied
+focus is the normal playback failure), and does not reacquire for a second
+sentence on the already-open stream. Pause, stop, or an interruption during
+that setup cancels the generation: the late continuation releases only what
+it acquired, exactly once, and plays nothing — and never releases after a
+voice call or dictation has taken the session (the scope supersedes the
+player when a call starts). Closing the output (pause, stop, end, failure,
+leaving) deactivates the session/abandons focus so other apps sound again;
+a voice call or dictation reconfigures its own session when it starts, as
+before. An interruption (a call, another app taking focus) pauses the
+reading at the present sentence exactly like the user's pause and never
+resumes it by itself when the interruption ends. Desktop and web never touch
+the session. Only a real iPhone/Android can prove the category/focus
+behavior, interruption delivery, and the speaker route.
 
 ## Highlight
 

@@ -113,7 +113,12 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
         // Release the output and disable admission before the call opens it, not on the next frame.
         BlocListener<VoiceStreamCubit, VoiceStreamState>(
           listenWhen: (previous, state) => previous.isSessionActive != state.isSessionActive,
-          listener: (_, _) => _syncAvailability(),
+          listener: (_, state) {
+            // The call is about to own the session: pending read-aloud setup
+            // must cancel and never release over it (see player generation).
+            if (state.isSessionActive) _cubit.supersedeSession();
+            _syncAvailability();
+          },
         ),
       ],
       child: widget.child,
