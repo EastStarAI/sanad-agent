@@ -452,7 +452,7 @@ void main() {
         'base_url': 'https://gateway.example.invalid/v1/',
         // A new origin cannot carry the stored key silently; the editor saves
         // the address and the replacement key together.
-        'api_key': 'sk-replacement-key-0002',
+        'api_key': 'plain-words-0002',
       });
       final updated = Map<String, dynamic>.from(
         h.payloadOf(changed)['instance'] as Map,
