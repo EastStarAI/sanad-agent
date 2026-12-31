@@ -155,6 +155,8 @@ class ModelsChangeKeys {
   static const Key serperKeyField = Key('models_change_serper_key_field');
   static const Key serperKeyEye = Key('models_change_serper_key_eye');
   static const Key serperKeySave = Key('models_change_serper_key_save');
+  static Key searchSerperConnection(String id) =>
+      Key('models_change_search_serper_$id');
   static const Key sanadBack = Key('models_sanad_back');
   static const Key sanadConfirmDelete = Key('models_sanad_confirm_delete');
 

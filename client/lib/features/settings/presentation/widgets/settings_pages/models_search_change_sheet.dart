@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'models_change_shell.dart';
@@ -14,11 +15,12 @@ Future<bool> showSearchChangeSheet(
   BuildContext context, {
   required DeviceConfig device,
   required DeviceSettingsClient client,
+  List<ProviderPageProviderDto> providers = const [],
 }) async {
   final changed = await showModelsChangeSurface<bool>(
     context,
     kind: 'search',
-    builder: (sheetContext, isSheet) => _SearchChangeSheet(device: device, client: client, isSheet: isSheet),
+    builder: (sheetContext, isSheet) => _SearchChangeSheet(device: device, client: client, isSheet: isSheet, providers: providers),
   );
   return changed ?? false;
 }
@@ -28,11 +30,16 @@ class _SearchChangeSheet extends StatefulWidget {
     required this.device,
     required this.client,
     required this.isSheet,
+    required this.providers,
   });
 
   final DeviceConfig device;
   final DeviceSettingsClient client;
   final bool isSheet;
+
+  /// Plan 746d: the Serper connections the page already read; one row per
+  /// connection replaces the legacy raw-key row while a connection exists.
+  final List<ProviderPageProviderDto> providers;
 
   @override
   State<_SearchChangeSheet> createState() => _SearchChangeSheetState();
@@ -266,29 +273,40 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
                 trailing: ddgSelected ? const ModelsChangeCheckMark() : null,
                 onTap: _saving ? null : () => unawaited(_choose('ddg')),
               ),
-              ModelsChangeRow(
-                key: ModelsChangeKeys.searchOptionSerper,
-                title: l10n.deviceSearchSerper,
-                subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
-                selected: serperSelected,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (serperSelected) ...[
-                      const ModelsChangeCheckMark(),
-                      if (!hasKey) const SizedBox(width: 8),
+              if (widget.providers.isNotEmpty)
+                for (final provider in widget.providers)
+                  ModelsChangeRow(
+                    key: ModelsChangeKeys.searchSerperConnection(provider.id),
+                    title: provider.name,
+                    subtitle: serperSelected ? l10n.modelsChangeUsedNow : l10n.modelsChangeSearchSerperHasKey,
+                    selected: serperSelected,
+                    trailing: serperSelected ? const ModelsChangeCheckMark() : null,
+                    onTap: _saving ? null : () => unawaited(_choose('serper')),
+                  )
+              else
+                ModelsChangeRow(
+                  key: ModelsChangeKeys.searchOptionSerper,
+                  title: l10n.deviceSearchSerper,
+                  subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
+                  selected: serperSelected,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (serperSelected) ...[
+                        const ModelsChangeCheckMark(),
+                        if (!hasKey) const SizedBox(width: 8),
+                      ],
+                      if (!hasKey)
+                        ModelsChangeActionButton(
+                          key: ModelsChangeKeys.serperAddKey,
+                          label: l10n.modelsChangeSearchAddKey,
+                          onPressed: settings.serperKeyManagedExternally ? null : _toggleKeyEntry,
+                        ),
                     ],
-                    if (!hasKey)
-                      ModelsChangeActionButton(
-                        key: ModelsChangeKeys.serperAddKey,
-                        label: l10n.modelsChangeSearchAddKey,
-                        onPressed: settings.serperKeyManagedExternally ? null : _toggleKeyEntry,
-                      ),
-                  ],
+                  ),
+                  onTap: _saving ? null : () => unawaited(_choose('serper')),
                 ),
-                onTap: _saving ? null : () => unawaited(_choose('serper')),
-              ),
-              if (_keyEntryOpen) _keyEditor(l10n, settings),
+              if (_keyEntryOpen && widget.providers.isEmpty) _keyEditor(l10n, settings),
             ],
           ),
         ],

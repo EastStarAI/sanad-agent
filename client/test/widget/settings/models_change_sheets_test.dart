@@ -1507,6 +1507,51 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
     });
 
+    testWidgets('a Serper connection is offered as the connection and saves Serper', (
+      tester,
+    ) async {
+      final settings = FakeModelsSettings();
+      final page = pageJson(searchProvider: 'ddg');
+      page['providers'] = [
+        ...(page['providers'] as List),
+        providerJson(
+          id: 'serper-1',
+          name: 'Serper',
+          templateId: 'serper',
+          place: 'cloud',
+          state: 'ready',
+          abilities: const [
+            {
+              'ability': 'search',
+              'enabled': true,
+              'executable': true,
+              'wire': 'serper_search',
+            },
+          ],
+        ),
+      ];
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: page),
+        settings: settings,
+      );
+      await _openSearch(tester);
+
+      final row = find.byKey(ModelsChangeKeys.searchSerperConnection('serper-1'));
+      expect(row, findsOneWidget);
+      expect(find.descendant(of: row, matching: find.text('Serper')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsNothing);
+
+      await tester.tap(row);
+      await _frames(tester);
+
+      expect(settings.updates, [
+        {'web_search_provider': 'serper'},
+      ]);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+    });
+
     testWidgets('Serper key entry is hidden, eye toggles it, saved key is not read back', (tester) async {
       final settings = FakeModelsSettings();
       await pumpModelsPage(
