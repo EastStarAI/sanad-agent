@@ -22,7 +22,7 @@ String readAloudSourcePath(String sanadHome) =>
 
 /// One stored choice: the local voice, or a connection with model and voice.
 class ReadAloudChoice {
-  const ReadAloudChoice.local() : providerId = null, model = null, voice = null;
+  const ReadAloudChoice.local({this.voice}) : providerId = null, model = null;
 
   const ReadAloudChoice.cloud({
     required String this.providerId,
@@ -33,7 +33,8 @@ class ReadAloudChoice {
   final String? providerId;
   final String? model;
 
-  /// Provider voice id of the chosen connection; null for the local voice.
+  /// Provider voice id of the chosen connection, or the chosen local voice
+  /// (`male` / `female`) when one was recorded; null for the unspoken default.
   final String? voice;
 
   bool get isCloud => providerId != null;
@@ -69,7 +70,13 @@ class ReadAloudSourceStore {
       final decoded = jsonDecode(File(path).readAsStringSync());
       if (decoded is! Map) return const ReadAloudSourceState.invalid();
       if (decoded['source'] == 'local') {
-        return const ReadAloudSourceState(ReadAloudChoice.local());
+        final voice = decoded['voice'];
+        if (voice != null && voice != 'male' && voice != 'female') {
+          return const ReadAloudSourceState.invalid();
+        }
+        return ReadAloudSourceState(
+          ReadAloudChoice.local(voice: voice as String?),
+        );
       }
       final providerId = decoded['provider_id'];
       final model = decoded['model'];
@@ -111,7 +118,8 @@ class ReadAloudSourceStore {
             'provider_id': choice.providerId,
             'model': choice.model,
             'voice': choice.voice,
-          },
+          } else if (choice.voice != null)
+            'voice': choice.voice,
         }),
         flush: true,
       );

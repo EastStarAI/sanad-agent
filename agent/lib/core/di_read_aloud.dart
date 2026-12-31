@@ -2,13 +2,17 @@ import 'package:get_it/get_it.dart';
 
 import '../infrastructure/stt/cloud_provider_directory.dart';
 import '../infrastructure/tts/egyptian_tts_worker.dart';
+import '../infrastructure/tts/read_aloud_sample_cache.dart';
 import '../infrastructure/tts/read_aloud_source.dart';
 import '../infrastructure/tts/tts_egyptian_config.dart';
 import '../infrastructure/tts/tts_voice_catalog.dart';
+import '../infrastructure/tts/tts_voice_store.dart';
 import '../interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
+import '../interfaces/platforms/sanad_gateway/handlers/read_aloud_voice_command_handler.dart';
 import '../interfaces/runtime/read_aloud_session_owner.dart';
 import 'config.dart';
 import 'constants.dart';
+import 'provider_runtime/provider_instance.dart';
 import 'provider_runtime/provider_instance_repository.dart';
 import 'provider_runtime/secret_store.dart';
 
@@ -46,17 +50,37 @@ void registerReadAloudServices(GetIt getIt) {
   getIt.registerLazySingleton<ReadAloudSourceStore>(
     () => ReadAloudSourceStore(sanadHome: getSanadHome()),
   );
-  getIt.registerLazySingleton<ReadAloudCommandHandler>(
-    () => ReadAloudCommandHandler(
-      sessions: ReadAloudSessionOwner(
-        // The stored default names the engine for each sentence; with no
-        // choice it stays the local Egyptian voice, installed or not.
-        engine: () => readAloudEngineFor(
-          state: getIt<ReadAloudSourceStore>().readState(),
-          local: getIt<EgyptianTtsWorker>(),
-          providers: readAloudCloudProviders(getIt),
-        ),
+  getIt.registerLazySingleton<ReadAloudSessionOwner>(
+    () => ReadAloudSessionOwner(
+      // The stored default names the engine for each sentence; with no
+      // choice it stays the local Egyptian voice, installed or not.
+      engine: () => readAloudEngineFor(
+        state: getIt<ReadAloudSourceStore>().readState(),
+        local: getIt<EgyptianTtsWorker>(),
+        providers: readAloudCloudProviders(getIt),
       ),
+    ),
+  );
+  getIt.registerLazySingleton<ReadAloudCommandHandler>(
+    () => ReadAloudCommandHandler(sessions: getIt<ReadAloudSessionOwner>()),
+  );
+  getIt.registerLazySingleton<TtsVoiceStore>(
+    () => TtsVoiceStore(sanadHome: getSanadHome()),
+  );
+  getIt.registerLazySingleton<ReadAloudVoiceCommandHandler>(
+    () => ReadAloudVoiceCommandHandler(
+      source: getIt<ReadAloudSourceStore>(),
+      sessions: getIt<ReadAloudSessionOwner>(),
+      localInstalled: () =>
+          getIt.isRegistered<EgyptianTtsWorker>() &&
+          getIt<EgyptianTtsWorker>().isInstalled,
+      localEngine: () => getIt<EgyptianTtsWorker>(),
+      instances: () => getIt.isRegistered<ProviderInstanceRepository>()
+          ? getIt<ProviderInstanceRepository>().findAll()
+          : const <ProviderInstance>[],
+      providers: readAloudCloudProviders(getIt),
+      voiceStore: getIt<TtsVoiceStore>(),
+      sampleCache: ReadAloudSampleCache(sanadHome: getSanadHome()),
     ),
   );
 }

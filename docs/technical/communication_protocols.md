@@ -356,6 +356,13 @@ button or send these commands. The “read aloud from the phone” card must:
 - Preserve hosted `speak`/`cancel` arrival order.
 - Cancel only the originating Client’s work when its hosted connection disconnects.
 
+Task 1384 adds the voice-list, choice, sample and package commands below. They travel on the same
+explicit-device command envelope (`device_command` / `execute_command`) as every other device command
+and are routed by the Agent on both the local and the cloud connection, with no Gateway change. A Client
+still shows read-aloud only when `capabilities.read_aloud` is true. Every refusal of these commands is
+an `error` event with the request's `request_id`, a typed `code` and a message; one typed code is used
+for an unknown field type or a missing required field (`invalid_request`).
+
 - **Command: `read_aloud.speak`** (Client → Agent)
   - Speaks one sentence: `{"request_id": "uuid", "text": "...", "voice": "male"|"female"}`. `text` has
     at most 2000 characters (UTF-16 code units).
@@ -380,6 +387,51 @@ button or send these commands. The “read aloud from the phone” card must:
 - Every event has `delivery.scope = origin`, so another Client never receives it. Disconnecting
   cancels that local socket’s requests without sending a terminal event to the closed socket.
 - An older Agent ignores the commands and sends no answer.
+
+**Voice list, choice, sample and package (Task 1384):**
+
+- **Command: `read_aloud.options`**
+  - `{"request_id"}`. Answers `read_aloud.options_result` — `local_models`: one row (`id:
+    "eghelper"`, `name`, `version`, `target`, `installed`, `hosted`, `download_bytes`,
+    `installed_bytes`, `voices`: `[{id, name, language, gender}]`) — and `providers`: every stored
+    connection whose template has a cloud voice binding, as `{provider_id, name, template_id, ready,
+    reason?, models: [{id, name}], voice_count}`, with `reason: "missing_key"` when not ready. Disk
+    and provider-runtime reads only; no network.
+- **Command: `read_aloud.voices`**
+  - `{"request_id", "provider_id", "model"}`; `provider_id` is `"local"` or a connection UUID.
+    Answers `read_aloud.voices_result` `{request_id, voices: [{id, name, language, gender?}]}`;
+    `language` is the primary listed language and `gender` is present only when the source states it.
+    Refusals: `invalid_request`, `provider_not_found`, `unsupported_provider`, `unknown_model`.
+- **Command: `read_aloud.select`**
+  - `{"request_id", "provider_id", "model", "voice"}`. Validates the connection, binding, model and
+    voice, writes the stored choice, and answers `read_aloud.state` `{request_id, source, provider_id,
+    provider_name?, template_id?, provider_kind?, place, model, model_name?, voice, voice_name?,
+    ready, reason?}`. `source` is `local` (with `provider_kind: "sanad"`, `place: "inside_sanad"`,
+    `model: "eghelper"` and `voice: "male"|"female"`) or `cloud` (`place: "cloud"`). `ready` is false
+    with `reason` one of `invalid_choice`, `not_installed`, `provider_missing`,
+    `unsupported_provider`, `unknown_model`, `unknown_voice`, `missing_key`. Refusals:
+    `invalid_request`, `provider_not_found`, `unsupported_provider`, `unknown_model`,
+    `unknown_voice`.
+- **Command: `read_aloud.sample`**
+  - `{"request_id", "provider_id", "model", "voice", "language"}` with `language` `"ar"` or
+    `"en"`. Speaks one fixed short sentence of that interface language with the given voice through
+    the same session owner as a reading, and emits the same `read_aloud.audio`, `read_aloud.done` and
+    `read_aloud.error` events with the command's `request_id`; the stored choice is never changed.
+    Cloud samples are cached on disk under Sanad Home (small cap, oldest removed; key = provider
+    template + model + voice + sentence version), so a second hearing makes no provider request and
+    one press makes at most one paid request. Refusals: `invalid_request`, `unsupported_language`,
+    `provider_not_found`, `unsupported_provider`, `unknown_model`, `unknown_voice`; voice failures
+    (`missing_key`, `limit`, `failed`) arrive as `read_aloud.error`.
+- **Command: `read_aloud.package`**
+  - `{"request_id", "action": "install"|"cancel"|"delete"}`. Answers `read_aloud.package_status`
+    `{request_id, package_id, target, version, hosted, installed, installing, download_bytes,
+    installed_bytes}`. An install also emits coalesced `read_aloud.package_progress`
+    `{request_id, package_id, target, received_bytes, total_bytes, phase, bytes_per_second}` events
+    with `phase` one of `downloading`, `verifying`, `extracting`, `activating`. A target without a
+    pinned package refuses `install` with `not_hosted`; a device with no catalog row refuses every
+    action with `unsupported_platform`; another change running refuses `delete` with `busy`; a failed
+    install answers `error` with the store's code before its terminal status, and a requested cancel
+    is not an error. One install runs at a time and a repeated install joins it.
 
 
 #### C. Reverse Tool Result

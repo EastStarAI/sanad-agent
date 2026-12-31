@@ -6,6 +6,7 @@ import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'sanad_protocol_bridge.dart';
 import 'delivery_presence_controller.dart';
 import 'handlers/read_aloud_command_handler.dart';
+import 'handlers/read_aloud_voice_command_handler.dart';
 import 'protocol/authenticated_command_origin.dart';
 import 'protocol/canonical_events.dart';
 import '../../notifications/notification_policy_constants.dart';
@@ -40,6 +41,12 @@ mixin SanadGatewayBehavior {
   ReadAloudCommandHandler? get readAloud =>
       getIt.isRegistered<ReadAloudCommandHandler>()
       ? getIt<ReadAloudCommandHandler>()
+      : null;
+
+  /// The daemon's read-aloud voice list, choice, sample and package entry.
+  ReadAloudVoiceCommandHandler? get readAloudVoice =>
+      getIt.isRegistered<ReadAloudVoiceCommandHandler>()
+      ? getIt<ReadAloudVoiceCommandHandler>()
       : null;
 
   Logger get logger;
@@ -221,6 +228,19 @@ mixin SanadGatewayBehavior {
     if (readAloud != null &&
         ReadAloudCommandHandler.commands.contains(commandName)) {
       readAloud.handle(
+        command: commandName,
+        payload: payload,
+        client:
+            localClient ??
+            (instanceId: origin.clientInstanceId?.toLowerCase()),
+        emitEnvelope: onResponse,
+      );
+      return true;
+    }
+    final readAloudVoice = this.readAloudVoice;
+    if (readAloudVoice != null &&
+        ReadAloudVoiceCommandHandler.commands.contains(commandName)) {
+      readAloudVoice.handle(
         command: commandName,
         payload: payload,
         client:

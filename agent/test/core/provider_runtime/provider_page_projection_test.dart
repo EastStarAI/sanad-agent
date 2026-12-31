@@ -597,4 +597,55 @@ void main() {
     expect(deepgramTask['provider_instance_id'], deepgram.id);
     expect(deepgramTask['provider_name'], 'Deepgram');
   });
+
+  test('the read_aloud task reports the chosen voice, model, provider and readiness', () {
+    final gemini = _create(repo, instances, templateId: 'gemini', name: 'Gemini');
+    Map<String, dynamic> readAloudTask(Map<String, dynamic> snapshot) {
+      final page = ProviderPageProjection(
+        repository: repo,
+        abilities: abilities,
+        readAloudSnapshot: snapshot,
+      ).build();
+      return (page['tasks'] as List).singleWhere(
+        (task) => task['ability'] == 'read_aloud',
+      ) as Map<String, dynamic>;
+    }
+
+    final cloud = readAloudTask({
+      'source': 'cloud',
+      'provider_id': gemini.id,
+      'provider_name': 'Gemini',
+      'place': 'cloud',
+      'model': 'gemini-3.8-flash-lite-tts',
+      'model_name': 'Gemini 3.8 Flash-Lite TTS',
+      'voice': 'Kore',
+      'voice_name': 'Kore',
+      'ready': true,
+    });
+    expect(cloud['state'], 'chosen');
+    expect(cloud['executable'], isTrue);
+    expect(cloud['provider_instance_id'], gemini.id);
+    expect(cloud['provider_name'], 'Gemini');
+    expect(cloud['model'], 'gemini-3.8-flash-lite-tts');
+    expect(cloud['voice'], 'Kore');
+    expect(cloud['ready'], isTrue);
+
+    final local = readAloudTask({
+      'source': 'local',
+      'provider_kind': 'sanad',
+      'place': 'inside_sanad',
+      'model': 'eghelper',
+      'model_name': 'Egyptian Arabic',
+      'voice': 'female',
+      'ready': false,
+      'reason': 'not_installed',
+    });
+    expect(local['state'], 'not_ready');
+    expect(local['executable'], isTrue);
+    expect(local['provider_kind'], 'sanad');
+    expect(local['place'], 'inside_sanad');
+    expect(local['voice'], 'female');
+    expect(local['ready'], isFalse);
+    expect(local['reason'], 'not_installed');
+  });
 }

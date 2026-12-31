@@ -11,6 +11,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 
 import '../sanad_protocol_bridge.dart';
 import 'provider_page_dictation_reader.dart';
+import 'provider_page_read_aloud_reader.dart';
 
 /// `provider.instances.list`: the legacy instance list, plus the Models and
 /// Providers page only when the caller opts in with `include_page: true`.
@@ -91,6 +92,7 @@ class ProviderInstancesListCommandHandler {
       abilities: _abilities,
       config: _config,
       dictationSnapshot: readDictationSettingsSnapshot(),
+      readAloudSnapshot: readReadAloudSettingsSnapshot(),
       instances: instances,
       abilityStates: statesById,
       accountIdentities: accountIdentities,

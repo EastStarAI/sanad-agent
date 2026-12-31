@@ -152,6 +152,41 @@ void main() {
     expect((await staying.next())['event'], 'read_aloud.done');
     await staying.close();
   });
+
+  // Task 1384: the voice list commands answer over the same local envelope.
+  test('the voice list commands answer their sender and keep the choice', () async {
+    final client = await _Client.connect(port);
+    client.send('read_aloud.options', {'request_id': 'o1'});
+    final options = await client.next();
+    expect(options['event'], 'read_aloud.options_result');
+    expect(options['request_id'], 'o1');
+    expect(options['delivery'], {'scope': 'origin', 'request_id': 'o1'});
+    expect((options['payload'] as Map)['local_models'], hasLength(1));
+
+    client.send('read_aloud.select', {
+      'request_id': 's1',
+      'provider_id': 'local',
+      'model': 'eghelper',
+      'voice': 'male',
+    });
+    final selected = await client.next();
+    expect(selected['event'], 'read_aloud.state');
+    expect((selected['payload'] as Map)['source'], 'local');
+    expect((selected['payload'] as Map)['voice'], 'male');
+    expect((selected['payload'] as Map)['ready'], isFalse);
+
+    client.send('read_aloud.sample', {
+      'request_id': 'p1',
+      'provider_id': 'local',
+      'model': 'eghelper',
+      'voice': 'male',
+      'language': 'ar',
+    });
+    final failed = await client.next();
+    expect(failed['event'], 'read_aloud.error');
+    expect(failed['payload'], {'request_id': 'p1', 'code': 'not_installed'});
+    await client.close();
+  });
 }
 
 extension on FakeTtsEngine {

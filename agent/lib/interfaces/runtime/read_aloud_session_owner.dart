@@ -36,13 +36,17 @@ typedef ReadAloudEmit =
     Future<void> Function(String event, Map<String, dynamic> payload);
 
 class _Request {
-  _Request(this.client, this.requestId, this.text, this.voice, this.emit);
+  _Request(this.client, this.requestId, this.text, this.voice, this.emit,
+      {this.engine});
 
   final Object client;
   final String requestId;
   final String text;
   final TtsVoice? voice;
   final ReadAloudEmit emit;
+
+  /// One request's own engine, or null to resolve the stored choice's engine.
+  final TtsEngine? engine;
 
   final BytesBuilder sound = BytesBuilder(copy: false);
   Timer? flush;
@@ -76,9 +80,17 @@ class ReadAloudSessionOwner {
     required String text,
     required TtsVoice? voice,
     required ReadAloudEmit emit,
+    TtsEngine? engine,
   }) {
     if (_live(client, requestId) != null) return;
-    final request = _Request(client, requestId, text, voice, emit);
+    final request = _Request(
+      client,
+      requestId,
+      text,
+      voice,
+      emit,
+      engine: engine,
+    );
     if (voice == null ||
         text.length > kReadAloudMaxTextLength ||
         text.trim().isEmpty ||
@@ -134,7 +146,7 @@ class ReadAloudSessionOwner {
     // Request ids belong to the Clients and may repeat between them.
     final id = 'read-aloud-${_utterances++}';
     try {
-      final engine = _engine();
+      final engine = request.engine ?? _engine();
       final sound = engine
           .speak(request.text, id: id, voice: request.voice!)
           .listen(

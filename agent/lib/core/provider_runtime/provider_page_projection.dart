@@ -19,6 +19,7 @@ class ProviderPageProjection {
     required ProviderAbilityService abilities,
     Config? config,
     Map<String, dynamic>? dictationSnapshot,
+    Map<String, dynamic>? readAloudSnapshot,
     List<ProviderInstance>? instances,
     Map<String, List<ProviderAbilityState>>? abilityStates,
     Map<String, ({String? accountLabel, String? accountName})>
@@ -29,6 +30,7 @@ class ProviderPageProjection {
        _abilities = abilities,
        _config = config,
        _dictation = dictationSnapshot,
+       _readAloud = readAloudSnapshot,
        _instances = instances,
        _abilityStates = abilityStates,
        _accountIdentities = accountIdentities,
@@ -39,6 +41,7 @@ class ProviderPageProjection {
   final ProviderAbilityService _abilities;
   final Config? _config;
   final Map<String, dynamic>? _dictation;
+  final Map<String, dynamic>? _readAloud;
   final List<ProviderInstance>? _instances;
   final Map<String, List<ProviderAbilityState>>? _abilityStates;
 
@@ -93,11 +96,7 @@ class ProviderPageProjection {
     final tasks = <Map<String, dynamic>>[
       _chatTask(chatDefault),
       _transcriptionTask(),
-      {
-        'ability': ProviderAbility.readAloud.wireName,
-        'state': 'not_ready',
-        'executable': false,
-      },
+      _readAloudTask(),
       _searchTask(),
       _imageGenerationTask(),
       const {'ability': 'realtime', 'state': 'not_ready', 'executable': false},
@@ -219,6 +218,40 @@ class ProviderPageProjection {
     'executable': false,
     'reason': reason,
   };
+
+  /// The read-aloud row follows the stored choice's state: voice, model,
+  /// provider and readiness. Without a snapshot read-aloud is not registered.
+  Map<String, dynamic> _readAloudTask() {
+    final snapshot = _readAloud;
+    if (snapshot == null) {
+      return {
+        'ability': ProviderAbility.readAloud.wireName,
+        'state': 'not_ready',
+        'executable': false,
+      };
+    }
+    final ready = snapshot['ready'] == true;
+    final reason = snapshot['reason']?.toString();
+    return {
+      'ability': ProviderAbility.readAloud.wireName,
+      'state': ready ? 'chosen' : 'not_ready',
+      'executable': true,
+      if (snapshot['source'] != null) 'source': snapshot['source'],
+      if (snapshot['provider_id'] != null)
+        'provider_instance_id': snapshot['provider_id'],
+      if (snapshot['provider_name'] != null)
+        'provider_name': snapshot['provider_name'],
+      if (snapshot['provider_kind'] != null)
+        'provider_kind': snapshot['provider_kind'],
+      if (snapshot['place'] != null) 'place': snapshot['place'],
+      if (snapshot['model'] != null) 'model': snapshot['model'],
+      if (snapshot['model_name'] != null) 'model_name': snapshot['model_name'],
+      if (snapshot['voice'] != null) 'voice': snapshot['voice'],
+      if (snapshot['voice_name'] != null) 'voice_name': snapshot['voice_name'],
+      'ready': ready,
+      if (!ready && reason != null) 'reason': reason,
+    };
+  }
 
   /// A Serper connection is named only while it supplies the key.
   String? _searchProviderName(String? provider) =>

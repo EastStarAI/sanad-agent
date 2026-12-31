@@ -15,6 +15,10 @@ import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence_controller.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/device_control_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/read_aloud_voice_command_handler.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_sample_cache.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_voice_store.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
@@ -509,6 +513,61 @@ stt:
       await settle();
 
       expect(voice.cancelled, [voice.spoken.single.id]);
+    });
+
+    // Task 1384: the voice list commands ride the same hosted command path.
+    test('the voice list commands ride the hosted command path', () async {
+      final local = FakeTtsEngine();
+      getIt.registerSingleton<ReadAloudVoiceCommandHandler>(
+        ReadAloudVoiceCommandHandler(
+          source: ReadAloudSourceStore(sanadHome: tempDir.path),
+          sessions: ReadAloudSessionOwner(engine: () => local),
+          localInstalled: () => true,
+          localEngine: () => local,
+          voiceStore: TtsVoiceStore(sanadHome: tempDir.path),
+          package: () => null,
+          sampleCache: ReadAloudSampleCache(sanadHome: tempDir.path),
+        ),
+      );
+      Future<void> send(String command, String requestId, Map<String, dynamic> payload) =>
+          socket.trigger('execute_command', {
+            'device_id': 'test-device-id',
+            'command': command,
+            'origin_client': {'version': 1, 'client_instance_id': first},
+            'payload': {'request_id': requestId, ...payload},
+          });
+
+      await send('read_aloud.select', 'q1', {
+        'provider_id': 'local',
+        'model': 'eghelper',
+        'voice': 'female',
+      });
+      await settle();
+      final state = dictationEvents().singleWhere(
+        (event) => event['event'] == 'read_aloud.state',
+      );
+      expect((state['payload'] as Map)['voice'], 'female');
+      expect((state['payload'] as Map)['ready'], isTrue);
+      expect(state['delivery'], {'scope': 'origin', 'request_id': 'q1'});
+
+      await send('read_aloud.sample', 'q2', {
+        'provider_id': 'local',
+        'model': 'eghelper',
+        'voice': 'female',
+        'language': 'en',
+      });
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (local.spoken.isEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      local.spoken.single.sound.add(Uint8List.fromList([5, 6]));
+      await local.spoken.single.sound.close();
+      await settle();
+      final sampleEvents = [
+        for (final event in dictationEvents())
+          if (event['request_id'] == 'q2') event['event'],
+      ];
+      expect(sampleEvents, containsAll(['read_aloud.audio', 'read_aloud.done']));
     });
   });
 }
