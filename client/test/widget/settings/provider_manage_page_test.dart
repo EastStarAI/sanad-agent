@@ -383,6 +383,7 @@ Map<String, dynamic> _instanceJson({
   bool isDefault = true,
   bool allowAutoFailover = true,
   bool chatEnabled = true,
+  bool runtimeReady = true,
   bool hasAbilities = true,
   bool hasSecret = true,
   String? accountLabel,
@@ -398,6 +399,7 @@ Map<String, dynamic> _instanceJson({
   'base_url': baseUrl,
   'default_model': defaultModel,
   'status': status,
+  'runtime_ready': runtimeReady,
   'is_default': isDefault,
   'config_revision': 1,
   'credential_revision': 1,
@@ -1381,6 +1383,7 @@ void main() {
           name: 'Drafty',
           templateId: 'openai',
           status: 'draft',
+          runtimeReady: false,
           isDefault: false,
         ),
         _instanceJson(
@@ -1431,6 +1434,7 @@ void main() {
           name: 'Drafty',
           templateId: 'openai',
           status: 'draft',
+          runtimeReady: false,
           isDefault: false,
         ),
       ],
@@ -1451,6 +1455,35 @@ void main() {
     expect(setup.client.abilityCalls.single['enabled'], isFalse);
     expect(setup.client.abilityCalls.single['replacementInstanceId'], isNull);
     expect(find.text(l10n.providerManageChatUnassigned), findsOneWidget);
+  });
+
+  testWidgets(
+      'chat replacement is not offered for a ready row the runtime cannot run',
+      (tester) async {
+    await pumpManagePage(
+      tester,
+      instances: [
+        _instanceJson(id: 'go', name: 'OpenCode Go', isDefault: true),
+        _instanceJson(
+          id: 'stale',
+          name: 'Stale Key',
+          templateId: 'openai',
+          status: 'ready',
+          runtimeReady: false,
+          isDefault: false,
+        ),
+      ],
+      size: const Size(402, 1400),
+    );
+    final l10n = l10nOf(tester);
+    await tester.tap(find.byKey(ProviderManageKeys.chatSwitch));
+    await _pump(tester);
+    expect(find.text(l10n.providerManageChatReplacementTitle), findsOneWidget);
+    expect(
+      find.byKey(ProviderManageKeys.chatReplacement('stale')),
+      findsNothing,
+    );
+    expect(find.byKey(ProviderManageKeys.chatUnassigned), findsOneWidget);
   });
 
   testWidgets('deleting the only provider says no provider remains',

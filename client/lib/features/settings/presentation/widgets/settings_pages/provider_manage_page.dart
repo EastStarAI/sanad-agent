@@ -320,7 +320,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
             (other) =>
                 other.id != instance.id &&
                 other.chatEnabled &&
-                other.status == 'ready',
+                other.runtimeReady,
           )
           .toList(growable: false);
       final choice = await showChatReplacementDialog(
