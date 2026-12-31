@@ -5,6 +5,8 @@ import 'package:sanad_agent/core/provider_runtime/image_generation/gemini_image_
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_provider.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/openai_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/opencode_zen_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/openrouter_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/xai_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
@@ -24,6 +26,8 @@ void main() {
   const openAiId = 'img-openai-instance-1';
   const geminiId = 'img-gemini-instance-1';
   const xaiId = 'img-xai-instance-1';
+  const openRouterId = 'img-openrouter-instance-1';
+  const openCodeZenId = 'img-opencode-zen-instance-1';
   final fixedNow = DateTime.utc(2026, 12, 31, 12);
   late ProviderInstanceRepository repo;
   late MemoryProviderSecretStore secrets;
@@ -96,6 +100,40 @@ void main() {
     );
   }
 
+  void addOpenRouter({String baseUrl = 'https://openrouter.ai/api/v1'}) {
+    repo.createInstance(
+      ProviderInstance(
+        id: openRouterId,
+        templateId: 'openrouter',
+        displayName: 'My OpenRouter',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.apiKey,
+        baseUrl: baseUrl,
+        status: InstanceStatus.ready,
+        createdAt: fixedNow,
+        updatedAt: fixedNow,
+      ),
+    );
+  }
+
+  void addOpenCodeZen({
+    String baseUrl = 'https://opencode.ai/inference/openai/v1',
+  }) {
+    repo.createInstance(
+      ProviderInstance(
+        id: openCodeZenId,
+        templateId: 'opencode-zen',
+        displayName: 'My OpenCode Zen',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.apiKey,
+        baseUrl: baseUrl,
+        status: InstanceStatus.ready,
+        createdAt: fixedNow,
+        updatedAt: fixedNow,
+      ),
+    );
+  }
+
   Future<void> signInCodex() => secrets.write(
     codexId,
     SecretRecord(
@@ -132,6 +170,26 @@ void main() {
     SecretRecord(
       instanceId: xaiId,
       apiKey: 'xai-test-image-key',
+      status: 'configured',
+      authMethod: ProviderAuthMethod.apiKey,
+    ),
+  );
+
+  Future<void> addOpenRouterKey() => secrets.write(
+    openRouterId,
+    SecretRecord(
+      instanceId: openRouterId,
+      apiKey: 'openrouter-test-image-key',
+      status: 'configured',
+      authMethod: ProviderAuthMethod.apiKey,
+    ),
+  );
+
+  Future<void> addOpenCodeZenKey() => secrets.write(
+    openCodeZenId,
+    SecretRecord(
+      instanceId: openCodeZenId,
+      apiKey: 'oc_sk_test-image-key',
       status: 'configured',
       authMethod: ProviderAuthMethod.apiKey,
     ),
@@ -489,6 +547,127 @@ void main() {
       await addXaiKey();
       final changed = selection().candidates();
       for (final id in [geminiId, xaiId]) {
+        final candidate = changed.firstWhere((c) => c.instance.id == id);
+        expect(candidate.ready, isFalse);
+        expect(candidate.reason, ImageGenerationNotReadyReason.addressChanged);
+      }
+    },
+  );
+
+  test(
+    'OpenRouter and OpenCode Zen are candidates but never chosen without a stored choice',
+    () async {
+      addOpenRouter();
+      addOpenCodeZen();
+      await addOpenRouterKey();
+      await addOpenCodeZenKey();
+      final pick = selection();
+      expect(pick.resolve(), isNull);
+      expect(pick.binding(), isNull);
+      expect(resolved(), isNull);
+      final candidates = pick.candidates();
+      expect(candidates.map((c) => c.instance.id), [openRouterId, openCodeZenId]);
+      for (final candidate in candidates) {
+        expect(candidate.ready, isTrue);
+        expect(candidate.selected, isFalse);
+        expect(candidate.isPaidApiKey, isTrue);
+      }
+      final row = imageRow(pick);
+      expect(row['state'], 'not_chosen');
+      final rowCandidates = (row['candidates'] as List).cast<Map>();
+      expect(rowCandidates, hasLength(2));
+      expect(rowCandidates[0]['template_id'], 'openrouter');
+      expect(rowCandidates[0]['model'], openRouterImageModel);
+      expect(rowCandidates[1]['template_id'], 'opencode-zen');
+      expect(rowCandidates[1]['model'], openCodeZenImageModel);
+    },
+  );
+
+  test('a stored OpenRouter choice resolves the OpenRouter binding', () async {
+    addOpenRouter();
+    await addOpenRouterKey();
+    final pick = selection(stored: openRouterId);
+    final choice = pick.resolve();
+    expect(choice?.instance.id, openRouterId);
+    expect(choice?.model, openRouterImageModel);
+    expect(choice?.ready, isTrue);
+    expect(choice?.isPaidApiKey, isTrue);
+    final binding = resolved(stored: openRouterId);
+    expect(binding, isA<OpenRouterImageBinding>());
+    final info = binding! as ImageGenerationProviderInfo;
+    expect(info.providerIdentity, 'openrouter:$openRouterId');
+    expect(info.providerName, 'My OpenRouter');
+    expect(info.model, openRouterImageModel);
+    expect(info.isPaid, isTrue);
+    final row = imageRow(pick);
+    expect(row['state'], 'chosen');
+    expect(row['provider_instance_id'], openRouterId);
+    expect(row['model'], openRouterImageModel);
+  });
+
+  test('a stored OpenCode Zen choice resolves the OpenCode Zen binding', () async {
+    addOpenCodeZen();
+    await addOpenCodeZenKey();
+    final pick = selection(stored: openCodeZenId);
+    final choice = pick.resolve();
+    expect(choice?.instance.id, openCodeZenId);
+    expect(choice?.model, openCodeZenImageModel);
+    expect(choice?.ready, isTrue);
+    expect(choice?.isPaidApiKey, isTrue);
+    final binding = resolved(stored: openCodeZenId);
+    expect(binding, isA<OpenCodeZenImageBinding>());
+    final info = binding! as ImageGenerationProviderInfo;
+    expect(info.providerIdentity, 'opencode-zen:$openCodeZenId');
+    expect(info.providerName, 'My OpenCode Zen');
+    expect(info.model, openCodeZenImageModel);
+    expect(info.isPaid, isTrue);
+    final row = imageRow(pick);
+    expect(row['state'], 'chosen');
+    expect(row['provider_instance_id'], openCodeZenId);
+    expect(row['model'], openCodeZenImageModel);
+  });
+
+  test(
+    'a stored OpenRouter or OpenCode Zen choice without a key never switches to a ready provider',
+    () async {
+      addCodex();
+      addOpenAi();
+      addOpenRouter();
+      addOpenCodeZen();
+      await signInCodex();
+      await addOpenAiKey();
+      for (final stored in [openRouterId, openCodeZenId]) {
+        final pick = selection(stored: stored);
+        final choice = pick.resolve();
+        expect(choice?.instance.id, stored);
+        expect(choice?.ready, isFalse);
+        expect(choice?.reason, ImageGenerationNotReadyReason.keyMissing);
+        expect(pick.binding(), isNull);
+        expect(resolved(stored: stored), isNull);
+        final row = imageRow(pick);
+        expect(row['state'], 'not_ready');
+        expect(row['provider_instance_id'], stored);
+        expect(row['reason'], ImageGenerationNotReadyReason.keyMissing);
+      }
+    },
+  );
+
+  test(
+    'candidate list reports readiness reasons for OpenRouter and OpenCode Zen',
+    () async {
+      addOpenRouter(baseUrl: 'https://proxy.example.com/api/v1');
+      addOpenCodeZen(baseUrl: 'https://proxy.example.com/openai/v1');
+      final missing = selection().candidates();
+      for (final id in [openRouterId, openCodeZenId]) {
+        expect(
+          missing.firstWhere((c) => c.instance.id == id).reason,
+          ImageGenerationNotReadyReason.keyMissing,
+        );
+      }
+      await addOpenRouterKey();
+      await addOpenCodeZenKey();
+      final changed = selection().candidates();
+      for (final id in [openRouterId, openCodeZenId]) {
         final candidate = changed.firstWhere((c) => c.instance.id == id);
         expect(candidate.ready, isFalse);
         expect(candidate.reason, ImageGenerationNotReadyReason.addressChanged);
