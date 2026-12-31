@@ -305,7 +305,12 @@ never falls back to another provider or the local model.
 Only a bound wire is selectable (`cloud_transcription_bindings.dart`): the Groq
 template id `groq` in `batch` mode (`whisper-large-v3-turbo`, multipart
 `POST https://api.groq.com/openai/v1/audio/transcriptions`,
-`Authorization: Bearer <instance key>`). `custom`, `openai` and any other
+`Authorization: Bearer <instance key>`). The `groq` template is declared in
+`ProviderRegistry` (`https://api.groq.com/openai/v1`, API key required, abilities
+`chat` and `transcription`), so a connection can be created with an API key and
+bound as the source. A cloud engine is never warm-reused, and a cancel while an
+upload is in flight aborts that request at once; the abandoned take's late text
+never reaches the next take. `custom`, `openai` and any other
 template stay refused with `unsupported_source`; an unknown connection id
 throws `source_not_found`. The Agent-side write surface is
 `DictationService.selectCloudTranscriptionSource` /

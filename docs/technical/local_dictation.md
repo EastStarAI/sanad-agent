@@ -713,7 +713,12 @@ model files (a Home with no choice) or a `DictationTarget.cloud` target. While a
 cloud source is chosen, `readiness()` is ready without any installed local model
 (settings and platform checks still apply), `acquireDictationTarget` starts the
 cloud recognizer and never calls the local engine factory, and
-`releaseEngine` disposes a cloud recognizer immediately (no warm residency).
+`releaseEngine` disposes a cloud recognizer immediately (no warm residency): it
+reports `warmReusable == false` and its `invalidateWarmReuse()` is a no-op, so
+the warm lifecycle never parks, resets or queues it as a retiree. A cancel while
+an upload is in flight aborts the HTTP request at once
+(`CloudBatchUpload.abort()`), and the abandoned take's late answer is dropped by
+the take counter, never entering the next take.
 A cloud recognizer failure is published once as `SttErrorEvent`; nothing falls
 back to the local model or to another provider, and the stored choice is never
 rewritten by a failure. A stored choice whose connection is gone resolves to
@@ -747,6 +752,10 @@ batch wire (evidence pinned 2026-12-31 in
 - Limits: a segment larger than the 25 MB free-tier file bound (minus the WAV
   header) is refused with `audio_too_large` before any request; the account's
   exact rate limits are an open point and a `429` is surfaced, never retried.
+- Connection: the `groq` template in `ProviderRegistry`
+  (`https://api.groq.com/openai/v1`, API key required, abilities chat and
+  transcription) is the declaration a Groq connection is created from; its
+  instance UUID is the `provider_id` the source choice stores.
 
 Typed, sanitized causes (`CloudDictationFailure`): `missing_key`,
 `auth_refused` (401/403), `quota_exceeded` (429), `audio_too_large` (413 or the

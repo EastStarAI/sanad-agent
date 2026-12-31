@@ -106,10 +106,15 @@ rate limits (a 429 is surfaced as its own cause, never retried).
 > cloud recognizer (cloud readiness needs no local install, no local engine
 > load, no warm residency) and refuses `custom`, `openai` and streaming mode
 > with `unsupported_source`, an unknown connection with `source_not_found`.
-> The Client page still owes the wire command calling those two methods, the
-> row showing those six fields before the press, and a provider connection with
-> template id `groq` (no such template is in `ProviderRegistry` yet; the curated
-> template list is owned by the provider-list review).
+> The `groq` template is declared in `ProviderRegistry` (`https://api.groq.com/openai/v1`,
+> API key required, abilities `chat` and `transcription`), so a real Groq
+> connection can be created with an API key and bound as the source. A cloud
+> engine is never warm-reused, and a cancel during an upload aborts the request
+> at once; the abandoned take's late text never enters the next take (tests in
+> `test/stt/groq_transcription_test.dart` and
+> `test/stt/dictation_cloud_session_test.dart`).
+> The Client page still owes the wire command calling those two methods and the
+> row showing those six fields before the press.
 
 ### G3 — Evidence and close
 
@@ -118,7 +123,7 @@ rate limits (a 429 is surfaced as its own cause, never retried).
       counts only; fresh install stays internal.
 - [ ] Live with the owner's Groq key: a press yields finals with no local model
       load; a refused key shows the auth cause and no fallback.
-- [ ] `docs/technical/local_dictation.md` and
+- [x] `docs/technical/local_dictation.md` and
       `docs/technical/provider_protocol.md` updated.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
