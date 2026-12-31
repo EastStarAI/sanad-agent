@@ -247,8 +247,8 @@ void main() {
         final l10n = _l10n(tester);
         final note = find.text(
           locale.languageCode == 'ar'
-              ? 'المحادثة الجديدة تبدأ بآخر نموذج استخدمته. هذا الاختيار لما يشغله سند وحده.'
-              : 'A new conversation starts with the model you last used. This choice is for what Sanad runs on its own.',
+              ? 'المحادثة الجديدة تبدأ بآخر نموذج استخدمته. هذا هو النموذج الافتراضي عندما لا يُحدَّد نموذج.'
+              : 'A new conversation starts with the model you last used. This is the default when no model is specified.',
         );
         expect(find.byType(ModelsChangeLoading), findsOneWidget);
         expect(note.hitTestable(), findsOneWidget);
