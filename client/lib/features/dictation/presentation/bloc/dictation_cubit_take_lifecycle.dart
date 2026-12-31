@@ -57,18 +57,25 @@ extension _DictationTakeLifecycle on DictationCubit {
       );
     }
 
+    final expired = Completer<Stream<List<int>>?>();
+    Timer openingTimer() => Timer(_openingTimeout, () => expired.complete(null));
+    var timer = openingTimer();
     final Stream<List<int>>? stream;
     try {
-      // The platform opening keeps running through the recorder gate even if
-      // this present take stops waiting, so a late permission grant stops the
-      // recorder before any newer take may open.
-      stream = await _recorder
-          .open(
-            attempt,
-            isPresent: () => attempt == _attempt,
-            onOpened: attach,
-          )
-          .timeout(_openingTimeout, onTimeout: () => null);
+      // Bound waiting for the gate and for native open, but not the OS prompt.
+      // The gate keeps owning physical work even if this take stops waiting.
+      stream = await Future.any([
+        expired.future,
+        _recorder.open(
+          attempt,
+          isPresent: () => attempt == _attempt && !expired.isCompleted,
+          onPermissionWait: (waiting) {
+            timer.cancel();
+            if (!waiting) timer = openingTimer();
+          },
+          onOpened: attach,
+        ),
+      ]);
     } on DictationMicrophoneDenied {
       if (attempt != _attempt) return false;
       _capturing = false;
@@ -82,6 +89,8 @@ extension _DictationTakeLifecycle on DictationCubit {
       );
       _fail('microphone_error');
       return false;
+    } finally {
+      timer.cancel();
     }
     if (attempt != _attempt) return false;
     if (stream == null) {

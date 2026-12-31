@@ -86,7 +86,9 @@ class FakeCapture implements DictationCapture {
   int stopCalls = 0;
   Object? startFailure;
 
-  /// Holds initialization open, like an OS permission prompt.
+  Completer<void>? permissionGate;
+
+  /// Holds native stream initialization open.
   Completer<void>? startGate;
 
   /// Holds stop open so a test can prove the state never waits on a recorder.
@@ -99,7 +101,11 @@ class FakeCapture implements DictationCapture {
   bool flushOnStop = false;
 
   @override
-  Future<bool> hasPermission() async => true;
+  Future<bool> hasPermission() async {
+    final permission = permissionGate;
+    if (permission != null) await permission.future;
+    return true;
+  }
 
   @override
   Future<Stream<List<int>>> start() async {
@@ -203,7 +209,7 @@ void main() {
   });
 
   tearDown(() async {
-    await cubit.close();
+    if (!cubit.isClosed) await cubit.close();
     if (!transport.controller.isClosed) await transport.controller.close();
     if (!capture.controller.isClosed) await capture.controller.close();
   });
@@ -1358,7 +1364,7 @@ void main() {
       }
     }
 
-    test('a permission prompt answered after 5 s with no new press leaves the recorder stopped', () {
+    test('an abandoned native opening that completes after 5 s leaves the recorder stopped', () {
       fakeAsync((async) {
         final permission = Completer<void>();
         capture.startGate = permission;
@@ -1380,6 +1386,55 @@ void main() {
         expect(cubit.state.status, DictationStatus.idle);
         expect(startedDone, isTrue);
         unawaited(exiting);
+      });
+    });
+
+    test('aborting a pending permission prompt does not open the recorder', () {
+      fakeAsync((async) {
+        final permission = Completer<void>();
+        capture.permissionGate = permission;
+        cubit = build();
+        unawaited(cubit.start(device));
+        flush(async);
+        unawaited(cubit.abort());
+        expect(cubit.state.status, DictationStatus.idle);
+        async.elapse(const Duration(seconds: 5));
+        permission.complete();
+        flush(async);
+        expect(capture.startCalls, 0);
+        expect(capture.recording, isFalse);
+        expect(transport.commands, isEmpty);
+        unawaited(cubit.close());
+        flush(async);
+      });
+    });
+
+    test('the first permission prompt does not count toward the opening limit', () {
+      fakeAsync((async) {
+        final permission = Completer<void>();
+        final opening = Completer<void>();
+        capture.permissionGate = permission;
+        capture.startGate = opening;
+        cubit = build();
+        unawaited(cubit.start(device));
+        flush(async);
+
+        async.elapse(const Duration(seconds: 5));
+        flush(async);
+        expect(cubit.state.status, DictationStatus.preparing);
+        expect(transport.commands, isEmpty);
+        permission.complete();
+        flush(async);
+        async.elapse(const Duration(seconds: 1));
+        opening.complete();
+        flush(async);
+
+        expect(transport.commands, ['start']);
+        expect(capture.recording, isTrue);
+        unawaited(cubit.abort());
+        unawaited(cubit.close());
+        flush(async);
+        expect(capture.recording, isFalse);
       });
     });
 

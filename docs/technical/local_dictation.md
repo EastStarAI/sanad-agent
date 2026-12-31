@@ -163,8 +163,9 @@ serializes every open, stop,
 and dispose through their real platform completion; a timed-out UI wait never
 marks a physical operation finished. An abandoned opening stops the recorder as
 soon as it resolves and before the newest present take may open; a take
-abandoned while waiting never opens. The present take's opening is limited by
-`openingTimeout` (2 s): past it the take ends idle with `microphone_error`,
+abandoned while waiting never opens. Waiting for the gate and opening native
+capture after permission each have a 2 s `openingTimeout`; waiting for an OS
+permission answer does not count. Past the limit the take ends idle with `microphone_error`,
 never shows `listening`, never sends Agent `start`, and the gate still stops the
 recorder when the opening finally resolves. A stop requested while opening is
 queued after the open, so its flushed frames are kept and the recorder really

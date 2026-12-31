@@ -62,9 +62,8 @@ class DictationCubit extends Cubit<DictationState> {
   /// the Client ends the wait.
   static const Duration preReadyStopTimeout = Duration(seconds: 75);
 
-  /// Limit for the present take to open its microphone. The physical opening
-  /// continues through the recorder gate after this ends the take, so a late
-  /// permission grant still stops the recorder before any newer take opens.
+  /// Limit for waiting for the recorder gate or opening the microphone after
+  /// permission. Time spent waiting for the OS permission prompt is excluded.
   static const Duration openingTimeout = Duration(seconds: 2);
 
   /// Bound for one cleanup step (socket close, subscription cancel) so an

@@ -27,10 +27,17 @@ class DictationRecorderGate {
   Future<Stream<List<int>>?> open(
     int take, {
     required bool Function() isPresent,
+    required void Function(bool waiting) onPermissionWait,
     void Function(Stream<List<int>> stream)? onOpened,
   }) {
     return _enqueue(() async {
       if (_disposed || !isPresent()) return null;
+      // The OS may wait for the user here; that is not a native open stall.
+      onPermissionWait(true);
+      final allowed = await _capture.hasPermission();
+      if (!isPresent()) return null;
+      if (!allowed) throw const DictationMicrophoneDenied();
+      onPermissionWait(false);
       final Stream<List<int>> stream;
       try {
         stream = await _capture.start();
