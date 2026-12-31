@@ -489,4 +489,94 @@ void main() {
       );
     });
   });
+
+  // Task 1277: a transcription-only template (Deepgram) must never enter
+  // any chat walk — chatEnabled, the chat default, readiness, or failover
+  // candidate selection all read through chatEnabled/chatDefault.
+  group('transcription-only template (1277)', () {
+    ProviderInstance createDeepgram({bool makeDefault = false}) {
+      return instances.create(
+        templateId: 'deepgram',
+        displayName: 'Deepgram',
+        authMethod: ProviderAuthMethod.apiKey,
+        makeDefault: makeDefault,
+      );
+    }
+
+    test('declares transcription only, bound to the streaming wire', () {
+      final instance = createDeepgram();
+      final states = abilities.statesFor(instance);
+
+      expect(states.map((s) => s.ability).toList(), [
+        ProviderAbility.transcription,
+      ]);
+      expect(states.single.wire, 'streaming');
+      expect(instance.template!.declaresChat, isFalse);
+      expect(instance.template!.supportsModelFetch, isFalse);
+    });
+
+    test('never chat-enabled, never the chat default, even when asked', () {
+      final instance = createDeepgram(makeDefault: true);
+
+      expect(instance.isDefault, isFalse);
+      expect(repo.findDefault(), isNull);
+      expect(abilities.chatEnabled(instance.id), isFalse);
+      expect(abilities.chatDefault(), isNull);
+      expect(
+        () => instances.setDefault(instance.id),
+        throwsStateError,
+      );
+    });
+
+    test('a chat model cannot be stored on it', () {
+      final instance = createDeepgram();
+
+      expect(
+        () => instances.create(
+          templateId: 'deepgram',
+          displayName: 'Second',
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'nova-3',
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => instances.updateMetadata(instance.id, defaultModel: 'nova-3'),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'model_not_chat',
+          ),
+        ),
+      );
+    });
+
+    test('first start with only Deepgram still has no chat provider', () {
+      final instance = createDeepgram();
+      instances.markReady(instance.id);
+
+      final readiness = ProviderReadinessService(
+        repo,
+        MemoryProviderSecretStore(),
+      ).setupStatus();
+
+      expect(readiness.hasProvider, isFalse);
+      expect(readiness.runtimeReady, isFalse);
+      expect(
+        ProviderReadinessService.newConversationRoute(repo),
+        isNull,
+      );
+    });
+
+    test('a verified transcription-only key reconciles to ready', () {
+      final instance = createDeepgram();
+
+      instances.markReadyIfComplete(instance.id);
+      expect(repo.findById(instance.id)!.status, InstanceStatus.ready);
+
+      instances.reconcileStatus(instance.id);
+      expect(repo.findById(instance.id)!.status, InstanceStatus.ready);
+    });
+  });
 }

@@ -14,6 +14,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_readin
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
@@ -228,7 +229,11 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
 }
 
 class FakeDictationTransport implements DictationTransport {
-  final StreamController<Map<String, dynamic>> controller = StreamController<Map<String, dynamic>>.broadcast();
+  StreamController<Map<String, dynamic>> controller = StreamController<Map<String, dynamic>>.broadcast();
+
+  /// The transport the resolver hands out on the next resolve (a later
+  /// connection), instead of this one.
+  FakeDictationTransport? nextOnResolve;
   final List<String> commands = [];
   final List<Map<String, dynamic>> commandPayloads = [];
   bool isOpenNow = true;
@@ -260,7 +265,12 @@ class _FakeResolver implements DictationTransportResolver {
   Future<DictationTransport> resolve({
     required DeviceConfig device,
     required String sessionId,
-  }) async => transport;
+  }) async {
+    final next = transport.nextOnResolve;
+    if (next == null) return transport;
+    transport.nextOnResolve = null;
+    return next;
+  }
 }
 
 class _FakeCapture implements DictationCapture {
@@ -555,6 +565,7 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
   Size size = const Size(1400, 2200),
   bool settle = true,
   ThemeData? theme,
+  ProviderUsageCubit? usageCubit,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -576,6 +587,7 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
       pageClient: ProviderPageClient(commands),
       settingsClient: settingsClient,
       providerSetupClient: setup,
+      usageCubit: usageCubit,
     ),
   );
   if (settle) {

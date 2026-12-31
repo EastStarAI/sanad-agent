@@ -375,6 +375,37 @@ void main() {
       expect(res.hintMessage, contains('"ChatGPT"'));
     });
 
+    // Review 1281 after-merge: the chat resolver's candidates exclude
+    // transcription-only connections; `setup list` keeps the inventory.
+    test('transcription-only connections stay out of chat choices and hint', () {
+      repo.createInstance(
+        ProviderInstance(
+          id: 'prov-dg-3',
+          templateId: 'deepgram',
+          displayName: 'Deepgram',
+          protocol: 'transcription_streaming',
+          authMethod: 'api_key',
+          status: 'active',
+          isDefault: false,
+          configRevision: 1,
+          credentialRevision: 1,
+          allowAutoFailover: false,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+      final resolver = ModelProviderResolver(repositoryOverride: repo);
+
+      final missing = resolver.resolve(requestedProvider: 'Anthropic');
+      expect(missing.isSuccess, isFalse);
+      expect(missing.hintMessage, contains('"OpenCode Go"'));
+      expect(missing.hintMessage, isNot(contains('Deepgram')));
+
+      final deepgram = resolver.resolve(requestedProvider: 'Deepgram');
+      expect(deepgram.isSuccess, isFalse);
+      expect(deepgram.errorMessage, contains('Provider "Deepgram" not found'));
+    });
+
     void storeSessionRoute({
       required String sessionId,
       required String providerId,

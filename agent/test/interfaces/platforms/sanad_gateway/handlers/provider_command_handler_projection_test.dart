@@ -54,6 +54,32 @@ void main() {
       expect(snapshot.containsKey('credential'), isFalse);
     });
 
+    // Review 1281 point 5 (Agent side): a declared-no-chat connection is
+    // excluded at the chat-snapshot boundary itself, so even an older
+    // Client never renders it as an (empty) chat provider.
+    test('declared-no-chat instances stay out of the chat snapshot', () async {
+      final deepgram = h.createInstance(
+        templateId: 'deepgram',
+        displayName: 'Deepgram',
+        defaultModel: null,
+      );
+      final chat = h.createInstance();
+
+      final payload = h.payloadOf(await h.snapshot());
+      final ids = (payload['instances'] as List)
+          .map((e) => (e as Map)['id'])
+          .toList();
+      expect(ids, contains(chat.id));
+      expect(ids, isNot(contains(deepgram.id)));
+    });
+
+    test('only a transcription-only instance snapshots as no instances', () async {
+      h.createInstance(templateId: 'deepgram', displayName: 'Deepgram', defaultModel: null);
+
+      final payload = h.payloadOf(await h.snapshot(body: {'request_id': 's'}));
+      expect(payload['instances'], isEmpty);
+    });
+
     test(
       'an empty snapshot reports no instances, recents, or default',
       () async {

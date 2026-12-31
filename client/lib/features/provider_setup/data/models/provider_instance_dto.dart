@@ -65,8 +65,18 @@ class ProviderInstanceDto {
     for (final ability in abilities) {
       if (ability.ability == 'chat') return ability.enabled;
     }
-    return true;
+    // Task 1277: a declared ability list without chat (transcription-only)
+    // is never chat-enabled; only an absent list assumes chat.
+    return abilities.isEmpty;
   }
+
+  /// Whether the Agent declares a chat ability for this instance at all.
+  bool get declaresChat =>
+      abilities.isEmpty || abilities.any((a) => a.ability == 'chat');
+
+  /// Transcription-only (1277): abilities declared, no chat declared, so
+  /// the Manage page has no settings section to show under its heading.
+  bool get isTranscriptionOnly => supportsAbilities && !declaresChat;
 
   factory ProviderInstanceDto.fromJson(Map<String, dynamic> json) {
     return ProviderInstanceDto(

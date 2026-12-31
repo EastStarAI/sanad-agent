@@ -33,6 +33,8 @@ void main() {
     // 746h: the Groq batch transcription slice, added last so no earlier
     // template moved.
     'groq',
+    // 1277: Deepgram, transcription only, after Groq.
+    'deepgram',
   ];
 
   test('visible setup profiles start with custom', () {

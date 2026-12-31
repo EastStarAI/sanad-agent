@@ -115,6 +115,12 @@ class ProviderModelCacheService {
     if (instance == null) {
       return Future.error(StateError('Instance not found: $instanceId'));
     }
+    // Task 1277: a transcription-only template has no chat model list to
+    // discover; never resolve a chat adapter or write a discovery outcome
+    // for it.
+    if (!instance.declaresChat) {
+      return Future.value(const <ModelOption>[]);
+    }
 
     // Check cooldown unless manual refresh is requested
     if (!manual) {

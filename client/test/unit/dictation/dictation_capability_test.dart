@@ -67,6 +67,27 @@ void main() {
       expect(capability.dictationRelayVersion, isNull);
     });
 
+    // Task 1277: the transcription-source choice is advertised positively;
+    // an older Agent omits the key and the Add flow shows no such row.
+    test('dictation source selection is opt-in by advertisement', () {
+      expect(
+        Capability.fromJson({
+          'supports_dictation_source_selection': true,
+        }).supportsDictationSourceSelection,
+        isTrue,
+      );
+      expect(
+        Capability.fromJson({}).supportsDictationSourceSelection,
+        isFalse,
+      );
+      expect(
+        Capability.fromJson({
+          'supports_dictation_source_selection': 'yes',
+        }).supportsDictationSourceSelection,
+        isFalse,
+      );
+    });
+
     test('the declared session bounds are parsed and clamped', () {
       final declared = Capability.fromJson({
         'supports_dictation': true,

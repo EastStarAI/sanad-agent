@@ -566,7 +566,7 @@ void main() {
     await tester.tap(find.text('الاستخدام والحدود'));
     await tester.pumpAndSettle();
 
-    expect(find.text('أسبوعي'), findsOneWidget);
+    expect(find.text('الأسبوع'), findsOneWidget);
     expect(find.text('الجلسة'), findsOneWidget);
     expect(find.text('Weekly'), findsNothing);
     // An unknown future type still renders the daemon's label instead of

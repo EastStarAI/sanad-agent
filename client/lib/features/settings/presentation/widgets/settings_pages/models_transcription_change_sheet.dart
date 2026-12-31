@@ -163,8 +163,8 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     });
     unawaited(
       widget.cubit.selectTranscriptionSource(
-        providerId,
         device: widget.device,
+        providerId: providerId,
       ),
     );
   }

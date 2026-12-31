@@ -1,8 +1,9 @@
 part of 'dictation_cubit.dart';
 
-/// Choosing and refusing the transcription source (card 801): the one place
-/// that names a cloud source on the wire, adopts a changed one, and keeps a
-/// refused choice from ending a session it never started.
+/// Refusing and adopting the transcription source (card 801): the one place
+/// that adopts a changed source and keeps a refused choice from ending a
+/// session it never started. Sending the choice itself lives in
+/// `dictation_cubit_transcription_source.dart` (task 1277), the one owner.
 extension DictationSourceSelection on DictationCubit {
   /// Whether [deviceId]'s Agent can choose the transcription source: the
   /// capability answer when one is known, otherwise the presence of the
@@ -10,24 +11,19 @@ extension DictationSourceSelection on DictationCubit {
   bool sourceSelectionSupportedFor(String deviceId) =>
       _sourceSelectionSupported?.call(deviceId) ?? state.model.source != null;
 
-  /// Chooses one connected provider for transcription. No language is sent:
-  /// the Agent takes it from the dictation settings.
-  Future<void> selectTranscriptionSource(
-    String providerId, {
-    required DeviceConfig device,
-  }) async {
-    final transport = await _ensureTransport(device);
-    if (transport == null) return;
-    transport.sendCommand('selectTranscriptionSource', {
-      'source': 'cloud',
-      'provider_id': providerId,
-    });
-  }
-
   /// The device now in front of the user for source decisions: the transport
   /// device when one is open, else the device of the last command. Null
   /// before either exists.
   String? get sourceDeviceId => _transportDeviceId ?? _lastCommandDevice?.id;
+
+  /// Device whose transport actually answered the status now in
+  /// [DictationCubit.state]: set only on an answer, never by a command, so
+  /// surfaces can prefer this projection over an older page read.
+  String? get answeredSourceDeviceId => _answeredStatusDeviceId;
+
+  /// Attach counter of the dictation transport: changes when a connection
+  /// is (re)made, even if no distinct state was emitted for the loss.
+  int get transportGeneration => _transportGeneration;
 
   /// Whether the transport currently open serves [deviceId].
   bool transportOpenFor(String deviceId) =>

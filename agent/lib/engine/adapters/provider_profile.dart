@@ -92,6 +92,11 @@ class ProviderProfile {
   /// [abilityDeclarations]. The curated list is pending its separate review.
   final List<ProviderAbility> abilities;
 
+  /// The transcription wire this template is bound to (`batch` or
+  /// `streaming`), declared with its binding; null when Sanad binds no
+  /// transcription wire for this template (task 1277).
+  final String? transcriptionWire;
+
   /// Plan 746c: where this template runs. Local engine templates are `local`,
   /// official cloud templates are `cloud`, and the user-defined `custom`
   /// template carries no fixed place (its address decides at runtime).
@@ -123,8 +128,14 @@ class ProviderProfile {
     this.thinkingPolicyId,
     this.catalogModelWire = false,
     this.abilities = const [ProviderAbility.chat],
+    this.transcriptionWire,
     this.place = ProviderPlace.cloud,
   });
+
+  /// Whether this template declares a chat ability at all. A template with
+  /// no chat (task 1277: Deepgram) never enters chat model lists, the chat
+  /// default, fallback order, model discovery, or usage.
+  bool get declaresChat => abilities.contains(ProviderAbility.chat);
 
   /// This template's declared abilities with their wire binding: chat is
   /// bound to the template's present [apiMode], every other ability carries
@@ -133,7 +144,11 @@ class ProviderProfile {
     for (final ability in abilities)
       ProviderAbilityDeclaration(
         ability,
-        wire: ability == ProviderAbility.chat ? apiMode : null,
+        wire: ability == ProviderAbility.chat
+            ? apiMode
+            : ability == ProviderAbility.transcription
+            ? transcriptionWire
+            : null,
       ),
   ];
 
@@ -196,6 +211,7 @@ class ProviderProfile {
     supportsMultipleInstances: supportsMultipleInstances,
     defaultRequestsPerMinute: defaultRequestsPerMinute,
     abilities: abilities,
+    transcriptionWire: transcriptionWire,
     place: place,
   );
 

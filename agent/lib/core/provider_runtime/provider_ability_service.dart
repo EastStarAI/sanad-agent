@@ -65,8 +65,7 @@ class ProviderAbilityUpdateResult {
 /// Whether [ProviderInstance] can actually run chat right now. The gateway
 /// composition passes the shared per-instance runtime readiness decision;
 /// constructions without credential access fall back to the stored status.
-typedef ChatRunnableCheck =
-    bool Function(ProviderInstance instance);
+typedef ChatRunnableCheck = bool Function(ProviderInstance instance);
 
 class ProviderAbilityService {
   final ProviderInstanceRepository _repo;
@@ -123,9 +122,15 @@ class ProviderAbilityService {
       ),
   ];
 
-  /// Whether chat is enabled for [instanceId]. An absent row means enabled.
-  bool chatEnabled(String instanceId) =>
-      _settings.readFor(instanceId)[ProviderAbility.chat]?.enabled ?? true;
+  /// Whether chat is enabled for [instanceId]. An absent row means enabled,
+  /// unless the instance's template declares no chat at all (task 1277: a
+  /// transcription-only template such as Deepgram is never chat-enabled,
+  /// whatever rows exist).
+  bool chatEnabled(String instanceId) {
+    final template = _repo.findById(instanceId)?.template;
+    if (template != null && !template.declaresChat) return false;
+    return _settings.readFor(instanceId)[ProviderAbility.chat]?.enabled ?? true;
+  }
 
   /// The chat default: the one `provider_instances.is_default` row, unless
   /// chat is switched off on it (then chat has no default).
@@ -186,8 +191,7 @@ class ProviderAbilityService {
       if (!declarations.any((d) => d.ability == ability)) {
         throw ProviderAbilityException(
           code: 'ability_not_declared',
-          message:
-              'Template $templateId does not declare ${ability.wireName}.',
+          message: 'Template $templateId does not declare ${ability.wireName}.',
         );
       }
       if (!ability.executable) {

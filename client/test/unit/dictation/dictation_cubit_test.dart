@@ -1855,11 +1855,17 @@ void main() {
 
     test('selectTranscriptionSource names the cloud provider and no language', () async {
       cubit = build();
-      await cubit.selectTranscriptionSource('groq-1', device: device);
+      final selecting = cubit.selectTranscriptionSource(
+        device: device,
+        providerId: 'groq-1',
+      );
+      await pump();
       expect(transport.payloadFor('selectTranscriptionSource'), {
         'source': 'cloud',
         'provider_id': 'groq-1',
       });
+      transport.controller.add(statusWithSource(cloudSource));
+      expect(await selecting, isTrue);
     });
 
     test('source_changed adopts the new source and never restarts by itself', () async {

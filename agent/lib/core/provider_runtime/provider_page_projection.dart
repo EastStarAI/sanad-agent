@@ -56,7 +56,9 @@ class ProviderPageProjection {
       for (final state in states) {
         if (state.ability == ProviderAbility.chat) return state.enabled;
       }
-      return true;
+      // Task 1277: declared abilities without chat (transcription-only)
+      // are not chat-enabled; only an absent declaration assumes chat.
+      return states.isEmpty;
     }
 
     ProviderInstance? chatDefault;
@@ -148,6 +150,22 @@ class ProviderPageProjection {
         return _transcriptionNotReady(
           reason == null || reason.isEmpty ? 'dictation_unavailable' : reason,
         );
+      }
+    }
+    // Review 1281 point 3: the dictation settings own the current source.
+    // A cloud choice names its connection, never the installed local model.
+    final source = dictation?['source'];
+    if (source is Map && source['source'] == 'cloud') {
+      final providerId = source['provider_id']?.toString();
+      if (providerId != null && providerId.isNotEmpty) {
+        return {
+          'ability': 'transcription',
+          'state': 'chosen',
+          'executable': true,
+          'provider_instance_id': providerId,
+          'provider_name': source['provider_name']?.toString(),
+          'place': ProviderPlace.cloud.wireName,
+        };
       }
     }
     final selectedId = dictation?['selected_model_id']?.toString();
@@ -262,10 +280,16 @@ class ProviderPageProjection {
     ProviderInstance instance,
     List<ProviderAbilityState> states,
   ) {
-    var chatEnabled = true;
+    // Task 1277: a declared ability list without chat means this instance
+    // is not a chat provider (transcription-only); an absent list keeps the
+    // legacy chat assumption. Its row carries no default model and no
+    // Default mark either.
+    var chatEnabled = states.isEmpty;
+    var declaresChat = states.isEmpty;
     for (final state in states) {
       if (state.ability == ProviderAbility.chat) {
         chatEnabled = state.enabled;
+        declaresChat = true;
         break;
       }
     }
@@ -279,8 +303,8 @@ class ProviderPageProjection {
       'place': placeOf(instance),
       'state': instance.status,
       'chat_enabled': chatEnabled,
-      'is_default': instance.isDefault,
-      if (defaultModel != null && defaultModel.isNotEmpty)
+      'is_default': declaresChat && instance.isDefault,
+      if (declaresChat && defaultModel != null && defaultModel.isNotEmpty)
         'default_model': defaultModel,
       if (account?.accountLabel != null)
         'account_label': account!.accountLabel,

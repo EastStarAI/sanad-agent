@@ -606,6 +606,18 @@ void main() {
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-ar')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+
+      // The retry reopened the transport, so the open page asked once on
+      // its own; answer that convergence ask too.
+      dictation.transport.controller.add(
+        _sttStatus(
+          selected: 'whisper-ar',
+          models: [
+            _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+          ],
+        ),
+      );
+      await _frames(tester);
     });
 
     testWidgets('with-your-key section at 402 in Arabic: local in use, Groq connected', (
@@ -784,46 +796,28 @@ void main() {
     testWidgets('page row names the cloud provider, and an invalid source asks for a choice', (
       tester,
     ) async {
-      Future<FakeModelsSettings> settingsWith(
-        DictationTranscriptionSource source,
-      ) async {
-        final settings = FakeModelsSettings();
-        final base = settings.snapshot;
-        settings.snapshot = DeviceSettingsSnapshot(
-          cloudConnection: base.cloudConnection,
-          computerUse: base.computerUse,
-          computerUsePermissionsGranted: base.computerUsePermissionsGranted,
-          webSearchProvider: base.webSearchProvider,
-          serperConfigured: base.serperConfigured,
-          webSearchProviderManagedExternally: base.webSearchProviderManagedExternally,
-          serperKeyManagedExternally: base.serperKeyManagedExternally,
-          providerAutoFailover: base.providerAutoFailover,
-          dictation: DictationSettingsSetting(
-            enabled: true,
-            managedExternally: false,
-            supported: true,
-            ready: true,
-            busy: false,
-            source: source,
-          ),
-        );
-        return settings;
-      }
-
+      // Before any cubit answer the Agent page projection owns the row:
+      // a cloud transcription task names its provider.
+      final cloudPage = pageJson();
+      final tasks = [
+        for (final t in cloudPage['tasks'] as List)
+          Map<String, dynamic>.from(t as Map),
+      ];
+      final at = tasks.indexWhere((t) => t['ability'] == 'transcription');
+      tasks[at] = {
+        'ability': 'transcription',
+        'state': 'chosen',
+        'executable': true,
+        'provider_instance_id': 'groq-1',
+        'provider_name': 'Groq',
+        'place': 'cloud',
+      };
+      cloudPage['tasks'] = tasks;
       await pumpModelsPage(
         tester,
         size: const Size(402, 900),
         locale: const Locale('ar'),
-        settings: await settingsWith(
-          const DictationTranscriptionSource(
-            source: 'cloud',
-            providerId: 'groq-1',
-            providerName: 'Groq',
-            place: 'cloud',
-            mode: 'batch',
-            language: 'ar',
-          ),
-        ),
+        payload: modelsPayload(page: cloudPage),
       );
       expect(
         find.byKey(ModelsPageKeys.taskValue('transcription')),
@@ -834,23 +828,133 @@ void main() {
         findsOneWidget,
       );
 
+      // An answered invalid source outranks the projection's local model.
+      final dictation = modelsDictation();
       await pumpModelsPage(
         tester,
         size: const Size(402, 900),
         locale: const Locale('ar'),
-        settings: await settingsWith(
-          const DictationTranscriptionSource(
-            source: 'invalid',
-            language: 'ar',
-            errorCode: 'source_invalid',
-          ),
-        ),
+        dictation: dictation.cubit,
       );
+      final pending = dictation.cubit.refreshStatus(modelsPageDevice);
+      await tester.pump();
+      dictation.transport.controller.add(
+        _statusWithSource({
+          'source': 'invalid',
+          'language': 'ar',
+          'error': {'code': 'source_invalid'},
+        }),
+      );
+      await tester.pump();
+      await pending;
+      await _frames(tester);
       final l10n = _l10n(tester);
       expect(
         find.descendant(
           of: find.byKey(ModelsPageKeys.taskRow('transcription')),
           matching: find.text(l10n.modelsTranscriptionChooseSource),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('row ignores a mere command and another device answer', (tester) async {
+      final dictation = modelsDictation();
+      final cloudPage = pageJson();
+      final tasks = [
+        for (final t in cloudPage['tasks'] as List)
+          Map<String, dynamic>.from(t as Map),
+      ];
+      final at = tasks.indexWhere((t) => t['ability'] == 'transcription');
+      tasks[at] = {
+        'ability': 'transcription',
+        'state': 'chosen',
+        'executable': true,
+        'provider_instance_id': 'groq-1',
+        'provider_name': 'Groq',
+        'place': 'cloud',
+      };
+      cloudPage['tasks'] = tasks;
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: cloudPage),
+        dictation: dictation.cubit,
+      );
+      Finder rowText(String text) => find.descendant(
+        of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+        matching: find.text(text),
+      );
+      expect(rowText('Groq'), findsOneWidget);
+
+      // Another device answers internal: the page device's row must not move.
+      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
+      final otherPending = dictation.cubit.refreshStatus(other);
+      await tester.pump();
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await tester.pump();
+      await otherPending;
+      await _frames(tester);
+      expect(rowText('Groq'), findsOneWidget);
+
+      // A command for this device with no answer yet changes nothing: the
+      // other device's internal answer must not leak into this row.
+      final asked = dictation.cubit.refreshStatus(modelsPageDevice);
+      await tester.pump();
+      await _frames(tester);
+      expect(rowText('Groq'), findsOneWidget);
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await tester.pump();
+      await asked;
+      await _frames(tester);
+      expect(rowText('Groq'), findsOneWidget);
+    });
+
+    testWidgets('reconnect asks the status once on the open page', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      final pending = dictation.cubit.refreshStatus(modelsPageDevice);
+      await tester.pump();
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await tester.pump();
+      await pending;
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+
+      // Real disconnect: the stream ends. The socket then comes back on a
+      // fresh transport, another client having chosen Groq meanwhile.
+      final second = FakeDictationTransport();
+      addTearDown(() => second.controller.close());
+      dictation.transport.nextOnResolve = second;
+      dictation.transport.isOpenNow = false;
+      await tester.runAsync(() async {
+        await dictation.transport.controller.close();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      final reconnecting = dictation.cubit.refreshStatus(modelsPageDevice);
+      await tester.pump();
+      second.controller.add(_statusWithSource(_internalSource));
+      await tester.pump();
+      await reconnecting;
+      await _frames(tester);
+
+      // The open page asked once more on its own (its listener saw the new
+      // transport generation), without Change ever opening.
+      final asks = second.commands.where((c) => c == 'status').length;
+      expect(asks, 2);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+      second.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+          matching: find.text('Groq'),
         ),
         findsOneWidget,
       );
@@ -1023,6 +1127,9 @@ void main() {
             .length,
         selects + 1,
       );
+      // Answer the retried choice so its bounded wait completes.
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
     });
   });
 

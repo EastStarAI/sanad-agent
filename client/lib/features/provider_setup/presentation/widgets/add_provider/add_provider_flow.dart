@@ -28,6 +28,8 @@ class AddProviderFlow extends StatefulWidget {
     this.onCompleted,
     this.onClose,
     this.initialTemplateId,
+    this.supportsDictationSourceSelection = false,
+    this.onUseTranscriptionSource,
   });
 
   final ProviderSetupCubit cubit;
@@ -43,6 +45,15 @@ class AddProviderFlow extends StatefulWidget {
   /// from the transcription sheet's Add key row); null opens the picker.
   final String? initialTemplateId;
 
+  /// Task 1277: whether the answering Agent accepts
+  /// `selectTranscriptionSource`; without it the last step shows no
+  /// transcription row.
+  final bool supportsDictationSourceSelection;
+
+  /// Sends `selectTranscriptionSource` for one connection (task 1277).
+  final Future<bool> Function(String providerInstanceId, String mode)?
+  onUseTranscriptionSource;
+
   @override
   State<AddProviderFlow> createState() => _AddProviderFlowState();
 }
@@ -52,6 +63,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _modelFailureSeen = false;
   bool _manualModelSaved = false;
   bool _usedChat = false;
+  bool _usedTranscription = false;
   bool _completed = false;
   bool _closing = false;
   bool _initialTemplatePicked = false;
@@ -106,6 +118,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _modelFailureSeen = false;
       _manualModelSaved = false;
       _usedChat = false;
+      _usedTranscription = false;
     });
     final cubit = widget.cubit;
     cubit.clearVerificationError();
@@ -145,6 +158,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _modelFailureSeen = false;
       _manualModelSaved = false;
       _usedChat = false;
+      _usedTranscription = false;
       _deleteFailed = false;
     });
   }
@@ -157,7 +171,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     final commit = _commitInFlight;
     if (commit != null) await commit;
     if (!mounted) return;
-    if (_completed || _usedChat) {
+    if (_completed || _usedChat || _usedTranscription) {
       setState(() => _allowPop = true);
       WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
       return;
@@ -234,12 +248,66 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     }
   }
 
+  bool _declaresChat(ProviderTemplateDto template) =>
+      template.abilities.isEmpty ||
+      template.abilities.any((a) => a.ability == 'chat');
+
+  bool _transcriptionInUse(ProviderSetupState state) {
+    if (_usedTranscription) return true;
+    final instance = state.selectedInstance;
+    if (instance == null) return false;
+    final task = widget.tasks
+        .where((task) => task.ability == 'transcription')
+        .firstOrNull;
+    return task != null && task.providerInstanceId == instance.id;
+  }
+
+  // Review 1281 point 4: transcription Use rides the same close/commit
+  // lifecycle as chat Use — one send in flight, and _close waits for it
+  // before any cleanup can delete the connection being selected.
+  Future<bool> _useTranscription(String providerInstanceId, String mode) async {
+    if (_closing || _commitInFlight != null) return false;
+    final running = _useTranscriptionNow(providerInstanceId, mode);
+    _commitInFlight = running;
+    try {
+      return await running;
+    } finally {
+      if (identical(_commitInFlight, running)) _commitInFlight = null;
+    }
+  }
+
+  Future<bool> _useTranscriptionNow(String providerInstanceId, String mode) async {
+    final send = widget.onUseTranscriptionSource;
+    if (send == null || _closing) return false;
+    final ok = await send(providerInstanceId, mode);
+    if (ok && mounted) {
+      setState(() {
+        _usedTranscription = true;
+        _completed = true;
+      });
+    }
+    return ok;
+  }
+
   Future<void> _finishNow() async {
     final cubit = widget.cubit;
     final state = cubit.state;
     if (state.operation == ProviderSetupOperation.savingModel) return;
     final instance = state.selectedInstance;
     if (instance == null) return;
+    // Task 1277: a transcription-only provider has no chat model to save
+    // and Done changes nothing — never a chat default assignment.
+    final finishTemplate = _template ?? widget.cubit.state.selectedTemplate;
+    if (finishTemplate != null && !_declaresChat(finishTemplate)) {
+      if (!mounted) return;
+      setState(() {
+        _completed = true;
+        _allowPop = true;
+      });
+      widget.onCompleted?.call();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+      return;
+    }
     final selected = state.selectedModel?.trim();
     if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
       final saved = await cubit.confirmModel(finishSetup: false);
@@ -423,13 +491,24 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
         ),
       );
     }
-    final modelFailed = !_manualModelSaved && (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
+    // Review 1281 points 2+6: the failure screen also serves a
+    // transcription-only template whose key check recorded a
+    // non-definitive cause (its discovery status is failed then).
+    final modelFailed =
+        !_manualModelSaved &&
+        (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
     return AddProviderDoneView(
       cubit: widget.cubit,
       template: template,
       instance: instance,
       tasks: widget.tasks,
       chatInUse: _chatInUse(state),
+      supportsDictationSourceSelection:
+          widget.supportsDictationSourceSelection,
+      transcriptionInUse: _transcriptionInUse(state),
+      onUseTranscription: widget.onUseTranscriptionSource == null
+          ? null
+          : _useTranscription,
       modelFailed: modelFailed,
       loadingModels: modelFailed && discovery == ModelDiscoveryStatus.loading,
       onUseChat: _useChat,
@@ -452,6 +531,9 @@ Future<void> showAddProviderSheet({
   VerificationPageLauncher? verificationLauncher,
   VoidCallback? onCompleted,
   String? initialTemplateId,
+  bool supportsDictationSourceSelection = false,
+  Future<bool> Function(String providerInstanceId, String mode)?
+  onUseTranscriptionSource,
 }) async {
   final screenWidth = MediaQuery.sizeOf(context).width;
   final isPhone = screenWidth < 600;
@@ -492,6 +574,9 @@ Future<void> showAddProviderSheet({
                       verificationLauncher: verificationLauncher,
                       onCompleted: onCompleted,
                       initialTemplateId: initialTemplateId,
+                      supportsDictationSourceSelection:
+                          supportsDictationSourceSelection,
+                      onUseTranscriptionSource: onUseTranscriptionSource,
                     ),
                   ),
                 ),
@@ -536,6 +621,9 @@ Future<void> showAddProviderSheet({
                   verificationLauncher: verificationLauncher,
                   onCompleted: onCompleted,
                   initialTemplateId: initialTemplateId,
+                  supportsDictationSourceSelection:
+                      supportsDictationSourceSelection,
+                  onUseTranscriptionSource: onUseTranscriptionSource,
                 ),
               ),
             );

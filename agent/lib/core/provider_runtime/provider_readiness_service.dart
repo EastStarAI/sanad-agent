@@ -92,7 +92,13 @@ class ProviderReadinessService {
   /// default is set — fail-closed so readiness surfaces the missing default
   /// explicitly (Plan 29 §3.10, criterion 24/25).
   ProviderInstance? _resolveInstance() {
-    return _repo.findDefault();
+    final instance = _repo.findDefault();
+    // Task 1277: a transcription-only connection (a template declaring no
+    // chat) is never the chat provider, so a Home with only Deepgram
+    // connected still reads as having no chat provider here. A chat-off
+    // row on a chat template keeps its chat-off readiness answer below.
+    if (instance == null || !instance.declaresChat) return null;
+    return instance;
   }
 
   /// The model selected for [instance] in this Home: its stored default model,

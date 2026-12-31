@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
@@ -47,6 +48,8 @@ class ProvidersPage extends StatefulWidget {
 class _ProvidersPageState extends State<ProvidersPage> {
   late final ProviderPageClient _pageClient;
   late final DeviceSettingsClient _settingsClient;
+  late final ProviderUsageCubit? _usageCubit;
+  late final bool _ownsUsageCubit;
   ProviderPageDto? _page;
   DeviceSettingsSnapshot? _settings;
   bool _loading = true;
@@ -58,12 +61,43 @@ class _ProvidersPageState extends State<ProvidersPage> {
   String _activeFilter = 'all';
   int _loadGeneration = 0;
 
+  /// Transport generation first observed while this page's device was
+  /// connected (null until then): a later generation asks for the status
+  /// once, so the row converges on reconnect without opening Change; the
+  /// first connected observation is the baseline and asks nothing.
+  int? _connectedTransportGeneration;
+
   @override
   void initState() {
     super.initState();
     _pageClient = widget.pageClient ?? getIt<ProviderPageClient>();
     _settingsClient = widget.settingsClient ?? getIt<DeviceSettingsClient>();
+    // One usage owner for this page and the Manage pages it opens, so a
+    // cached snapshot shows at once and a relink/delete is seen on return.
+    final supplied = widget.usageCubit;
+    if (supplied != null) {
+      _usageCubit = supplied;
+      _ownsUsageCubit = false;
+    } else if (getIt.isRegistered<ProviderUsageCubit>()) {
+      _usageCubit = getIt<ProviderUsageCubit>();
+      _ownsUsageCubit = false;
+    } else if (widget.providerSetupClient != null || getIt.isRegistered<ProviderSetupClient>()) {
+      _usageCubit = ProviderUsageCubit(
+        client: widget.providerSetupClient ?? getIt<ProviderSetupClient>(),
+        localDeviceId: widget.device.id,
+      );
+      _ownsUsageCubit = true;
+    } else {
+      _usageCubit = null;
+      _ownsUsageCubit = false;
+    }
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    if (_ownsUsageCubit) unawaited(_usageCubit!.close());
+    super.dispose();
   }
 
   @override
@@ -96,12 +130,24 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _loading = false;
       _offline = snapshot == null;
       _isOlderAgent = snapshot != null && snapshot.page == null;
-      _page = snapshot == null
-          ? null
-          : (snapshot.page ??
-                ProviderPageDto.chatOnlyFromInstances(snapshot.instances));
+      _page = snapshot == null ? null : (snapshot.page ?? ProviderPageDto.chatOnlyFromInstances(snapshot.instances));
       _activeFilter = 'all';
     });
+    // Usage loads after the page itself, through the cubit owner only:
+    // one request per supported provider for this opening, covered or
+    // not. Returning from a pushed page re-runs this load; already failed
+    // rows are not silently retried (see the cubit).
+    if (snapshot != null) {
+      unawaited(
+        _usageCubit?.onInstancesLoaded(
+          agent: device,
+          instanceIds: [
+            for (final provider in _page!.providers)
+              if (provider.isInstance) provider.id,
+          ],
+        ),
+      );
+    }
     final settings = await settingsFuture;
     if (!_isCurrentLoad(generation, device)) return;
     setState(() {
@@ -157,7 +203,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           providerId: provider.id,
           initialName: provider.name,
           setupClient: widget.providerSetupClient,
-          usageCubit: widget.usageCubit,
+          usageCubit: _usageCubit ?? widget.usageCubit,
         ),
       ),
     );
@@ -176,12 +222,31 @@ class _ProvidersPageState extends State<ProvidersPage> {
     );
     try {
       if (!mounted) return;
+      // Task 1277: the transcription row appears only when this Agent
+      // advertises selectTranscriptionSource; the send rides the existing
+      // dictation cubit for this device.
+      // Unregistered only in bare test harnesses; the app registers the
+      // store at startup. Absent advertisement reads as unsupported, and
+      // the dictation cubit (absent in those harnesses) is read only when
+      // the row it backs can actually appear.
+      final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
+          ? getIt<DeviceCapabilitiesStore>().getForAgent(device.id).supportsDictationSourceSelection
+          : false;
+      final dictation = supportsSelection ? context.read<DictationCubit>() : null;
       await showAddProviderSheet(
         context: context,
         cubit: cubit,
         deviceName: device.name,
         tasks: tasks,
         initialTemplateId: initialTemplateId,
+        supportsDictationSourceSelection: supportsSelection,
+        onUseTranscriptionSource: dictation == null
+            ? null
+            : (providerId, mode) => dictation.selectTranscriptionSource(
+                device: device,
+                providerId: providerId,
+                mode: mode,
+              ),
       );
     } finally {
       await cubit.close();
@@ -202,10 +267,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       if (!provider.isInstance) continue;
       if (provider.state != 'ready' || !provider.chatEnabled) continue;
       final chatReady = provider.abilities.any(
-        (ability) =>
-            ability.ability == 'chat' &&
-            ability.enabled &&
-            ability.executable,
+        (ability) => ability.ability == 'chat' && ability.enabled && ability.executable,
       );
       if (!chatReady) continue;
       usable.add(
@@ -324,27 +386,25 @@ class _ProvidersPageState extends State<ProvidersPage> {
       );
     }
     final page = _page!;
-    final filters = _isOlderAgent
-        ? const ['all', 'chat']
-        : const ['all', ...modelsPageFilterAbilities];
+    final filters = _isOlderAgent ? const ['all', 'chat'] : const ['all', ...modelsPageFilterAbilities];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // The row reads the dictation Cubit's device-scoped projection (the
-        // same state the sheet and the microphone read) once it answers for
-        // this device; the settings snapshot only covers the wait before
-        // the first answer lands.
+        // The row reads the dictation Cubit's answered projection first
+        // (the same state the sheet and the microphone read); before any
+        // answer for this device the Agent page projection owns the row.
         _buildTasksSection(context, page),
         const SizedBox(height: 24),
         ModelsProvidersSection(
+          device: widget.device,
+          usageCubit: _usageCubit,
           providers: page.providers,
           activeFilter: _activeFilter,
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
           onAddProvider: () => unawaited(_openAddProviderSheet()),
           onModels: () => unawaited(_openSanadModelsPage()),
-          onManage: (provider) =>
-              unawaited(_openProviderManage(provider)),
+          onManage: (provider) => unawaited(_openProviderManage(provider)),
         ),
         const SizedBox(height: 20),
         _buildFailoverCard(context, l10n),
@@ -366,13 +426,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
     } on ProviderNotFoundException {
       cubit = null;
     }
-    if (cubit == null) return section(_settings?.dictation?.source);
-    return BlocBuilder<DictationCubit, DictationState>(
-      bloc: cubit,
-      builder: (context, state) => section(
-        cubit!.sourceDeviceId == widget.device.id
-            ? state.model.source
-            : _settings?.dictation?.source,
+    if (cubit == null) return section(null);
+    final dictationCubit = cubit;
+    return BlocListener<DictationCubit, DictationState>(
+      bloc: dictationCubit,
+      listener: (context, state) {
+        if (!dictationCubit.transportOpenFor(widget.device.id)) return;
+        final generation = dictationCubit.transportGeneration;
+        final connected = _connectedTransportGeneration;
+        _connectedTransportGeneration = generation;
+        if (connected == null || generation == connected) return;
+        unawaited(dictationCubit.refreshStatus(widget.device));
+      },
+      child: BlocBuilder<DictationCubit, DictationState>(
+        bloc: dictationCubit,
+        builder: (context, state) => section(
+          // Only a real status answer for this device outranks the Agent
+          // page projection; a mere command never does.
+          dictationCubit.answeredSourceDeviceId == widget.device.id
+              ? state.model.source
+              : null,
+        ),
       ),
     );
   }

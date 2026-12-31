@@ -36,12 +36,13 @@ class Capability {
   /// no model is installed yet: the first mic press installs one.
   final bool supportsDictation;
 
+  /// This Agent accepts the `selectTranscriptionSource` dictation command
+  /// (task 1277). Absent on older Agents: the Client shows no
+  /// transcription-source row and never sends the command.
+  final bool supportsDictationSourceSelection;
+
   /// Machine-readable reason when [supportsDictation] is false.
   final String? dictationUnavailableReason;
-
-  /// The Agent can choose the transcription source (`internal` model or one
-  /// cloud provider) on the dictation wire. Absent on an older Agent.
-  final bool supportsDictationSourceSelection;
 
   /// Hosted relay contract this Agent accepts (`dictation_relay_v1`).
   ///

@@ -105,6 +105,14 @@ class ProviderInstanceService {
     if (isCustom && (baseUrl == null || baseUrl.trim().isEmpty)) {
       throw ArgumentError('Custom provider requires a base URL.');
     }
+    // Task 1277: a transcription-only template has no chat model to store
+    // and can never become the chat default.
+    if (template != null &&
+        !template.declaresChat &&
+        defaultModel != null &&
+        defaultModel.isNotEmpty) {
+      throw ArgumentError('Template $templateId declares no chat model.');
+    }
     final ts = now ?? DateTime.now();
     final normalizedDefaultModel = defaultModel == null || defaultModel.isEmpty
         ? defaultModel
@@ -134,7 +142,7 @@ class ProviderInstanceService {
       updatedAt: ts,
     );
     _repo.createInstance(instance);
-    if (makeDefault) {
+    if (makeDefault && (template?.declaresChat ?? true)) {
       _repo.setDefault(instance.id);
     }
     return _repo.findById(instance.id)!;
@@ -258,6 +266,12 @@ class ProviderInstanceService {
     String? protocol,
     String defaultModel,
   ) {
+    if (!existing.declaresChat) {
+      throw ProviderAbilityException(
+        code: 'model_not_chat',
+        message: 'Template ${existing.templateId} has no chat model.',
+      );
+    }
     final effectiveProtocol = protocol ?? existing.protocol;
     final next = ProviderModelId.normalize(
       templateId: existing.templateId,
@@ -320,6 +334,14 @@ class ProviderInstanceService {
     // Optional templates may proceed without a credential.
     final needsCred = requiresCredential(existing);
     final credOk = !needsCred || credentialConfigured;
+    // Task 1277: a transcription-only connection is ready on its verified
+    // key alone — it has no chat model to select.
+    if (!existing.declaresChat) {
+      if (credOk && existing.status != InstanceStatus.ready) {
+        _setStatus(id, InstanceStatus.ready);
+      }
+      return;
+    }
     if (hasModel &&
         endpointVerified &&
         credOk &&
@@ -373,6 +395,18 @@ class ProviderInstanceService {
     if (needsCred && !credentialConfigured) {
       if (existing.status != InstanceStatus.needsAuth) {
         _setStatus(id, InstanceStatus.needsAuth);
+      }
+      return;
+    }
+
+    // Task 1277: a transcription-only connection keeps its status across a
+    // reconcile; only a stored definitive failure may demote it. The
+    // missing chat model must never read as incomplete here.
+    if (!existing.declaresChat) {
+      final failure = _discoveryFailure(existing);
+      final target = failure == null ? null : statusForFailure(failure);
+      if (target != null && existing.status != target) {
+        _setStatus(id, target);
       }
       return;
     }
@@ -472,6 +506,11 @@ class ProviderInstanceService {
     final existing = _repo.findById(id);
     if (existing == null) {
       throw StateError('Provider instance not found: $id');
+    }
+    if (!existing.declaresChat) {
+      throw StateError(
+        'A transcription-only provider cannot become the chat default.',
+      );
     }
     if (existing.status != InstanceStatus.ready) {
       throw StateError('Only ready provider instances can become default.');

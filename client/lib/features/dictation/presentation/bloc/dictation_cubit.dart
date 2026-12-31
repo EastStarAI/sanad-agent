@@ -17,6 +17,7 @@ import 'dictation_state.dart';
 
 part 'dictation_cubit_source_selection.dart';
 part 'dictation_cubit_take_lifecycle.dart';
+part 'dictation_cubit_transcription_source.dart';
 
 /// Drives one dictation session against the daemon.
 ///
@@ -116,6 +117,14 @@ class DictationCubit extends Cubit<DictationState> {
   /// previous socket had closed.
   String? _transportDeviceId;
   DeviceConfig? _lastCommandDevice;
+
+  /// Device whose transport most recently answered a status: the only
+  /// device whose projection may outrank a fresher page read.
+  String? _answeredStatusDeviceId;
+
+  /// Bumped every time a transport is attached: a connection returning is
+  /// observable even when the surrounding state emission is deduped.
+  int _transportGeneration = 0;
 
   DeviceConfig? _device;
   String? _sessionId;
@@ -641,6 +650,7 @@ class DictationCubit extends Cubit<DictationState> {
     _eventTransport = null;
     if (previous != null) unawaited(_cancelEventSubscription(previous));
     _eventEpoch++;
+    _transportGeneration++;
     final epoch = _eventEpoch;
     _eventTransport = transport;
     _eventSubscription = transport.events.listen(
@@ -670,6 +680,8 @@ class DictationCubit extends Cubit<DictationState> {
     switch (name) {
       case 'stt_status':
         _statusReplies++;
+        _answeredStatusDeviceId =
+            _transportDeviceId ?? _lastCommandDevice?.id;
         _statusCompleter?.complete();
         // The status is the daemon's whole answer, install included: it is
         // reconstructed here rather than merged into the previous projection, so

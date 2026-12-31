@@ -494,7 +494,26 @@ or **Inside Sanad** place badge beside the name; cloud entries show no place
 label), then the account sign-in or the default model under the name (the
 built-in row shows its installed-model count there; a row with neither shows
 no second line, and no row carries a connection-state word), then the ability
-chips beside that line on wide layouts and under it on phone width. **Manage**
+chips beside that line on wide layouts and under it on phone width. A provider
+that supports usage then shows one line per usage window — window name
+(session, week, or month), bar, percent left, and time until the reset — using
+the same window row as the manage page, so every bar in the list starts and
+ends at the same place whether a provider reports two windows or three; on
+wide layouts the lines sit in the fixed middle column, and on phone width
+they span the row under the ability marks. The percent is what is left: at
+20 percent or less the bar and percent turn amber, and at the manage page's
+lowest band they turn red. Above the list, only while at least one row shows
+usage, one sentence says the percent is what is left with the reset time
+beside it. Under the marks, a row that needs attention shows one line:
+sign-in ended in red (the row action is **Relink**), setup not complete in
+amber (the row action is **Complete**), or usage could not be loaded with a
+blue **Try again** that retries only that provider. A provider without usage
+support shows no usage lines and no empty space, and no row says connected,
+ready, or cloud. Usage loads after the list itself through the shared usage
+owner — one request per supported provider per page opening, whether or not
+another page covers the list, a cached snapshot shown at once, and no silent
+retry of an already failed row when returning from Manage — so returning
+from Manage after a relink or a delete shows the new state. **Manage**
 opens the provider manage page for that instance, **Models** the built-in
 Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an
 unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here); the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
@@ -507,7 +526,17 @@ the provider needs — API key with show/hide and a where-to-find link only for 
 provider with a documented key page, sign-in code with copy and waiting state,
 local server address with optional key, or address, connection method, and
 optional key. Step 3 shows the chat model and one Use row per executable task
-it serves (today chat only; a declared but unexecutable ability has no row).
+it serves, plus a transcription row (the source in use, with a Use button)
+whenever the Agent advertises transcription-source selection and the
+provider is bound to a transcription wire — beside the chat row for Groq.
+A transcription-only provider (Deepgram, task 1277: listed as
+“Transcription while you speak”, connected by API key, last step with no
+chat model) shows only that transcription row, and its Done changes
+nothing. If the key check cannot reach the provider or the provider is
+unavailable, the last step explains the failure and offers a retry. Use
+stays disabled until the key check succeeds. Its Manage page shows no Chat
+switch, no default model and no
+auto-failover switch; the key editor, Test and Delete remain.
 The default is never set at create, not even on an empty chat slot: a pressed
 Use changes only that task and commits the provider (closing afterwards keeps
 it), while Done changes no task unless the chat slot is empty on the target
@@ -521,8 +550,8 @@ provisional instance, default, or secret. On phone width each provider row puts 
 name, with long names and account addresses ellipsized so the button stays
 whole; task rows put **Change** at the row end beside the name and its text,
 with any place mark under the text, so the six rows stay short. On wide layouts every provider row uses the same
-fixed columns — name and marks at the start, a free middle column reserved
-for usage, and the action in a fixed end column — inside one framed list with
+fixed columns — name and marks at the start, a fixed middle column holding
+the usage lines, and the action in a fixed end column — inside one framed list with
 thin dividers between rows. The **Providers** heading and **Add provider**
 share one line at every width. Filter chips (All, Chat, Transcription,
 Speech, Search, Images) narrow the
