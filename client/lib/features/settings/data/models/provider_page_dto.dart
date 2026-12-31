@@ -64,6 +64,18 @@ class ProviderPageProviderDto {
   final String state;
   final int installedModels;
   final bool chatEnabled;
+
+  /// Account sign-in shown under the name when the Agent sends one
+  /// (`account_label`, falling back to `account_name`); absent on older
+  /// Agents, where the row shows no secondary line instead of a guessed one.
+  final String? accountLabel;
+
+  /// The instance default model, shown under the name for key instances.
+  final String? defaultModel;
+
+  /// Whether this instance is the chat default; absent reads as false.
+  final bool isDefault;
+
   final List<ProviderAbilityStateDto> abilities;
 
   const ProviderPageProviderDto({
@@ -75,6 +87,9 @@ class ProviderPageProviderDto {
     required this.state,
     this.installedModels = 0,
     this.chatEnabled = true,
+    this.accountLabel,
+    this.defaultModel,
+    this.isDefault = false,
     this.abilities = const [],
   });
 
@@ -90,6 +105,10 @@ class ProviderPageProviderDto {
     state: (json['state'] ?? '').toString(),
     installedModels: (json['installed_models'] as num?)?.toInt() ?? 0,
     chatEnabled: (json['chat_enabled'] as bool?) ?? true,
+    accountLabel:
+        (json['account_label'] ?? json['account_name'])?.toString(),
+    defaultModel: json['default_model']?.toString(),
+    isDefault: json['is_default'] == true,
     abilities: parseProviderAbilities(
       json['abilities'],
       ProviderAbilityStateDto.fromJson,
@@ -175,6 +194,11 @@ class ProviderPageDto {
               templateId: instance.templateId,
               state: instance.status,
               chatEnabled: instance.chatEnabled,
+              accountLabel:
+                  instance.credential?.accountLabel ??
+                  instance.credential?.accountName,
+              defaultModel: instance.defaultModel,
+              isDefault: instance.isDefault,
               abilities: [
                 ProviderAbilityStateDto(
                   ability: 'chat',

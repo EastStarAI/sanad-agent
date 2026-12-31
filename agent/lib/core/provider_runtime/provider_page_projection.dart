@@ -19,12 +19,15 @@ class ProviderPageProjection {
     Map<String, dynamic>? dictationSnapshot,
     List<ProviderInstance>? instances,
     Map<String, List<ProviderAbilityState>>? abilityStates,
+    Map<String, ({String? accountLabel, String? accountName})>
+    accountIdentities = const {},
   }) : _repository = repository,
        _abilities = abilities,
        _config = config,
        _dictation = dictationSnapshot,
        _instances = instances,
-       _abilityStates = abilityStates;
+       _abilityStates = abilityStates,
+       _accountIdentities = accountIdentities;
 
   final ProviderInstanceRepository _repository;
   final ProviderAbilityService _abilities;
@@ -32,6 +35,12 @@ class ProviderPageProjection {
   final Map<String, dynamic>? _dictation;
   final List<ProviderInstance>? _instances;
   final Map<String, List<ProviderAbilityState>>? _abilityStates;
+
+  /// Account sign-in identity per instance, already read by the caller for
+  /// the credential summaries in the same pass; the projection never queries
+  /// the credential store itself.
+  final Map<String, ({String? accountLabel, String? accountName})>
+  _accountIdentities;
 
   static const Map<String, String> _searchProviderNames = {
     'ddg': 'DuckDuckGo',
@@ -265,6 +274,8 @@ class ProviderPageProjection {
         break;
       }
     }
+    final account = _accountIdentities[instance.id];
+    final defaultModel = instance.defaultModel?.trim();
     return {
       'id': instance.id,
       'kind': 'instance',
@@ -273,6 +284,12 @@ class ProviderPageProjection {
       'place': placeOf(instance),
       'state': instance.status,
       'chat_enabled': chatEnabled,
+      'is_default': instance.isDefault,
+      if (defaultModel != null && defaultModel.isNotEmpty)
+        'default_model': defaultModel,
+      if (account?.accountLabel != null)
+        'account_label': account!.accountLabel,
+      if (account?.accountName != null) 'account_name': account!.accountName,
       'abilities': states.map((state) => state.toMap()).toList(),
     };
   }

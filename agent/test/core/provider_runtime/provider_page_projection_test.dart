@@ -202,6 +202,45 @@ void main() {
     },
   );
 
+  test('instance rows carry account, default model and default mark', () {
+    final go = _create(
+      repo,
+      instances,
+      templateId: 'opencode-go',
+      name: 'OpenCode Go',
+      defaultModel: 'deepseek-v4.1-flash',
+      makeDefault: true,
+    );
+    final plain = _create(
+      repo,
+      instances,
+      templateId: 'ollama',
+      name: 'Ollama',
+    );
+
+    final page = ProviderPageProjection(
+      repository: repo,
+      abilities: abilities,
+      accountIdentities: {
+        go.id: (accountLabel: 'work@example.com', accountName: 'Work User'),
+      },
+    ).build();
+    final providers = (page['providers'] as List).cast<Map>();
+    final goRow = providers.firstWhere((p) => p['id'] == go.id);
+    expect(goRow['account_label'], 'work@example.com');
+    expect(goRow['account_name'], 'Work User');
+    expect(goRow['default_model'], 'deepseek-v4.1-flash');
+    expect(goRow['is_default'], isTrue);
+
+    // Without an injected identity (older callers) the additive keys stay
+    // absent rather than guessed; the instance-owned fields still answer.
+    final plainRow = providers.firstWhere((p) => p['id'] == plain.id);
+    expect(plainRow.containsKey('account_label'), isFalse);
+    expect(plainRow.containsKey('account_name'), isFalse);
+    expect(plainRow.containsKey('default_model'), isFalse);
+    expect(plainRow['is_default'], isFalse);
+  });
+
   test('chat off and no default render chat not chosen', () {
     final go = _create(
       repo,

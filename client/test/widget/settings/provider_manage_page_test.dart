@@ -20,6 +20,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../helpers/pump_app.dart';
@@ -1101,9 +1102,25 @@ void main() {
     };
     await tester.tap(find.byKey(ProviderManageKeys.testButton));
     await _pump(tester);
+    // A failed test is one unboxed amber line carrying the reason, where
+    // the green success line sat — never the boxed discovery notice.
+    expect(find.byKey(ProviderManageKeys.testFailure), findsOneWidget);
     expect(
       find.byKey(const Key('provider_test_failure_notice_go')),
-      findsOneWidget,
+      findsNothing,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(ProviderManageKeys.testFailure)).data,
+      l10n.providerDiscoveryNetwork,
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(ProviderManageKeys.testFailure))
+          .style
+          ?.color,
+      manageWarningColor(
+        tester.element(find.byKey(ProviderManageKeys.testFailure)),
+      ),
     );
     expect(find.text('listed@example.com'), findsOneWidget);
     expect(find.text('stale@example.com'), findsNothing);
