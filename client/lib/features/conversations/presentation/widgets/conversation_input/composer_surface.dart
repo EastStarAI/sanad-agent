@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ class ComposerSurface extends StatelessWidget {
     this.translucent = true,
     this.color,
     this.borderColor,
+    this.joinedTop = false,
   });
 
   /// Opacity of the surface over whatever is behind it.
@@ -32,10 +34,35 @@ class ComposerSurface extends StatelessWidget {
   /// Blur radius of the composer's backdrop.
   static const double blurSigma = 15;
 
-  static const BorderRadius radius = BorderRadius.all(Radius.circular(12));
+  /// Corner radius of the composer's top edge, shared by the activity bar.
+  static const double topRadius = 26;
+
+  /// Gap between the composer card and the screen edge.
+  static const double edgeGap = 8;
+
+  /// The card follows the display's own corner radius below the frame inset,
+  /// so the corners stay concentric instead of cutting across the display curve.
+  ///
+  /// [joinedTop] squares the top corners when the status bar is attached as
+  /// the same outline's upper half (design `b4`).
+  static BorderRadius radiusFor(BuildContext context, {bool joinedTop = false}) {
+    final corners = MediaQuery.maybeDisplayCornerRadiiOf(context);
+    Radius bottom(Radius? corner) {
+      final displayRadius = corner?.x ?? 0;
+      return Radius.circular(math.max(topRadius, displayRadius - edgeGap));
+    }
+
+    return BorderRadius.only(
+      topLeft: joinedTop ? Radius.zero : const Radius.circular(topRadius),
+      topRight: joinedTop ? Radius.zero : const Radius.circular(topRadius),
+      bottomLeft: bottom(corners?.bottomLeft),
+      bottomRight: bottom(corners?.bottomRight),
+    );
+  }
 
   final Widget child;
   final bool blur;
+  final bool joinedTop;
 
   /// Whether the fill is translucent; without a backdrop filter the composer
   /// keeps its solid surface.
@@ -67,13 +94,21 @@ class ComposerSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final outline = BorderSide(
+      color: borderColor ?? scheme.outline.withValues(alpha: outlineAlpha),
+      width: 1.0,
+    );
     final surface = Container(
       decoration: BoxDecoration(
         color: color ?? fill(scheme, translucent: translucent),
-        borderRadius: radius,
-        border: Border.all(
-          color: borderColor ?? scheme.outline.withValues(alpha: outlineAlpha),
-          width: 1.0,
+        borderRadius: radiusFor(context, joinedTop: joinedTop),
+        // Joined to the status bar the outline is one continuous frame: the
+        // bar owns the top edge, so no seam line crosses the join.
+        border: Border(
+          top: joinedTop ? BorderSide.none : outline,
+          left: outline,
+          right: outline,
+          bottom: outline,
         ),
       ),
       child: child,

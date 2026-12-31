@@ -105,3 +105,7 @@ class CredentialAction {
 /// registered nor a hardcoded gateway name (Plan 29 §7.1). Custom instances
 /// must declare an explicit protocol + base URL at creation time.
 const kCustomProviderTemplateId = 'custom';
+
+/// Optional `provider.instances.list` request flag. Only callers that read the
+/// additive `page` projection set it; the legacy list answer stays unchanged.
+const kProviderInstancesListIncludePageField = 'include_page';

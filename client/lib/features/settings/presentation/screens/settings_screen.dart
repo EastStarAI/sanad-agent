@@ -52,6 +52,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _selectedWorkspaceId;
   bool _showAllWorkspaces = false;
   bool _appliedRouteIntent = false;
+  int _webSearchFocusRequest = 0;
   late final AccountLifecycleCubit _accountLifecycleCubit;
 
   @override
@@ -78,9 +79,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // Read route intent without depending on the route-registry scope: a
     // pushed page (for example the custom-server form) must not rebuild the
     // whole Settings tree when it opens or closes.
-    final queryParams =
-        GoRouter.maybeOf(context)?.state.uri.queryParameters ??
-        const <String, String>{};
+    final queryParams = GoRouter.maybeOf(context)?.state.uri.queryParameters ?? const <String, String>{};
     final section = queryParams['section'];
     final queryDeviceId = queryParams['device_id'];
     final queryWorkspaceId = queryParams['workspace_id'];
@@ -112,10 +111,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // Removed destinations keep resolving, on the capabilities tab that
         // owns their content, so no setting is reachable through two entries.
         _destination = SettingsDestination.capabilities;
-        _capabilitiesTab = namedCapabilityTab(
-          section: section,
-          tab: queryParams['tab'],
-        ) ?? _tabMemory.selected ?? tab;
+        _capabilitiesTab =
+            namedCapabilityTab(
+              section: section,
+              tab: queryParams['tab'],
+            ) ??
+            _tabMemory.selected ??
+            tab;
         _tabMemory.remember(_capabilitiesTab);
       } else {
         final matchedDest = SettingsDestination.values.where((d) => d.name == section).firstOrNull;
@@ -147,6 +149,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _destination = destination;
       _selectedWorkspaceId = null;
+    });
+  }
+
+  /// Hands the Web Search task off to the selected device's overview without
+  /// changing device identity and asks that page to reveal its Web Search card.
+  void _openWebSearchFromProviders() {
+    setState(() {
+      _destination = SettingsDestination.overview;
+      _selectedWorkspaceId = null;
+      _webSearchFocusRequest++;
     });
   }
 
@@ -258,147 +270,147 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return WorkspaceNavigationShortcuts(
       onBack: () => context.go(AccountLanding.forCurrentAccount(context)),
       child: BlocBuilder<DeviceCubit, DeviceState>(
-      builder: (context, state) {
-        final devices = switch (state) {
-          DeviceActive() => state.agents,
-          DeviceNoActive() => state.agents,
-          _ => const <DeviceConfig>[],
-        }.where((device) => !device.isLocalInventoryDevice || device.isLocalReachable).toList();
-        final activeDevice = state is DeviceActive ? state.activeAgent : null;
-        final selected = devices.where((device) => device.id == _selectedDeviceId).firstOrNull;
+        builder: (context, state) {
+          final devices = switch (state) {
+            DeviceActive() => state.agents,
+            DeviceNoActive() => state.agents,
+            _ => const <DeviceConfig>[],
+          }.where((device) => !device.isLocalInventoryDevice || device.isLocalReachable).toList();
+          final activeDevice = state is DeviceActive ? state.activeAgent : null;
+          final selected = devices.where((device) => device.id == _selectedDeviceId).firstOrNull;
 
-        return BlocProvider.value(
-          value: _accountLifecycleCubit,
-          child: StreamBuilder<DeviceConversationCacheSnapshot>(
-            stream: _cache.snapshotStream,
-            initialData: _cache.snapshot,
-            builder: (context, cacheSnapshot) {
-              final workspaces = selected == null
-                  ? const <DeviceWorkspace>[]
-                  : cacheSnapshot.data?.contexts[selected.id]?.workspaces.workspaces ?? const <DeviceWorkspace>[];
-              final selectedWorkspace = workspaces
-                  .where((workspace) => workspace.id == _selectedWorkspaceId)
-                  .firstOrNull;
+          return BlocProvider.value(
+            value: _accountLifecycleCubit,
+            child: StreamBuilder<DeviceConversationCacheSnapshot>(
+              stream: _cache.snapshotStream,
+              initialData: _cache.snapshot,
+              builder: (context, cacheSnapshot) {
+                final workspaces = selected == null
+                    ? const <DeviceWorkspace>[]
+                    : cacheSnapshot.data?.contexts[selected.id]?.workspaces.workspaces ?? const <DeviceWorkspace>[];
+                final selectedWorkspace = workspaces
+                    .where((workspace) => workspace.id == _selectedWorkspaceId)
+                    .firstOrNull;
 
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  final compact = SettingsLayout.isCompact(constraints.maxWidth);
-                  final navigation = SettingsNavigation(
-                    devices: devices,
-                    activeDeviceId: activeDevice?.id,
-                    selectedDevice: selected,
-                    selectedDestination: _destination,
-                    workspaces: workspaces,
-                    selectedWorkspaceId: _selectedWorkspaceId,
-                    showAllWorkspaces: _showAllWorkspaces,
-                    onSelectPersonal: (dest) {
-                      _selectPersonal(dest);
-                      if (compact) Navigator.of(context).pop();
-                    },
-                    onSelectDevice: (device) {
-                      _selectDevice(device);
-                      if (compact) Navigator.of(context).pop();
-                    },
-                    onSelectDeviceSection: (destination) {
-                      setState(() {
-                        _destination = destination;
-                        _selectedWorkspaceId = null;
-                      });
-                      if (compact) Navigator.of(context).pop();
-                    },
-                    onSelectWorkspace: (workspace) {
-                      setState(() {
-                        _selectedWorkspaceId = workspace.id;
-                        _destination = SettingsDestination.workspace;
-                      });
-                      if (compact) Navigator.of(context).pop();
-                    },
-                    onToggleWorkspaces: () => setState(() => _showAllWorkspaces = !_showAllWorkspaces),
-                  );
-                  final content = _buildContent(
-                    context,
-                    devices,
-                    selected,
-                    activeDevice,
-                    selectedWorkspace,
-                  );
+                return LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact = SettingsLayout.isCompact(constraints.maxWidth);
+                    final navigation = SettingsNavigation(
+                      devices: devices,
+                      activeDeviceId: activeDevice?.id,
+                      selectedDevice: selected,
+                      selectedDestination: _destination,
+                      workspaces: workspaces,
+                      selectedWorkspaceId: _selectedWorkspaceId,
+                      showAllWorkspaces: _showAllWorkspaces,
+                      onSelectPersonal: (dest) {
+                        _selectPersonal(dest);
+                        if (compact) Navigator.of(context).pop();
+                      },
+                      onSelectDevice: (device) {
+                        _selectDevice(device);
+                        if (compact) Navigator.of(context).pop();
+                      },
+                      onSelectDeviceSection: (destination) {
+                        setState(() {
+                          _destination = destination;
+                          _selectedWorkspaceId = null;
+                        });
+                        if (compact) Navigator.of(context).pop();
+                      },
+                      onSelectWorkspace: (workspace) {
+                        setState(() {
+                          _selectedWorkspaceId = workspace.id;
+                          _destination = SettingsDestination.workspace;
+                        });
+                        if (compact) Navigator.of(context).pop();
+                      },
+                      onToggleWorkspaces: () => setState(() => _showAllWorkspaces = !_showAllWorkspaces),
+                    );
+                    final content = _buildContent(
+                      context,
+                      devices,
+                      selected,
+                      activeDevice,
+                      selectedWorkspace,
+                    );
 
-                  if (compact) {
+                    if (compact) {
+                      return Scaffold(
+                        backgroundColor: Colors.transparent,
+                        appBar: AppBar(
+                          backgroundColor: Colors.transparent,
+                          title: Text(l10n.settings),
+                          leading: IconButton(
+                            key: const Key('settings_back_to_conversations_btn'),
+                            icon: const Icon(Icons.arrow_back_rounded),
+                            tooltip: l10n.backToConversations,
+                            // Same eligibility rule as the wide-layout back action:
+                            // a zero-device account returns to the zero-device
+                            // surface instead of a device-less Home.
+                            onPressed: () => context.go(AccountLanding.forCurrentAccount(context)),
+                          ),
+                          actions: [
+                            Builder(
+                              builder: (context) {
+                                return IconButton(
+                                  key: const Key('settings_menu_btn'),
+                                  icon: const Icon(Icons.menu_rounded),
+                                  tooltip: l10n.openSettingsMenu,
+                                  onPressed: () => Scaffold.of(context).openDrawer(),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        drawer: Drawer(
+                          backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0.85),
+                          child: SafeArea(child: navigation),
+                        ),
+                        body: content,
+                      );
+                    }
                     return Scaffold(
                       backgroundColor: Colors.transparent,
-                      appBar: AppBar(
-                        backgroundColor: Colors.transparent,
-                        title: Text(l10n.settings),
-                        leading: IconButton(
-                          key: const Key('settings_back_to_conversations_btn'),
-                          icon: const Icon(Icons.arrow_back_rounded),
-                          tooltip: l10n.backToConversations,
-                          // Same eligibility rule as the wide-layout back action:
-                          // a zero-device account returns to the zero-device
-                          // surface instead of a device-less Home.
-                          onPressed: () => context.go(AccountLanding.forCurrentAccount(context)),
-                        ),
-                        actions: [
-                          Builder(
-                            builder: (context) {
-                              return IconButton(
-                                key: const Key('settings_menu_btn'),
-                                icon: const Icon(Icons.menu_rounded),
-                                tooltip: l10n.openSettingsMenu,
-                                onPressed: () => Scaffold.of(context).openDrawer(),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                      drawer: Drawer(
-                        backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0.85),
-                        child: SafeArea(child: navigation),
-                      ),
-                      body: content,
-                    );
-                  }
-                  return Scaffold(
-                    backgroundColor: Colors.transparent,
-                    body: SafeArea(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 300,
-                            margin: EdgeInsetsDirectional.only(
-                              start: AppPlatform.isMacOS ? 8 : 0,
-                              top: AppPlatform.isMacOS ? 8 : 0,
-                              bottom: AppPlatform.isMacOS ? 8 : 0,
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: GlassBackdropFilter(
-                                filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.50),
-                                    border: Border.all(
-                                      color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.25),
+                      body: SafeArea(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 300,
+                              margin: EdgeInsetsDirectional.only(
+                                start: AppPlatform.isMacOS ? 8 : 0,
+                                top: AppPlatform.isMacOS ? 8 : 0,
+                                bottom: AppPlatform.isMacOS ? 8 : 0,
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: GlassBackdropFilter(
+                                  filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.50),
+                                      border: Border.all(
+                                        color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.25),
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
                                     ),
-                                    borderRadius: BorderRadius.circular(12),
+                                    child: navigation,
                                   ),
-                                  child: navigation,
                                 ),
                               ),
                             ),
-                          ),
-                          Expanded(child: content),
-                        ],
+                            Expanded(child: content),
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        );
-      },
+                    );
+                  },
+                );
+              },
+            ),
+          );
+        },
       ),
     );
   }
@@ -426,11 +438,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: ValueKey('overview-${selected.id}'),
         device: selected,
         isActive: selected.id == activeDevice?.id,
+        focusWebSearchRequest: _webSearchFocusRequest,
         onOpenToolGroups: () => _openCapabilityTab(CapabilityTab.tools),
       ),
       SettingsDestination.providers => ProvidersPage(
         key: ValueKey('providers-${selected.id}'),
         device: selected,
+        onOpenWebSearch: _openWebSearchFromProviders,
       ),
       SettingsDestination.capabilities => CapabilitiesPage(
         key: ValueKey('capabilities-${selected.id}'),

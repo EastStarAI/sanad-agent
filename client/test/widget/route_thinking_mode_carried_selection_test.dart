@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -54,6 +55,35 @@ class _StubProviderSetupClient extends Fake implements ProviderSetupClient {
     instances: [],
     recent: [],
   );
+  Completer<ModelCacheSnapshotDto>? pendingSnapshot;
+  String bindingKey = 'binding-1';
+  String currentBindingKey = 'binding-1';
+  int _startSequence = 0;
+  int readCalls = 0;
+
+  @override
+  int get modelSnapshotStartSequence => _startSequence;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _startSequence;
+
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => bindingKey;
+
+  @override
+  String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) => currentBindingKey;
+
+  @override
+  Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
+    readCalls += 1;
+    final start = ++_startSequence;
+    final snapshot = pendingSnapshot != null ? await pendingSnapshot!.future : snapshotResult;
+    return ModelSnapshotReadResult(
+      snapshot: snapshot,
+      transportKey: bindingKey,
+      startSequence: start,
+    );
+  }
 
   @override
   Stream<ModelCacheUpdateEvent> get modelUpdates => const Stream.empty();
@@ -75,6 +105,7 @@ void main() {
   late SessionMessagesCubit messagesCubit;
   late ConversationInputCubit inputCubit;
   late ProviderUsageCubit usageCubit;
+  late _StubProviderSetupClient providerClient;
   late DeviceConfig agent;
 
   bool stackOpen = false;
@@ -93,6 +124,18 @@ void main() {
             ModelCacheModelDto(id: 'model-a', thinkingControl: supportedDescriptor),
             ModelCacheModelDto(id: 'kimi-for-coding', thinkingControl: unknownDescriptor),
             ModelCacheModelDto(id: 'gpt-6-luna', thinkingControl: unsupportedDescriptor),
+            ModelCacheModelDto(
+              id: 'model-b',
+              thinkingControl: ThinkingControlDescriptorDto(
+                status: ThinkingCapabilityStatus.supported,
+                kind: ThinkingControlKind.effort,
+                defaultOptionId: 'low',
+                options: [
+                  ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                  ThinkingControlOptionDto(id: 'high', label: 'High'),
+                ],
+              ),
+            ),
           ],
         ),
       ],
@@ -174,7 +217,7 @@ void main() {
     // Readiness is resolved here, outside the widget test fake-async zone, so
     // the composer sees a route that declares model thinking controls.
     await capabilitiesStore.ensureFreshForAgent(agent, force: true);
-    final providerClient = _StubProviderSetupClient()..snapshotResult = routesSnapshot();
+    providerClient = _StubProviderSetupClient()..snapshotResult = routesSnapshot();
     getIt.registerSingleton<ProviderSetupClient>(providerClient);
     usageCubit = ProviderUsageCubit(client: providerClient, localDeviceId: 'hardware-1');
     getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
@@ -234,7 +277,7 @@ void main() {
                     queuedMessages: state.queuedMessages,
                   ),
                   activeAgent: agent,
-                  chipBuilder: (context, label, {required enabled}) {
+                  chipBuilder: (context, label, {required enabled, levelColor}) {
                     return Text(label, key: Key('chip_$label'));
                   },
                 );
@@ -256,6 +299,40 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(done, isTrue, reason: 'composer call must complete');
+    await settle(tester);
+  }
+
+  Session seededSession(String id, {String? thinkingMode}) => Session(
+    id: id,
+    title: id,
+    deviceId: agent.id,
+    createdAt: DateTime.utc(2026, 1, 1),
+    updatedAt: DateTime.utc(2026, 1, 1),
+    modelProvider: 'provider-1',
+    model: 'model-a',
+    thinkingMode: thinkingMode,
+  );
+
+  /// Opens one existing conversation on the real composer stack and waits for
+  /// its snapshot-backed control to resolve.
+  Future<void> openExisting(WidgetTester tester, Session session) async {
+    buildStack();
+    await pumpControl(tester);
+    await drive(tester, sessionCubit.selectSession(session));
+    await settle(tester);
+  }
+
+  /// A return to the same conversation after the transport binding moved; the
+  /// replacement snapshot stays in flight.
+  Future<void> resumeSameConversation(WidgetTester tester) async {
+    providerClient.bindingKey = 'binding-2';
+    providerClient.currentBindingKey = 'binding-2';
+    providerClient.snapshotResult = routesSnapshot();
+    providerClient.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+    final resumed = sessionCubit.state.selectedSession!.copyWith(
+      updatedAt: DateTime.utc(2026, 1, 2),
+    );
+    await drive(tester, sessionCubit.selectSession(resumed));
     await settle(tester);
   }
 
@@ -322,6 +399,52 @@ void main() {
       },
     );
   }
+
+  testWidgets('a message sent right after the return carries the same payload without the kept display', (
+    tester,
+  ) async {
+    await openExisting(tester, seededSession('session-a', thinkingMode: 'high'));
+    expect(find.byKey(const Key('chip_High')), findsOneWidget);
+    await drive(tester, inputCubit.sendMessage('before return'));
+    final baseline = Map<String, String?>.from(conversationRepository.sentMessageRequests.last);
+    expect(baseline['thinking_mode'], 'high');
+    expect(baseline['model'], 'model-a');
+
+    await resumeSameConversation(tester);
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+    expect(find.byKey(const Key('chip_High')), findsOneWidget, reason: 'the kept display stays while reloading');
+
+    await drive(tester, inputCubit.sendMessage('after return'));
+    final sent = conversationRepository.sentMessageRequests.last;
+    expect(sent['thinking_mode'], baseline['thinking_mode']);
+    expect(sent['model'], baseline['model']);
+    expect(sent['provider_id'], baseline['provider_id']);
+    expect(sent['session_id'], baseline['session_id']);
+  });
+
+  testWidgets('a level and a model chosen right after the return are in the sent payload', (tester) async {
+    await openExisting(tester, seededSession('session-a', thinkingMode: 'high'));
+    expect(find.byKey(const Key('chip_High')), findsOneWidget);
+
+    await resumeSameConversation(tester);
+    expect(find.byKey(const Key('chip_High')), findsOneWidget, reason: 'the kept display stays while reloading');
+
+    await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('thinking_mode_option_low')));
+    await settle(tester);
+    await drive(tester, inputCubit.selectModel(
+      scope: CapabilityValueScope.session,
+      providerId: 'provider-1',
+      model: 'model-b',
+    ));
+
+    await drive(tester, inputCubit.sendMessage('after choices'));
+    final sent = conversationRepository.sentMessageRequests.last;
+    expect(sent['thinking_mode'], 'low');
+    expect(sent['model'], 'model-b');
+    expect(sent['provider_id'], 'provider-1');
+  });
 
   testWidgets('a supported route still sends the user explicit high', (tester) async {
     buildStack();

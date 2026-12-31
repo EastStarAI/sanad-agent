@@ -1,0 +1,304 @@
+import 'local_provider_routes.dart';
+import 'provider_abilities.dart';
+import 'provider_ability_service.dart';
+import 'provider_instance.dart';
+import 'provider_instance_repository.dart';
+import '../config.dart';
+
+/// Plan 746b G1: the one read projection behind the Models and Providers page.
+///
+/// One pure read answers the task rows, the provider rows (with the built-in
+/// Sanad row first), the chat-off state and the search row's current provider
+/// (never a key). It writes nothing: no row, setting, default or credential is
+/// created or repaired here.
+class ProviderPageProjection {
+  ProviderPageProjection({
+    required ProviderInstanceRepository repository,
+    required ProviderAbilityService abilities,
+    Config? config,
+    Map<String, dynamic>? dictationSnapshot,
+    List<ProviderInstance>? instances,
+    Map<String, List<ProviderAbilityState>>? abilityStates,
+  }) : _repository = repository,
+       _abilities = abilities,
+       _config = config,
+       _dictation = dictationSnapshot,
+       _instances = instances,
+       _abilityStates = abilityStates;
+
+  final ProviderInstanceRepository _repository;
+  final ProviderAbilityService _abilities;
+  final Config? _config;
+  final Map<String, dynamic>? _dictation;
+  final List<ProviderInstance>? _instances;
+  final Map<String, List<ProviderAbilityState>>? _abilityStates;
+
+  static const Map<String, String> _searchProviderNames = {
+    'ddg': 'DuckDuckGo',
+    'serper': 'Serper',
+  };
+
+  Map<String, dynamic> build() {
+    final instances = _instances ?? _repository.findAll();
+    final statesById = _abilityStates ?? _abilities.statesForAll(instances);
+    bool chatEnabled(String instanceId) {
+      final states = statesById[instanceId];
+      if (states == null) return true;
+      for (final state in states) {
+        if (state.ability == ProviderAbility.chat) return state.enabled;
+      }
+      return true;
+    }
+
+    ProviderInstance? chatDefault;
+    for (final instance in instances) {
+      if (instance.isDefault) {
+        chatDefault = instance;
+        break;
+      }
+    }
+    if (chatDefault != null && !chatEnabled(chatDefault.id)) chatDefault = null;
+    final chatOff =
+        chatDefault == null &&
+        instances.any((instance) => !chatEnabled(instance.id));
+
+    final tasks = <Map<String, dynamic>>[
+      _chatTask(chatDefault),
+      _transcriptionTask(),
+      {
+        'ability': ProviderAbility.readAloud.wireName,
+        'state': 'not_ready',
+        'executable': false,
+      },
+      _searchTask(),
+      {
+        'ability': ProviderAbility.imageGeneration.wireName,
+        'state': 'not_ready',
+        'executable': false,
+      },
+      const {'ability': 'realtime', 'state': 'not_ready', 'executable': false},
+      ..._decisionsTask(instances, statesById),
+    ];
+
+    final searchProvider = _searchProvider();
+    final hasSearchProvider = _searchProviderNames.containsKey(searchProvider);
+
+    return {
+      'chat_off': chatOff,
+      'tasks': tasks,
+      'providers': [
+        _sanadProviderRow(),
+        for (final instance in instances)
+          _instanceProviderRow(instance, statesById[instance.id] ?? const []),
+      ],
+      'search': {
+        'provider': searchProvider,
+        'provider_name': hasSearchProvider
+            ? _searchProviderNames[searchProvider]
+            : null,
+        'has_key': _config?.serperApiKey.isNotEmpty ?? false,
+      },
+    };
+  }
+
+  Map<String, dynamic> _chatTask(ProviderInstance? chatDefault) {
+    if (chatDefault == null) {
+      return const {
+        'ability': 'chat',
+        'state': 'not_chosen',
+        'executable': true,
+      };
+    }
+    final model = chatDefault.defaultModel?.trim();
+    return {
+      'ability': 'chat',
+      'state': 'chosen',
+      'executable': true,
+      'provider_instance_id': chatDefault.id,
+      'provider_name': chatDefault.displayName,
+      'place': placeOf(chatDefault),
+      'model': (model == null || model.isEmpty) ? null : model,
+    };
+  }
+
+  Map<String, dynamic> _transcriptionTask() {
+    final dictation = _dictation;
+    if (dictation != null) {
+      final reason = dictation['reason']?.toString();
+      if (dictation['enabled'] == false) {
+        return _transcriptionNotReady(
+          reason == null || reason.isEmpty ? 'dictation_disabled' : reason,
+        );
+      }
+      if (dictation['supported'] == false) {
+        return _transcriptionNotReady(
+          reason == null || reason.isEmpty ? 'unsupported_platform' : reason,
+        );
+      }
+      if (dictation['ready'] == false && reason != 'model_not_installed') {
+        return _transcriptionNotReady(
+          reason == null || reason.isEmpty ? 'dictation_unavailable' : reason,
+        );
+      }
+    }
+    final selectedId = dictation?['selected_model_id']?.toString();
+    final rows = _dictationRows();
+    Map<String, dynamic>? selected;
+    if (selectedId != null && selectedId.isNotEmpty) {
+      for (final row in rows) {
+        if (row['id']?.toString() == selectedId && row['installed'] == true) {
+          selected = row;
+          break;
+        }
+      }
+    }
+    if (selected == null) {
+      return {
+        'ability': 'transcription',
+        'state': 'not_chosen',
+        'executable': true,
+        'provider_kind': 'sanad',
+        'place': ProviderPlace.insideSanad.wireName,
+      };
+    }
+    return {
+      'ability': 'transcription',
+      'state': 'chosen',
+      'executable': true,
+      'provider_kind': 'sanad',
+      'place': ProviderPlace.insideSanad.wireName,
+      'model_id': selected['id']?.toString(),
+      'model_name': selected['name']?.toString(),
+      'model_label_code': selected['label_code']?.toString(),
+    };
+  }
+
+  Map<String, dynamic> _transcriptionNotReady(String reason) => {
+    'ability': ProviderAbility.transcription.wireName,
+    'state': 'not_ready',
+    'executable': false,
+    'reason': reason,
+  };
+
+  Map<String, dynamic> _searchTask() {
+    final provider = _searchProvider();
+    if (!_searchProviderNames.containsKey(provider)) {
+      return const {
+        'ability': 'search',
+        'state': 'not_ready',
+        'executable': false,
+      };
+    }
+    return {
+      'ability': 'search',
+      'state': 'chosen',
+      'executable': true,
+      'provider_kind': 'search',
+      'provider_name': _searchProviderNames[provider],
+      'search_provider': provider,
+      'has_key': _config?.serperApiKey.isNotEmpty ?? false,
+      'place': ProviderPlace.cloud.wireName,
+    };
+  }
+
+  List<Map<String, dynamic>> _decisionsTask(
+    List<ProviderInstance> instances,
+    Map<String, List<ProviderAbilityState>> statesById,
+  ) {
+    for (final instance in instances) {
+      for (final state in statesById[instance.id] ?? const []) {
+        if (state.ability != ProviderAbility.decisions ||
+            !state.isDefault ||
+            state.defaultModel == null) {
+          continue;
+        }
+        return [
+          {
+            'ability': 'decisions',
+            'state': 'chosen',
+            'executable': false,
+            'provider_instance_id': instance.id,
+            'provider_name': instance.displayName,
+            'place': placeOf(instance),
+            'model': state.defaultModel,
+          },
+        ];
+      }
+    }
+    return const [];
+  }
+
+  Map<String, dynamic> _sanadProviderRow() {
+    final installed = _dictationRows()
+        .where((row) => row['installed'] == true)
+        .length;
+    return {
+      'id': 'sanad',
+      'kind': 'built_in',
+      'name': 'Sanad',
+      'place': ProviderPlace.insideSanad.wireName,
+      'state': 'ready',
+      'installed_models': installed,
+      'abilities': [
+        {
+          'ability': ProviderAbility.transcription.wireName,
+          'enabled': true,
+          'executable': true,
+        },
+      ],
+    };
+  }
+
+  Map<String, dynamic> _instanceProviderRow(
+    ProviderInstance instance,
+    List<ProviderAbilityState> states,
+  ) {
+    var chatEnabled = true;
+    for (final state in states) {
+      if (state.ability == ProviderAbility.chat) {
+        chatEnabled = state.enabled;
+        break;
+      }
+    }
+    return {
+      'id': instance.id,
+      'kind': 'instance',
+      'name': instance.displayName,
+      'template_id': instance.templateId,
+      'place': placeOf(instance),
+      'state': instance.status,
+      'chat_enabled': chatEnabled,
+      'abilities': states.map((state) => state.toMap()).toList(),
+    };
+  }
+
+  String? placeOf(ProviderInstance instance) {
+    final baseUrl = instance.effectiveBaseUrl;
+    if (LocalProviderRoutes.isLocalRoute(
+      templateId: instance.templateId,
+      baseUrl: baseUrl,
+    )) {
+      return ProviderPlace.local.wireName;
+    }
+    final uri = baseUrl == null ? null : Uri.tryParse(baseUrl.trim());
+    if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+      return ProviderPlace.cloud.wireName;
+    }
+    return null;
+  }
+
+  String _searchProvider() {
+    final raw = _config?.webSearchProvider.trim().toLowerCase();
+    if (raw == null || raw.isEmpty) return 'ddg';
+    return raw;
+  }
+
+  List<Map<String, dynamic>> _dictationRows() {
+    final raw = _dictation?['models'];
+    if (raw is! List) return const [];
+    return [
+      for (final entry in raw)
+        if (entry is Map) Map<String, dynamic>.from(entry),
+    ];
+  }
+}

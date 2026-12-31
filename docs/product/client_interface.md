@@ -192,6 +192,24 @@ inventing one. A budget is never presented as a vendor effort level, and boolean
 native controls keep their `On`/`Off` labels. The menu, not the Client, owns the
 level set: the Client adds no Tier, alias, or inferred budget.
 
+When a return or reconnect moves the transport binding, the composer keeps the
+last accepted thinking level, provider display name, model, permission mode and
+usage fill visible only for the same conversation on screen and only while the
+replacement snapshot reload is running. That kept display is display-only: it
+never admits a route default and never changes what a send carries. Opening
+another conversation, changing device, provider or model, or the reload failing
+ends it: another conversation starts from its own values or the loading
+placeholder, even when it is the one that starts the reload first, and a failed
+reload shows the existing failure state with Retry at the same height. The kept
+display belongs to the conversation that showed the accepted contents, not to
+the conversation that requested the reload. The composer retries automatically
+on the Agent's next Online
+transition; Retry is also available. An accepted replacement snapshot applies in
+one step. A never-known loading route shows a
+fixed-size placeholder whose loading copy lives only in the tooltip and semantic
+label, never as visible chip text. A pending permission reload keeps the
+previous mode visible, styled and disabled until the new mode arrives.
+
 Composer suggestions have distinct interaction types. A no-argument runtime
 action is available only from a leading slash and executes as soon as the user
 chooses it with Enter or the pointer. A skill can be inserted at any slash
@@ -265,7 +283,8 @@ submission and re-dispatches the full retained submission (text and all retained
 attachments) once with the original delivery intent, Enter/Send stays blocked
 while failed, and nothing resends automatically. When more than one draft
 attachment is retained, the status bar names the count at its row end even while
-the Agent is idle; a new chat with no status bar shows no count. New-conversation, existing-conversation, and
+the Agent is idle; a new chat with no status bar shows no count. Drafted
+attachments stay mounted and visible while dictation owns the bottom row. New-conversation, existing-conversation, and
 steer image sends keep the same retained progress and immediate sending state.
 On a remote device, the client never sends its local path as runtime input: the
 file must be admitted on the agent first. Missing hosted attachment capability
@@ -444,6 +463,35 @@ Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.
 
+**Settings → Models and Providers** (formerly Providers) opens with the
+selected-device caption (`On device: {name}`) and two sections. **What Sanad
+uses for each task** lists chat, transcription, read-aloud, web search, image
+generation, realtime (apart from chat), and decisions only when Sanad actually
+uses a decisions model. Read-aloud, image generation, and realtime show
+**Coming soon** with no control; transcription that is off, unsupported, or
+unavailable shows **Not ready** with the Agent's own reason and no control,
+while other unexecutable rows say **Not ready**; chosen rows show their model
+and, only for **Local server** or **Inside Sanad**, a place badge (cloud rows
+show no place label), and a task with no assignment says **Not chosen yet**.
+Change/Choose opens today's provider surface for chat and today's dictation
+model sheet for transcription (and for the built-in Sanad row's **Models**
+action). The web search row states today's DuckDuckGo or Serper readiness
+without exposing a key, and Change opens Device Overview scrolled to the Web
+Search card where its controls sit. **Providers** lists the built-in Sanad row
+first (installed-model count, transcription chip, not removable) then stored
+instances in repository order with a **Local server** place badge when local
+(cloud entries show no place label), connection state, ability chips, and
+**Manage** opening the existing provider editor; **Add provider**
+opens the existing provider picker even when instances exist. On phone width
+each task and provider row stacks its content above wrapped badges and actions
+by its own available width, and the Providers header stacks its Add action.
+Filter chips (All, Chat, Transcription, Speech, Search, Images) narrow the
+list by enabled declared ability without writing anything. The provider
+auto-failover switch stays below the list. Opening the page only reads, and
+against an older Agent answer it renders the chat-only fallback from the old
+instance list instead of an empty catalog. All copy is localized in English
+and Arabic with RTL checked.
+
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do
 not silently substitute a different model. The message the Agent sent is the
@@ -539,7 +587,37 @@ centered label in both LTR and RTL layouts.
 
 Primary actions provide semantic labels and tooltips. Narrow layouts retain
 touch-friendly targets, and the composer grows for multiline input without
-hiding send, stop, permission, provider, model, or thinking controls. Phones are
+hiding send, stop, permission, provider, model, or thinking controls. The
+composer card is one 8 pt frame from the conversation edges with a 26 pt top
+radius and a bottom radius of `max(26, displayCorner - 8)`; with the keyboard
+closed its bottom gap is 8 pt plus the bottom safe-area inset, and with the
+keyboard open it sits 8 pt above the keyboard. The text field and controls share
+one composer surface border. Its bottom row is a single fixed 48 pt-tall row in
+every state and through every animation frame, with 5 pt gaps and no wrapping:
+add, optional permission chip, thinking control, flexible model/provider chip,
+optional dictation control, and send/stop. Entering or leaving dictation never
+changes the row height: the add button rotates into an x (which aborts the
+session and keeps the typed text), the typing chips stay mounted while they
+fade, sink and scale out in place, and the live dictation meter grows in the
+same middle space. A press during the change reverses from the current
+position; reduced motion changes at once. While dictation owns the row the
+typing chips follow the painted fade: at half opacity or above they stay
+tappable, focusable and screen-reader visible, and once faded past it they
+cannot be tapped, focused or read in either direction of the change. The mic and
+Send/Stop controls are 36 pt circles in both modes and keep their keys, taps and
+semantics. When the row is narrower than 600 pt or the platform is mobile, the
+permission and thinking controls collapse to 36x36 icon-only buttons that keep
+their tooltips and semantic labels; wide desktop rows keep word labels.
+While the conversation status bar shows above the composer (activity, a waiting
+indicator, or more than one drafted attachment), the bar and composer frame
+share one width and one continuous outline: the bar rounds the top corners, the
+composer squares its top corners and drops its top seam edge, and the outer
+outline runs unbroken around both. The model/provider chip
+stays flexible, shows the model over the provider when both lines fit at the
+system text size, and keeps the model name LTR with end ellipsis. At larger
+sizes the chip gives its space to the model; the full model and provider remain
+in the chip tooltip. Usage fill follows the inner chip edge, not the label
+inset. The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.
 

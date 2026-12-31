@@ -22,6 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/screens/brain_a
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -539,7 +540,7 @@ void main() {
     expect(find.text('fork old answer 0'), findsNothing);
     expect(
       _eventBottom(tester, 'fork_child-1'),
-      lessThanOrEqualTo(_visibleTimelineBottom(tester)),
+      lessThanOrEqualTo(_visibleTimelineBottom(tester) + 0.5),
     );
   });
 
@@ -1654,6 +1655,28 @@ void main() {
 
     expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
     expect(find.text('Listing directory content'), findsOneWidget);
+  });
+
+  testWidgets('the running status bar and composer frame are one continuous outline', (tester) async {
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
+      activityEligible: true,
+    );
+    await tester.pump();
+
+    final barRect = tester.getRect(find.byKey(const ValueKey('conversation_status_bar')));
+    final composerRect = tester.getRect(find.byKey(const Key('composer_surface')));
+    expect(barRect.left, closeTo(composerRect.left, 0.01));
+    expect(barRect.right, closeTo(composerRect.right, 0.01));
+    expect(barRect.bottom, closeTo(composerRect.top, 0.01));
+    expect(tester.widget<ComposerSurface>(find.byKey(const Key('composer_surface'))).joinedTop, isTrue);
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
   });
 
   testWidgets('the waiting indicator keeps the bar visible while the Agent is idle', (

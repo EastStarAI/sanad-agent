@@ -134,6 +134,10 @@ class ProviderModelSnapshotSlot {
   bool needsCapabilityRefresh = false;
   int acceptanceOrder = 0;
   int? acceptedStartSequence;
+
+  /// Conversation route that last received the accepted catalog contents for
+  /// display. Binding retirement retains those contents only for this owner.
+  String? displayedOwnerKey;
   ProviderModelSnapshotState snapshotState = const ProviderModelSnapshotState();
   final Set<Object> activeRaw = <Object>{};
   ModelSnapshotRecoveryIntent? recoveryIntent;
