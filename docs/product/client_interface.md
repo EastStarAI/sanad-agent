@@ -546,8 +546,11 @@ model/provider chip, optional dictation control, and send/stop. When the row is
 narrower than 600 pt or the platform is mobile, the permission and thinking
 controls collapse to 36x36 icon-only buttons that keep their tooltips and
 semantic labels; wide desktop rows keep word labels. The model/provider chip
-stays flexible, shows the model over the provider when the provider is known,
-and under RTL keeps the model name LTR with end ellipsis. Phones are
+stays flexible, shows the model over the provider when both lines fit at the
+system text size, and keeps the model name LTR with end ellipsis. At larger
+sizes the chip gives its space to the model; the full model and provider remain
+in the chip tooltip. Usage fill follows the inner chip edge, not the label
+inset. The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.
 

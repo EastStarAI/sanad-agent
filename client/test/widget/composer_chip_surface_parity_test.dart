@@ -39,6 +39,7 @@ const _composerSurface = <String>[
   'key: send_message_btn',
   'semantics-button: Add attachments',
   'semantics-tooltip: Add attachments',
+  'semantics-tooltip: Provider 1 | gpt-4o',
   'semantics-tooltip: Thinking mode selection is not available for this device.',
   'semantics: Add attachments',
   'semantics: Send message',
@@ -47,6 +48,7 @@ const _composerSurface = <String>[
   'text: Provider 1',
   'text: gpt-4o',
   'tooltip: Add attachments',
+  'tooltip: Provider 1 | gpt-4o',
   'tooltip: Send message',
   'tooltip: Thinking mode selection is not available for this device.',
 ];

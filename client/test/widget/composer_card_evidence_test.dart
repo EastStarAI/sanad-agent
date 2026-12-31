@@ -243,9 +243,7 @@ class _Harness {
     await agentCubit.close().timeout(const Duration(seconds: 2), onTimeout: () {});
     capabilities.dispose();
     resolver.dispose();
-    await conversationRepository
-        .dispose()
-        .timeout(const Duration(seconds: 2), onTimeout: () {});
+    await conversationRepository.dispose().timeout(const Duration(seconds: 2), onTimeout: () {});
     socket.dispose();
     await getIt.reset(dispose: false);
   }
@@ -314,19 +312,52 @@ Future<void> _capture(WidgetTester tester, GlobalKey boundaryKey, String fileNam
 }
 
 void main() {
-  final cases = <({
-    String name,
-    Size size,
-    bool mobile,
-    double safeBottom,
-    bool openThinkingMenu,
-  })>[
-    (name: 'composer-b1-402-ar.png', size: const Size(402, 874), mobile: true, safeBottom: 34, openThinkingMenu: false),
-    (name: 'composer-b1-360-ar.png', size: const Size(360, 800), mobile: true, safeBottom: 34, openThinkingMenu: false),
-    (name: 'composer-b1-360-en.png', size: const Size(360, 800), mobile: true, safeBottom: 34, openThinkingMenu: false),
-    (name: 'composer-b2-menu-ar.png', size: const Size(402, 874), mobile: true, safeBottom: 34, openThinkingMenu: true),
-    (name: 'composer-b4-desktop-ar.png', size: const Size(960, 720), mobile: false, safeBottom: 0, openThinkingMenu: false),
-  ];
+  final cases =
+      <
+        ({
+          String name,
+          Size size,
+          bool mobile,
+          double safeBottom,
+          bool openThinkingMenu,
+        })
+      >[
+        (
+          name: 'composer-b1-402-ar.png',
+          size: const Size(402, 874),
+          mobile: true,
+          safeBottom: 34,
+          openThinkingMenu: false,
+        ),
+        (
+          name: 'composer-b1-360-ar.png',
+          size: const Size(360, 800),
+          mobile: true,
+          safeBottom: 34,
+          openThinkingMenu: false,
+        ),
+        (
+          name: 'composer-b1-360-en.png',
+          size: const Size(360, 800),
+          mobile: true,
+          safeBottom: 34,
+          openThinkingMenu: false,
+        ),
+        (
+          name: 'composer-b2-menu-ar.png',
+          size: const Size(402, 874),
+          mobile: true,
+          safeBottom: 34,
+          openThinkingMenu: true,
+        ),
+        (
+          name: 'composer-b4-desktop-ar.png',
+          size: const Size(960, 720),
+          mobile: false,
+          safeBottom: 0,
+          openThinkingMenu: false,
+        ),
+      ];
 
   late _Harness harness;
 
@@ -338,6 +369,50 @@ void main() {
   tearDown(() async {
     await harness.dispose();
   });
+
+  for (final locale in [const Locale('ar'), const Locale('en')]) {
+    for (final safeBottom in [0.0, 24.0, 34.0]) {
+      testWidgets('360 pt ${locale.languageCode} at 200% with bottom inset $safeBottom', (tester) async {
+        await tester.runAsync(_loadFonts);
+        AppPlatform.overrideIsMobile = true;
+        addTearDown(() => AppPlatform.overrideIsMobile = null);
+        tester.binding.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.binding.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.viewPadding = FakeViewPadding(bottom: safeBottom);
+        tester.view.padding = FakeViewPadding(bottom: safeBottom);
+        addTearDown(tester.view.reset);
+        final boundaryKey = GlobalKey();
+        await tester.pumpWidget(harness.app(boundaryKey: boundaryKey, locale: locale));
+        await harness.pumpFrames(tester, 12);
+
+        void expectLayout(double expectedBottom) {
+          expect(tester.takeException(), isNull);
+          final frame = tester.getRect(find.byKey(const Key('composer_surface')));
+          expect(frame.left, 8);
+          expect(frame.right, 352);
+          expect(frame.bottom, expectedBottom);
+          expect(tester.getSize(find.byKey(const Key('composer_bottom_row'))).height, 48);
+          expect(find.text(_modelId), findsOneWidget);
+        }
+
+        expectLayout(792 - safeBottom);
+        await tester.tap(find.byKey(const Key('chat_input')));
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        tester.view.padding = const FakeViewPadding();
+        await harness.pumpFrames(tester, 12);
+        expectLayout(492);
+        if (safeBottom == 24) {
+          await _capture(tester, boundaryKey, 'composer-360-${locale.languageCode}-large-keyboard.png');
+        }
+        tester.view.viewInsets = const FakeViewPadding();
+        tester.view.padding = FakeViewPadding(bottom: safeBottom);
+        await harness.pumpFrames(tester, 12);
+        expectLayout(792 - safeBottom);
+      });
+    }
+  }
 
   for (final testCase in cases) {
     testWidgets(
@@ -374,6 +449,22 @@ void main() {
 
         final surface = find.byKey(const Key('composer_surface'));
         final surfaceRect = tester.getRect(surface);
+        final modelChip = find.byKey(const Key('model_selector_btn'));
+        final fill = find.descendant(of: modelChip, matching: find.byType(FractionallySizedBox));
+        final fillBox = find.descendant(of: fill, matching: find.byType(DecoratedBox));
+        if (!testCase.openThinkingMenu) {
+          final chipRect = tester.getRect(modelChip);
+          final fillRect = tester.getRect(fillBox);
+          expect(fillRect.left - chipRect.left, closeTo(1, 0.01));
+          expect(fillRect.top, closeTo(chipRect.top + 1, 0.01));
+          expect(fillRect.bottom, closeTo(chipRect.bottom - 1, 0.01));
+          final fillDecoration = tester.widget<DecoratedBox>(fillBox).decoration as BoxDecoration;
+          expect(fillDecoration.borderRadius, const BorderRadius.horizontal(left: Radius.circular(11)));
+        }
+        if (testCase.size.width == 402 && !testCase.openThinkingMenu) {
+          final model = tester.renderObject<RenderParagraph>(find.text(_modelId));
+          expect(model.didExceedMaxLines, isFalse, reason: 'the example model name fits at iPhone 17 width');
+        }
         expect(testCase.size.height - surfaceRect.bottom, closeTo(8 + testCase.safeBottom, 0.01));
         expect(tester.getSize(find.byKey(const Key('composer_bottom_row'))).height, 48);
         expect(tester.takeException(), isNull);

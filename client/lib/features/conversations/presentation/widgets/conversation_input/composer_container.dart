@@ -637,6 +637,7 @@ class _ComposerBoundModelChip extends StatelessWidget {
       chipBgColor: chipBgColor,
       borderColor: borderColor,
       dismissComposerKeyboardOnOpen: true,
+      inComposerRow: true,
       onModelSelected: (providerId, modelId) {
         unawaited(
           context.read<ConversationInputCubit>().selectModel(

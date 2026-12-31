@@ -12,6 +12,7 @@ import 'package:sanad_client/features/provider_setup/data/models/model_cache_sna
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 const _providerId = 'provider-instance-1';
@@ -39,10 +40,11 @@ void main() {
     String? providerId = _providerId,
     String? modelId = _modelId,
     required void Function(String providerId, String modelId) onModelSelected,
+    bool inComposerRow = true,
   }) {
     return MaterialApp(
-             localizationsDelegates: AppLocalizations.localizationsDelegates,
-             supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: Center(
           child: ComposerModelChip(
@@ -55,6 +57,7 @@ void main() {
             chipBgColor: Colors.grey.shade200,
             borderColor: Colors.grey,
             onModelSelected: onModelSelected,
+            inComposerRow: inComposerRow,
           ),
         ),
       ),
@@ -77,6 +80,14 @@ void main() {
     expect(find.text('Provider Instance 1'), findsOneWidget);
   });
 
+  testWidgets('shared chip keeps the schedule editor single-line layout on a wide screen', (tester) async {
+    await getIt.unregister<ProviderUsageCubit>();
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(chip(inComposerRow: false, onModelSelected: (_, _) {}));
+    expect(find.text('Provider Instance 1 | gpt-4o'), findsOneWidget);
+  });
+
   testWidgets('long model name keeps its characters left to right and cuts at the end', (tester) async {
     await getIt.unregister<ProviderUsageCubit>();
     await tester.pumpWidget(
@@ -90,6 +101,7 @@ void main() {
               child: SizedBox(
                 width: 130,
                 child: ComposerModelChip(
+                  inComposerRow: true,
                   activeAgent: _agent,
                   providerId: _providerId,
                   modelId: 'deepseek-v4.1-flash',
