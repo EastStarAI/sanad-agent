@@ -1,5 +1,55 @@
 part of '../../sanad_dev_cli.dart';
 
+/// Builds one holder request with the caller's worktree, branch and bounded
+/// test arguments, so the CLI stays a thin parser.
+Future<SharedTestRunnerRequest> buildSharedTestRunnerRequest({
+  required String rootDirectory,
+  required String packageDirectory,
+  required String packageKind,
+  required bool flutter,
+  required String fvm,
+  required List<String> testArguments,
+  required String logPath,
+  required String statusPath,
+  required String runId,
+  required String workspaceRoot,
+}) async {
+  String? branch;
+  try {
+    final count = _sharedTestRunnerGitConfigCount(
+      Platform.environment['GIT_CONFIG_COUNT'],
+    );
+    final result = await Process.run(
+      'git',
+      ['-C', workspaceRoot, 'rev-parse', '--abbrev-ref', 'HEAD'],
+      environment: {'GIT_CONFIG_COUNT': '$count'},
+    );
+    if (result.exitCode == 0) {
+      final raw = result.stdout.toString().trim();
+      if (raw.isNotEmpty && raw != 'HEAD') branch = raw;
+    }
+  } on ProcessException {
+    branch = null;
+  }
+  return SharedTestRunnerRequest(
+    rootDirectory: rootDirectory,
+    packageDirectory: packageDirectory,
+    packageKind: packageKind,
+    flutter: flutter,
+    fvm: fvm,
+    testArguments: testArguments,
+    logPath: logPath,
+    statusPath: statusPath,
+    runId: runId,
+    worktree: workspaceRoot,
+    branch: branch,
+    tests: sharedTestRunnerRecordTests(
+      packageDirectory: packageDirectory,
+      arguments: testArguments,
+    ),
+  );
+}
+
 /// Request written by the invoking CLI for the holder process.
 class SharedTestRunnerRequest {
   const SharedTestRunnerRequest({
@@ -12,6 +62,9 @@ class SharedTestRunnerRequest {
     required this.logPath,
     required this.statusPath,
     required this.runId,
+    this.worktree = '',
+    this.branch,
+    this.tests = '',
   });
 
   final String rootDirectory;
@@ -24,6 +77,12 @@ class SharedTestRunnerRequest {
   final String statusPath;
   final String runId;
 
+  /// Worktree directory and branch the run belonged to, and the bounded
+  /// package-relative test arguments, recorded for the timing report.
+  final String worktree;
+  final String? branch;
+  final String tests;
+
   Map<String, Object?> toJson() => {
     'root': rootDirectory,
     'package_directory': packageDirectory,
@@ -34,6 +93,9 @@ class SharedTestRunnerRequest {
     'log_path': logPath,
     'status_path': statusPath,
     'run_id': runId,
+    if (worktree.isNotEmpty) 'worktree': worktree,
+    if (branch != null) 'branch': branch,
+    if (tests.isNotEmpty) 'tests': tests,
   };
 
   static SharedTestRunnerRequest fromJson(Map<String, dynamic> json) =>
@@ -47,6 +109,9 @@ class SharedTestRunnerRequest {
         logPath: json['log_path'] as String,
         statusPath: json['status_path'] as String,
         runId: json['run_id'] as String,
+        worktree: json['worktree'] as String? ?? '',
+        branch: json['branch'] as String?,
+        tests: json['tests'] as String? ?? '',
       );
 }
 

@@ -146,16 +146,64 @@ void main() {
       );
       await File(root.recordsFile).writeAsString('${historical.join('\n')}\n');
       for (var i = 0; i < 6; i++) {
-        await appendSharedTestRunnerRecord(root, {'seq': 1000 + i});
+        await appendSharedTestRunnerRecord(root, {'seq': 100000 + i});
       }
       final rows = await File(root.recordsFile).readAsLines();
-      expect(rows, hasLength(sharedTestRunnerRecordRetention));
+      expect(rows.length, lessThanOrEqualTo(sharedTestRunnerRecordRetention));
       final seqs = rows
           .map((line) => (jsonDecode(line) as Map)['seq'] as int)
           .toList();
-      expect(seqs.first, greaterThanOrEqualTo(2));
-      expect(seqs.last, 1005);
+      expect(seqs.first, 1000);
+      expect(seqs.last, 100005);
       expect(seqs, orderedEquals(List.of(seqs)..sort()));
+    });
+
+    test('record appends stay fast at the retention cap and keep old lines',
+        () async {
+      await prepareSharedTestRunnerRoot(root);
+      Future<int> appendBatch(int historyLines, int batch) async {
+        final rows = List.generate(
+          historyLines,
+          (i) => jsonEncode({'ts_start': '2026-01-01T00:00:00Z', 'seq': i}),
+        );
+        await File(root.recordsFile).writeAsString('${rows.join('\n')}\n');
+        final clock = Stopwatch()..start();
+        for (var i = 0; i < batch; i++) {
+          await appendSharedTestRunnerRecord(root, {'seq': 200000 + i});
+        }
+        clock.stop();
+        return clock.elapsedMilliseconds;
+      }
+
+      final small = await appendBatch(200, 20);
+      final capped = await appendBatch(
+        sharedTestRunnerRecordRetention - 200,
+        20,
+      );
+      // Appending with 10,000 lines costs the same as with 200 lines: the
+      // file is appended in place, never rewritten.
+      expect(
+        capped,
+        lessThanOrEqualTo(small * 3 + 200),
+        reason: 'small=${small}ms capped=${capped}ms',
+      );
+
+      final file = File(root.recordsFile);
+      final original = await file.open(mode: FileMode.read);
+      final before = await original.length();
+      await appendSharedTestRunnerRecord(root, {'seq': 300000});
+      expect(
+        await original.length(),
+        greaterThan(before),
+        reason: 'appends below the retention cap must not rewrite the file',
+      );
+      await original.close();
+      // Old-format lines (without the new fields) stay readable.
+      final rows = await file.readAsLines();
+      expect(rows.length, lessThanOrEqualTo(sharedTestRunnerRecordRetention));
+      final decoded = rows.map((line) => jsonDecode(line) as Map).toList();
+      expect(decoded.first['ts_start'], '2026-01-01T00:00:00Z');
+      expect(decoded.last['seq'], 300000);
     });
 
     test('a failed liveness probe reports alive, a successful one reports gone', () async {

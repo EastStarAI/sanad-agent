@@ -41,6 +41,9 @@ this page owns the verification evidence.
 | Overlapping same-process callers and concurrent distinct processes never exceed the combined core/memory budget; each process's recorded outstanding charge stays within it | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart`, `scripts/sanad_dev/test/support/test_admission_ledger_probe.dart` |
 | A non-head grant never consumes the head reserve, and a queue head is served as soon as the budget reaches its cost even while small runner grants arrive | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
 | Reclaim frees a reservation only on a confirmed absent group (an ambiguous or EPERM probe keeps it), a group-less reservation only when stale and its owner is gone, and an expired pending request stops blocking | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
+| A pending ticket carries its owner pid and process identity, drops as soon as that owner is gone or its pid is reused, and a cancelled caller releases its pending ticket | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_runner_queue_probes_test.dart` |
+| A request waiting for admission holds no slot; a finished child frees its slot and reservation within 2 s; a computing test outlives the idle timeout while an idle group is stopped with SIGTERM/SIGKILL, nonzero exit, and a final line naming test and reason | `scripts/sanad_dev/test/developer/sanad_dev_test_runner_queue_probes_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_runner_holder_probes_test.dart` |
+| Run records name worktree, branch and bounded package-relative test arguments (no environment values), keep 10,000 lines with O(1) appends and read old lines, and the timing report matches branch first then worktree inside the attempts window with running/waiting/count/slowest values | `scripts/sanad_dev/test/developer/sanad_dev_test_runner_holder_probes_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart`, `.agents/skills/delegate-task-supervisor/test/timing_report_test.mjs` |
 | A reservation bound to a verified dedicated group keeps its charge while the group or marked work survives, and is reclaimed only when both are confirmed absent; injected live/ambiguous/throwing probes, a throwing marker scan, and a real survivor holding only the inherited marker never free it early | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_group_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
 | The dedicated group is published and verified (leader pid equals PGID, live, not the caller's group) before the reservation, the workload starts only after the start permit that follows the durable reservation, and a group reservation without a marker channel is refused | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_group_test.dart` |
 | A killed holder with a surviving child keeps the charge, a killed holder never releases on lock close or parent exit, a verbose workload never deadlocks the leader pipes, and `finish(timeout)` returns a kept result for a leader that never exits | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_group_test.dart` |
@@ -185,22 +188,37 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   `shared/*/` select `fvm dart test`. Unknown packages, Windows, or missing
   FVM exit `69` without running anything. An unwritable or invalid state root
   exits `74`.
-- Slot lifecycle: with queue on, a dedicated holder process owns one
-  `TestQueueOsLock` slot lock, starts and waits for the complete test
-  child-process tree (an inherited environment marker; Linux scans same-uid
-  `/proc/<pid>/environ` entries where only ENOENT/ESRCH means gone and any
-  other read failure reports alive with a diagnostic, while macOS uses
-  `ps -axww -E`; a failed probe reports alive), and releases the lock only
-  after that tree is gone. The same holder reserves one entry from the shared
-  admission ledger (`~/.sanad/dev/test-admission/`) for its whole lifetime and
-  releases it only after the tree-gone probe, so the invoking CLI's death
-  never frees the charge; the stored limit remains the cap on concurrent
-  holders. Every holder also takes a `TestQueueOsLock` for its canonical
-  package root, so workloads sharing a writable build root (including a
-  symlink alias) serialize while disjoint roots overlap, even with queue off.
-  One coordination `TestQueueOsLock` serializes the settings read plus slot
-  admission and settings mutation and is never held for the test's lifetime.
-  There is no stale-holder reclaim or lock-file deletion.
+- Slot lifecycle: with queue on, a dedicated holder process waits for ledger
+  admission first while holding no slot, takes one `TestQueueOsLock` slot lock
+  only when the test starts, waits for the complete test child-process tree (an
+  inherited environment marker; Linux scans same-uid `/proc/<pid>/environ`
+  entries where only ENOENT/ESRCH means gone and any other read failure reports
+  alive with a diagnostic, while macOS uses `ps -axww -E`; a failed probe
+  reports alive), and releases the slot and its reservation only after that
+  tree is gone (a finished child frees both within 2 s). The same holder
+  reserves one entry from the shared admission ledger
+  (`~/.sanad/dev/test-admission/`) for its whole lifetime and releases it only
+  after the tree-gone probe, so the invoking CLI's death never frees the
+  charge; the stored limit remains the cap on concurrent holders. Pending
+  tickets carry the owner pid and process identity and are dropped as soon as
+  that process is gone or its pid is reused, and a caller ending normally or
+  by a signal clears its ticket, so a cancelled request cannot keep the
+  pending order blocked until the TTL. Every holder also takes a
+  `TestQueueOsLock` for its canonical package root, so workloads sharing a
+  writable build root (including a symlink alias) serialize while disjoint
+  roots overlap, even with queue off. One coordination `TestQueueOsLock`
+  serializes the settings read plus admission/slot setup and settings mutation
+  and is never held for the test's lifetime. There is no stale-holder reclaim
+  or lock-file deletion.
+- Idle stop: the holder runs the workload under a group leader and monitors
+  the group's output and summed CPU. A group that writes no output and uses no
+  CPU for 5 minutes (diagnostic env overrides
+  `SANAD_DEV_TEST_RUNNER_IDLE_TIMEOUT_MS` / `SANAD_DEV_TEST_RUNNER_IDLE_POLL_MS`)
+  is stopped with SIGTERM then SIGKILL after 5 s, exits nonzero (`124`
+  fallback), frees the slot, and writes a final log line naming the test and
+  the reason. The idle clock starts only once the group exists, an unreadable
+  or vanished probe never proves idleness, and a long computing or writing
+  test is untouched.
 - Output and records: the last five lines plus one summary line naming the
   bounded log path are printed; the test exit code is preserved. Log capture
   keeps a bounded rolling tail of the final 64 KiB in a ring buffer so the
@@ -210,8 +228,16 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   keep a fixed retention count and prune only completed logs (any log still
   referenced by an active request or unfinished status artifact is kept).
   `runs.jsonl` creation, append, and trim are serialized under one records lock
-  with only run/wait timing, load and free-memory at start and end, exit,
-  package kind, switch, limit, and slot.
+  with run/wait timing, load and free-memory at start and end, exit, package
+  kind, switch, limit, slot, worktree directory, branch, and bounded test
+  arguments (package-relative, at most 200 characters, no environment values).
+  Appends are O(1) through a count sidecar; the file keeps 10,000 lines by
+  trimming one 1,000-line batch at the limit, and old lines stay readable.
+  `timing-report.mjs` reads these records (`--runs-file`, default
+  `~/.sanad/dev/test-runner/runs.jsonl`), matches branch first then canonical
+  worktree inside the attempts window, and reports running ms, waiting ms,
+  count, slowest ms and its test name; a run without any record still prints
+  the table with the empty test row.
 - Verification evidence (G1–G3): process probes at limit 1 prove killing the
   invoking CLI keeps the slot until the workload tree exits and the next caller
   (including from another worktree) is admitted afterward with no overlap; a
@@ -237,10 +263,17 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
 
 `scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
 the runner-side cutover evidence. Owner:
-`scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart` and
+`scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart`,
+`scripts/sanad_dev/lib/src/developer/developer_test_runner_idle_guard.dart`,
+`scripts/sanad_dev/lib/src/developer/developer_test_runner_process_probe.dart`,
+and
 `scripts/sanad_dev/lib/src/developer/developer_test_runner_state.dart`; the
 focused suite is
-`scripts/sanad_dev/test/developer/sanad_dev_test_runner_holder_probes_test.dart`.
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_holder_probes_test.dart`,
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_queue_probes_test.dart`,
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_queue_slot_ownership_test.dart`,
+and
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart`.
 
 - A subprocess holder cannot receive an in-process fake reading, so tests
   inject capacity with `SANAD_DEV_TEST_RUNNER_CAPACITY`

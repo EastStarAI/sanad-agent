@@ -3,12 +3,7 @@ part of '../../sanad_dev_cli.dart';
 /// Handles the holder and test entry points before normal CLI parsing.
 Future<bool> dispatchSanadDevTestRunnerEntry(List<String> args) async {
   if (args.isEmpty) return false;
-  if (args.first == sharedTestRunnerHolderArgument) {
-    exit(await runSharedTestRunnerHolderCommand(args.sublist(1)));
-  }
-  if (args.first == testAdmissionGroupLeaderArgument) {
-    exit(await runTestAdmissionGroupLeaderCommand(args.sublist(1)));
-  }
+  if (await dispatchSharedTestRunnerInternalEntry(args)) return true;
   if (args.first != 'test') return false;
   await handleSanadDevTestRunnerCommand(args.sublist(1));
   return true;
@@ -137,7 +132,7 @@ Future<void> _handleSharedTestRunnerRun(
   final logPath = root.logPathFor(runId);
   final statusPath = root.statusPathFor(runId);
   final requestPath = root.requestPathFor(runId);
-  final request = SharedTestRunnerRequest(
+  final request = await buildSharedTestRunnerRequest(
     rootDirectory: root.directory,
     packageDirectory: package.directory,
     packageKind: package.kind,
@@ -147,6 +142,7 @@ Future<void> _handleSharedTestRunnerRun(
     logPath: logPath,
     statusPath: statusPath,
     runId: runId,
+    workspaceRoot: workspaceRoot,
   );
   try {
     await secureRuntimeAtomicWrite(
