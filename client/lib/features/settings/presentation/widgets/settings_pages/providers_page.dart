@@ -58,6 +58,25 @@ class _ProvidersPageState extends State<ProvidersPage> {
   String _activeFilter = 'all';
   int _loadGeneration = 0;
 
+  /// False while another route (Manage, a sheet) covers this page: the
+  /// list must not start deferred usage reads from underneath it. Reads
+  /// resume on the next load, which every covering route's return runs.
+  bool get _routeVisible => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  Future<void> _dispatchUsage() async {
+    final cubit = _usageCubit;
+    final page = _page;
+    if (cubit == null || page == null) return;
+    await cubit.onInstancesLoaded(
+      agent: widget.device,
+      instanceIds: [
+        for (final provider in page.providers)
+          if (provider.isInstance) provider.id,
+      ],
+      canDispatch: () => _routeVisible,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -125,18 +144,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _activeFilter = 'all';
     });
     // Usage loads after the page itself, through the cubit owner only:
-    // one request per supported provider for this opening, none while the
-    // page is hidden (returning from a pushed page re-runs this load).
+    // one request per supported provider for this opening, and the fan-out
+    // waits while this page's route is covered. Returning from a pushed
+    // page re-runs this load, which resumes rows never asked; already
+    // failed rows are not silently retried (see the cubit).
     if (snapshot != null) {
-      unawaited(
-        _usageCubit?.onInstancesLoaded(
-          agent: device,
-          instanceIds: [
-            for (final provider in _page!.providers)
-              if (provider.isInstance) provider.id,
-          ],
-        ),
-      );
+      unawaited(_dispatchUsage());
     }
     final settings = await settingsFuture;
     if (!_isCurrentLoad(generation, device)) return;

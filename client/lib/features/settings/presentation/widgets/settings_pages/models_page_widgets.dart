@@ -548,18 +548,6 @@ class _ProviderRow extends StatelessWidget {
       color: theme.colorScheme.onSurfaceVariant,
       fontSize: 13,
     );
-    final actionLabel = isBuiltIn
-        ? l10n.modelsActionModels
-        : switch (provider.state) {
-            'needs_auth' => l10n.modelsActionRelink,
-            'draft' => l10n.modelsActionComplete,
-            _ => l10n.modelsActionManage,
-          };
-    final action = _ActionButton(
-      key: ModelsPageKeys.providerAction(provider.id),
-      label: actionLabel,
-      onPressed: onAction,
-    );
     Widget buildRow(ProviderUsageEntry? entry) => Padding(
       key: ModelsPageKeys.providerRow(provider.id),
       padding: const EdgeInsets.symmetric(vertical: 14),
@@ -578,6 +566,22 @@ class _ProviderRow extends StatelessWidget {
                     instanceId: provider.id,
                     agent: device,
                   ),
+          );
+          // The action follows the same effective auth state as the
+          // attention line under the marks: usage auth_required means
+          // Relink even when the page projection still says ready.
+          final actionLabel = isBuiltIn
+              ? l10n.modelsActionModels
+              : providerUsageAuthRequired(provider, entry)
+              ? l10n.modelsActionRelink
+              : switch (provider.state) {
+                  'draft' => l10n.modelsActionComplete,
+                  _ => l10n.modelsActionManage,
+                };
+          final action = _ActionButton(
+            key: ModelsPageKeys.providerAction(provider.id),
+            label: actionLabel,
+            onPressed: onAction,
           );
           final compact = constraints.maxWidth < _compactRowBreakpoint;
           final chips = [

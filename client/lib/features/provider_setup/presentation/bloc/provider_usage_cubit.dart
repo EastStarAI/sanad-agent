@@ -122,6 +122,7 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   Future<void> onInstancesLoaded({
     required DeviceConfig? agent,
     required List<String> instanceIds,
+    bool Function()? canDispatch,
   }) {
     final deviceId = _deviceId(agent);
     final key = _loadKey(deviceId, instanceIds);
@@ -132,6 +133,7 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       agent: agent,
       deviceId: deviceId,
       instanceIds: instanceIds,
+      canDispatch: canDispatch,
     );
     _instancesLoadsInFlight[key] = future;
     unawaited(
@@ -148,24 +150,14 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     required DeviceConfig? agent,
     required String deviceId,
     required List<String> instanceIds,
+    bool Function()? canDispatch,
   }) async {
     final revision = _currentRevision(deviceId);
-
-    // Prune any entries that no longer appear in [instanceIds] for this
-    // device (deletion or device switch).
-    var pruned = state;
-    final keep = instanceIds.toSet();
-    final existing = pruned.entries[deviceId] ?? const {};
-    for (final id in existing.keys.toList()) {
-      if (!keep.contains(id)) {
-        pruned = pruned.removeInstance(deviceId, id);
-      }
-    }
 
     // Query support only for instance ids that have no resolved answer yet on
     // this device. Re-entering the same resource reuses the resolved answers,
     // so rebuilds/remounts add no extra `provider.usage.support` request.
-    final unanswered = instanceIds.where((id) => !pruned.hasSupportAnswer(deviceId, id)).toList();
+    final unanswered = instanceIds.where((id) => !state.hasSupportAnswer(deviceId, id)).toList();
     ProviderUsageSupportDto? support;
     if (unanswered.isNotEmpty) {
       try {
@@ -183,22 +175,35 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     }
     if (isClosed || revision != _currentRevision(deviceId)) return;
 
+    // Rebase onto the current state after the await, scoped to this device:
+    // another device may have loaded (or this device may have gained
+    // entries) while the support answer was in flight, and emitting a copy
+    // captured before the await would erase that newer work.
+    var rebased = state;
+    final keep = instanceIds.toSet();
+    final existing = rebased.entries[deviceId] ?? const {};
+    for (final id in existing.keys.toList()) {
+      if (!keep.contains(id)) {
+        rebased = rebased.removeInstance(deviceId, id);
+      }
+    }
+
     if (support != null) {
       final byDevice = Map<String, Map<String, bool>>.from(
-        pruned.support.byDevice,
+        rebased.support.byDevice,
       );
       final deviceMap = Map<String, bool>.from(byDevice[deviceId] ?? const {});
       deviceMap.addAll(support.support);
       byDevice[deviceId] = deviceMap;
-      pruned = pruned.copyWith(
+      rebased = rebased.copyWith(
         support: ProviderUsageSupportState(byDevice: byDevice),
       );
     }
 
     // Pre-seed idle entries so the section can show its loading affordance.
     for (final id in instanceIds) {
-      if (!pruned.support.supports(deviceId, id)) {
-        pruned = pruned.upsertEntry(
+      if (!rebased.support.supports(deviceId, id)) {
+        rebased = rebased.upsertEntry(
           deviceId,
           id,
           const ProviderUsageEntry(
@@ -206,21 +211,27 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
             result: ProviderUsageResultDto(status: 'unsupported'),
           ),
         );
-      } else if (pruned.entry(deviceId, id) == null) {
-        pruned = pruned.upsertEntry(
+      } else if (rebased.entry(deviceId, id) == null) {
+        rebased = rebased.upsertEntry(
           deviceId,
           id,
           const ProviderUsageEntry(phase: ProviderUsagePhase.idle),
         );
       }
     }
-    emit(pruned);
+    emit(rebased);
+
+    // A caller whose surface is covered (the provider list under Manage)
+    // defers its fan-out: already-dispatched work may still land in the
+    // cache, but no new sibling reads start until it is visible again and
+    // re-enters. Manage/composer ensures pass no gate and are unaffected.
+    if (canDispatch != null && !canDispatch()) return;
 
     // Parallel fetch for supported instances whose snapshot is missing or
     // stale. Non-blocking: each fetch resolves independently.
     await Future.wait(
       instanceIds
-          .where((id) => pruned.support.supports(deviceId, id))
+          .where((id) => rebased.support.supports(deviceId, id))
           .map((id) => _fetch(instanceId: id, agent: agent, force: false)),
     );
   }
@@ -417,6 +428,18 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     emit(state.clearDevice(deviceId));
   }
 
+  /// Invalidates one instance's usage after a confirmed relink on [agent]'s
+  /// device: the cached snapshot, any attention result, and any still
+  /// in-flight pre-relink answer are retired, so the next non-forced ensure
+  /// reads the new account's usage. The support answer is kept.
+  void invalidateInstance({DeviceConfig? agent, required String instanceId}) {
+    final deviceId = _deviceId(agent);
+    _nextSeq(deviceId, instanceId);
+    unawaited(_usageFetchesInFlight.remove(_seqKey(deviceId, instanceId)));
+    _resetIdempotencyKeys.remove(_seqKey(deviceId, instanceId));
+    emit(state.removeInstance(deviceId, instanceId));
+  }
+
   /// Discards state for a single removed instance on [agent]'s device.
   void onInstanceRemoved({DeviceConfig? agent, required String instanceId}) {
     final deviceId = _deviceId(agent);
@@ -561,6 +584,12 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       newPhase = hasVisible ? ProviderUsagePhase.staleRefreshing : ProviderUsagePhase.loading;
     } else if (prior == null) {
       newPhase = ProviderUsagePhase.loading;
+    } else if (prior.phase == ProviderUsagePhase.needsAttention) {
+      // Already asked and failed (auth / unavailable / failed): a later
+      // non-forced load must not silently retry this row. Only an explicit
+      // force refresh (row retry, panel refresh) or an invalidation
+      // (confirmed relink) reads it again.
+      return;
     } else if (hasVisible && prior.isStale(freshness, now: _now())) {
       newPhase = ProviderUsagePhase.staleRefreshing;
     } else if (hasVisible) {

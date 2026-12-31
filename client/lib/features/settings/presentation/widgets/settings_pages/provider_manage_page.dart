@@ -534,6 +534,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
   Future<void> _reconnect() async {
     final instance = _instance;
     if (instance == null) return;
+    final before = instance;
     final cubit = ProviderSetupCubit(
       client: _client,
       agent: widget.device,
@@ -554,7 +555,30 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     } finally {
       await cubit.close();
     }
-    if (mounted) await _refreshInstance();
+    if (!mounted) return;
+    await _refreshInstance();
+    if (!mounted) return;
+    // A confirmed relink changed the account behind this instance: retire
+    // its cached usage (and any in-flight pre-relink answer) so the panel
+    // and the list read the new account instead of the old percentage
+    // beside a stale sign-in-ended line. A canceled dialog changes
+    // nothing and stays cheap.
+    final after = _instance;
+    if (after != null &&
+        after.status == 'ready' &&
+        (before.status != 'ready' ||
+            after.credentialRevision != before.credentialRevision)) {
+      _usageCubit.invalidateInstance(
+        agent: widget.device,
+        instanceId: widget.providerId,
+      );
+      unawaited(
+        _usageCubit.ensureInstanceUsage(
+          agent: widget.device,
+          instanceId: widget.providerId,
+        ),
+      );
+    }
   }
 
   Future<void> _showSetupDialog(

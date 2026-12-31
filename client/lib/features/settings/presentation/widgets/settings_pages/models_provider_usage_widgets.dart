@@ -8,6 +8,19 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'models_page_widgets.dart';
 
+/// The one effective auth state shared by a row's attention line and its
+/// action button: the page projection says needs-auth, or the usage answer
+/// says auth_required (with or without a retained snapshot).
+bool providerUsageAuthRequired(
+  ProviderPageProviderDto provider,
+  ProviderUsageEntry? entry,
+) {
+  if (provider.state == 'needs_auth') return true;
+  final attention =
+      entry?.attentionResult ?? (entry?.phase == ProviderUsagePhase.needsAttention ? entry!.result : null);
+  return attention?.status == 'auth_required';
+}
+
 /// The sentence above the providers card, shown only while at least one
 /// visible row renders usage windows.
 class ProviderUsageRemainingNote extends StatelessWidget {
@@ -101,7 +114,7 @@ class ProviderRowAttentionLine extends StatelessWidget {
     if (provider.isBuiltIn) return const SizedBox.shrink();
     final attention =
         entry?.attentionResult ?? (entry?.phase == ProviderUsagePhase.needsAttention ? entry!.result : null);
-    final isAuth = provider.state == 'needs_auth' || attention?.status == 'auth_required';
+    final isAuth = providerUsageAuthRequired(provider, entry);
     final isDraft = provider.state == 'draft';
     final isFailed =
         !isAuth && !isDraft && attention != null && (attention.status == 'failed' || attention.status == 'unavailable');

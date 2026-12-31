@@ -14,6 +14,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_readin
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
@@ -554,6 +555,7 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
   Size size = const Size(1400, 2200),
   bool settle = true,
   ThemeData? theme,
+  ProviderUsageCubit? usageCubit,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -575,6 +577,7 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
       pageClient: ProviderPageClient(commands),
       settingsClient: settingsClient,
       providerSetupClient: setup,
+      usageCubit: usageCubit,
     ),
   );
   if (settle) {
