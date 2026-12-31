@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -56,10 +57,144 @@ class SlashCommandDispatchExport {
 class SlashCommandTextController extends TextEditingController {
   static const int _tokenCodePointStart = 0xE000;
   static const int _tokenCodePointEnd = 0xF8FF;
+  static final RegExp _whitespaceRune = RegExp(r'^\s$');
+  static final RegExp _wordSegment = RegExp(r'\s+|\S+');
+
+  /// How long one dictated word takes to rise from invisible to solid.
+  static const Duration wordFadeRise = Duration(milliseconds: 200);
+
+  /// Delay between consecutive dictated words rising.
+  static const Duration wordFadeStagger = Duration(milliseconds: 35);
+
+  /// Hard ceiling for a whole fade, however long the dictated result is:
+  /// the stagger compresses so the last word still finishes inside this.
+  static const Duration wordFadeMaxTotal = Duration(milliseconds: 600);
 
   final Map<String, SlashCommandEntry> _tokensByMarker = <String, SlashCommandEntry>{};
   final Map<String, ComposerFileToken> _fileTokensByMarker = <String, ComposerFileToken>{};
   int _nextTokenCodePoint = _tokenCodePointStart;
+
+  // Visual-only dictation word fade: one range, one birth timestamp. The
+  // editing value is never rewritten for the fade; only the colour alpha of
+  // the words inside the range changes while it runs.
+  int? _fadeStart;
+  int? _fadeEnd;
+  DateTime? _fadeBornAt;
+  bool _fadeReduceMotion = false;
+  TickerProvider? _fadeVsync;
+  Ticker? _fadeTicker;
+  Duration _fadeFrameAge = Duration.zero;
+
+  /// Opacity of dictated word [index] of [count] at [now]: born invisible,
+  /// rises over [wordFadeRise] after a [wordFadeStagger] per-word delay,
+  /// compressed so even the last word finishes within [wordFadeMaxTotal].
+  static double dictationWordAlpha({
+    required DateTime bornAt,
+    required DateTime now,
+    required int index,
+    required int count,
+    bool reduceMotion = false,
+  }) {
+    if (reduceMotion || count <= 0) return 1;
+    final staggerUs = index <= 0 || count <= 1
+        ? 0
+        : _minInt(
+            wordFadeStagger.inMicroseconds,
+            (wordFadeMaxTotal.inMicroseconds - wordFadeRise.inMicroseconds) ~/ (count - 1),
+          );
+    final elapsedUs = now.difference(bornAt).inMicroseconds - staggerUs * index;
+    if (elapsedUs <= 0) return 0;
+    final t = (elapsedUs / wordFadeRise.inMicroseconds).clamp(0.0, 1.0);
+    return t * t * (3 - 2 * t);
+  }
+
+  static int _minInt(int a, int b) => a < b ? a : b;
+
+  /// Records that the words in `[start, end)` were just written by dictation
+  /// and should rise one by one. Notifies listeners so the next build picks
+  /// the fade up; the value itself is untouched, so value listeners that
+  /// compare values see no change.
+  void noteDictationWordFade({
+    required int start,
+    required int end,
+    required DateTime bornAt,
+    bool reduceMotion = false,
+  }) {
+    final clampedStart = start.clamp(0, text.length);
+    final clampedEnd = end.clamp(clampedStart, text.length);
+    if (clampedEnd <= clampedStart) {
+      clearDictationWordFade();
+      return;
+    }
+    clearDictationWordFade();
+    _fadeStart = clampedStart;
+    _fadeEnd = clampedEnd;
+    _fadeBornAt = bornAt;
+    _fadeReduceMotion = reduceMotion;
+    _startWordFadeTicker();
+    notifyListeners();
+  }
+
+  /// The mounted editor supplies vsync; the mic may come and go independently.
+  void setDictationFadeVsync(TickerProvider? vsync) {
+    _fadeTicker?.dispose();
+    _fadeTicker = null;
+    _fadeVsync = vsync;
+    _startWordFadeTicker();
+  }
+
+  void _startWordFadeTicker() {
+    final vsync = _fadeVsync;
+    if (vsync == null || !isDictationWordFadeActive) return;
+    _fadeTicker?.dispose();
+    final priorAge = _fadeFrameAge;
+    _fadeTicker = vsync.createTicker((elapsed) {
+      _fadeFrameAge = priorAge + elapsed;
+      refreshDictationWordFade();
+    })..start();
+  }
+
+  void clearDictationWordFade() {
+    _fadeTicker?.stop();
+    _fadeFrameAge = Duration.zero;
+    _fadeStart = null;
+    _fadeEnd = null;
+    _fadeBornAt = null;
+    _fadeReduceMotion = false;
+  }
+
+  bool get isDictationWordFadeActive {
+    final bornAt = _fadeBornAt;
+    if (bornAt == null || _fadeReduceMotion) return false;
+    return _wordFadeNow(bornAt).difference(bornAt) < wordFadeMaxTotal;
+  }
+
+  DateTime _wordFadeNow(DateTime bornAt) {
+    final now = DateTime.now();
+    final frameTime = bornAt.add(_fadeFrameAge);
+    return now.isAfter(frameTime) ? now : frameTime;
+  }
+
+  @override
+  void dispose() {
+    _fadeTicker?.dispose();
+    super.dispose();
+  }
+
+  /// Repaints the fading words at the current time. Returns true while the
+  /// fade is still running; the last active frame runs once at full opacity
+  /// and clears the fade, so a ticker driving this stops by itself.
+  bool refreshDictationWordFade() {
+    if (_fadeBornAt == null) return false;
+    if (_fadeReduceMotion) {
+      clearDictationWordFade();
+      return false;
+    }
+    final active = isDictationWordFadeActive;
+    if (!active) clearDictationWordFade();
+    notifyListeners();
+    return active;
+  }
 
   SlashCommandTextController();
 
@@ -198,7 +333,80 @@ class SlashCommandTextController extends TextEditingController {
   @override
   set value(TextEditingValue newValue) {
     _pruneMissingTokens(newValue.text);
+    _adjustWordFadeForEdit(text, newValue.text);
     super.value = newValue;
+  }
+
+  /// Keeps a recorded fade pointing at the same words after an edit that
+  /// happened outside its range, and drops it when the edit touched the
+  /// range (a user edit, an undo, or dictation's own next write, which
+  /// records a fresh fade right after).
+  void _adjustWordFadeForEdit(String oldText, String newText) {
+    final start = _fadeStart;
+    final end = _fadeEnd;
+    if (start == null || end == null) return;
+    final limit = oldText.length < newText.length ? oldText.length : newText.length;
+    var prefix = 0;
+    while (prefix < limit && oldText.codeUnitAt(prefix) == newText.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    if (prefix >= end) return; // The change starts at or after the fade.
+    var suffix = 0;
+    while (suffix < limit - prefix &&
+        oldText.codeUnitAt(oldText.length - 1 - suffix) == newText.codeUnitAt(newText.length - 1 - suffix)) {
+      suffix++;
+    }
+    final oldEditEnd = oldText.length - suffix;
+    if (oldEditEnd <= start) {
+      // The whole edit sits before the fade: shift it by the length delta.
+      final delta = newText.length - oldText.length;
+      final shiftedStart = (start + delta).clamp(0, newText.length);
+      final shiftedEnd = (end + delta).clamp(shiftedStart, newText.length);
+      if (shiftedEnd <= shiftedStart) {
+        clearDictationWordFade();
+      } else {
+        _fadeStart = shiftedStart;
+        _fadeEnd = shiftedEnd;
+      }
+      return;
+    }
+    clearDictationWordFade();
+  }
+
+  /// Whole words fully inside the fade range, mapped from their start offset
+  /// to their fade index. Token markers and whitespace break words, so a
+  /// fading word is never split inside itself.
+  Map<int, int> _dictationFadeWordIndexByStart() {
+    final start = _fadeStart;
+    final end = _fadeEnd;
+    if (start == null || end == null || _fadeBornAt == null || _fadeReduceMotion) {
+      return const {};
+    }
+    if (value.composing.isValid) return const {};
+    final indexByStart = <int, int>{};
+    var wordStart = -1;
+    var offset = 0;
+    void closeWord(int at) {
+      if (wordStart < 0) return;
+      if (wordStart >= start && at <= end) indexByStart[wordStart] = indexByStart.length;
+      wordStart = -1;
+    }
+
+    for (final rune in text.runes) {
+      final character = String.fromCharCode(rune);
+      final isBoundary =
+          _tokensByMarker.containsKey(character) ||
+          _fileTokensByMarker.containsKey(character) ||
+          _whitespaceRune.hasMatch(character);
+      if (isBoundary) {
+        closeWord(offset);
+      } else if (wordStart < 0) {
+        wordStart = offset;
+      }
+      offset += character.length;
+    }
+    closeWord(offset);
+    return indexByStart;
   }
 
   @override
@@ -211,13 +419,61 @@ class SlashCommandTextController extends TextEditingController {
     final effectiveStyle = style ?? const TextStyle();
     final children = <InlineSpan>[];
     final buffer = StringBuffer();
+    final fadeIndexByStart = _dictationFadeWordIndexByStart();
+    final fadeBornAt = _fadeBornAt;
+    var offset = 0;
+    var plainStart = 0;
 
     void flush() {
       if (buffer.isEmpty) {
         return;
       }
-      children.add(TextSpan(text: buffer.toString(), style: effectiveStyle));
+      final runText = buffer.toString();
       buffer.clear();
+      if (fadeIndexByStart.isEmpty || fadeBornAt == null) {
+        children.add(TextSpan(text: runText, style: effectiveStyle));
+        return;
+      }
+      // Split only at whitespace boundaries: fading words keep their
+      // shaping (Arabic joining, combining marks) whole, and only the
+      // colour alpha differs from the base style.
+      final now = _wordFadeNow(fadeBornAt);
+      final baseColor = effectiveStyle.color ?? colorScheme.onSurface;
+      final plain = StringBuffer();
+      void flushPlain() {
+        if (plain.isEmpty) return;
+        children.add(TextSpan(text: plain.toString(), style: effectiveStyle));
+        plain.clear();
+      }
+
+      for (final match in _wordSegment.allMatches(runText)) {
+        final segment = match.group(0)!;
+        final index = fadeIndexByStart[plainStart + match.start];
+        if (index == null) {
+          plain.write(segment);
+          continue;
+        }
+        final alpha = dictationWordAlpha(
+          bornAt: fadeBornAt,
+          now: now,
+          index: index,
+          count: fadeIndexByStart.length,
+        );
+        if (alpha >= 1) {
+          plain.write(segment);
+          continue;
+        }
+        flushPlain();
+        children.add(
+          TextSpan(
+            text: segment,
+            style: effectiveStyle.copyWith(
+              color: baseColor.withValues(alpha: baseColor.a * alpha),
+            ),
+          ),
+        );
+      }
+      flushPlain();
     }
 
     for (final rune in text.runes) {
@@ -226,9 +482,12 @@ class SlashCommandTextController extends TextEditingController {
       final fileToken = _fileTokensByMarker[character];
 
       if (slashToken == null && fileToken == null) {
+        if (buffer.isEmpty) plainStart = offset;
         buffer.write(character);
+        offset += character.length;
         continue;
       }
+      offset += character.length;
 
       flush();
       if (slashToken != null) {
@@ -242,7 +501,8 @@ class SlashCommandTextController extends TextEditingController {
                 const SizedBox(width: 4),
                 Text(
                   slashToken.command,
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     color: colorScheme.primary,
                   ),
                 ),
@@ -261,7 +521,8 @@ class SlashCommandTextController extends TextEditingController {
                 const SizedBox(width: 4),
                 Text(
                   fileToken.fileName,
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     color: colorScheme.primary,
                   ),
                 ),
