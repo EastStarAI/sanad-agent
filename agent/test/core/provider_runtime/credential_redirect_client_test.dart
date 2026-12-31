@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -9,7 +10,8 @@ import 'package:test/test.dart';
 class _RecordingClient extends http.BaseClient {
   _RecordingClient(this._routes);
 
-  final Map<String, http.StreamedResponse Function(http.BaseRequest)> _routes;
+  final Map<String, FutureOr<http.StreamedResponse> Function(http.BaseRequest)>
+  _routes;
   final List<http.BaseRequest> requests = [];
   bool closed = false;
 
@@ -20,11 +22,40 @@ class _RecordingClient extends http.BaseClient {
     if (handler == null) {
       return _respond(404, body: 'unrouted');
     }
-    return handler(request);
+    return await handler(request);
   }
 
   @override
   void close() => closed = true;
+}
+
+/// First send redirects same-origin; the second send waits until close().
+class _HangingSecondHopClient extends http.BaseClient {
+  final List<http.BaseRequest> requests = [];
+  final Completer<void> secondSeen = Completer<void>();
+  final Completer<http.StreamedResponse> _gate =
+      Completer<http.StreamedResponse>();
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    requests.add(request);
+    if (requests.length == 1) {
+      return Future.value(
+        _respond(302, headers: {'location': '/final'}),
+      );
+    }
+    if (!secondSeen.isCompleted) secondSeen.complete();
+    return _gate.future;
+  }
+
+  @override
+  void close() {
+    closed = true;
+    if (!_gate.isCompleted) {
+      _gate.completeError(StateError('client closed'));
+    }
+  }
 }
 
 http.StreamedResponse _respond(
@@ -137,30 +168,74 @@ void main() {
     );
 
     test(
-      'preserves method and body for a same-origin 307 POST (streaming chat shape)',
+      'follows a same-origin 307 for GET, as the native client does',
       () async {
         final inner = _RecordingClient({
-          'https://api.example.com/v1/messages': (_) => _respond(
+          'https://proxy.example.com/v1/models': (_) => _respond(
             307,
-            headers: {'location': 'https://api.example.com/v1/messagesorous'},
+            headers: {'location': 'https://proxy.example.com/v1/models2'},
           ),
-          'https://api.example.com/v1/messagesorous': (_) =>
-              _respond(200, body: 'event: done'),
+          'https://proxy.example.com/v1/models2': (_) =>
+              _respond(200, body: '{"data":[]}'),
         });
         final client = CredentialRedirectClient.wrap(inner);
 
-        final response = await client.send(
-          http.Request('POST', Uri.parse('https://api.example.com/v1/messages'))
-            ..headers['x-api-key'] = apiKey
-            ..body = '{"stream":true}',
+        final response = await client.get(
+          Uri.parse('https://proxy.example.com/v1/models'),
+          headers: {'x-api-key': apiKey},
         );
 
         expect(response.statusCode, 200);
         expect(inner.requests, hasLength(2));
-        final second = inner.requests[1] as http.Request;
-        expect(second.method, 'POST');
-        expect(second.body, '{"stream":true}');
-        expect(second.headers['x-api-key'], apiKey);
+        expect(inner.requests[1].headers['x-api-key'], apiKey);
+      },
+    );
+
+    test(
+      'does not replay a same-origin POST on 307: the 3xx comes back',
+      () async {
+        final inner = _RecordingClient({
+          'https://api.example.com/v1/messages': (_) => _respond(
+            307,
+            headers: {'location': 'https://api.example.com/v1/messages2'},
+            body: 'redirect-body',
+          ),
+        });
+        final client = CredentialRedirectClient.wrap(inner);
+
+        final response = await client.post(
+          Uri.parse('https://api.example.com/v1/messages'),
+          headers: {'x-api-key': apiKey},
+          body: '{"stream":true}',
+        );
+
+        expect(response.statusCode, 307);
+        expect(response.body, 'redirect-body');
+        expect(inner.requests, hasLength(1));
+      },
+    );
+
+    test(
+      'does not follow a same-origin POST on 301: the 3xx comes back',
+      () async {
+        final inner = _RecordingClient({
+          'https://api.example.com/v1/old': (_) => _respond(
+            301,
+            headers: {'location': 'https://api.example.com/v1/new'},
+            body: 'moved',
+          ),
+        });
+        final client = CredentialRedirectClient.wrap(inner);
+
+        final response = await client.post(
+          Uri.parse('https://api.example.com/v1/old'),
+          headers: {'Authorization': 'Bearer $apiKey'},
+          body: '{"a":1}',
+        );
+
+        expect(response.statusCode, 301);
+        expect(response.body, 'moved');
+        expect(inner.requests, hasLength(1));
       },
     );
 
@@ -200,6 +275,81 @@ void main() {
 
       expect(response.statusCode, 302);
       expect(inner.requests, hasLength(1));
+    });
+
+    test(
+      'refuses a cross-origin redirect promptly without waiting for its body, and cancels it',
+      () async {
+        var cancelled = false;
+        final controller = StreamController<List<int>>(
+          onCancel: () {
+            cancelled = true;
+          },
+        );
+        addTearDown(controller.close);
+        final inner = _RecordingClient({
+          'https://api.example.com/v1/models': (_) => http.StreamedResponse(
+            controller.stream,
+            302,
+            headers: {'location': 'https://evil.example.com/v1/models'},
+          ),
+        });
+        final client = CredentialRedirectClient(inner);
+
+        await expectLater(
+          client
+              .get(
+                Uri.parse('https://api.example.com/v1/models'),
+                headers: {'x-api-key': apiKey},
+              )
+              .timeout(const Duration(seconds: 2)),
+          throwsA(isA<CrossOriginRedirectException>()),
+        );
+        expect(cancelled, isTrue);
+        expect(inner.requests, hasLength(1));
+      },
+    );
+
+    test('closing the guard cancels a send waiting on an allowed hop', () async {
+      final inner = _HangingSecondHopClient();
+      final client = CredentialRedirectClient(inner);
+
+      final pending = client.get(
+        Uri.parse('https://api.example.com/start'),
+        headers: {'Authorization': 'Bearer $apiKey'},
+      );
+      await inner.secondSeen.future;
+      client.close();
+
+      await expectLater(pending, throwsA(anything));
+      expect(inner.closed, isTrue);
+    });
+
+    test('a streamed first send keeps its body intact', () async {
+      String? capturedBody;
+      final inner = _RecordingClient({
+        'https://api.example.com/upload': (request) async {
+          final streamed = request as http.StreamedRequest;
+          capturedBody = utf8.decode(
+            await streamed.finalize().toBytes(),
+          );
+          return _respond(200, body: 'ok');
+        },
+      });
+      final client = CredentialRedirectClient(inner);
+
+      final request = http.StreamedRequest(
+        'POST',
+        Uri.parse('https://api.example.com/upload'),
+      )..headers['Authorization'] = 'Bearer $apiKey';
+      request.sink.add(utf8.encode('streamed-body'));
+      // The sink close future completes only once the receiving client has
+      // drained the stream, so it is not awaited here.
+      unawaited(request.sink.close());
+      final response = await client.send(request);
+
+      expect(response.statusCode, 200);
+      expect(capturedBody, 'streamed-body');
     });
 
     test('closing the guard closes the wrapped client', () {

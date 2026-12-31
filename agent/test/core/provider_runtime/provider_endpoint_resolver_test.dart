@@ -4,32 +4,51 @@ import 'package:test/test.dart';
 
 void main() {
   group('ProviderEndpointResolver userinfo', () {
-    test('rejects user:password@ before any endpoint is built', () {
-      expect(
-        () => ProviderEndpointResolver.parseHttpBaseUrl(
+    test(
+      'a stored userinfo address still parses and resolves endpoints',
+      () {
+        final uri = ProviderEndpointResolver.parseHttpBaseUrl(
           'https://user:s3cret-fixture@api.example.com/v1',
-        ),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            isNot(contains('s3cret-fixture')),
+        );
+        expect(uri.host, 'api.example.com');
+        expect(
+          ProviderEndpointResolver.resolveModelsEndpoint(
+            'https://user:s3cret-fixture@api.example.com/v1',
+            ProviderProtocol.openaiCompatible,
+          ).host,
+          'api.example.com',
+        );
+        expect(
+          ProviderEndpointResolver.resolveChatEndpoint(
+            'https://user@api.example.com/v1',
+            ProviderProtocol.anthropicCompatible,
+          ).host,
+          'api.example.com',
+        );
+      },
+    );
+
+    test('assertWritableBaseUrl refuses userinfo without echoing it', () {
+      for (final address in [
+        'https://user:s3cret-fixture@api.example.com/v1',
+        'https://user@api.example.com/v1',
+      ]) {
+        expect(
+          () => ProviderEndpointResolver.assertWritableBaseUrl(address),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              isNot(contains('s3cret-fixture')),
+            ),
           ),
-        ),
-      );
+        );
+      }
       expect(
-        () => ProviderEndpointResolver.resolveModelsEndpoint(
-          'https://user:s3cret-fixture@api.example.com/v1',
-          ProviderProtocol.openaiCompatible,
+        () => ProviderEndpointResolver.assertWritableBaseUrl(
+          'https://api.example.com/v1',
         ),
-        throwsA(isA<FormatException>()),
-      );
-      expect(
-        () => ProviderEndpointResolver.resolveChatEndpoint(
-          'https://user@api.example.com/v1',
-          ProviderProtocol.anthropicCompatible,
-        ),
-        throwsA(isA<FormatException>()),
+        returnsNormally,
       );
     });
 

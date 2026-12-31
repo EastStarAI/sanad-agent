@@ -1,6 +1,4 @@
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -11,29 +9,22 @@ import 'provider_command_handler.dart' show ProviderCommandHandler;
 /// The provider test and credential-edit wire commands, kept out of
 /// [ProviderCommandHandler] so the handler stays inside its size ratchet.
 ///
-/// Both envelopes are deliberately account-free: a test result and a
-/// mutation reply never carry an account label, name, or key hint. Those
-/// fields live only on the provider list projection.
+/// Both envelopes are deliberately account-free: a test result carries no
+/// instance projection at all, and a mutation reply never carries an
+/// account label, name, or key hint. Those fields live only on the provider
+/// list projection, which the Client refreshes after a test.
 class ProviderCredentialCommandHandler {
   final ProviderCredentialService credentials;
   final ProviderInstanceService instances;
-  final ProviderInstanceRepository repository;
   final ProviderInstanceVerifier verifier;
   final SanadProtocolBridge bridge;
-  final Map<String, dynamic> Function(
-    ProviderInstance instance, {
-    bool includeAccountDetails,
-  })
-  projectInstance;
   final void Function() invalidateRuntimeCache;
 
   ProviderCredentialCommandHandler({
     required this.credentials,
     required this.instances,
-    required this.repository,
     required this.verifier,
     required this.bridge,
-    required this.projectInstance,
     required this.invalidateRuntimeCache,
   });
 
@@ -45,7 +36,6 @@ class ProviderCredentialCommandHandler {
     // Setup gates pass `probe: false`: discovery alone decides, no probe runs.
     final probe = (event.payload['probe'] as bool?) ?? true;
     final verification = await verifier.verify(instanceId, probe: probe);
-    final instance = probe ? repository.findById(instanceId) : null;
     return bridge.buildAgentEventEnvelope(
       CanonicalEvent(
         type: CanonicalEventTypes.providerInstanceTestResult,
@@ -53,11 +43,6 @@ class ProviderCredentialCommandHandler {
           'request_id': requestId,
           'provider_instance_id': instanceId,
           ...verification.toMap(),
-          if (instance != null)
-            'instance': projectInstance(
-              instance,
-              includeAccountDetails: false,
-            ),
         },
       ),
     );

@@ -89,10 +89,8 @@ class ProviderCommandHandler {
       ProviderCredentialCommandHandler(
         credentials: _credentialService,
         instances: _instanceService,
-        repository: _repository,
         verifier: _verifier,
         bridge: _bridge,
-        projectInstance: _projectInstance,
         invalidateRuntimeCache: _invalidateRuntimeCache,
       );
 
@@ -903,20 +901,16 @@ class ProviderCommandHandler {
   }
 
   /// Instance map every client surface receives, including the sanitized
-  /// credential and connection projection (issue 339). Only the provider
-  /// list and its change broadcast pass [includeAccountDetails] (the
-  /// default); test results opt out.
+  /// credential and connection projection (issue 339). This projection is
+  /// only for the provider list and its change broadcast — the test result
+  /// carries no instance at all.
   Map<String, dynamic> _projectInstance(
     ProviderInstance instance, {
     bool withCredential = true,
-    bool includeAccountDetails = true,
     List<ProviderAbilityState>? states,
   }) => {
     ...instance.toMap(),
-    if (withCredential)
-      'credential': _credentialService
-          .summary(instance.id)
-          .toMap(includeAccountDetails: includeAccountDetails),
+    if (withCredential) 'credential': _credentialService.summary(instance.id).toMap(),
     ...ProviderDiscoveryProjection.of(_repository, instance).toMap(instance),
     'abilities':
         states?.map((state) => state.toMap()).toList() ??

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
@@ -283,7 +284,10 @@ class ProviderAuthSessionService {
   }) async {
     final issuer = 'https://auth.openai.com';
     final clientId = 'app_EMoamEEZ73f0CkXaXp7hrann';
-    final client = _clientFactory();
+    // The session client polls and exchanges the device code; the shared
+    // guard gives those POSTs the same cross-origin refusal, while a
+    // same-origin POST 303 still follows as natively.
+    final client = CredentialRedirectClient.wrap(_clientFactory());
 
     final resp = await client.post(
       Uri.parse('$issuer/api/accounts/deviceauth/usercode'),

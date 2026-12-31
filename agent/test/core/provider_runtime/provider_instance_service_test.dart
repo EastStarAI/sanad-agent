@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
@@ -254,6 +255,62 @@ void main() {
       );
       expect(updated.configRevision, equals(inst.configRevision));
     });
+
+    test('creating with a userinfo base URL is refused before storage', () {
+      expect(
+        () => instanceService.create(
+          templateId: 'custom',
+          displayName: 'Legacy GW',
+          authMethod: ProviderAuthMethod.apiKey,
+          protocol: ProviderProtocol.openaiCompatible,
+          baseUrl: 'https://user:s3cret-fixture@gw.example.com/v1',
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            isNot(contains('s3cret-fixture')),
+          ),
+        ),
+      );
+      expect(repo.findAll(), isEmpty);
+    });
+
+    test(
+      'a stored userinfo address keeps working; writing it again is refused',
+      () {
+        final legacy = ProviderInstance(
+          id: 'legacy-userinfo',
+          templateId: 'custom',
+          displayName: 'Legacy GW',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          baseUrl: 'https://user:s3cret-fixture@gw.example.com/v1',
+          status: InstanceStatus.draft,
+          configRevision: 1,
+          credentialRevision: 1,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        );
+        repo.createInstance(legacy);
+
+        // Metadata edits that do not write the address keep working.
+        final updated = instanceService.updateMetadata(
+          legacy.id,
+          defaultModel: 'some-model',
+        );
+        expect(updated.baseUrl, legacy.baseUrl);
+
+        expect(
+          () => instanceService.updateMetadata(
+            legacy.id,
+            baseUrl: 'https://user:s3cret-fixture@other.example.com/v1',
+          ),
+          throwsA(isA<FormatException>()),
+        );
+        expect(repo.findById(legacy.id)!.baseUrl, legacy.baseUrl);
+      },
+    );
 
     test('changing base URL demotes a ready instance back to draft', () {
       final inst = instanceService.create(

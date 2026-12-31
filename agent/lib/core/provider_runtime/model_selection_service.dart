@@ -1,6 +1,7 @@
 import 'package:logging/logging.dart';
 
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_endpoint_resolver.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
 /// Persists the active provider + default model selection into `.env`,
@@ -41,6 +42,12 @@ class ModelSelectionService {
     String? baseUrl,
     String? apiKey,
   }) async {
+    // A supplied address is about to be written to .env: refuse embedded
+    // credentials here. An address already stored in .env is not supplied
+    // by the caller and keeps propagating unchanged.
+    if (baseUrl != null) {
+      ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
+    }
     final profile = ProviderRegistry.findByNameOrAlias(providerId);
     final updates = <String, String>{
       'ACTIVE_PROVIDER': profile?.name ?? providerId,

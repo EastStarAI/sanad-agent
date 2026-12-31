@@ -1631,6 +1631,62 @@ void main() {
       await cubit.close();
     });
 
+    test('Test without an instance in the reply keeps the account line from the refreshed list', () async {
+      const instance = ProviderInstanceDto(
+        id: 'inst-codex-account',
+        templateId: 'openai-codex',
+        displayName: 'ChatGPT',
+        protocol: 'openai_compatible',
+        authMethod: 'device_code',
+        status: 'ready',
+        isDefault: true,
+        configRevision: 1,
+        credentialRevision: 1,
+        credential: CredentialSummaryDto(
+          authMethod: 'device_code',
+          hasSecret: true,
+          status: 'authenticated',
+          accountLabel: 'owner@example.com',
+          accountName: 'Fixture Owner',
+        ),
+      );
+      final fake = _FakeProviderSetupClient(
+        providers: [
+          _apiKeyProvider(
+            id: 'openai-codex',
+            flow: 'device_code',
+            configured: true,
+          ),
+        ],
+        instances: [instance],
+      )..testConnectionResult = const {
+          // The current Agent shape: a test result carries no instance.
+          'success': true,
+          'models_count': 4,
+          'model': 'gpt-5-codex',
+          'probe_state': 'passed',
+        };
+      final cubit = ProviderSetupCubit(client: fake);
+      await cubit.load();
+      expect(
+        cubit.state.instances.single.credential?.accountLabel,
+        'owner@example.com',
+      );
+
+      await cubit.testInstance(instance.id);
+
+      expect(cubit.state.instanceTests[instance.id]!.success, isTrue);
+      expect(
+        cubit.state.instances.single.credential?.accountLabel,
+        'owner@example.com',
+      );
+      expect(
+        cubit.state.instances.single.credential?.accountName,
+        'Fixture Owner',
+      );
+      await cubit.close();
+    });
+
     test('Test applies a passing instance projection without another list read', () async {
       const instance = ProviderInstanceDto(
         id: 'offline', templateId: 'custom', displayName: 'Local provider',

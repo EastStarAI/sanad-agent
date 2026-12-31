@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
+import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_resolver.dart';
 import 'package:sanad_agent/engine/adapters/codex_models_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
@@ -122,7 +123,9 @@ class ModelOptionsService {
     final baseUrl = _resolveBaseUrl(profile);
     if (baseUrl.isEmpty) return const [];
 
-    final client = _clientFactory();
+    // Live discovery carries the provider key under both header styles;
+    // the shared guard refuses cross-origin redirects on this path too.
+    final client = CredentialRedirectClient.wrap(_clientFactory());
     try {
       if (profile.name == 'openai-codex') {
         final models = await _codexModelsService.fetch(

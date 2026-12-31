@@ -44,16 +44,18 @@ bool _isSameOrigin(Uri a, Uri b) =>
     _effectivePort(a) == _effectivePort(b);
 
 /// The one redirect owner for every request that carries a provider
-/// credential (discovery, test, and runtime chat).
+/// credential (discovery, test, runtime chat, token exchange).
 ///
 /// The wrapped client never follows redirects itself (`followRedirects` is
-/// forced off, the same fail-closed shape the cloud dictation transport
-/// uses): each 3xx is inspected here. A redirect to another origin — scheme,
-/// host, or port — is refused with [CrossOriginRedirectException] before the
-/// credential header can reach it, for both `Authorization` and custom
-/// API-key headers. A same-origin redirect is replayed exactly as the
-/// underlying client would have followed it: method and body survive 307/308,
-/// a POST becomes a bodyless GET on 301/302/303, and GET/HEAD are unchanged.
+/// forced off): each 3xx is inspected from its headers, before its body is
+/// waited on. A redirect to another origin — scheme, host, or port — is
+/// refused with [CrossOriginRedirectException] and the 3xx stream is
+/// cancelled, before the credential header can reach it, for both
+/// `Authorization` and custom API-key headers. Inside the same origin the
+/// guard follows exactly what Dart's native client followed: GET and HEAD
+/// on any redirect status, and POST only on 303 (as a bodyless GET). Every
+/// other same-origin 3xx — POST on 301/302/307/308 included — comes back
+/// untouched, exactly as the native client left it.
 class CredentialRedirectClient extends http.BaseClient {
   CredentialRedirectClient(this._inner);
 
@@ -71,26 +73,21 @@ class CredentialRedirectClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final headers = Map<String, String>.from(request.headers);
-    // Only a plain Request can be replayed hop to hop; a streamed or
-    // multipart body is single-use. No provider adapter sends those — if one
-    // ever does, a same-origin redirect surfaces as its raw 3xx answer
-    // instead of being followed blindly.
+    var headers = Map<String, String>.from(request.headers);
+    // Captured only so a same-origin GET/HEAD hop can be replayed. The first
+    // send always passes the caller's request through untouched, streamed
+    // body included.
     final bodyBytes = request is http.Request
         ? Uint8List.fromList(request.bodyBytes)
         : null;
     var method = request.method;
     var url = request.url;
-    var body = bodyBytes;
+    var dropBody = false;
+    http.BaseRequest attempt = request
+      ..followRedirects = false
+      ..maxRedirects = 0;
 
     for (var hop = 0; ; hop++) {
-      final attempt = http.Request(method, url)
-        ..followRedirects = false
-        ..maxRedirects = 0
-        ..headers.addAll(headers);
-      if (body != null && body.isNotEmpty) {
-        attempt.bodyBytes = body;
-      }
       final response = await _inner.send(attempt);
       if (!_redirectStatuses.contains(response.statusCode)) {
         return response;
@@ -105,49 +102,60 @@ class CredentialRedirectClient extends http.BaseClient {
       } on FormatException {
         return response;
       }
-      try {
-        await response.stream.drain<void>();
-      } on Object {
-        // A broken redirect body does not change the decision below.
-      }
+      // The origin decision comes from the headers alone; a refused body's
+      // stream is cancelled, never drained.
       if (!_isSameOrigin(url, target) ||
           target.userInfo.isNotEmpty ||
           (target.scheme != 'http' && target.scheme != 'https')) {
+        await _release(response);
         throw CrossOriginRedirectException(
           fromOrigin: _originOf(url),
           toOrigin: _originOf(target),
         );
       }
-      if (bodyBytes == null || hop >= _maxRedirects) {
-        // Either the hop cannot be replayed, or the redirect budget is spent:
-        // hand the 3xx back so the caller fails on status, never follows.
-        // Rebuild a response because the drained stream is spent.
-        return http.StreamedResponse(
-          Stream<List<int>>.value(const []),
-          response.statusCode,
-          headers: response.headers,
-          reasonPhrase: response.reasonPhrase,
-        );
+      // Dart's native matrix: GET/HEAD follow every redirect status, POST
+      // follows only 303. Anything else is handed back untouched, body
+      // stream intact, exactly as the native client left it.
+      final followsNatively =
+          method == 'GET' ||
+          method == 'HEAD' ||
+          (method == 'POST' && response.statusCode == 303);
+      // A POST 303 hop needs no body replay; a GET/HEAD hop replays the
+      // captured bytes. A streamed GET/HEAD body cannot be replayed, so its
+      // 3xx comes back untouched instead of losing the body.
+      final canReplay = method == 'POST' || bodyBytes != null;
+      if (!followsNatively || !canReplay || hop >= _maxRedirects) {
+        return response;
       }
-      // Follow like the underlying client: 303 always rewrites to a bodyless
-      // GET (except HEAD); 301/302 rewrite POST the same way; 307/308 and
-      // GET/HEAD keep method and body.
-      final rewriteToGet =
-          method != 'HEAD' &&
-          (response.statusCode == 303 ||
-              ((response.statusCode == 301 || response.statusCode == 302) &&
-                  method == 'POST'));
-      url = target;
-      if (rewriteToGet) {
+      await _release(response);
+      final becomesGet = method == 'POST' && response.statusCode == 303;
+      if (becomesGet) {
         method = 'GET';
-        body = null;
-        headers.removeWhere(
-          (key, _) =>
-              key.toLowerCase() == 'content-type' ||
-              key.toLowerCase() == 'content-length',
-        );
+        dropBody = true;
+        headers = Map<String, String>.from(headers)
+          ..removeWhere(
+            (key, _) =>
+                key.toLowerCase() == 'content-type' ||
+                key.toLowerCase() == 'content-length',
+          );
+      }
+      url = target;
+      attempt =
+          http.Request(method, url)
+            ..followRedirects = false
+            ..maxRedirects = 0
+            ..headers.addAll(headers);
+      if (!dropBody && bodyBytes != null && bodyBytes.isNotEmpty) {
+        (attempt as http.Request).bodyBytes = bodyBytes;
       }
     }
+  }
+
+  /// Releases a redirect answer we will not hand to the caller: cancel its
+  /// stream instead of waiting for a body that may never finish.
+  Future<void> _release(http.StreamedResponse response) async {
+    final subscription = response.stream.listen((_) {}, onError: (_) {});
+    await subscription.cancel();
   }
 
   @override
