@@ -73,6 +73,7 @@ class PermissionManager {
     required Map<String, dynamic> arguments,
     required ToolContext context,
     String? approvalKeyOverride,
+    String? approvalIdentity,
     Map<String, dynamic>? permissionDisplayArguments,
   }) {
     if (!_requiresApproval(tool)) {
@@ -86,6 +87,7 @@ class PermissionManager {
         arguments: arguments,
         context: context,
         approvalKeyOverride: approvalKeyOverride,
+        approvalIdentity: approvalIdentity,
         permissionDisplayArguments: permissionDisplayArguments,
       ),
     );
@@ -110,6 +112,7 @@ class PermissionManager {
     required Map<String, dynamic> arguments,
     required ToolContext context,
     String? approvalKeyOverride,
+    String? approvalIdentity,
     Map<String, dynamic>? permissionDisplayArguments,
   }) async {
     final sessionMetadata = context.metadata;
@@ -170,7 +173,10 @@ class PermissionManager {
       toolName: tool.name,
       sessionId: context.sessionId,
       toolCallId: context.toolCallId,
-      arguments: arguments,
+      // Bind provider identity without replaying it as a tool argument.
+      arguments: approvalIdentity == null
+          ? arguments
+          : {...arguments, 'approval_identity': approvalIdentity},
       metadata: sessionMetadata,
     );
     if (await _useAnsweredAsk(

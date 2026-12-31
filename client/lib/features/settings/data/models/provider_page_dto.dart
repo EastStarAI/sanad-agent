@@ -17,6 +17,10 @@ class ProviderPageTaskDto {
   final bool searchHasKey;
   final String? reason;
 
+  /// Connected providers that can make pictures, reported by a newer Agent;
+  /// null on an older Agent that sends no candidates (the row keeps no action).
+  final List<ProviderPageImageCandidateDto>? candidates;
+
   const ProviderPageTaskDto({
     required this.ability,
     required this.state,
@@ -31,6 +35,7 @@ class ProviderPageTaskDto {
     this.searchProvider,
     this.searchHasKey = false,
     this.reason,
+    this.candidates,
   });
 
   bool get isChosen => state == 'chosen';
@@ -51,7 +56,51 @@ class ProviderPageTaskDto {
     searchProvider: json['search_provider']?.toString(),
     searchHasKey: (json['has_key'] as bool?) ?? false,
     reason: json['reason']?.toString(),
+    candidates: json['candidates'] is List
+        ? [
+            for (final raw in json['candidates'] as List)
+              if (raw is Map)
+                ProviderPageImageCandidateDto.fromJson(
+                  Map<String, dynamic>.from(raw),
+                ),
+          ]
+        : null,
   );
+}
+
+/// One connected provider that can make pictures, with its readiness.
+class ProviderPageImageCandidateDto {
+  final String providerInstanceId;
+  final String providerName;
+  final String? templateId;
+  final String? place;
+  final String? model;
+  final bool ready;
+  final String? reason;
+  final bool selected;
+
+  const ProviderPageImageCandidateDto({
+    required this.providerInstanceId,
+    required this.providerName,
+    this.templateId,
+    this.place,
+    this.model,
+    this.ready = false,
+    this.reason,
+    this.selected = false,
+  });
+
+  factory ProviderPageImageCandidateDto.fromJson(Map<String, dynamic> json) =>
+      ProviderPageImageCandidateDto(
+        providerInstanceId: (json['provider_instance_id'] ?? '').toString(),
+        providerName: (json['provider_name'] ?? '').toString(),
+        templateId: json['template_id']?.toString(),
+        place: json['place']?.toString(),
+        model: json['model']?.toString(),
+        ready: (json['ready'] as bool?) ?? false,
+        reason: json['reason']?.toString(),
+        selected: (json['selected'] as bool?) ?? false,
+      );
 }
 
 /// One provider row answered by the Agent page projection.

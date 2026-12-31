@@ -686,6 +686,40 @@ void main() {
   });
 
   group('CompactionToolPruner', () {
+    test('keeps a generated picture link for the summary and the tail', () {
+      const link = 'file:///home/.sanad/tool-media/s1/abc.png';
+      const text =
+          'Generated image (1024×1024, image/png, quality low, size square). '
+          'Saved file: $link';
+      final entry = IndexedConversationMessage(
+        rowId: 1,
+        message: Message(
+          role: MessageRole.tool,
+          toolCallId: 'call-1',
+          content: text,
+          toolResult: ToolExecutionResult(
+            blocks: [
+              ToolTextBlock(text: text),
+              ToolImageBlock(
+                dataBase64: 'iVBORw0KGgo=',
+                mimeType: 'image/png',
+                width: 1,
+                height: 1,
+                detail: ToolImageDetail.auto,
+              ),
+            ],
+          ),
+        ),
+      );
+      const pruner = CompactionToolPruner();
+      for (final pruned in [
+        pruner.pruneSourceMessages([entry], protectedTailStartRowId: 2),
+        pruner.pruneOversizedForProjection([entry]),
+      ]) {
+        expect(pruned.single.message.toolResult!.displayText, contains(link));
+      }
+    });
+
     test('truncates old tool results without touching protected tail', () {
       const pruner = CompactionToolPruner(maxToolResultChars: 20);
       final messages = [

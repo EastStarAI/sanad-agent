@@ -19,6 +19,7 @@ BaseTool buildGenerateImageTool({
   required ImageGenerationBinding binding,
   required PermissionManager permissionManager,
   ToolResultMediaStore? mediaStore,
+  void Function(String path)? onPictureStored,
 }) {
   final spec = LocalToolSpec(
     name: 'generate_image',
@@ -69,6 +70,7 @@ BaseTool buildGenerateImageTool({
     permissionManager: permissionManager,
     toolSpec: spec,
     mediaStore: mediaStore,
+    onPictureStored: onPictureStored,
   );
   return _GenerateImageTool(toolSpec: spec, handler: handler);
 }

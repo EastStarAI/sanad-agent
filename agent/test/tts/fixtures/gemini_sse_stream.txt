@@ -1,0 +1,10 @@
+event: step.delta
+data: {"event_type":"step.delta","event_id":"evt_1","delta":{"type":"audio","mime_type":"audio/l16","data":"AQIDBA=="}}
+
+event: step.delta
+data: {"event_type":"step.delta","event_id":"evt_2","delta":{"type":"audio","mime_type":"audio/l16","data":"BQY="}}
+
+event: interaction.completed
+data: {"event_type":"interaction.completed","event_id":"evt_3","interaction":{"id":"int_1","status":"completed"}}
+
+: End of fixture

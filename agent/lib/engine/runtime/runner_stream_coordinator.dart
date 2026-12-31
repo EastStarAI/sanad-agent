@@ -805,7 +805,9 @@ class RunnerStreamCoordinator {
       final assistantMessage = Message(
         role: MessageRole.assistant,
         content: fullContent.isEmpty ? null : fullContent.toString(),
-        toolCalls: accumulatedToolCalls ?? lastMessage.toolCalls,
+        toolCalls: withoutRepeatedPaidCalls(
+          accumulatedToolCalls ?? lastMessage.toolCalls,
+        ),
         thought: thoughtStarted ? thought.toString() : lastMessage.thought,
         reasoning: reasoningStarted
             ? reasoning.toString()

@@ -19,6 +19,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import '../settings_widgets.dart';
 import 'models_chat_change_sheet.dart';
 import 'models_page_widgets.dart';
+import 'models_image_generation_change_sheet.dart';
 import 'models_search_change_sheet.dart';
 import 'models_transcription_change_sheet.dart';
 import 'provider_manage_page.dart';
@@ -342,6 +343,26 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
+  Future<void> _openImageGenerationChangeSheet() async {
+    final page = _page;
+    final candidates = <ProviderPageImageCandidateDto>[];
+    if (page != null) {
+      for (final task in page.tasks) {
+        if (task.ability != 'image_generation') continue;
+        candidates.addAll(task.candidates ?? const []);
+        break;
+      }
+    }
+    final changed = await showImageGenerationChangeSheet(
+      context,
+      device: widget.device,
+      client: _settingsClient,
+      candidates: candidates,
+      onAddProvider: () => unawaited(_openAddProviderSheet()),
+    );
+    if (changed && mounted) await _load();
+  }
+
   Future<void> _openSanadModelsPage() async {
     final cubit = context.read<DictationCubit>();
     await showSanadModelsPage(context, device: widget.device, cubit: cubit);
@@ -421,6 +442,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       onOpenChat: () => unawaited(_openChatChangeSheet()),
       onOpenTranscription: () => unawaited(_openTranscriptionChangeSheet()),
       onOpenSearch: () => unawaited(_openSearchChangeSheet()),
+      onOpenImageGeneration: () => unawaited(_openImageGenerationChangeSheet()),
     );
     DictationCubit? cubit;
     try {

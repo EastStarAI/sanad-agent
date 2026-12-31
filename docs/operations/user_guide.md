@@ -349,7 +349,8 @@ not display invented usage values.
 OpenCode Zen is OpenCode's pay-per-use service (charged per request, unlike
 the OpenCode Go monthly subscription). Add it as a provider instance with an
 OpenCode Console API key stored in the credential owner; it has no `.env`
-setup, its base address is fixed, and only its chat models are offered. It
+setup, its base address is fixed, and its chat models are offered, GPT and
+Claude included; free, image and Gemini models are not. It
 displays no usage windows.
 
 ## Work with an active session

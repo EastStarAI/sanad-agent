@@ -91,34 +91,51 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
 
 ### G2 — Dispatch-time authorization
 
-- [ ] One call-local route resolves before the request; the approval key and
+- [x] One call-local route resolves before the request; the approval key and
       replay arguments carry the nonsecret provider identity; the display names
       provider and place; a selection change during the ask refuses or replans.
-- [ ] DuckDuckGo is free only and never falls through to Serper; Serper with
+- [x] DuckDuckGo is free only and never falls through to Serper; Serper with
       no key leaves DuckDuckGo effective; a configured Serper asks before
       spending; `web_fetch` unchanged.
 
 ### G3 — Unanswered asks and hooks
 
-- [ ] Headless one-shot records `needs_permission`; a scheduled turn gains no
-      owner bypass and can wait or cancel.
-- [ ] PreToolUse can veto but not grant; PermissionRequest and Notification
+- [x] Headless one-shot records `needs_permission`; a scheduled turn gains no
+      owner bypass and can wait or cancel. Proven by existing gated-tool tests:
+      `agent/test/cli/run_command_test.dart` (`Non-Interactive Tool Permissions`
+      — `leaves tool permission request pending under default restricted policy
+      without auto-denying`), `agent/test/cli/run_delegation_test.dart`
+      (`surfaces non-terminal needs_input and needs_permission events without
+      terminating run`), and `agent/test/capabilities/permission_manager_test.dart`
+      (`turn metadata cannot claim a bypass without owner authority`); a
+      schedule dispatch emits no owner stamp.
+- [x] PreToolUse can veto but not grant; PermissionRequest and Notification
       hooks stay fire-and-forget; an orphan ask may stay pending until cancel.
-- [ ] No subagent parity is claimed: `DelegateTaskTool` is not in the default
+      Proven by `agent/test/capabilities/hooks/tool_hooks_test.dart` (`exit-2
+      deny stops a tool that would ask, with no Post failure`, `"allow" does
+      not skip the permission question`) and
+      `agent/test/capabilities/hooks/turn_hooks_test.dart` (`PermissionRequest`
+      output ignored, `Notification` by kind).
+- [x] No subagent parity is claimed: `DelegateTaskTool` is not in the default
       toolsets; a child path is tested only if offered, with no inherited grant.
+      `agent/lib/capabilities/registry/toolsets.dart` keeps it disabled.
 
 ### G4 — Fake-transport gates and close
 
-- [ ] Fake transport proves: no paid request before allow; denial, cancel and a
+- [x] Fake transport proves: no paid request before allow; denial, cancel and a
       provider change during the ask send none; a DuckDuckGo miss never spends;
       `web_fetch` unchanged; full access never prompts; workspace deny wins;
       session and replayed decisions apply; scheduled/headless no-answer
-      fixtures; hook veto fixture.
+      fixtures; hook veto fixture. Covered by
+      `agent/test/capabilities/web_search_dynamic_config_test.dart` (the fake
+      transport counts requests per host; hooks and headless are the existing
+      gated-tool tests named in G3); `web_fetch` is unchanged and covered by
+      `agent/test/capabilities/web_fetch_service_test.dart`.
 - [x] Key-order fixtures: connection set, cleared and deleted; old key alone;
       process override; a failed edit restores the connection key.
 - [x] `docs/technical/web_search_runtime.md` and `docs/technical/provider_protocol.md`
       updated.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Success test scenario
 

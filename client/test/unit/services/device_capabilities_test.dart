@@ -120,6 +120,16 @@ void main() {
     expect(absent, malformed);
   });
 
+  test('read aloud capability parses strictly and participates in equality', () {
+    final supported = Capability.fromJson({'read_aloud': true});
+    final malformed = Capability.fromJson({'read_aloud': 'true'});
+
+    expect(supported.supportsReadAloud, isTrue);
+    expect(malformed.supportsReadAloud, isFalse);
+    expect(supported, isNot(malformed));
+    expect(malformed, Capability.fromJson(const {}));
+  });
+
   test('session notifications capability parses strictly and participates in equality', () {
     final supported = Capability.fromJson({'session_notifications_v1': true});
     final legacy = Capability.fromJson(const {});

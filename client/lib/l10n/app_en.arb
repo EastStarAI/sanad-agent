@@ -2717,6 +2717,7 @@
   "imageGenerationFailed": "Image generation failed",
   "openViewImagePreview": "Open View Image preview",
   "viewImageUnavailable": "View Image unavailable",
+  "toolTitleGenerateImage": "Generate image",
   "imageUnavailable": "Image unavailable",
   "turnReplayUnsafeUnknown": "Sanad cannot verify whether this turn’s tools are safe to repeat. Continuing may repeat changes to files or external systems.",
   "turnReplayUnsafeKnown": "This turn used tools that may change files or external systems. Continuing can repeat those side effects.",
@@ -3120,6 +3121,23 @@
   "modelsTranscriptionChooseSource": "Choose a transcription source",
   "modelsChangeSearchKeyLabel": "Serper API key",
   "modelsChangeSearchKeyHint": "Enter the key",
+  "modelsImageReady": "Ready",
+  "modelsImageNotReady": "Not ready",
+  "modelsImageSignInRequired": "Sign in to ChatGPT",
+  "modelsImageSignInExpired": "ChatGPT sign-in expired",
+  "modelsImageKeyMissing": "API key missing",
+  "modelsImageAddressChanged": "Connection address not supported",
+  "modelsChangeImageNeedsAttention": "{provider} \u00b7 not ready",
+  "@modelsChangeImageNeedsAttention": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsChangeImageChatGpt": "ChatGPT plan",
+  "modelsChangeImageApiKey": "OpenAI API key \u00b7 paid",
+  "modelsChangeImageAddProvider": "Add a provider",
   "modelsSanadPageTitle": "Sanad models",
   "modelsSanadInstalled": "Transcription: installed",
   "modelsSanadAvailable": "Available to download",
@@ -3245,6 +3263,13 @@
   "copy": "Copy",
   "copied": "Copied",
   "copyToClipboard": "Copy to clipboard",
+  "readAloud": "Read aloud",
+  "readAloudLoading": "Preparing the voice",
+  "readAloudPause": "Pause reading",
+  "readAloudResume": "Resume reading",
+  "readAloudNotInstalled": "The voice is not installed on this device.",
+  "readAloudUnsupportedLanguage": "The voice cannot read this language.",
+  "readAloudFailed": "Reading aloud failed.",
   "messageCopiedToClipboard": "Message copied to clipboard",
   "copyFailedToClipboard": "Failed to copy to clipboard",
   "authenticating": "Authenticating…",

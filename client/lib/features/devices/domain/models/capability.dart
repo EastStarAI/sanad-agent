@@ -104,6 +104,9 @@ class Capability {
   /// Absent on older daemons: the Client resolves one unsupported state and
   /// never sends the command or reads a file locally.
   final bool supportsWorkspaceFileRead;
+
+  /// This Agent answers `read_aloud.speak` (`read_aloud`).
+  final bool supportsReadAloud;
   final bool supportsStop;
   final bool supportsWorkplace;
   final bool supportsAttachments;
@@ -162,6 +165,7 @@ class Capability {
     this.supportsStreamSequence = false,
     this.supportsNotificationPolicy = false,
     this.supportsWorkspaceFileRead = false,
+    this.supportsReadAloud = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
     this.supportsAttachments = false,
@@ -254,6 +258,7 @@ class Capability {
       supportsStreamSequence: _boolOrVersionedMap(caps['stream_sequence_v1']),
       supportsNotificationPolicy: caps['notification_policy_v1'] == true,
       supportsWorkspaceFileRead: _boolOrVersionedMap(caps['workspace_file_read_v1']),
+      supportsReadAloud: _boolField(caps['read_aloud']),
       supportsStop: _boolField(caps['supports_stop']),
       supportsWorkplace: _boolField(caps['supports_workplace']),
       supportsAttachments: supportsAttachmentMedia,
@@ -322,6 +327,7 @@ class Capability {
         other.supportsStreamSequence == supportsStreamSequence &&
         other.supportsNotificationPolicy == supportsNotificationPolicy &&
         other.supportsWorkspaceFileRead == supportsWorkspaceFileRead &&
+        other.supportsReadAloud == supportsReadAloud &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
         other.supportsAttachments == supportsAttachments &&
@@ -374,6 +380,7 @@ class Capability {
     supportsStreamSequence,
     supportsNotificationPolicy,
     supportsWorkspaceFileRead,
+    supportsReadAloud,
     supportsStop,
     supportsWorkplace,
     supportsAttachments,

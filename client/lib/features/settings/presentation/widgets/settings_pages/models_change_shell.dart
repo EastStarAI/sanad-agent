@@ -152,6 +152,7 @@ class ModelsChangeKeys {
   static const Key noProviders = Key('models_change_no_providers');
   static const Key searchOptionDdg = Key('models_change_search_option_ddg');
   static const Key searchOptionSerper = Key('models_change_search_option_serper');
+  static const Key imageAddProvider = Key('models_change_image_add_provider');
   static const Key serperAddKey = Key('models_change_serper_add_key');
   static const Key serperKeyField = Key('models_change_serper_key_field');
   static const Key serperKeyEye = Key('models_change_serper_key_eye');
@@ -163,6 +164,7 @@ class ModelsChangeKeys {
   static Key group(String providerId) => Key('models_change_group_$providerId');
   static Key option(String providerId, String model) => Key('models_change_option_${providerId}_$model');
   static Key transcriptionOption(String id) => Key('models_change_transcription_$id');
+  static Key imageOption(String id) => Key('models_change_image_option_$id');
   static Key transcriptionSource(String id) => Key('models_change_transcription_source_$id');
   static const Key transcriptionGroqAddKey = Key(
     'models_change_transcription_groq_add_key',

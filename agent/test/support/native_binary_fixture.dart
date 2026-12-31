@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
 
+import '../../tool/stt_native_runtime.dart' show sttRequiredShimExports;
+
 /// Synthetic native binaries for tests that must not build whisper.cpp and must
 /// not depend on the host CPU.
 ///
@@ -213,11 +215,19 @@ Map<String, String> writeFakeRuntime({
   directory.createSync(recursive: true);
   final hashes = <String, String>{};
   for (final name in target.requiredLibraries) {
-    final bytes = fakeLibraryBytes(
+    var bytes = fakeLibraryBytes(
       target: target,
       fileName: name,
       minimumMacOs: minimumMacOs,
     );
+    // A current shim carries every export the bindings look up; a stale-shim
+    // test overwrites it without them.
+    if (name == target.shimFileName) {
+      bytes = Uint8List.fromList([
+        ...bytes,
+        ...utf8.encode('\n${sttRequiredShimExports.join('\n')}'),
+      ]);
+    }
     File('${directory.path}/$name').writeAsBytesSync(bytes);
     hashes[name] = sha256.convert(bytes).toString();
   }

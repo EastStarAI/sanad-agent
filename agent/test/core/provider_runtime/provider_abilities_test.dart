@@ -51,12 +51,14 @@ void main() {
       );
     });
 
-    test('only chat and search have an execution path today', () {
+    test('chat, search and read-aloud have an execution path today', () {
       expect(ProviderAbility.chat.executable, isTrue);
       expect(ProviderAbility.search.executable, isTrue);
+      expect(ProviderAbility.readAloud.executable, isTrue);
       for (final ability in ProviderAbility.values) {
         if (ability == ProviderAbility.chat ||
-            ability == ProviderAbility.search) {
+            ability == ProviderAbility.search ||
+            ability == ProviderAbility.readAloud) {
           continue;
         }
         expect(ability.executable, isFalse, reason: ability.wireName);

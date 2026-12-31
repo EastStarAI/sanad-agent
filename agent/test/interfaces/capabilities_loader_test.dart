@@ -1,7 +1,12 @@
 import 'dart:io';
 
+import 'package:sanad_agent/core/appearance/appearance_store.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
+import 'package:sanad_agent/infrastructure/tts/egyptian_tts_worker.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_egyptian_config.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities_loader.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
@@ -17,6 +22,14 @@ class _EmptyWorkspaceRuntimeService extends LocalWorkspaceRuntimeService {
     String? query,
     String? workspaceId,
   }) async => const [];
+}
+
+class _DefaultAppearanceStore extends AppearanceStore {
+  const _DefaultAppearanceStore();
+
+  @override
+  Future<Map<String, dynamic>> readAppearance() async =>
+      AppearanceStore.defaultAppearance;
 }
 
 void main() {
@@ -62,18 +75,21 @@ void main() {
     );
   });
 
-  test('AgentCapabilities serializes agent_version inside nested capabilities', () {
-    final capabilities = AgentCapabilities(
-      displayName: 'Sanad Agent',
-      agentVersion: '1.2.3',
-    );
+  test(
+    'AgentCapabilities serializes agent_version inside nested capabilities',
+    () {
+      final capabilities = AgentCapabilities(
+        displayName: 'Sanad Agent',
+        agentVersion: '1.2.3',
+      );
 
-    final payload = capabilities.toJson();
+      final payload = capabilities.toJson();
 
-    expect(payload['capabilities']['agent_version'], '1.2.3');
-    expect(payload.containsKey('agent_version'), isFalse);
-    expect(payload['bridge_version'], '1.0.0');
-  });
+      expect(payload['capabilities']['agent_version'], '1.2.3');
+      expect(payload.containsKey('agent_version'), isFalse);
+      expect(payload['bridge_version'], '1.0.0');
+    },
+  );
 
   test('AgentCapabilities omits agent_version when not reported', () {
     final payload = AgentCapabilities(displayName: 'Sanad Agent').toJson();
@@ -98,11 +114,86 @@ void main() {
       _EmptyWorkspaceRuntimeService(sanadHomePath: tempDir.path),
     );
 
-    final capabilities = await loadSanadCapabilities();
+    final capabilities = await loadSanadCapabilities(
+      appearanceStore: const _DefaultAppearanceStore(),
+    );
 
     expect(
       capabilities.toJson()['capabilities']['agent_version'],
       loadAgentVersion(),
     );
+  });
+  test('read_aloud is advertised only with the installed helper', () async {
+    final dir = Directory.systemTemp.createTempSync('read-aloud-capability');
+    getIt.registerSingleton<LocalWorkspaceRuntimeService>(
+      _EmptyWorkspaceRuntimeService(sanadHomePath: dir.path),
+    );
+    final worker = EgyptianTtsWorker(
+      config: TtsEgyptianConfig(helperDir: dir.path),
+    );
+    getIt.registerSingleton<EgyptianTtsWorker>(worker);
+    addTearDown(() async {
+      await getIt.unregister<EgyptianTtsWorker>();
+      await getIt.unregister<LocalWorkspaceRuntimeService>();
+      await worker.close();
+      dir.deleteSync(recursive: true);
+    });
+
+    Future<Object?> advertised() async {
+      final capabilities = await loadSanadCapabilities(
+        appearanceStore: const _DefaultAppearanceStore(),
+      );
+      return capabilities.toJson()['capabilities']['read_aloud'];
+    }
+
+    expect(await advertised(), isFalse);
+    final executable = Platform.isWindows ? 'eghelper.exe' : 'eghelper';
+    File('${dir.path}/$executable').createSync();
+    expect(await advertised(), isTrue);
+    expect(worker.state, TtsWorkerState.stopped);
+  });
+
+  test('a chosen cloud voice needs its own ready connection', () async {
+    final dir = Directory.systemTemp.createTempSync(
+      'read-aloud-cloud-capability',
+    );
+    getIt.registerSingleton<LocalWorkspaceRuntimeService>(
+      _EmptyWorkspaceRuntimeService(sanadHomePath: dir.path),
+    );
+    final worker = EgyptianTtsWorker(
+      config: TtsEgyptianConfig(helperDir: dir.path),
+    );
+    File(
+      '${dir.path}/${Platform.isWindows ? 'eghelper.exe' : 'eghelper'}',
+    ).createSync();
+    getIt.registerSingleton<EgyptianTtsWorker>(worker);
+    final store = ReadAloudSourceStore(sanadHome: dir.path);
+    getIt.registerSingleton<ReadAloudSourceStore>(store);
+    addTearDown(() async {
+      await getIt.unregister<ReadAloudSourceStore>();
+      await getIt.unregister<EgyptianTtsWorker>();
+      await getIt.unregister<LocalWorkspaceRuntimeService>();
+      await worker.close();
+      dir.deleteSync(recursive: true);
+    });
+
+    Future<Object?> advertised() async {
+      final capabilities = await loadSanadCapabilities(
+        appearanceStore: const _DefaultAppearanceStore(),
+      );
+      return capabilities.toJson()['capabilities']['read_aloud'];
+    }
+
+    expect(await advertised(), isTrue);
+    await store.write(
+      const ReadAloudChoice.cloud(
+        providerId: 'missing-connection',
+        model: kGeminiFlashLiteTtsModel,
+        voice: 'Kore',
+      ),
+    );
+    expect(await advertised(), isFalse, reason: 'no such connection');
+    await store.write(const ReadAloudChoice.local());
+    expect(await advertised(), isTrue);
   });
 }

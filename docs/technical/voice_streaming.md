@@ -71,7 +71,9 @@ the PCM stream.
 
 The client converts 24 kHz signed samples to its playback stream and keeps
 playback buffering bounded. Microphone mute stops forwarding new chunks
-without changing the text-session state.
+without changing the text-session state. On phones, starting voice playback
+waits for [read-aloud cleanup](read_aloud.md#wire-and-playback) before configuring
+voice audio; stopping voice playback clears its Android audio-focus request.
 
 ### Local transport contract
 

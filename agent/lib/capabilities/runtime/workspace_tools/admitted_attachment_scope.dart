@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../../evolution/attachments/attachment_store.dart';
+import '../../../evolution/media/tool_result_media_store.dart';
 
 const String attachmentNotAvailableMessage = 'Attachment is not available.';
 
@@ -23,7 +24,10 @@ const String attachmentNotAvailableMessage = 'Attachment is not available.';
     final directory = p.dirname(name);
     final root = p.dirname(directory);
     try {
-      if (p.basename(root) == AttachmentStore.storageDirectoryName &&
+      if (const {
+            AttachmentStore.storageDirectoryName,
+            ToolResultMediaStore.storageDirectoryName,
+          }.contains(p.basename(root)) &&
           FileSystemEntity.typeSync(directory, followLinks: false) ==
               FileSystemEntityType.directory &&
           FileSystemEntity.typeSync(name, followLinks: false) ==

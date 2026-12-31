@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 
+import 'artifact_transfer.dart';
 import 'stt_catalog.dart';
 import 'stt_digest.dart';
 import 'stt_download_pipeline.dart';
@@ -88,40 +89,25 @@ class SttModelStore {
     SttFreeSpaceProbe freeSpaceProbe = defaultSttFreeSpace,
     SttWritePipelineFactory createPipeline = IsolateWritePipeline.open,
     SttDigestFactory createDigest = createSttDigest,
-  }) : _httpClient = httpClient ?? HttpClient.new,
-       _sharedVadAsset = sharedVadAsset,
+  }) : _sharedVadAsset = sharedVadAsset,
        _sharedWhisperVadAsset = sharedWhisperVadAsset,
-       _freeSpaceProbe = freeSpaceProbe,
-       _createPipeline = createPipeline,
-       _createDigest = createDigest;
+       _transfer = ArtifactTransfer(
+         httpClient: httpClient ?? HttpClient.new,
+         freeSpaceProbe: freeSpaceProbe,
+         createPipeline: createPipeline,
+         createDigest: createDigest,
+         logger: Logger('SttModelStore'),
+       );
 
   final String sanadHome;
-  final HttpClient Function() _httpClient;
 
-  /// Free space of the volume an install writes to.
-  ///
-  /// Injected because it is the one fact `dart:io` cannot answer: a test proves
-  /// the refusal deterministically instead of depending on how full the machine
-  /// running it happens to be.
-  final SttFreeSpaceProbe _freeSpaceProbe;
-
-  /// How one artifact's bytes reach the disk.
-  ///
-  /// Production writes in a separate isolate ([IsolateWritePipeline]) so the
-  /// socket read loop never pays for the write; a test injects
-  /// `inProcessPipeline(opener)` to keep its sink in the picture.
-  final SttWritePipelineFactory _createPipeline;
+  /// Resumable transfer, digest and free-space work shared with the voice store.
+  final ArtifactTransfer _transfer;
 
   /// The factory above, exposed so a test can prove the shipped default is the
   /// isolate pipeline instead of inferring it from behaviour a fast disk masks.
   @visibleForTesting
-  SttWritePipelineFactory get pipelineFactory => _createPipeline;
-
-  /// How the artifact's SHA-256 is computed.
-  ///
-  /// Production is OS crypto through `dart:ffi` with a pure-Dart fallback; the
-  /// seam is what lets a test pin both.
-  final SttDigestFactory _createDigest;
+  SttWritePipelineFactory get pipelineFactory => _transfer.createPipeline;
 
   final Logger _logger = Logger('SttModelStore');
 
@@ -139,15 +125,6 @@ class SttModelStore {
   final SttModelFile _sharedWhisperVadAsset;
 
   static const String _partialSuffix = '.partial';
-
-  /// How many times one artifact may be requested again after a transient
-  /// failure. Three retries cover a dropped connection on a 4.5-minute download
-  /// without turning a dead host into a busy loop.
-  static const int _maxDownloadAttempts = 4;
-
-  /// Backoff before retry `n`; it grows linearly, so the whole retry budget for
-  /// one artifact stays inside ten seconds.
-  static const Duration _retryBackoff = Duration(seconds: 1);
 
   String get modelsRoot => '$sanadHome/models/stt';
   String get sharedDir => '$modelsRoot/_shared';
@@ -268,7 +245,7 @@ class SttModelStore {
     // already holds are not requested again. The optional whisper VAD is not
     // part of the required charge; it is budgeted separately below so its
     // 885098 bytes can never refuse a checkpoint the volume can hold.
-    await _guardFreeSpace(requiredBytes, modelId: entry.id);
+    await _transfer.guardFreeSpace(modelsRoot, requiredBytes, id: entry.id);
     var offset = plan.completeBytes;
     // The recognizer comes first so an optional VAD host failure can never
     // leave a fresh install without the checkpoint the user actually needs.
@@ -300,7 +277,7 @@ class SttModelStore {
     }
     if (needsWhisperVad) {
       try {
-        final free = await _freeSpaceProbe(modelsRoot);
+        final free = await _transfer.freeSpaceProbe(modelsRoot);
         if (free != null && free < _sharedWhisperVadAsset.sizeBytes) {
           throw SttException(
             'storage_full',
@@ -351,29 +328,8 @@ class SttModelStore {
     return handle.existsSync() && handle.lengthSync() == file.sizeBytes;
   }
 
-  /// Refuses an install the volume cannot hold, before a byte is written.
-  ///
-  /// A download that starts and then stalls on a full disk is the worst of both
-  /// outcomes: the user waits minutes to learn what one probe knew immediately,
-  /// and the daemon has already queued writes it cannot complete.
-  Future<void> _guardFreeSpace(int neededBytes, {required String modelId}) async {
-    final free = await _freeSpaceProbe(modelsRoot);
-    if (free == null) return;
-    final required = neededBytes + kSttInstallFreeSpaceMarginBytes;
-    if (free >= required) return;
-    _logger.warning(
-      'dictation model install refused: storage_full model=$modelId '
-      'need=$required free=$free',
-    );
-    throw SttException(
-      'storage_full',
-      'not enough free disk space to install "$modelId": '
-          '$neededBytes bytes plus a '
-          '${kSttInstallFreeSpaceMarginBytes ~/ (1024 * 1024)} MB margin is '
-          'required, $free bytes are available',
-    );
-  }
-
+  /// Downloads one catalog artifact into its destination through the shared
+  /// resumable transfer, then activates the verified file.
   Future<void> _downloadFile(
     SttModelFile file,
     String destination, {
@@ -385,76 +341,21 @@ class SttModelStore {
     int? grandTotal,
   }) async {
     final partial = File('$destination$_partialSuffix');
-    final total = grandTotal ?? file.sizeBytes;
-    var resumeFrom = _resumableBytes(partial, file.sizeBytes);
-    if (resumeFrom > 0) {
-      _logger.info(
-        'dictation model download resuming: model=$id file=${file.name} '
-        'bytes=$resumeFrom',
-      );
-    }
-    _TransferResult? transferred;
-    SttException? failure;
-    for (var attempt = 1; attempt <= _maxDownloadAttempts; attempt++) {
-      if (isCancelled?.call() ?? false) {
-        throw const SttException('cancelled', 'download cancelled');
-      }
-      try {
-        transferred = await _transfer(
-          file,
-          partial,
-          resumeFrom: resumeFrom,
-          id: id,
-          onProgress: onProgress,
-          onPhase: onPhase,
-          isCancelled: isCancelled,
-          offsetBase: offsetBase,
-          grandTotal: total,
-        );
-        if (transferred.bytesOnDisk == file.sizeBytes) break;
-        // A body that ends early is a truncation, not a wrong file: the bytes it
-        // did deliver are resumable, so they stay and the next attempt continues
-        // from them.
-        resumeFrom = transferred.bytesOnDisk;
-        failure = SttException(
-          'download_failed',
-          '${file.name}: short body '
-              '(${transferred.bytesOnDisk} of ${file.sizeBytes})',
-        );
-        transferred = null;
-      } on _DownloadRejected catch (rejected) {
-        // A refusal the server will repeat verbatim (404, 403, a range it cannot
-        // satisfy) is not worth a retry budget.
-        throw rejected.error;
-      } on SttException catch (error) {
-        if (!_isRetryable(error)) rethrow;
-        failure = error;
-        transferred = null;
-        resumeFrom = _resumableBytes(partial, file.sizeBytes);
-      }
-      if (attempt == _maxDownloadAttempts) break;
-      _logger.info(
-        'dictation model download retry: model=$id file=${file.name} '
-        'attempt=${attempt + 1} bytes=$resumeFrom',
-      );
-      await Future<void>.delayed(_retryBackoff * attempt);
-    }
-    final result = transferred;
-    if (result == null) {
-      throw failure ??
-          const SttException('download_failed', 'download failed');
-    }
-    onPhase?.call(SttInstallPhase.verifying);
-    final digest = result.digest;
-    if (digest == null || digest != file.sha256) {
-      // A digest that does not match can never resume into a valid file, so this
-      // is the one failure that discards the bytes.
-      await _deleteQuietly(partial);
-      throw SttException(
-        'checksum_mismatch',
-        '${file.name} checksum mismatch',
-      );
-    }
+    await _transfer.download(
+      ArtifactPin(
+        name: file.name,
+        url: file.url,
+        sizeBytes: file.sizeBytes,
+        sha256: file.sha256,
+      ),
+      partial,
+      id: id,
+      onProgress: onProgress,
+      onPhase: onPhase,
+      isCancelled: isCancelled,
+      offsetBase: offsetBase,
+      grandTotal: grandTotal,
+    );
     onPhase?.call(SttInstallPhase.activating);
     // Atomic activation: a reader either sees the verified file or nothing.
     await partial.rename(destination);
@@ -490,21 +391,21 @@ class SttModelStore {
     var received = plan.completeBytes;
     var total = plan.completeBytes + pendingBytes;
     if (needsVad) {
-      received += _resumableLength(
+      received += _transfer.resumableLength(
         File('$vadPath$_partialSuffix'),
         _sharedVadAsset.sizeBytes,
       );
       total += _sharedVadAsset.sizeBytes;
     }
     if (needsWhisperVad) {
-      received += _resumableLength(
+      received += _transfer.resumableLength(
         File('$whisperVadPath$_partialSuffix'),
         _sharedWhisperVadAsset.sizeBytes,
       );
       total += _sharedWhisperVadAsset.sizeBytes;
     }
     for (final file in plan.pending) {
-      received += _resumableLength(
+      received += _transfer.resumableLength(
         File('${modelDir(entry.id)}/${file.name}$_partialSuffix'),
         file.sizeBytes,
       );
@@ -538,182 +439,6 @@ class SttModelStore {
       await directory.delete(recursive: true);
     }
     _logger.info('dictation model files removed: $modelId');
-  }
-
-  /// Bytes of [partial] that may be resumed from.
-  ///
-  /// A zero-length, oversized, or already-complete partial is not resumable and
-  /// is replaced by the next attempt.
-  int _resumableBytes(File partial, int sizeBytes) {
-    final resumable = _resumableLength(partial, sizeBytes);
-    if (resumable > 0) return resumable;
-    if (!partial.existsSync()) return 0;
-    try {
-      partial.deleteSync();
-    } on FileSystemException {
-      // A partial that cannot be removed is overwritten from zero anyway.
-    }
-    return 0;
-  }
-
-  /// Resumable prefix of [partial], without touching the file.
-  int _resumableLength(File partial, int sizeBytes) {
-    if (!partial.existsSync()) return 0;
-    final length = partial.lengthSync();
-    return length > 0 && length < sizeBytes ? length : 0;
-  }
-
-  static bool _isRetryable(SttException error) => switch (error.code) {
-    'cancelled' || 'checksum_mismatch' || 'storage_full' || 'not_hosted' =>
-      false,
-    _ => true,
-  };
-
-  /// One artifact transfer, resuming at [resumeFrom] when the server allows it.
-  ///
-  /// The digest is computed while the bytes are written, so no separate
-  /// verification pass over the artifact is needed; a resumed prefix is re-read
-  /// into the same hasher first, which is what keeps the final comparison
-  /// meaningful.
-  Future<_TransferResult> _transfer(
-    SttModelFile file,
-    File partial, {
-    required int resumeFrom,
-    required String id,
-    SttProgressCallback? onProgress,
-    void Function(SttInstallPhase phase)? onPhase,
-    bool Function()? isCancelled,
-    required int offsetBase,
-    required int grandTotal,
-  }) async {
-    final client = _httpClient();
-    SttWritePipeline? pipeline;
-    SttDigest? hashInput;
-    try {
-      final request = await client.getUrl(Uri.parse(file.url));
-      request.followRedirects = true;
-      if (resumeFrom > 0) {
-        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$resumeFrom-');
-      }
-      final response = await request.close();
-      var start = resumeFrom;
-      if (response.statusCode == HttpStatus.partialContent) {
-        // The requested range is what the body carries.
-      } else if (response.statusCode == HttpStatus.ok) {
-        // The server ignored `Range`, or there was nothing to resume: the body
-        // is the whole artifact and the partial is rewritten from zero.
-        start = 0;
-      } else {
-        final error = SttException(
-          'download_failed',
-          'HTTP ${response.statusCode} for ${file.name}',
-        );
-        final transient =
-            response.statusCode >= 500 ||
-            response.statusCode == HttpStatus.requestTimeout ||
-            response.statusCode == HttpStatus.tooManyRequests;
-        if (!transient) throw _DownloadRejected(error);
-        throw error;
-      }
-      pipeline = await _createPipeline(
-        partial,
-        start > 0 ? FileMode.append : FileMode.write,
-      );
-      hashInput = _createDigest();
-      if (start > 0) {
-        // Report the resumed truth before the re-read, so a client that joins
-        // here sees the real percentage instead of zero for a whole second.
-        onPhase?.call(SttInstallPhase.verifying);
-        onProgress?.call(id, offsetBase + start, grandTotal);
-        await for (final chunk in partial.openRead(0, start)) {
-          if (isCancelled?.call() ?? false) {
-            throw const SttException('cancelled', 'download cancelled');
-          }
-          hashInput.add(chunk);
-        }
-        onPhase?.call(SttInstallPhase.downloading);
-      }
-      var onDisk = start;
-      await for (final chunk in response) {
-        if (isCancelled?.call() ?? false) {
-          throw const SttException('cancelled', 'download cancelled');
-        }
-        // Backpressure, at the pipeline rather than at the chunk: the write
-        // happens in another isolate, so this returns as soon as the byte
-        // window has room and the socket keeps streaming while the disk
-        // drains. The window (`kSttWriteWindowBytes`) is what bounds the
-        // heap — the reason PR391 replaced an `IOSink.add` with an awaited
-        // write in the first place, and the bound this seam keeps.
-        await pipeline.add(chunk);
-        onDisk += chunk.length;
-        hashInput.add(chunk);
-        onProgress?.call(id, offsetBase + onDisk, grandTotal);
-      }
-      await pipeline.drain();
-      await pipeline.close();
-      pipeline = null;
-      return _TransferResult(
-        bytesOnDisk: onDisk,
-        digest: hashInput.finish(),
-      );
-    } on _DownloadRejected {
-      rethrow;
-    } on SttException {
-      rethrow;
-    } on SttWriteFailure catch (failure) {
-      // The writer isolate reported a refused write: map it to the same typed
-      // codes an in-process failure always produced.
-      throw mapWriteFailure(failure.toFileSystemException(path: partial.path), file.name);
-    } on FileSystemException catch (error) {
-      throw mapWriteFailure(error, file.name);
-    } on Object catch (error) {
-      // A dropped connection, a DNS failure, a timeout: transient by nature, so
-      // the bytes already on disk stay and the next attempt resumes from them.
-      throw SttException('download_failed', '${file.name}: $error');
-    } finally {
-      // A cancel, a refused write, or a dropped connection never reaches
-      // `finish()`, and the digest holds native memory that no Dart finalizer
-      // releases: closing it here is what keeps a failed attempt from leaking a
-      // context and a staging buffer per retry. It is a no-op after a finish.
-      hashInput?.close();
-      try {
-        await pipeline?.close();
-      } on Object {
-        // The transfer's own failure is the one worth reporting; a close that
-        // also failed changes nothing about it.
-      }
-      client.close(force: true);
-    }
-  }
-
-  /// Maps a write failure onto the daemon's typed codes.
-  ///
-  /// A full volume is `storage_full` — the daemon's existing typed local failure
-  /// — not a generic download error, because the remedy is different and the
-  /// retry budget must not be spent on it. Exposed so the mapping can be tested
-  /// without filling a disk, and so the same mapping can be asserted against a
-  /// failure that crossed the writer isolate.
-  @visibleForTesting
-  static SttException mapWriteFailure(FileSystemException error, String name) {
-    final code = error.osError?.errorCode;
-    final message = (error.osError?.message ?? error.message).toString();
-    final full =
-        code == 28 || // ENOSPC on macOS and Linux
-        code == 112 || // ERROR_DISK_FULL on Windows
-        message.toLowerCase().contains('no space left') ||
-        message.toLowerCase().contains('not enough space');
-    if (full) {
-      return SttException('storage_full', '$name: not enough free disk space');
-    }
-    return SttException('download_failed', '$name: ${error.message}');
-  }
-
-  Future<void> _deleteQuietly(File file) async {
-    try {
-      if (file.existsSync()) await file.delete();
-    } on FileSystemException {
-      // Best effort: a stale partial is retried on the next install.
-    }
   }
 
   /// Resolves the engine inputs for [settings].
@@ -848,24 +573,6 @@ class SttModelStore {
     }
     throw SttException('model_incomplete', 'catalog entry lacks a $needle file');
   }
-}
-
-/// Outcome of one artifact transfer.
-class _TransferResult {
-  const _TransferResult({required this.bytesOnDisk, required this.digest});
-
-  /// Bytes the artifact occupies once the transfer returned.
-  final int bytesOnDisk;
-
-  /// SHA-256 of the whole artifact, including a resumed prefix.
-  final String? digest;
-}
-
-/// A server refusal that must not consume the retry budget.
-class _DownloadRejected implements Exception {
-  const _DownloadRejected(this.error);
-
-  final SttException error;
 }
 
 /// Reads a catalog entry's manifest as JSON, used by tests and diagnostics.

@@ -78,8 +78,8 @@ class ProviderRegistry {
       abilities: [ProviderAbility.chat, ProviderAbility.decisions],
     ),
     // opencode-zen (card 765) — OpenCode's pay-per-use service beside Go's
-    // monthly plan. Instance-only: no env or legacy setup path. Chat
-    // Completions models only; `ProviderZenPolicy` owns that decision.
+    // monthly plan. Instance-only: no env or legacy setup path.
+    // `ProviderZenPolicy` decides each model and its wire.
     ProviderProfile(
       name: 'opencode-zen',
       displayName: 'OpenCode Zen',
@@ -272,6 +272,8 @@ class ProviderRegistry {
       authType: 'api_key',
       apiMode: 'chat_completions',
       thinkingPolicyId: 'google_thinking',
+      abilities: [ProviderAbility.chat, ProviderAbility.readAloud],
+      readAloudWire: 'streaming',
       aliases: ['google', 'google-gemini'],
       fallbackModels: ['gemini-4-carbon', 'gemini-helium'],
       docsUrl: 'https://aistudio.google.com/app/apikey',

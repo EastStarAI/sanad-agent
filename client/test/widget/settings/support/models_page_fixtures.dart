@@ -346,6 +346,7 @@ Map<String, dynamic> pageJson({
   bool searchHasKey = false,
   bool searchUnknown = false,
   String? unknownPlaceProvider,
+  Map<String, dynamic>? imageTask,
 }) => {
   'chat_off': chatOff,
   'tasks': [
@@ -412,11 +413,12 @@ Map<String, dynamic> pageJson({
         'has_key': searchHasKey,
         'place': 'cloud',
       },
-    const {
-      'ability': 'image_generation',
-      'state': 'not_ready',
-      'executable': false,
-    },
+    imageTask ??
+        const {
+          'ability': 'image_generation',
+          'state': 'not_ready',
+          'executable': false,
+        },
     const {
       'ability': 'realtime',
       'state': 'not_ready',

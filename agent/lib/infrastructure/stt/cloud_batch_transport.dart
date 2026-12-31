@@ -136,6 +136,14 @@ Uint8List batchMultipartBody({
   return builder.takeBytes();
 }
 
+/// The one redirect rule shared by every cloud wire that carries a credential:
+/// the key travels only to the fixed address, so a redirect answer (3xx) is
+/// returned as it is and never followed.
+void denyCloudRedirects(HttpClientRequest request) {
+  request.followRedirects = false;
+  request.maxRedirects = 0;
+}
+
 /// Production transport over [HttpClient]. The credential lives only in the
 /// request header and never reaches a log.
 class HttpCloudBatchTransport implements CloudBatchTransport {
@@ -185,10 +193,7 @@ class _HttpBatchUpload implements CloudBatchUpload {
       );
       final httpRequest = await _client.postUrl(_request.uri);
       if (_aborted) return;
-      // The credential travels only to the pinned endpoint: a redirect is
-      // returned as its 3xx answer, never followed.
-      httpRequest.followRedirects = false;
-      httpRequest.maxRedirects = 0;
+      denyCloudRedirects(httpRequest);
       httpRequest.headers.set(
         HttpHeaders.authorizationHeader,
         'Bearer ${_request.apiKey}',

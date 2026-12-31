@@ -25,6 +25,7 @@ import 'provider_request_transport.dart';
 import 'provider_state_rejected_exception.dart';
 import '../../core/di.dart';
 import '../../core/provider_runtime/provider_instance_repository.dart';
+import '../../core/provider_runtime/provider_zen_policy.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import 'tool_result_wire_codec.dart';
 import 'tool_call_leak.dart';
@@ -211,6 +212,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
     final transport = ProviderRequestTransport(
       options: options,
       adapterSharedClient: client,
+      followRedirects: !ProviderZenPolicy.isZen(profile),
     );
     late http.StreamedResponse response;
     try {
@@ -348,6 +350,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
     final transport = ProviderRequestTransport(
       options: options,
       adapterSharedClient: client,
+      followRedirects: !ProviderZenPolicy.isZen(profile),
     );
     sendCheckpoint.finishBeforeSend();
     late http.StreamedResponse response;
