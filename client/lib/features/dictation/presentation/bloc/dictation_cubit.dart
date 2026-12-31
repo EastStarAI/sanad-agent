@@ -38,20 +38,19 @@ class DictationCubit extends Cubit<DictationState> {
     Duration cleanupTimeout = DictationCubit.cleanupTimeout,
     Duration drainTimeout = DictationCubit.drainTimeout,
     bool? Function(String deviceId)? sourceSelectionSupported,
-  })  : _sourceSelectionSupported = sourceSelectionSupported,
-        _resolver = resolver,
-        _recorder = DictationRecorderGate(capture),
-        _sessionIdFactory = sessionIdFactory ?? DictationIdentity.next,
-        _now = now ?? DateTime.now,
-        _delay = delay ?? _defaultDelay,
-        _preReadyStopTimeout = preReadyStopTimeout,
-        _openingTimeout = openingTimeout,
-        _cleanupTimeout = cleanupTimeout,
-        _drainTimeout = drainTimeout,
-        super(DictationState(previewPolicy: previewPolicy));
+  }) : _sourceSelectionSupported = sourceSelectionSupported,
+       _resolver = resolver,
+       _recorder = DictationRecorderGate(capture),
+       _sessionIdFactory = sessionIdFactory ?? DictationIdentity.next,
+       _now = now ?? DateTime.now,
+       _delay = delay ?? _defaultDelay,
+       _preReadyStopTimeout = preReadyStopTimeout,
+       _openingTimeout = openingTimeout,
+       _cleanupTimeout = cleanupTimeout,
+       _drainTimeout = drainTimeout,
+       super(DictationState(previewPolicy: previewPolicy));
 
-  static Future<void> _defaultDelay(Duration duration) =>
-      Future<void>.delayed(duration);
+  static Future<void> _defaultDelay(Duration duration) => Future<void>.delayed(duration);
 
   static final _logger = Logger('DictationCubit');
 
@@ -125,10 +124,6 @@ class DictationCubit extends Cubit<DictationState> {
   /// Device whose transport most recently answered a status: the only
   /// device whose projection may outrank a fresher page read.
   String? _answeredStatusDeviceId;
-
-  /// Bumped every time a transport is attached: a connection returning is
-  /// observable even when the surrounding state emission is deduped.
-  int _transportGeneration = 0;
 
   DeviceConfig? _device;
   String? _sessionId;
@@ -212,8 +207,7 @@ class DictationCubit extends Cubit<DictationState> {
   /// a local leg from the main socket alone. The cubit already listens to the
   /// transport, so it republishes the same maps here: no second subscription on
   /// the daemon side, and nothing above the transport learns the channel.
-  final StreamController<Map<String, dynamic>> _lifecycle =
-      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _lifecycle = StreamController<Map<String, dynamic>>.broadcast();
 
   /// Daemon events this cubit consumed (`stt_status`, `dictation_partial`, …).
   Stream<Map<String, dynamic>> get lifecycleEvents => _lifecycle.stream;
@@ -238,8 +232,7 @@ class DictationCubit extends Cubit<DictationState> {
   ///
   /// A ready device with an old answer is exactly the state in which another
   /// Client's model change stays invisible (`live-3`, N5).
-  bool get modelProjectionIsStale =>
-      state.model.projectionOlderThan(modelProjectionMaxAge, now: _now());
+  bool get modelProjectionIsStale => state.model.projectionOlderThan(modelProjectionMaxAge, now: _now());
 
   Future<void> start(DeviceConfig device) async {
     if (state.isActive || _device != null) return;
@@ -270,7 +263,9 @@ class DictationCubit extends Cubit<DictationState> {
       // Capture opens at the press: the recorder starts now, and its frames
       // either reach the transport or wait in the bounded capture queue while
       // the transport and the recognizer come up.
-      _clock..reset()..start();
+      _clock
+        ..reset()
+        ..start();
       if (!await _startCapture(attempt)) return;
       if (attempt != _attempt) return;
       // One connection per session: status refreshes and the session itself share
@@ -286,9 +281,7 @@ class DictationCubit extends Cubit<DictationState> {
       // a provider the user never chose. An older Agent gets no new field.
       transport.sendCommand(
         'start',
-        pressSource != null && sourceSelectionSupportedFor(device.id)
-            ? pressSource.startFields
-            : const {},
+        pressSource != null && sourceSelectionSupportedFor(device.id) ? pressSource.startFields : const {},
       );
       _sessionCommandSent = true;
       final pending = List<List<int>>.of(_pendingAudio);
@@ -340,8 +333,7 @@ class DictationCubit extends Cubit<DictationState> {
     final attempt = _attempt;
     _resetLevel();
     emit(state.copyWith(status: DictationStatus.finalizing));
-    final readyAtEntry =
-        _sessionReady && _sessionCommandSent && _transport != null;
+    final readyAtEntry = _sessionReady && _sessionCommandSent && _transport != null;
     // Arm before any await: a recorder or socket that never answers cannot
     // leave finalizing without its bound.
     if (readyAtEntry) {
@@ -478,7 +470,6 @@ class DictationCubit extends Cubit<DictationState> {
     if (!state.isActive) return;
     await _leaveSession(clearText: true, sendCancel: true);
   }
-
 
   /// Starts (or joins) the model download; the daemon owns its lifetime.
   ///
@@ -655,7 +646,6 @@ class DictationCubit extends Cubit<DictationState> {
     _eventTransport = null;
     if (previous != null) unawaited(_cancelEventSubscription(previous));
     _eventEpoch++;
-    _transportGeneration++;
     final epoch = _eventEpoch;
     _eventTransport = transport;
     _eventSubscription = transport.events.listen(
@@ -676,7 +666,8 @@ class DictationCubit extends Cubit<DictationState> {
 
   void _handleEvent(Map<String, dynamic> event) {
     final name = event['event'];
-    final sessionEvent = name == 'dictation_ready' ||
+    final sessionEvent =
+        name == 'dictation_ready' ||
         name == 'dictation_partial' ||
         name == 'dictation_final' ||
         name == 'dictation_done';
@@ -685,8 +676,7 @@ class DictationCubit extends Cubit<DictationState> {
     switch (name) {
       case 'stt_status':
         _statusReplies++;
-        _answeredStatusDeviceId =
-            _transportDeviceId ?? _lastCommandDevice?.id;
+        _answeredStatusDeviceId = _transportDeviceId ?? _lastCommandDevice?.id;
         _statusCompleter?.complete();
         // The status is the daemon's whole answer, install included: it is
         // reconstructed here rather than merged into the previous projection, so
@@ -713,8 +703,7 @@ class DictationCubit extends Cubit<DictationState> {
               downloadProgress: total <= 0 ? null : (received / total).clamp(0, 1),
               installReceivedBytes: received,
               installTotalBytes: total <= 0 ? null : total,
-              installBytesPerSecond:
-                  (event['bytes_per_second'] as num?)?.toInt(),
+              installBytesPerSecond: (event['bytes_per_second'] as num?)?.toInt(),
               installPhase: phase,
             ),
           ),
@@ -725,8 +714,7 @@ class DictationCubit extends Cubit<DictationState> {
         // authoritative for the projection, so a selection another Client
         // changed is corrected here instead of surviving as a stale label.
         final readyModel = (event['model_id'] as String?)?.trim() ?? '';
-        final runningModel =
-            readyModel.isEmpty ? state.model.selectedModelId : readyModel;
+        final runningModel = readyModel.isEmpty ? state.model.selectedModelId : readyModel;
         _logger.info(
           'dictation ready: model=$runningModel '
           'load_ms=${(event['load_ms'] as num?)?.toInt() ?? 0}',
@@ -742,9 +730,7 @@ class DictationCubit extends Cubit<DictationState> {
             // The recognizer exists now, so the loading mark clears. Capture
             // has been running since the press; a session already stopped stays
             // finalizing while the latched stop drains.
-            status: state.status == DictationStatus.preparing
-                ? DictationStatus.listening
-                : state.status,
+            status: state.status == DictationStatus.preparing ? DictationStatus.listening : state.status,
           ),
         );
         if (_stopLatched) {
@@ -764,17 +750,13 @@ class DictationCubit extends Cubit<DictationState> {
         // A partial never rewrites a segment the daemon already finalized: `seq`
         // is the replacement key of the open segment, so a late or repeated
         // partial for a closed slot would resurrect text that already landed.
-        if (seq != null &&
-            seq >= 0 &&
-            seq < state.segments.length &&
-            state.segments[seq].isNotEmpty) {
+        if (seq != null && seq >= 0 && seq < state.segments.length && state.segments[seq].isNotEmpty) {
           return;
         }
         emit(
           state.copyWith(
             partialSeq: seq,
-            partialText:
-                state.previewPolicy == DictationPreviewPolicy.live ? text : '',
+            partialText: state.previewPolicy == DictationPreviewPolicy.live ? text : '',
           ),
         );
       case 'dictation_final':

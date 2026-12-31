@@ -7,7 +7,6 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
-import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -61,12 +60,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
   String _activeFilter = 'all';
   int _loadGeneration = 0;
 
-  /// Transport generation first observed while this page's device was
-  /// connected (null until then): a later generation asks for the status
-  /// once, so the row converges on reconnect without opening Change; the
-  /// first connected observation is the baseline and asks nothing.
-  int? _connectedTransportGeneration;
-
   @override
   void initState() {
     super.initState();
@@ -105,6 +98,17 @@ class _ProvidersPageState extends State<ProvidersPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.device.id != widget.device.id) {
       unawaited(_load());
+    }
+    if (!oldWidget.device.isOnline && widget.device.isOnline) {
+      // The inspected device just reconnected: ask the transcription
+      // status once so the row converges without opening Change.
+      DictationCubit? cubit;
+      try {
+        cubit = context.read<DictationCubit>();
+      } on ProviderNotFoundException {
+        cubit = null;
+      }
+      if (cubit != null) unawaited(cubit.refreshStatus(widget.device));
     }
   }
 
@@ -302,10 +306,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     for (final provider in page.providers) {
       if (!provider.isInstance) continue;
       final transcription = provider.abilities.any(
-        (ability) =>
-            ability.ability == 'transcription' &&
-            ability.enabled &&
-            ability.executable,
+        (ability) => ability.ability == 'transcription' && ability.enabled && ability.executable,
       );
       if (transcription) usable.add(provider);
     }
@@ -320,15 +321,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
       device: widget.device,
       cubit: cubit,
       providers: page == null ? const [] : _transcriptionProviders(page),
-      showGroqAddKey:
-          page != null &&
-          !page.providers.any((provider) => provider.templateId == 'groq'),
+      showGroqAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'groq'),
       onAddGroqKey: () => unawaited(
         _openAddProviderSheet(initialTemplateId: 'groq'),
       ),
-      showDeepgramAddKey:
-          page != null &&
-          !page.providers.any((provider) => provider.templateId == 'deepgram'),
+      showDeepgramAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'deepgram'),
       onAddDeepgramKey: () => unawaited(
         _openAddProviderSheet(initialTemplateId: 'deepgram'),
       ),
@@ -418,9 +415,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Widget _buildTasksSection(BuildContext context, ProviderPageDto page) {
-    Widget section(DictationTranscriptionSource? source) => ModelsTasksSection(
+    Widget section(DictationModelStatus? answered) => ModelsTasksSection(
       tasks: page.tasks,
-      transcriptionSource: source,
+      answeredDictation: answered,
       onOpenChat: () => unawaited(_openChatChangeSheet()),
       onOpenTranscription: () => unawaited(_openTranscriptionChangeSheet()),
       onOpenSearch: () => unawaited(_openSearchChangeSheet()),
@@ -433,25 +430,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
     }
     if (cubit == null) return section(null);
     final dictationCubit = cubit;
-    return BlocListener<DictationCubit, DictationState>(
+    return BlocBuilder<DictationCubit, DictationState>(
       bloc: dictationCubit,
-      listener: (context, state) {
-        if (!dictationCubit.transportOpenFor(widget.device.id)) return;
-        final generation = dictationCubit.transportGeneration;
-        final connected = _connectedTransportGeneration;
-        _connectedTransportGeneration = generation;
-        if (connected == null || generation == connected) return;
-        unawaited(dictationCubit.refreshStatus(widget.device));
-      },
-      child: BlocBuilder<DictationCubit, DictationState>(
-        bloc: dictationCubit,
-        builder: (context, state) => section(
-          // Only a real status answer for this device outranks the Agent
-          // page projection; a mere command never does.
-          dictationCubit.answeredSourceDeviceId == widget.device.id
-              ? state.model.source
-              : null,
-        ),
+      builder: (context, state) => section(
+        // Only a real status answer for this device outranks the Agent
+        // page projection; a mere command never does.
+        dictationCubit.answeredSourceDeviceId == widget.device.id ? state.model : null,
       ),
     );
   }

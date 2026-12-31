@@ -11,10 +11,12 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
+import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'support/models_change_screenshot_capture.dart';
+import '../../helpers/pump_app.dart';
 import 'support/models_page_fixtures.dart';
 
 ModelCacheSnapshotDto _chatSnapshot() => ModelCacheSnapshotDto.fromJson(const {
@@ -232,11 +234,14 @@ void main() {
         instances: instanceJsons(),
         snapshot: _chatSnapshot(),
       );
-      await pumpModelsPage(tester, payload: modelsPayload(page: page), setup: setup);
+      await pumpModelsPage(
+        tester,
+        payload: modelsPayload(page: page),
+        setup: setup,
+      );
       await _openChat(tester);
 
-      double top(String provider) =>
-          tester.getTopLeft(find.byKey(ModelsChangeKeys.group(provider))).dy;
+      double top(String provider) => tester.getTopLeft(find.byKey(ModelsChangeKeys.group(provider))).dy;
       expect(top('go'), lessThan(top('openai')));
       expect(top('openai'), lessThan(top('ollama')));
     });
@@ -920,8 +925,7 @@ void main() {
       // a cloud transcription task names its provider.
       final cloudPage = pageJson();
       final tasks = [
-        for (final t in cloudPage['tasks'] as List)
-          Map<String, dynamic>.from(t as Map),
+        for (final t in cloudPage['tasks'] as List) Map<String, dynamic>.from(t as Map),
       ];
       final at = tasks.indexWhere((t) => t['ability'] == 'transcription');
       tasks[at] = {
@@ -982,8 +986,7 @@ void main() {
       final dictation = modelsDictation();
       final cloudPage = pageJson();
       final tasks = [
-        for (final t in cloudPage['tasks'] as List)
-          Map<String, dynamic>.from(t as Map),
+        for (final t in cloudPage['tasks'] as List) Map<String, dynamic>.from(t as Map),
       ];
       final at = tasks.indexWhere((t) => t['ability'] == 'transcription');
       tasks[at] = {
@@ -1030,46 +1033,51 @@ void main() {
       expect(rowText('Groq'), findsOneWidget);
     });
 
-    testWidgets('reconnect asks the status once on the open page', (tester) async {
+    testWidgets('offline to online asks the transcription status exactly once', (
+      tester,
+    ) async {
       final dictation = modelsDictation();
-      await pumpModelsPage(
-        tester,
-        size: const Size(402, 900),
-        payload: modelsPayload(page: _pageWithGroq()),
-        dictation: dictation.cubit,
+      tester.view.physicalSize = const Size(402, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final commands = FakeModelsCommands(
+        response: modelsPayload(page: _pageWithGroq()),
       );
-      final pending = dictation.cubit.refreshStatus(modelsPageDevice);
-      await tester.pump();
-      dictation.transport.controller.add(_statusWithSource(_internalSource));
-      await tester.pump();
-      await pending;
+      Future<void> pumpPage(DeviceConfig device) => pumpTestApp(
+        tester,
+        dictationCubit: dictation.cubit,
+        child: ProvidersPage(
+          key: const ValueKey('providers-page-reconnect'),
+          device: device,
+          pageClient: ProviderPageClient(commands),
+          settingsClient: FakeModelsSettings(),
+          providerSetupClient: FakeProviderSetup(
+            instances: instanceJsons(),
+            templates: providerTemplates(),
+          ),
+        ),
+      );
+      DeviceConfig deviceWith(bool online) => DeviceConfig(
+        id: modelsPageDevice.id,
+        name: modelsPageDevice.name,
+        hardwareId: modelsPageDevice.hardwareId,
+        isOnline: online,
+      );
+      await pumpPage(deviceWith(false));
       await _frames(tester);
+      dictation.transport.commands.clear();
+
+      await pumpPage(deviceWith(true));
+      await _frames(tester);
+
+      // The page asked on its own, exactly once; the test never asked.
+      expect(
+        dictation.transport.commands.where((c) => c == 'status').length,
+        1,
+      );
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
 
-      // Real disconnect: the stream ends. The socket then comes back on a
-      // fresh transport, another client having chosen Groq meanwhile.
-      final second = FakeDictationTransport();
-      addTearDown(() => second.controller.close());
-      dictation.transport.nextOnResolve = second;
-      dictation.transport.isOpenNow = false;
-      await tester.runAsync(() async {
-        await dictation.transport.controller.close();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump();
-      final reconnecting = dictation.cubit.refreshStatus(modelsPageDevice);
-      await tester.pump();
-      second.controller.add(_statusWithSource(_internalSource));
-      await tester.pump();
-      await reconnecting;
-      await _frames(tester);
-
-      // The open page asked once more on its own (its listener saw the new
-      // transport generation), without Change ever opening.
-      final asks = second.commands.where((c) => c == 'status').length;
-      expect(asks, 2);
-      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
-      second.controller.add(_statusWithSource(_groqSource));
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
       await _frames(tester);
       expect(
         find.descendant(
@@ -1078,6 +1086,55 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('an answered internal source takes the row from the cloud projection', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      final cloudPage = pageJson();
+      final tasks = [
+        for (final t in cloudPage['tasks'] as List) Map<String, dynamic>.from(t as Map),
+      ];
+      final at = tasks.indexWhere((t) => t['ability'] == 'transcription');
+      tasks[at] = {
+        'ability': 'transcription',
+        'state': 'chosen',
+        'executable': true,
+        'provider_instance_id': 'groq-1',
+        'provider_name': 'Groq',
+        'place': 'cloud',
+      };
+      cloudPage['tasks'] = tasks;
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: cloudPage),
+        dictation: dictation.cubit,
+      );
+      Finder rowText(String text) => find.descendant(
+        of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+        matching: find.text(text),
+      );
+      expect(rowText('Groq'), findsOneWidget);
+
+      // Another client chose an installed Sanad model; the answer lands on
+      // the open page and must own the row, inside Sanad mark included.
+      final pending = dictation.cubit.refreshStatus(modelsPageDevice);
+      await tester.pump();
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await tester.pump();
+      await pending;
+      await _frames(tester);
+      expect(rowText('Groq'), findsOneWidget);
+
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await tester.pump();
+      await _frames(tester);
+      final l10n = _l10n(tester);
+      expect(rowText('Groq'), findsNothing);
+      expect(find.textContaining('Whisper Arabic'), findsWidgets);
+      expect(rowText(l10n.modelsPlaceInsideSanad), findsOneWidget);
     });
 
     testWidgets('a local source broadcast reaches the open page row, the sheet and the next press', (
@@ -1223,9 +1280,7 @@ void main() {
       await _frames(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
       await tester.pump();
-      final selects = dictation.transport.commands
-          .where((c) => c == 'selectTranscriptionSource')
-          .length;
+      final selects = dictation.transport.commands.where((c) => c == 'selectTranscriptionSource').length;
 
       // The transport drops: the next answer lands on a closed transport.
       dictation.transport.isOpenNow = false;
@@ -1242,9 +1297,7 @@ void main() {
       await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
       await _frames(tester);
       expect(
-        dictation.transport.commands
-            .where((c) => c == 'selectTranscriptionSource')
-            .length,
+        dictation.transport.commands.where((c) => c == 'selectTranscriptionSource').length,
         selects + 1,
       );
       // Answer the retried choice so its bounded wait completes.
@@ -1265,9 +1318,7 @@ void main() {
       await _frames(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
       await tester.pump();
-      final selects = dictation.transport.commands
-          .where((c) => c == 'selectTranscriptionSource')
-          .length;
+      final selects = dictation.transport.commands.where((c) => c == 'selectTranscriptionSource').length;
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
 
       // No answer ever arrives: the usual command timeout ends the save.
@@ -1279,9 +1330,7 @@ void main() {
       await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
       await _frames(tester);
       expect(
-        dictation.transport.commands
-            .where((c) => c == 'selectTranscriptionSource')
-            .length,
+        dictation.transport.commands.where((c) => c == 'selectTranscriptionSource').length,
         selects + 1,
       );
       dictation.transport.controller.add(_statusWithSource(_groqSource));

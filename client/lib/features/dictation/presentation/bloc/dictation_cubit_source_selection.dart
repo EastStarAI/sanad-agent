@@ -21,13 +21,8 @@ extension DictationSourceSelection on DictationCubit {
   /// surfaces can prefer this projection over an older page read.
   String? get answeredSourceDeviceId => _answeredStatusDeviceId;
 
-  /// Attach counter of the dictation transport: changes when a connection
-  /// is (re)made, even if no distinct state was emitted for the loss.
-  int get transportGeneration => _transportGeneration;
-
   /// Whether the transport currently open serves [deviceId].
-  bool transportOpenFor(String deviceId) =>
-      _transport?.isOpen == true && _transportDeviceId == deviceId;
+  bool transportOpenFor(String deviceId) => _transport?.isOpen == true && _transportDeviceId == deviceId;
 
   /// A press learned a different cloud source while refreshing: the new
   /// source is already published in the projection, so the press ends with
