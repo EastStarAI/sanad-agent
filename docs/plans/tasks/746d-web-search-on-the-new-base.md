@@ -74,7 +74,7 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
 
 ### G0 — Discovery
 
-- [ ] Read `web_tools.dart`, `web_search_service.dart`, the MCP wrapper's
+- [x] Read `web_tools.dart`, `web_search_service.dart`, the MCP wrapper's
       `ensureAuthorized` call, `permission_manager.dart` (`_requiresApproval`,
       `_computeCallIdentity`, `_useAnsweredAsk`), the `web_search_provider`
       and `serper_api_key` config path, the secret owner and the
@@ -82,10 +82,10 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
 
 ### G1 — Search provider and key carry-over
 
-- [ ] Serper is a curated connection with the search ability and wire binding,
+- [x] Serper is a curated connection with the search ability and wire binding,
       added and edited through the existing paths; the page's search row offers
       DuckDuckGo free and that connection.
-- [ ] The existing key carries over once and safely: verify before marking
+- [x] The existing key carries over once and safely: verify before marking
       complete, idempotent, no duplicate; failure keeps today's path working;
       old Agent and downgrade still read the original; no key in logs or
       snapshots.
@@ -115,9 +115,9 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
       `web_fetch` unchanged; full access never prompts; workspace deny wins;
       session and replayed decisions apply; scheduled/headless no-answer
       fixtures; hook veto fixture.
-- [ ] Carry-over fixtures: success stores once; failure keeps today's path and
+- [x] Carry-over fixtures: success stores once; failure keeps today's path and
       no key in any log or snapshot; rerun is idempotent.
-- [ ] `docs/technical/web_search_runtime.md` and `docs/technical/provider_protocol.md`
+- [x] `docs/technical/web_search_runtime.md` and `docs/technical/provider_protocol.md`
       updated; the old path marked deprecated after carry.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
