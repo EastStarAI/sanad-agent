@@ -1,23 +1,29 @@
-/// Egyptian read-aloud worker: starts the GPL helper process on first use,
-/// keeps it warm, and stops it after an idle time or with the Agent.
+/// Egyptian read-aloud worker: one owner for requests and the helper process.
 ///
-/// The helper is a separate program (`<helperDir>/eghelper`) that speaks the
-/// line-delimited JSON protocol documented in `docs/technical/read_aloud.md`.
-/// It receives a minimal environment with no Agent secrets, writes nothing,
-/// and opens no network. A missing helper folder is reported as the typed
-/// `not_installed` state instead of throwing.
+/// States: `stopped`, `starting`, `ready`, `stopping`. Every request waits on
+/// the shared ready future; a request cancelled before it was sent is dropped
+/// locally. One teardown path serves `close`, idle stop, failed start and a
+/// crash. The helper (`<helperDir>/eghelper`) speaks the line-delimited JSON
+/// protocol decoded in `egyptian_tts_protocol.dart` and owned end-to-end by
+/// `egyptian_helper_session.dart`; its frames and limits are documented in
+/// `docs/technical/read_aloud.md`. It receives a minimal environment with no
+/// Agent secrets, writes nothing and opens no network.
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
+import 'egyptian_helper_session.dart';
+import 'egyptian_tts_protocol.dart';
 import 'tts_egyptian_config.dart';
 import 'tts_engine.dart';
+
+/// Lifecycle state of the helper process owned by [EgyptianTtsWorker].
+enum TtsWorkerState { stopped, starting, ready, stopping }
 
 /// The environment the helper receives: nothing inherited from the Agent.
 Map<String, String> egyptianHelperEnvironment() {
@@ -31,50 +37,80 @@ Map<String, String> egyptianHelperEnvironment() {
   return const <String, String>{'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8'};
 }
 
-class _Utterance {
-  _Utterance(this.id, this.controller);
+class _Request {
+  _Request(this.id, this.controller);
 
   final String id;
   final StreamController<Uint8List> controller;
+  EgyptianHelperSession? session;
+  bool sent = false;
   bool closed = false;
 }
 
 class EgyptianTtsWorker implements TtsEngine {
   EgyptianTtsWorker({required TtsEgyptianConfig config, Logger? logger})
     : _config = config,
-      _logger = logger ?? Logger('TtsEgyptianWorker');
+      _logger = logger ?? Logger('TtsEgyptianWorker') {
+    _started.add(this);
+  }
 
   final TtsEgyptianConfig _config;
   final Logger _logger;
+
+  static final Set<EgyptianTtsWorker> _started = <EgyptianTtsWorker>{};
 
   static const List<TtsVoice> _voices = <TtsVoice>[
     TtsVoice.male,
     TtsVoice.female,
   ];
 
-  Process? _process;
-  IOSink? _stdin;
-  StreamSubscription<String>? _stdoutSub;
-  Future<void>? _starting;
-  Future<void>? _shutdown;
-  Completer<void>? _ready;
-  final Map<String, _Utterance> _utterances = <String, _Utterance>{};
+  /// Closes only workers that were actually built: it never constructs one,
+  /// never reads configuration, never throws, and each close is bounded by
+  /// [egyptianTtsExitCloseTimeout]. Used by the daemon's exit path.
+  static Future<void> closeStarted() async {
+    for (final worker in _started.toList()) {
+      try {
+        await worker.close().timeout(egyptianTtsExitCloseTimeout);
+      } on Object {
+        // Best effort at exit; closing the helper's stdin ends it anyway.
+      }
+    }
+  }
+
+  EgyptianHelperSession? _session;
+  Future<EgyptianHelperSession>? _starting;
+  final Map<String, _Request> _requests = <String, _Request>{};
+  final Set<String> _cancelling = <String>{};
   Timer? _idleTimer;
+  Timer? _progressTimer;
+  Future<void>? _closing;
   bool _closed = false;
-  bool _stopping = false;
   int _crashesWithoutSuccess = 0;
   TtsException? _fatal;
 
   @override
   List<TtsVoice> get voices => _voices;
 
+  /// Current lifecycle state of the owned process.
+  TtsWorkerState get state {
+    final session = _session;
+    if (session == null) {
+      return _starting == null
+          ? TtsWorkerState.stopped
+          : TtsWorkerState.starting;
+    }
+    if (session.stopping) return TtsWorkerState.stopping;
+    return session.readyComplete
+        ? TtsWorkerState.ready
+        : TtsWorkerState.starting;
+  }
+
   /// True when the configured helper folder holds the executable.
   ///
   /// A missing folder is this clear state, never an exception.
   bool get isInstalled {
     final dir = _helperDir;
-    if (dir == null) return false;
-    return File(p.join(dir, _executableName)).existsSync();
+    return dir != null && File(p.join(dir, _executableName)).existsSync();
   }
 
   String get _executableName =>
@@ -93,130 +129,133 @@ class EgyptianTtsWorker implements TtsEngine {
     double speed = 1.0,
   }) {
     final controller = StreamController<Uint8List>();
-    final utterance = _Utterance(id, controller);
+    final request = _Request(id, controller);
     if (_closed) {
-      _failUtterance(
-        utterance,
-        const TtsException('closed', 'the engine was closed'),
+      _finishRequest(
+        request,
+        error: const TtsException('closed', 'the engine was closed'),
       );
       return controller.stream;
     }
-    if (_utterances.containsKey(id)) {
-      _failUtterance(
-        utterance,
-        const TtsException(
+    if (_requests.containsKey(id)) {
+      _finishRequest(
+        request,
+        error: const TtsException(
           'bad_request',
           'an utterance with this id is active',
         ),
       );
       return controller.stream;
     }
-    _utterances[id] = utterance;
-    controller.onCancel = () => _onStreamCancelled(utterance);
+    _requests[id] = request;
+    controller.onCancel = () => _cancelRequest(request);
     _disarmIdle();
-    unawaited(_startUtterance(utterance, text, voice, speed));
+    unawaited(_dispatch(request, text, voice, speed));
     return controller.stream;
   }
 
   @override
   Future<void> cancel(String id) async {
-    final utterance = _utterances[id];
-    if (utterance == null) return;
-    _disarmIdle();
-    _send(<String, Object?>{'cmd': 'cancel', 'id': id});
+    final request = _requests[id];
+    if (request == null) return;
+    _cancelRequest(request);
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) {
-      await _shutdown;
-      return;
-    }
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
     _closed = true;
+    _started.remove(this);
     _disarmIdle();
-    const error = TtsException('closed', 'the engine was closed');
-    for (final utterance in _utterances.values.toList()) {
-      _failUtterance(utterance, error);
+    _clearProgress();
+    const closed = TtsException('closed', 'the engine was closed');
+    final session = _session;
+    if (session != null && session.alive) {
+      await session.stop(quit: true, reason: closed);
     }
     final starting = _starting;
     if (starting != null) {
       try {
-        await starting;
+        final launched = await starting;
+        if (launched.alive) {
+          await launched.stop(quit: true, reason: closed);
+        }
       } on Object {
         // A start that failed already reported its own typed state.
       }
     }
-    final process = _process;
-    if (process == null) return;
-    final future = _shutdownProcess(process, quit: true);
-    _shutdown = future;
-    try {
-      await future;
-    } finally {
-      if (identical(_shutdown, future)) _shutdown = null;
+    for (final request in _requests.values.toList()) {
+      _finishRequest(request, error: closed);
     }
   }
 
-  Future<void> _startUtterance(
-    _Utterance utterance,
+  Future<void> _dispatch(
+    _Request request,
     String text,
     TtsVoice voice,
     double speed,
   ) async {
     try {
-      await _ensureStarted();
-      if (_closed) throw const TtsException('closed', 'the engine was closed');
-      if (!identical(_utterances[utterance.id], utterance)) return;
+      final session = await _ensureSession();
+      if (request.closed) return; // cancelled before sending: dropped locally
+      if (!identical(_requests[request.id], request)) return;
+      request
+        ..session = session
+        ..sent = true;
       _disarmIdle();
-      _send(<String, Object?>{
+      session.write(<String, Object?>{
         'cmd': 'speak',
-        'id': utterance.id,
+        'id': request.id,
         'text': text,
         'voice': voice.id,
         'speed': speed,
       });
+      _touchProgress();
     } on TtsException catch (error) {
-      _failUtterance(utterance, error);
+      _finishRequest(request, error: error);
       _armIdle();
     }
   }
 
-  Future<void> _ensureStarted() async {
-    if (_closed) throw const TtsException('closed', 'the engine was closed');
-    final fatal = _fatal;
-    if (fatal != null) throw fatal;
-    final stopping = _shutdown;
-    if (stopping != null) await stopping;
-    if (_process != null) return;
-    if (!isInstalled) {
-      throw const TtsException(
-        'not_installed',
-        'the Egyptian voice helper is not installed',
-      );
-    }
-    if (_crashesWithoutSuccess > 1) {
-      final error = const TtsException(
-        'helper_crashed',
-        'the Egyptian voice helper crashed again',
-      );
-      _fatal = error;
-      throw error;
-    }
-    final starting = _starting;
-    if (starting != null) {
-      await starting;
-      return;
-    }
-    final future = _launch();
-    _starting = future;
-    try {
-      await future;
-    } finally {
-      if (identical(_starting, future)) _starting = null;
+  Future<EgyptianHelperSession> _ensureSession() async {
+    while (true) {
+      if (_closed) {
+        throw const TtsException('closed', 'the engine was closed');
+      }
+      final fatal = _fatal;
+      if (fatal != null) throw fatal;
+      final session = _session;
+      if (session != null) {
+        final stopped = session.stopped;
+        if (stopped != null) {
+          await stopped;
+          continue;
+        }
+        return session;
+      }
+      if (!isInstalled) {
+        throw const TtsException(
+          'not_installed',
+          'the Egyptian voice helper is not installed',
+        );
+      }
+      final starting = _starting;
+      if (starting != null) {
+        await starting;
+        continue;
+      }
+      final future = _launch();
+      _starting = future;
+      try {
+        await future;
+      } finally {
+        if (identical(_starting, future)) _starting = null;
+      }
     }
   }
 
-  Future<void> _launch() async {
+  Future<EgyptianHelperSession> _launch() async {
     final dir = _helperDir;
     if (dir == null) {
       throw const TtsException(
@@ -224,161 +263,77 @@ class EgyptianTtsWorker implements TtsEngine {
         'the Egyptian voice helper is not installed',
       );
     }
-    final Process process;
-    try {
-      process = await Process.start(
-        p.join(dir, _executableName),
-        const <String>[],
-        workingDirectory: dir,
-        environment: egyptianHelperEnvironment(),
-        includeParentEnvironment: false,
-      );
-    } on ProcessException {
-      throw const TtsException(
-        'helper_failed',
-        'the Egyptian voice helper could not start',
-      );
-    }
-    _process = process;
-    final ready = Completer<void>();
-    _ready = ready;
-    _stdoutSub = process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(
-          _onLine,
-          onError: (Object _) {},
-          onDone: () => _onProcessExit(process),
-        );
-    unawaited(
-      process.stderr.drain<void>().then<void>((_) {}, onError: (Object _) {}),
+    final session = await EgyptianHelperSession.spawn(
+      executable: p.join(dir, _executableName),
+      workingDirectory: dir,
+      environment: egyptianHelperEnvironment(),
+      readyTimeout: _config.readyTimeout,
+      shutdownTimeout: _config.shutdownTimeout,
+      onFrame: _onFrame,
+      onEnd: _onSessionEnded,
+      onClosed: _onSessionClosed,
     );
-    unawaited(process.stdin.done.then<void>((_) {}, onError: (Object _) {}));
-    _stdin = process.stdin;
-    unawaited(process.exitCode.then((_) => _onProcessExit(process)));
-    try {
-      await ready.future.timeout(_config.readyTimeout);
-    } on TimeoutException {
-      await _shutdownProcess(process, quit: false);
-      throw const TtsException(
-        'ready_timeout',
-        'the Egyptian voice helper did not answer ready',
-      );
-    } on TtsException {
-      await _shutdownProcess(process, quit: false);
-      rethrow;
-    }
+    _session = session;
+    const closed = TtsException('closed', 'the engine was closed');
     if (_closed) {
-      await _shutdownProcess(process, quit: true);
-      throw const TtsException('closed', 'the engine was closed');
+      await session.stop(quit: true, reason: closed);
+      throw closed;
     }
-    _logger.info('Egyptian voice helper ready');
+    await session.waitReady();
+    return session;
   }
 
-  void _onLine(String line) {
-    final trimmed = line.trim();
-    if (trimmed.isEmpty) return;
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(trimmed);
-    } on FormatException {
-      // Garbage on stdout is ignored: a library warning never breaks a speak.
-      return;
-    }
-    if (decoded is! Map) return;
-    final type = decoded['type'];
-    switch (type) {
-      case 'ready':
-        final protocol = decoded['protocol'];
-        final sampleRate = decoded['sample_rate'];
-        final voices = decoded['voices'];
-        final valid =
-            protocol == 1 &&
-            sampleRate == kTtsSampleRate &&
-            voices is Map &&
-            voices['male'] == 0 &&
-            voices['female'] == 1;
-        final ready = _ready;
-        if (ready == null || ready.isCompleted) return;
-        if (valid) {
-          ready.complete();
-        } else {
-          ready.completeError(
-            const TtsException(
-              'protocol_error',
-              'the Egyptian voice helper announced an unsupported protocol',
-            ),
-          );
+  // ── frames, session end, process pipe ────────────────────────────────────
+  void _onFrame(EgyptianHelperSession session, TtsFrame frame) {
+    _touchProgress();
+    switch (frame) {
+      case TtsReadyFrame():
+        break; // The session already completed the handshake.
+      case TtsSoundFrame(:final id, :final bytes):
+        if (_cancelling.contains(id)) return;
+        final request = _requests[id];
+        if (request == null ||
+            request.closed ||
+            !request.sent ||
+            !identical(request.session, session)) {
+          return;
         }
-      case 'sound':
-        final id = _stringId(decoded['id']);
-        final pcm = decoded['pcm'];
-        if (id == null || pcm is! String) return;
-        final utterance = _utterances[id];
-        if (utterance == null || utterance.closed) return;
-        try {
-          utterance.controller.add(base64Decode(pcm));
-        } on FormatException {
-          _failUtterance(
-            utterance,
-            const TtsException('protocol_error', 'a sound line was not base64'),
-          );
-        }
-      case 'done':
-        final id = _stringId(decoded['id']);
-        final utterance = id == null ? null : _utterances[id];
-        if (utterance == null) return;
+        request.controller.add(bytes);
+      case TtsDoneFrame(:final id):
+        if (_cancelling.remove(id)) return; // settled locally on cancel
+        final request = _requests[id];
+        if (request == null || !identical(request.session, session)) return;
         _crashesWithoutSuccess = 0;
         _fatal = null;
-        _closeUtterance(utterance);
+        _finishRequest(request);
         _armIdle();
-      case 'cancelled':
-        break;
-      case 'error':
-        final id = _stringId(decoded['id']);
-        final code = decoded['code'] as String? ?? 'helper_failed';
-        final message = decoded['message'] as String? ?? code;
+      case TtsCancelledFrame():
+        break; // The request already finished locally on cancel.
+      case TtsErrorFrame(:final id, :final code, :final message):
         final error = TtsException(code, message);
         if (id == null) {
-          final ready = _ready;
-          if (ready != null && !ready.isCompleted) {
-            ready.completeError(error);
-          } else {
-            _logger.warning('Egyptian voice helper error: $code');
+          if (session.alive) {
+            unawaited(session.stop(quit: false, reason: error));
           }
           return;
         }
-        final utterance = _utterances[id];
-        if (utterance != null) {
-          _failUtterance(utterance, error);
-          _armIdle();
-        }
-      default:
-        break;
+        if (_cancelling.remove(id)) return;
+        final request = _requests[id];
+        if (request == null || !identical(request.session, session)) return;
+        _finishRequest(request, error: error);
+        _armIdle();
     }
   }
 
-  String? _stringId(Object? value) {
-    if (value is String) return value;
-    if (value is int) return value.toString();
-    return null;
-  }
-
-  void _onProcessExit(Process process) {
-    if (!identical(_process, process)) return;
-    _process = null;
-    _stdin = null;
-    final stdoutSub = _stdoutSub;
-    _stdoutSub = null;
-    unawaited(stdoutSub?.cancel());
-    final ready = _ready;
-    _ready = null;
-    const error = TtsException(
-      'helper_crashed',
-      'the Egyptian voice helper stopped unexpectedly',
-    );
-    if (ready != null && !ready.isCompleted) ready.completeError(error);
-    if (_stopping) return;
+  void _onSessionEnded(EgyptianHelperSession session, TtsException reason) {
+    _clearProgress();
+    _cancelling.clear();
+    for (final request in _requests.values.toList()) {
+      if (identical(request.session, session)) {
+        _finishRequest(request, error: reason);
+      }
+    }
+    if (reason.code != 'helper_crashed') return;
     _crashesWithoutSuccess++;
     if (_crashesWithoutSuccess > 1) {
       _fatal = const TtsException(
@@ -386,56 +341,72 @@ class EgyptianTtsWorker implements TtsEngine {
         'the Egyptian voice helper crashed again',
       );
     }
-    for (final utterance in _utterances.values.toList()) {
-      _failUtterance(utterance, error);
-    }
     _logger.warning('Egyptian voice helper exited unexpectedly');
   }
 
-  bool _send(Map<String, Object?> message) {
-    final stdin = _stdin;
-    if (stdin == null) return false;
-    try {
-      // The process pipe drains writes in order; flush would lock the sink
-      // against other commands until its future completes.
-      stdin.writeln(jsonEncode(message));
-      return true;
-    } on Object {
-      return false;
-    }
+  void _onSessionClosed(EgyptianHelperSession session) {
+    if (identical(_session, session)) _session = null;
   }
 
-  void _onStreamCancelled(_Utterance utterance) {
-    if (utterance.closed) return;
-    utterance.closed = true;
-    if (identical(_utterances[utterance.id], utterance)) {
-      _utterances.remove(utterance.id);
+  // ── requests, progress and idle ──────────────────────────────────────────
+  void _cancelRequest(_Request request) {
+    if (request.closed) return;
+    request.closed = true;
+    if (identical(_requests[request.id], request)) {
+      _requests.remove(request.id);
     }
-    _send(<String, Object?>{'cmd': 'cancel', 'id': utterance.id});
+    final session = request.session;
+    if (request.sent && session != null && session.alive) {
+      _cancelling.add(request.id);
+      session.write(<String, Object?>{'cmd': 'cancel', 'id': request.id});
+    }
+    if (!request.controller.isClosed) {
+      unawaited(request.controller.close());
+    }
+    _clearProgressIfIdle();
     _armIdle();
   }
 
-  void _closeUtterance(_Utterance utterance) {
-    if (utterance.closed) return;
-    utterance.closed = true;
-    if (identical(_utterances[utterance.id], utterance)) {
-      _utterances.remove(utterance.id);
+  void _finishRequest(_Request request, {TtsException? error}) {
+    if (request.closed) return;
+    request.closed = true;
+    if (identical(_requests[request.id], request)) {
+      _requests.remove(request.id);
     }
-    if (!utterance.controller.isClosed) {
-      unawaited(utterance.controller.close());
+    if (!request.controller.isClosed) {
+      if (error != null) request.controller.addError(error);
+      unawaited(request.controller.close());
     }
+    _clearProgressIfIdle();
   }
 
-  void _failUtterance(_Utterance utterance, TtsException error) {
-    if (utterance.closed) return;
-    utterance.closed = true;
-    if (identical(_utterances[utterance.id], utterance)) {
-      _utterances.remove(utterance.id);
-    }
-    if (!utterance.controller.isClosed) {
-      utterance.controller.addError(error);
-      unawaited(utterance.controller.close());
-    }
+  void _touchProgress() {
+    if (_closed || !_requests.values.any((request) => request.sent)) return;
+    _progressTimer?.cancel();
+    _progressTimer = Timer(_config.progressTimeout, () {
+      _progressTimer = null;
+      final session = _session;
+      if (session == null || !session.alive) return;
+      unawaited(
+        session.stop(
+          quit: false,
+          reason: const TtsException(
+            'helper_stalled',
+            'the Egyptian voice helper stopped making progress',
+          ),
+        ),
+      );
+    });
+  }
+
+  void _clearProgress() {
+    _progressTimer?.cancel();
+    _progressTimer = null;
+  }
+
+  void _clearProgressIfIdle() {
+    if (_requests.values.any((request) => request.sent)) return;
+    _clearProgress();
   }
 
   void _disarmIdle() {
@@ -445,40 +416,23 @@ class EgyptianTtsWorker implements TtsEngine {
 
   void _armIdle() {
     _disarmIdle();
-    if (_closed || _process == null || _utterances.isNotEmpty) return;
+    final session = _session;
+    if (_closed || session == null || _requests.isNotEmpty) return;
     _idleTimer = Timer(_config.idleTimeout, () {
       _idleTimer = null;
-      final process = _process;
-      if (process == null || _utterances.isNotEmpty) return;
-      final future = _shutdownProcess(process, quit: true);
-      _shutdown = future;
+      final current = _session;
+      if (current == null ||
+          _requests.isNotEmpty ||
+          !current.alive ||
+          !current.readyComplete) {
+        return;
+      }
       unawaited(
-        future.whenComplete(() {
-          if (identical(_shutdown, future)) _shutdown = null;
-          _logger.info('Egyptian voice helper stopped after idle time');
-        }),
+        current.stop(
+          quit: true,
+          reason: const TtsException('closed', 'the engine was closed'),
+        ),
       );
     });
-  }
-
-  Future<void> _shutdownProcess(Process process, {required bool quit}) async {
-    _stopping = true;
-    try {
-      if (quit) _send(<String, Object?>{'cmd': 'quit'});
-      try {
-        await process.exitCode.timeout(_config.shutdownTimeout);
-      } on TimeoutException {
-        process.kill(ProcessSignal.sigkill);
-        try {
-          await process.exitCode.timeout(_config.shutdownTimeout);
-        } on TimeoutException {
-          // The process is gone or unkillable; nothing else can be awaited.
-        }
-      }
-    } on Object {
-      process.kill(ProcessSignal.sigkill);
-    } finally {
-      _stopping = false;
-    }
   }
 }

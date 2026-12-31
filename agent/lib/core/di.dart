@@ -15,7 +15,7 @@ import 'package:sanad_agent/core/update/agent_update_service.dart';
 import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/tts/egyptian_tts_worker.dart';
-import 'package:sanad_agent/infrastructure/tts/tts_egyptian_config.dart';
+import 'package:sanad_agent/core/di_tts.dart';
 import 'package:sanad_agent/core/e2e_agent_runtime_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
@@ -594,7 +594,7 @@ void setupDI() {
       // naming a pid that was gone, and the next Home-selected call reported a
       // Home that stopped cleanly as stale.
       beforeDaemonExit: () async {
-        await getIt<EgyptianTtsWorker>().close();
+        await EgyptianTtsWorker.closeStarted();
         await LocalGatewayEndpointRecord.removeOwnedOnExit();
         flushBackgroundToolTerminalWritesOnExit();
       },
@@ -635,14 +635,7 @@ void setupDI() {
     ),
   );
 
-  // One Egyptian read-aloud worker per daemon. It starts its helper on the
-  // first sentence, keeps it warm for the configured idle time, and closes
-  // with the daemon; the helper folder comes from `tts.egyptian_helper_dir`.
-  getIt.registerLazySingleton<EgyptianTtsWorker>(
-    () => EgyptianTtsWorker(
-      config: TtsEgyptianConfig.load(sanadHome: getSanadHome()),
-    ),
-  );
+  registerReadAloudServices(getIt);
 
   getIt.registerLazySingleton<AgentRuntimeService>(
     () => e2eTestMode

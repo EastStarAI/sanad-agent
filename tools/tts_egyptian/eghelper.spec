@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-only
 # PyInstaller spec for tools/tts_egyptian/helper.py.
 # Inputs are never tracked; name them through the environment:
 #   APP_DIR   model repo checkout (code/, phonemizer/, <model>.onnx)

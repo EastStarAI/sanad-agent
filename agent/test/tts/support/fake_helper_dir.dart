@@ -50,7 +50,8 @@ Future<FakeHelperDir> createFakeHelperDir(File kernel, String mode) async {
   wrapper.writeAsStringSync(
     '#!/bin/sh\n'
     'unset SANAD_HOME SANAD_STATE_HOME\n'
-    'exec ${_quote(Platform.resolvedExecutable)} ${_quote(kernel.path)} '
+    'exec /usr/bin/env -u PWD -u SHLVL -u __CF_USER_TEXT_ENCODING -u _ '
+    '${_quote(Platform.resolvedExecutable)} ${_quote(kernel.path)} '
     '${_quote(mode)} ${_quote(state.path)}\n',
   );
   await Process.run('chmod', <String>['755', wrapper.path]);

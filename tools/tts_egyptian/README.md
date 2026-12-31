@@ -5,7 +5,7 @@ starts as a separate process. It speaks Egyptian Arabic with English words
 mixed in, at 24 kHz mono, two voices (`male` = 0, `female` = 1). See `LICENSE`
 and `NOTICE`. No binary, model, dictionary or lexicon data belongs in git.
 
-## Upstream versions built into the helper
+## Upstream components built into the helper
 
 - `tiny-voca-neural-egyptian-code-switching` — model, training code and
   `arz_frontend`, by oddadmix, Apache-2.0. fp32 ONNX export of the released
@@ -23,7 +23,39 @@ and `NOTICE`. No binary, model, dictionary or lexicon data belongs in git.
   helper answers `lexicon_missing` and never tries to build it.
 - Python 3.13.9, onnxruntime 1.32.0, numpy 2.6.0, PyInstaller 6.16.0
   (pyinstaller-hooks-contrib 2026.11). None of these runtime dependencies may
-  open a network or write to disk at run time.
+  open a network or write to disk at run time. ONNX Runtime telemetry is
+  switched off before the runtime loads (`ORT_DISABLE_TELEMETRY=1` set at
+  startup, plus `ort.disable_telemetry_events()` before the first session), so
+  the helper writes no telemetry device id and opens no telemetry socket.
+
+## Exact upstream revisions and checksums
+
+The build copies kept outside git (`voice-samples-20261231/trial-1330`, and
+`voice-samples-20261231/model-eg` for the training checkpoint) carry no `.git`
+metadata, so their upstream commit revisions cannot be known from them. Where
+a revision is not known, the SHA-256 of the exact file or tree that was used
+is recorded instead:
+
+| Component | Revision | SHA-256 |
+| --- | --- | --- |
+| ONNX model `tiny-voca-neural-egyptian-fp32.onnx` | unknown (no git metadata); fp32 export of the checkpoint below | `f3099dc042bfb9c66d0f61802c23e11c0f601102c618a751deb3dee4e8716a64` |
+| Training checkpoint `tiny-voca-neural-egyptian-code-switching.pt` | unknown (no git metadata) | `a4bafd7ed91476f49c7a348668913ab3985b4f7e845a131ac31cee5dac825344` |
+| Model `config.json` | unknown (no git metadata) | `86549e48e51f1556d64f6c405aa29a94d3fb1a94e03b0935651006fb59d34086` |
+| Model repository `README.md` | unknown (no git metadata) | `3bac4cfac4e649906c3e09bf2b02fd357d49ee756b8f60ef1afcdac45e10827a` |
+| Model training code `code/**/*.py` | unknown (no git metadata) | tree `cbe6dfb20360f40f41588f2d3da874956713fda34f34a32d1b0baff423c8027e` |
+| `code/arz_frontend` | unknown (no git metadata) | tree `bd78adcd5a6f068ff23eb7d9af63a24fdc913a15507be8d92241897763835e8d` |
+| `code/dizione` (`__version__` 0.1.0, `VERSION` 4) | unknown (no git metadata) | tree of its `.py` files `0ad252eec266810328eaf215ae59c0df5514a38140e77b69f5f4336b490d6c7a` |
+| Phonemizer data `phonemizer/sources.json` | pins CMUdict `74790861f652b15e4ac49015a90074ad62a27690` and homograph `8f008f021e88f8b71118a27ae655f1f3121162bc` | `f4c54924d30a5bc0bc1e3d7b058adb924484b3fab8541bc8d8bcecfb028fdbad` |
+| espeak-ng fork build stage (binary + data) | branch `arz-v2`, commit unknown (no git metadata) | built binary `9c2890ec410ac7b93782e0c3e5cbda37ee72788d07c4cc52039fcde4783b3923`; `arz_dict` `eb56dfe1f29e96f9f0db7b93beb9e3d5d0b8b757b697e50e6065b86de1f39eb8` |
+| `tools-arz` (lexicon data and `paradigms.py`) | unknown (no git metadata) | tree `277a5d551390e9bba787f209106fed1f60fa514f37e06ea3da79a581d4ced59b` |
+| Lexicon cache `arz_frontend/tags-9-9e33178ba7db0eee.tsv.gz` | built from the `arz_frontend` copy above | `52c47c42225bcdf07869f4a11656a738d3645d9140511795a213bd1211a29809` |
+
+Tree hashes are computed inside the named folder with
+`find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum`
+(for `code/**/*.py` the `find` also filters `-name '*.py'`; for
+`code/dizione` the filter is `-name '*.py'`). The espeak-ng fork tree is a
+built stage, so its binary and `arz_dict` hashes above are the stable
+identities.
 
 ## Protocol
 
@@ -34,8 +66,13 @@ One JSON object per line over stdin/stdout (UTF-8), protocol version 1:
   - ← `{"type":"sound","id":...,"seq":n,"pcm":"<base64 PCM16 LE>"}` (at most 2048 samples per line)
   - ← `{"type":"done","id":...,"cancelled":false,"audio_s":...}`
   - ← `{"type":"error","id":...,"code":"...","message":"..."}`
-- → `{"cmd":"cancel","id":...}` — acknowledged with `{"type":"cancelled","id":...}`; an active speak then ends with `done` and `"cancelled":true`
-- → `{"cmd":"quit"}` — exits 0
+- → `{"cmd":"cancel","id":...}` — registered at once: the helper answers
+  `{"type":"cancelled","id":...}`, checks the request's cancel event before the
+  front end and before every `sound` line, and ends an active speak with
+  `done` and `"cancelled":true`. A cancelled request never reaches the front
+  end.
+- → `{"cmd":"quit"}` — exits 0. Closing stdin stops all work at once with the
+  same hard-exit grace (1 s) as `quit`.
 
 Stable error codes: `bad_message`, `unknown_command`, `unsupported_voice`,
 `invalid_speed`, `empty_text`, `nothing_to_pronounce`, `too_long`,
@@ -58,4 +95,5 @@ PYTHONPATH=<PYI_DIR> <python> -m PyInstaller --noconfirm --clean \
 ```
 
 The output is `<out>/dist/eghelper/eghelper` beside its `_internal` data. The
-Agent's configuration names the folder that holds the `eghelper` executable.
+Agent's configuration names the folder that holds the `eghelper` executable
+through `tts.egyptian_helper_dir` (`ModelAwareRuntimePolicy`).

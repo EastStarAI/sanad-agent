@@ -248,7 +248,7 @@ Future<void> _startSearchPrewarmSafely({
 void _installEndpointRecordCleanup() {
   TerminationCleanup(
     cleanup: () async {
-      await getIt<EgyptianTtsWorker>().close();
+      await EgyptianTtsWorker.closeStarted();
       await SearchProjectionBackfill.stopAll();
       await LocalGatewayEndpointRecord.removeOwnedOnExit();
       flushBackgroundToolTerminalWritesOnExit();
