@@ -121,16 +121,7 @@ class EgyptianHelperSession {
       _process.stderr.drain<void>().then<void>((_) {}, onError: (Object _) {}),
     );
     unawaited(_process.stdin.done.then<void>((_) {}, onError: (Object _) {}));
-    unawaited(
-      _process.exitCode.then<void>((_) {
-        _fail(
-          const TtsException(
-            'helper_crashed',
-            'the Egyptian voice helper stopped unexpectedly',
-          ),
-        );
-      }),
-    );
+    // Read through stdout EOF so buffered terminal frames win over exitCode.
     _readyTimer = Timer(readyTimeout, () {
       if (_ready.isCompleted) return;
       _fail(
@@ -157,6 +148,10 @@ class EgyptianHelperSession {
           continue;
         }
         if (!readyComplete) {
+          if (frame case TtsErrorFrame(id: null, :final code, :final message)) {
+            _fail(TtsException(code, message));
+            return;
+          }
           throw const TtsProtocolException(
             'a frame arrived before the ready frame',
           );

@@ -594,9 +594,12 @@ void setupDI() {
       // naming a pid that was gone, and the next Home-selected call reported a
       // Home that stopped cleanly as stale.
       beforeDaemonExit: () async {
-        await EgyptianTtsWorker.closeStarted();
-        await LocalGatewayEndpointRecord.removeOwnedOnExit();
-        flushBackgroundToolTerminalWritesOnExit();
+        try {
+          await LocalGatewayEndpointRecord.removeOwnedOnExit();
+          flushBackgroundToolTerminalWritesOnExit();
+        } finally {
+          await EgyptianTtsWorker.closeStarted();
+        }
       },
     ),
   );

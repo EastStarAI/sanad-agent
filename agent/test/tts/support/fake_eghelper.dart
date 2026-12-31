@@ -216,6 +216,16 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  if (mode == 'startup-error') {
+    send(<String, Object?>{
+      'type': 'error',
+      'id': null,
+      'code': 'lexicon_missing',
+      'message': 'missing cache',
+    });
+    await stdout.flush();
+    exit(2);
+  }
   if (mode == 'garbage') stdout.writeln('this is not json {');
   if (mode == 'delayed-ready') {
     await Future<void>.delayed(const Duration(milliseconds: 600));

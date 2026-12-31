@@ -55,12 +55,13 @@ void main() {
     Duration idleTimeout = const Duration(minutes: 2),
     Duration shutdownTimeout = const Duration(milliseconds: 300),
     Duration progressTimeout = const Duration(seconds: 15),
+    Duration readyTimeout = const Duration(seconds: 20),
   }) {
     final worker = EgyptianTtsWorker(
       config: TtsEgyptianConfig(
         helperDir: helperDir,
         idleTimeout: idleTimeout,
-        readyTimeout: const Duration(seconds: 20),
+        readyTimeout: readyTimeout,
         shutdownTimeout: shutdownTimeout,
         progressTimeout: progressTimeout,
       ),
@@ -411,6 +412,57 @@ void main() {
       );
     },
   );
+
+  test('a startup error survives immediate helper exit', () async {
+    final helper = await fake('startup-error');
+    final worker = workerFor(helper.path);
+    await expectLater(
+      worker.speak('hello', id: 'startup'),
+      emitsError(
+        isA<TtsException>().having((e) => e.code, 'code', 'lexicon_missing'),
+      ),
+    );
+    await waitReaped(helper.pids.single);
+  });
+
+  test(
+    'a second request cannot write to a spawned but unready helper',
+    () async {
+      final helper = await fake('never-ready');
+      final worker = workerFor(
+        helper.path,
+        readyTimeout: const Duration(seconds: 2),
+      );
+      final readyTimeout = emitsError(
+        isA<TtsException>().having((e) => e.code, 'code', 'ready_timeout'),
+      );
+      final first = expectLater(
+        worker.speak('first', id: 'first'),
+        readyTimeout,
+      );
+      await waitFor(
+        () => helper.pids.isNotEmpty,
+        'the unready helper to spawn',
+      );
+      final second = expectLater(
+        worker.speak('second', id: 'second'),
+        readyTimeout,
+      );
+      await Future.wait([first, second]);
+      expect(helper.count('speak '), 0);
+      expect(helper.pids, hasLength(1));
+    },
+  );
+
+  test('close joins an idle teardown already in progress', () async {
+    final helper = await fake('ignore-quit');
+    final worker = workerFor(helper.path, idleTimeout: Duration.zero);
+    expect(await collect(worker.speak('first', id: 'first')), hasLength(2));
+    await waitFor(() => helper.notes.contains('quit'), 'the idle quit command');
+    await worker.close();
+    expect(worker.state, TtsWorkerState.stopped);
+    expect(Process.killPid(helper.pids.single, ProcessSignal.sigterm), isFalse);
+  });
 
   test('closing while the helper is not ready returns promptly', () async {
     for (final mode in <String>['delayed-ready', 'never-ready']) {

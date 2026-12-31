@@ -77,9 +77,9 @@ Future<void> main(List<String> args) async {
       executablePath: Platform.resolvedExecutable,
     );
   } on Object catch (error) {
-    Logger('DaemonStartup').warning(
-      'Runtime crash recovery failed: ${error.runtimeType}',
-    );
+    Logger(
+      'DaemonStartup',
+    ).warning('Runtime crash recovery failed: ${error.runtimeType}');
   }
 
   // Plan 83: open the Agent vault (migrating legacy secret files) after
@@ -248,10 +248,13 @@ Future<void> _startSearchPrewarmSafely({
 void _installEndpointRecordCleanup() {
   TerminationCleanup(
     cleanup: () async {
-      await EgyptianTtsWorker.closeStarted();
-      await SearchProjectionBackfill.stopAll();
-      await LocalGatewayEndpointRecord.removeOwnedOnExit();
-      flushBackgroundToolTerminalWritesOnExit();
+      try {
+        await SearchProjectionBackfill.stopAll();
+        await LocalGatewayEndpointRecord.removeOwnedOnExit();
+        flushBackgroundToolTerminalWritesOnExit();
+      } finally {
+        await EgyptianTtsWorker.closeStarted();
+      }
     },
   ).install();
 }

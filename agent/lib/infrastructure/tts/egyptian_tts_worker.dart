@@ -171,7 +171,7 @@ class EgyptianTtsWorker implements TtsEngine {
     _clearProgress();
     const closed = TtsException('closed', 'the engine was closed');
     final session = _session;
-    if (session != null && session.alive) {
+    if (session != null) {
       await session.stop(quit: true, reason: closed);
     }
     final starting = _starting;
@@ -232,18 +232,18 @@ class EgyptianTtsWorker implements TtsEngine {
           await stopped;
           continue;
         }
-        return session;
+        if (session.readyComplete) return session;
+      }
+      final starting = _starting;
+      if (starting != null) {
+        await starting;
+        continue;
       }
       if (!isInstalled) {
         throw const TtsException(
           'not_installed',
           'the Egyptian voice helper is not installed',
         );
-      }
-      final starting = _starting;
-      if (starting != null) {
-        await starting;
-        continue;
       }
       final future = _launch();
       _starting = future;
