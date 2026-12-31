@@ -258,6 +258,14 @@ void main() {
     });
     await tester.pump();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+  }
+
+  /// Finishes the reverse change after a session becomes idle.
+  Future<void> settleMode(WidgetTester tester) async {
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
   }
 
   Future<void> emit(WidgetTester tester, Map<String, dynamic> event) async {
@@ -365,7 +373,8 @@ void main() {
     expect(cubit.state.status, DictationStatus.preparing);
     expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
     expect(find.byKey(const Key('dictation_loading_mark')), findsOneWidget);
-    expect(find.byKey(const Key('model_selector_btn')), findsNothing);
+    expect(find.byKey(const Key('model_selector_btn')), findsOneWidget);
+    expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsNothing);
 
     transport.eventsController.add({
       'event': 'dictation_ready',
@@ -373,6 +382,7 @@ void main() {
       'load_ms': 12,
     });
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
 
     expect(cubit.state.status, DictationStatus.listening);
@@ -394,9 +404,14 @@ void main() {
     expect(cubit.state.status, DictationStatus.listening);
 
     expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
-    expect(find.byKey(const Key('model_selector_btn')), findsNothing);
-    expect(find.byKey(const Key('permission_mode_selector_button')), findsNothing);
-    expect(find.byType(RouteThinkingModeSelector), findsNothing);
+    // The typing controls stay mounted for the reverse change, but are hidden
+    // and cannot be tapped while dictation owns the row.
+    expect(find.byKey(const Key('model_selector_btn')), findsOneWidget);
+    expect(find.byKey(const Key('model_selector_btn')).hitTestable(), findsNothing);
+    expect(find.byKey(const Key('permission_mode_selector_button')), findsOneWidget);
+    expect(find.byKey(const Key('permission_mode_selector_button')).hitTestable(), findsNothing);
+    expect(find.byType(RouteThinkingModeSelector), findsOneWidget);
+    expect(find.byType(RouteThinkingModeSelector).hitTestable(), findsNothing);
     // The controls that stay: the Stop button and the send button.
     expect(find.byKey(const Key('dictation_mic_btn')), findsOneWidget);
     expect(
@@ -436,6 +451,7 @@ void main() {
     await stopSession(tester);
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
     expect(cubit.state.status, DictationStatus.idle);
     expect(focusNode.hasFocus, isTrue, reason: 'dictation stop must keep the same keyboard session');
     expect(tester.testTextInput.hasAnyClients, isTrue);
@@ -465,6 +481,7 @@ void main() {
     await stopSession(tester);
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
     expect(cubit.state.status, DictationStatus.idle);
     expect(focusNode.hasFocus, isFalse, reason: 'dictation end must not re-show the keyboard');
     expect(tester.testTextInput.hasAnyClients, isFalse);
@@ -516,6 +533,7 @@ void main() {
     await stopSession(tester);
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
     expect(cubit.state.status, DictationStatus.idle);
     expect(focusNode.hasFocus, isTrue, reason: 'desktop main restores composer focus when dictation ends');
     expect(tester.testTextInput.hasAnyClients, isTrue);
@@ -546,6 +564,7 @@ void main() {
       await tester.pump();
     }
 
+    await settleMode(tester);
     expect(find.byKey(const Key('dictation_row_meter')), findsNothing);
     expect(find.byKey(const Key('model_selector_btn')), findsOneWidget);
     expect(find.byKey(const Key('permission_mode_selector_button')), findsOneWidget);
@@ -603,7 +622,8 @@ void main() {
     // Run A: the audio ended before the owner pressed Stop, so the daemon
     // delivers the final after the row already gave the meter back.
     await stopSession(tester);
-    expect(find.byKey(const Key('dictation_row_meter')), findsNothing);
+    expect(cubit.state.status, DictationStatus.finalizing);
+    expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
     // The row keeps the mic in one slot, so the very element that wrote the
     // partial is still mounted when the final lands; the range still belongs to
     // the composer, because nothing about a widget's lifetime is a contract.
@@ -622,6 +642,7 @@ void main() {
 
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
     expect(cubit.state.status, DictationStatus.idle);
     expect(chatController.text, finalText);
   });
@@ -650,6 +671,7 @@ void main() {
     await stopSession(tester);
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
     expect(chatController.text, 'G. the quick brown fox jumps over');
   });
 
@@ -676,6 +698,7 @@ void main() {
 
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
     expect(chatController.text, runCFinal);
   });
 
@@ -691,6 +714,7 @@ void main() {
     await emit(tester, {'event': 'dictation_final', 'seq': 0, 'text': runD});
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
 
     expect(chatController.text, runD);
   });
@@ -709,6 +733,7 @@ void main() {
     });
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
     expect(chatController.text, finalText);
 
     // The finished transcript is ordinary user text now: a second session
@@ -727,6 +752,7 @@ void main() {
     await stopSession(tester);
     await emit(tester, {'event': 'dictation_done', 'segments': 1});
     await settleRow(tester);
+    await settleMode(tester);
 
     expect(chatController.text, '$finalText Second run.');
   });

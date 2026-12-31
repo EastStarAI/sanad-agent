@@ -141,7 +141,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
     }
 
     return Container(
-      constraints: const BoxConstraints(minHeight: 32),
+      constraints: const BoxConstraints(minHeight: 36),
       padding: const EdgeInsets.symmetric(horizontal: 7),
       decoration: decoration,
       child: Row(

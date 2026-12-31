@@ -950,7 +950,7 @@ void main() {
     expect(find.byTooltip('Stopping response'), findsOneWidget);
   });
 
-  testWidgets('voice and send buttons expose 32x32 targets', (tester) async {
+  testWidgets('voice and send buttons expose 32x32 and 36x36 targets', (tester) async {
     // Voice button: empty input, agent online
     await pumpComposer(
       tester,
@@ -982,12 +982,12 @@ void main() {
           )
           .first,
     );
-    expect(sendSize.width, 32);
-    expect(sendSize.height, 32);
+    expect(sendSize.width, 36);
+    expect(sendSize.height, 36);
     expect(find.byTooltip('Enter: send message\nShift+Enter: new line'), findsOneWidget);
   });
 
-  testWidgets('send button keeps its 32x32 target when stop is supported', (tester) async {
+  testWidgets('send button keeps its 36x36 target when stop is supported', (tester) async {
     // Send button: input has content
     await pumpComposer(
       tester,
@@ -1006,8 +1006,8 @@ void main() {
           )
           .first,
     );
-    expect(sendSize.width, 32);
-    expect(sendSize.height, 32);
+    expect(sendSize.width, 36);
+    expect(sendSize.height, 36);
   });
 
   testWidgets('bottom controls do not overflow on a narrow mobile width', (
@@ -1296,14 +1296,15 @@ void main() {
         // pumpAndSettle here (the ticker would keep scheduling frames).
         await tester.pump();
         await tester.pump();
+        expect(selector, findsOneWidget);
         expect(
-          selector,
+          selector.hitTestable(),
           findsNothing,
-          reason: 'dictation owns the middle slot and unmounts the control (cycle $i)',
+          reason: 'dictation owns the middle slot and hides the control (cycle $i)',
         );
         dictation.setListening(false);
         await tester.pumpAndSettle();
-        expect(selector, findsOneWidget, reason: 'dictation end remounts the control (cycle $i)');
+        expect(selector.hitTestable(), findsOneWidget, reason: 'dictation end restores the control (cycle $i)');
       }
 
       expect(find.text('model-narrow'), findsOneWidget);

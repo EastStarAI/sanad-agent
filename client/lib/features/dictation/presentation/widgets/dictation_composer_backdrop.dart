@@ -26,7 +26,7 @@ import 'dictation_meter_painter.dart';
 export 'dictation_meter_painter.dart';
 
 class DictationComposerBackdrop extends StatefulWidget {
-  const DictationComposerBackdrop({super.key, this.progress = 1.0});
+  const DictationComposerBackdrop({super.key, this.progress = 1.0, this.visible});
 
   /// Height of the strip inside the row (design strip is 30 px).
   static const double height = 30;
@@ -34,6 +34,10 @@ class DictationComposerBackdrop extends StatefulWidget {
   /// 0..1 progress of the composer mode change; scales heights and opacity.
   /// The meter is fully shown by default.
   final double progress;
+
+  /// When supplied, the row owns visibility (it stays up while the change
+  /// reverses); without it the meter follows the session's recording state.
+  final bool? visible;
 
   @override
   State<DictationComposerBackdrop> createState() =>
@@ -80,18 +84,20 @@ class _DictationComposerBackdropState extends State<DictationComposerBackdrop>
     final reduced = _reduceMotion;
     final reducedChanged = reduced != _model.reducedMotion;
     _model.reducedMotion = reduced;
-    if (!_visible) {
-      _visible = cubit.state.isRecording;
-      if (_visible) _resetMeter();
-    }
+    _setVisible(_targetVisible());
     _syncTicker();
     if (reducedChanged && mounted) _model.repaint();
   }
 
+  bool _targetVisible() => widget.visible ?? (_cubit?.state.isRecording ?? false);
+
   @override
   void didUpdateWidget(covariant DictationComposerBackdrop oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.progress != widget.progress) _syncTicker();
+    if (oldWidget.progress != widget.progress || oldWidget.visible != widget.visible) {
+      _setVisible(_targetVisible());
+      _syncTicker();
+    }
   }
 
   @override
@@ -177,12 +183,12 @@ class _DictationComposerBackdropState extends State<DictationComposerBackdrop>
       listenWhen: (previous, current) =>
           previous.status != current.status ||
           previous.isActive != current.isActive,
-      listener: (context, state) => _setVisible(state.isRecording),
+      listener: (context, state) => _setVisible(_targetVisible()),
       buildWhen: (previous, current) =>
           previous.status != current.status ||
           previous.isActive != current.isActive,
       builder: (context, state) {
-        final visible = state.isRecording;
+        final visible = _targetVisible();
         if (!visible) return const SizedBox.shrink();
         final loading = state.status == DictationStatus.preparing;
         // The newest bars are born beside the microphone and travel away from

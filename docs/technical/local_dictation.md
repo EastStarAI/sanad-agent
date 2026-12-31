@@ -825,9 +825,26 @@ second status field on the wire.
 ## The composer control while dictating
 
 The trailing control of the composer's bottom row — the dictation mic plus the
-Send/Stop control — lives in **one stable slot** in every layout. Only the middle
-slot swaps: the live meter while a session is listening, the model and thinking
-selectors otherwise. This is a correctness rule, not a layout preference.
+Send/Stop control — lives in **one stable slot** in every layout. The middle
+slot keeps the typing chips and the live meter mounted in the same box and
+cross-fades them. This is a correctness rule, not a layout preference.
+
+The row is `ComposerModeRow`, always exactly 48 pt tall (key
+`composer_bottom_row`). Entering dictation is a 350 ms smoothstep change
+(reversible from the current position when pressed during the change; reduced
+motion snaps with no ticker, and no controller or meter ticker runs when idle):
+the leading add button rotates into x and grows from 30 to 36 pt, the typing
+chips stay mounted and change only opacity, clip and transform (faded, clipped
+and sunk, excluded from pointer, focus and semantics while `DictationCubit`
+state is active), and the meter grows in the same middle box. At the midpoint
+the trailing controls swap look: the mic stays the mic until the red look
+passes half, and Send dims until then; both are 36 pt circles with stable keys,
+taps and semantics. x calls `DictationCubit.abort()` and keeps the composer text
+in preparing, listening, finalizing and awaiting-send states. Drafted
+attachments and Send stay reachable while dictating; the red Stop keeps waiting
+for the final words. The row owns the animation and layout; the composer owns
+the control builders and passes the resolved `recordingLook` into the mic and
+send controls.
 
 Pressing Send while speaking stops the session, waits for the final transcript to
 land in the composer, and dispatches it once. That wait resumes on the control's
@@ -857,9 +874,10 @@ delivery logic.
 ## The meter while dictating
 
 The live meter is drawn in the composer row (`dictation_row_meter`) beside the
-microphone. Its motion comes from a ticker that runs only while the meter is
-visible and stops when the session ends, the widget disposes, `TickerMode` is
-disabled, `progress` is `0` (it restarts above `0`), or reduced motion is on.
+microphone, inside the same middle box as the typing chips. Its motion comes
+from a ticker that runs only while the meter is visible and stops when the
+session ends, the widget disposes, `TickerMode` is disabled, `progress` is `0`
+(it restarts above `0`), or reduced motion is on.
 Loudness is published on `DictationCubit.levelNotifier`, never in
 `DictationState` equality: two identical loud chunks used to produce an equal
 state, Bloc suppressed the emission, and the bars froze. The adaptive range,
