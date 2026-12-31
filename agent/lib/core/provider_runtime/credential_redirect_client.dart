@@ -51,10 +51,16 @@ bool _isSameOrigin(Uri a, Uri b) =>
 /// waited on. A redirect to another origin — scheme, host, or port — is
 /// refused with [CrossOriginRedirectException] and the 3xx stream is
 /// cancelled, before the credential header can reach it, for both
-/// `Authorization` and custom API-key headers. Inside the same origin the
-/// guard follows exactly what Dart's native client followed: GET and HEAD
-/// on any redirect status, and POST only on 303 (as a bodyless GET). Every
-/// other same-origin 3xx — POST on 301/302/307/308 included — comes back
+/// `Authorization` and custom API-key headers. Userinfo the redirect itself
+/// supplies is refused the same way; userinfo merely inherited from the
+/// saved address through a relative Location is part of that address and
+/// follows the ordinary same-origin rule. Inside the same origin the guard
+/// follows exactly what Dart's native client followed: GET and HEAD on any
+/// redirect status, and POST only on 303 (as a bodyless GET that keeps the
+/// copied headers, Content-Type included, at length zero). An allowed hop
+/// drains the old response like the native client — connection reuse and
+/// proxy sessions survive — and a close interrupts that drain. Every other
+/// same-origin 3xx — POST on 301/302/307/308 included — comes back
 /// untouched, exactly as the native client left it.
 class CredentialRedirectClient extends http.BaseClient {
   CredentialRedirectClient(this._inner);
@@ -97,17 +103,24 @@ class CredentialRedirectClient extends http.BaseClient {
         return response;
       }
       final Uri target;
+      final Uri locationRef;
       try {
+        locationRef = Uri.parse(location);
         target = url.resolve(location);
       } on FormatException {
         return response;
       }
+      // Userinfo the redirect itself supplies (absolute or in an authority)
+      // is refused; userinfo inherited from the saved address by a relative
+      // Location stays part of that address and is not a refusal.
+      final suppliesUserInfo =
+          locationRef.hasAuthority && locationRef.userInfo.isNotEmpty;
       // The origin decision comes from the headers alone; a refused body's
       // stream is cancelled, never drained.
       if (!_isSameOrigin(url, target) ||
-          target.userInfo.isNotEmpty ||
+          suppliesUserInfo ||
           (target.scheme != 'http' && target.scheme != 'https')) {
-        await _release(response);
+        await _cancelRefused(response);
         throw CrossOriginRedirectException(
           fromOrigin: _originOf(url),
           toOrigin: _originOf(target),
@@ -127,17 +140,16 @@ class CredentialRedirectClient extends http.BaseClient {
       if (!followsNatively || !canReplay || hop >= _maxRedirects) {
         return response;
       }
-      await _release(response);
+      await _drainAllowed(response);
       final becomesGet = method == 'POST' && response.statusCode == 303;
       if (becomesGet) {
         method = 'GET';
         dropBody = true;
+        // Native parity: copied headers ride along (Content-Type included);
+        // only the length goes to zero for the bodyless GET.
         headers = Map<String, String>.from(headers)
-          ..removeWhere(
-            (key, _) =>
-                key.toLowerCase() == 'content-type' ||
-                key.toLowerCase() == 'content-length',
-          );
+          ..removeWhere((key, _) => key.toLowerCase() == 'content-length');
+        headers['content-length'] = '0';
       }
       url = target;
       attempt =
@@ -153,9 +165,21 @@ class CredentialRedirectClient extends http.BaseClient {
 
   /// Releases a redirect answer we will not hand to the caller: cancel its
   /// stream instead of waiting for a body that may never finish.
-  Future<void> _release(http.StreamedResponse response) async {
+  Future<void> _cancelRefused(http.StreamedResponse response) async {
     final subscription = response.stream.listen((_) {}, onError: (_) {});
     await subscription.cancel();
+  }
+
+  /// Drains an allowed hop's body like the native client, so the connection
+  /// stays reusable. A close/Stop lands here as a stream error (or a
+  /// completed close) and ends the drain; the next send then surfaces the
+  /// closed client instead of following the hop.
+  Future<void> _drainAllowed(http.StreamedResponse response) async {
+    try {
+      await response.stream.drain<void>();
+    } on Object {
+      // Interrupted by close; the following send reports the closed client.
+    }
   }
 
   @override

@@ -289,60 +289,68 @@ class ProviderAuthSessionService {
     // same-origin POST 303 still follows as natively.
     final client = CredentialRedirectClient.wrap(_clientFactory());
 
-    final resp = await client.post(
-      Uri.parse('$issuer/api/accounts/deviceauth/usercode'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'client_id': clientId}),
-    );
-    if (resp.statusCode != 200) {
+    try {
+      final resp = await client.post(
+        Uri.parse('$issuer/api/accounts/deviceauth/usercode'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'client_id': clientId}),
+      );
+      if (resp.statusCode != 200) {
+        throw Exception(
+          'Failed to request device auth: HTTP ${resp.statusCode}',
+        );
+      }
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final userCode = data['user_code']?.toString();
+      final deviceAuthId = data['device_auth_id']?.toString();
+      if (userCode == null || deviceAuthId == null) {
+        throw Exception('Device auth response was incomplete.');
+      }
+
+      int interval = 5;
+      final intervalRaw = data['interval'];
+      if (intervalRaw is int) {
+        interval = intervalRaw;
+      } else if (intervalRaw is num) {
+        interval = intervalRaw.toInt();
+      } else if (intervalRaw is String) {
+        interval = int.tryParse(intervalRaw) ?? 5;
+      }
+      if (interval < 3) interval = 3;
+
+      final sessionId =
+          'codex-${DateTime.now().microsecondsSinceEpoch}-${_sessionNonce.incrementAndGet()}';
+      _activeSessions[sessionId] = _ActiveSession(
+        sessionId: sessionId,
+        providerId: profile.name,
+        instanceId: instanceId,
+        flow: flow,
+        client: client,
+        handle: {
+          'issuer': issuer,
+          'client_id': clientId,
+          'device_auth_id': deviceAuthId,
+          'user_code': userCode,
+          'interval': interval,
+          'token_url': 'https://auth.openai.com/oauth/token',
+        },
+      );
+
+      return AuthSessionStart(
+        sessionId: sessionId,
+        flow: flow,
+        verificationUri: '$issuer/codex/device',
+        userCode: userCode,
+        interval: interval,
+        handle: _activeSessions[sessionId]!.handle,
+      );
+    } catch (_) {
+      // Until the session above takes ownership, the start owns this client
+      // on every failure path — redirect refusal, transport error, or a
+      // malformed answer — so its connection pool is always closed.
       client.close();
-      throw Exception('Failed to request device auth: HTTP ${resp.statusCode}');
+      rethrow;
     }
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
-    final userCode = data['user_code']?.toString();
-    final deviceAuthId = data['device_auth_id']?.toString();
-    if (userCode == null || deviceAuthId == null) {
-      client.close();
-      throw Exception('Device auth response was incomplete.');
-    }
-
-    int interval = 5;
-    final intervalRaw = data['interval'];
-    if (intervalRaw is int) {
-      interval = intervalRaw;
-    } else if (intervalRaw is num) {
-      interval = intervalRaw.toInt();
-    } else if (intervalRaw is String) {
-      interval = int.tryParse(intervalRaw) ?? 5;
-    }
-    if (interval < 3) interval = 3;
-
-    final sessionId =
-        'codex-${DateTime.now().microsecondsSinceEpoch}-${_sessionNonce.incrementAndGet()}';
-    _activeSessions[sessionId] = _ActiveSession(
-      sessionId: sessionId,
-      providerId: profile.name,
-      instanceId: instanceId,
-      flow: flow,
-      client: client,
-      handle: {
-        'issuer': issuer,
-        'client_id': clientId,
-        'device_auth_id': deviceAuthId,
-        'user_code': userCode,
-        'interval': interval,
-        'token_url': 'https://auth.openai.com/oauth/token',
-      },
-    );
-
-    return AuthSessionStart(
-      sessionId: sessionId,
-      flow: flow,
-      verificationUri: '$issuer/codex/device',
-      userCode: userCode,
-      interval: interval,
-      handle: _activeSessions[sessionId]!.handle,
-    );
   }
 
   Future<AuthSessionPoll> _pollCodexDeviceCode(_ActiveSession session) async {
