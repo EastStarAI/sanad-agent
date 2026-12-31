@@ -178,6 +178,16 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
 
   MarkdownRenderProbe? get _probe => _scope?.probe;
 
+  /// Clones of the parsed blocks drawn by the latest build, in draw
+  /// order (the sticky whole-document fallback is one block). Callers
+  /// read text positions from these without touching the protected ASTs.
+  List<List<md.Node>> get drawnBlockAsts => <List<md.Node>>[
+        for (final entry in _drawnEntries)
+          cloneMarkdownNodes(entry.cacheEntry?.ast ?? entry.ownedAst ?? const <md.Node>[]),
+      ];
+
+  List<_BlockEntry> _drawnEntries = const <_BlockEntry>[];
+
   @visibleForTesting
   int get debugGeneration => _generation;
 
@@ -474,6 +484,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
           );
         }
         _syncPins(ordered);
+        _drawnEntries = List<_BlockEntry>.of(ordered);
 
         final flat = <Widget>[];
         for (final entry in ordered) {

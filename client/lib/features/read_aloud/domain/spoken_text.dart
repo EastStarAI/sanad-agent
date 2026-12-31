@@ -1,255 +1,186 @@
 import 'package:markdown/markdown.dart' as md;
-import 'package:sanad_client/features/conversations/domain/markdown_block_splitter.dart';
 
 import 'sentence_cutter.dart';
 
 export 'sentence_cutter.dart' show SpokenPiece, SpokenSentence;
 
-/// Turns a reply's Markdown into spoken sentences, split and parsed
-/// exactly like a final reply (same splitter blocks and parser settings),
-/// so pieces match the drawn tree. Parser failure returns []. Read/
-/// skipped rules: docs/technical/read_aloud.md. Nothing consumes this yet.
-List<SpokenSentence> spokenSentencesFromMarkdown(String markdown) {
-  if (markdown.trim().isEmpty) return const <SpokenSentence>[];
-  try {
-    final split = MarkdownBlockSplitter().consume(markdown, append: false);
-    final sources = <String>[
-      for (final block in split.blocks) block.parseSource,
-      if (split.tailSource.isNotEmpty) split.tailParseSource,
-    ];
-    final sentences = <SpokenSentence>[];
-    for (var blockIndex = 0; blockIndex < sources.length; blockIndex++) {
-      final ast = parseMarkdownSource(sources[blockIndex]);
-      sentences.addAll(_sentencesFromBlock(ast, blockIndex));
-    }
-    return sentences;
-  } catch (_) {
-    return const <SpokenSentence>[];
-  }
-}
+/// Spoken sentences from the caller's drawn blocks (the renderer's own
+/// partition, sticky fallback included), so pieces address drawn nodes.
+List<SpokenSentence> spokenSentencesFromBlocks(List<List<md.Node>> blocks) => [
+  for (var i = 0; i < blocks.length; i++) ..._sentencesFromBlock(blocks[i], i),
+];
 
-/// Iterative collection; every text node is counted, skipped or not.
 List<SpokenSentence> _sentencesFromBlock(List<md.Node> ast, int blockIndex) {
   final units = <SpokenUnit>[];
   SpokenUnit? current;
   var textNodeIndex = 0;
   final stack = <void Function()>[];
 
-  SpokenUnit startUnit(SpokenUnitKind kind) {
-    current = SpokenUnit(kind);
+  SpokenUnit newUnit(SpokenUnitKind kind) {
+    current = (kind: kind, chars: <SpokenChar>[]);
     units.add(current!);
     return current!;
   }
 
-  void visit(md.Node node, bool inHead, bool skip, bool bare) {
+  void visit(md.Node node, bool inHead, bool skip, int level) {
     final tag = node is md.Element ? node.tag : '';
     final skipped =
         skip ||
         tag == 'tbody' ||
         tag == 'td' ||
-        _isSkippedTag(tag) ||
+        ' code pre img input hr script style section '.contains(' $tag ') ||
         (node is md.Element &&
             ((node.attributes['class'] ?? '').contains('footnote') || (tag == 'a' && _isAddressLink(node))));
     if (node is md.Text) {
       final index = textNodeIndex++;
-      // Bare text outside any unit (raw HTML blocks) is counted, not read.
-      final unit = current ?? (bare ? startUnit(SpokenUnitKind.paragraph) : null);
+      // Raw top-level text is counted, not read.
+      final unit = current ?? (level > 0 ? newUnit(SpokenUnitKind.paragraph) : null);
       if (!skipped && unit != null) {
         _appendText(unit, node.text, blockIndex, index);
       }
       return;
     }
     if (node is! md.Element) return;
-    if (skipped) {
-      // Still walked, so skipped text nodes keep their indexes.
-      for (final child in (node.children ?? const <md.Node>[]).reversed) {
-        stack.add(() => visit(child, inHead, true, bare));
-      }
+    if (tag == 'br' && !skipped) {
+      current?.chars.add(syntheticSpace());
       return;
     }
-    if (tag == 'br') {
-      current?.chars.add(SpokenChar(' ', synthetic: true));
-      return;
-    }
-    var childInHead = inHead;
+
     SpokenUnitKind? enter;
-    if (tag.length == 2 && tag.codeUnitAt(0) == 0x68 && '123456'.contains(tag[1])) {
-      enter = SpokenUnitKind.heading;
-    } else if (tag == 'tr' && inHead) {
-      enter = SpokenUnitKind.tableHeader;
-    } else {
-      enter = _enterKinds[tag];
-    }
-    if (tag == 'thead') childInHead = true;
-    final childBare = bare || tag == 'li' || tag == 'blockquote';
-    if (tag == 'th' && inHead) {
-      final unit = current;
-      if (unit != null && unit.kind == SpokenUnitKind.tableHeader && unit.chars.any((c) => c.ch.trim().isNotEmpty)) {
-        unit.chars.add(SpokenChar(',', synthetic: true, joiner: true));
-        unit.chars.add(SpokenChar(' ', synthetic: true));
+    if (!skipped) {
+      if (tag.length == 2 && tag[0] == 'h' && '123456'.contains(tag[1])) {
+        enter = SpokenUnitKind.heading;
+      } else if (tag == 'tr' && inHead) {
+        enter = SpokenUnitKind.tableHeader;
+      } else if (tag == 'p') {
+        enter = SpokenUnitKind.paragraph;
+      } else if (tag == 'li') {
+        enter = SpokenUnitKind.listItem;
+      }
+      if (tag == 'th' && inHead) {
+        final unit = current;
+        if (unit != null && unit.kind == SpokenUnitKind.tableHeader && unit.chars.any((c) => c.ch != ' ')) {
+          unit.chars.add(syntheticSpace(',', true));
+          unit.chars.add(syntheticSpace());
+        }
+      }
+      if (enter != null) {
+        newUnit(enter);
+        stack.add(() => current = null);
       }
     }
-    if (enter != null) {
-      startUnit(enter);
-      stack.add(() => current = null);
-    }
-    final children = node.children ?? const <md.Node>[];
-    for (var i = children.length - 1; i >= 0; i--) {
-      final child = children[i];
-      stack.add(() => visit(child, childInHead, false, childBare));
+    final childInHead = inHead || tag == 'thead';
+    for (final child in (node.children ?? const <md.Node>[]).reversed) {
+      stack.add(() => visit(child, childInHead, skipped, level + 1));
     }
   }
 
-  stack.addAll(
-    ast.reversed.map(
-      (node) =>
-          () => visit(node, false, false, false),
-    ),
-  );
+  for (final node in ast.reversed) {
+    stack.add(() => visit(node, false, false, 0));
+  }
   while (stack.isNotEmpty) {
     stack.removeLast()();
   }
   return <SpokenSentence>[for (final unit in units) ...cutSpokenUnit(unit)];
 }
 
-const _enterKinds = <String, SpokenUnitKind>{
-  'p': SpokenUnitKind.paragraph,
-  'li': SpokenUnitKind.listItem,
-};
-
-// Space-delimited tag list, matched as ` tag `.
-bool _isSkippedTag(String tag) => ' code pre img input hr script style section '.contains(' $tag ');
-
+// By visible label alone: address-like labels skipped, others read.
 bool _isAddressLink(md.Element node) {
-  final text = node.textContent.trim();
-  if (text.isEmpty) return true;
-  final href = node.attributes['href'] ?? '';
-  if (href.startsWith('#')) return true;
-  if (href.startsWith('mailto:') && text.contains('@')) return true;
-  return text == href || _isDroppedAddressOrPath(text);
+  final tokens = node.textContent.trim().split(RegExp(r'\s+'));
+  if (tokens.length == 1 && tokens.single.isEmpty) return true;
+  return tokens.every((token) {
+    final (s, e) = _tokenCore(token);
+    return s < e && _isDroppedAddressOrPath(token.substring(s, e));
+  });
 }
 
-/// Appends a text node's kept characters, offsets inside node text.
 void _appendText(SpokenUnit unit, String raw, int blockIndex, int nodeIndex) {
-  for (final segment in _keptRanges(raw)) {
-    final codes = raw.substring(segment.$1, segment.$2).runes.toList();
-    var offset = segment.$1;
+  void appendRun(int start, int end) {
+    final codes = raw.substring(start, end).runes.toList();
+    var offset = start;
     for (var i = 0; i < codes.length; i++) {
       final code = codes[i];
       final at = offset;
       offset += code > 0xFFFF ? 2 : 1;
-      if (_isPictograph(code)) continue;
-      if (code == 0x2A || code == 0x60 || code == 0x7E) continue; // * ` ~
-      if (code == 0x5F && !_insideWord(codes, i)) continue;
-      unit.chars.add(
-        SpokenChar(
-          code == 0xA0 ? ' ' : String.fromCharCode(code),
-          blockIndex: blockIndex,
-          textNodeIndex: nodeIndex,
-          start: at,
-          end: offset,
-        ),
-      );
+      final ch = code == 0xA0 ? ' ' : String.fromCharCode(code);
+      if (_pictographPattern.hasMatch(ch)) continue;
+      if (code == 0x2A || code == 0x5F || code == 0x60 || code == 0x7E) continue; // * _ ` ~
+      unit.chars.add(SpokenChar(ch, blockIndex, nodeIndex, at, offset));
     }
   }
-}
 
-bool _insideWord(List<int> codes, int i) =>
-    i > 0 &&
-    i + 1 < codes.length &&
-    _letterOrDigitPattern.hasMatch(String.fromCharCode(codes[i - 1])) &&
-    _letterOrDigitPattern.hasMatch(String.fromCharCode(codes[i + 1]));
-
-final RegExp _htmlPattern = RegExp(
-  r'<(script|style)\b[^>]*>.*?</\1\s*>|<!--.*?-->|</?[A-Za-z][^>]*>|<![^>]*>|<\?[^>]*\?>',
-  caseSensitive: false,
-  dotAll: true,
-);
-final RegExp _letterOrDigitPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
-
-/// Subranges surviving HTML stripping and address/path removal.
-List<(int, int)> _keptRanges(String raw) {
-  final kept = <(int, int)>[];
-  var runStart = 0;
   void keepRun(int start, int end) {
-    var i = start;
-    while (i < end) {
-      if (_isSpaceUnit(raw.codeUnitAt(i))) {
-        var j = i + 1;
-        while (j < end && _isSpaceUnit(raw.codeUnitAt(j))) {
-          j++;
+    var at = start;
+    for (final match in _tokenPattern.allMatches(raw.substring(start, end))) {
+      final tokenStart = start + match.start;
+      if (tokenStart > at) appendRun(at, tokenStart);
+      final token = match.group(0)!;
+      final (coreStart, coreEnd) = _tokenCore(token);
+      if (coreStart < coreEnd && _isDroppedAddressOrPath(token.substring(coreStart, coreEnd))) {
+        if (coreStart > 0) appendRun(tokenStart, tokenStart + coreStart);
+        if (coreEnd < token.length) {
+          appendRun(tokenStart + coreEnd, tokenStart + token.length);
         }
-        kept.add((i, j));
-        i = j;
-        continue;
-      }
-      var j = i + 1;
-      while (j < end && !_isSpaceUnit(raw.codeUnitAt(j))) {
-        j++;
-      }
-      var coreStart = i;
-      var coreEnd = j;
-      while (coreStart < coreEnd && _isLeadingPunct(raw.codeUnitAt(coreStart))) {
-        coreStart++;
-      }
-      while (coreEnd > coreStart && _isTrailingPunct(raw.codeUnitAt(coreEnd - 1))) {
-        coreEnd--;
-      }
-      final core = raw.substring(coreStart, coreEnd);
-      if (core.isNotEmpty && _isDroppedAddressOrPath(core)) {
-        if (coreStart > i) kept.add((i, coreStart));
-        if (coreEnd < j) kept.add((coreEnd, j));
       } else {
-        kept.add((i, j));
+        appendRun(tokenStart, tokenStart + token.length);
       }
-      i = j;
+      at = tokenStart + token.length;
     }
+    if (at < end) appendRun(at, end);
   }
 
+  var runStart = 0;
   for (final match in _htmlPattern.allMatches(raw)) {
     if (match.start > runStart) keepRun(runStart, match.start);
     if (match.end > runStart) runStart = match.end;
   }
   if (runStart < raw.length) keepRun(runStart, raw.length);
-  return kept;
 }
 
+(int, int) _tokenCore(String token) {
+  final first = _leadingPunctPattern.matchAsPrefix(token)?.end ?? 0;
+  final tail = _trailingPunctPattern.firstMatch(token.substring(first));
+  return (first, tail == null ? token.length : first + tail.start);
+}
+
+final RegExp _htmlPattern = RegExp(
+  r'(?s:<(script|style)\b[^>]*>.*?</\1\s*>)|<!--.*?-->|</?[A-Za-z][^>]*>|<![^>]*>|<\?[^>]*\?>|[0-9#*](?:\uFE0F)?\u20E3',
+  caseSensitive: false,
+);
+final RegExp _leadingPunctPattern = RegExp(r"""[([{<"'`«“‘#*_~]+""");
+final RegExp _trailingPunctPattern = RegExp(r"""[.,;:!?)\]}>"'”’*_~…]+$""");
+final RegExp _pictographPattern = RegExp(
+  r'[\p{Extended_Pictographic}\u200D\u20E3\u2190-\u21FF\uFE00-\uFE0F]',
+  unicode: true,
+);
+final RegExp _tokenPattern = RegExp(r'\S+');
+final RegExp _letterOrDigitPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
 bool _isDroppedAddressOrPath(String core) {
+  if (core.isEmpty) return false;
   final lower = core.toLowerCase();
   if (lower.contains('://') || lower.startsWith('www.')) return true;
   if (lower.startsWith('http:') || lower.startsWith('https:')) return true;
   if (core.contains('@') && core.contains('.')) return true;
-  if (RegExp(r'^[A-Za-z]:[\\/]').hasMatch(core)) return true;
-  if (core.startsWith('/') && core.length > 1 && _hasLetterOrDigit(core)) return true;
+  if (RegExp(r'^[A-Za-z]:[\\/]').hasMatch(core) || _isBareDomain(core)) return true;
+  if (core.startsWith('/') && core.length > 1 && _letterOrDigitPattern.hasMatch(core)) return true;
   if (core.startsWith('~/') || core.startsWith('./') || core.startsWith('../')) return true;
-  if (core.contains('\\') && _hasLetterOrDigit(core)) return true;
+  if (core.contains('\\')) return _letterOrDigitPattern.hasMatch(core);
   if (core.contains('/')) {
-    final segments = core.split('/');
-    if (segments.every((s) => RegExp(r'^\d+$').hasMatch(s))) return false;
-    final last = segments.last;
-    final dot = last.lastIndexOf('.');
-    if (dot > 0 && dot < last.length - 1) return true;
-    if (segments.length >= 3) return true;
-    final first = segments.first.split(':').first;
-    if (first.contains('.') && _hasLetterOrDigit(first)) return true;
+    if (core == 'and/or') return false;
+    return !core.split('/').every((s) => RegExp(r'^\d+$').hasMatch(s));
   }
   return false;
 }
 
-bool _hasLetterOrDigit(String text) => _letterOrDigitPattern.hasMatch(text);
-
-bool _isSpaceUnit(int unit) => unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D || unit == 0xA0;
-
-bool _isLeadingPunct(int unit) => '([{<"\'`«“‘#*_~'.contains(String.fromCharCode(unit));
-
-bool _isTrailingPunct(int unit) => '.,;:!?)]}>"\'”’*_~…'.contains(String.fromCharCode(unit));
-
-bool _isPictograph(int rune) {
-  if (rune >= 0x1F000 && rune <= 0x1FAFF) return true;
-  if (rune >= 0x2600 && rune <= 0x27BF) return true;
-  if (rune >= 0x2300 && rune <= 0x23FF) return true;
-  if (rune >= 0x2190 && rune <= 0x21FF) return true;
-  if (rune >= 0x2B00 && rune <= 0x2BFF) return true;
-  if (rune >= 0xFE00 && rune <= 0xFE0F) return true;
-  return rune == 0x200D || rune == 0x20E3 || rune == 0x203C || rune == 0x2049 || rune == 0x2122 || rune == 0x2139;
+bool _isBareDomain(String core) {
+  // Dotted host; file names are not domains.
+  final parts = core.split('.');
+  if (parts.length < 2) return false;
+  final tld = parts.last.toLowerCase();
+  const fileExts = ' txt md dart png jpg jpeg gif pdf json yaml yml doc docx csv html htm mp3 mp4 zip gz tar ';
+  if (fileExts.contains(' $tld ')) return false;
+  const tlds = ' com org net io dev ai app co me edu gov info xyz site online tech store blog cloud ';
+  if (tlds.contains(' $tld ')) return true;
+  return parts.length >= 3 && tld.length >= 2 && tld.codeUnits.every((u) => u >= 0x61 && u <= 0x7A);
 }
