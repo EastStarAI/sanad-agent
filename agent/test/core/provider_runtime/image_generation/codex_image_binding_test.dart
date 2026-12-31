@@ -498,6 +498,31 @@ void main() {
     );
   });
 
+  test('stops reading a chunked response at the production body cap', () async {
+    final chunk = Uint8List(1024 * 1024);
+    final acceptedChunks = codexImageMaxResponseBodyBytes ~/ chunk.length;
+    var readPastOverflow = false;
+    Stream<List<int>> body() async* {
+      for (var i = 0; i <= acceptedChunks; i++) {
+        yield chunk;
+      }
+      readPastOverflow = true;
+      yield chunk;
+    }
+
+    final binding = buildBinding(
+      MockClient.streaming((_, _) async => http.StreamedResponse(body(), 200)),
+    );
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(prompt: 'A red circle'),
+    );
+    expect(
+      (outcome as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.tooLarge,
+    );
+    expect(readPastOverflow, isFalse);
+  });
+
   test('accepts exactly what the preparation accepts, no more', () async {
     for (final (length, accepted) in [
       (ImagePolicy.maxInputBytes, true),
