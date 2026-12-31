@@ -76,8 +76,9 @@ class ConversationTailFollow {
   double get smoothedTailGrowthPxPerSecond => _smoothedTailGrowthPxPerSecond;
 
   bool get isAtBottom {
-    if (!scrollController.hasClients) return true;
+    if (!scrollController.hasClients || scrollController.positions.length != 1) return true;
     final position = scrollController.position;
+    if (!position.hasContentDimensions) return true;
     return position.maxScrollExtent - position.pixels <= bottomFollowThreshold;
   }
 

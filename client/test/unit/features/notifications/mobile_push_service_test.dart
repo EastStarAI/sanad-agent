@@ -695,7 +695,12 @@ void main() {
 
   group('MobilePushService display', () {
     test('the exact session on screen raises no banner', () async {
-      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 's1');
+      presence = const NotificationPresence(
+        windowVisible: true,
+        deviceId: 'd1',
+        sessionId: 's1',
+        atEnd: true,
+      );
 
       final decision = await service.handleDisplay(_push(_notification()));
 

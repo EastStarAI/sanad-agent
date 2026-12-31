@@ -270,6 +270,7 @@ void main() {
       final store = NotificationPresenceStore();
       store.setWindowVisible(true);
       store.reportConversationSurface(deviceId: 'd1', sessionId: 's1');
+      store.reportConversationTail(true);
       store.reportPendingRequest('r1');
 
       expect(store.presence.showsAsk(sessionId: 's1', requestId: 'r1'), isTrue);

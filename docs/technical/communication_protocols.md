@@ -2639,8 +2639,9 @@ Agent-owned metadata. On the phone sheet the whole row is the touch target.
 These are the additive, capability-gated reports that implement
 `docs/product/notification_policy.md` (§7.5 reads them). The Agent advertises
 `notification_policy_v1` in its capabilities; a Client advertises the same token
-in its authenticated registration (local `client.hello` and the portal client
-registration capabilities). A Client sends no report unless the Agent advertised
+in its authenticated registration (local `client.hello` and the hosted socket
+registration only; never the portal `/auth/client/transactions` capability list,
+which is closed). A Client sends no report unless the Agent advertised
 the capability, and a Client never reports pointer, scroll, key, or other raw
 activity — only item-level seen changes and which device was last used.
 

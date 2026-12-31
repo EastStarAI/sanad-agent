@@ -116,10 +116,10 @@ class PortalAuthClient {
       if (clientInstanceId != null) 'client_instance_id': clientInstanceId,
       if (metadata != null) 'metadata': metadata.toJson(),
       if (clientInstanceId != null)
+        // The portal's list is closed: a new value here breaks sign-in.
         'capabilities': const [
           'account_sessions_v1',
           'delivery_presence_v1',
-          'notification_policy_v1',
         ],
     });
     return PortalClientTransaction.fromJson(data);
