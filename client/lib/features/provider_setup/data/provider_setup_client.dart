@@ -5,6 +5,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_readin
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_set_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 
@@ -81,6 +82,33 @@ abstract class ProviderSetupClient {
     DeviceConfig? agent,
   });
 
+  /// Updates the server address together with its key answer in one
+  /// `provider.instance.update`: [apiKey] replaces the stored key in the same
+  /// command, [credentialAction] `remove` drops it with the address change.
+  Future<ProviderInstanceDto> updateInstanceWithCredential({
+    required String providerInstanceId,
+    String? baseUrl,
+    String? apiKey,
+    String? credentialAction,
+    DeviceConfig? agent,
+  }) {
+    throw UnimplementedError('updateInstanceWithCredential');
+  }
+
+  /// Sets one ability's enabled state (`provider.ability.set`).
+  ///
+  /// [replacementInstanceId] carries the chat replacement when turning chat off
+  /// on the present default; leaving it null leaves chat unassigned.
+  Future<ProviderAbilitySetResultDto> setAbility({
+    required String providerInstanceId,
+    required String ability,
+    required bool enabled,
+    String? replacementInstanceId,
+    DeviceConfig? agent,
+  }) {
+    throw UnimplementedError('setAbility');
+  }
+
   Future<ProviderInstanceDto> renameInstance({
     required String providerInstanceId,
     required String displayName,
@@ -96,6 +124,33 @@ abstract class ProviderSetupClient {
     required String providerInstanceId,
     DeviceConfig? agent,
   });
+
+  /// Sets the chat default provider and model together, or neither.
+  ///
+  /// The pair only ever lands through the single atomic
+  /// `provider.instance.set_default` write carrying `default_model`.
+  /// [ProviderSetupClientImpl] probes readiness for
+  /// `supports_atomic_chat_default` BEFORE sending that write; on an Agent
+  /// without the advertisement it refuses without writing anything, because
+  /// the older handler would commit the provider alone and silently keep
+  /// the provider's previous model. The base implementation has no atomic
+  /// path at all, so it refuses the same way and writes nothing. A missing
+  /// model keeps the provider-only meaning of [setInstanceDefault].
+  Future<void> setChatDefault({
+    required String providerInstanceId,
+    String? defaultModel,
+    DeviceConfig? agent,
+  }) async {
+    final model = defaultModel?.trim();
+    if (model == null || model.isEmpty) {
+      await setInstanceDefault(
+        providerInstanceId: providerInstanceId,
+        agent: agent,
+      );
+      return;
+    }
+    throw const ProviderDefaultError('atomic_chat_default_unsupported');
+  }
 
   /// Verifies a provider instance's connection.
   ///
@@ -226,6 +281,16 @@ abstract class ProviderSetupClient {
   }) async => ProviderUsageSupportDto(
     support: {for (final id in providerInstanceIds) id: false},
   );
+}
+
+/// A provider default write the Agent refused with a typed code.
+class ProviderDefaultError implements Exception {
+  const ProviderDefaultError(this.code);
+
+  final String code;
+
+  @override
+  String toString() => 'ProviderDefaultError($code)';
 }
 
 /// One accepted `model.snapshot` read together with its transport provenance.

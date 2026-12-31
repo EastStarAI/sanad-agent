@@ -155,6 +155,41 @@ void main() {
       expect(store.statusOf(entry).bytesOnDisk, payload.length);
     });
 
+    test('removeModel deletes one model directory and keeps the shared vad', () async {
+      final entry = kSttCatalog.firstWhere((e) => e.id == 'whisper-base-int8');
+      installCatalogEntry(entry);
+      writeVadAsset();
+      expect(store.statusOf(entry).installed, isTrue);
+
+      await store.removeModel(entry.id, inUseModelId: 'some-other-model');
+
+      expect(Directory(store.modelDir(entry.id)).existsSync(), isFalse);
+      expect(File(store.vadPath).existsSync(), isTrue);
+    });
+
+    test('removeModel refuses the model in use with model_in_use', () async {
+      final entry = kSttCatalog.firstWhere((e) => e.id == 'whisper-base-int8');
+      installCatalogEntry(entry);
+
+      await expectLater(
+        () => store.removeModel(entry.id, inUseModelId: entry.id),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'model_in_use'),
+        ),
+      );
+
+      expect(Directory(store.modelDir(entry.id)).existsSync(), isTrue);
+    });
+
+    test('removeModel refuses an unknown model with model_unknown', () async {
+      await expectLater(
+        () => store.removeModel('not-a-model', inUseModelId: 'whisper-base-int8'),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'model_unknown'),
+        ),
+      );
+    });
+
     test('install downloads, verifies and atomically activates', () async {
       final payload = utf8.encode('server payload');
       final entry = entryFor(payload, url: urlFor(payload));

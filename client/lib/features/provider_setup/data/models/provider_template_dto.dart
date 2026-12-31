@@ -37,6 +37,11 @@ class ProviderTemplateDto {
   /// Plan 746a: the abilities this template declares. Empty for an older Agent.
   final List<ProviderAbilityDeclarationDto> abilities;
 
+  /// Whether the answering Agent can change a server address and its
+  /// credential together in one `provider.instance.update`. False for an
+  /// older Agent that would ignore the additive credential fields.
+  final bool supportsCombinedAddressCredentialUpdate;
+
   const ProviderTemplateDto({
     required this.name,
     required this.displayName,
@@ -58,6 +63,7 @@ class ProviderTemplateDto {
     this.authMethods = const ['api_key'],
     this.defaultRequestsPerMinute = 0,
     this.abilities = const [],
+    this.supportsCombinedAddressCredentialUpdate = false,
   });
 
   /// Whether the answering Agent declares template abilities at all.
@@ -97,6 +103,8 @@ class ProviderTemplateDto {
         json['abilities'],
         ProviderAbilityDeclarationDto.fromJson,
       ),
+      supportsCombinedAddressCredentialUpdate:
+          json['supports_combined_address_credential_update'] == true,
     );
   }
 
@@ -120,6 +128,8 @@ class ProviderTemplateDto {
     'api_key_requirement': apiKeyRequirement,
     'auth_methods': authMethods,
     'default_requests_per_minute': defaultRequestsPerMinute,
+    'supports_combined_address_credential_update':
+        supportsCombinedAddressCredentialUpdate,
     if (abilities.isNotEmpty)
       'abilities': abilities.map((e) => e.toJson()).toList(),
   };

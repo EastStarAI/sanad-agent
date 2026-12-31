@@ -473,6 +473,11 @@ class DictationService implements DictationControlHost {
     await _store.writeSelectionId(modelId);
   }
 
+  /// Deletes one installed catalog model; the store owns the refusal rule.
+  @override
+  Future<void> deleteModel(String modelId) =>
+      _store.removeModel(modelId, inUseModelId: selectedModelId);
+
   /// Persists the selected model — the same owner the `select` command uses, so
   /// the model sheet and the Device settings page can never disagree.
   ///
