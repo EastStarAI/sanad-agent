@@ -1,37 +1,80 @@
 part of 'dictation_cubit.dart';
 
-/// One take's resource ownership: capture opening/handoff, synchronous session
-/// exit, and the bounded cleanup of the recorder, audio subscription, and
-/// transport/event lease captured for that take.
+/// One take's resource ownership: the present take's microphone opening,
+/// synchronous session exit, and the bounded cleanup of the audio subscription
+/// and transport/event lease captured for that take.
 extension _DictationTakeLifecycle on DictationCubit {
   Future<bool> _startCapture(int attempt) async {
-    final prior = _captureReleased;
-    if (prior != null) {
-      await prior.timeout(_cleanupTimeout, onTimeout: () {});
-    }
     if (attempt != _attempt) return false;
-    if (_capturing) return true;
-    _captureOwner = attempt;
-    _captureReleased = null;
-    _captureOpening = null;
     _capturing = true;
-    _captureDrained = Completer<void>();
+    final drained = Completer<void>();
+    _captureDrained = drained;
     _sentChunks = 0;
-    final opening = Completer<void>();
-    _captureOpening = opening;
-    final Stream<List<int>> stream;
+    void attach(Stream<List<int>> opened) {
+      _audioSubscription = opened.listen(
+        (chunk) {
+          if (attempt != _attempt) return;
+          // The cap is measured on the audio path, so it needs no timer: a
+          // session that sends no audio can grow nothing.
+          if (_clock.elapsed > DictationCubit.sessionLimit) {
+            unawaited(stopForLimit());
+            return;
+          }
+          _sentChunks++;
+          final transport = _transport;
+          if (_sentChunks == 1) {
+            DictationCubit._logger.info(
+              'dictation audio out: first chunk bytes=${chunk.length} '
+              'open=${transport?.isOpen ?? false}',
+            );
+          }
+          if (_sessionCommandSent && transport != null) {
+            transport.sendAudio(chunk);
+          } else if (_pendingAudioBytes + chunk.length >
+              DictationCubit.pendingAudioMaxBytes) {
+            DictationCubit._logger.warning(
+              'dictation audio buffer overflow: '
+              'bytes=$_pendingAudioBytes limit=${DictationCubit.pendingAudioMaxBytes}',
+            );
+            _fail('audio_overflow');
+            return;
+          } else {
+            _pendingAudio.add(chunk);
+            _pendingAudioBytes += chunk.length;
+          }
+          _publishLevel(chunk);
+        },
+        onError: (Object _) {
+          if (attempt != _attempt) return;
+          _fail('microphone_error');
+        },
+        // The recorder closes this stream when it stops, which is the signal
+        // that the last frames have been handed over.
+        onDone: () {
+          if (!drained.isCompleted) drained.complete();
+        },
+        cancelOnError: true,
+      );
+    }
+
+    final Stream<List<int>>? stream;
     try {
-      stream = await _capture.start();
+      // The platform opening keeps running through the recorder gate even if
+      // this present take stops waiting, so a late permission grant stops the
+      // recorder before any newer take may open.
+      stream = await _recorder
+          .open(
+            attempt,
+            isPresent: () => attempt == _attempt,
+            onOpened: attach,
+          )
+          .timeout(_openingTimeout, onTimeout: () => null);
     } on DictationMicrophoneDenied {
-      if (!opening.isCompleted) opening.complete();
-      if (identical(_captureOpening, opening)) _captureOpening = null;
       if (attempt != _attempt) return false;
       _capturing = false;
       _fail('microphone_denied');
       return false;
     } on Object catch (error) {
-      if (!opening.isCompleted) opening.complete();
-      if (identical(_captureOpening, opening)) _captureOpening = null;
       if (attempt != _attempt) return false;
       _capturing = false;
       DictationCubit._logger.warning(
@@ -40,73 +83,20 @@ extension _DictationTakeLifecycle on DictationCubit {
       _fail('microphone_error');
       return false;
     }
-    if (!opening.isCompleted) opening.complete();
-    if (identical(_captureOpening, opening)) _captureOpening = null;
-    if (attempt != _attempt) {
+    if (attempt != _attempt) return false;
+    if (stream == null) {
       _capturing = false;
-      if (_captureOwner == attempt) {
-        final release = _releaseCapture(attempt);
-        if (release != null) unawaited(release);
-      }
+      DictationCubit._logger.warning('dictation microphone opening timed out');
+      _fail('microphone_error');
       return false;
     }
-    final drained = _captureDrained;
     final stoppedWhileStarting = !state.isRecording || !_capturing;
-    _audioSubscription = stream.listen(
-      (chunk) {
-        if (attempt != _attempt) return;
-        // The cap is measured on the audio path, so it needs no timer: a
-        // session that sends no audio can grow nothing.
-        if (_clock.elapsed > DictationCubit.sessionLimit) {
-          unawaited(stopForLimit());
-          return;
-        }
-        _sentChunks++;
-        final transport = _transport;
-        if (_sentChunks == 1) {
-          DictationCubit._logger.info(
-            'dictation audio out: first chunk bytes=${chunk.length} '
-            'open=${transport?.isOpen ?? false}',
-          );
-        }
-        if (_sessionCommandSent && transport != null) {
-          transport.sendAudio(chunk);
-        } else if (_pendingAudioBytes + chunk.length >
-            DictationCubit.pendingAudioMaxBytes) {
-          DictationCubit._logger.warning(
-            'dictation audio buffer overflow: '
-            'bytes=$_pendingAudioBytes limit=${DictationCubit.pendingAudioMaxBytes}',
-          );
-          _fail('audio_overflow');
-          return;
-        } else {
-          _pendingAudio.add(chunk);
-          _pendingAudioBytes += chunk.length;
-        }
-        _publishLevel(chunk);
-      },
-      onError: (Object _) {
-        if (attempt != _attempt) return;
-        _fail('microphone_error');
-      },
-      // The recorder closes this stream when it stops, which is the signal that
-      // the last frames have been handed over.
-      onDone: () {
-        if (drained != null && !drained.isCompleted) drained.complete();
-      },
-      cancelOnError: true,
-    );
     if (stoppedWhileStarting) {
-      // Stop was pressed while the OS was still opening the microphone. Close
-      // it as soon as initialization resolves, but keep any frames it flushed
-      // so already-captured speech is still transcribed.
+      // Stop was pressed while the OS was still opening the microphone. The
+      // gate stops it as soon as opening resolves, but keep any frames it
+      // flushed so already-captured speech is still transcribed.
       _capturing = false;
-      final release = _releaseCapture(attempt);
-      if (release != null) {
-        await release.timeout(_cleanupTimeout, onTimeout: () {});
-      }
-      if (attempt != _attempt) return false;
-      if (drained != null && !drained.isCompleted) {
+      if (!drained.isCompleted) {
         await drained.future.timeout(_drainTimeout, onTimeout: () {});
       }
       if (attempt != _attempt) return false;
@@ -134,7 +124,7 @@ extension _DictationTakeLifecycle on DictationCubit {
     final hasResources = _transport != null ||
         _eventSubscription != null ||
         _audioSubscription != null ||
-        _captureOwner != 0;
+        _capturing;
     if (!hasSession && !hasResources) return Future<void>.value();
 
     final takeToken = _attempt;
@@ -192,12 +182,10 @@ extension _DictationTakeLifecycle on DictationCubit {
     _idle = null;
     if (idle != null && !idle.isCompleted) idle.complete();
 
-    final captureRelease = _releaseCapture(takeToken);
-    return _runCleanup(
-      audioSubscription: audioSubscription,
-      captureRelease: captureRelease,
-      lease: lease,
-    );
+    // The old take's recorder release runs through the shared gate; the exit
+    // itself never waits for the physical microphone.
+    unawaited(_recorder.abandon(takeToken));
+    return _runCleanup(audioSubscription: audioSubscription, lease: lease);
   }
 
   _TransportLease? _takeTransportLease() {
@@ -220,48 +208,12 @@ extension _DictationTakeLifecycle on DictationCubit {
     return lease;
   }
 
-  Future<void>? _releaseCapture(int token) {
-    if (_captureOwner != token) {
-      return _captureReleasing == token ? _captureReleased : null;
-    }
-    if (_captureReleasing == token) return _captureReleased;
-    _captureReleasing = token;
-    final release = Completer<void>();
-    _captureReleased = release.future;
-    unawaited(_runReleaseCapture(token, release));
-    return release.future;
-  }
-
-  Future<void> _runReleaseCapture(int token, Completer<void> release) async {
-    try {
-      final opening = _captureOpening;
-      if (opening != null && !opening.isCompleted) {
-        await opening.future.timeout(_cleanupTimeout, onTimeout: () {});
-      }
-      final newerTake = _attempt != token && state.isActive;
-      if (!newerTake && _captureOwner == token) {
-        try {
-          await _capture.stop().timeout(_cleanupTimeout, onTimeout: () {});
-        } on Object {
-          // Recorder may already be gone; release never blocks the session.
-        }
-      }
-    } finally {
-      if (_captureReleasing == token) _captureReleasing = 0;
-      if (_captureOwner == token) _captureOwner = 0;
-      if (!release.isCompleted) release.complete();
-    }
-  }
-
   Future<void> _runCleanup({
     required StreamSubscription<List<int>>? audioSubscription,
-    required Future<void>? captureRelease,
     required _TransportLease? lease,
   }) async {
     await Future.wait<void>([
       _cancelAudioSubscription(audioSubscription),
-      if (captureRelease != null)
-        captureRelease.timeout(_cleanupTimeout, onTimeout: () {}),
       if (lease != null) _finishTransportLease(lease),
     ]);
   }

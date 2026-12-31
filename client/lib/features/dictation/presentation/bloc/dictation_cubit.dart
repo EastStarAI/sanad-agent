@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_audio_capture.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_identity.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_recorder_gate.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -27,14 +28,16 @@ class DictationCubit extends Cubit<DictationState> {
     DateTime Function()? now,
     Future<void> Function(Duration)? delay,
     Duration preReadyStopTimeout = DictationCubit.preReadyStopTimeout,
+    Duration openingTimeout = DictationCubit.openingTimeout,
     Duration cleanupTimeout = DictationCubit.cleanupTimeout,
     Duration drainTimeout = DictationCubit.drainTimeout,
   })  : _resolver = resolver,
-        _capture = capture,
+        _recorder = DictationRecorderGate(capture),
         _sessionIdFactory = sessionIdFactory ?? DictationIdentity.next,
         _now = now ?? DateTime.now,
         _delay = delay ?? _defaultDelay,
         _preReadyStopTimeout = preReadyStopTimeout,
+        _openingTimeout = openingTimeout,
         _cleanupTimeout = cleanupTimeout,
         _drainTimeout = drainTimeout,
         super(DictationState(previewPolicy: previewPolicy));
@@ -59,19 +62,26 @@ class DictationCubit extends Cubit<DictationState> {
   /// the Client ends the wait.
   static const Duration preReadyStopTimeout = Duration(seconds: 75);
 
-  /// Bound for one cleanup step (recorder stop, socket close, subscription
-  /// cancel) so an unanswered resource cannot hold the session state.
+  /// Limit for the present take to open its microphone. The physical opening
+  /// continues through the recorder gate after this ends the take, so a late
+  /// permission grant still stops the recorder before any newer take opens.
+  static const Duration openingTimeout = Duration(seconds: 2);
+
+  /// Bound for one cleanup step (socket close, subscription cancel) so an
+  /// unanswered resource cannot hold the session state. The recorder itself is
+  /// never bounded: its gate waits for the platform operation to finish.
   static const Duration cleanupTimeout = Duration(seconds: 2);
 
   /// Bound for the recorder drain before the daemon receives `stop`.
   static const Duration drainTimeout = Duration(milliseconds: 800);
 
   final Duration _preReadyStopTimeout;
+  final Duration _openingTimeout;
   final Duration _cleanupTimeout;
   final Duration _drainTimeout;
 
   final DictationResolver _resolver;
-  final DictationCapture _capture;
+  final DictationRecorderGate _recorder;
   final String Function() _sessionIdFactory;
 
   /// The Client's own clock, so a projection's age is testable.
@@ -134,13 +144,6 @@ class DictationCubit extends Cubit<DictationState> {
 
   /// Invalidates an in-flight `start` when the session is reset or cancelled.
   int _attempt = 0;
-
-  /// Shared recorder handoff: the take token that owns the microphone, the
-  /// release future a newer take waits on, and the in-flight opening step.
-  int _captureOwner = 0;
-  int _captureReleasing = 0;
-  Future<void>? _captureReleased;
-  Completer<void>? _captureOpening;
 
   /// Transport/event generations so cleanup of an old take never closes or
   /// listens to a transport a newer take has already claimed.
@@ -278,9 +281,9 @@ class DictationCubit extends Cubit<DictationState> {
 
   /// Stops capture, asks the daemon to drain, and keeps the finalized text.
   ///
-  /// Order matters: the recorder is stopped *first* and its stream is allowed
-  /// to close, so the frames the user just spoke still reach the daemon before
-  /// the stop command tells it to decode.
+  /// The red Stop settles the state synchronously as finalizing; the physical
+  /// recorder stop and the daemon drain run behind that state, so an unanswered
+  /// platform stop can never hold the composer or its send wait.
   Future<void> stop() async {
     if (!state.isActive) return;
     final attempt = _attempt;
@@ -296,20 +299,14 @@ class DictationCubit extends Cubit<DictationState> {
       _armPreReadyStopTimer(attempt);
     }
     _capturing = false;
-    if (_captureOpening != null && !_captureOpening!.isCompleted) {
-      // Recorder still opening: stopping before start resolves is a no-op; the
-      // start continuation stops it as soon as it opens. Keep this bounded.
-      try {
-        await _capture.stop().timeout(_cleanupTimeout, onTimeout: () {});
-      } on Object {
-        // Nothing to stop yet.
-      }
-    } else {
-      final release = _releaseCapture(attempt);
-      if (release != null) {
-        await release.timeout(_cleanupTimeout, onTimeout: () {});
-      }
-    }
+    unawaited(_finishStop(attempt, readyAtEntry));
+  }
+
+  /// Order matters: the recorder is stopped *first* and its stream is allowed
+  /// to close, so the frames the user just spoke still reach the daemon before
+  /// the stop command tells it to decode.
+  Future<void> _finishStop(int attempt, bool readyAtEntry) async {
+    await _recorder.stop();
     if (attempt != _attempt) return;
     final drained = _audioSubscription != null ? _captureDrained : null;
     if (drained != null && !drained.isCompleted) {
@@ -910,7 +907,6 @@ class DictationCubit extends Cubit<DictationState> {
 
   @override
   Future<void> close() async {
-    final takeToken = _attempt;
     _attempt++;
     _stopTimer?.cancel();
     _stopTimer = null;
@@ -925,17 +921,10 @@ class DictationCubit extends Cubit<DictationState> {
     _audioSubscription = null;
     _captureDrained = null;
     final lease = _takeTransportLease();
-    final captureRelease = _releaseCapture(takeToken);
-    await _runCleanup(
-      audioSubscription: audioSubscription,
-      captureRelease: captureRelease,
-      lease: lease,
-    );
-    try {
-      await _capture.dispose().timeout(_cleanupTimeout, onTimeout: () {});
-    } on Object {
-      // Already disposed.
-    }
+    await _runCleanup(audioSubscription: audioSubscription, lease: lease);
+    // Disposal queues behind any platform operation still in flight; closing
+    // the cubit must not wait forever on a recorder that never answers.
+    unawaited(_recorder.dispose());
     if (!_lifecycle.isClosed) await _lifecycle.close();
     return super.close();
   }

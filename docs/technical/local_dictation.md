@@ -146,19 +146,29 @@ Every session exit settles the state before cleanup. `DictationCubit.abort()` is
 synchronous and keeps the composer text: it bumps the take token, cancels the
 stop timer, clears session flags, emits idle (`discardText: false`, `level: 0`,
 `awaitingSend: false`, no error), resolves `stopAndWait`/`sendWhenSettled` as
-not-sent, and runs bounded cleanup behind the call (cancel/close transport,
-cancel audio subscription, stop the recorder). `cancel()` is the same exit with
-`discardText: true`; red Stop keeps its wait for the last words and its 75 s
-pre-ready / 240 s stop bounds, with each recorder/socket step bounded by
-`cleanupTimeout` (2 s) and the recorder drain by `drainTimeout` (800 ms).
+not-sent, and runs cleanup behind the call (cancel/close transport, cancel audio
+subscription); recorder release is queued through the recorder gate and never
+waits the state. `cancel()` is the same exit with `discardText: true`; red Stop
+emits `finalizing` synchronously and returns, keeping its wait for the last words
+and its 75 s pre-ready / 240 s stop bounds. Its physical stop, recorder drain
+(`drainTimeout`, 800 ms), and daemon `stop` run behind that state; socket close
+and subscription cancellation remain bounded by `cleanupTimeout` (2 s).
 
 The take token invalidates late answers of an old take: daemon events, stop
 timers, resolver/transport replies, and recorder callbacks check the token (or
 transport/event generation) and never emit, reset, or close a newer take. One
-recorder is shared across takes: a new press waits for the previous take's
-release (bounded) before opening capture, and old cleanup skips stopping the
-recorder while a newer take is active, so an abort while the recorder is still
-opening or closing does not stop the next take.
+recorder is shared across takes and owned by `DictationRecorderGate`
+(`client/lib/features/dictation/domain/dictation_recorder_gate.dart`). The gate
+serializes every open, stop,
+and dispose through their real platform completion; a timed-out UI wait never
+marks a physical operation finished. An abandoned opening stops the recorder as
+soon as it resolves and before the newest present take may open; a take
+abandoned while waiting never opens. The present take's opening is limited by
+`openingTimeout` (2 s): past it the take ends idle with `microphone_error`,
+never shows `listening`, never sends Agent `start`, and the gate still stops the
+recorder when the opening finally resolves. A stop requested while opening is
+queued after the open, so its flushed frames are kept and the recorder really
+stops before the next take opens.
 
 ## Batch and streaming
 
