@@ -52,7 +52,6 @@ class ModelsDevService {
     'gemini': 'google',
     'google': 'google',
     'xai': 'xai',
-    'xai-oauth': 'xai',
     'xiaomi': 'xiaomi',
     'nvidia': 'nvidia',
     'groq': 'groq',

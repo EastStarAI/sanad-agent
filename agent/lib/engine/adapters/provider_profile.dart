@@ -19,6 +19,12 @@ class ProviderProfile {
   final String displayName;
   final String description;
   final String? defaultBaseUrl;
+
+  /// Addresses this template used before a correction (card 1209), accepted
+  /// only as a full address (host and path equal) by [baseUrlMatches].
+  /// Declared only where a corrected template must still recognize rows
+  /// stored under its old address: opencode-go, kimi and xai.
+  final List<String> legacyBaseUrls;
   final String? envApiKeyName;
   final String? envModelName;
   final String? envBaseUrlName;
@@ -91,6 +97,7 @@ class ProviderProfile {
     this.displayName = '',
     this.description = '',
     this.defaultBaseUrl,
+    this.legacyBaseUrls = const [],
     this.envApiKeyName,
     this.envModelName,
     this.envBaseUrlName,
@@ -124,6 +131,34 @@ class ProviderProfile {
       ),
   ];
 
+  /// Whether [candidate] is this template's address. The current default
+  /// uses the original either-direction prefix rule unchanged (empty
+  /// candidate included, exactly as before card 1209); a legacy
+  /// pre-correction address matches only as a full address — host and path
+  /// equal, never by prefix — so an old stored row is recognized without
+  /// claiming sibling paths or making a second provider current.
+  bool baseUrlMatches(String? candidate) {
+    if (candidate == null) return false;
+    final current = defaultBaseUrl;
+    if (current != null &&
+        (candidate.startsWith(current) || current.startsWith(candidate))) {
+      return true;
+    }
+    return legacyBaseUrls.any((u) => _sameHostAndPath(candidate, u));
+  }
+
+  static bool _sameHostAndPath(String a, String b) {
+    final ua = Uri.tryParse(a.trim());
+    final ub = Uri.tryParse(b.trim());
+    if (ua == null || ub == null) return false;
+    String path(Uri u) =>
+        u.path.endsWith('/') && u.path.length > 1
+            ? u.path.substring(0, u.path.length - 1)
+            : u.path;
+    return ua.host.toLowerCase() == ub.host.toLowerCase() &&
+        path(ua) == path(ub);
+  }
+
   /// This template re-pointed at one model's catalog-declared wire (Task 120).
   /// Identity, auth and headers are unchanged; the thinking policy derives
   /// from the new [apiMode] and the copy never re-resolves a catalog wire.
@@ -136,6 +171,7 @@ class ProviderProfile {
     displayName: displayName,
     description: description,
     defaultBaseUrl: baseUrl,
+    legacyBaseUrls: legacyBaseUrls,
     envApiKeyName: envApiKeyName,
     envModelName: envModelName,
     envBaseUrlName: envBaseUrlName,
@@ -223,6 +259,7 @@ class ProviderProfile {
     'display_name': displayName,
     'description': description,
     if (defaultBaseUrl != null) 'default_base_url': defaultBaseUrl,
+    if (legacyBaseUrls.isNotEmpty) 'legacy_base_urls': legacyBaseUrls,
     if (envApiKeyName != null) 'key_env': envApiKeyName,
     if (envModelName != null) 'env_model_name': envModelName,
     if (envBaseUrlName != null) 'env_base_url_name': envBaseUrlName,

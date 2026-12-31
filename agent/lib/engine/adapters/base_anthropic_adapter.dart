@@ -18,6 +18,7 @@ import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import 'anthropic/anthropic_model_options.dart';
 import 'provider_profile.dart';
+import 'provider_registry.dart';
 import 'llm_http_exception.dart';
 import '../../core/provider_thinking/anthropic_thinking_wire_codec.dart';
 import 'llm_request_options.dart';
@@ -178,9 +179,12 @@ class BaseAnthropicAdapter
     if (selected.isNotEmpty) {
       merged.add(selected);
     }
+    // No hard-coded pair: a profile without fallbacks borrows the registry's
+    // anthropic template list (card 1209).
     final configuredFallbacks = profile.fallbackModels.isNotEmpty
         ? profile.fallbackModels
-        : ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'];
+        : ProviderRegistry.findByNameOrAlias('anthropic')?.fallbackModels ??
+              const <String>[];
     for (final model in configuredFallbacks) {
       final normalized = ProviderModelId.normalize(
         templateId: profile.name,

@@ -34,6 +34,13 @@ class ProviderSetupManager {
     if (active.isNotEmpty && profileName != null) {
       return active == profileName.toLowerCase();
     }
+    // Legacy pre-correction addresses still count as this template (1209).
+    if (profileName != null) {
+      final profile = ProviderRegistry.findByNameOrAlias(profileName);
+      if (profile != null) {
+        return profile.baseUrlMatches(existingEnv['LLM_BASE_URL'] ?? '');
+      }
+    }
     if (defaultBaseUrl != null) {
       final currentBaseUrl = existingEnv['LLM_BASE_URL'] ?? '';
       return currentBaseUrl.startsWith(defaultBaseUrl) ||
@@ -99,8 +106,14 @@ class ProviderSetupManager {
     String? profileName,
     ProviderProfile? profile,
   ) async {
-    String llmBaseUrl = 'https://api.openai.com/v1';
-    String llmModel = 'gpt-4o';
+    String llmBaseUrl =
+        ProviderRegistry.findByNameOrAlias('openai')?.defaultBaseUrl ??
+        'https://api.openai.com/v1';
+    String llmModel =
+        ProviderRegistry.findByNameOrAlias(
+          'openai',
+        )?.fallbackModels.firstOrNull ??
+        '';
     String llmApiKey = '';
 
     if (profileName == null) {
@@ -112,8 +125,8 @@ class ProviderSetupManager {
       );
 
       llmBaseUrl = promptValue(
-        'Enter custom API Base URL (e.g., http://localhost:8080/v1)',
-        'http://localhost:8080/v1',
+        'Enter custom API Base URL (e.g., http://localhost:9931/v1)',
+        'http://localhost:9931/v1',
         existingVal: isCustom ? existingEnv['LLM_BASE_URL'] : null,
       );
 
@@ -162,25 +175,10 @@ class ProviderSetupManager {
         }
       }
 
+      final codexDefault = profile?.fallbackModels.firstOrNull ?? '';
       llmModel = await promptModelSelection(
         profile!,
-        activeModelForProvider('openai-codex', 'gpt-4o') ?? 'gpt-4o',
-        llmBaseUrl: llmBaseUrl,
-        llmApiKey: llmApiKey,
-      );
-    } else if (profileName == 'xai-oauth') {
-      // ── Grok Subscription ──
-      llmBaseUrl = 'https://x.com/i/api/v1/grok';
-      print('\n--- Grok Subscription Setup ---');
-      llmApiKey = promptKey(
-        'Grok session token (auth_token cookie)',
-        envApiKeyName: 'GROK_SESSION_TOKEN',
-        profileName: 'xai-oauth',
-        defaultBaseUrl: llmBaseUrl,
-      );
-      llmModel = await promptModelSelection(
-        profile!,
-        activeModelForProvider('xai-oauth', 'grok-2') ?? 'grok-2',
+        activeModelForProvider('openai-codex', codexDefault) ?? codexDefault,
         llmBaseUrl: llmBaseUrl,
         llmApiKey: llmApiKey,
       );
@@ -216,9 +214,9 @@ class ProviderSetupManager {
         llmApiKey = '';
       }
 
-      final fallbackModel = profile.fallbackModels.isNotEmpty
-          ? profile.fallbackModels.first
-          : 'gpt-4o';
+      // Empty for no-fixed-model templates (lm-studio, llama-cpp): the
+      // prompt falls back to the server's list or a manual entry.
+      final fallbackModel = profile.fallbackModels.firstOrNull ?? '';
       final currentModel =
           activeModelForProvider(profileName, fallbackModel) ?? fallbackModel;
 

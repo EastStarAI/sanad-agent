@@ -104,6 +104,39 @@ void main() {
     );
   });
 
+  test('manual model prompt re-asks on empty input instead of gpt-4o', () {
+    final inputs = <String?>['', '   ', 'my/model-1'];
+    var index = 0;
+    expect(promptForModelId(() => inputs[index++]), 'my/model-1');
+    expect(index, 3);
+  });
+
+  test('manual model prompt cancels on EOF, never a hard-coded id', () {
+    expect(promptForModelId(() => null), isNull);
+    final inputs = <String?>['', null];
+    var index = 0;
+    expect(promptForModelId(() => inputs[index++]), isNull);
+  });
+
+  test('piped template choice requires an explicit number (repair round 1)', () {
+    // Empty answers ask again; there is no default selection.
+    final blanks = <String?>['', '   ', '3'];
+    var blankIndex = 0;
+    expect(promptForTemplateIndex(5, () => blanks[blankIndex++]), 2);
+    expect(blankIndex, 3);
+
+    // EOF cancels.
+    expect(promptForTemplateIndex(5, () => null), isNull);
+    final eofAfterBlank = <String?>['', null];
+    var eofIndex = 0;
+    expect(promptForTemplateIndex(5, () => eofAfterBlank[eofIndex++]), isNull);
+
+    // Out-of-range asks again, then accepts.
+    final invalid = <String?>['99', '1'];
+    var invalidIndex = 0;
+    expect(promptForTemplateIndex(5, () => invalid[invalidIndex++]), 0);
+  });
+
   test('CLI setup offers and recommends only chat choices', () {
     final mixed = [
       ModelOption(

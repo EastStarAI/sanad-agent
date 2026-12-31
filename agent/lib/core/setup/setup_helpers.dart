@@ -235,11 +235,18 @@ Future<String> promptModelSelection(
 }) async {
   var models = profile.fallbackModels;
 
-  // 1. If Ollama, automatically fetch the local tags silently in the background
-  if (profile.name == 'ollama' && llmBaseUrl != null) {
-    stdout.write('\n🔍 Fetching active local models from Ollama...');
+  // 1. Local engines (Ollama, LM Studio, llama.cpp) have no fixed model:
+  // fetch the server's own list silently in the background.
+  final isLocalEngine =
+      profile.name == 'ollama' ||
+      profile.name == 'lm-studio' ||
+      profile.name == 'llama-cpp';
+  if (isLocalEngine && llmBaseUrl != null) {
+    stdout.write(
+      '\n🔍 Fetching active local models from ${profile.displayName}...',
+    );
     final localModels = await fetchModelsFromApi(
-      provider: 'ollama',
+      provider: profile.name,
       llmBaseUrl: llmBaseUrl,
       llmApiKey: '',
       clientOverride: clientOverride,
@@ -261,8 +268,7 @@ Future<String> promptModelSelection(
   // 2. Build selection options list
   final options = [
     ...models.map((m) => '$m${m == defaultModel ? " (Recommended)" : ""}'),
-    if (profile.name != 'ollama' && profile.name != 'xai-oauth')
-      '🔍 Fetch all available models from API',
+    if (!isLocalEngine) '🔍 Fetch all available models from API',
     'Custom model name (type manually)',
   ];
 
@@ -276,10 +282,7 @@ Future<String> promptModelSelection(
     return models[selectedIdx];
   }
 
-  final isFetchOption =
-      profile.name != 'ollama' &&
-      profile.name != 'xai-oauth' &&
-      selectedIdx == models.length;
+  final isFetchOption = !isLocalEngine && selectedIdx == models.length;
 
   if (isFetchOption) {
     if (llmBaseUrl == null || llmApiKey == null || llmApiKey.isEmpty) {
@@ -352,9 +355,6 @@ Future<bool> testProviderConnection({
     } else if (provider == 'openai-codex') {
       getHeaders['Authorization'] = 'Bearer $llmApiKey';
       metadataUrls.add(Uri.parse('$llmBaseUrl/models?client_version=1.0.0'));
-    } else if (provider == 'xai-oauth') {
-      getHeaders['Authorization'] = 'Bearer $llmApiKey';
-      metadataUrls.add(Uri.parse('$llmBaseUrl/models'));
     } else if (provider == 'ollama') {
       metadataUrls.add(Uri.parse('$llmBaseUrl/api/tags'));
       metadataUrls.add(Uri.parse('$llmBaseUrl/v1/models'));
@@ -429,16 +429,6 @@ Future<bool> testProviderConnection({
       // We rely heavily on the metadata probe above to validate the connection.
       // If we reach here, we'll try a generic fallback without the /v1/chat/completions suffix.
       fallbackUrl = Uri.parse('$llmBaseUrl/chat/completions');
-      postHeaders['Authorization'] = 'Bearer $llmApiKey';
-      body = {
-        'model': llmModel,
-        'messages': [
-          {'role': 'user', 'content': 'ping'},
-        ],
-        'max_tokens': 1,
-      };
-    } else if (provider == 'xai-oauth') {
-      fallbackUrl = Uri.parse('$llmBaseUrl/v1/chat/completions');
       postHeaders['Authorization'] = 'Bearer $llmApiKey';
       body = {
         'model': llmModel,
