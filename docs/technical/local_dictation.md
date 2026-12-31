@@ -873,10 +873,11 @@ commands on both channels (local text frame, hosted `dictation` op):
 
 A take is decided by **one snapshot**: at `start` the daemon reads the stored
 source once, resolves that snapshot's target, compares the caller's named
-source against the same snapshot, and runs that exact target to the end of
-the take. A switch landing after the read — even while the authorised engine
-is starting — never reroutes the audio, and no second read decides the
-engine.
+source against the same snapshot, checks that target's readiness, and runs it
+to the end of the take. A stale start carries the snapshot's source even if the
+new source is not ready to dictate. A switch landing after the read — even
+while the authorised engine is starting — never reroutes the audio, and no
+second read decides the engine.
 
 A cloud take starts only when the caller names the source it saw: `start`
 carries the additive optional fields `source` and `provider_id`. When the

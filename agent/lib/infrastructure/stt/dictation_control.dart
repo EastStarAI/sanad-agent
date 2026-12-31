@@ -96,6 +96,7 @@ class DictationControl {
   /// only the channel that pressed Download learned about the start, and every
   /// other open sheet stayed blank until it was reopened.
   final Map<Object, _InstallTarget> _channels = <Object, _InstallTarget>{};
+  final Set<Object> _sourceListeners = <Object>{};
 
   /// The channels currently observing the install in flight (progress + settle).
   final Map<Object, SttInstallLease> _observers = <Object, SttInstallLease>{};
@@ -112,8 +113,13 @@ class DictationControl {
 
   /// Attaches [channel] so a later source change can be broadcast to it even
   /// before it sends a control command.
-  void attachChannel(Object channel, DictationEmit emit) {
+  void attachChannel(
+    Object channel,
+    DictationEmit emit, {
+    required bool announceSource,
+  }) {
     _channelTarget(channel, emit);
+    if (announceSource) _sourceListeners.add(channel);
   }
 
   /// Stops sending install progress to [channel]; the install keeps running.
@@ -123,12 +129,15 @@ class DictationControl {
   void detachInstallChannel(Object channel) {
     _observers.remove(channel)?.detach();
     _channels.remove(channel);
+    _sourceListeners.remove(channel);
   }
 
   /// Explicit cancel command. It is the only thing that stops an install.
   void cancelInstall() {
     if (!_installs.isRunning) return;
-    _logger.info('dictation model install cancelled: model=${_installs.modelId}');
+    _logger.info(
+      'dictation model install cancelled: model=${_installs.modelId}',
+    );
     _installs.cancel();
   }
 
@@ -365,18 +374,15 @@ class DictationControl {
   /// other's acknowledgement through the shared channel target — then
   /// broadcasts the same snapshot to every other attached channel.
   ///
-  /// The initiating channel is excluded from the broadcast: it already has
-  /// its answer. On the hosted relay every origin shares one channel key,
-  /// so no hosted origin is broadcast to here (origin-only delivery); a
-  /// hosted Client converges on its next ask or its refused `start`, which
-  /// carries the current source. Local channels still converge at once.
+  /// Only other local channels receive the broadcast. Hosted operation
+  /// emitters are bound to a request, not subscriptions to source changes.
   void _answerAndBroadcast(DictationEmit emit, Object channel) {
     final payload = _service.statusPayload();
     emit('stt_status', payload);
-    for (final entry in _channels.entries.toList(growable: false)) {
-      if (identical(entry.key, channel)) continue;
+    for (final listener in _sourceListeners.toList(growable: false)) {
+      if (identical(listener, channel)) continue;
       try {
-        entry.value.emit('stt_status', payload);
+        _channels[listener]?.emit('stt_status', payload);
       } on Object {
         // A channel that died since the command has nothing left to receive.
       }

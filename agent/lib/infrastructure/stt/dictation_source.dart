@@ -164,7 +164,11 @@ class DictationSourceStore {
   /// Returns this Home to the internal model.
   Future<void> clear() async {
     final file = File(path);
-    if (file.existsSync()) await file.delete();
+    try {
+      if (file.existsSync()) await file.delete();
+    } on PathNotFoundException {
+      // Another switch to internal already removed the choice.
+    }
     final temp = File('$path.tmp');
     try {
       if (temp.existsSync()) await temp.delete();

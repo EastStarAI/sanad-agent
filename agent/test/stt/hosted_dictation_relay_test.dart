@@ -190,6 +190,31 @@ stt:
 
   group('hosted source selection answers', () {
     test(
+      'a local model switch does not reuse a hosted status request',
+      () async {
+        await chooseCloud();
+        final local = FakeDictationChannel();
+        final run = service.handleChannel(local);
+        addTearDown(() async {
+          await local.close();
+          await run;
+        });
+        await local.awaitEvent('stt_status');
+        await relay.handleCommand(
+          command(op: 'status', dictationId: 'dict-a'),
+          clientTag: 'client#a',
+        );
+        local.sendCommand(
+          DictationCommand.select,
+          modelId: defaultUsableSttEntry(SttEngineAvailability.build())!.id,
+        );
+        await until(() => local.eventsOf('stt_status').length == 2);
+        expect(service.transcriptionSourceChoice, isNull);
+        expect(statusEnvelopes(), hasLength(1));
+      },
+    );
+
+    test(
       'two overlapping switch-backs are each answered on their own request',
       () async {
         await chooseCloud();
@@ -212,7 +237,12 @@ stt:
         await Future.wait([first, second]);
 
         final answers = statusEnvelopes();
-        expect(answers, hasLength(2), reason: 'no request loses its answer');
+        expect(envelopes, hasLength(2), reason: 'one reply per request');
+        expect(answers, hasLength(2), reason: 'both switches succeed');
+        expect(
+          envelopes.map((entry) => (entry.$1['request_id'], entry.$2)),
+          unorderedEquals([('dict-a', 'client#a'), ('dict-b', 'client#b')]),
+        );
         expect(
           answers.map((e) => e['request_id']),
           unorderedEquals(['dict-a', 'dict-b']),

@@ -76,6 +76,21 @@ class _Transport implements CloudBatchTransport {
   }
 }
 
+class _SwitchAfterSnapshot extends DictationService {
+  _SwitchAfterSnapshot({required super.sanadHome, required this.switchSource})
+    : super(platformSupported: true, whisperRuntimeAvailable: () => true);
+
+  final void Function() switchSource;
+
+  @override
+  ({DictationSourceState state, DictationTarget? target})
+  snapshotDictationTarget() {
+    final snapshot = super.snapshotDictationTarget();
+    switchSource();
+    return snapshot;
+  }
+}
+
 void main() {
   late Directory home;
   late _Directory directory;
@@ -600,6 +615,71 @@ stt:
         await secondRun;
       },
     );
+
+    for (final payload in [
+      <String, dynamic>{},
+      {'source': 'cloud', 'provider_id': 'not-g1'},
+    ]) {
+      test(
+        'a switch after the snapshot cannot hide a mismatch: $payload',
+        () async {
+          Directory('${home.path}/manual-model').deleteSync(recursive: true);
+          final store = DictationSourceStore(sanadHome: home.path);
+          await store.write(
+            const DictationSourceChoice(
+              providerId: 'g1',
+              mode: CloudDictationMode.batch,
+              language: 'ar',
+            ),
+          );
+          final service = _SwitchAfterSnapshot(
+            sanadHome: home.path,
+            switchSource: () => File(store.path).deleteSync(),
+          );
+          final channel = FakeDictationChannel();
+          final run = service.handleChannel(channel);
+          addTearDown(() async {
+            await channel.close();
+            await run;
+          });
+          channel.sendCommand(DictationCommand.start, payload: payload);
+          final error = await channel.awaitEvent('dictation_error');
+          expect(error['code'], 'source_changed');
+          expect((error['source'] as Map)['provider_id'], 'g1');
+          expect(service.isBusy, isFalse);
+        },
+      );
+    }
+
+    test('readiness uses the authorised snapshot after a switch', () async {
+      Directory('${home.path}/manual-model').deleteSync(recursive: true);
+      final store = DictationSourceStore(sanadHome: home.path);
+      await store.write(
+        const DictationSourceChoice(
+          providerId: 'g1',
+          mode: CloudDictationMode.batch,
+          language: 'ar',
+        ),
+      );
+      final service = _SwitchAfterSnapshot(
+        sanadHome: home.path,
+        switchSource: () => File(store.path).deleteSync(),
+      );
+      final channel = FakeDictationChannel();
+      final run = service.handleChannel(channel);
+      addTearDown(() async {
+        await channel.close();
+        await run;
+      });
+      channel.sendCommand(
+        DictationCommand.start,
+        payload: const {'source': 'cloud', 'provider_id': 'g1'},
+      );
+      await channel.awaitEvent('dictation_ready');
+      expect(store.readState().isInternal, isTrue);
+      channel.sendCommand(DictationCommand.cancel);
+      await run;
+    });
 
     test(
       'a switch while the authorised internal engine starts does not move the take to the cloud',

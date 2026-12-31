@@ -200,7 +200,9 @@ class DictationService implements DictationControlHost {
   static bool _nativeTargetSupported() =>
       SttNativeTarget.tryCurrent()?.dictationSupported ?? false;
 
-  SttReadiness readiness() {
+  SttReadiness readiness({
+    ({DictationSourceState state, DictationTarget? target})? snapshot,
+  }) {
     if (_configError != null) {
       // The parser message can carry YAML line context and English prose; the
       // event carries the stable code only.
@@ -215,7 +217,7 @@ class DictationService implements DictationControlHost {
     }
     // A stored source that cannot be read or understood is its own refusal:
     // no engine (local or cloud) runs until the user chooses a source again.
-    final sourceState = transcriptionSourceState;
+    final sourceState = snapshot?.state ?? transcriptionSourceState;
     if (sourceState.isInvalid) {
       return SttReadiness.unavailable(
         sourceState.error!.code,
@@ -238,18 +240,19 @@ class DictationService implements DictationControlHost {
     // would load, and whether there is a model to load at all. Deriving them
     // from the same call is what keeps readiness and the session start from
     // disagreeing about a `stt.model_path` override or a half-installed entry.
-    SttModelFiles? files;
-    try {
-      files = _store.resolve(_settings, selectedModelId: selectedModelId);
-    } on Object {
-      files = null;
-    }
+    final files = snapshot == null
+        ? _resolveLocalFiles()
+        : snapshot.target?.files;
     final engine = files?.engine ?? selectedEntry?.engine;
     // A recorded packaged-runtime failure (or an in-flight retry) blocks a
     // complete but stale runtime from reporting ready: the files a previous
     // release installed still load beside the new executable.
-    if (_runtimeRetryInFlight || NativeRuntimeInstall.read(_nativeRoot) != null) {
-      return SttReadiness.unavailable(_nativeRuntimeReason(), isSupported: true);
+    if (_runtimeRetryInFlight ||
+        NativeRuntimeInstall.read(_nativeRoot) != null) {
+      return SttReadiness.unavailable(
+        _nativeRuntimeReason(),
+        isSupported: true,
+      );
     }
     // The runtime comes before the model: a missing engine makes every model
     // useless, and it is the reason with a build/download action behind it.
@@ -558,10 +561,18 @@ class DictationService implements DictationControlHost {
     } else if (choice != null) {
       target = DictationTarget.cloud(_cloudSource(choice));
     } else {
-      final files = _store.resolve(_settings, selectedModelId: selectedModelId);
+      final files = _resolveLocalFiles();
       target = files == null ? null : DictationTarget.local(files);
     }
     return (state: state, target: target);
+  }
+
+  SttModelFiles? _resolveLocalFiles() {
+    try {
+      return _store.resolve(_settings, selectedModelId: selectedModelId);
+    } on Object {
+      return null;
+    }
   }
 
   CloudTranscriptionSource _cloudSource(DictationSourceChoice choice) {

@@ -14,6 +14,7 @@ import 'package:logging/logging.dart';
 import 'dictation_audio_buffer.dart';
 import 'dictation_service.dart';
 import 'dictation_session.dart';
+import 'hosted_dictation_channel.dart';
 import 'stt_engine.dart';
 import 'stt_types.dart';
 
@@ -68,7 +69,11 @@ class DictationConnection {
   Future<void> run() async {
     // Attached from connect, so a source change made elsewhere is broadcast
     // here too — not only to channels that already sent a control command.
-    service.control.attachChannel(this, transport.send);
+    service.control.attachChannel(
+      this,
+      transport.send,
+      announceSource: transport is! HostedDictationChannel,
+    );
     transport.send('stt_status', service.statusPayload());
     _commands = transport.commands.listen((message) {
       unawaited(_handleCommand(message));
@@ -239,16 +244,6 @@ class DictationConnection {
     // it and its exact target runs to the end — a switch landing after this
     // read (even while the engine starts) never reroutes the audio.
     final snapshot = service.snapshotDictationTarget();
-    final readiness = service.readiness();
-    if (!readiness.isReady) {
-      transport.send('dictation_error', {
-        'code': 'unavailable',
-        'reason': readiness.reason ?? 'dictation unavailable',
-        'message': readiness.reason ?? 'dictation unavailable',
-      });
-      await _abandonStart();
-      return;
-    }
     // The caller names the source it saw (`source` + `provider_id` on
     // `start`). A cloud source with the field missing or different is
     // refused before any engine or lease exists: no capture is consumed and
@@ -262,13 +257,23 @@ class DictationConnection {
       source: message.transcriptionSource,
       providerId: message.transcriptionProviderId,
     );
-    if (!matches) {
+    if (!snapshot.state.isInvalid && !matches) {
       transport.send('dictation_error', {
         'code': 'source_changed',
         'message':
             'the transcription source changed; review the current source '
             'before pressing the microphone again',
         'source': service.transcriptionSourcePayloadFor(snapshot.state),
+      });
+      await _abandonStart();
+      return;
+    }
+    final readiness = service.readiness(snapshot: snapshot);
+    if (!readiness.isReady) {
+      transport.send('dictation_error', {
+        'code': 'unavailable',
+        'reason': readiness.reason ?? 'dictation unavailable',
+        'message': readiness.reason ?? 'dictation unavailable',
       });
       await _abandonStart();
       return;
