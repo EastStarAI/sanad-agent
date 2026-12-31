@@ -810,6 +810,7 @@ export async function watchCommand(options) {
   // gatherSec > 0 waits before the cycle for close events to arrive as one
   // batch; zero never enters the wait.
   const gatherMs = settings.gatherMs ?? 0;
+  const lingerNow = gatherMs > 0 ? clockNowMs : Date.now;
 
   const cursor = loadCursor(cursorPath);
   const runs = runDirs.map((runDir) => ({
@@ -1330,7 +1331,7 @@ export async function watchCommand(options) {
         if (at != null && (firstAt == null || at < firstAt)) firstAt = at;
       }
       if (firstAt == null) return null;
-      const deadlineMs = firstAt + gatherMs;
+      const deadlineMs = Math.min(firstAt + gatherMs, lingerDeadline ?? Infinity);
       // A board line on any external source (every level) ends the wait at once,
       // and the cycle runs with forceExternal so the comment joins this print.
       const external = externalHandles.some((handle) => handle.hasPending());
@@ -1431,7 +1432,7 @@ export async function watchCommand(options) {
         // streaming every later alert for the requested window instead of exiting
         // and leaving them unread until someone re-invokes it.
         if (lingerMs > 0) {
-          if (lingerDeadline == null) lingerDeadline = Date.now() + lingerMs;
+          if (lingerDeadline == null) lingerDeadline = lingerNow() + lingerMs;
           armDeadline();
         } else {
           await cycle({ forceExternal: true });
@@ -1443,7 +1444,7 @@ export async function watchCommand(options) {
         await cycle({ forceExternal: true });
         return;
       }
-      if (lingerDeadline != null && Date.now() >= lingerDeadline) {
+      if (lingerDeadline != null && lingerNow() >= lingerDeadline) {
         await cycle({ forceExternal: true });
         stop();
         return;

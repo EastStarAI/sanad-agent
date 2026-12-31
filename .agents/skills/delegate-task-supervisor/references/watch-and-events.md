@@ -38,7 +38,8 @@ look (read before the journal look) finds no task running, queued, or held in
 any watched run (an unreadable manifest keeps waiting). A trigger other than a
 task event (reminder, idle work, health, external line) prints as it always did
 and opens no wait, `--once --timeout-sec` re-arms instead of cutting the wait
-short, and `gatherSec` absent or `0` never looks at all. A crash between the
+short, and an armed `--linger-sec` deadline caps any gather wait. With
+`gatherSec` absent or `0`, the watch never makes the extra look. A crash between the
 printed line and the cursor write is not exactly-once: the cursor advances only
 after the flush, so that boundary replays the batch (at-least-once).
 

@@ -883,6 +883,43 @@ test('the last task ending closes the wait at once', async () => {
   }
 });
 
+test('gatherSec does not extend an armed five-second linger', async () => {
+  const fx = createFixture('delegate-watch-gather-linger-');
+  let handle;
+  try {
+    const runDir = writeRun(fx.root, {
+      tasks: {
+        'task-a': { status: 'completed' },
+        'task-b': { status: 'running' },
+        'task-c': { status: 'running' },
+      },
+      active: 2,
+      max: 3,
+    });
+    appendEvent(runDir, { seq: 1, taskId: 'task-a', from: 'running', to: 'completed', atMs: BASE_NOW_MS - 120_000 });
+    fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, gatherSec: 120 });
+
+    handle = startSupervisor(['watch', '--once', '--linger-sec', '5'], fx.env);
+    await waitFor(() => /^now: /m.test(handle.out()), 'the initial batch to print');
+    fx.advance(1_000);
+    appendEvent(runDir, { seq: 2, taskId: 'task-b', from: 'running', to: 'completed', atMs: BASE_NOW_MS + 1_000 });
+    setTaskStatus(runDir, 'task-b', 'completed');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
+    assert.doesNotMatch(handle.out(), /task-b {2}running -> completed/);
+    assert.equal(handle.child.exitCode, null);
+
+    fx.advance(4_000);
+    const closed = await closeWithin(handle, 3_000);
+    handle = null;
+    assert.equal(closed.status, 0, closed.stderr);
+    assert.deepEqual(closed.stdout.match(/^EVENTS .*$/gm), ['EVENTS 1  task-a', 'EVENTS 1  task-b']);
+    assert.match(closed.stdout, /task-b {2}running -> completed/);
+  } finally {
+    if (handle) await stop(handle);
+    fx.cleanup();
+  }
+});
+
 test('a signal while waiting loses nothing and the next watch prints the event once', async () => {
   const fx = createFixture('delegate-watch-gather-signal-');
   let handle;
