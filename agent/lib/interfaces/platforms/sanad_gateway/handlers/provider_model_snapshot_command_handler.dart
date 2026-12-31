@@ -34,7 +34,13 @@ class ProviderModelSnapshotCommandHandler {
 
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
-    final list = instances.findAll().map(_projectInstance).toList();
+    // Review 1281 point 5: declared-no-chat instances never enter the chat
+    // snapshot, so even an older Client cannot pick them as chat providers.
+    final list = instances
+        .findAll()
+        .where((instance) => instance.declaresChat)
+        .map(_projectInstance)
+        .toList();
     final defaultInstance = instances.findDefault();
     final recent = ProviderModelProjection.normalizeRecentSelections(
       recent: recentService.getRecentSelections(),

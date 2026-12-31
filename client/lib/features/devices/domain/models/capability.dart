@@ -36,6 +36,11 @@ class Capability {
   /// no model is installed yet: the first mic press installs one.
   final bool supportsDictation;
 
+  /// This Agent accepts the `selectTranscriptionSource` dictation command
+  /// (task 1277). Absent on older Agents: the Client shows no
+  /// transcription-source row and never sends the command.
+  final bool supportsDictationSourceSelection;
+
   /// Machine-readable reason when [supportsDictation] is false.
   final String? dictationUnavailableReason;
 
@@ -136,6 +141,7 @@ class Capability {
     this.supportsVoiceMessage = false,
     this.supportsVoiceCall = false,
     this.supportsDictation = false,
+    this.supportsDictationSourceSelection = false,
     this.dictationUnavailableReason,
     this.dictationRelayVersion,
     this.dictationRelayMaxFrameBytes = dictationRelayContractMaxFrameBytes,
@@ -210,6 +216,8 @@ class Capability {
       supportsVoiceMessage: _boolField(caps['supports_voice_message']),
       supportsVoiceCall: _boolField(caps['supports_voice_call']),
       supportsDictation: _boolField(caps['supports_dictation']),
+      supportsDictationSourceSelection:
+          caps['supports_dictation_source_selection'] == true,
       dictationUnavailableReason:
           _stringField(caps['dictation_unavailable_reason']),
       dictationRelayVersion: _parseDictationRelayVersion(
@@ -289,6 +297,8 @@ class Capability {
         other.supportsVoiceMessage == supportsVoiceMessage &&
         other.supportsVoiceCall == supportsVoiceCall &&
         other.supportsDictation == supportsDictation &&
+        other.supportsDictationSourceSelection ==
+            supportsDictationSourceSelection &&
         other.dictationUnavailableReason == dictationUnavailableReason &&
         other.dictationRelayVersion == dictationRelayVersion &&
         other.dictationRelayMaxFrameBytes == dictationRelayMaxFrameBytes &&
@@ -340,6 +350,7 @@ class Capability {
     supportsVoiceMessage,
     supportsVoiceCall,
     supportsDictation,
+    supportsDictationSourceSelection,
     dictationUnavailableReason,
     dictationRelayVersion,
     dictationRelayMaxFrameBytes,

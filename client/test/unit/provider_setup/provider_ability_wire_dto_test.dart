@@ -91,6 +91,30 @@ void main() {
       expect(dto.chatEnabled, isFalse);
     });
 
+    // Review 1281 point 5 (Client side): the Agent snapshot wire for a
+    // transcription-only instance declares no chat ability, so the chat
+    // picker must read it as chat-disabled (absent list still defaults true).
+    test('snapshot instance: transcription-only abilities read chat-disabled', () {
+      final dto = ModelCacheInstanceDto.fromJson(const {
+        'id': 'inst-dg',
+        'display_name': 'Deepgram',
+        'status': 'ready',
+        'models': [],
+        'abilities': [
+          {
+            'ability': 'transcription',
+            'enabled': true,
+            'default_model': null,
+            'is_default': false,
+            'executable': false,
+            'wire': 'streaming',
+          },
+        ],
+      });
+      expect(dto.supportsAbilities, isTrue);
+      expect(dto.chatEnabled, isFalse);
+    });
+
     test('template: declarations carry wire and executable flags', () {
       final dto = ProviderTemplateDto.fromJson(const {
         'name': 'opencode-go',

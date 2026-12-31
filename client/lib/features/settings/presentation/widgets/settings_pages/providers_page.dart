@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
@@ -174,11 +175,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
     );
     try {
       if (!mounted) return;
+      // Task 1277: the transcription row appears only when this Agent
+      // advertises selectTranscriptionSource; the send rides the existing
+      // dictation cubit for this device.
+      final dictation = context.read<DictationCubit>();
+      // Unregistered only in bare test harnesses; the app registers the
+      // store at startup. Absent advertisement reads as unsupported.
+      final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
+          ? getIt<DeviceCapabilitiesStore>().getForAgent(device.id).supportsDictationSourceSelection
+          : false;
       await showAddProviderSheet(
         context: context,
         cubit: cubit,
         deviceName: device.name,
         tasks: tasks,
+        supportsDictationSourceSelection: supportsSelection,
+        onUseTranscriptionSource: (providerId, mode) =>
+            dictation.selectTranscriptionSource(
+              device: device,
+              providerId: providerId,
+              mode: mode,
+            ),
       );
     } finally {
       await cubit.close();

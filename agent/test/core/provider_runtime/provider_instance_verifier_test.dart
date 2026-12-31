@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
@@ -781,6 +782,167 @@ void main() {
         ).isDefinitive,
         isFalse,
       );
+    });
+  });
+
+  // Task 1277: a transcription-only connection (Deepgram) has no chat model
+  // list to discover and no generation probe. One cheap authenticated GET
+  // proves the key; its outcome alone decides the connection state.
+  group('transcription-only connection check (1277)', () {
+    const plainKey = 'plain-test-credential-words';
+
+    Future<({HttpServer server, List<String> seen})> loopbackProjects({
+      required int status,
+      String? redirectTo,
+    }) async {
+      final seen = <String>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      unawaited(
+        server.listen((request) async {
+          seen.add('${request.method} ${request.uri.path}');
+          seen.add(request.headers.value('authorization') ?? '');
+          if (redirectTo != null) {
+            request.response.statusCode = 302;
+            request.response.headers.set('location', redirectTo);
+          } else {
+            request.response.statusCode = status;
+            request.response.write('{"projects":[]}');
+          }
+          await request.response.close();
+        }).asFuture<void>().catchError((_) {}),
+      );
+      return (server: server, seen: seen);
+    }
+
+    Future<void> createDeepgram(String baseUrl) async {
+      final instance = ProviderInstance(
+        id: 'inst-verify',
+        templateId: 'deepgram',
+        displayName: 'Deepgram',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.apiKey,
+        baseUrl: baseUrl,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      repo.createInstance(instance);
+      await credentials.applyApiKeyEdit(
+        'inst-verify',
+        action: 'replace',
+        newApiKey: plainKey,
+      );
+      // A chat adapter answering anything must never be consulted.
+      adapter = _ScriptedAdapter(
+        discoveryError: StateError('no chat discovery'),
+      );
+    }
+
+    test('an accepted key becomes ready without any chat model', () async {
+      final loop = await loopbackProjects(status: 200);
+      addTearDown(loop.server.close);
+      await createDeepgram('http://127.0.0.1:${loop.server.port}/v1');
+
+      final result = await buildVerifier().verify('inst-verify', probe: true);
+
+      expect(result.success, isTrue);
+      expect(result.modelsCount, 0);
+      expect(result.probeState, ProbeState.skipped);
+      expect(result.failure, isNull);
+      expect(status(), InstanceStatus.ready);
+      expect(adapter.generationCalls, 0);
+      expect(
+        loop.seen,
+        containsAll(<String>['GET /v1/projects', 'Token $plainKey']),
+      );
+    });
+
+    test('a refused key is a definitive needs_auth failure', () async {
+      final loop = await loopbackProjects(status: 401);
+      addTearDown(loop.server.close);
+      await createDeepgram('http://127.0.0.1:${loop.server.port}/v1');
+
+      final result = await buildVerifier().verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.kind, ProviderFailureCategory.invalidCredential);
+      expect(result.failure!.isDefinitive, isTrue);
+      expect(status(), InstanceStatus.needsAuth);
+    });
+
+    test('an unavailable endpoint does not move the status', () async {
+      final loop = await loopbackProjects(status: 503);
+      addTearDown(loop.server.close);
+      await createDeepgram('http://127.0.0.1:${loop.server.port}/v1');
+
+      final result = await buildVerifier().verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.kind, ProviderFailureCategory.serverError);
+      expect(result.failure!.isDefinitive, isFalse);
+      expect(status(), InstanceStatus.draft);
+    });
+
+    test('no network is a non-definitive network failure', () async {
+      final probe = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final deadPort = probe.port;
+      await probe.close();
+      await createDeepgram('http://127.0.0.1:$deadPort/v1');
+
+      final result = await buildVerifier().verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.kind, ProviderFailureCategory.network);
+      expect(result.failure!.isDefinitive, isFalse);
+      expect(status(), InstanceStatus.draft);
+    });
+
+    // Review 1281 point 1: the HTTP header validator throws a FormatException
+    // carrying the whole header value (key included). Neither the fine log
+    // nor the typed failure may ever contain the key text.
+    test('a malformed key never reaches the log or the typed failure', () async {
+      final loop = await loopbackProjects(status: 200);
+      addTearDown(loop.server.close);
+      await createDeepgram('http://127.0.0.1:${loop.server.port}/v1');
+      const malformedKey = 'leakcanary\u0001words';
+      await credentials.applyApiKeyEdit(
+        'inst-verify',
+        action: 'replace',
+        newApiKey: malformedKey,
+      );
+      final records = <String>[];
+      final previousLevel = Logger.root.level;
+      Logger.root.level = Level.FINE;
+      final sub = Logger.root.onRecord.listen((r) => records.add(r.message));
+      addTearDown(() async {
+        await sub.cancel();
+        Logger.root.level = previousLevel;
+      });
+
+      final result = await buildVerifier().verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(records.join('\n'), isNot(contains('leakcanary')));
+      expect(result.failure!.message, isNot(contains('leakcanary')));
+      expect(result.failure!.toMap().values.toString(), isNot(contains('leakcanary')));
+      expect(loop.seen, isEmpty);
+    });
+
+    test('a cross-origin redirect never carries the key onward', () async {
+      final other = await loopbackProjects(status: 200);
+      addTearDown(other.server.close);
+      final loop = await loopbackProjects(
+        status: 302,
+        redirectTo: 'http://127.0.0.1:${other.server.port}/v1/projects',
+      );
+      addTearDown(loop.server.close);
+      await createDeepgram('http://127.0.0.1:${loop.server.port}/v1');
+
+      final result = await buildVerifier().verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.isDefinitive, isFalse);
+      expect(other.seen, isEmpty);
+      expect(status(), InstanceStatus.draft);
     });
   });
 }

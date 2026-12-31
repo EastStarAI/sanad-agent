@@ -3218,6 +3218,7 @@
   "addProviderDoneNote": "Nothing changes unless you press.",
   "addProviderDoneNoteTranscription": "Nothing changes unless you press. Using it for transcription sends your voice to {name}.",
   "@addProviderDoneNoteTranscription": {"placeholders": {"name": {"type": "String"}}},
+  "addProviderStreamingTranscriptionSubtitle": "Transcription while you speak",
   "addProviderDone": "Done",
   "addProviderChatModelPicker": "Chat model",
   "addProviderUseTask": "Use",

@@ -405,6 +405,26 @@ class ProviderRegistry {
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
       abilities: [ProviderAbility.chat, ProviderAbility.transcription],
+      transcriptionWire: 'batch',
+    ),
+    // deepgram — task 1277 (card 807): transcription ONLY, streaming wire
+    // (746i binding `deepgram`). No chat protocol: this template never
+    // enters chat model lists, the chat default, fallback order, model
+    // discovery, or usage. Declared last, after Groq.
+    ProviderProfile(
+      name: 'deepgram',
+      displayName: 'Deepgram',
+      description: 'Deepgram speech-to-text (transcription while you speak)',
+      defaultBaseUrl: 'https://api.deepgram.com/v1',
+      envApiKeyName: 'DEEPGRAM_API_KEY',
+      authType: 'api_key',
+      apiMode: 'transcription_streaming',
+      docsUrl: 'https://console.deepgram.com/api-keys',
+      apiKeyRequirement: ApiKeyRequirement.required,
+      authMethods: [ProviderAuthMethod.apiKey],
+      supportsModelFetch: false,
+      abilities: [ProviderAbility.transcription],
+      transcriptionWire: 'streaming',
     ),
   ];
 

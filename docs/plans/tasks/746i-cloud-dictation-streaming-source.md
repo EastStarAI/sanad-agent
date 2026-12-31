@@ -71,6 +71,13 @@ Deepgram hosted Listen v1, checked 2026-12-31 (revision
   awaiting audio, 5 min elapsed and 9,600,000 bytes (300 × 16,000 × 2),
   independent of vendor quotas.
 
+- Cheap key check for the Add-provider connection (task 1277), checked
+  2026-12-31: [List projects](https://developers.deepgram.com/reference/manage/projects/list)
+  — `GET https://api.deepgram.com/v1/projects` with
+  `Authorization: Token <API key>` retrieves the projects associated with
+  the key; no audio is sent. A key is created at
+  `https://console.deepgram.com/api-keys` (reachable 2026-12-31).
+
 `SttEngine.ready` replays readiness; Sherpa partials reuse the zero-based
 segment index until a final advances it. 746h describes the source but its
 selector is not present on this base; model, language and credential come

@@ -134,6 +134,11 @@ void main() {
         final chat = profile.abilityDeclarations
             .where((d) => d.ability == ProviderAbility.chat)
             .toList();
+        // Task 1277: Deepgram is the one transcription-only template.
+        if (profile.name == 'deepgram') {
+          expect(chat, isEmpty, reason: profile.name);
+          continue;
+        }
         expect(chat, hasLength(1), reason: profile.name);
         expect(chat.single.wire, profile.apiMode, reason: profile.name);
       }
