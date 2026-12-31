@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
@@ -744,6 +745,16 @@ void main() {
       await _frames(tester);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+      // The deep link preselects Groq: its key step is already open, not the
+      // template picker.
+      expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('add_provider_sheet')),
+          matching: find.text('Groq'),
+        ),
+        findsWidgets,
+      );
     });
 
     testWidgets('with-your-key section at 360 in English', (tester) async {
@@ -842,6 +853,175 @@ void main() {
           matching: find.text(l10n.modelsTranscriptionChooseSource),
         ),
         findsOneWidget,
+      );
+    });
+
+    testWidgets('a local source broadcast reaches the open page row, the sheet and the next press', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      final pending = dictation.cubit.refreshStatus(modelsPageDevice);
+      await tester.pump();
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await tester.pump();
+      await pending;
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+          matching: find.text('Groq'),
+        ),
+        findsNothing,
+      );
+
+      // Another client chose Groq: the push lands while the page is open.
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+          matching: find.text('Groq'),
+        ),
+        findsOneWidget,
+      );
+
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+      expect(find.textContaining(_l10n(tester).modelsChangeUsedNow), findsWidgets);
+
+      // Dismissing without saving keeps the row on the broadcast source.
+      Navigator.of(
+        tester.element(find.byKey(ModelsChangeKeys.transcriptionSheet)),
+      ).pop(false);
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+          matching: find.text('Groq'),
+        ),
+        findsOneWidget,
+      );
+
+      dictation.transport.commands.clear();
+      dictation.transport.commandPayloads.clear();
+      await dictation.cubit.start(modelsPageDevice);
+      final index = dictation.transport.commands.indexOf('start');
+      expect(dictation.transport.commandPayloads[index], {
+        'source': 'cloud',
+        'provider_id': 'groq-1',
+      });
+    });
+
+    testWidgets('a hosted refresh answer reaches the page row behind the sheet', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      // No push crosses a hosted transport: the sheet's own ask is the first
+      // answer this client sees since the other client chose Groq.
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+      expect(find.textContaining(_l10n(tester).modelsChangeUsedNow), findsWidgets);
+
+      Navigator.of(
+        tester.element(find.byKey(ModelsChangeKeys.transcriptionSheet)),
+      ).pop(false);
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+          matching: find.text('Groq'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('switching the inspected device closes the pending sheet', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
+      await tester.pump();
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+
+      // The inspected device switches to B while A's save is outstanding;
+      // B answers its own status ask. A's sheet must already be closed and
+      // must not take B's (or a late A) answer.
+      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
+      final switched = dictation.cubit.refreshStatus(other);
+      await tester.pump();
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await tester.pump();
+      await switched;
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      dictation.transport.controller.add({
+        'event': 'dictation_error',
+        'code': 'quota_exceeded',
+      });
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+    });
+
+    testWidgets('losing the transport while pending shows the usual error', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
+      await tester.pump();
+      final selects = dictation.transport.commands
+          .where((c) => c == 'selectTranscriptionSource')
+          .length;
+
+      // The transport drops: the next answer lands on a closed transport.
+      dictation.transport.isOpenNow = false;
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      expect(
+        find.text(_l10n(tester).dictationUnavailable),
+        findsWidgets,
+        reason: 'the lost transport ends the wait with the usual sheet error',
+      );
+      // The pending save is over: tapping the row sends the choice again.
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
+      await _frames(tester);
+      expect(
+        dictation.transport.commands
+            .where((c) => c == 'selectTranscriptionSource')
+            .length,
+        selects + 1,
       );
     });
   });

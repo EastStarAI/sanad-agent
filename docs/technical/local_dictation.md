@@ -911,9 +911,18 @@ in `source` — before any engine or lease exists, so no capture is consumed
 and no audio is sent. An `internal` source without the fields starts as
 before, so older Clients keep working and can never start a cloud take
 unaware. There is no fallback to another source, ever. The Client page
-(card 801) shows `source.provider_name` + `source.place` + `source.mode` +
-`source.language` in the transcription task row before the press and sends
-those two fields on `start`.
+(card 801) transcription task row shows the provider name for a cloud
+source (the local model for an internal one, and a choose-a-source prompt
+when the stored choice is invalid or its connection vanished), all read
+from the one device-scoped projection the press itself reads: a press
+names only a source that projection already showed before the press, so a
+cloud source learned during that press is published and announced but
+starts only on the next press, while a change to a local model starts at
+once. The Agent marks a provider's transcription ability `executable` on
+the wire exactly when this build binds a cloud transcription source for
+its template (the bound list in `cloud_transcription_bindings.dart` is the
+one owner), and the Client reads that value instead of deriving
+eligibility itself.
 
 The Client side of that contract: `stt_status.source` is parsed into
 `DictationTranscriptionSource` on the dictation model projection, and a

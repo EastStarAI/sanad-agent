@@ -238,6 +238,9 @@ class DictationCubit extends Cubit<DictationState> {
     _pendingAudio.clear();
     _pendingAudioBytes = 0;
     _resetLevel();
+    // Pin the source this press may name before any await: a broadcast that
+    // lands while capture or the transport comes up must not reach the wire.
+    final pressSource = state.model.source;
     final attempt = ++_attempt;
     emit(
       state.copyWith(
@@ -265,14 +268,13 @@ class DictationCubit extends Cubit<DictationState> {
         await _reset(clearText: true, errorCode: state.errorCode ?? 'connect_failed');
         return;
       }
-      // Name the source this Client last saw, so a source another device
+      // Name the source pinned at the press, so a source another device
       // changed since is refused (`source_changed`) instead of recording to
       // a provider the user never chose. An older Agent gets no new field.
-      final seenSource = state.model.source;
       transport.sendCommand(
         'start',
-        seenSource != null && sourceSelectionSupportedFor(device.id)
-            ? seenSource.startFields
+        pressSource != null && sourceSelectionSupportedFor(device.id)
+            ? pressSource.startFields
             : const {},
       );
       _sessionCommandSent = true;

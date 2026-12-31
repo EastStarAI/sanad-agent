@@ -21,6 +21,14 @@ class _Transport implements DictationTransport {
   final StreamController<Map<String, dynamic>> eventsController =
       StreamController<Map<String, dynamic>>.broadcast();
   final List<String> commands = <String>[];
+  final List<Map<String, dynamic>> payloads = <Map<String, dynamic>>[];
+
+  Map<String, dynamic>? payloadFor(String event) {
+    for (var i = commands.length - 1; i >= 0; i--) {
+      if (commands[i] == event) return payloads[i];
+    }
+    return null;
+  }
 
   @override
   Stream<Map<String, dynamic>> get events => eventsController.stream;
@@ -29,8 +37,10 @@ class _Transport implements DictationTransport {
   bool get isOpen => true;
 
   @override
-  void sendCommand(String event, [Map<String, dynamic> payload = const {}]) =>
-      commands.add(event);
+  void sendCommand(String event, [Map<String, dynamic> payload = const {}]) {
+    commands.add(event);
+    payloads.add(payload);
+  }
 
   @override
   void sendAudio(List<int> pcm16) {}
@@ -675,6 +685,97 @@ void main() {
 
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  Map<String, dynamic> statusWithSource(String source, {String? providerId}) => {
+    'event': 'stt_status',
+    'supported': true,
+    'selected': 'whisper-base-int8',
+    'models': [
+      {
+        'id': 'whisper-base-int8',
+        'name': 'Whisper Base Int8',
+        'hosted': true,
+        'installed': true,
+      },
+    ],
+    'source': {
+      'source': source,
+      if (providerId != null) 'provider_id': providerId,
+      'provider_name': source == 'cloud' ? 'Groq' : 'Sanad',
+      'place': source == 'cloud' ? 'cloud' : 'inside_sanad',
+      if (source == 'cloud') 'mode': 'batch',
+      'language': 'ar',
+    },
+  };
+
+  Future<void> seedReadyWithSource(WidgetTester tester, Map<String, dynamic> status) async {
+    final pending = cubit.refreshStatus(device);
+    await tester.pump();
+    transport.eventsController.add(status);
+    await tester.pump();
+    await pending;
+    await tester.pump();
+  }
+
+  testWidgets('a press never starts a cloud source learned during that press', (
+    tester,
+  ) async {
+    final announced = <String>[];
+    ToastUtils.debugOnShowInfo = announced.add;
+    addTearDown(() => ToastUtils.debugOnShowInfo = null);
+
+    await tester.pumpWidget(build());
+    await seedReadyWithSource(tester, statusWithSource('internal'));
+    // Another Client chose Groq; this Client's answer is now stale.
+    now = now.add(const Duration(seconds: 60));
+    transport.commands.clear();
+    transport.payloads.clear();
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+    transport.eventsController.add(statusWithSource('cloud', providerId: 'groq-1'));
+    await tester.pump();
+    await tester.pump();
+    await settle(tester);
+
+    expect(transport.commands, isNot(contains('start')));
+    expect(cubit.state.status, DictationStatus.idle);
+    expect(cubit.state.model.source?.providerId, 'groq-1');
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    expect(announced, contains(l10n.dictationSourceChanged));
+
+    // The next press names the source the user now sees.
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+    await emitReady(tester);
+    expect(transport.payloadFor('start'), {
+      'source': 'cloud',
+      'provider_id': 'groq-1',
+    });
+
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('a press starts at once when the refresh moves to a local model', (
+    tester,
+  ) async {
+    await tester.pumpWidget(build());
+    await seedReadyWithSource(tester, statusWithSource('cloud', providerId: 'groq-1'));
+    now = now.add(const Duration(seconds: 60));
+    transport.commands.clear();
+    transport.payloads.clear();
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+    transport.eventsController.add(statusWithSource('internal'));
+    await tester.pump();
+    await tester.pump();
+    await emitReady(tester);
+
+    expect(transport.commands, contains('start'));
+    expect(transport.payloadFor('start'), {'source': 'internal'});
   });
 
   test('every cloud source cause has its own sentence in both locales', () async {

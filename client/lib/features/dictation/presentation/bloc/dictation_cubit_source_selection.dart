@@ -24,6 +24,21 @@ extension DictationSourceSelection on DictationCubit {
     });
   }
 
+  /// The device now in front of the user for source decisions: the transport
+  /// device when one is open, else the device of the last command. Null
+  /// before either exists.
+  String? get sourceDeviceId => _transportDeviceId ?? _lastCommandDevice?.id;
+
+  /// Whether the transport currently open serves [deviceId].
+  bool transportOpenFor(String deviceId) =>
+      _transport?.isOpen == true && _transportDeviceId == deviceId;
+
+  /// A press learned a different cloud source while refreshing: the new
+  /// source is already published in the projection, so the press ends with
+  /// the same one line a refused start shows, and the next press names it.
+  void refuseUnseenSourceChange() =>
+      _emitState(state.copyWith(errorCode: 'source_changed'));
+
   /// Handles a `dictation_error` that belongs to the source choice and
   /// returns true when it did. `source_changed` adopts the source the refusal
   /// carries and ends the press (the user presses again; never a retry
@@ -39,7 +54,15 @@ extension DictationSourceSelection on DictationCubit {
       return true;
     }
     if (effective == 'source_not_found' || effective == 'unsupported_source') {
-      _emitState(state.copyWith(errorCode: effective));
+      // A refused choice is not a session: keep the transport and projection.
+      // The same code during an active take means the provider vanished
+      // mid-take, so it ends the take through the normal cleanup and a late
+      // `dictation_done` cannot replace the specific reason.
+      if (state.isActive) {
+        _fail(effective);
+      } else {
+        _emitState(state.copyWith(errorCode: effective));
+      }
       return true;
     }
     return false;

@@ -1893,5 +1893,65 @@ void main() {
         reason: 'the user presses again; the Client never starts by itself',
       );
     });
+
+    test('a status broadcast during start prep cannot change the named source', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(const {
+        'source': 'internal',
+        'provider_id': null,
+        'provider_name': 'Sanad',
+        'place': 'inside_sanad',
+        'mode': 'batch',
+        'language': 'ar',
+      }));
+      await pump();
+      transport.commands.clear();
+      transport.commandPayloads.clear();
+
+      capture.startGate = Completer<void>();
+      final started = cubit.start(device);
+      transport.controller.add(statusWithSource(cloudSource));
+      await pump();
+      capture.startGate!.complete();
+      await started;
+
+      expect(cubit.state.model.source?.providerId, 'groq-1');
+      expect(
+        transport.payloadFor('start'),
+        {'source': 'internal'},
+        reason: 'the press names only the source visible when it began',
+      );
+    });
+
+    test('source_not_found during a take ends it and keeps its reason', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(cloudSource));
+      await pump();
+      await cubit.start(device);
+      transport.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-ar',
+        'load_ms': 12,
+      });
+      await pump();
+      expect(cubit.state.isActive, isTrue);
+
+      // The Agent sends the failure and the take's done back to back.
+      transport.controller.add({
+        'event': 'dictation_error',
+        'code': 'source_not_found',
+      });
+      transport.controller.add({'event': 'dictation_done'});
+      await pump();
+      await pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(
+        cubit.state.errorCode,
+        'source_not_found',
+        reason: 'the following done cannot replace the specific reason',
+      );
+    });
   });
 }

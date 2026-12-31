@@ -5,6 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -328,14 +330,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ModelsTasksSection(
-          tasks: page.tasks,
-          transcriptionSource: _settings?.dictation?.source,
-          onOpenChat: () => unawaited(_openChatChangeSheet()),
-          onOpenTranscription: () =>
-              unawaited(_openTranscriptionChangeSheet()),
-          onOpenSearch: () => unawaited(_openSearchChangeSheet()),
-        ),
+        // The row reads the dictation Cubit's device-scoped projection (the
+        // same state the sheet and the microphone read) once it answers for
+        // this device; the settings snapshot only covers the wait before
+        // the first answer lands.
+        _buildTasksSection(context, page),
         const SizedBox(height: 24),
         ModelsProvidersSection(
           providers: page.providers,
@@ -350,6 +349,31 @@ class _ProvidersPageState extends State<ProvidersPage> {
         const SizedBox(height: 20),
         _buildFailoverCard(context, l10n),
       ],
+    );
+  }
+
+  Widget _buildTasksSection(BuildContext context, ProviderPageDto page) {
+    Widget section(DictationTranscriptionSource? source) => ModelsTasksSection(
+      tasks: page.tasks,
+      transcriptionSource: source,
+      onOpenChat: () => unawaited(_openChatChangeSheet()),
+      onOpenTranscription: () => unawaited(_openTranscriptionChangeSheet()),
+      onOpenSearch: () => unawaited(_openSearchChangeSheet()),
+    );
+    DictationCubit? cubit;
+    try {
+      cubit = context.read<DictationCubit>();
+    } on ProviderNotFoundException {
+      cubit = null;
+    }
+    if (cubit == null) return section(_settings?.dictation?.source);
+    return BlocBuilder<DictationCubit, DictationState>(
+      bloc: cubit,
+      builder: (context, state) => section(
+        cubit!.sourceDeviceId == widget.device.id
+            ? state.model.source
+            : _settings?.dictation?.source,
+      ),
     );
   }
 

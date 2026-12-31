@@ -66,6 +66,24 @@ void main() {
       expect(settings.readAll(), isEmpty);
     });
 
+    test('a bound transcription template is executable on the wire', () {
+      final created = instances.create(
+        templateId: 'groq',
+        displayName: 'Groq',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      instances.markReady(created.id);
+      final instance = repo.findById(created.id)!;
+      final states = abilities.statesFor(instance);
+      final transcription = states.singleWhere(
+        (s) => s.ability == ProviderAbility.transcription,
+      );
+      expect(transcription.executable, isTrue);
+      expect(transcription.toMap()['executable'], isTrue);
+      final chat = states.singleWhere((s) => s.ability == ProviderAbility.chat);
+      expect(chat.executable, isTrue);
+    });
+
     test('chat default comes only from provider_instances.is_default', () {
       final first = _createOpencodeGo(repo, instances, 'Go', makeDefault: true);
       expect(abilities.chatDefault()?.id, first.id);

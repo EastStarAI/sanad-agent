@@ -179,6 +179,10 @@ class _DictationMicButtonState extends State<DictationMicButton> {
     switch (state.status) {
       case DictationStatus.idle:
         _forgetAnnouncement();
+        // The source visible before this press: a refresh below may publish
+        // a different one, and a press never starts a cloud source the user
+        // had not seen when they pressed.
+        final seenAtPress = cubit.state.model.source;
         // One press starts recording when a model is ready; the sheet only
         // appears when there is nothing to record with (or on long press).
         final model = cubit.state.model;
@@ -193,6 +197,15 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           // restarted since the composer last asked.
           await cubit.refreshStatus(device);
           if (!mounted) return;
+          final refreshed = cubit.state.model.source;
+          if (refreshed != null &&
+              refreshed.isCloud &&
+              (seenAtPress == null ||
+                  !seenAtPress.isCloud ||
+                  seenAtPress.providerId != refreshed.providerId)) {
+            cubit.refuseUnseenSourceChange();
+            return;
+          }
         }
         final ready = cubit.state.model.isReady && cubit.state.model.blockedReason == null;
         // `selected` is the daemon's own last answer (`stt_status`, or the model

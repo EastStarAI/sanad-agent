@@ -67,6 +67,11 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
   String? _pendingSourceId;
   String? _error;
 
+  /// True once this sheet's own device has held an open transport: losing
+  /// it afterwards ends a pending save, but the wait for the first open
+  /// (right after a tap) must not read as a loss.
+  bool _sawOwnTransportOpen = false;
+
   @override
   void initState() {
     super.initState();
@@ -80,9 +85,38 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     super.dispose();
   }
 
+  /// The projection now belongs to another inspected device: this sheet's
+  /// answers can no longer arrive here, so it closes instead of consuming
+  /// the other device's replies. A lost own transport ends the pending
+  /// save with the usual sheet error rather than an endless wait.
+  void _onState(BuildContext context, DictationState state) {
+    if (!mounted) return;
+    final projected = widget.cubit.sourceDeviceId;
+    if (projected != null && projected != widget.device.id) {
+      Navigator.of(context).pop(false);
+      return;
+    }
+    if (widget.cubit.transportOpenFor(widget.device.id)) {
+      _sawOwnTransportOpen = true;
+      return;
+    }
+    if (_sawOwnTransportOpen &&
+        (_pendingSelectId != null || _pendingSourceId != null)) {
+      final l10n = AppLocalizations.of(context)!;
+      setState(() {
+        _pendingSelectId = null;
+        _pendingSourceId = null;
+        _error = dictationReasonLabel(l10n, 'connect_failed');
+      });
+    }
+  }
+
   void _onEvent(Map<String, dynamic> event) {
     if (_pendingSelectId == null && _pendingSourceId == null) return;
     if (!mounted) return;
+    // Only this sheet's own device may answer it.
+    final projected = widget.cubit.sourceDeviceId;
+    if (projected != null && projected != widget.device.id) return;
     final name = event['event'];
     if (name == 'dictation_error') {
       final code = event['code']?.toString() ?? '';
@@ -169,7 +203,10 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return BlocBuilder<DictationCubit, DictationState>(
+    return BlocListener<DictationCubit, DictationState>(
+      bloc: widget.cubit,
+      listener: _onState,
+      child: BlocBuilder<DictationCubit, DictationState>(
       bloc: widget.cubit,
       builder: (context, state) {
         final colors = ModelsChangeColors.of(context);
@@ -310,6 +347,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
           ],
         );
       },
+      ),
     );
   }
 }

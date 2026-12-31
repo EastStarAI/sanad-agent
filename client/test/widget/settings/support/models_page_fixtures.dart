@@ -231,12 +231,13 @@ class FakeDictationTransport implements DictationTransport {
   final StreamController<Map<String, dynamic>> controller = StreamController<Map<String, dynamic>>.broadcast();
   final List<String> commands = [];
   final List<Map<String, dynamic>> commandPayloads = [];
+  bool isOpenNow = true;
 
   @override
   Stream<Map<String, dynamic>> get events => controller.stream;
 
   @override
-  bool get isOpen => true;
+  bool get isOpen => isOpenNow;
 
   @override
   void sendCommand(String event, [Map<String, dynamic> payload = const {}]) {
