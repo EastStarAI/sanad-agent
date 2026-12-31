@@ -88,10 +88,10 @@ fields when available, then G2 and G3.
 
 ### G2 — Source and language
 
-- [ ] A streaming-capable provider declares transcription with streaming mode
+- [x] A streaming-capable provider declares transcription with streaming mode
       (a model fact); the page row shows the mode and the language on the same
       source choice.
-- [ ] Failures leave the previously chosen source intact and never call another
+- [x] Failures leave the previously chosen source intact and never call another
       provider.
 
 ### G3 — Evidence and close

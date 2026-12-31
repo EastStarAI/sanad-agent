@@ -10,8 +10,8 @@ import 'package:sanad_stt_sherpa/sanad_stt_sherpa.dart'
     show sherpaNativeSourceDirectory;
 
 import 'cloud_batch_transport.dart';
+import 'cloud_dictation_engines.dart';
 import 'cloud_provider_directory.dart';
-import 'cloud_transcription_bindings.dart';
 import 'dictation_cloud.dart';
 import 'dictation_connection.dart';
 import 'dictation_control.dart';
@@ -19,7 +19,7 @@ import 'dictation_source.dart';
 import 'dictation_source_selection.dart';
 import 'dictation_session.dart';
 import 'dictation_status.dart';
-import 'groq_transcription.dart';
+import 'deepgram_stt_engine.dart';
 import 'stt_engine.dart';
 import 'stt_catalog.dart';
 import 'stt_model_store.dart';
@@ -49,7 +49,9 @@ class DictationService implements DictationControlHost {
     SttModelStore? store,
     CloudProviderDirectory? cloudProviders,
     CloudBatchTransport Function()? cloudTransport,
-  }) : _engineFactory = engineFactory ?? SherpaSttEngine.new,
+    DeepgramConnect? deepgramConnect,
+  }) : _deepgramConnect = deepgramConnect,
+       _engineFactory = engineFactory ?? SherpaSttEngine.new,
        _cloudProviders = cloudProviders,
        _cloudTransport = cloudTransport ?? HttpCloudBatchTransport.new,
        _engineFor = engineFor,
@@ -100,6 +102,10 @@ class DictationService implements DictationControlHost {
 
   /// Batch transport a cloud recognizer uses; faked in tests.
   final CloudBatchTransport Function() _cloudTransport;
+
+  /// Socket opener for the Deepgram wire; null uses the production opener.
+  /// Injected so a channel test can aim the press at a loopback peer.
+  final DeepgramConnect? _deepgramConnect;
 
   /// Whether the whisper.cpp shim is on disk for this CPU.
   ///
@@ -594,51 +600,16 @@ class DictationService implements DictationControlHost {
     return acquireEngine(target.files!);
   }
 
-  Future<SttEngine> _acquireCloudEngine(CloudTranscriptionSource source) async {
-    final directory = _cloudProviders;
-    final instance = directory?.find(source.providerId);
-    final binding = instance == null
-        ? null
-        : boundCloudTranscriptionFor(
-            templateId: instance.templateId,
-            mode: source.mode,
-          );
-    final CloudTranscriptionEngine engine;
-    if (directory == null || instance == null) {
-      engine = UnavailableCloudEngine(
-        failure: CloudDictationFailure.sourceNotFound(),
-        modelId: cloudModelId(source),
-        language: source.language,
+  /// The engine choice for a cloud target lives with its owner,
+  /// `cloud_dictation_engines.dart`; this only lends it the directories,
+  /// transports and test seams this service was composed with.
+  Future<SttEngine> _acquireCloudEngine(CloudTranscriptionSource source) =>
+      acquireCloudEngine(
+        source: source,
+        directory: _cloudProviders,
+        transport: _cloudTransport,
+        deepgramConnect: _deepgramConnect,
       );
-    } else if (binding == null) {
-      engine = UnavailableCloudEngine(
-        failure: CloudDictationFailure.unsupportedSource(source.mode),
-        modelId: cloudModelId(source),
-        language: source.language,
-      );
-    } else if (binding == kGroqBatchTranscription) {
-      engine = GroqBatchRecognizer(
-        source: source.copyWith(
-          templateId: instance.templateId,
-          providerName: instance.displayName,
-        ),
-        directory: directory,
-        transport: _cloudTransport(),
-        binding: binding,
-      );
-    } else {
-      engine = UnavailableCloudEngine(
-        failure: CloudDictationFailure.unsupportedSource(source.mode),
-        modelId: cloudModelId(source),
-        language: source.language,
-      );
-    }
-    await engine.start(
-      cloudModelFiles(modelId: engine.modelId, language: source.language),
-      modelId: engine.modelId,
-    );
-    return engine;
-  }
 
   /// Persists the Device settings dictation toggle.
   ///
