@@ -34,7 +34,7 @@ The search row shows today's provider and opens today's Web Search controls, whi
 
 The approved pictures show OpenCode Zen, an assignable decisions ability, and switches for cloud dictation, speech and images: phase 1 marks them not ready instead of showing switches. OpenCode Zen is a small task after the base (note only).
 
-Add provider reuses the current picker and form (`client/lib/features/provider_setup/presentation/widgets/provider_setup_flow.dart`) as one screen: pick from one searchable list filtered by ability, enter one connection, see account/connection status and model counts, then see each executable ability found with a switch and its preview (current default / will become default / will not be used). Validation happens before saving; a failure across the existing draft and credential boundaries leaves no partial instance and no new default. Saving keeps every existing default and assigns every empty task the new provider serves; an ability with no shipped execution path has no switch.
+Add provider reuses the current picker and form (`client/lib/features/provider_setup/presentation/widgets/provider_setup_flow.dart`) as three steps, per the pictures the owner approved on 2026-12-31: pick from one searchable list filtered by ability, connect with only the fields that provider needs, then done. The last step names the default chat model and offers "Use" per task; no existing default changes without that press, and an empty task takes the new provider. Ability switches live on the Manage page, not in the add flow. These pictures replace the earlier add-provider picture.
 
 **Input pending:** the curated provider list is under a separate review (existing templates with old or wrong addresses, and additions); 746a and 746c apply its result after the owner chooses what stays. It is an input, not a wait: both tasks proceed and mark the list pending.
 
@@ -111,7 +111,7 @@ Phases 3, 5, 7 and 8 are notes, not delivery tasks; 746g reverses Issue 420's "n
 | 167a capability model and migration | 746a | Narrowed: chat off switch, no eager writes, two-way rehearsal. |
 | 167b per-capability default, readiness and guard | merged into 746a, 746b and 746c | Defaults are rows and the existing single-default index; chat gets a switch too. |
 | 167c protocol, catalog and CLI carry capability | 746a | Wire only, no CLI write surface. |
-| 167d client provider surfaces | 746b and 746c | Split into the page and the one-screen add flow. |
+| 167d client provider surfaces | 746b and 746c | Split into the page and the three-step add flow. |
 | 167e cloud transcription batch | 746h | Phase 2, after the press-to-capture and live-segment tasks, one Groq slice. |
 | 167f cloud transcription streaming | 746i | Narrowed to Deepgram only. |
 | 167g dictation settings sources | merged into 746b and 746h | Task rows replace a separate source setting; local install UI is kept. |
