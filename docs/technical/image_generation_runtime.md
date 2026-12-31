@@ -121,9 +121,11 @@ response, crash, or restart ends with the shared wording "The image request
 outcome is unknown, may have been generated. It will not be retried
 automatically." followed by the sent notice "The request was already sent and
 may be charged. Do not call this tool again unless the user asks." The handler
-ends every other failure after the request is marked sent (provider status,
-unusable or oversized answer, preparation failure) with that same notice. The same wording is used by interrupted-tool resolution,
-history healing, ambiguous checkpoint resume, and terminalization when a persisted progress record says
+also uses the notice when the response is unusable, oversized, or fails
+preparation. For definitive refusals (401, 402, 403, 429), the result instead
+asks the model to have the user resolve the issue, without suggesting a charge.
+The unknown-outcome wording is shared by interrupted-tool resolution, history
+healing, ambiguous checkpoint resume, and terminalization when persisted progress says
 `request_sent: true`, and the execution coordinator. Cancellation before send
 and permission denial send nothing and report plain cancellation or denial.
 Provider failover and resumed history never re-dispatch `generate_image`; a

@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:logging/logging.dart';
 
 import '../../../core/models/tool_execution_result.dart';
@@ -99,12 +97,7 @@ class GenerateImageHandler {
     ImageGenerationOutcome outcome;
     var requestSent = false;
     ToolExecutionResult failed(ToolResultErrorCode code, String message) =>
-        _failure(
-          code,
-          !requestSent || message.contains(imageGenerationRequestSentNotice)
-              ? message
-              : '$message $imageGenerationRequestSentNotice',
-        );
+        _failure(code, '$message $imageGenerationRequestSentNotice');
     try {
       outcome = await _binding.generateImage(
         request,
@@ -119,23 +112,38 @@ class GenerateImageHandler {
         },
       );
     } catch (_) {
-      outcome = const ImageGenerationFailure(
+      outcome = ImageGenerationFailure(
         kind: ImageGenerationFailureKind.transportError,
-        message: imageGenerationUnknownOutcomeMessage,
-        unknownOutcome: true,
+        message: requestSent
+            ? imageGenerationUnknownOutcomeMessage
+            : 'The image request could not be started safely.',
+        unknownOutcome: requestSent,
       );
     }
 
     if (outcome is ImageGenerationFailure) {
       stopwatch.stop();
       _logFailure(outcome, request, stopwatch.elapsedMilliseconds);
-      final message =
-          outcome.unknownOutcome
-              ? imageGenerationUnknownOutcomeMessage
-              : outcome.message.trim().isEmpty
-              ? 'Image generation failed.'
-              : outcome.message;
-      return failed(_errorCodeFor(outcome.kind), message);
+      final message = outcome.unknownOutcome
+          ? imageGenerationUnknownOutcomeMessage
+          : outcome.message.trim().isEmpty
+          ? 'Image generation failed.'
+          : outcome.message;
+      final code = _errorCodeFor(outcome.kind);
+      if (outcome.unknownOutcome) return _failure(code, message);
+      return switch (outcome.kind) {
+        ImageGenerationFailureKind.unauthorized ||
+        ImageGenerationFailureKind.paymentRequired ||
+        ImageGenerationFailureKind.forbidden ||
+        ImageGenerationFailureKind.rateLimited => _failure(
+          code,
+          '$message Ask the user to resolve this before trying again.',
+        ),
+        _ =>
+          requestSent || outcome.statusCode == 200
+              ? failed(code, message)
+              : _failure(code, message),
+      };
     }
 
     final success = outcome as ImageGenerationSuccess;
@@ -143,13 +151,13 @@ class GenerateImageHandler {
     try {
       prepared = await prepareToolImageBytes(
         preparation: _preparation,
-        bytes: Uint8List.fromList(success.bytes),
+        bytes: success.bytes,
         detail: ToolImageDetail.auto,
         context: permissionContext,
       );
     } on ImageProcessingCancelled {
       stopwatch.stop();
-      return failed(
+      return _failure(
         ToolResultErrorCode.executionFailed,
         imageGenerationUnknownOutcomeMessage,
       );

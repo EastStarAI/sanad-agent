@@ -351,7 +351,7 @@ class CodexImageBinding implements ImageGenerationBinding {
     if (statusCode == 429) {
       return ImageGenerationFailure(
         kind: ImageGenerationFailureKind.rateLimited,
-        message: 'Image generation is rate limited. Try again later.',
+        message: 'ChatGPT rate limited the image request.',
         statusCode: statusCode,
       );
     }

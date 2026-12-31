@@ -105,7 +105,7 @@ final class ImageGenerationFailure extends ImageGenerationOutcome {
   final bool unknownOutcome;
 }
 
-/// Ends every failure text the model receives once the request has been sent.
+/// Model-facing warning for sent requests that may have generated an image.
 const String imageGenerationRequestSentNotice =
     'The request was already sent and may be charged. Do not call this tool '
     'again unless the user asks.';

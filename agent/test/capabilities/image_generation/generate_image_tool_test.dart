@@ -427,6 +427,25 @@ void main() {
     expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
   });
 
+  test('binding exceptions distinguish failure before and after send', () async {
+    for (final sent in [false, true]) {
+      final binding = _FakeImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async {
+          if (sent) onRequestSent?.call();
+          throw StateError('private details');
+        },
+      );
+      final result = await buildTool(binding).executeResult(
+        {'prompt': prompt},
+        context: context(),
+      );
+      expect(result.isError, isTrue);
+      expect(result.displayText, isNot(contains('private details')));
+      expect(result.displayText.contains('may be charged'), sent);
+      expect(result.displayText.contains('Do not call this tool again'), sent);
+    }
+  });
+
   test('wire failures map to final typed tool errors with no media', () async {
     final repo = ProviderInstanceRepository.inMemory();
     final secrets = MemoryProviderSecretStore();
@@ -515,12 +534,17 @@ void main() {
       expect(result.errorCode, code, reason: label);
       expect(result.blocks.whereType<ToolImageBlock>(), isEmpty, reason: label);
       expect(result.displayText, isNot(contains('RAW_BODY_MARKER')), reason: label);
-      expect(
-        'Do not call this tool again'.allMatches(result.displayText),
-        hasLength(1),
-        reason: label,
-      );
-      expect(result.displayText, contains('may be charged'), reason: label);
+      if (response.statusCode == 200) {
+        expect(
+          'Do not call this tool again'.allMatches(result.displayText),
+          hasLength(1),
+          reason: label,
+        );
+        expect(result.displayText, contains('may be charged'), reason: label);
+      } else {
+        expect(result.displayText, isNot(contains('charged')), reason: label);
+        expect(result.displayText, contains('user'), reason: label);
+      }
       expect(
         result.displayText,
         isNot(contains(fakeCodexAccessToken())),
@@ -534,18 +558,31 @@ void main() {
     expect(mediaFile.existsSync(), isFalse);
   });
 
-  for (final (width, height) in [(1254, 1254), (1536, 1024)]) {
-    test('a ${width}x$height picture above 4 MiB of base64 is kept', () async {
+  for (final (width, height, transparent) in [
+    (1254, 1254, false),
+    (1536, 1024, true),
+  ]) {
+    final mime = transparent ? 'image/png' : 'image/jpeg';
+    test('a ${width}x$height picture above 4 MiB is kept as $mime', () async {
       final random = Random(1350);
-      final noise = img.Image(width: width, height: height);
+      final noise = img.Image(
+        width: width,
+        height: height,
+        numChannels: transparent ? 4 : 3,
+      );
       for (final pixel in noise) {
-        pixel.setRgb(
+        // Leave transparent rows that the worker can compress losslessly.
+        if (transparent && pixel.y >= height ~/ 3) continue;
+        pixel.setRgba(
           random.nextInt(256),
           random.nextInt(256),
           random.nextInt(256),
+          255,
         );
       }
-      final b64 = base64.encode(img.encodePng(noise, level: 1));
+      final b64 = base64.encode(
+        img.encodePng(noise, level: transparent ? 0 : 1),
+      );
       expect(b64.length, greaterThan(ImagePolicy.maxBase64Chars));
 
       final repo = ProviderInstanceRepository.inMemory();
@@ -596,7 +633,7 @@ void main() {
 
       expect(result.isError, isFalse, reason: result.displayText);
       final image = result.blocks.last as ToolImageBlock;
-      expect(image.mimeType, 'image/jpeg');
+      expect(image.mimeType, mime);
       expect(image.width, width);
       expect(image.height, height);
       expect(
@@ -604,17 +641,28 @@ void main() {
         lessThanOrEqualTo(ImagePolicy.maxBase64Chars),
       );
       final prepared = base64.decode(image.dataBase64);
+      final clientMedia = ViewImageMediaMetadata.project(
+        sessionId: sessionId,
+        toolName: 'generate_image',
+        toolCallId: toolCallId,
+        result: result,
+      )!;
+      expect(clientMedia.mimeType, mime);
+      expect(clientMedia.width, width);
+      expect(clientMedia.height, height);
+      expect(clientMedia.availability, CanonicalMediaAvailability.available);
+      if (transparent) {
+        final decoded = img.decodePng(prepared)!;
+        expect(decoded.getPixel(0, height - 1).a, 0);
+        expect(decoded.getPixel(0, 0).a, 255);
+      }
       final stored = mediaStore.readVerifiedSync(
         sessionId: sessionId,
         media: PersistedToolImageMedia(
-          mediaId: ViewImageMediaMetadata.mediaIdFor(
-            sessionId: sessionId,
-            toolCallId: toolCallId,
-            blockIndex: 1,
-          ),
-          mimeType: 'image/jpeg',
-          width: width,
-          height: height,
+          mediaId: clientMedia.mediaId,
+          mimeType: clientMedia.mimeType,
+          width: clientMedia.width,
+          height: clientMedia.height,
           blockIndex: 1,
           sha256: sha256.convert(prepared).toString(),
           sizeBytes: prepared.length,
