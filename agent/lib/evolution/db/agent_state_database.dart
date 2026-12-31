@@ -16,6 +16,7 @@ import 'migrations/fork_compaction_endpoint_repair.dart';
 import 'migrations/workspace_identity_migration.dart';
 import 'schema/attachments_schema.dart';
 import 'schema/compaction_schema.dart';
+import 'schema/conversation_hooks_schema.dart';
 import 'schema/maintenance_schema.dart';
 import 'schema/provider_schema.dart';
 import 'schema/runtime_work_schema.dart';
@@ -355,6 +356,9 @@ class AgentStateDatabase {
     // predate the row-id map fix. Appended last like every new migration; it
     // reads existing tables only and writes no schema.
     ForkCompactionEndpointRepair.apply(db);
+    // Task 720: conversation hooks get their own session-keyed table,
+    // appended last like every additive module above.
+    ConversationHooksSchema.apply(db);
   }
 
   /// Forwarder kept for the migration suites that migrate a bare legacy

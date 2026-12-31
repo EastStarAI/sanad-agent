@@ -12,6 +12,7 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'blocked_request_replacement_coordinator.dart';
+import 'conversation_hooks_gate.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_idle_root_admission.dart';
 import 'session_queue_coordinator.dart';
@@ -196,8 +197,14 @@ class SessionSendAdmissionCoordinator {
         }
         // A manual compaction may have reserved after this Send classified
         // idle; the serialized decision rechecks it so the message queues
-        // behind the owner instead of racing its summary.
+        // behind the owner instead of racing its summary. A settings-
+        // bearing turn is refused at this final decision instead of being
+        // queued (Task 720): nothing is written for it.
         if (_isSessionCompacting(event.sessionId)) {
+          if (isLocalHooksPlatform(event.platformId) && carriesConversationHooksRequest(request)) {
+            _outcomePublisher.conversationHooksBusyRejected(event, requestId: request.requestId ?? requestIdForEvent(event));
+            return;
+          }
           final queued = _queueCoordinator.enqueue(
             event.sessionId,
             event,

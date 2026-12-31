@@ -20,6 +20,7 @@ class LifecycleHookService {
     HookSettingsLoader? loader,
     HookCommandRunner? commandRunner,
     String? Function(String sessionId)? workspacePathFor,
+    Map<String, dynamic>? Function(String sessionId)? conversationHooksFor,
     String? userHomeDirectory,
     void Function(String sessionId)? onSessionEnd,
     Logger? logger,
@@ -29,6 +30,7 @@ class LifecycleHookService {
            HookSettingsLoader(settingsStore: settingsStore, logger: logger),
        _commandRunner = commandRunner ?? HookCommandRunner(logger: logger),
        _workspacePathFor = workspacePathFor,
+       _conversationHooksFor = conversationHooksFor,
        _userHomeDirectory = userHomeDirectory,
        _onSessionEnd = onSessionEnd;
 
@@ -47,6 +49,7 @@ class LifecycleHookService {
   final HookSettingsLoader _loader;
   final HookCommandRunner _commandRunner;
   final String? Function(String sessionId)? _workspacePathFor;
+  final Map<String, dynamic>? Function(String sessionId)? _conversationHooksFor;
   final String? _userHomeDirectory;
 
   /// Clears per-session hook state (the turn continuation counters) when a
@@ -166,6 +169,7 @@ class LifecycleHookService {
       final groups = await _loader.loadCached(
         event,
         workspacePath: workspacePath.isEmpty ? null : workspacePath,
+        conversationDocument: _conversationHooksFor?.call(sessionId),
       );
       final commands = select(groups);
       if (commands.isEmpty) return;
@@ -179,7 +183,9 @@ class LifecycleHookService {
         );
       }
     } catch (_) {
-      _logger.warning('${event.wireName} hook skipped after an unexpected error.');
+      _logger.warning(
+        '${event.wireName} hook skipped after an unexpected error.',
+      );
     }
   }
 

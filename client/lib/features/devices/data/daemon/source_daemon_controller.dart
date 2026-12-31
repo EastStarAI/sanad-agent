@@ -219,6 +219,7 @@ class SourceDaemonController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async {
     // Source runs never execute Git, FVM, or package-manager commands.
     final running = await isDaemonRunning();

@@ -347,10 +347,13 @@ class SessionTurnExecutor {
       final fullContent = StringBuffer();
       bool stoppedCleanly = false;
       final metadataWatch = trace?.begin();
-      final sessionMetadata = isResume
-          ? (sessionManager.getSessionMetadata(event.sessionId) ??
-                const <String, dynamic>{})
-          : await runtimeOrchestrator.buildSessionMetadata(turnRequest);
+      final sessionMetadata = await runtimeOrchestrator
+          .buildTurnSessionMetadata(
+            sessionId: event.sessionId,
+            platformId: event.platformId,
+            request: turnRequest,
+            isResume: isResume,
+          );
       recordTurnMetadataTrace(trace, metadataWatch, sessionMetadata);
       if (!ownsRun(activeRun)) return;
       if (sessionMetadata.isNotEmpty) {
@@ -877,7 +880,11 @@ class SessionTurnExecutor {
           message: Message(
             role: MessageRole.assistant,
             content: 'Error: $redactedError',
-            metadata: const {'error_code': turnFailedErrorCode},
+            metadata: {
+              'error_code': e is InvalidConversationHooksException
+                  ? e.code
+                  : turnFailedErrorCode,
+            },
           ),
           isComplete: true,
           runId: activeRun?.runId ?? runId,

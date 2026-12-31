@@ -742,6 +742,16 @@ void main() {
           ..writeAsStringSync('@exit /b 0\r\n');
         final staged = File('${target.path}.1.1.0.staged')
           ..writeAsStringSync('@exit /b 0\r\n');
+        final runtimeRoot = Directory('${temporaryDirectory.path}/native')
+          ..createSync(recursive: true);
+        final runtimeTarget = Directory('${runtimeRoot.path}/windows-x64')
+          ..createSync(recursive: true);
+        File('${runtimeTarget.path}/onnxruntime.dll').writeAsStringSync('old');
+        final runtimeStaged = Directory('${runtimeRoot.path}/windows-x64.staged')
+          ..createSync(recursive: true);
+        File('${runtimeStaged.path}/onnxruntime.dll').writeAsStringSync('new');
+        File('${runtimeRoot.path}/.runtime-install-failed').writeAsStringSync('failed');
+        File('${runtimeRoot.path}/.runtime-install-failed.detail').writeAsStringSync('detail');
         final service = AgentUpdateService(
           currentVersion: '1.0.0',
           executablePath: target.path,
@@ -754,14 +764,14 @@ void main() {
           currentVersion: '1.0.0',
           availableVersion: '1.1.0',
           stagedPath: staged.path,
+          runtimeStagedPath: runtimeStaged.path,
         );
 
         expect(await service.scheduleWindowsReplacement(result), isTrue);
         final resultFile = File('${target.path}.update-result.json');
-        final replacementScript = File('${staged.path}.replace.ps1');
         await _awaitDetachedHandshake(
           resultFile: resultFile,
-          replacementScript: replacementScript,
+          staged: staged,
         );
         expect(
           resultFile.existsSync(),
@@ -771,10 +781,307 @@ void main() {
               '${_detachedHandshakeBudget.inSeconds}s',
         );
         expect(jsonDecode(resultFile.readAsStringSync())['status'], 'started');
-        expect(replacementScript.existsSync(), isFalse);
+        expect(_replacementFiles(staged), isEmpty);
+        expect(
+          File('${runtimeTarget.path}/onnxruntime.dll').readAsStringSync(),
+          'new',
+          reason: 'the staged runtime branch must run on native Windows PowerShell.',
+        );
+        expect(runtimeStaged.existsSync(), isFalse);
+        expect(
+          File('${runtimeRoot.path}/.runtime-install-failed').existsSync(),
+          isFalse,
+        );
+        expect(
+          File('${runtimeRoot.path}/.runtime-install-failed.detail').existsSync(),
+          isFalse,
+        );
       },
       timeout: _detachedHandshakeTestTimeout,
       skip: Platform.isWindows ? false : 'Windows native PowerShell gate.',
+    );
+
+    test(
+      'starts the Windows replacement script through WMI outside the agent process tree',
+      () async {
+        final spacedDirectory = Directory(
+          "${temporaryDirectory.path}/Sanad O'Brien Data/bin",
+        )..createSync(recursive: true);
+        final executable = File('${spacedDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        String? launcher;
+        List<String>? launcherArguments;
+        final service = AgentUpdateService(
+          currentVersion: '1.0.0',
+          executablePath: executable.path,
+          isSourceManaged: false,
+          operatingSystem: 'windows',
+          architecture: 'x64',
+          sanadHome: "C:\\Users\\O'Brien\\Sanad Home",
+          serviceInstance: "qa'instance",
+          windowsReplacementStarter: (name, arguments) async {
+            launcher = name;
+            launcherArguments = arguments;
+            _writeAttemptReadyMarker(staged, arguments);
+            return 0;
+          },
+        );
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        final attemptId = _attemptIdFromLauncher(launcherArguments!.last);
+        final goMarker = File('${staged.path}.replacement-go-$attemptId');
+        expect(
+          goMarker.existsSync(),
+          isTrue,
+          reason: 'the go signal is written only after accepting the schedule',
+        );
+        expect(
+          File('${goMarker.path}.tmp').existsSync(),
+          isFalse,
+          reason: 'go is published by renaming a temporary file.',
+        );
+        expect(_replacementFiles(staged), hasLength(2));
+        expect(launcher, 'powershell.exe');
+        expect(
+          launcherArguments,
+          containsAllInOrder([
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-EncodedCommand',
+          ]),
+        );
+        final decoded = _decodePowerShellCommand(launcherArguments!.last);
+        expect(decoded, contains('Invoke-CimMethod'));
+        expect(decoded, contains('Win32_Process'));
+        expect(decoded, contains('MethodName Create'));
+        final scriptFile = File(_launcherScriptPath(launcherArguments!.last));
+        final expectedCommandLine =
+            'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden '
+            '-ExecutionPolicy Bypass -File "${scriptFile.path}"';
+        expect(
+          decoded,
+          contains("'${expectedCommandLine.replaceAll("'", "''")}'"),
+        );
+      },
+    );
+
+    test(
+      'a failed Windows WMI launch answers schedule_failed and deletes staging',
+      () async {
+        final executable = File('${temporaryDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+        for (final starter in <
+          Future<int> Function(String, List<String>)
+        >[
+          (_, _) async => 5,
+          (_, _) async =>
+              throw ProcessException('powershell.exe', [], 'missing'),
+        ]) {
+          if (!staged.existsSync()) staged.writeAsStringSync('candidate');
+          final service = AgentUpdateService(
+            currentVersion: '1.0.0',
+            executablePath: executable.path,
+            isSourceManaged: false,
+            operatingSystem: 'windows',
+            architecture: 'x64',
+            windowsReplacementStarter: starter,
+          );
+
+          expect(await service.scheduleWindowsReplacement(result), isFalse);
+          final resultFile = File('${executable.path}.update-result.json');
+          expect(
+            jsonDecode(resultFile.readAsStringSync())['status'],
+            'schedule_failed',
+          );
+          expect(staged.existsSync(), isFalse);
+          expect(
+            _replacementFiles(staged),
+            isEmpty,
+            reason: 'a failed schedule never leaves its attempt files or go signal',
+          );
+          expect(executable.readAsStringSync(), 'running');
+        }
+      },
+    );
+
+    test(
+      'writes the Windows replacement script with a UTF-8 BOM for non-ASCII paths',
+      () async {
+        final unicodeDirectory = Directory(
+          '${temporaryDirectory.path}/Sanad Üser 测试/bin',
+        )..createSync(recursive: true);
+        final executable = File('${unicodeDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        final service = AgentUpdateService(
+          currentVersion: '1.0.0',
+          executablePath: executable.path,
+          isSourceManaged: false,
+          operatingSystem: 'windows',
+          architecture: 'x64',
+          sanadHome: '${unicodeDirectory.path}/Sanad Üser',
+          serviceInstance: '',
+          windowsReplacementStarter: (name, arguments) async {
+            _writeAttemptReadyMarker(staged, arguments);
+            return 0;
+          },
+        );
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        final scriptFile = _replacementFiles(
+          staged,
+        ).singleWhere((file) => file.path.contains('.replace-'));
+        final scriptBytes = scriptFile.readAsBytesSync();
+        expect(scriptBytes.sublist(0, 3), [0xEF, 0xBB, 0xBF]);
+        final scriptText = utf8.decode(scriptBytes.sublist(3));
+        expect(scriptText, contains(executable.path));
+        expect(scriptText, contains('${unicodeDirectory.path}/Sanad Üser'));
+        expect(scriptText, isNot(contains('\uFFFD')));
+      },
+    );
+
+    test(
+      'Windows replacement attempts keep script and marker paths unique',
+      () async {
+        final directory = Directory(
+          "${temporaryDirectory.path}/Sanad O'Brien Data/bin",
+        )..createSync(recursive: true);
+        final executable = File('${directory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        final attempts = <String>[];
+        final scripts = <File>[];
+        final service = AgentUpdateService(
+          currentVersion: '1.0.0',
+          executablePath: executable.path,
+          isSourceManaged: false,
+          operatingSystem: 'windows',
+          architecture: 'x64',
+          windowsReplacementStarter: (name, arguments) async {
+            final scriptFile = File(_launcherScriptPath(arguments.last));
+            scripts.add(scriptFile);
+            final attemptId = _attemptIdFromScriptFile(scriptFile);
+            if (attemptId == null) {
+              File('${staged.path}.replacement-ready').writeAsStringSync(
+                'staged',
+              );
+            } else {
+              attempts.add(attemptId);
+              File(
+                '${staged.path}.replacement-ready-$attemptId',
+              ).writeAsStringSync('accepted');
+            }
+            return 0;
+          },
+        );
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        expect(attempts, hasLength(2));
+        expect(attempts.first, isNot(attempts.last));
+        expect(scripts, hasLength(2));
+        expect(scripts.first.path, isNot(scripts.last.path));
+        final secondScriptText = utf8.decode(
+          scripts.last.readAsBytesSync().sublist(3),
+        );
+        expect(
+          secondScriptText,
+          contains('replacement-go-${attempts.last}'),
+        );
+        expect(
+          secondScriptText,
+          isNot(contains('replacement-go-${attempts.first}')),
+          reason: 'a surviving earlier go file cannot release this worker.',
+        );
+        expect(
+          File('${staged.path}.replacement-go-${attempts.last}').existsSync(),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'passes the effective Home and service instance into both Windows service installs',
+      () async {
+        final executable = File('${temporaryDirectory.path}/sanad.exe')
+          ..writeAsStringSync('running');
+        final staged = File('${executable.path}.1.1.0.staged')
+          ..writeAsStringSync('candidate');
+        var receivedScript = '';
+        final service = AgentUpdateService(
+          currentVersion: '1.0.0',
+          executablePath: executable.path,
+          isSourceManaged: false,
+          operatingSystem: 'windows',
+          architecture: 'x64',
+          sanadHome: "C:\\Users\\O'Brien\\Sanad Home",
+          serviceInstance: "qa'instance",
+          replacementScheduler: (script) async {
+            receivedScript = script;
+            return true;
+          },
+        );
+        final result = AgentUpdateResult(
+          status: AgentUpdateStatus.restartRequired,
+          currentVersion: '1.0.0',
+          availableVersion: '1.1.0',
+          stagedPath: staged.path,
+        );
+
+        expect(await service.scheduleWindowsReplacement(result), isTrue);
+        expect(
+          receivedScript,
+          contains(r"$env:SANAD_HOME = 'C:\Users\O''Brien\Sanad Home'"),
+        );
+        expect(
+          receivedScript,
+          contains(r"$env:SANAD_SERVICE_INSTANCE = 'qa''instance'"),
+        );
+        final installs = RegExp(
+          r'&\s*\$target\s+service install',
+        ).allMatches(receivedScript).map((match) => match.start).toList();
+        expect(installs, hasLength(2));
+        final homeAssignment = receivedScript.indexOf(r'$env:SANAD_HOME = ');
+        final instanceAssignment = receivedScript.indexOf(
+          r'$env:SANAD_SERVICE_INSTANCE = ',
+        );
+        expect(homeAssignment, lessThan(installs.first));
+        expect(instanceAssignment, lessThan(installs.first));
+        expect(homeAssignment, lessThan(installs.last));
+        expect(instanceAssignment, lessThan(installs.last));
+      },
     );
 
     test(
@@ -805,9 +1112,28 @@ void main() {
         final script = AgentUpdateService.buildWindowsReplacementScript(
           target: "C:\\path\\sanad.exe",
           staged: "C:\\path\\sanad.1.1.0.staged",
+          attemptId: 'abc123',
         );
         expect(script, contains(r'$backup = "$target.rollback"'));
+        expect(script, contains(r'$lockPath = "$target.update.lock"'));
+        expect(script, contains('[System.IO.File]::Open'));
         expect(script, contains(r'Set-Content -LiteralPath $readyMarker'));
+        expect(script, isNot(contains(r'Test-Path $')));
+        expect(script, contains(r'$readyMarker = "$staged.replacement-ready-abc123"'));
+        expect(script, contains(r'$goMarker = "$staged.replacement-go-abc123"'));
+        final readyIndex = script.indexOf(r'Set-Content -LiteralPath $readyMarker');
+        final goWaitIndex = script.indexOf(
+          r'-not (Test-Path -LiteralPath $goMarker)',
+        );
+        final swapLoopIndex = script.indexOf(
+          r'$deadline = (Get-Date).AddSeconds(120)',
+        );
+        final backupMoveIndex = script.indexOf(
+          r'Move-Item -LiteralPath $target -Destination $backup',
+        );
+        expect(goWaitIndex, greaterThan(readyIndex));
+        expect(goWaitIndex, lessThan(swapLoopIndex));
+        expect(goWaitIndex, lessThan(backupMoveIndex));
         expect(script, contains("Write-UpdateResult 'started'"));
         expect(script, contains("Write-UpdateResult 'rollback_completed'"));
         expect(script, contains(r'Remove-Item -LiteralPath $staged -Force'));
@@ -825,6 +1151,7 @@ void main() {
           staged: r"C:\path\sanad.1.1.0.staged",
           runtimeStaged: r"C:\path\native\windows-x64.staged",
           runtimeTarget: r"C:\path\native\windows-x64",
+          attemptId: 'abc123',
         );
         expect(
           script,
@@ -836,8 +1163,12 @@ void main() {
         expect(
           script,
           contains(
-            r"Join-Path (Split-Path -Parent $runtimeTarget) '.runtime-install-failed'",
+            r"Join-Path (Split-Path -LiteralPath $runtimeTarget) '.runtime-install-failed'",
           ),
+        );
+        expect(
+          script,
+          isNot(contains(RegExp(r'-LiteralPath\b[^;\r\n]*-Parent'))),
         );
         expect(
           script,
@@ -919,6 +1250,15 @@ void main() {
   });
 }
 
+String _decodePowerShellCommand(String encoded) {
+  final bytes = base64Decode(encoded);
+  final units = <int>[];
+  for (var index = 0; index + 1 < bytes.length; index += 2) {
+    units.add(bytes[index] | (bytes[index + 1] << 8));
+  }
+  return String.fromCharCodes(units);
+}
+
 /// The replacement runs in a detached PowerShell process outside this test's
 /// control, so its only observable contract is the result file it writes.
 /// Wait on a generous wall-clock deadline and exit as soon as the handshake is
@@ -932,13 +1272,60 @@ const _detachedHandshakeTestTimeout = Timeout(Duration(seconds: 120));
 
 Future<void> _awaitDetachedHandshake({
   required File resultFile,
-  required File replacementScript,
+  required File staged,
 }) async {
   final deadline = DateTime.now().add(_detachedHandshakeBudget);
   while (DateTime.now().isBefore(deadline)) {
-    if (resultFile.existsSync() && !replacementScript.existsSync()) return;
+    if (resultFile.existsSync() && _replacementFiles(staged).isEmpty) return;
     await Future<void>.delayed(_detachedHandshakePollInterval);
   }
+}
+
+List<File> _replacementFiles(File staged) => staged.parent
+    .listSync()
+    .whereType<File>()
+    .where(
+      (file) =>
+          file.path.startsWith('${staged.path}.') &&
+          (file.path.contains('.replace-') ||
+              file.path.contains('.replacement-')),
+    )
+    .toList();
+
+String _launcherScriptPath(String encodedCommand) {
+  final command = _decodePowerShellCommand(encodedCommand);
+  final match = RegExp(
+    r'-File (?:"([^"]+)"|([^\s]+))',
+  ).firstMatch(command);
+  expect(match, isNotNull, reason: 'launcher command names the script file');
+  final path = match!.group(1) ?? match.group(2)!;
+  return path.replaceAll("''", "'");
+}
+
+String? _attemptIdFromScriptFile(File scriptFile) {
+  final bytes = scriptFile.readAsBytesSync();
+  final text = utf8.decode(bytes.sublist(3));
+  final match = RegExp(
+    r'\$readyMarker = "\$staged\.replacement-ready-([0-9a-f]+)"',
+  ).firstMatch(text);
+  return match?.group(1);
+}
+
+String _attemptIdFromLauncher(String encodedCommand) {
+  final attemptId = _attemptIdFromScriptFile(
+    File(_launcherScriptPath(encodedCommand)),
+  );
+  expect(attemptId, isNotNull, reason: 'launcher uses an attempt-specific script');
+  return attemptId!;
+}
+
+void _writeAttemptReadyMarker(File staged, List<String> arguments) {
+  final scriptFile = File(_launcherScriptPath(arguments.last));
+  final attemptId = _attemptIdFromScriptFile(scriptFile);
+  final marker = attemptId == null
+      ? '${staged.path}.replacement-ready'
+      : '${staged.path}.replacement-ready-$attemptId';
+  File(marker).writeAsStringSync('accepted');
 }
 
 Map<String, dynamic> _manifestJson({required List<int> bytes}) => {

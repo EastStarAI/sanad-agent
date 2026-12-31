@@ -30,13 +30,13 @@ class _SignedOutAuth extends Fake implements AuthCubit {
 class _SignedInAuth extends Fake implements AuthCubit {
   @override
   AuthState get state => const AuthAuthenticated(
-        username: 'user',
-        email: 'user@example.com',
-        userId: 'user-1',
-        accessToken: 'access-token',
-        userCredits: 0,
-        totalCredits: 0,
-      );
+    username: 'user',
+    email: 'user@example.com',
+    userId: 'user-1',
+    accessToken: 'access-token',
+    userCredits: 0,
+    totalCredits: 0,
+  );
   @override
   Stream<AuthState> get stream => const Stream.empty();
 }
@@ -67,6 +67,7 @@ class _OlderRunningAgent implements LocalDaemonController {
 
   final AgentLifecycleStatus updateStatus;
   final updateTargets = <String>[];
+  Completer<void>? updateGate;
 
   @override
   bool get ownsStoppedAgentLifecycle => true;
@@ -92,8 +93,11 @@ class _OlderRunningAgent implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async {
     updateTargets.add(targetVersion);
+    onUpdateStarted?.call();
+    await updateGate?.future;
     return AgentLifecycleResult(updateStatus);
   }
 }
@@ -136,6 +140,21 @@ void main() {
 
     expect(daemon.updateTargets, ['1.0.17']);
     expect(coordinator.localSocketService.isConnected, isTrue);
+  }, skip: !AppPlatform.isDesktop);
+
+  test('bootstrap surfaces the updating target version only while the update runs', () async {
+    final daemon = _OlderRunningAgent()..updateGate = Completer<void>();
+    final (cubit, _) = await build(daemon);
+
+    final route = cubit.resolveInitialRoute();
+    final updating = await cubit.stream
+        .firstWhere((state) => state.localAgentUpdateTargetVersion != null)
+        .timeout(const Duration(seconds: 5));
+    expect(updating.localAgentUpdateTargetVersion, '1.0.17');
+    daemon.updateGate!.complete();
+    await route;
+
+    expect(cubit.state.localAgentUpdateTargetVersion, isNull);
   }, skip: !AppPlatform.isDesktop);
 
   test('the authenticated bootstrap returns the fresh cloud inventory snapshot', () async {

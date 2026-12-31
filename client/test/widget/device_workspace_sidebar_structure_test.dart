@@ -1,4 +1,5 @@
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
@@ -16,8 +17,16 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/device_product_surface.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
+import 'package:sanad_client/features/devices/presentation/widgets/local_agent_lifecycle_notice.dart';
+import 'package:sanad_client/features/settings/data/device_agent_update_flow.dart';
+import 'package:sanad_client/features/settings/data/device_control_client.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/gestures.dart';
@@ -136,10 +145,13 @@ void main() {
     GoRouter? router,
     bool isDrawerMode = false,
     DeviceProductSurface productSurface = DeviceProductSurface.conversation,
+    Locale? locale,
+    double? width,
   }) {
     return pumpTestApp(
       tester,
       router: router,
+      locale: locale,
       agentCubit: agentCubit,
       sessionCubit: sessionCubit,
       sessionSidebarCubit: sessionSidebarCubit,
@@ -152,6 +164,7 @@ void main() {
           showChrome: false,
           key: const Key('sidebar'),
           isDrawerMode: isDrawerMode,
+          width: width,
         ),
       ),
     );
@@ -175,21 +188,19 @@ void main() {
     await sessionCubit.selectSession(opened);
     expect(sessionCubit.state.selectedSession?.id, 's-unscoped');
 
-    Color rowColor(WidgetTester tester, Key key) =>
-        tester.widget<Material>(find.byKey(key)).color!;
-    bool conversationSelected(WidgetTester tester) => tester
-        .widget<Semantics>(
-          find.descendant(
-            of: find.byKey(const ValueKey('unscoped:s-unscoped')),
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Semantics &&
-                  widget.properties.label == 'Conversation Free chat',
-            ),
-          ),
-        )
-        .properties
-        .selected ??
+    Color rowColor(WidgetTester tester, Key key) => tester.widget<Material>(find.byKey(key)).color!;
+    bool conversationSelected(WidgetTester tester) =>
+        tester
+            .widget<Semantics>(
+              find.descendant(
+                of: find.byKey(const ValueKey('unscoped:s-unscoped')),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Semantics && widget.properties.label == 'Conversation Free chat',
+                ),
+              ),
+            )
+            .properties
+            .selected ??
         false;
 
     await pumpSidebar(tester);
@@ -982,9 +993,8 @@ void main() {
       await pumpSidebar(tester);
       await settle();
 
-      int workspaceQueries() => conversationRepository.refreshSessionQueries
-          .where((query) => query?.workspaceId == workspace.id)
-          .length;
+      int workspaceQueries() =>
+          conversationRepository.refreshSessionQueries.where((query) => query?.workspaceId == workspace.id).length;
 
       // Rendering a collapsed, restored section is not a fetch intent. The
       // baseline absorbs the device-level refresh the session cubit issued
@@ -1012,6 +1022,574 @@ void main() {
       expect(find.text('Arrived while closed'), findsNothing);
     },
   );
+
+  group('failed local agent update notice', () {
+    late _FailedUpdateDaemon failedDaemon;
+    late DeviceConnectionCoordinator failedCoordinator;
+
+    Future<void> seedFailedUpdate({required bool ownDevice}) async {
+      failedDaemon = _FailedUpdateDaemon();
+      failedCoordinator = DeviceConnectionCoordinator(
+        cloudSocketService: FakeSanadSocketService(hardwareId: 'test-device-id'),
+        localSocketService: FakeSanadSocketService(hardwareId: 'test-device-id')..setConnected(true),
+        currentDeviceId: 'test-device-id',
+        daemonController: failedDaemon,
+        expectedVersion: '1.0.23',
+      );
+      getIt.registerSingleton<DeviceConnectionCoordinator>(failedCoordinator);
+      addTearDown(() async {
+        await getIt.unregister<DeviceConnectionCoordinator>();
+        failedCoordinator.dispose();
+      });
+      await failedCoordinator.checkAndStartLocalDaemon();
+      final seeded = ownDevice ? device.copyWith(hardwareId: 'test-device-id') : device;
+      agentRepository.seedAgents([seeded], activeAgentId: seeded.id);
+      agentCubit.emitState(DeviceActive(activeAgent: seeded, agents: [seeded]));
+      cacheStore.setActiveDevice(seeded.id);
+    }
+
+    testWidgets('shows the failed-update notice for this computer and retry starts one update', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsOneWidget);
+      expect(find.text(l10n.agentUpdateFailedShort), findsOneWidget);
+      expect(
+        find.byTooltip('${l10n.agentUpdateFailedRunningVersion('1.0.16')} ${l10n.tryAgain}'),
+        findsOneWidget,
+        reason: 'one tooltip only (the row) shows version + Try again',
+      );
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('sidebar_local_agent_update_retry_button'))).tooltip,
+        isNull,
+        reason: 'no nested button tooltip',
+      );
+
+      final before = failedDaemon.updateCalls;
+      await tester.tap(find.byKey(const Key('sidebar_local_agent_update_retry_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(failedDaemon.updateCalls, before + 1, reason: 'one tap starts exactly one update');
+    });
+
+    testWidgets('stays one line with ellipsis at narrow sidebar width (ar RTL)', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      await pumpSidebar(tester, locale: const Locale('ar'), width: 240);
+      await tester.pump();
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('ar'));
+      final text = tester.widget<Text>(find.text(l10n.agentUpdateFailedShort));
+      expect(text.maxLines, 1);
+      expect(text.overflow, TextOverflow.ellipsis);
+      final row = tester.getRect(find.byType(CompactNoticeRow));
+      expect(row.height, lessThanOrEqualTo(37), reason: 'no taller than the device selector box');
+      final selector = tester.getRect(find.byKey(const Key('sidebar_device_switcher_btn')));
+      expect(row.width, selector.width, reason: 'same width and side margins as the device selector box');
+      final iconCenter = tester.getCenter(find.byIcon(Icons.warning_amber_outlined)).dy;
+      final textCenter = tester.getCenter(find.text(l10n.agentUpdateFailedShort)).dy;
+      expect((iconCenter - textCenter).abs(), lessThan(4), reason: 'icon and text share the one line');
+    });
+
+    testWidgets('shows a spinner in place of the retry icon while busy', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      failedDaemon.updateGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_local_agent_update_retry_button')));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('sidebar_local_agent_update_retry_button'))).onPressed,
+        isNull,
+      );
+
+      failedDaemon.updateGate!.complete();
+      failedDaemon.updateGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+
+    testWidgets('never shows both banners, and unsuppresses the status banner once cleared', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      // Rebuild the failed state from scratch on an offline device so the
+      // status banner has its own cause while the update failure lands.
+      await getIt.unregister<DeviceConnectionCoordinator>();
+      failedCoordinator.dispose();
+      failedDaemon = _FailedUpdateDaemon();
+      failedCoordinator = DeviceConnectionCoordinator(
+        cloudSocketService: FakeSanadSocketService(hardwareId: 'test-device-id'),
+        localSocketService: FakeSanadSocketService(hardwareId: 'test-device-id')..setConnected(true),
+        currentDeviceId: 'test-device-id',
+        daemonController: failedDaemon,
+        expectedVersion: '1.0.23',
+      );
+      getIt.registerSingleton<DeviceConnectionCoordinator>(failedCoordinator);
+      final offlineOwn = device.copyWith(hardwareId: 'test-device-id', isOnline: false);
+      agentRepository.seedAgents([offlineOwn], activeAgentId: offlineOwn.id);
+      agentCubit.emitState(DeviceActive(activeAgent: offlineOwn, agents: [offlineOwn]));
+      cacheStore.setActiveDevice(offlineOwn.id);
+
+      await pumpSidebar(tester);
+      await tester.pump();
+      expect(find.textContaining('Offline'), findsOneWidget, reason: 'status banner owns the offline cause first');
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsNothing);
+
+      await failedCoordinator.checkAndStartLocalDaemon();
+      await tester.pump();
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsOneWidget);
+      expect(find.textContaining('Offline'), findsNothing, reason: 'never both banners for the failed update');
+
+      failedDaemon.status = AgentLifecycleStatus.ready;
+      await failedCoordinator.checkAndStartLocalDaemon();
+      await tester.pump();
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsNothing);
+      expect(find.textContaining('Offline'), findsOneWidget, reason: 'suppression lifts once the failure clears');
+    });
+
+    testWidgets('hides the failed-update notice for a remote device', (tester) async {
+      await seedFailedUpdate(ownDevice: false);
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsNothing);
+    });
+  });
+
+  group('old agent version notice', () {
+    late _FakeDeviceControlClient controlClient;
+    late _FailedUpdateDaemon oldDaemon;
+    late DeviceConnectionCoordinator oldCoordinator;
+
+    Future<DeviceConfig> seedOldAgent({String? version, bool online = true, DeviceConfig? base}) async {
+      final seeded = (base ?? device).copyWith(
+        hardwareId: 'test-device-id',
+        isOnline: online,
+        metadata: {...device.metadata!, if (version != null) 'version': version},
+      );
+      agentRepository.seedAgents([seeded], activeAgentId: seeded.id);
+      agentCubit.emitState(DeviceActive(activeAgent: seeded, agents: [seeded]));
+      cacheStore.setActiveDevice(seeded.id);
+      return seeded;
+    }
+
+    setUp(() {
+      controlClient = _FakeDeviceControlClient();
+      oldDaemon = _FailedUpdateDaemon();
+      oldCoordinator = DeviceConnectionCoordinator(
+        cloudSocketService: FakeSanadSocketService(hardwareId: 'test-device-id'),
+        localSocketService: FakeSanadSocketService(hardwareId: 'test-device-id')..setConnected(true),
+        currentDeviceId: 'test-device-id',
+        daemonController: oldDaemon,
+        expectedVersion: '1.0.23',
+      );
+      getIt
+        ..registerSingleton<DeviceConnectionCoordinator>(oldCoordinator)
+        ..registerSingleton<DeviceAgentUpdateFlow>(DeviceAgentUpdateFlow(controlClient));
+      addTearDown(() async {
+        await getIt.unregister<DeviceConnectionCoordinator>();
+        await getIt.unregister<DeviceAgentUpdateFlow>();
+        oldCoordinator.dispose();
+      });
+    });
+
+    for (final (name, version, online) in <(String, String?, bool)>[
+      ('older', '1.0.16', true),
+      ('equal', '1.0.23', true),
+      ('newer', '1.0.30', true),
+      ('unknown', null, true),
+      ('unparsable', 'garbage', true),
+      ('offline older', '1.0.16', false),
+    ]) {
+      testWidgets('shows the old-version notice only for an online older agent ($name)', (tester) async {
+        await seedOldAgent(version: version, online: online);
+        await pumpSidebar(tester);
+        await tester.pump();
+
+        final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+        if (name == 'older') {
+          expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsOneWidget);
+          expect(find.text(l10n.agentVersionOldShort), findsOneWidget);
+          expect(
+            find.byTooltip('${l10n.agentVersionOlderThanClient('1.0.16', '1.0.23')} ${l10n.pressToUpdateAgent}'),
+            findsOneWidget,
+            reason: 'one tooltip only (the row), no nested button tooltip',
+          );
+        } else {
+          expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsNothing, reason: name);
+        }
+      });
+    }
+
+    testWidgets('failed local update wins over the old-version notice', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await oldCoordinator.checkAndStartLocalDaemon();
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsOneWidget);
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsNothing);
+    });
+
+    testWidgets('cancelling the confirmation dialog applies nothing', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('dialog_cancel_update_button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('dialog_cancel_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controlClient.applyCalls, 0);
+    });
+
+    testWidgets('confirming applies exactly once and the notice leaves on the new version', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(controlClient.applyCalls, 1);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      controlClient.applyGate!.complete();
+      controlClient.applyGate = null;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controlClient.applyCalls, 1);
+      // The agent now reports the client version: notice gone.
+      final updated = device.copyWith(
+        hardwareId: 'test-device-id',
+        metadata: {...device.metadata!, 'version': '1.0.23'},
+      );
+      agentRepository.seedAgents([updated], activeAgentId: updated.id);
+      agentCubit.emitState(DeviceActive(activeAgent: updated, agents: [updated]));
+      await tester.pump();
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a failed apply shows the error and leaves the notice', (tester) async {
+      final errors = <String>[];
+      ToastUtils.debugOnShowError = errors.add;
+      addTearDown(() => ToastUtils.debugOnShowError = null);
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyError = StateError('apply failed');
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(controlClient.applyCalls, 1);
+      expect(errors, contains(contains('apply failed')));
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('switching device during the run starts no second run for the new device', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(controlClient.applyCalls, 1);
+
+      final other = DeviceConfig(id: 'device-2', name: 'Other PC', isOnline: true);
+      agentRepository.seedAgents([other], activeAgentId: other.id);
+      agentCubit.emitState(DeviceActive(activeAgent: other, agents: [other]));
+      cacheStore.setActiveDevice(other.id);
+      await tester.pump();
+
+      controlClient.applyGate!.complete();
+      controlClient.applyGate = null;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controlClient.applyCalls, 1);
+      expect(controlClient.appliedDeviceIds, [device.id]);
+      expect(controlClient.checkCalls, 1, reason: 'no run started for the switched-to device');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('device B stays idle while A updates in flight, and B can run concurrently', (tester) async {
+      final seededA = await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyGates[device.id] = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(controlClient.applyCalls, 1);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      final other = seededA.copyWith(
+        id: 'device-2',
+        name: 'Other PC',
+        hardwareId: 'hw-2',
+        metadata: {...device.metadata!, 'version': '1.0.16'},
+      );
+      final otherSession = Session(
+        id: 's-other',
+        title: 'Other chat',
+        deviceId: other.id,
+        createdAt: DateTime(2026, 1, 3),
+        updatedAt: DateTime(2026, 1, 3),
+        lastMessageAt: DateTime(2026, 1, 3),
+      );
+      cacheStore.setActiveDevice(other.id);
+      cacheStore.applyWorkspacesRefreshed(other.id, [
+        workspace,
+      ], generation: cacheStore.advanceWorkspacesGeneration(other.id));
+      cacheStore.applySessionCreated(other.id, otherSession);
+      agentRepository.seedAgents([seededA, other], activeAgentId: other.id);
+      agentCubit.emitState(DeviceActive(activeAgent: other, agents: [seededA, other]));
+      await tester.pump();
+
+      // B shows its own idle notice: no spinner, button enabled.
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'B is not running');
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('sidebar_old_agent_update_button'))).onPressed,
+        isNotNull,
+      );
+
+      // B starts its own run while A is still in flight.
+      controlClient.applyGates[other.id] = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(controlClient.appliedDeviceIds, [device.id, other.id]);
+      expect(controlClient.checkCalls, 2);
+
+      controlClient.applyGates[device.id]!.complete();
+      controlClient.applyGates[other.id]!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('concurrent flow runs resolve with their own device outcomes', (tester) async {
+      late BuildContext captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) {
+              captured = context;
+              return const Scaffold();
+            },
+          ),
+        ),
+      );
+      final flow = getIt<DeviceAgentUpdateFlow>();
+      final other = device.copyWith(id: 'device-2', name: 'Other PC');
+      controlClient.applyGates[device.id] = Completer<void>();
+      controlClient.applyGates[other.id] = Completer<void>();
+      final outcomes = <String, String?>{};
+
+      final runA = flow
+          .update(context: captured, device: device, inventory: agentRepository)
+          .then((outcome) => outcomes['a'] = outcome.deviceId);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+
+      final runB = flow
+          .update(context: captured, device: other, inventory: agentRepository)
+          .then((outcome) => outcomes['b'] = outcome.deviceId);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(controlClient.appliedDeviceIds, [device.id, other.id]);
+
+      controlClient.applyGates[device.id]!.complete();
+      controlClient.applyGates[other.id]!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await runA;
+      await runB;
+      expect(outcomes, {'a': device.id, 'b': other.id});
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('reopening the sidebar during a run shows the spinner until the run ends', (tester) async {
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      controlClient.applyGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_old_agent_update_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      // Drawer closes (sidebar unmounts) and reopens mid-run.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await pumpSidebar(tester);
+      await tester.pump();
+      expect(
+        find.byType(CircularProgressIndicator),
+        findsOneWidget,
+        reason: 'remounted sidebar reflects the running update',
+      );
+
+      controlClient.applyGate!.complete();
+      controlClient.applyGate = null;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'spinner clears when the run ends');
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('sidebar_old_agent_update_button'))).onPressed,
+        isNotNull,
+      );
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('no old-version notice when the coordinator knows the local agent is source-managed', (tester) async {
+      oldDaemon.status = AgentLifecycleStatus.sourceManaged;
+      await seedOldAgent(version: '1.0.16');
+      await oldCoordinator.checkAndStartLocalDaemon();
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      expect(find.byKey(const Key('sidebar_old_agent_version_notice')), findsNothing);
+    });
+
+    testWidgets('notice button tap target is at least 44px at phone width', (tester) async {
+      await setSurfaceSize(tester, const Size(390, 700));
+      await seedOldAgent(version: '1.0.16');
+      await pumpSidebar(tester, width: 360);
+      await tester.pump();
+
+      final size = tester.getSize(find.byKey(const Key('sidebar_old_agent_update_button')));
+      expect(size.width, greaterThanOrEqualTo(44));
+      expect(size.height, greaterThanOrEqualTo(44));
+    });
+  });
+}
+
+/// Records update calls for the shared agent-update flow tests.
+class _FakeDeviceControlClient implements DeviceControlClient {
+  int checkCalls = 0;
+  int applyCalls = 0;
+  final appliedDeviceIds = <String>[];
+  Completer<void>? applyGate;
+  final applyGates = <String, Completer<void>>{};
+  Object? applyError;
+
+  @override
+  Future<DeviceUpdateCheckSnapshot> checkForUpdates(DeviceConfig device) async {
+    checkCalls++;
+    return const DeviceUpdateCheckSnapshot(
+      status: 'update_available',
+      currentVersion: '1.0.16',
+      availableVersion: '1.0.23',
+      confirmationToken: 'token',
+      manifestRevision: 'rev-1',
+      manifestFingerprint: 'fp-1',
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyUpdate(DeviceConfig device, {required DeviceUpdateCheckSnapshot check}) async {
+    applyCalls++;
+    appliedDeviceIds.add(device.id);
+    await (applyGates[device.id] ?? applyGate)?.future;
+    if (applyError != null) throw applyError!;
+    return const <String, dynamic>{};
+  }
+
+  @override
+  Future<DeviceConfig> waitForReconnect({
+    required IDeviceRepository inventory,
+    required String deviceId,
+    String? expectedVersion,
+    Duration timeout = const Duration(minutes: 2),
+    Duration capabilityRefreshTimeout = DeviceCapabilitiesStore.requestTimeout,
+  }) async => DeviceConfig(id: deviceId, name: deviceId);
+
+  @override
+  Future<Map<String, dynamic>> restartAgent(DeviceConfig device, {bool force = false}) async =>
+      const <String, dynamic>{};
+}
+
+/// A running older agent whose begun update fails; the old version stays up.
+class _FailedUpdateDaemon implements LocalDaemonController {
+  int updateCalls = 0;
+  AgentLifecycleStatus status = AgentLifecycleStatus.networkFailed;
+  Completer<void>? updateGate;
+
+  @override
+  bool get ownsStoppedAgentLifecycle => true;
+  @override
+  bool get shouldAutoStart => true;
+  @override
+  bool isServiceInstalled() => true;
+  @override
+  Future<bool> isDaemonRunning() async => true;
+  @override
+  Future<Map<String, dynamic>?> getDaemonHealth() async => {'version': '1.0.16'};
+  @override
+  Future<String?> getDaemonVersion() async => '1.0.16';
+  @override
+  Future<bool> install() async => false;
+  @override
+  Future<bool> restartDaemon() async => false;
+  @override
+  Future<bool> startDaemon() async => false;
+  @override
+  Future<bool> stopDaemon() async => false;
+  @override
+  Future<AgentLifecycleResult> updateDaemon({
+    required String targetVersion,
+    void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
+  }) async {
+    updateCalls++;
+    onUpdateStarted?.call();
+    await updateGate?.future;
+    return AgentLifecycleResult(status);
+  }
 }
 
 class _FakeDeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {

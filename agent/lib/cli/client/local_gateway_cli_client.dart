@@ -12,6 +12,7 @@ import '../../core/config.dart' show ModelAwareCompactionPolicy;
 import '../../core/provider_usage/provider_usage_cli_contract.dart';
 import '../../interfaces/models/agent_turn_request.dart';
 import 'cli_elicitation_fields.dart';
+import 'gateway_transport.dart';
 import 'cli_turn_client.dart';
 import '../models/cli_events.dart';
 
@@ -67,7 +68,12 @@ class LocalGatewayCliClient
     this.maxReconnectAttempts = 5,
     this.reconnectDelay = const Duration(seconds: 1),
     WebSocketConnector? connector,
-  }) : _connector = connector ?? _defaultConnector;
+    bool forceDirectTransport = false,
+  }) : _connector =
+           connector ??
+           (forceDirectTransport
+               ? directGatewayConnector()
+               : defaultGatewayConnector);
 
   final Uri gatewayUri;
   final String token;
@@ -1065,18 +1071,4 @@ class LocalGatewayCliClient
     await _eventController.close();
   }
 
-  static Future<WebSocket> _defaultConnector(
-    Uri uri, {
-    Map<String, dynamic>? headers,
-    Duration? timeout,
-  }) async {
-    final future = WebSocket.connect(
-      uri.toString(),
-      headers: headers?.map((k, v) => MapEntry(k, v.toString())),
-    );
-    if (timeout != null && timeout > Duration.zero) {
-      return future.timeout(timeout);
-    }
-    return future;
-  }
 }

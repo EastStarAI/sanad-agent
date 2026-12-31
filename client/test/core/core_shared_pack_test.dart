@@ -101,6 +101,33 @@ void main() {
     expect(AppThemes.dark.scaffoldBackgroundColor, const Color(0xFF252525));
   });
 
+  test('every theme style defines the former tertiary accent explicitly', () {
+    // In v1.0.29 tertiary defaulted to each scheme's then-secondary and the
+    // primary copyWith froze it there; the neutral palette dropped the role,
+    // making tertiary fall back to the neutral secondary. Pin the restored
+    // values and their readable onTertiary pairings at both layers.
+    const expected = <AppThemeStyle, (Color, Color)>{
+      AppThemeStyle.light: (Color(0xFF0D9488), Colors.white),
+      AppThemeStyle.dark: (Color(0xFF03DAC6), Colors.black),
+      AppThemeStyle.midnight: (Color(0xFF03DAC6), Colors.black),
+      AppThemeStyle.sepia: (Color(0xFF78350F), Colors.white),
+    };
+    final base = <AppThemeStyle, ColorScheme>{
+      AppThemeStyle.light: AppColorScheme.light,
+      AppThemeStyle.dark: AppColorScheme.dark,
+      AppThemeStyle.midnight: AppColorScheme.midnight,
+      AppThemeStyle.sepia: AppColorScheme.sepia,
+    };
+    expected.forEach((style, pair) {
+      expect(base[style]!.tertiary, pair.$1, reason: '$style base tertiary');
+      expect(base[style]!.onTertiary, pair.$2, reason: '$style base onTertiary');
+      final applied = AppThemes.themeForStyle(style).colorScheme;
+      expect(applied.tertiary, pair.$1, reason: '$style applied tertiary');
+      expect(applied.onTertiary, pair.$2, reason: '$style applied onTertiary');
+      expect(applied.tertiary, isNot(applied.secondary));
+    });
+  });
+
   test('light theme provides distinct surface, card, and outline contrast levels', () {
     final light = AppColorScheme.light;
     final theme = AppThemes.light;

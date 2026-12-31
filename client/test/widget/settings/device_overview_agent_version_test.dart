@@ -1,15 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/settings/data/device_agent_update_flow.dart';
 import 'package:sanad_client/features/settings/data/device_control_client.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/device_overview_page.dart';
@@ -25,26 +29,25 @@ class _FakeDeviceSettingsClient extends DeviceSettingsClient {
     : super(DeviceCommandClient(connectionCoordinator: coordinator));
 
   @override
-  Future<DeviceSettingsSnapshot> load(DeviceConfig device) async =>
-      const DeviceSettingsSnapshot(
-        cloudConnection: ManagedToggleSetting(
-          enabled: false,
-          managedExternally: false,
-        ),
-        computerUse: ManagedToggleSetting(
-          enabled: false,
-          managedExternally: false,
-        ),
-        computerUsePermissionsGranted: false,
-        webSearchProvider: 'ddg',
-        serperConfigured: false,
-        webSearchProviderManagedExternally: false,
-        serperKeyManagedExternally: false,
-        providerAutoFailover: ManagedToggleSetting(
-          enabled: false,
-          managedExternally: false,
-        ),
-      );
+  Future<DeviceSettingsSnapshot> load(DeviceConfig device) async => const DeviceSettingsSnapshot(
+    cloudConnection: ManagedToggleSetting(
+      enabled: false,
+      managedExternally: false,
+    ),
+    computerUse: ManagedToggleSetting(
+      enabled: false,
+      managedExternally: false,
+    ),
+    computerUsePermissionsGranted: false,
+    webSearchProvider: 'ddg',
+    serperConfigured: false,
+    webSearchProviderManagedExternally: false,
+    serperKeyManagedExternally: false,
+    providerAutoFailover: ManagedToggleSetting(
+      enabled: false,
+      managedExternally: false,
+    ),
+  );
 }
 
 class _FakeDeviceControlClient extends DeviceControlClient {
@@ -61,17 +64,32 @@ class _FakeDeviceControlClient extends DeviceControlClient {
     status: 'up_to_date',
     currentVersion: '3.0.0',
   );
+  final checksByDevice = <String, DeviceUpdateCheckSnapshot>{};
+  Completer<void>? applyGate;
 
   @override
   Future<DeviceUpdateCheckSnapshot> checkForUpdates(DeviceConfig device) async {
     checkCalls += 1;
-    return nextCheck;
+    return checksByDevice[device.id] ?? nextCheck;
   }
+
+  @override
+  Future<Map<String, dynamic>> applyUpdate(DeviceConfig device, {required DeviceUpdateCheckSnapshot check}) async {
+    await applyGate?.future;
+    return const <String, dynamic>{};
+  }
+
+  @override
+  Future<DeviceConfig> waitForReconnect({
+    required IDeviceRepository inventory,
+    required String deviceId,
+    String? expectedVersion,
+    Duration timeout = const Duration(minutes: 2),
+    Duration capabilityRefreshTimeout = DeviceCapabilitiesStore.requestTimeout,
+  }) async => DeviceConfig(id: deviceId, name: deviceId);
 }
 
-class _StaticDeviceCapabilitiesCubit
-    extends Cubit<DeviceCapabilitiesState>
-    implements DeviceCapabilitiesCubit {
+class _StaticDeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
   @override
   final DeviceCapabilitiesStore capabilities;
 
@@ -136,6 +154,7 @@ void main() {
     getIt.registerSingleton<DeviceSettingsClient>(settingsClient);
     getIt.registerSingleton<DeviceControlClient>(controlClient);
     getIt.registerSingleton<DeviceConnectionCoordinator>(coordinator);
+    getIt.registerSingleton<DeviceAgentUpdateFlow>(DeviceAgentUpdateFlow(controlClient));
   });
 
   tearDown(() async {
@@ -147,6 +166,9 @@ void main() {
     }
     if (getIt.isRegistered<DeviceConnectionCoordinator>()) {
       await getIt.unregister<DeviceConnectionCoordinator>();
+    }
+    if (getIt.isRegistered<DeviceAgentUpdateFlow>()) {
+      await getIt.unregister<DeviceAgentUpdateFlow>();
     }
     await agentCubit.close();
     capabilities.dispose();
@@ -280,5 +302,91 @@ void main() {
 
     expect(controlClient.checkCalls, 1);
     expect(agentVersionRow(tester).value, '3.0.0');
+  });
+
+  testWidgets('a retained outcome from before the page opened is not applied as new', (tester) async {
+    final flow = getIt<DeviceAgentUpdateFlow>();
+    // Seed a finished run for this device in the shared flow (sidebar-style
+    // start), leaving its outcome retained in the flow.
+    late BuildContext captured;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) {
+            captured = context;
+            return const Scaffold();
+          },
+        ),
+      ),
+    );
+    controlClient.nextCheck = const DeviceUpdateCheckSnapshot(
+      status: 'update_available',
+      currentVersion: '1.0.16',
+      availableVersion: '1.0.23',
+      confirmationToken: 'token',
+      manifestRevision: 'rev-1',
+      manifestFingerprint: 'fp-1',
+    );
+    final run = flow.update(context: captured, device: device(), inventory: agentCubit.agentRepository);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await run;
+    expect(flow.lastOutcomeFor('device-1')?.appliedVersion, '1.0.23');
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+
+    // Open the page afterwards and check: the fresh check owns the status.
+    controlClient.nextCheck = const DeviceUpdateCheckSnapshot(status: 'up_to_date', currentVersion: '1.0.23');
+    await pumpPage(tester, device: device());
+    await checkForUpdates(tester);
+    expect(find.text('Up to date (1.0.23).'), findsOneWidget);
+
+    // Any later flow notification (here: another device's source-managed
+    // check answer) must not resurrect the retained outcome as new.
+    controlClient.checksByDevice['device-2'] = const DeviceUpdateCheckSnapshot(
+      status: 'source_managed',
+      currentVersion: '0.9.0',
+    );
+    await flow.check(device().copyWith(id: 'device-2', name: 'Other PC'));
+    await tester.pump();
+    expect(find.text('Up to date (1.0.23).'), findsOneWidget, reason: 'stale retained outcome stays unapplied');
+    expect(find.text('Updated to 1.0.23.'), findsNothing);
+  });
+
+  testWidgets('the active update phase text wins over the previous status line', (tester) async {
+    controlClient.nextCheck = const DeviceUpdateCheckSnapshot(
+      status: 'update_available',
+      currentVersion: '1.0.16',
+      availableVersion: '1.0.23',
+      confirmationToken: 'token',
+      manifestRevision: 'rev-1',
+      manifestFingerprint: 'fp-1',
+    );
+    await pumpPage(tester, device: device());
+    await checkForUpdates(tester);
+    expect(find.text('Update available: 1.0.16 → 1.0.23.'), findsOneWidget);
+
+    controlClient.applyGate = Completer<void>();
+    final applyButton = find.byKey(const Key('device_apply_update_button'));
+    await tester.ensureVisible(applyButton);
+    await tester.tap(applyButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const Key('dialog_confirm_update_button')));
+    await tester.pump();
+    expect(find.text('Applying update…'), findsOneWidget, reason: 'phase text wins while applying');
+
+    controlClient.applyGate!.complete();
+    controlClient.applyGate = null;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Updated to 1.0.23.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(seconds: 1));
   });
 }

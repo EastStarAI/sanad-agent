@@ -290,6 +290,8 @@ class AgentCapabilities {
       // Task 767: the Client shows the per-conversation notification switch
       // only when the Agent can persist it.
       'session_notifications_v1': true,
+      // Task 720: `sanad run --settings` requires this before dispatch.
+      'conversation_hooks_v1': true,
       'supports_workspaces': supportsWorkspaces,
       'workspace_required': workspaceRequired,
       'supports_workspace_selection': supportsWorkspaceSelection,

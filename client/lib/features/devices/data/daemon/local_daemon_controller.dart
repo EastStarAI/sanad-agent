@@ -31,13 +31,28 @@ enum AgentLifecycleStatus {
 }
 
 class AgentLifecycleResult {
-  const AgentLifecycleResult(this.status, {this.message, this.agentVersion});
+  const AgentLifecycleResult(
+    this.status, {
+    this.message,
+    this.agentVersion,
+    this.updateAttempted = false,
+  });
 
   final AgentLifecycleStatus status;
   final String? message;
 
   /// The agent version in use when it differs from the client's target.
   final String? agentVersion;
+
+  /// Whether an update actually began before this outcome.
+  ///
+  /// Set by the caller from the controller's `onUpdateStarted` signal, so an
+  /// up-to-date, newer, source-managed, or first-install answer — and a
+  /// request refused before updating began — never reads as a failed update.
+  final bool updateAttempted;
+
+  /// An update began, failed, and the previous agent is still running.
+  bool get isFailedUpdate => !isSuccess && updateAttempted && agentVersion != null && agentVersion!.isNotEmpty;
 
   bool get isSuccess => switch (status) {
     AgentLifecycleStatus.ready ||
@@ -106,9 +121,42 @@ abstract class LocalDaemonController {
     Duration(seconds: 3),
   ];
 
+  /// Delays between health probes while a requested update waits for the
+  /// target version to answer. The first probe runs immediately.
+  static const List<Duration> defaultTargetVersionProbeDelays = [
+    Duration(milliseconds: 550),
+    Duration(milliseconds: 800),
+    Duration(milliseconds: 1050),
+    Duration(milliseconds: 1300),
+    Duration(milliseconds: 1550),
+    Duration(milliseconds: 1800),
+    Duration(milliseconds: 2050),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+    Duration(milliseconds: 2300),
+  ];
+
+  /// Elapsed time Windows waits out a legacy replacement script's 120 s swap
+  /// loop, measured from the start of the whole recovery.
+  static const Duration defaultLegacyWindowsSwapDeadline = Duration(seconds: 125);
+
+  /// Delay between probes during the elapsed Windows legacy wait.
+  static const Duration defaultLegacyWindowsSwapPollInterval = Duration(seconds: 5);
+
+  /// Updates (or installs) the agent at [targetVersion].
+  ///
+  /// [onUpdateStarted] fires once when an update really begins: a running
+  /// older agent is asked to replace itself, or an older installed
+  /// executable is about to be replaced. It never fires for an up-to-date,
+  /// newer, source-managed, or first-install answer.
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async => const AgentLifecycleResult(
     AgentLifecycleStatus.sourceManaged,
     message: 'Source agent updates remain developer-managed.',

@@ -141,7 +141,9 @@ void main() {
       },
     );
 
-    test('buildSessionMetadata drops the daemon-owned promoted marker', () async {
+    test(
+      'buildSessionMetadata drops the daemon-owned promoted marker',
+      () async {
       final metadata = await orchestrator.buildSessionMetadata(
         AgentTurnRequest(
           sessionId: 'sess-marker',
@@ -150,6 +152,114 @@ void main() {
         ),
       );
       expect(metadata, isNot(contains('compaction_cancel_promoted')));
+      },
+    );
+
+    group('conversation hooks admission', () {
+      const validDocument = {
+        'hooks': {
+          'SessionStart': [
+            {
+              'hooks': [
+                {'type': 'command', 'command': 'echo conversation'},
+              ],
+            },
+          ],
+        },
+      };
+
+      Future<Map<String, dynamic>> admit(
+        Map<String, dynamic> metadata, {
+        String? platformId,
+      }) => orchestrator.buildTurnSessionMetadata(
+        sessionId: 'sess-hooks',
+        platformId: platformId ?? 'client',
+        request: AgentTurnRequest(
+          sessionId: 'sess-hooks',
+          message: 'hello',
+          metadata: metadata,
+        ),
+        isResume: false,
+      );
+
+      Map<String, dynamic> gated({
+        Object? document = validDocument,
+        bool marker = true,
+        bool owner = true,
+      }) => {
+        if (marker) 'run_command': true,
+        if (owner) CommandAuthority.payloadKey: 'owner',
+        'conversation_hooks': document,
+      };
+
+      test('takes a valid document out of an owner local CLI turn: the '
+          'returned metadata never carries it', () async {
+        for (final platformId in ['local_gateway', 'standalone_cli']) {
+          final metadata = await admit(gated(), platformId: platformId);
+          expect(
+            metadata,
+            isNot(contains('conversation_hooks')),
+            reason: platformId,
+          );
+        }
+      });
+
+      test('strips the key from every non-CLI or non-owner turn', () async {
+        // The cloud case covers a forged marker+owner payload; the other
+        // shapes strip for platform, marker, or authority.
+        final cases = <(Map<String, dynamic>, String?)>[
+          (gated(), 'sanad_gateway'),
+          (gated(), 'client'),
+          (gated(), 'cron'),
+          (gated(), null),
+          (gated(marker: false), 'local_gateway'),
+          (gated(owner: false), 'local_gateway'),
+        ];
+        for (final (metadata, platformId) in cases) {
+          final result = await admit(metadata, platformId: platformId);
+          expect(
+            result,
+            isNot(contains('conversation_hooks')),
+            reason: '$platformId $metadata',
+          );
+        }
+        // Even a malformed document is only stripped, never adopted, off
+        // the admitted path.
+        final stripped = await admit(
+          gated(document: const {'hooks': 'nope'}),
+          platformId: 'sanad_gateway',
+        );
+        expect(stripped, isNot(contains('conversation_hooks')));
+      });
+
+      test('refuses an invalid document on an admitted turn with the '
+          'typed code', () async {
+        await expectLater(
+          admit(
+            gated(
+              document: const {
+                'hooks': {
+                  'SessionStart': [
+                    {
+                      'hooks': [
+                        {'type': 'prompt', 'command': 'echo x'},
+                      ],
+                    },
+                  ],
+                },
+              },
+            ),
+            platformId: 'local_gateway',
+          ),
+          throwsA(
+            isA<InvalidConversationHooksException>().having(
+              (e) => e.code,
+              'code',
+              'invalid_conversation_hooks',
+            ),
+          ),
+        );
+      });
     });
 
     test(
@@ -496,9 +606,7 @@ void main() {
     );
   });
 
-  group(
-    'SuspendedResumeService preserves temporary execution_root across restart',
-    () {
+  group('SuspendedResumeService preserves temporary execution_root across restart', () {
       late Directory tempDir;
       late Directory executionRootDir;
       late Directory logicalWorkspaceDir;
@@ -672,10 +780,7 @@ void main() {
           expect(resumed, isTrue);
 
           // Verify that runtime context was built targeting the execution_root
-          expect(
-            contextBuilder.lastWorkspacePath,
-            equals(executionRootDir.path),
-          );
+        expect(contextBuilder.lastWorkspacePath, equals(executionRootDir.path));
           expect(
             contextBuilder.lastWorkspaceName,
             equals(p.basename(executionRootDir.path)),
@@ -786,8 +891,7 @@ void main() {
           );
         },
       );
-    },
-  );
+  });
 }
 
 /// Deterministic MCP facade for suites that build tools without an ambient
