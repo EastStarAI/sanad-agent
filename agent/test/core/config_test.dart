@@ -602,6 +602,45 @@ model_capabilities:
       },
     );
 
+    test('parses per-kind input overrides beside supports_image_input', () {
+      const yaml = '''
+model_capabilities:
+  "model-k":
+    supports_image_input: true
+    supports_pdf_input: true
+    supports_audio_input: false
+    supports_video_input: false
+''';
+      File('${tempSanadHome.path}/config.yaml').writeAsStringSync(yaml);
+      final override = Config(
+        environment: const {},
+      ).modelAwarePolicy.capabilityOverrideFor('model-k');
+      expect(override, isNotNull);
+      expect(override!.supportsImageInput, isTrue);
+      expect(override.supportsPdfInput, isTrue);
+      expect(override.supportsAudioInput, isFalse);
+      expect(override.supportsVideoInput, isFalse);
+    });
+
+    test('rejects non-boolean input-kind overrides', () {
+      const yaml = '''
+model_capabilities:
+  "model-k":
+    supports_pdf_input: "yes"
+''';
+      File('${tempSanadHome.path}/config.yaml').writeAsStringSync(yaml);
+      expect(
+        () => Config(environment: const {}),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('supports_pdf_input must be a boolean'),
+          ),
+        ),
+      );
+    });
+
     test('offline lookup for unconfigured model returns null', () {
       File(
         '${tempSanadHome.path}/config.yaml',

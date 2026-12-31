@@ -478,6 +478,13 @@ void main() {
       assistants.single.metadata?['message_id'],
       stoppedReply['message_id'],
     );
+    // Live equals stored, exactly: the acknowledgement publishes the stored
+    // partial's own completion instant, never a fresh clock reading.
+    expect(assistants.single.metadata?['completed_at'], isNotNull);
+    expect(
+      stoppedReply['timestamp'],
+      assistants.single.metadata?['completed_at'],
+    );
 
     // The next turn's model history carries that text and the one short
     // sentence telling the model the user stopped the answer there.
