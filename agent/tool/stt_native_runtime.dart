@@ -31,6 +31,27 @@ const String sttRuntimeManifestFileName = 'checksums.json';
 const String sttManifestStatusKey = '_status';
 const String sttManifestArchiveKey = '_archive';
 
+/// Shim exports the FFI bindings look up: the four core calls plus the Silero
+/// VAD surface. A shim built before an export entered `sanad_whisper.c` lacks
+/// it while passing presence and architecture, so this list defines "current".
+const List<String> sttRequiredShimExports = [
+  'sanad_whisper_load', 'sanad_whisper_free',
+  'sanad_whisper_audio_ctx', 'sanad_whisper_run',
+  'sanad_whisper_vad_load', 'sanad_whisper_vad_free',
+  'sanad_whisper_vad_reset', 'sanad_whisper_vad_detect',
+];
+
+/// Required exports absent from [bytes]. Export names are plain strings in
+/// Mach-O, ELF and PE images, so a byte scan needs no binutils and never loads
+/// the library into this process.
+List<String> sttMissingShimExports(List<int> bytes) {
+  final text = latin1.decode(bytes);
+  return [
+    for (final name in sttRequiredShimExports)
+      if (!text.contains(name)) name,
+  ];
+}
+
 /// How trustworthy the recorded hashes of one platform artifact are.
 enum SttRuntimePinState {
   /// Per-file hashes exist and are authoritative for a published artifact.
@@ -267,6 +288,13 @@ Future<SttRuntimeVerification> verifySttRuntime({
         problems.add(
           'deployment_target_too_high:$manifestKey:$minimum>$ceiling',
         );
+      }
+    }
+    // A pre-VAD shim is present and architecture-valid; only its export
+    // names betray it.
+    if (manifestKey == target.shimFileName) {
+      for (final name in sttMissingShimExports(file.readAsBytesSync())) {
+        problems.add('missing_shim_export:$name');
       }
     }
     final digest = sha256OfFileSync(file);

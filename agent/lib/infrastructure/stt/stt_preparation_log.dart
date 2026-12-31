@@ -25,7 +25,7 @@ class SttPreparationOutcome {
   /// The stage that produced the verdict, when the attempt printed one.
   final String? stage;
 
-  /// `ready`, `failed`, or `busy`.
+  /// `ready`, `failed`, `busy`, or `stale_kept`.
   final String? result;
 
   /// The typed cause, only when [result] is `failed`.

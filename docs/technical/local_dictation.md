@@ -66,7 +66,8 @@ start, drain, and `audio_ms`/`decode_ms` per final.
 
 ### Press-time capture, buffering, and overflow
 
-Capture opens at the press, before the transport and recognizer exist:
+Capture opens at the press, before the transport and recognizer exist. On
+phones the recorder first waits for any pending [read-aloud audio cleanup](read_aloud.md):
 `dictation_ready` no longer gates recording. While `preparing`, the composer
 shows the recording surface (live meter plus a small loading mark,
 `dictation_loading_mark`) and the mic control is already Stop; `dictation_ready`
