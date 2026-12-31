@@ -807,6 +807,10 @@ export async function watchCommand(options) {
   const grouped = settings.loaded && options.json !== true;
   const hooks = settings.hooks;
   const idleMs = settings.idleMs;
+  // gatherSec > 0 waits before the cycle for close events to arrive as one
+  // batch; zero never enters the wait.
+  const gatherMs = settings.gatherMs ?? 0;
+  const lingerNow = gatherMs > 0 ? clockNowMs : Date.now;
 
   const cursor = loadCursor(cursorPath);
   const runs = runDirs.map((runDir) => ({
@@ -1280,6 +1284,66 @@ export async function watchCommand(options) {
     return batch.length;
   };
 
+  // Earliest time of an actionable task event after this run's cursor. A
+  // side-effect-free read: nothing is consumed, held, or marked.
+  const firstTaskEventAt = (run) => {
+    let first = null;
+    for (const event of readJournalEvents(run.journal) ?? []) {
+      if (event.seq <= run.handled) continue;
+      if (!event.taskId || !isActionableEvent(event)) continue;
+      const at = parseIsoMillis(event.at ?? event.timestamp) ?? clockNowMs();
+      if (first == null || at < first) first = at;
+    }
+    return first;
+  };
+
+  // True while some watched run can still produce a task event: a running-like,
+  // queued, or held task, or a manifest that cannot be read (no snapshot is
+  // positive evidence that a run is done).
+  const anyLiveTask = () => {
+    for (const runDir of runDirs) {
+      const manifest = readManifestQuiet(runDir);
+      if (!manifest) return true;
+      for (const task of Object.values(manifest.tasks ?? {})) {
+        if (!task || TERMINAL_STATUSES.has(task.status)) continue;
+        if (['blocked', 'needs_input', 'needs_permission'].includes(task.status)) continue;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // The gather gate that runs before the cycle. Null means there is no
+  // actionable task event waiting, so the caller runs the cycle as main does;
+  // otherwise it waits until that event's time + gatherSec and returns the
+  // forceExternal flag the one cycle should run with. Nothing is read, held, or
+  // marked while it waits: the cursor, reminders, hooks, and the manifest
+  // snapshot are touched only by that cycle.
+  const gatherGate = async () => {
+    for (;;) {
+      // Manifests are read BEFORE the journal look: a task event found after
+      // that snapshot belongs to a manifest no newer than the look, and an early
+      // end only lets the cycle itself read the journal in one pass.
+      const live = anyLiveTask();
+      let firstAt = null;
+      for (const run of runs) {
+        const at = firstTaskEventAt(run);
+        if (at != null && (firstAt == null || at < firstAt)) firstAt = at;
+      }
+      if (firstAt == null) return null;
+      const deadlineMs = Math.min(firstAt + gatherMs, lingerDeadline ?? Infinity);
+      // A board line on any external source (every level) ends the wait at once,
+      // and the cycle runs with forceExternal so the comment joins this print.
+      const external = externalHandles.some((handle) => handle.hasPending());
+      if (!live || external || clockNowMs() >= deadlineMs
+        || hookQueue.some((entry) => entry.kind === 'health_failed')) {
+        return { forceExternal: external };
+      }
+      await waitForWake();
+      if (stopped) return null;
+    }
+  };
+
   for (const dir of new Set(runs.map((run) => dirname(run.journal)))) {
     try {
       const watcher = watch(dir, (_eventType, filename) => {
@@ -1353,13 +1417,22 @@ export async function watchCommand(options) {
         stop();
         return;
       }
-      const printed = await cycle();
+      // gatherSec > 0 waits before the cycle for the first waiting task event's
+      // window, then the one unchanged cycle prints everything that arrived.
+      const gather = gatherMs > 0 ? await gatherGate() : null;
+      if (gather) {
+        // The event being waited on is already new: --timeout-sec re-arms for
+        // its batch instead of cutting the wait short.
+        timedOut = false;
+        armDeadline();
+      }
+      const printed = await cycle({ forceExternal: gather?.forceExternal === true });
       if (once && printed > 0) {
         // A lingering watcher has already reported its first batch; it now keeps
         // streaming every later alert for the requested window instead of exiting
         // and leaving them unread until someone re-invokes it.
         if (lingerMs > 0) {
-          if (lingerDeadline == null) lingerDeadline = Date.now() + lingerMs;
+          if (lingerDeadline == null) lingerDeadline = lingerNow() + lingerMs;
           armDeadline();
         } else {
           await cycle({ forceExternal: true });
@@ -1371,7 +1444,7 @@ export async function watchCommand(options) {
         await cycle({ forceExternal: true });
         return;
       }
-      if (lingerDeadline != null && Date.now() >= lingerDeadline) {
+      if (lingerDeadline != null && lingerNow() >= lingerDeadline) {
         await cycle({ forceExternal: true });
         stop();
         return;
