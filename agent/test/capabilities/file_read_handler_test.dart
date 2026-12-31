@@ -89,6 +89,13 @@ void main() {
         },
       );
 
+      test('a plain path keeps a literal percent sign', () async {
+        final file = File(p.join(tempDir.path, '100%.txt'))
+          ..writeAsStringSync('percent hello');
+        final raw = await handler.execute({'path': file.path}, tempDir.path);
+        expect(jsonDecode(raw)['file']['content'], contains('percent hello'));
+      });
+
       test(
         'refuses a host link, a remote link, and a broken percent code',
         () async {
@@ -101,6 +108,10 @@ void main() {
             'data:text/plain;base64,aGVsbG8=',
             'file:///%FF',
             'file://${file.path}?x=1',
+            // Malformed percent escapes in a link are refused...
+            'file://${tempDir.path}/100%/a.txt',
+            'file://${tempDir.path}/%2/a.txt',
+            'file://${tempDir.path}/%zz/a.txt',
           ]) {
             expect(
               () => handler.execute({'path': link}, tempDir.path),

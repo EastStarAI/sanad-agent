@@ -96,13 +96,18 @@ class ViewImageHandler {
       );
     }
 
-    final canonicalAttachments = canonicalAdmittedAttachmentPaths(
+    final attachmentMatch = matchAdmittedAttachment(
       _pathResolver,
+      resolution.resolvedPath,
       admittedAttachmentPaths,
     );
-    final grantedByAttachment = canonicalAttachments.contains(
-      resolution.resolvedPath,
-    );
+    if (attachmentMatch.matched && attachmentMatch.availablePath == null) {
+      return _failure(
+        ToolResultErrorCode.notFound,
+        attachmentNotAvailableMessage,
+      );
+    }
+    final grantedByAttachment = attachmentMatch.availablePath != null;
     if (!grantedByAttachment &&
         (workspacePath == null || workspacePath.trim().isEmpty)) {
       return _failure(

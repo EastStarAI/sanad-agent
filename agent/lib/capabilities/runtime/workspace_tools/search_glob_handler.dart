@@ -14,11 +14,13 @@ class SearchGlobHandler {
     Map<String, dynamic> arguments,
     String workspacePath, {
     String? authorizedExternalRoot,
+    bool exactFile = false,
   }) async {
     final result = await executeResult(
       arguments,
       workspacePath,
       authorizedExternalRoot: authorizedExternalRoot,
+      exactFile: exactFile,
     );
     return result.displayText;
   }
@@ -27,6 +29,7 @@ class SearchGlobHandler {
     Map<String, dynamic> arguments,
     String workspacePath, {
     String? authorizedExternalRoot,
+    bool exactFile = false,
   }) async {
     final pattern = arguments['pattern']?.toString() ?? '';
     if (pattern.trim().isEmpty) {
@@ -43,8 +46,12 @@ class SearchGlobHandler {
     var truncated = false;
     final stopwatch = Stopwatch()..start();
 
+    // The single-file answer is only for an exact admitted attachment,
+    // which the builder authorizes by the file itself; an ordinary project
+    // file path keeps the directory-listing behaviour (an empty result).
     final Stream<File> candidates =
-        FileSystemEntity.typeSync(searchRoot) == FileSystemEntityType.file
+        exactFile &&
+            FileSystemEntity.typeSync(searchRoot) == FileSystemEntityType.file
         ? Stream.value(File(searchRoot))
         : WorkspaceToolsUtils.listWorkspaceFiles(searchRoot);
     await for (final entity in candidates) {

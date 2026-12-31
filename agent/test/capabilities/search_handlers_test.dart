@@ -293,12 +293,24 @@ void main() {
       expect(grepResult['filenames'], ['lib/test.txt']);
       expect(grepResult['numLines'], 1);
 
+      // A plain project file keeps main's glob behaviour (no singleton);
+      // the single-file glob answer is only for an admitted attachment,
+      // which the builder authorizes with the exact file as its root.
       final globRaw = await globHandler.execute({
         'pattern': '**/*.txt',
         'path': link,
       }, tempDir.path);
       final globResult = jsonDecode(globRaw) as Map<String, dynamic>;
-      expect(globResult['filenames'], ['lib/test.txt']);
+      expect(globResult['filenames'], isEmpty);
+
+      final admittedRaw = await globHandler.execute(
+        {'pattern': '**/*.txt', 'path': link},
+        tempDir.path,
+        authorizedExternalRoot: file.resolveSymbolicLinksSync(),
+        exactFile: true,
+      );
+      final admittedResult = jsonDecode(admittedRaw) as Map<String, dynamic>;
+      expect(admittedResult['filenames'], ['lib/test.txt']);
 
       expect(
         () => grepHandler.execute({

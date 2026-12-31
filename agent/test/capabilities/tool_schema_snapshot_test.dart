@@ -664,12 +664,20 @@ void main() {
       'search_glob': {
         'description':
             'Match one admitted session attachment file (path or file:// link).',
-        'parameters': _workspaceTurnSchemas['search_glob']!['parameters'],
+        'parameters': {
+          ..._workspaceTurnSchemas['search_glob']!['parameters']!
+              as Map<String, Object?>,
+          'required': ['pattern', 'path'],
+        },
       },
       'search_grep': {
         'description':
             'Search one admitted session attachment file (path or file:// link).',
-        'parameters': _workspaceTurnSchemas['search_grep']!['parameters'],
+        'parameters': {
+          ..._workspaceTurnSchemas['search_grep']!['parameters']!
+              as Map<String, Object?>,
+          'required': ['pattern', 'path'],
+        },
       },
       'skill_load': _workspaceTurnSchemas['skill_load']!,
       'system_ask_user': _workspaceTurnSchemas['system_ask_user']!,

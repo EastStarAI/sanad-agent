@@ -40,6 +40,7 @@ void main() {
     late Directory external;
     late File internalImage;
     late File externalImage;
+    late File storeImage;
     late int reads;
     late List<String> readPaths;
 
@@ -54,6 +55,9 @@ void main() {
       internalImage = File('${workspace.path}/inside.bin')
         ..writeAsBytesSync(imageBytes);
       externalImage = File('${external.path}/outside.bin')
+        ..writeAsBytesSync(imageBytes);
+      storeImage = File('${root.path}/attachments/id1/payload.bin')
+        ..createSync(recursive: true)
         ..writeAsBytesSync(imageBytes);
       reads = 0;
       readPaths = [];
@@ -145,10 +149,11 @@ void main() {
           '${workspace.path}/\u0635\u0648\u0631\u0629 100%.png',
         )..writeAsBytesSync(internalImage.readAsBytesSync());
         final encoded = Uri.file(image.path).toString();
+        // The encoded and localhost forms open; a raw link carrying a
+        // literal lone `%` is a malformed escape and is refused below.
         for (final link in [
           encoded,
           encoded.replaceFirst('file://', 'FILE://localhost'),
-          'file://${image.path}',
         ]) {
           final (result, asked) = await view(link);
           expect(result.isError, isFalse, reason: link);
@@ -253,12 +258,12 @@ void main() {
             handler().executeResult(
               {'path': link},
               workspacePath: null,
-              admittedAttachmentPaths: [externalImage.path],
+              admittedAttachmentPaths: [storeImage.path],
               authorizeExternal: (path, arguments, context) async =>
                   fail('attachment scope must not ask'),
               context: supportedContext,
             );
-        final granted = await viewGranted('${Uri.file(externalImage.path)}');
+        final granted = await viewGranted('${Uri.file(storeImage.path)}');
         expect(granted.isError, isFalse);
         final other = await viewGranted('${Uri.file(internalImage.path)}');
         expect(other.errorCode, ToolResultErrorCode.permissionDenied);
@@ -276,6 +281,8 @@ void main() {
           'file://${internalImage.path}#part',
           'file://${internalImage.path}%00',
           'file:///%FF',
+          'file://${internalImage.path.replaceFirst('inside.bin', '100%/inside.bin')}',
+          'file://${internalImage.path.replaceFirst('inside.bin', '%zz/inside.bin')}',
           'http://example.test/image.png',
           'data:image/png;base64,AAAA',
         ]) {
@@ -328,9 +335,9 @@ void main() {
       'attachment-only scope allows exactly the canonical granted file',
       () async {
         final granted = await handler().executeResult(
-          {'path': externalImage.path},
+          {'path': storeImage.path},
           workspacePath: null,
-          admittedAttachmentPaths: [externalImage.path],
+          admittedAttachmentPaths: [storeImage.path],
           authorizeExternal: (path, arguments, context) async =>
               fail('attachment grants must not request workspace approval'),
           context: supportedContext,
@@ -344,11 +351,41 @@ void main() {
         final denied = await handler().executeResult(
           {'path': sibling.path},
           workspacePath: null,
-          admittedAttachmentPaths: [externalImage.path],
+          admittedAttachmentPaths: [storeImage.path],
           authorizeExternal: (path, arguments, context) async {},
           context: supportedContext,
         );
         expect(denied.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(reads, 0);
+      },
+    );
+
+    test(
+      'an admitted payload replaced by a link or a folder is not available',
+      () async {
+        Future<ToolExecutionResult> viewStore() => handler().executeResult(
+          {'path': storeImage.path},
+          workspacePath: null,
+          admittedAttachmentPaths: [storeImage.path],
+          authorizeExternal: (path, arguments, context) async =>
+              fail('replaced payload must not ask or read'),
+          context: supportedContext,
+        );
+        storeImage.deleteSync();
+        Link(storeImage.path).createSync(externalImage.path);
+        reads = 0;
+        final linked = await viewStore();
+        expect(linked.errorCode, ToolResultErrorCode.notFound);
+        expect(linked.displayText, contains('Attachment is not available'));
+        expect(reads, 0);
+
+        Link(storeImage.path).deleteSync();
+        Directory(storeImage.path).createSync();
+        final inside = File('${storeImage.path}/inside.bin');
+        inside.writeAsBytesSync(internalImage.readAsBytesSync());
+        final folder = await viewStore();
+        expect(folder.errorCode, ToolResultErrorCode.notFound);
+        expect(folder.displayText, contains('Attachment is not available'));
         expect(reads, 0);
       },
     );

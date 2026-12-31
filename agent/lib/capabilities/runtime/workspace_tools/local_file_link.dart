@@ -23,6 +23,9 @@ String? localPathFromFileLink(String link, {bool? windows}) {
   if (!encoded.startsWith('/') || encoded.contains(RegExp('[?#]'))) {
     return null;
   }
+  // Every escape in a link must be well-formed; a lone or non-hex `%`
+  // survives as literal text only in a plain path, never in a link.
+  if (RegExp(r'%(?![0-9a-fA-F]{2})').hasMatch(encoded)) return null;
   final String path;
   try {
     // Only whole escapes are decoded: raw non-ASCII letters and a lone `%`

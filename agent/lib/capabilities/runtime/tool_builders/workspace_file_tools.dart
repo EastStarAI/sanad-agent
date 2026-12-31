@@ -48,15 +48,14 @@ List<BaseTool> buildWorkspaceFileTools({
       : p.dirname(admittedAttachmentPaths.first);
   final attachmentOnly = !hasWorkspace;
   return [
-    if (hasWorkspace)
-      ShellExecuteTool(
-        workspacePath: workspacePath,
-        permissionManager: permissionManager,
-        userSecrets: userSecrets,
-        backendResolver: ExecutionBackendResolver(
-          policyStore: workspacePolicyStore,
-        ),
+    if (hasWorkspace) ShellExecuteTool(
+      workspacePath: workspacePath,
+      permissionManager: permissionManager,
+      userSecrets: userSecrets,
+      backendResolver: ExecutionBackendResolver(
+        policyStore: workspacePolicyStore,
       ),
+    ),
     CallbackTool(
       toolSpec: _workspaceSpec(
         name: 'file_read',
@@ -97,94 +96,92 @@ List<BaseTool> buildWorkspaceFileTools({
         );
       },
     ),
-    if (hasWorkspace)
-      CallbackTool(
-        toolSpec: _workspaceSpec(
-          name: 'file_write',
-          displayName: 'Write File',
-          description:
-              'Create or replace a text file inside the workspace or at an authorized external path.',
-          inputSchema: const {
-            'type': 'object',
-            'properties': {
-              'path': {'type': 'string'},
-              'content': {'type': 'string'},
-            },
-            'required': ['path', 'content'],
-            'additionalProperties': false,
+    if (hasWorkspace) CallbackTool(
+      toolSpec: _workspaceSpec(
+        name: 'file_write',
+        displayName: 'Write File',
+        description:
+            'Create or replace a text file inside the workspace or at an authorized external path.',
+        inputSchema: const {
+          'type': 'object',
+          'properties': {
+            'path': {'type': 'string'},
+            'content': {'type': 'string'},
           },
-          category: 'workspace_io',
-        ),
-        onExecute: (args, {context}) async {
-          final authorizedExternalRoot = await authorizeExternalWorkspacePath(
-            pathResolver: pathResolver,
-            permissionManager: permissionManager,
-            toolName: 'file_write',
-            arguments: args,
-            context: context,
-            request: request,
-            workspacePath: workspacePath,
-            allowMissing: true,
-          );
-          return FileWriteHandler(pathResolver).execute(
-            args,
-            workspacePath,
-            authorizedExternalRoot: authorizedExternalRoot,
-          );
+          'required': ['path', 'content'],
+          'additionalProperties': false,
         },
+        category: 'workspace_io',
       ),
-    if (hasWorkspace)
-      CallbackTool(
-        toolSpec: _workspaceSpec(
-          name: 'file_edit',
-          displayName: 'Edit File',
-          description:
-              'Perform exact string replacements inside the workspace or in an authorized external file. Provide either old_string and new_string for a single replacement, or edits for multiple non-contiguous replacements in the same file. Each old_string must preserve indentation and must not include file_read line-number prefixes. Fails atomically if any match is missing or ambiguous unless replace_all is true, or if edits overlap.',
-          inputSchema: const {
-            'type': 'object',
-            'properties': {
-              'path': {'type': 'string'},
-              'old_string': {'type': 'string'},
-              'new_string': {'type': 'string'},
-              'replace_all': {'type': 'boolean'},
-              'edits': {
-                'type': 'array',
-                'description':
-                    'Optional list of edits to apply in one call. Each edit requires old_string and new_string.',
-                'items': {
-                  'type': 'object',
-                  'properties': {
-                    'old_string': {'type': 'string'},
-                    'new_string': {'type': 'string'},
-                    'replace_all': {'type': 'boolean'},
-                  },
-                  'required': ['old_string', 'new_string'],
-                  'additionalProperties': false,
+      onExecute: (args, {context}) async {
+        final authorizedExternalRoot = await authorizeExternalWorkspacePath(
+          pathResolver: pathResolver,
+          permissionManager: permissionManager,
+          toolName: 'file_write',
+          arguments: args,
+          context: context,
+          request: request,
+          workspacePath: workspacePath,
+          allowMissing: true,
+        );
+        return FileWriteHandler(pathResolver).execute(
+          args,
+          workspacePath,
+          authorizedExternalRoot: authorizedExternalRoot,
+        );
+      },
+    ),
+    if (hasWorkspace) CallbackTool(
+      toolSpec: _workspaceSpec(
+        name: 'file_edit',
+        displayName: 'Edit File',
+        description:
+            'Perform exact string replacements inside the workspace or in an authorized external file. Provide either old_string and new_string for a single replacement, or edits for multiple non-contiguous replacements in the same file. Each old_string must preserve indentation and must not include file_read line-number prefixes. Fails atomically if any match is missing or ambiguous unless replace_all is true, or if edits overlap.',
+        inputSchema: const {
+          'type': 'object',
+          'properties': {
+            'path': {'type': 'string'},
+            'old_string': {'type': 'string'},
+            'new_string': {'type': 'string'},
+            'replace_all': {'type': 'boolean'},
+            'edits': {
+              'type': 'array',
+              'description':
+                  'Optional list of edits to apply in one call. Each edit requires old_string and new_string.',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'old_string': {'type': 'string'},
+                  'new_string': {'type': 'string'},
+                  'replace_all': {'type': 'boolean'},
                 },
+                'required': ['old_string', 'new_string'],
+                'additionalProperties': false,
               },
             },
-            'required': ['path'],
-            'additionalProperties': false,
           },
-          category: 'workspace_io',
-        ),
-        onExecute: (args, {context}) async {
-          final authorizedExternalRoot = await authorizeExternalWorkspacePath(
-            pathResolver: pathResolver,
-            permissionManager: permissionManager,
-            toolName: 'file_edit',
-            arguments: args,
-            context: context,
-            request: request,
-            workspacePath: workspacePath,
-          );
-          return FileEditHandler(pathResolver).execute(
-            args,
-            workspacePath,
-            authorizedExternalRoot: authorizedExternalRoot,
-          );
+          'required': ['path'],
+          'additionalProperties': false,
         },
+        category: 'workspace_io',
       ),
+      onExecute: (args, {context}) async {
+        final authorizedExternalRoot = await authorizeExternalWorkspacePath(
+          pathResolver: pathResolver,
+          permissionManager: permissionManager,
+          toolName: 'file_edit',
+          arguments: args,
+          context: context,
+          request: request,
+          workspacePath: workspacePath,
+        );
+        return FileEditHandler(pathResolver).execute(
+          args,
+          workspacePath,
+          authorizedExternalRoot: authorizedExternalRoot,
+        );
+      },
+    ),
     CallbackTool(
       toolSpec: _workspaceSpec(
         name: 'search_glob',
@@ -193,13 +190,13 @@ List<BaseTool> buildWorkspaceFileTools({
             ? 'Match one admitted session attachment file (path or file:// link).'
             : 'Match file patterns in the workspace or an authorized external directory. Supports patterns like "**/*.dart" and returns matches sorted by modification time.',
         attachmentOnly: attachmentOnly,
-        inputSchema: const {
+        inputSchema: {
           'type': 'object',
           'properties': {
             'pattern': {'type': 'string'},
             'path': {'type': 'string'},
           },
-          'required': ['pattern'],
+          'required': attachmentOnly ? ['pattern', 'path'] : ['pattern'],
           'additionalProperties': false,
         },
         category: 'workspace_search',
@@ -221,6 +218,7 @@ List<BaseTool> buildWorkspaceFileTools({
           authorized.arguments,
           handlerWorkspacePath,
           authorizedExternalRoot: authorized.authorizedExternalRoot,
+          exactFile: authorized.exactAttachment,
         );
       },
     ),
@@ -232,7 +230,7 @@ List<BaseTool> buildWorkspaceFileTools({
             ? 'Search one admitted session attachment file (path or file:// link).'
             : 'Search file contents in the workspace or an authorized external path using regular expressions, with optional glob filtering and line-numbered matches.',
         attachmentOnly: attachmentOnly,
-        inputSchema: const {
+        inputSchema: {
           'type': 'object',
           'properties': {
             'pattern': {'type': 'string'},
@@ -246,7 +244,7 @@ List<BaseTool> buildWorkspaceFileTools({
             'after': {'type': 'integer', 'minimum': 0, 'maximum': 20},
             'context': {'type': 'integer', 'minimum': 0, 'maximum': 20},
           },
-          'required': ['pattern'],
+          'required': attachmentOnly ? ['pattern', 'path'] : ['pattern'],
           'additionalProperties': false,
         },
         category: 'workspace_search',
@@ -277,12 +275,20 @@ List<BaseTool> buildWorkspaceFileTools({
 /// The read gate for `file_read` and the search tools.
 ///
 /// A local `file://` link becomes a plain path before any scope check and
-/// carries no authority. A path that names exactly one admitted attachment
-/// of this conversation reads without a question, authorized by that exact
-/// canonical file only, so its folder and neighbours stay closed. Anything
-/// else follows the one external-path approval gate when a workspace exists,
-/// and is refused when none does. Search without a path needs a workspace.
-Future<({Map<String, dynamic> arguments, String? authorizedExternalRoot})>
+/// carries no authority. A path naming exactly one available admitted
+/// attachment of this conversation reads without a question, authorized by
+/// that exact canonical file only; a replaced admitted entry (a link, a
+/// folder, a file moved out of the store) is refused as unavailable.
+/// Anything else follows the one external-path approval gate when a
+/// workspace exists, and is refused when none does. Search without a path
+/// needs a workspace.
+Future<
+  ({
+    Map<String, dynamic> arguments,
+    String? authorizedExternalRoot,
+    bool exactAttachment,
+  })
+>
 authorizeReadPath({
   required WorkspacePathResolver pathResolver,
   required PermissionManager permissionManager,
@@ -301,7 +307,11 @@ authorizeReadPath({
         'Search without a path is outside the admitted attachment scope.',
       );
     }
-    return (arguments: arguments, authorizedExternalRoot: null);
+    return (
+      arguments: arguments,
+      authorizedExternalRoot: null,
+      exactAttachment: false,
+    );
   }
   final plainPath = plainToolPath(rawPath);
   if (plainPath == null || plainPath.isEmpty) {
@@ -315,14 +325,28 @@ authorizeReadPath({
         plainPath,
       );
     }
+    final resolutionRoot =
+        workspacePath ?? p.dirname(admittedAttachmentPaths.first);
     final exact = await exactAdmittedAttachmentPath(
       pathResolver,
-      resolutionRoot: workspacePath ?? p.dirname(admittedAttachmentPaths.first),
+      resolutionRoot: resolutionRoot,
       plainPath: plainPath,
       admittedAttachmentPaths: admittedAttachmentPaths,
     );
     if (exact != null) {
-      return (arguments: converted, authorizedExternalRoot: exact);
+      return (
+        arguments: converted,
+        authorizedExternalRoot: exact,
+        exactAttachment: true,
+      );
+    }
+    if (await namesAdmittedAttachment(
+      pathResolver,
+      resolutionRoot: resolutionRoot,
+      plainPath: plainPath,
+      admittedAttachmentPaths: admittedAttachmentPaths,
+    )) {
+      throw FileSystemException(attachmentNotAvailableMessage, plainPath);
     }
   }
   if (workspacePath == null) {
@@ -340,7 +364,11 @@ authorizeReadPath({
     request: request,
     workspacePath: workspacePath,
   );
-  return (arguments: converted, authorizedExternalRoot: authorizedExternalRoot);
+  return (
+    arguments: converted,
+    authorizedExternalRoot: authorizedExternalRoot,
+    exactAttachment: false,
+  );
 }
 
 /// The one external-path approval gate for the turn.
@@ -413,7 +441,10 @@ LocalToolSpec _externalWorkspaceAccessSpec(String toolName) {
     displayName: toolName,
     description: 'Access a canonical path outside the selected workspace.',
     inputSchema: const {'type': 'object', 'additionalProperties': true},
-    source: const {'type': 'builtin_workspace', 'id': 'sanad-agent.workspace'},
+    source: const {
+      'type': 'builtin_workspace',
+      'id': 'sanad-agent.workspace',
+    },
     category: 'workspace_io',
     workspaceRequired: true,
     approval: const {
@@ -442,8 +473,14 @@ LocalToolSpec _workspaceSpec({
     description: description,
     inputSchema: inputSchema,
     source: attachmentOnly
-        ? const {'type': 'builtin_attachment', 'id': 'sanad-agent.attachments'}
-        : const {'type': 'builtin_workspace', 'id': 'sanad-agent.workspace'},
+        ? const {
+            'type': 'builtin_attachment',
+            'id': 'sanad-agent.attachments',
+          }
+        : const {
+            'type': 'builtin_workspace',
+            'id': 'sanad-agent.workspace',
+          },
     category: category,
     workspaceRequired: !attachmentOnly,
     approval: const {'mode': 'workspace', 'sensitive': false},

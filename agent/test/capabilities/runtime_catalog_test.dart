@@ -443,7 +443,9 @@ Use the review skill.''');
       registry.registerTools(noScopeTools);
       expect(registry.getTool('view_image'), isNull);
 
-      final attachment = File('${tempDir.path}/attachment.png')
+      final attachment = File(
+        '${tempDir.path}/attachments/id1/payload.png',
+      )..createSync(recursive: true)
         ..writeAsBytesSync(img.encodePng(img.Image(width: 3, height: 2)));
       admittedAttachmentPaths = [attachment.path];
       final attachmentRegistry = ToolsRegistry();
@@ -607,6 +609,39 @@ Use the review skill.''');
             'path': attachmentDir.path,
           }),
           throwsA(anything),
+        );
+        expect(fakePlatformBridge.permissionRequestCount, asksBefore);
+
+        // The admitted payload itself replaced on disk: a link or a folder
+        // at its own store path is not available, for read, search or image.
+        attachment.deleteSync();
+        Link(attachment.path).createSync(outside.path);
+        await expectLater(
+          npReg.getTool('file_read')!.execute({'path': link}),
+          throwsA(predicate((Object e) => e.toString().contains('Attachment is not available'))),
+        );
+        final linkedImage = await npReg.getTool('view_image')!.executeResult(
+          {'path': link},
+          context: ToolContext(
+            sessionId: 'thread-att-np',
+            imageSupport: RouteImageSupport.supported,
+          ),
+        );
+        expect(linkedImage.displayText, contains('Attachment is not available'));
+
+        Link(attachment.path).deleteSync();
+        Directory(attachment.path).createSync();
+        File('${attachment.path}/inside.txt').writeAsStringSync('secret');
+        await expectLater(
+          npReg.getTool('file_read')!.execute({'path': link}),
+          throwsA(predicate((Object e) => e.toString().contains('Attachment is not available'))),
+        );
+        await expectLater(
+          npReg.getTool('search_grep')!.execute({
+            'pattern': 'secret',
+            'path': link,
+          }),
+          throwsA(predicate((Object e) => e.toString().contains('Attachment is not available'))),
         );
         expect(fakePlatformBridge.permissionRequestCount, asksBefore);
       },
@@ -1171,16 +1206,59 @@ Use the review skill.''');
       },
     );
 
-    test('builds concise guidance when no workspace is attached', () {
-      final context = const RuntimeContextBuilder().buildWithoutWorkspace();
+    test(
+      'no-workspace guidance matches the catalog: attachment tools only when registered',
+      () async {
+        const builder = RuntimeContextBuilder();
+        const oldText =
+            'No workspace is attached, so file and terminal tools are unavailable. If the user requests them, ask them to select an existing workspace or create one from the workspace control in the upper-left corner.';
+        expect(builder.buildWithoutWorkspace(), equals(oldText));
 
-      expect(
-        context,
-        equals(
-          'No workspace is attached, so file and terminal tools are unavailable. If the user requests them, ask them to select an existing workspace or create one from the workspace control in the upper-left corner.',
-        ),
-      );
-    });
+        final attachment = File(
+          '${tempDir.path}/attachments/id1/payload.txt',
+        )..createSync(recursive: true)
+        ..writeAsStringSync('hi');
+        admittedAttachmentPaths = [attachment.path];
+        final withAttachments = ToolsRegistry();
+        withAttachments.registerTools(
+          await catalog.buildTools(
+            registry: withAttachments,
+            request: const AgentTurnRequest(
+              sessionId: 'thread-guidance-att',
+              message: 'No workspace, with attachment',
+            ),
+          ),
+        );
+        expect(withAttachments.getTool('file_read'), isNotNull);
+        expect(builder.hasAttachmentTools(withAttachments), isTrue);
+        expect(
+          builder.buildWithoutWorkspace(hasAttachmentTools: true),
+          equals(
+            'No workspace is attached. Available file tools are limited to this conversation\u2019s attachments. For project files or terminal commands, select or create a workspace using the upper-left workspace control.',
+          ),
+        );
+
+        admittedAttachmentPaths = const [];
+        final withoutAttachments = ToolsRegistry();
+        withoutAttachments.registerTools(
+          await catalog.buildTools(
+            registry: withoutAttachments,
+            request: const AgentTurnRequest(
+              sessionId: 'thread-guidance-none',
+              message: 'No workspace, no attachment',
+            ),
+          ),
+        );
+        expect(withoutAttachments.getTool('file_read'), isNull);
+        expect(builder.hasAttachmentTools(withoutAttachments), isFalse);
+        expect(
+          builder.buildWithoutWorkspace(
+            hasAttachmentTools: builder.hasAttachmentTools(withoutAttachments),
+          ),
+          equals(oldText),
+        );
+      },
+    );
 
     test(
       'builds runtime context from workspace instructions, skills, and tools',
