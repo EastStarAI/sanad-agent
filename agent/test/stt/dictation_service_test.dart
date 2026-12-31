@@ -327,5 +327,21 @@ stt:
       }
     });
   });
+  group('dictation model deletion', () {
+    // The two refusals (model_in_use, model_unknown) are owned and tested by
+    // SttModelStore.removeModel in stt_model_store_test.dart.
+    test('deleting another catalog model removes only its directory', () async {
+      final svc = service();
+      final other = alternativeUsableId();
+      final directory = Directory('${home.path}/models/stt/$other')
+        ..createSync(recursive: true);
+      File('${directory.path}/artifact.bin').writeAsStringSync('bytes');
+
+      await svc.deleteModel(other);
+
+      expect(directory.existsSync(), isFalse);
+    });
+  });
+
 }
 
