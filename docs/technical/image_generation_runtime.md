@@ -117,9 +117,29 @@ or `openai:<instance id>`), `providerName` (the connection's display name),
 `providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the API-key binding).
 The models-page task row in `ProviderPageProjection` stays non-executable
 and `not_ready` while the trial is off. With the trial on, it uses the same
-selection: a ready choice is `chosen`, `executable: true` with `provider_instance_id`,
-`provider_name`, `place`, and `model`; a stored choice that cannot run is
-`not_ready`; no stored choice and no usable connection is `not_chosen`.
+selection: a ready choice is `chosen`, `executable: true` with
+`provider_instance_id`, `provider_name`, `place`, and `model`; a stored choice
+that cannot run is `not_ready` with its `reason`; no stored choice and no
+usable connection is `not_chosen`. While the trial is on the row also reports
+`candidates`: every connected `openai-codex`/`openai` instance with
+`provider_instance_id`, `provider_name`, `template_id`, `place`, `model`,
+`ready`, optional `reason` (`sign_in_required`, `sign_in_expired`,
+`key_missing`, `address_changed`), and `selected` for the connection the
+selection resolves. Readiness uses the same preflight as the binding: a
+ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
+and a stored stale ChatGPT choice stays visible as not ready without switching
+to the paid OpenAI connection.
+
+On the Client the `image_generation` task row offers Choose when no connection
+is chosen and Change when one is chosen or needs attention (a stored
+connection that is not ready shows as not ready). The action opens the image
+generation Change sheet (`models_image_generation_change_sheet.dart`), built
+from the same `ModelsChange*` widgets as the search sheet: the Agent's
+candidates with their readiness, the chosen one marked, and an Add a provider
+action opening the existing add-provider sheet. Choosing a ready candidate
+writes the device setting `image_generation_provider`; a not-ready candidate
+cannot be chosen. Without `candidates` (an older Agent) the row keeps its
+value with no button, and trial off stays Coming soon.
 
 ## `generate_image` tool contract
 
@@ -226,9 +246,7 @@ for reliable result pairing.
 ## Out of scope for this card
 
 - Client generated-image card, gallery naming, or download naming (card 2/3).
-- Client models-page image provider change sheet, its row action, and its
-  localized strings (Client remainder of card 842) and the generated-picture
-  timeline placement (another branch).
+- Generated-picture timeline placement (another branch).
 - The provider ability execution declaration for `image_generation` and any
   third image provider.
 - Image editing (`images/edits`), masks, variations, or multiple images.
