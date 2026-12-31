@@ -92,6 +92,7 @@ class FakeSttEngine implements SttEngine {
   bool disposed = false;
   bool disposedAfterSessionEnd = false;
   bool started = false;
+  bool invalidated = false;
   int finishCalls = 0;
   int cancelCalls = 0;
   int disposeCalls = 0;
@@ -108,6 +109,12 @@ class FakeSttEngine implements SttEngine {
   final SttException? startFailure;
 
   SttReadyEvent? readyEvent;
+
+  @override
+  bool get warmReusable => !invalidated;
+
+  @override
+  void invalidateWarmReuse() => invalidated = true;
 
   @override
   SttReadyEvent? get ready => readyEvent;
