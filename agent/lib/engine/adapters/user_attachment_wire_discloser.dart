@@ -5,8 +5,8 @@ import '../../core/di.dart';
 import '../../core/models/user_attachment.dart';
 import '../../evolution/attachments/attachment_store.dart';
 
-/// Partitioned user message attachments separating provider-safe image attachments
-/// from non-image or unsafe-format file attachments requiring wire disclosure.
+/// User message attachments split by what the wire carries: provider-safe images
+/// travel as pixels, and every attachment is disclosed as a file reference.
 final class UserAttachmentPartition {
   const UserAttachmentPartition({
     required this.safeImages,
@@ -16,17 +16,17 @@ final class UserAttachmentPartition {
   /// Attachments eligible for wire image parts (PNG, JPEG, WebP, GIF).
   final List<UserAttachment> safeImages;
 
-  /// Attachments that must be disclosed as file references and never projected
-  /// as image parts on the wire (non-images or non-provider-safe image formats).
+  /// Every attachment, in message order: each gets one file reference line. Only
+  /// those also in [safeImages] are projected as image parts on the wire.
   final List<UserAttachment> disclosedFiles;
 
   bool get hasSafeImages => safeImages.isNotEmpty;
   bool get hasDisclosedFiles => disclosedFiles.isNotEmpty;
 }
 
-/// Shared wire discloser ensuring non-image (and non-provider-safe-image) user attachments
-/// are disclosed to the model wire with agent-side store references and tool guidance,
-/// without leaking client-side filesystem paths or transmitting unsupported image formats.
+/// Shared wire discloser ensuring every user attachment is disclosed to the model
+/// wire with an agent-side store reference and matching guidance, without leaking
+/// client-side filesystem paths or transmitting unsupported image formats.
 abstract final class UserAttachmentWireDiscloser {
   /// Provider-safe image MIME types admissible as wire image parts (e.g. image_url, input_image, images).
   /// Any other image MIME (e.g. image/heic, image/tiff, image/svg+xml) must be disclosed as a file
@@ -46,6 +46,18 @@ abstract final class UserAttachmentWireDiscloser {
   /// references.
   static const String pluralGuidanceSentence =
       'Use your tools to read these files; they are available on disk.';
+
+  /// Fixed English sentence appended to one disclosed picture whose pixels are
+  /// already on the wire. It offers the path for file work only and must never
+  /// ask the model to open the picture again.
+  static const String pictureGuidanceSentence =
+      'The attached picture is also this file on disk; '
+      'use the path to copy or move it.';
+
+  /// Fixed English sentence appended to several disclosed pictures.
+  static const String pluralPictureGuidanceSentence =
+      'The attached pictures are also these files on disk; '
+      'use the paths to copy or move them.';
 
   /// Maximum length for sanitized safe names in wire reference links.
   static const int maxSafeNameLength = 120;
@@ -123,67 +135,56 @@ abstract final class UserAttachmentWireDiscloser {
     return '[$safeName](${Uri.file(path)})';
   }
 
-  /// Partitions [attachments] into provider-safe images and disclosed files.
+  /// Partitions [attachments] into provider-safe images (pixels) and the
+  /// disclosed references, which cover every attachment in order.
   static UserAttachmentPartition partition(
     Iterable<UserAttachment> attachments,
   ) {
-    final safeImages = <UserAttachment>[];
-    final disclosedFiles = <UserAttachment>[];
-
-    for (final att in attachments) {
-      if (isProviderSafeImage(att)) {
-        safeImages.add(att);
-      } else {
-        disclosedFiles.add(att);
-      }
-    }
-
     return UserAttachmentPartition(
-      safeImages: List.unmodifiable(safeImages),
-      disclosedFiles: List.unmodifiable(disclosedFiles),
+      safeImages: List.unmodifiable(attachments.where(isProviderSafeImage)),
+      disclosedFiles: List.unmodifiable(attachments),
     );
   }
 
-  /// Appends disclosure reference lines and the fixed guidance sentence to the
-  /// user message content for any [nonSafeAttachments].
+  /// Appends disclosure reference lines and the fixed guidance sentences to the
+  /// user message content for [nonSafeAttachments], normally
+  /// [UserAttachmentPartition.disclosedFiles].
   ///
-  /// If [nonSafeAttachments] is empty, returns [originalContent] or an empty string.
+  /// Files and pictures form separate blocks, each in message order, so the
+  /// instruction to read a file never applies to a picture already on the wire.
+  /// Without any resolvable reference, returns [originalContent] or an empty
+  /// string.
   static String discloseContent({
     required String? originalContent,
     required List<UserAttachment> nonSafeAttachments,
     AttachmentStore? attachmentStore,
   }) {
-    if (nonSafeAttachments.isEmpty) {
+    final fileLines = <String>[];
+    final pictureLines = <String>[];
+    for (final att in nonSafeAttachments) {
+      final line = formatReferenceLine(att, attachmentStore: attachmentStore);
+      // Never emit guidance for a reference that could not be resolved to an
+      // agent-side store path.
+      if (line == null) continue;
+      (isProviderSafeImage(att) ? pictureLines : fileLines).add(line);
+    }
+    if (fileLines.isEmpty && pictureLines.isEmpty) {
       return originalContent ?? '';
     }
 
-    final referenceLines = nonSafeAttachments
-        .map(
-          (att) => formatReferenceLine(att, attachmentStore: attachmentStore),
-        )
-        .whereType<String>()
-        .toList(growable: false);
-
-    // Never emit guidance for a reference that could not be resolved to an
-    // agent-side store path.
-    if (referenceLines.isEmpty) {
-      return originalContent ?? '';
-    }
-
-    final buffer = StringBuffer();
-    final trimmedContent = originalContent?.trim();
-    if (trimmedContent != null && trimmedContent.isNotEmpty) {
-      buffer.writeln(trimmedContent);
-      buffer.writeln();
-    }
-    for (final line in referenceLines) {
-      buffer.writeln(line);
-    }
-    buffer.writeln();
-    buffer.write(
-      referenceLines.length == 1 ? guidanceSentence : pluralGuidanceSentence,
-    );
-
-    return buffer.toString().trim();
+    final trimmedContent = originalContent?.trim() ?? '';
+    return [
+      if (trimmedContent.isNotEmpty) trimmedContent,
+      if (fileLines.isNotEmpty) ...[
+        fileLines.join('\n'),
+        fileLines.length == 1 ? guidanceSentence : pluralGuidanceSentence,
+      ],
+      if (pictureLines.isNotEmpty) ...[
+        pictureLines.join('\n'),
+        pictureLines.length == 1
+            ? pictureGuidanceSentence
+            : pluralPictureGuidanceSentence,
+      ],
+    ].join('\n\n');
   }
 }

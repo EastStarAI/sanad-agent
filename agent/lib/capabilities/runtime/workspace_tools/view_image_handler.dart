@@ -46,8 +46,11 @@ class ViewImageHandler {
         'view_image requires one local file path.',
       );
     }
-    final trimmedPath = inputPath.trim();
-    if (_isRemoteOrDataSource(trimmedPath)) {
+    final trimmedInput = inputPath.trim();
+    final trimmedPath = _isFileLink(trimmedInput)
+        ? localPathFromFileLink(trimmedInput)
+        : trimmedInput;
+    if (trimmedPath == null || _isRemoteOrDataSource(trimmedPath)) {
       return _failure(
         ToolResultErrorCode.invalidInput,
         'view_image accepts local file paths only.',
@@ -239,8 +242,41 @@ class ViewImageHandler {
     final lower = path.toLowerCase();
     return lower.startsWith('http://') ||
         lower.startsWith('https://') ||
-        lower.startsWith('data:') ||
-        lower.startsWith('file://');
+        lower.startsWith('data:');
+  }
+
+  static bool _isFileLink(String path) =>
+      path.toLowerCase().startsWith('file://');
+
+  /// Converts a local `file://` link to the plain path it names, or null when
+  /// the link names another host or no usable path.
+  ///
+  /// The result carries no authority: it goes through the same scope check as a
+  /// path the model typed, so `..` segments, encoded or not, gain nothing.
+  static String? localPathFromFileLink(String link, {bool? windows}) {
+    final uri = Uri.tryParse(link);
+    if (uri == null ||
+        (uri.authority.isNotEmpty && uri.authority != 'localhost') ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      return null;
+    }
+    final String path;
+    try {
+      // Not Uri.toFilePath: it throws on an encoded separator, which must reach
+      // the ordinary scope check instead.
+      path = Uri.decodeComponent(uri.path);
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+    // Uri parses a bare `file://` as the root directory, never an image.
+    if (path == '/' || path.contains('\x00')) return null;
+    if (!(windows ?? Platform.isWindows)) return path;
+    // `//server/share` is a network host written without an authority.
+    if (RegExp(r'^[/\\]{2}').hasMatch(path)) return null;
+    return RegExp(r'^/[A-Za-z]:').hasMatch(path) ? path.substring(1) : path;
   }
 
   static Future<List<int>> _readFileBytes(String path) =>

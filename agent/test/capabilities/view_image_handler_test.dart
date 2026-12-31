@@ -116,6 +116,113 @@ void main() {
       },
     );
 
+    group('local file links', () {
+      Future<(ToolExecutionResult, List<String>)> view(
+        String path, {
+        bool deny = false,
+      }) async {
+        final asked = <String>[];
+        final result = await handler().executeResult(
+          {'path': path},
+          workspacePath: workspace.path,
+          admittedAttachmentPaths: const [],
+          authorizeExternal: (path, arguments, context) async {
+            asked.add(path);
+            if (deny) throw Exception('denied');
+          },
+          context: supportedContext,
+        );
+        return (result, asked);
+      }
+
+      test('open the same workspace file as the plain path', () async {
+        // Arabic letters, a space and a literal percent sign.
+        final image = File(
+          '${workspace.path}/\u0635\u0648\u0631\u0629 100%.png',
+        )..writeAsBytesSync(internalImage.readAsBytesSync());
+        final encoded = Uri.file(image.path).toString();
+        for (final link in [
+          encoded,
+          encoded.replaceFirst('file://', 'FILE://localhost'),
+          'file://${image.path}',
+        ]) {
+          final (result, asked) = await view(link);
+          expect(result.isError, isFalse, reason: link);
+          expect(asked, isEmpty, reason: link);
+        }
+      });
+
+      test('outside the workspace ask or refuse like the plain path', () async {
+        final canonical = externalImage.resolveSymbolicLinksSync();
+        for (final link in [
+          Uri.file(externalImage.path).toString(),
+          'file://${workspace.path}/../external/outside.bin',
+          'file://${workspace.path}/%2e%2e/external/outside.bin',
+          'file://${workspace.path}/%2E%2E%2Fexternal%2Foutside.bin',
+        ]) {
+          final (allowed, asked) = await view(link);
+          expect(allowed.isError, isFalse, reason: link);
+          expect(asked, [canonical], reason: link);
+
+          reads = 0;
+          final (denied, askedAgain) = await view(link, deny: true);
+          expect(denied.errorCode, ToolResultErrorCode.permissionDenied);
+          expect(askedAgain, [canonical], reason: link);
+          expect(reads, 0, reason: link);
+        }
+      });
+
+      test('honor exactly the attachment grant', () async {
+        Future<ToolExecutionResult> viewGranted(String link) =>
+            handler().executeResult(
+              {'path': link},
+              workspacePath: null,
+              admittedAttachmentPaths: [externalImage.path],
+              authorizeExternal: (path, arguments, context) async =>
+                  fail('attachment scope must not ask'),
+              context: supportedContext,
+            );
+        final granted = await viewGranted('${Uri.file(externalImage.path)}');
+        expect(granted.isError, isFalse);
+        final other = await viewGranted('${Uri.file(internalImage.path)}');
+        expect(other.errorCode, ToolResultErrorCode.permissionDenied);
+      });
+
+      test('with another host or no usable path are refused', () async {
+        for (final link in [
+          'file://server${internalImage.path}',
+          'file://user@localhost${internalImage.path}',
+          'file://localhost:80${internalImage.path}',
+          'file://',
+          'file://${internalImage.path}?x=1',
+          'file://${internalImage.path}#part',
+          'file://${internalImage.path}%00',
+          'file:///%FF',
+          'http://example.test/image.png',
+          'data:image/png;base64,AAAA',
+        ]) {
+          final (result, asked) = await view(link);
+          expect(
+            result.errorCode,
+            ToolResultErrorCode.invalidInput,
+            reason: link,
+          );
+          expect(asked, isEmpty, reason: link);
+        }
+        expect(reads, 0);
+      });
+
+      test('use the Windows drive form and refuse a network share', () {
+        String? windowsPath(String link) =>
+            ViewImageHandler.localPathFromFileLink(link, windows: true);
+        expect(windowsPath('file:///C:/My%20Pics/a.png'), 'C:/My Pics/a.png');
+        expect(windowsPath('file://localhost/c%3A/a.png'), 'c:/a.png');
+        expect(windowsPath('file:////server/share/a.png'), isNull);
+        expect(windowsPath('file:///%5C%5Cserver/share/a.png'), isNull);
+        expect(windowsPath('file://server/share/a.png'), isNull);
+      });
+    });
+
     test('denial and symlink escape fail before byte read', () async {
       final link = Link('${workspace.path}/linked-image')
         ..createSync(externalImage.path);

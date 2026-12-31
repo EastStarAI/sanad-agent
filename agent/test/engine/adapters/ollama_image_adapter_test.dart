@@ -352,7 +352,10 @@ void main() {
           expect(messages, hasLength(1));
           final firstMsg = messages.first as Map<String, dynamic>;
           expect(firstMsg['role'], 'user');
-          expect(firstMsg['content'], 'Here is an attached image');
+          expect(
+            firstMsg['content'],
+            startsWith('Here is an attached image\n\n['),
+          );
           expect(firstMsg['images'], [validPngBase64]);
         }
       },
@@ -386,7 +389,10 @@ void main() {
           expect(messages, hasLength(1));
           final firstMsg = messages.first as Map<String, dynamic>;
           expect(firstMsg['role'], 'user');
-          expect(firstMsg['content'], 'Here is an attached image');
+          expect(
+            firstMsg['content'],
+            startsWith('Here is an attached image\n\n['),
+          );
           expect(firstMsg['images'], [validJpegBase64]);
         }
       },

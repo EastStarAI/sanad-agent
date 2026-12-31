@@ -150,8 +150,16 @@ void main() {
               ),
             ],
           );
-      expect(providerProjection.single.content, startsWith('inspect this\n\n'));
-      expect(providerProjection.single.content, contains(path));
+      expect(
+        providerProjection.single.content,
+        'inspect this\n\n'
+        'Agent-local attachments (inspect only with the appropriate tool):\n'
+        '- photo.exe (image): $path\n'
+        'Use the scoped read/list tools for files; image inspection is not '
+        'supported by the current model route; do not infer file contents '
+        'from names.',
+        reason: 'A model without image input gets one path and no link line.',
+      );
       expect(
         providerProjection.single.content,
         contains(

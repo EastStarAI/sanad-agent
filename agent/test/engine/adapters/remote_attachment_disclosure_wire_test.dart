@@ -16,6 +16,7 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/ollama_adapter.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
+import 'package:sanad_agent/engine/adapters/tool_result_wire_codec.dart';
 import 'package:sanad_agent/engine/adapters/user_attachment_wire_discloser.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -152,6 +153,13 @@ void main() {
     );
   }
 
+  Uri payloadUri(String id) =>
+      Uri.file(p.normalize('${scratch.path}/attachments/$id/payload'));
+
+  String pictureText(String content, String name, String id) =>
+      '$content\n\n[$name](${payloadUri(id)})\n\n'
+      '${UserAttachmentWireDiscloser.pictureGuidanceSentence}';
+
   group('UserAttachmentWireDiscloser Unit Tests', () {
     test('identifies provider-safe images vs files/unsafe image formats', () {
       final png = createAttachment(
@@ -233,7 +241,11 @@ void main() {
         jpgAlias,
       ]);
       expect(partition.safeImages, equals([png, jpeg]));
-      expect(partition.disclosedFiles, equals([heic, pdf, jpgAlias]));
+      expect(
+        partition.disclosedFiles,
+        equals([png, heic, pdf, jpeg, jpgAlias]),
+        reason: 'Every attachment gets a reference line, in message order.',
+      );
     });
 
     test('sanitizes safe names and bounds length', () {
@@ -275,35 +287,86 @@ void main() {
       );
     });
 
-    test('uses the plural guidance for several disclosed files (114 minor)', () {
-      final pdf = createAttachment(
-        id: 'pdf-plural-1',
-        safeName: 'My (1) [v2].pdf',
+    test(
+      'uses the plural guidance for several disclosed files (114 minor)',
+      () {
+        final pdf = createAttachment(
+          id: 'pdf-plural-1',
+          safeName: 'My (1) [v2].pdf',
+          mimeType: 'application/pdf',
+          bytes: validPdfBytes,
+          kind: UserAttachmentKind.file,
+        );
+        final heic = createAttachment(
+          id: 'heic-plural-1',
+          safeName: 'photo114.heic',
+          mimeType: 'application/octet-stream',
+          bytes: validPdfBytes,
+          kind: UserAttachmentKind.file,
+        );
+        final two = UserAttachmentWireDiscloser.discloseContent(
+          originalContent: 'inspect',
+          nonSafeAttachments: [pdf, heic],
+          attachmentStore: store,
+        );
+        expect(
+          two,
+          endsWith(UserAttachmentWireDiscloser.pluralGuidanceSentence),
+        );
+        expect(
+          two,
+          isNot(contains(UserAttachmentWireDiscloser.guidanceSentence)),
+        );
+        expect(two, contains(r'[My (1) \[v2\].pdf](file:///'));
+        final one = UserAttachmentWireDiscloser.discloseContent(
+          originalContent: 'inspect',
+          nonSafeAttachments: [pdf],
+          attachmentStore: store,
+        );
+        expect(one, endsWith(UserAttachmentWireDiscloser.guidanceSentence));
+      },
+    );
+
+    test('discloses files and pictures as separate blocks in order', () {
+      UserAttachment picture(String id) => createAttachment(
+        id: id,
+        safeName: '$id.png',
+        mimeType: 'image/png',
+        bytes: validPngBytes,
+        kind: UserAttachmentKind.image,
+      );
+      UserAttachment pdf(String id) => createAttachment(
+        id: id,
+        safeName: '$id.pdf',
         mimeType: 'application/pdf',
         bytes: validPdfBytes,
         kind: UserAttachmentKind.file,
       );
-      final heic = createAttachment(
-        id: 'heic-plural-1',
-        safeName: 'photo114.heic',
-        mimeType: 'application/octet-stream',
-        bytes: validPdfBytes,
-        kind: UserAttachmentKind.file,
+      String disclose(String? content, List<UserAttachment> attachments) =>
+          UserAttachmentWireDiscloser.discloseContent(
+            originalContent: content,
+            nonSafeAttachments: UserAttachmentWireDiscloser.partition(
+              attachments,
+            ).disclosedFiles,
+            attachmentStore: store,
+          );
+
+      expect(
+        disclose('look', [picture('b'), pdf('doc'), picture('a')]),
+        'look\n\n'
+        '[doc.pdf](${payloadUri('doc')})\n\n'
+        'Use your tools to read this file; it is available on disk.\n\n'
+        '[b.png](${payloadUri('b')})\n[a.png](${payloadUri('a')})\n\n'
+        'The attached pictures are also these files on disk; '
+        'use the paths to copy or move them.',
       );
-      final two = UserAttachmentWireDiscloser.discloseContent(
-        originalContent: 'inspect',
-        nonSafeAttachments: [pdf, heic],
-        attachmentStore: store,
+      expect(
+        disclose(null, [picture('only')]),
+        '[only.png](${payloadUri('only')})\n\n'
+        'The attached picture is also this file on disk; '
+        'use the path to copy or move it.',
+        reason: 'A picture sent without text still carries its link.',
       );
-      expect(two, endsWith(UserAttachmentWireDiscloser.pluralGuidanceSentence));
-      expect(two, isNot(contains(UserAttachmentWireDiscloser.guidanceSentence)));
-      expect(two, contains(r'[My (1) \[v2\].pdf](file:///'));
-      final one = UserAttachmentWireDiscloser.discloseContent(
-        originalContent: 'inspect',
-        nonSafeAttachments: [pdf],
-        attachmentStore: store,
-      );
-      expect(one, endsWith(UserAttachmentWireDiscloser.guidanceSentence));
     });
 
     test('formats reference lines with file URI and agent-side path', () {
@@ -688,7 +751,7 @@ void main() {
       },
     );
 
-    test('safe image -> image parts with base64, NO reference line', () async {
+    test('safe image -> image parts with base64 AND its link line', () async {
       final png = createAttachment(
         id: 'openai-png-1',
         safeName: 'chart.png',
@@ -721,7 +784,14 @@ void main() {
 
       expect(
         parts.any(
-          (p) => p['type'] == 'text' && p['text'] == 'Inspect this image',
+          (p) =>
+              p['type'] == 'text' &&
+              p['text'] ==
+                  pictureText(
+                    'Inspect this image',
+                    'chart.png',
+                    'openai-png-1',
+                  ),
         ),
         isTrue,
       );
@@ -731,7 +801,6 @@ void main() {
         startsWith('data:image/png;base64,'),
       );
       final rawPayload = jsonEncode(requests.single);
-      expect(rawPayload, isNot(contains('file:///')));
       expect(
         rawPayload,
         isNot(contains(UserAttachmentWireDiscloser.guidanceSentence)),
@@ -844,7 +913,19 @@ void main() {
           UserAttachmentWireDiscloser.guidanceSentence.allMatches(text),
           hasLength(1),
         );
-        expect(text, isNot(contains('diagram.png')));
+        expect(
+          text,
+          contains('[diagram.png](${payloadUri('openai-mix-png')})'),
+        );
+        expect(
+          UserAttachmentWireDiscloser.pictureGuidanceSentence.allMatches(text),
+          hasLength(1),
+        );
+        expect(
+          jsonEncode(requests.single),
+          isNot(contains(base64Encode(validPdfBytes))),
+          reason: 'A PDF never leaves as a file.',
+        );
 
         final imagePart = parts.firstWhere((p) => p['type'] == 'image_url');
         expect(
@@ -853,6 +934,41 @@ void main() {
         );
       },
     );
+  });
+
+  test('a picture of an old conversation gets its link line on replay', () {
+    final stored = Message(
+      role: MessageRole.user,
+      content: 'First question',
+      attachments: [
+        createAttachment(
+          id: 'old-png',
+          safeName: 'old.png',
+          mimeType: 'image/png',
+          bytes: validPngBytes,
+          kind: UserAttachmentKind.image,
+        ),
+      ],
+    );
+    final reloaded = Message.fromJson(
+      jsonDecode(jsonEncode(stored.toJson())) as Map<String, dynamic>,
+    );
+    final wire = ToolResultWireCodec.ollamaMessages(
+      [
+        reloaded,
+        Message(role: MessageRole.assistant, content: 'Answer'),
+        Message(role: MessageRole.user, content: 'Save that picture'),
+      ],
+      messageToWire: (m) => {'role': m.role.name, 'content': m.content},
+      supportsImageInput: true,
+      attachmentStore: store,
+    );
+    expect(
+      wire.first['content'],
+      pictureText('First question', 'old.png', 'old-png'),
+    );
+    expect(wire.last['content'], 'Save that picture');
+    expect(reloaded.content, 'First question');
   });
 
   group('BaseAnthropicAdapter Wire Disclosure', () {
@@ -940,7 +1056,7 @@ void main() {
       },
     );
 
-    test('safe image -> image block with base64, NO reference line', () async {
+    test('safe image -> image block with base64 AND its link line', () async {
       final png = createAttachment(
         id: 'ant-png-1',
         safeName: 'screenshot.png',
@@ -973,7 +1089,14 @@ void main() {
 
       expect(
         parts.any(
-          (p) => p['type'] == 'text' && p['text'] == 'Describe the screenshot',
+          (p) =>
+              p['type'] == 'text' &&
+              p['text'] ==
+                  pictureText(
+                    'Describe the screenshot',
+                    'screenshot.png',
+                    'ant-png-1',
+                  ),
         ),
         isTrue,
       );
@@ -981,7 +1104,6 @@ void main() {
       expect(imagePart['source']['type'], 'base64');
       expect(imagePart['source']['media_type'], 'image/png');
       final rawPayload = jsonEncode(requests.single);
-      expect(rawPayload, isNot(contains('file:///')));
       expect(
         rawPayload,
         isNot(contains(UserAttachmentWireDiscloser.guidanceSentence)),
@@ -1113,7 +1235,7 @@ void main() {
     );
 
     test(
-      'safe image -> input_image with base64, NO reference line in input_text',
+      'safe image -> input_image with base64 AND its link line in input_text',
       () async {
         final png = createAttachment(
           id: 'codex-png-1',
@@ -1146,10 +1268,12 @@ void main() {
         final rawPayload = jsonEncode(requests.single);
 
         final textItem = content.firstWhere((p) => p['type'] == 'input_text');
-        expect(textItem['text'], 'Review UI mock');
+        expect(
+          textItem['text'],
+          pictureText('Review UI mock', 'ui.png', 'codex-png-1'),
+        );
         final imageItem = content.firstWhere((p) => p['type'] == 'input_image');
         expect(imageItem['image_url'], startsWith('data:image/png;base64,'));
-        expect(rawPayload, isNot(contains('file:///')));
         expect(
           rawPayload,
           isNot(contains(UserAttachmentWireDiscloser.guidanceSentence)),
@@ -1295,7 +1419,7 @@ void main() {
     );
 
     test(
-      'safe image -> base64 in images array, NO reference line in content',
+      'safe image -> base64 in images array AND its link line in content',
       () async {
         final png = createAttachment(
           id: 'ollama-png-1',
@@ -1327,13 +1451,15 @@ void main() {
         );
         final rawPayload = jsonEncode(requests.single);
 
-        expect(wireUserMsg['content'], 'Describe drawing');
+        expect(
+          wireUserMsg['content'],
+          pictureText('Describe drawing', 'drawing.png', 'ollama-png-1'),
+        );
         expect(wireUserMsg['images'], isA<List>());
         expect(
           (wireUserMsg['images'] as List).single,
           equals(base64Encode(validPngBytes)),
         );
-        expect(rawPayload, isNot(contains('file:///')));
         expect(
           rawPayload,
           isNot(contains(UserAttachmentWireDiscloser.guidanceSentence)),
