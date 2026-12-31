@@ -149,10 +149,11 @@ model catalog row exists yet — those are later cards.
   repository files at Hugging Face commit `608ae276…`) by SHA-256;
   `build_helper.sh` (macos-arm64, macos-x64, linux-x64, linux-arm64) and
   `build_helper.ps1` (windows-x64) build one target each and write
-  `eghelper-1.0.0-<target>.tar.gz` beside `manifest.json` inside;
-  `check_helper.py` writes that manifest and verifies the folder and archive
-  (digests, sizes, executable bits 0755, the lowest macOS version of every
-  Mach-O binary — 14.0 for arm64 from onnxruntime 1.32.0, 13.4 for x64 from
+  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json` inside.
+  `check_helper.py` writes that manifest and compares the archived copy with
+  the verified folder (digests, sizes, executable bits, the lowest macOS
+  version of each target Mach-O slice — 14.0 for arm64 from onnxruntime
+  1.32.0, 13.4 for x64 from
   onnxruntime 1.23.2, the rest built for 12.0 — and one spoken Egyptian sentence
   that must not be silent). `.github/workflows/tts-helper-manual.yml` builds
   one target or all by hand only: read-only token, no secret, no release,

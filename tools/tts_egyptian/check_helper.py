@@ -181,12 +181,7 @@ def macho_slices(path):
             slices = [(struct.unpack("<i", head[4:8])[0], 0)]
         else:
             return []
-        out = []
-        for cpu, offset in slices:
-            minos = _slice_minos(handle, offset)
-            if minos is not None:
-                out.append((cpu, minos))
-        return out
+        return [(cpu, _slice_minos(handle, offset)) for cpu, offset in slices]
 
 
 def scan_macho(root, target):
@@ -196,7 +191,11 @@ def scan_macho(root, target):
         slices = macho_slices(full)
         if not slices:
             continue
-        matching = [m for cpu, m in slices if cpu == wanted] or [m for _cpu, m in slices]
+        matching = [m for cpu, m in slices if cpu == wanted]
+        if not matching:
+            raise CheckError(f"{rel} has no Mach-O slice for {target}")
+        if None in matching:
+            raise CheckError(f"{rel} has no macOS minimum version for {target}")
         binaries.append((rel, max(matching)))
     return binaries
 
@@ -327,13 +326,12 @@ def allowed_executables(target, manifest):
     return tuple(manifest.get("executables") or target_executables(target))
 
 
-def verify_archive(archive, listed, links, target, manifest):
+def verify_archive(archive, listed, links, target, manifest, manifest_digest):
     size = os.path.getsize(archive)
     digest = sha256_file(archive)
     prefix = "eghelper/"
     expected = {prefix + rel: item["sha256"] for rel, item in listed.items() if "link" not in item}
-    # manifest.json is not listed in itself; its member digest is taken as read.
-    expected[prefix + "manifest.json"] = None
+    expected[prefix + "manifest.json"] = manifest_digest
     expected_links = {prefix + rel: link for rel, link in links.items()}
     executable_members = {prefix + rel for rel in allowed_executables(target, manifest)}
     seen = set()
@@ -360,7 +358,7 @@ def verify_archive(archive, listed, links, target, manifest):
             digest_hasher = hashlib.sha256()
             for chunk in iter(lambda: handle.read(1 << 20), b""):
                 digest_hasher.update(chunk)
-            if expected[name] is not None and digest_hasher.hexdigest() != expected[name]:
+            if digest_hasher.hexdigest() != expected[name]:
                 raise CheckError(f"archive member digest changed: {name}")
             if name in executable_members and member.mode & 0o111 == 0:
                 raise CheckError(f"archive executable bit missing: {name} ({member.mode:04o})")
@@ -377,8 +375,9 @@ def cmd_verify(args):
     manifest_path = os.path.join(root, "manifest.json")
     if not os.path.isfile(manifest_path):
         raise CheckError("manifest.json is missing; run `manifest` first")
-    with open(manifest_path, encoding="utf-8") as handle:
-        manifest = json.load(handle)
+    with open(manifest_path, "rb") as handle:
+        manifest_bytes = handle.read()
+    manifest = json.loads(manifest_bytes)
     if manifest.get("target") != args.target:
         raise CheckError(f"manifest target {manifest.get('target')} is not {args.target}")
     if manifest.get("version") != args.version:
@@ -386,7 +385,8 @@ def cmd_verify(args):
     listed, links, modes = verify_dir(root, manifest, args.target)
     total = sum(item.get("size", 0) for item in listed.values())
     print(f"files: {len(listed) - len(links)} regular + {len(links)} symlinks, {total} bytes, modes {modes or 'n/a'}")
-    archive = verify_archive(os.path.abspath(args.archive), listed, links, args.target, manifest)
+    archive = verify_archive(os.path.abspath(args.archive), listed, links, args.target,
+                             manifest, hashlib.sha256(manifest_bytes).hexdigest())
     print(f"archive: {archive['name']} {archive['size']} bytes sha256 {archive['sha256']}")
 
     report = {"target": args.target, "version": args.version, "files": len(listed),
