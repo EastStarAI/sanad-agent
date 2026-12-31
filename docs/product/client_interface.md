@@ -473,8 +473,13 @@ provider with a documented key page, sign-in code with copy and waiting state,
 local server address with optional key, or address, connection method, and
 optional key. Step 3 shows the chat model and one Use row per executable task
 it serves (today chat only; a declared but unexecutable ability has no row).
-Done changes no task; Use changes only that task, while an empty chat task
-takes the new provider and its row says in use. Refused keys, expired codes,
+The default is never set at create, not even on an empty chat slot: a pressed
+Use changes only that task and commits the provider (closing afterwards keeps
+it), while Done changes no task unless the chat slot is empty on the target
+device at that moment, in which case Done assigns it. Back, X, or choosing
+another provider ends the attempt first, so a late answer never changes a
+newer attempt; a failed removal of the incomplete provider shows a localized
+line and keeps the entry. Refused keys, expired codes,
 and a missing model list keep what was typed and offer recovery (retry, New
 code, reload, or type the model name), and closing before Done leaves no
 provisional instance, default, or secret. On phone width each task and
