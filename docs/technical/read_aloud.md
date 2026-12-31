@@ -60,13 +60,13 @@ stamped session lifetime therefore opens the stream empty, awaits the
 post-open configuration and focus before the first PCM is queued (denied
 focus is the normal playback failure), and does not reacquire for a second
 sentence on the already-open stream. Pause, stop, or an interruption during
-that setup cancels the generation: the late continuation releases only what
-it acquired, exactly once, and plays nothing — and never releases after a
-voice call or dictation has taken the session (the scope supersedes the
-player when a call starts). Closing the output (pause, stop, end, failure,
-leaving) deactivates the session/abandons focus so other apps sound again;
-a voice call or dictation reconfigures its own session when it starts, as
-before. An interruption (a call, another app taking focus) pauses the
+that setup cancels the generation and silences the output immediately.
+A phone voice call or dictation waits for any in-flight session work and
+release before starting its own audio, so no stale read-aloud write can
+reach it; dictation also blocks a new read-aloud output while recording.
+Closing the output (pause, stop, end, failure, leaving) relinquishes the
+session/focus. Android clears even a denied focus request because the
+plugin retains it. An interruption (a call, another app taking focus) pauses the
 reading at the present sentence exactly like the user's pause and never
 resumes it by itself when the interruption ends. Desktop and web never touch
 the session. Only a real iPhone/Android can prove the category/focus

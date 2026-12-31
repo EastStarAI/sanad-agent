@@ -5,12 +5,13 @@ import 'package:audio_session/audio_session.dart';
 import 'package:mp_audio_stream/mp_audio_stream.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/pcm16.dart';
+import 'package:sanad_client/utils/phone_audio_handoff.dart';
 
 /// The phone audio session around playback (spoken category + focus, released
 /// when the output closes); a no-op off phones, where voice/dictation own theirs.
 /// [activate] completes false when focus/activation is denied.
 abstract class ReadAloudAudioSession {
-  Future<bool> activate();
+  Future<bool> activate(bool Function() isCurrent);
   Future<void> deactivate();
 
   /// Emits each time an interruption (call, another app) begins.
@@ -26,10 +27,11 @@ class PhoneReadAloudSession implements ReadAloudAudioSession {
   Future<AudioSession> _instance() => _session ??= AudioSession.instance;
 
   @override
-  Future<bool> activate() async {
+  Future<bool> activate(bool Function() isCurrent) async {
     if (!_enabled) return true;
     try {
       final session = await _instance();
+      if (!isCurrent()) return false;
       // Playback category is required for spokenAudio mode; transient focus
       // pauses other apps and returns focus when deactivated at the end.
       await session.configure(
@@ -38,7 +40,7 @@ class PhoneReadAloudSession implements ReadAloudAudioSession {
           androidWillPauseWhenDucked: true,
         ),
       );
-      return await session.setActive(true);
+      return isCurrent() && await session.setActive(true);
     } catch (_) {
       return false;
     }
@@ -48,7 +50,10 @@ class PhoneReadAloudSession implements ReadAloudAudioSession {
   Future<void> deactivate() async {
     if (!_enabled) return;
     try {
-      await (await _instance()).setActive(false);
+      await (await _instance()).setActive(
+        false,
+        avAudioSessionSetActiveOptions: AVAudioSessionSetActiveOptions.notifyOthersOnDeactivation,
+      );
     } catch (_) {
       // Best effort: releasing must never break the next owner.
     }
@@ -74,20 +79,24 @@ class ReadAloudPlayer {
   ReadAloudPlayer({
     AudioStream Function() createStream = getAudioStream,
     ReadAloudAudioSession? session,
+    PhoneAudioHandoff? handoff,
+    void Function()? onHandoff,
   }) : _createStream = createStream,
-       _session = session ?? PhoneReadAloudSession();
+       _session = session ?? PhoneReadAloudSession(),
+       _handoff = handoff ?? (AppPlatform.isMobile ? PhoneAudioHandoff.shared : null),
+       _onHandoff = onHandoff;
 
   final AudioStream Function() _createStream;
   final ReadAloudAudioSession _session;
   AudioStream? _stream;
   int? _sampleRate;
+  final PhoneAudioHandoff? _handoff;
+  final void Function()? _onHandoff;
+  late final Future<void> Function() _releaseForHandoff = _stopForHandoff;
+  Future<bool>? _opening;
+  Future<void>? _release;
   bool _sessionOn = false;
-
-  /// Bumped by every new open and every stop/supersede; a setup continuation
-  /// whose generation is stale releases what it got (once) and plays nothing.
   int _generation = 0;
-  int _latestAcquire = 0;
-  bool _externalOwner = false;
 
   /// Queues 16-bit mono PCM after what already plays. On a fresh open the
   /// stream is opened empty, setup is awaited, and only then is PCM queued;
@@ -98,8 +107,11 @@ class ReadAloudPlayer {
     final stream = _stream ??= _createStream();
     if (_sampleRate != sampleRate) {
       final generation = ++_generation;
-      final acquire = ++_latestAcquire;
-      _externalOwner = false;
+      final release = _release;
+      if (release != null) await release;
+      final previous = _handoff?.releaseReading;
+      if (previous != null && previous != _releaseForHandoff) await previous();
+      if (generation != _generation || (_handoff?.dictating ?? false)) return false;
       _closeStream();
       // No recovery threshold: after an underrun the default 100 ms keeps a
       // shorter tail silent for good.
@@ -114,40 +126,48 @@ class ReadAloudPlayer {
       _sampleRate = sampleRate;
       // miniaudio sets and activates its own iOS category on init; awaiting
       // our configuration after init, before any PCM, makes it the last word.
-      final granted = await _session.activate();
-      if (generation != _generation || acquire != _latestAcquire) {
-        // Cancelled or superseded while setting up: if this attempt is still
-        // the newest acquire and no voice call/dictation took the session,
-        // release what it got exactly once; then play nothing.
-        if (granted && acquire == _latestAcquire && !_externalOwner) {
-          await _session.deactivate();
-        }
-        return false;
-      }
-      if (!granted) {
-        _closeStream();
-        return false;
-      }
+      _handoff?.releaseReading = _releaseForHandoff;
+      final opening = _opening = _session.activate(() => generation == _generation);
+      final granted = await opening;
+      if (generation != _generation) return false;
+      _opening = null;
+      // Android caches even a denied focus request until it is cleared.
       _sessionOn = true;
+      if (!granted) {
+        stop();
+        return false;
+      }
     }
     return stream.push(pcm16ToFloat32(pcm)) == 0;
   }
 
-  /// A voice call or dictation now owns the session: any pending setup is
-  /// cancelled and its late release must never reach the new owner.
-  void supersede() {
-    _generation++;
-    _externalOwner = true;
+  Future<void> _stopForHandoff() async {
+    if (_sampleRate != null) _onHandoff?.call();
+    stop();
+    await _release;
   }
 
-  /// Silences the output, drops queued sound, cancels any pending setup
-  /// generation, and releases an acquired session exactly once.
+  /// Silences immediately; the next audio owner waits for session cleanup.
   void stop() {
     _generation++;
     _closeStream();
-    if (_sessionOn) {
-      _sessionOn = false;
-      unawaited(_session.deactivate());
+    final opening = _opening;
+    _opening = null;
+    if (opening == null && !_sessionOn) return;
+    _sessionOn = false;
+    _release = _finishRelease(opening);
+  }
+
+  Future<void> _finishRelease(Future<bool>? opening) async {
+    try {
+      if (opening != null) await opening;
+    } finally {
+      try {
+        await _session.deactivate();
+      } finally {
+        if (_handoff?.releaseReading == _releaseForHandoff) _handoff!.releaseReading = null;
+        _release = null;
+      }
     }
   }
 

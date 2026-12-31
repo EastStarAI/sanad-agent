@@ -3,7 +3,9 @@ import 'package:record/record.dart' hide IosAudioCategory;
 import 'package:audio_session/audio_session.dart';
 import 'package:mp_audio_stream/mp_audio_stream.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/pcm16.dart';
+import 'package:sanad_client/utils/phone_audio_handoff.dart';
 
 class VoiceStreamService {
   final _logger = Logger('VoiceStreamService');
@@ -12,6 +14,7 @@ class VoiceStreamService {
   StreamSubscription<List<int>>? _recorderSubscription;
   bool _isPlaying = false;
   bool _isAudioStreamInitialized = false;
+  bool _requestedAndroidFocus = false;
 
   final List<List<int>> _playbackQueue = [];
   bool _isProcessingQueue = false;
@@ -57,6 +60,7 @@ class VoiceStreamService {
   /// Prepares the playback engine for 24kHz stream playback using mp_audio_stream
   Future<void> startPlayback() async {
     _logger.info('=== [VoiceStreamService] startPlayback called ===');
+    if (AppPlatform.isMobile) await PhoneAudioHandoff.shared.stopReading();
     await stopPlayback();
 
     // Configure global AudioSession for echo cancellation
@@ -77,6 +81,7 @@ class VoiceStreamService {
           androidWillPauseWhenDucked: false,
         ),
       );
+      _requestedAndroidFocus = AppPlatform.isAndroid;
       await session.setActive(true);
       _logger.info('[VoiceStreamService] AudioSession configured and activated for Voice Chat (AEC enabled).');
     } catch (e) {
@@ -178,6 +183,14 @@ class VoiceStreamService {
       _audioStream.uninit();
       _isAudioStreamInitialized = false;
       _logger.info('[VoiceStreamService] mp_audio_stream uninitialized.');
+    }
+    if (_requestedAndroidFocus) {
+      _requestedAndroidFocus = false;
+      try {
+        await (await AudioSession.instance).setActive(false);
+      } catch (e) {
+        _logger.warning('[VoiceStreamService] Failed to release Android audio focus: $e');
+      }
     }
   }
 

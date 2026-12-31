@@ -132,10 +132,6 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     emit(ReadAloudState(available: state.available, error: code));
   }
 
-  /// A voice call or dictation took the phone session: pending read-aloud
-  /// setup is cancelled and must never release over the new owner.
-  void supersedeSession() => _player.supersede();
-
   void _silence() {
     _playGeneration++;
     _sentenceEnd?.cancel();
@@ -216,10 +212,12 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
             failed = true;
             break;
           }
+          final pushedAt = _now();
+          if (end.isBefore(pushedAt)) end = pushedAt;
           pushedAny = true;
           end = end.add(Duration(microseconds: (chunk.pcm.length ~/ 2) * 1000000 ~/ chunk.sampleRate));
         }
-        if (cancelled) break;
+        if (cancelled) continue;
         if (failed) {
           _fail('failed');
           break;
@@ -238,7 +236,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
           if (_sentences[_index].pauseAfter) end = end.add(_headingPause);
           if (_index == _sentences.length - 1) end = end.add(_drainTime);
           _sentenceEnd?.cancel();
-          _sentenceEnd = Timer(end.difference(now), () => _begin(_index + 1));
+          _sentenceEnd = Timer(end.difference(_now()), () => _begin(_index + 1));
         }
         if (!_playAgain || _current == null) break;
       }

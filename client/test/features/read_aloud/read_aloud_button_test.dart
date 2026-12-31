@@ -26,6 +26,7 @@ import 'package:sanad_client/features/read_aloud/presentation/read_aloud_scope.d
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/phone_audio_handoff.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../mocks/mock_socket_service.dart';
@@ -91,8 +92,6 @@ class _FakePlayer implements ReadAloudPlayer {
   @override
   void stop() => silent = true;
 
-  @override
-  void supersede() {}
 }
 
 /// Records session calls; [activate] futures are completed by hand.
@@ -106,7 +105,7 @@ class _FakeSession implements ReadAloudAudioSession {
   var deactivations = 0;
 
   @override
-  Future<bool> activate() {
+  Future<bool> activate(bool Function() isCurrent) {
     activations++;
     order?.add('activate');
     final completer = Completer<bool>();
@@ -761,22 +760,35 @@ void main() {
     player.stop();
     phone.grant(0);
     expect(await pushed, isFalse);
+    await Future<void>.delayed(Duration.zero);
     expect(phone.deactivations, 1);
     expect(backend.order, isNot(contains('push')));
   });
 
-  test('stop during setup, then another owner takes the session: no release', () async {
-    final backend = _BackendStream();
-    final phone = _FakeSession(order: backend.order);
-    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
-    final pushed = player.push(Uint8List(200), 24000);
-    player.stop();
-    player.supersede();
-    phone.grant(0);
-    expect(await pushed, isFalse);
-    expect(phone.deactivations, 0, reason: 'a late release must not undo the new owner');
-    expect(backend.order, isNot(contains('push')));
-  });
+  for (final dictation in [false, true]) {
+    test('stopped setup is drained before ${dictation ? 'dictation' : 'voice'} starts', () async {
+      final backend = _BackendStream();
+      final phone = _FakeSession(order: backend.order);
+      final handoff = PhoneAudioHandoff();
+      final player = ReadAloudPlayer(createStream: () => backend, session: phone, handoff: handoff);
+      final pushed = player.push(Uint8List(200), 24000);
+      player.stop();
+      final owner = Object();
+      final starting = (dictation ? handoff.startDictation(owner) : handoff.stopReading()!).then(
+        (_) => backend.order.add('microphone'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(backend.order, ['init', 'activate', 'uninit']);
+      phone.grant(0);
+      expect(await pushed, isFalse);
+      await starting;
+      expect(backend.order, ['init', 'activate', 'uninit', 'deactivate', 'microphone']);
+      if (dictation) {
+        expect(await player.push(Uint8List(200), 24000), isFalse);
+        handoff.stopDictation(owner);
+      }
+    });
+  }
 
   test('sentence two on an open stream does not reacquire; resume after stop does', () async {
     final backend = _BackendStream();
@@ -789,6 +801,7 @@ void main() {
     expect(phone.activations, 1);
     player.stop();
     final resumed = player.push(Uint8List(200), 24000);
+    await Future<void>.delayed(Duration.zero);
     expect(phone.activations, 2);
     expect(backend.order.where((entry) => entry == 'push'), hasLength(2), reason: 'resume waits for its own grant');
     phone.grant(1);
@@ -819,6 +832,30 @@ void main() {
     expect(phone.deactivations, 1, reason: 'the cancelled setup releases what it got, once');
   });
 
+  testWidgets('resuming before cancelled setup settles still plays the retried sentence', (tester) async {
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    session = phone;
+    realPlayer = ReadAloudPlayer(createStream: () => backend, session: phone);
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    phone.interrupt();
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading');
+    await tap(tester);
+    agent.sentence(1);
+    await settle(tester);
+    phone.grant(0);
+    await settle(tester);
+    expect(phone.activations, 2);
+    phone.grant(1);
+    await settle(tester);
+    expect(backend.order.where((entry) => entry == 'push'), hasLength(1));
+    expect(tooltip(tester), 'Pause reading');
+  });
+
   testWidgets('denied focus is the normal playback failure and nothing plays', (tester) async {
     final shown = <String>[];
     ToastUtils.debugOnShowError = shown.add;
@@ -836,7 +873,7 @@ void main() {
     expect(tooltip(tester), 'Read aloud');
     expect(shown, ['Reading aloud failed.']);
     expect(backend.order, isNot(contains('push')));
-    expect(phone.deactivations, 0);
+    expect(phone.deactivations, 1, reason: 'Android retains a denied focus request until it is cleared');
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
   });
