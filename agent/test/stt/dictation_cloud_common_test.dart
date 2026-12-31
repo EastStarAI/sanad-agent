@@ -109,8 +109,13 @@ void main() {
       await pumpEventQueue();
       expect(events.whereType<SttFinalEvent>(), isEmpty);
       expect(events.whereType<SttDoneEvent>(), isEmpty);
-      final error = events.whereType<SttErrorEvent>().single.error;
-      expect(error.code, 'auth_refused');
+      final failure = events.whereType<SttErrorEvent>().single;
+      expect(failure.error.code, 'auth_refused');
+      expect(
+        failure.terminal,
+        isTrue,
+        reason: 'a cloud error that ends the take is terminal',
+      );
       expect(engine.received, [32]);
     });
 

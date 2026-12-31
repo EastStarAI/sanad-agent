@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sanad_agent/infrastructure/stt/dictation_cloud.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_control.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_session.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_status.dart';
@@ -94,6 +95,16 @@ class _FakeHost implements DictationControlHost {
 
   @override
   Future<void> selectModel(String modelId) async {}
+
+  @override
+  Future<void> selectCloudTranscriptionSource({
+    required String providerId,
+    CloudDictationMode mode = CloudDictationMode.batch,
+    String? language,
+  }) async {}
+
+  @override
+  Future<void> selectInternalTranscriptionSource() async {}
 
   @override
   bool prepareNativeRuntime() => false;

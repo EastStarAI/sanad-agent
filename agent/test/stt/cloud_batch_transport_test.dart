@@ -78,7 +78,7 @@ void main() {
       await request.drain<void>();
       if (request.uri.path == '/audio/transcriptions') {
         request.response
-          ..statusCode = 302
+          ..statusCode = 303
           ..headers.set(HttpHeaders.locationHeader, '/elsewhere');
         await request.response.close();
         return;
@@ -91,7 +91,7 @@ void main() {
     final upload = HttpCloudBatchTransport().send(request());
     final response = await upload.response;
 
-    expect(response.statusCode, 302);
+    expect(response.statusCode, 303);
     expect(hits, ['/audio/transcriptions']);
   });
 

@@ -45,6 +45,7 @@ Future<AgentCapabilities> loadSanadCapabilities({
     thinkingModes: const [],
     thinkingModeSource: 'model',
     supportsDictation: dictationReadiness?.isSupported ?? false,
+    supportsDictationSourceSelection: dictationService != null,
     // The Gateway accepts a refusal code only for a device that cannot dictate
     // at all. A supported-but-not-ready device (missing model or native
     // runtime) keeps that typed reason on the live dictation status path, so
