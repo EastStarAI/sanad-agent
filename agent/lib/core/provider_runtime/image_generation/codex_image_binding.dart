@@ -22,9 +22,14 @@ const String codexImageModel = 'gpt-image-2';
 const String codexImageBackground = 'opaque';
 const Duration codexImageTimeout = Duration(seconds: 300);
 
-/// Default response cap: enough JSON envelope for the largest accepted base64
-/// image payload; anything larger is rejected as too large without decoding.
-const int codexImageMaxResponseBodyBytes = ImagePolicy.maxBase64Chars + 65536;
+/// The service's picture may be as large as the shared preparation accepts,
+/// which then brings it under the stored limit.
+const int codexImageMaxBase64Chars =
+    (ImagePolicy.maxInputBytes + 2) ~/ 3 * 4;
+
+/// Default response cap: the largest accepted base64 payload plus its JSON
+/// envelope; anything larger is rejected as too large without decoding.
+const int codexImageMaxResponseBodyBytes = codexImageMaxBase64Chars + 65536;
 
 /// One-attempt Codex image binding backed by the signed-in ChatGPT credential.
 ///
@@ -40,7 +45,7 @@ class CodexImageBinding implements ImageGenerationBinding {
     this.timeout = codexImageTimeout,
     String? userAgent,
     DateTime Function()? now,
-    int maxBase64Chars = ImagePolicy.maxBase64Chars,
+    int maxBase64Chars = codexImageMaxBase64Chars,
     int maxResponseBodyBytes = codexImageMaxResponseBodyBytes,
     String Function()? turnIdGenerator,
   }) : _credentials = credentials,
@@ -173,7 +178,7 @@ class CodexImageBinding implements ImageGenerationBinding {
       if (body.tooLarge) {
         return ImageGenerationFailure(
           kind: ImageGenerationFailureKind.tooLarge,
-          message: 'The image service response exceeded the 4 MiB image limit.',
+          message: 'The image service response exceeded the 20 MiB image limit.',
           statusCode: 200,
         );
       }
@@ -266,7 +271,7 @@ class CodexImageBinding implements ImageGenerationBinding {
     if (base64Text.length > _maxBase64Chars) {
       return const ImageGenerationFailure(
         kind: ImageGenerationFailureKind.tooLarge,
-        message: 'The generated image exceeded the 4 MiB image limit.',
+        message: 'The generated image exceeded the 20 MiB image limit.',
         statusCode: 200,
       );
     }
@@ -287,11 +292,10 @@ class CodexImageBinding implements ImageGenerationBinding {
         statusCode: 200,
       );
     }
-    if (bytes.length > ImagePolicy.maxInputBytes ||
-        !ImagePolicy.isBase64WithinLimitForBytes(bytes.length)) {
+    if (!ImagePolicy.isInputWithinLimit(bytes.length)) {
       return const ImageGenerationFailure(
         kind: ImageGenerationFailureKind.tooLarge,
-        message: 'The generated image exceeded the 4 MiB image limit.',
+        message: 'The generated image exceeded the 20 MiB image limit.',
         statusCode: 200,
       );
     }
@@ -347,7 +351,7 @@ class CodexImageBinding implements ImageGenerationBinding {
     if (statusCode == 429) {
       return ImageGenerationFailure(
         kind: ImageGenerationFailureKind.rateLimited,
-        message: 'Image generation is rate limited. Try again later.',
+        message: 'ChatGPT rate limited the image request.',
         statusCode: statusCode,
       );
     }
