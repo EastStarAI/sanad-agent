@@ -184,7 +184,8 @@ them and the Client voice list are later cards.
   (`checksum_mismatch`). The free-space guard charges the archive plus the
   unpacked size and the shared 256 MB margin before the first byte
   (`storage_full`), and a starting address must be https on the pinned
-  github.com SanadAgent repository path, or loopback in tests
+  GitHub release path for the `SanadAgent` repository named in the catalog URL,
+  or loopback with the injected test transport
   (`download_failed`). Redirects are followed by the store, never
   automatically: at most five hops, every one https, only the pinned repository
   path on github.com and `*.githubusercontent.com` (a loopback fixture only to
@@ -201,10 +202,10 @@ them and the Client voice list are later cards.
   `busy`. The partial, the staging folder and the rollback folder are per
   target, and an install first restores a `.rollback/<target>` left without a
   current folder. Activation quiesces the running helper through
-  `EgyptianTtsWorker.stopHelpersUnder(root)` — the process exits, in-flight
-  requests fail with `stopped`, and the worker stays usable so the next
-  sentence starts the new helper in the same daemon; a helper started from a
-  typed folder elsewhere is not touched. The previous folder is parked in
+  `EgyptianTtsWorker.withPackageStopped`: in-flight requests and new reads during
+  the swap fail with `stopped`. After the swap the same worker starts the new
+  helper on the next sentence. A helper from an explicitly configured folder is
+  not stopped by package changes. The previous folder is parked in
   `.rollback/<target>`, the staged folder moves in, the old one is restored on
   failure, and the archive is deleted after the swap; `delete` quiesces the
   helper the same way and removes the installed folder (refusing a package a

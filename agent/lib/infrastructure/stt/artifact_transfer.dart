@@ -35,7 +35,10 @@ class ArtifactPin {
 
 /// Outcome of one artifact transfer.
 class ArtifactTransferResult {
-  const ArtifactTransferResult({required this.bytesOnDisk, required this.digest});
+  const ArtifactTransferResult({
+    required this.bytesOnDisk,
+    required this.digest,
+  });
 
   /// Bytes the artifact occupies once the transfer returned.
   final int bytesOnDisk;
@@ -52,11 +55,8 @@ class ArtifactDownloadRejected implements Exception {
 }
 
 /// Progress callback: id, bytes received, total bytes.
-typedef ArtifactProgressCallback = void Function(
-  String id,
-  int received,
-  int total,
-);
+typedef ArtifactProgressCallback =
+    void Function(String id, int received, int total);
 
 /// Decides one redirect hop: returns the URI to request next, or null to refuse
 /// the hop. Absent, the transfer follows redirects automatically, as dictation
@@ -228,11 +228,6 @@ class ArtifactTransfer {
     if (result == null) {
       throw failure ?? const SttException('download_failed', 'download failed');
     }
-    // A cancel that arrives with the last chunk still counts: the bytes stay
-    // for the next run and the artifact is not activated.
-    if (isCancelled?.call() ?? false) {
-      throw const SttException('cancelled', 'download cancelled');
-    }
     onPhase?.call(SttInstallPhase.verifying);
     final digest = result.digest;
     if (digest == null || digest != pin.sha256) {
@@ -384,8 +379,7 @@ class ArtifactTransfer {
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=$resumeFrom-');
       }
       final response = await request.close();
-      final moved =
-          response.statusCode >= 300 && response.statusCode < 400;
+      final moved = response.statusCode >= 300 && response.statusCode < 400;
       if (redirects == null || !moved) return response;
       await response.drain<void>();
       final location = response.headers.value(HttpHeaders.locationHeader);
@@ -395,10 +389,7 @@ class ArtifactTransfer {
           : redirects(current, current.resolveUri(target));
       if (next == null) {
         throw ArtifactDownloadRejected(
-          SttException(
-            'download_failed',
-            'refused redirect for ${pin.name}',
-          ),
+          SttException('download_failed', 'refused redirect for ${pin.name}'),
         );
       }
       current = next;
@@ -406,8 +397,10 @@ class ArtifactTransfer {
   }
 
   static bool _isRetryable(SttException error) => switch (error.code) {
-    'cancelled' || 'checksum_mismatch' || 'storage_full' || 'not_hosted' =>
-      false,
+    'cancelled' ||
+    'checksum_mismatch' ||
+    'storage_full' ||
+    'not_hosted' => false,
     _ => true,
   };
 }

@@ -40,7 +40,8 @@ class _ArchiveServer {
 
   late HttpServer server;
 
-  String url(String path) => 'http://${server.address.address}:${server.port}$path';
+  String url(String path) =>
+      'http://${server.address.address}:${server.port}$path';
 
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -154,7 +155,10 @@ void main() {
         ..writeAsStringSync(contents);
     });
     for (final member in executables.keys) {
-      final chmod = Process.runSync('chmod', ['755', '${staging.path}/$member']);
+      final chmod = Process.runSync('chmod', [
+        '755',
+        '${staging.path}/$member',
+      ]);
       expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
     }
     links.forEach((member, target) {
@@ -180,11 +184,7 @@ void main() {
     {
       'eghelper': _helperScript,
       '_internal/data.txt':
-          '$payload\n${List<String>.generate(
-            40000,
-            (index) =>
-                ((index * 2654435761) & 0xff).toRadixString(16).padLeft(2, '0'),
-          ).join('\n')}',
+          '$payload\n${List<String>.generate(40000, (index) => ((index * 2654435761) & 0xff).toRadixString(16).padLeft(2, '0')).join('\n')}',
     },
     executables: {'eghelper': _helperScript},
   );
@@ -209,7 +209,10 @@ void main() {
 
   TtsVoiceStore storeWith({int? freeBytes}) => TtsVoiceStore(
     sanadHome: home.path,
-    freeSpaceProbe: freeBytes == null ? (_) async => null : (_) async => freeBytes,
+    httpClient: HttpClient.new,
+    freeSpaceProbe: freeBytes == null
+        ? (_) async => null
+        : (_) async => freeBytes,
   );
 
   Future<void> waitFor(bool Function() condition, String what) async {
@@ -222,10 +225,13 @@ void main() {
 
   group('catalog', () {
     test('one row per shipped target and none is hosted yet', () {
-      expect(
-        kTtsVoiceCatalog.map((row) => row.target).toSet(),
-        {'macos-arm64', 'macos-x64', 'windows-x64', 'linux-x64', 'linux-arm64'},
-      );
+      expect(kTtsVoiceCatalog.map((row) => row.target).toSet(), {
+        'macos-arm64',
+        'macos-x64',
+        'windows-x64',
+        'linux-x64',
+        'linux-arm64',
+      });
       for (final row in kTtsVoiceCatalog) {
         expect(row.version, '1.0.0', reason: row.target);
         expect(row.hosted, isFalse, reason: row.target);
@@ -234,27 +240,36 @@ void main() {
       }
       // The Agent ships no Windows arm64 build, so no row exists for it.
       expect(ttsVoicePackageFor('windows-arm64'), isNull);
-      expect(ttsVoicePackageFor('macos-arm64')?.archiveName,
-          'eghelper-1.0.0-macos-arm64.tar.gz');
-    });
-
-    test('the running target resolves and its helper folder follows the layout',
-        () {
-      final tag = SttNativeTarget.tryCurrent()?.tag;
-      expect(tag, isNotNull);
-      final row = ttsVoicePackageFor(tag!) ?? ttsVoicePackageFor('macos-arm64')!;
       expect(
-        ttsVoiceHelperDir('/home/user/.sanad', row),
-        '/home/user/.sanad/models/tts/eghelper/1.0.0/${row.target}',
+        ttsVoicePackageFor('macos-arm64')?.archiveName,
+        'eghelper-1.0.0-macos-arm64.tar.gz',
       );
     });
+
+    test(
+      'the running target resolves and its helper folder follows the layout',
+      () {
+        final tag = SttNativeTarget.tryCurrent()?.tag;
+        expect(tag, isNotNull);
+        final row =
+            ttsVoicePackageFor(tag!) ?? ttsVoicePackageFor('macos-arm64')!;
+        expect(
+          ttsVoiceHelperDir('/home/user/.sanad', row),
+          '/home/user/.sanad/models/tts/eghelper/1.0.0/${row.target}',
+        );
+      },
+    );
 
     test('a row without an address or digest is not_hosted', () async {
       final store = storeWith();
       await expectLater(
         store.install(kTtsVoiceCatalog.first),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'not_hosted'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'not_hosted',
+          ),
         ),
       );
       expect(server.requests, 0);
@@ -268,7 +283,11 @@ void main() {
       await expectLater(
         store.install(kTtsVoiceCatalog.first),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'not_hosted'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'not_hosted',
+          ),
         ),
       );
     });
@@ -276,7 +295,7 @@ void main() {
 
   group('redirects', () {
     final pinned = Uri.parse(
-      'https://github.com/EastStarAI/sanad-agent/releases/download/v1.0.0/'
+      'https://github.com/SanadAgent/egyptian-voice/releases/download/v1.0.0/'
       'eghelper-1.0.0-macos-arm64.tar.gz',
     );
     final asset = Uri.parse(
@@ -289,26 +308,60 @@ void main() {
         ttsVoiceRedirect(
           pinned,
           Uri.parse(
-            'https://github.com/EastStarAI/sanad-agent/releases/download/v1.0.0/b.tar.gz',
+            'https://github.com/SanadAgent/egyptian-voice/releases/download/v1.0.0/b.tar.gz',
           ),
         ),
         isNotNull,
       );
-      expect(ttsVoiceRedirect(asset, Uri.parse('https://objects.githubusercontent.com/x')), isNotNull);
+      expect(
+        ttsVoiceRedirect(
+          asset,
+          Uri.parse('https://objects.githubusercontent.com/x'),
+        ),
+        isNotNull,
+      );
       for (final refused in [
         'https://github.com/other/repo/x.tar.gz',
+        'https://github.com/SanadAgent/another-repo/releases/download/v1/x',
+        'https://github.com/EastStarAI/sanad-agent/releases/download/v1/x',
         'https://evilygithubusercontent.com/x',
         'http://release-assets.githubusercontent.com/x',
         'https://example.com/x',
       ]) {
-        expect(ttsVoiceRedirect(pinned, Uri.parse(refused)), isNull, reason: refused);
+        expect(
+          ttsVoiceRedirect(pinned, Uri.parse(refused)),
+          isNull,
+          reason: refused,
+        );
       }
       expect(ttsVoiceRedirect(asset, pinned), isNull);
     });
 
+    test(
+      'the SanadAgent release origin accepts its already verified archive',
+      () async {
+        final bytes = await goodArchive();
+        final package = packageFor(bytes, url: pinned.toString());
+        final store = TtsVoiceStore(
+          sanadHome: home.path,
+          freeSpaceProbe: (_) async => null,
+          httpClient: () =>
+              throw const SttException('not_hosted', 'unexpected download'),
+        );
+        final partial = File(store.partialPath(package));
+        partial.parent.createSync(recursive: true);
+        partial.writeAsBytesSync(bytes);
+        await store.install(package);
+        expect(store.isInstalled(package), isTrue);
+      },
+    );
+
     test('a loopback fixture redirects only to loopback', () {
       final from = Uri.parse('http://127.0.0.1:9/pkg.tar.gz');
-      expect(ttsVoiceRedirect(from, Uri.parse('http://127.0.0.1:10/pkg.tar.gz')), isNotNull);
+      expect(
+        ttsVoiceRedirect(from, Uri.parse('http://127.0.0.1:10/pkg.tar.gz')),
+        isNotNull,
+      );
       expect(ttsVoiceRedirect(from, pinned), isNull);
     });
 
@@ -335,7 +388,11 @@ void main() {
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'download_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'download_failed',
+          ),
         ),
       );
       expect(server.requests, 1);
@@ -351,7 +408,11 @@ void main() {
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'download_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'download_failed',
+          ),
         ),
       );
       expect(server.requests, 6);
@@ -379,11 +440,14 @@ void main() {
         reason: 'the helper must keep its +x bit',
       );
       expect(File(store.partialPath(package)).existsSync(), isFalse);
-      expect(phases, containsAllInOrder([
-        TtsVoiceInstallPhase.verifying,
-        TtsVoiceInstallPhase.extracting,
-        TtsVoiceInstallPhase.activating,
-      ]));
+      expect(
+        phases,
+        containsAllInOrder([
+          TtsVoiceInstallPhase.verifying,
+          TtsVoiceInstallPhase.extracting,
+          TtsVoiceInstallPhase.activating,
+        ]),
+      );
     });
 
     test('a non-https address outside loopback is refused', () async {
@@ -397,7 +461,11 @@ void main() {
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'download_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'download_failed',
+          ),
         ),
       );
       expect(server.requests, 0);
@@ -439,7 +507,11 @@ void main() {
           isCancelled: () => cancelled,
         ),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'cancelled'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'cancelled',
+          ),
         ),
       );
 
@@ -457,8 +529,11 @@ void main() {
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>()
-              .having((error) => error.code, 'code', 'checksum_mismatch'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'checksum_mismatch',
+          ),
         ),
       );
 
@@ -467,21 +542,27 @@ void main() {
       expect(server.requests, 1);
     });
 
-    test('a volume that cannot hold the package refuses before writing',
-        () async {
-      server.bytes = await goodArchive();
-      final package = packageFor(server.bytes, unpacked: 8 * 1024 * 1024);
-      final store = storeWith(freeBytes: 1024 * 1024);
+    test(
+      'a volume that cannot hold the package refuses before writing',
+      () async {
+        server.bytes = await goodArchive();
+        final package = packageFor(server.bytes, unpacked: 8 * 1024 * 1024);
+        final store = storeWith(freeBytes: 1024 * 1024);
 
-      await expectLater(
-        store.install(package),
-        throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'storage_full'),
-        ),
-      );
-      expect(server.requests, 0);
-      expect(File(store.partialPath(package)).existsSync(), isFalse);
-    });
+        await expectLater(
+          store.install(package),
+          throwsA(
+            isA<SttException>().having(
+              (error) => error.code,
+              'code',
+              'storage_full',
+            ),
+          ),
+        );
+        expect(server.requests, 0);
+        expect(File(store.partialPath(package)).existsSync(), isFalse);
+      },
+    );
 
     test('an unknown free space never refuses an install', () async {
       server.bytes = await goodArchive();
@@ -512,8 +593,11 @@ void main() {
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>()
-              .having((error) => error.code, 'code', 'extract_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'extract_failed',
+          ),
         ),
       );
       expect(abs.readAsStringSync(), 'x');
@@ -531,7 +615,11 @@ void main() {
       await expectLater(
         store.install(packageFor(server.bytes)),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'extract_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'extract_failed',
+          ),
         ),
       );
     });
@@ -548,26 +636,62 @@ void main() {
       await store.install(package);
 
       expect(store.isInstalled(package), isTrue);
-      expect(
-        Link('${store.installDir(package)}/alias').existsSync(),
-        isTrue,
-      );
+      expect(Link('${store.installDir(package)}/alias').existsSync(), isTrue);
     });
 
-    test('an archive larger than its declared unpacked size is refused',
-        () async {
-      server.bytes = await goodArchive();
-      final store = storeWith();
-      final package = packageFor(server.bytes, unpacked: 1024);
+    test(
+      'an archive larger than its declared unpacked size is refused',
+      () async {
+        server.bytes = await goodArchive();
+        final store = storeWith();
+        final package = packageFor(server.bytes, unpacked: 1024);
 
+        await expectLater(
+          store.install(package),
+          throwsA(
+            isA<SttException>().having(
+              (error) => error.code,
+              'code',
+              'extract_failed',
+            ),
+          ),
+        );
+        expect(Directory(store.installDir(package)).existsSync(), isFalse);
+      },
+    );
+
+    test('an archive containing a named pipe is refused', () async {
+      final helper = File('${workspace.path}/eghelper')
+        ..writeAsStringSync(_helperScript);
+      expect(Process.runSync('chmod', ['755', helper.path]).exitCode, 0);
+      expect(Process.runSync('mkfifo', ['${workspace.path}/pipe']).exitCode, 0);
+      final archive = '${workspace.path}/pipe.tar.gz';
+      expect(
+        Process.runSync('tar', [
+          '-czf',
+          archive,
+          '-C',
+          workspace.path,
+          'eghelper',
+          'pipe',
+        ]).exitCode,
+        0,
+      );
+      server.bytes = File(archive).readAsBytesSync();
+      final store = storeWith();
+      final package = packageFor(server.bytes);
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'extract_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'extract_failed',
+          ),
         ),
       );
-      expect(Directory(store.installDir(package)).existsSync(), isFalse);
-    });
+      expect(store.isInstalled(package), isFalse);
+    }, skip: Platform.isWindows);
 
     test('a package missing a required executable is refused', () async {
       server.bytes = await buildArchive({'other.txt': 'x'});
@@ -576,7 +700,11 @@ void main() {
       await expectLater(
         store.install(packageFor(server.bytes)),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'extract_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'extract_failed',
+          ),
         ),
       );
     });
@@ -596,7 +724,11 @@ void main() {
           isCancelled: () => cancelled,
         ),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'cancelled'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'cancelled',
+          ),
         ),
       );
 
@@ -611,38 +743,43 @@ void main() {
       expect(store.isInstalled(package), isTrue);
     });
 
-    test('a cancel during extraction keeps the archive and installs nothing',
-        () async {
-      server.bytes = await goodArchive();
-      final package = packageFor(server.bytes);
-      final store = storeWith();
-      var cancelled = false;
+    test(
+      'a cancel during extraction keeps the archive and installs nothing',
+      () async {
+        server.bytes = await goodArchive();
+        final package = packageFor(server.bytes);
+        final store = storeWith();
+        var cancelled = false;
 
-      await expectLater(
-        store.install(
-          package,
-          onPhase: (phase) {
-            if (phase == TtsVoiceInstallPhase.extracting) cancelled = true;
-          },
-          isCancelled: () => cancelled,
-        ),
-        throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'cancelled'),
-        ),
-      );
+        await expectLater(
+          store.install(
+            package,
+            onPhase: (phase) {
+              if (phase == TtsVoiceInstallPhase.extracting) cancelled = true;
+            },
+            isCancelled: () => cancelled,
+          ),
+          throwsA(
+            isA<SttException>().having(
+              (error) => error.code,
+              'code',
+              'cancelled',
+            ),
+          ),
+        );
 
-      expect(Directory(store.installDir(package)).existsSync(), isFalse);
-      expect(
-        Directory('${store.root}/.staging/${package.target}').existsSync(),
-        isFalse,
-      );
-      await store.install(package);
-      expect(server.requests, 1);
-      expect(store.isInstalled(package), isTrue);
-    });
+        expect(Directory(store.installDir(package)).existsSync(), isFalse);
+        expect(
+          Directory('${store.root}/.staging/${package.target}').existsSync(),
+          isFalse,
+        );
+        await store.install(package);
+        expect(server.requests, 1);
+        expect(store.isInstalled(package), isTrue);
+      },
+    );
 
-    test('a second install joins the running one and delete is busy',
-        () async {
+    test('a second install joins the running one and delete is busy', () async {
       server.bytes = await goodArchive();
       server.chunkBytes = 4096;
       server.chunkPause = const Duration(milliseconds: 30);
@@ -675,8 +812,11 @@ void main() {
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>()
-              .having((error) => error.code, 'code', 'checksum_mismatch'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'checksum_mismatch',
+          ),
         ),
       );
 
@@ -695,7 +835,11 @@ void main() {
       await expectLater(
         store.install(package),
         throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'extract_failed'),
+          isA<SttException>().having(
+            (error) => error.code,
+            'code',
+            'extract_failed',
+          ),
         ),
       );
       expect(Directory(store.installDir(package)).existsSync(), isFalse);
@@ -708,6 +852,7 @@ void main() {
       await store.install(package);
 
       final worker = EgyptianTtsWorker(
+        packageManaged: true,
         config: TtsEgyptianConfig(
           helperDir: store.installDir(package),
           readyTimeout: const Duration(seconds: 20),
@@ -715,11 +860,25 @@ void main() {
         ),
       );
       addTearDown(worker.close);
-      worker.speak('hello', id: 'one').listen(
-        (_) {},
-        onError: (Object _) {},
-        onDone: () {},
-      );
+      final racingRead = Completer<Object>();
+      worker
+          .speak('hello', id: 'one')
+          .listen(
+            (_) {},
+            onError: (Object _) {
+              worker
+                  .speak('during swap', id: 'racing')
+                  .listen(
+                    (_) {},
+                    onError: (Object error) => racingRead.complete(error),
+                    onDone: () {
+                      if (!racingRead.isCompleted) {
+                        racingRead.complete('read restarted');
+                      }
+                    },
+                  );
+            },
+          );
       await waitFor(() => worker.state == TtsWorkerState.ready, 'helper ready');
 
       server.bytes = await goodArchive(payload: 'v2');
@@ -733,29 +892,35 @@ void main() {
       );
       expect(store.isInstalled(package), isTrue);
       expect(
-        File('${store.installDir(package)}/_internal/data.txt')
-            .readAsStringSync(),
+        File(
+          '${store.installDir(package)}/_internal/data.txt',
+        ).readAsStringSync(),
         contains('v2'),
       );
       expect(
         Directory('${store.root}/.rollback/${package.target}').existsSync(),
         isFalse,
       );
+      expect(
+        await racingRead.future.timeout(const Duration(seconds: 2)),
+        isA<TtsException>().having((error) => error.code, 'code', 'stopped'),
+      );
       // The same worker, not a disposed one: the next sentence starts the new
       // helper again in the same daemon.
-      worker.speak('again', id: 'two').listen(
-        (_) {},
-        onError: (Object _) {},
-        onDone: () {},
+      worker
+          .speak('again', id: 'two')
+          .listen((_) {}, onError: (Object _) {}, onDone: () {});
+      await waitFor(
+        () => worker.state == TtsWorkerState.ready,
+        'helper restarted',
       );
-      await waitFor(() => worker.state == TtsWorkerState.ready, 'helper restarted');
     });
 
     test('a helper from a typed folder is not touched', () async {
       server.bytes = await goodArchive();
       final package = packageFor(server.bytes);
       final store = storeWith();
-      final typedDir = Directory('${workspace.path}/typed')
+      final typedDir = Directory('${store.root}/typed')
         ..createSync(recursive: true);
       final typedHelper = File('${typedDir.path}/eghelper')
         ..writeAsStringSync(_helperScript);
@@ -764,11 +929,9 @@ void main() {
         config: TtsEgyptianConfig(helperDir: typedDir.path),
       );
       addTearDown(typed.close);
-      typed.speak('hello', id: 'one').listen(
-        (_) {},
-        onError: (Object _) {},
-        onDone: () {},
-      );
+      typed
+          .speak('hello', id: 'one')
+          .listen((_) {}, onError: (Object _) {}, onDone: () {});
       await waitFor(() => typed.state == TtsWorkerState.ready, 'typed ready');
 
       await store.install(package);
@@ -784,14 +947,13 @@ void main() {
       final store = storeWith();
       await store.install(package);
       final worker = EgyptianTtsWorker(
+        packageManaged: true,
         config: TtsEgyptianConfig(helperDir: store.installDir(package)),
       );
       addTearDown(worker.close);
-      worker.speak('hello', id: 'one').listen(
-        (_) {},
-        onError: (Object _) {},
-        onDone: () {},
-      );
+      worker
+          .speak('hello', id: 'one')
+          .listen((_) {}, onError: (Object _) {}, onDone: () {});
       await waitFor(() => worker.state == TtsWorkerState.ready, 'helper ready');
 
       await store.delete(package);
@@ -804,7 +966,11 @@ void main() {
       await expectLater(
         worker.speak('again', id: 'two').toList(),
         throwsA(
-          isA<TtsException>().having((error) => error.code, 'code', 'not_installed'),
+          isA<TtsException>().having(
+            (error) => error.code,
+            'code',
+            'not_installed',
+          ),
         ),
       );
     });

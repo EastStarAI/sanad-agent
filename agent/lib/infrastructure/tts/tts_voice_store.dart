@@ -31,12 +31,42 @@ enum TtsVoiceInstallPhase { downloading, verifying, extracting, activating }
 /// Progress callback: package id, bytes received, total bytes.
 typedef TtsVoiceProgress = void Function(String id, int received, int total);
 
-/// Pinned release origin: the SanadAgent repository on github.com.
-const String _pinnedRepositoryPath = '/EastStarAI/sanad-agent/';
+/// The catalog pin names the repository; only SanadAgent release URLs qualify.
+String? _releaseRepository(Uri uri) {
+  if (uri.scheme != 'https' ||
+      uri.host != 'github.com' ||
+      uri.port != 443 ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  final path = uri.pathSegments;
+  if (path.length != 6 ||
+      path[0].toLowerCase() != 'sanadagent' ||
+      path[2] != 'releases' ||
+      path[3] != 'download' ||
+      path.any(
+        (part) =>
+            part.isEmpty ||
+            part == '.' ||
+            part == '..' ||
+            part.contains('/') ||
+            part.contains('\\'),
+      )) {
+    return null;
+  }
+  return path[1].toLowerCase();
+}
 
 bool _isLoopback(Uri uri) =>
-    uri.host == 'localhost' ||
-    (InternetAddress.tryParse(uri.host)?.isLoopback ?? false);
+    (uri.scheme == 'http' || uri.scheme == 'https') &&
+    (uri.host == 'localhost' ||
+        (InternetAddress.tryParse(uri.host)?.isLoopback ?? false));
+
+bool _isAssetHost(Uri uri) =>
+    uri.scheme == 'https' &&
+    uri.port == 443 &&
+    uri.userInfo.isEmpty &&
+    uri.host.endsWith('.githubusercontent.com');
 
 /// Decides one redirect hop of a voice package download.
 ///
@@ -47,14 +77,10 @@ bool _isLoopback(Uri uri) =>
 /// null and the transfer refuses the hop.
 Uri? ttsVoiceRedirect(Uri from, Uri to) {
   if (_isLoopback(from)) return _isLoopback(to) ? to : null;
-  if (to.scheme != 'https') return null;
-  if (to.host.endsWith('.githubusercontent.com')) return to;
-  if (from.host == 'github.com' &&
-      to.host == 'github.com' &&
-      to.path.startsWith(_pinnedRepositoryPath)) {
-    return to;
-  }
-  return null;
+  final repository = _releaseRepository(from);
+  if (repository == null && !_isAssetHost(from)) return null;
+  if (_isAssetHost(to)) return to;
+  return repository != null && repository == _releaseRepository(to) ? to : null;
 }
 
 class TtsVoiceStore {
@@ -64,7 +90,8 @@ class TtsVoiceStore {
     SttFreeSpaceProbe freeSpaceProbe = defaultSttFreeSpace,
     SttWritePipelineFactory createPipeline = IsolateWritePipeline.open,
     SttDigestFactory createDigest = createSttDigest,
-  }) : _transfer = ArtifactTransfer(
+  }) : _allowLoopback = httpClient != null,
+       _transfer = ArtifactTransfer(
          httpClient: httpClient ?? HttpClient.new,
          freeSpaceProbe: freeSpaceProbe,
          createPipeline: createPipeline,
@@ -72,6 +99,7 @@ class TtsVoiceStore {
        );
 
   final String sanadHome;
+  final bool _allowLoopback;
 
   /// Resumable transfer, digest and free-space work shared with dictation.
   final ArtifactTransfer _transfer;
@@ -120,15 +148,16 @@ class TtsVoiceStore {
         const SttException('busy', 'another voice package change is running'),
       );
     }
-    final operation = _install(
-      package,
-      onProgress: onProgress,
-      onPhase: onPhase,
-      isCancelled: isCancelled,
-    ).whenComplete(() {
-      _active = null;
-      _activeOperation = null;
-    });
+    final operation =
+        _install(
+          package,
+          onProgress: onProgress,
+          onPhase: onPhase,
+          isCancelled: isCancelled,
+        ).whenComplete(() {
+          _active = null;
+          _activeOperation = null;
+        });
     _active = package.target;
     _activeOperation = operation;
     return operation;
@@ -150,11 +179,8 @@ class TtsVoiceStore {
     final uri = Uri.tryParse(package.url);
     final pinned =
         uri != null &&
-        uri.hasAuthority &&
-        (_isLoopback(uri) ||
-            (uri.scheme == 'https' &&
-                uri.host == 'github.com' &&
-                uri.path.startsWith(_pinnedRepositoryPath)));
+        ((_allowLoopback && _isLoopback(uri)) ||
+            _releaseRepository(uri) != null);
     if (!pinned) {
       throw SttException(
         'download_failed',
@@ -198,26 +224,30 @@ class TtsVoiceStore {
         redirects: ttsVoiceRedirect,
       );
     }
+    _checkCancelled(isCancelled);
     onPhase?.call(TtsVoiceInstallPhase.extracting);
-    final staging = Directory(stagingDir(package));
-    if (await staging.exists()) await staging.delete(recursive: true);
+    final stageRoot = Directory(stagingDir(package));
+    if (await stageRoot.exists()) await stageRoot.delete(recursive: true);
+    await stageRoot.create(recursive: true);
     try {
+      final staging = await stageRoot.createTemp('unpack-');
       await _extract(package, partial, staging);
-      // Cancellation is honoured up to the swap, which is the commit point;
-      // the verified archive stays for the next press.
-      if (isCancelled?.call() ?? false) {
-        throw const SttException('cancelled', 'install cancelled');
-      }
-    } on Object {
-      if (await staging.exists()) await staging.delete(recursive: true);
-      rethrow;
+      _checkCancelled(isCancelled);
+      onPhase?.call(TtsVoiceInstallPhase.activating);
+      await _activate(staging, target, rollback, isCancelled);
+    } finally {
+      await stageRoot.delete(recursive: true);
     }
-    onPhase?.call(TtsVoiceInstallPhase.activating);
-    await _activate(staging, target, rollback);
     await deleteQuietly(partial);
     _transfer.logger.info(
       'voice package installed: ${package.target} ${package.version}',
     );
+  }
+
+  void _checkCancelled(bool Function()? isCancelled) {
+    if (isCancelled?.call() ?? false) {
+      throw const SttException('cancelled', 'install cancelled');
+    }
   }
 
   /// Removes the installed package from disk, quiescing a running helper first.
@@ -239,9 +269,12 @@ class TtsVoiceStore {
   }
 
   Future<void> _delete(TtsVoicePackage package) async {
-    await EgyptianTtsWorker.stopHelpersUnder(root);
     final directory = Directory(installDir(package));
-    if (await directory.exists()) await directory.delete(recursive: true);
+    await EgyptianTtsWorker.withPackageStopped(directory.path, () async {
+      if (await directory.exists()) await directory.delete(recursive: true);
+      final rollback = Directory(rollbackDir(package));
+      if (await rollback.exists()) await rollback.delete(recursive: true);
+    });
     _transfer.logger.info(
       'voice package files removed: ${package.target} ${package.version}',
     );
@@ -273,7 +306,12 @@ class TtsVoiceStore {
   ) async {
     await into.create(recursive: true);
     try {
-      final result = await Process.run('tar', ['-xzf', archive.path, '-C', into.path]);
+      final result = await Process.run('tar', [
+        '-xzf',
+        archive.path,
+        '-C',
+        into.path,
+      ]);
       if (result.exitCode != 0) {
         throw const SttException(
           'extract_failed',
@@ -311,14 +349,15 @@ class TtsVoiceStore {
         }
         continue;
       }
-      if (entity is! File) {
+      final stat = await entity.stat();
+      if (stat.type != FileSystemEntityType.file) {
         throw const SttException(
           'extract_failed',
           'the voice package contains a member that is not a file, a folder '
               'or a link',
         );
       }
-      total += entity.lengthSync();
+      total += stat.size;
       if (total > limit) {
         throw const SttException(
           'extract_failed',
@@ -366,15 +405,14 @@ class TtsVoiceStore {
     Directory staging,
     Directory target,
     Directory rollback,
-  ) async {
-    await EgyptianTtsWorker.stopHelpersUnder(root);
+    bool Function()? isCancelled,
+  ) => EgyptianTtsWorker.withPackageStopped(target.path, () async {
     await target.parent.create(recursive: true);
     if (await rollback.exists()) await rollback.delete(recursive: true);
     final hadPrevious = await target.exists();
-    if (hadPrevious) {
-      await rollback.parent.create(recursive: true);
-      await target.rename(rollback.path);
-    }
+    if (hadPrevious) await rollback.parent.create(recursive: true);
+    _checkCancelled(isCancelled);
+    if (hadPrevious) await target.rename(rollback.path);
     try {
       await staging.rename(target.path);
     } on Object catch (error) {
@@ -388,5 +426,5 @@ class TtsVoiceStore {
       );
     }
     if (await rollback.exists()) await rollback.delete(recursive: true);
-  }
+  });
 }

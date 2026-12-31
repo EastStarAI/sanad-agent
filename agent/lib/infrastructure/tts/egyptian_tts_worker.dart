@@ -48,14 +48,30 @@ class _Request {
 }
 
 class EgyptianTtsWorker implements TtsEngine {
-  EgyptianTtsWorker({required TtsEgyptianConfig config, Logger? logger})
-    : _config = config,
-      _logger = logger ?? Logger('TtsEgyptianWorker') {
+  EgyptianTtsWorker({
+    required TtsEgyptianConfig config,
+    bool packageManaged = false,
+    Logger? logger,
+  }) : _config = config,
+       _packageManaged = packageManaged,
+       _logger = logger ?? Logger('TtsEgyptianWorker') {
     _started.add(this);
   }
 
   final TtsEgyptianConfig _config;
+  final bool _packageManaged;
   final Logger _logger;
+
+  static final Set<String> _mutatingPackages = {};
+  static const _stopped = TtsException(
+    'stopped',
+    'the Egyptian voice helper was stopped',
+  );
+
+  String? get _packagePath {
+    final dir = _helperDir;
+    return _packageManaged && dir != null ? p.canonicalize(dir) : null;
+  }
 
   static final Set<EgyptianTtsWorker> _started = <EgyptianTtsWorker>{};
 
@@ -84,7 +100,6 @@ class EgyptianTtsWorker implements TtsEngine {
   Timer? _idleTimer;
   Timer? _progressTimer;
   Future<void>? _closing;
-  Future<void>? _quiescing;
   bool _closed = false;
   int _crashesWithoutSuccess = 0;
   TtsException? _fatal;
@@ -165,38 +180,25 @@ class EgyptianTtsWorker implements TtsEngine {
   @override
   Future<void> close() => _closing ??= _close();
 
-  /// Stops the running helper process and fails its in-flight requests without
-  /// closing this worker: the next `speak` starts a fresh helper from the same
-  /// folder. A package replace or delete quiesces the helper this way.
-  Future<void> stopHelper() => _quiescing ??= _stopHelper();
-
   Future<void> _stopHelper() async {
     _disarmIdle();
     _clearProgress();
-    const stopped = TtsException(
-      'stopped',
-      'the Egyptian voice helper was stopped',
-    );
-    try {
-      final session = _session;
-      if (session != null) await session.stop(quit: true, reason: stopped);
-      final starting = _starting;
-      if (starting != null) {
-        try {
-          final launched = await starting;
-          if (launched.alive) await launched.stop(quit: true, reason: stopped);
-        } on Object {
-          // A start that failed already reported its own typed state.
-        }
-      }
-      for (final request in _requests.values.toList()) {
-        _finishRequest(request, error: stopped);
-      }
-    } finally {
-      _quiescing = null;
+    final session = _session;
+    if (session != null) await session.stop(quit: true, reason: _stopped);
+    final starting = _starting;
+    if (starting != null) {
+      final launched = await starting.then<EgyptianHelperSession?>(
+        (session) => session,
+        onError: (Object _, StackTrace _) => null,
+      );
+      if (launched != null) await launched.stop(quit: true, reason: _stopped);
     }
+    for (final request in _requests.values.toList()) {
+      _finishRequest(request, error: _stopped);
+    }
+    _fatal = null;
+    _crashesWithoutSuccess = 0;
   }
-
 
   Future<void> _close() async {
     _closed = true;
@@ -257,6 +259,7 @@ class EgyptianTtsWorker implements TtsEngine {
       if (_closed) {
         throw const TtsException('closed', 'the engine was closed');
       }
+      if (_mutatingPackages.contains(_packagePath)) throw _stopped;
       final fatal = _fatal;
       if (fatal != null) throw fatal;
       final session = _session;
@@ -317,23 +320,21 @@ class EgyptianTtsWorker implements TtsEngine {
     return session;
   }
 
-  /// Stops the helper of every started worker whose folder is inside [folder],
-  /// leaving each worker usable: the next sentence starts the helper again.
-  ///
-  /// A helper started from another (typed) folder is not touched. Each stop
-  /// awaits the process exit, bounded by the session shutdown timeout.
-  static Future<void> stopHelpersUnder(String folder) async {
-    final root = p.normalize(p.absolute(folder));
-    for (final worker in _started.toList()) {
-      final dir = worker._helperDir;
-      if (dir == null) continue;
-      final path = p.normalize(p.absolute(dir));
-      if (path != root && !p.isWithin(root, path)) continue;
-      try {
-        await worker.stopHelper();
-      } on Object {
-        // Best effort: the caller reports its own outcome.
+  /// Keeps the managed helper stopped until its package change finishes.
+  /// Explicitly configured helpers are not managed by package changes.
+  static Future<void> withPackageStopped(
+    String folder,
+    Future<void> Function() change,
+  ) async {
+    final path = p.canonicalize(folder);
+    if (!_mutatingPackages.add(path)) throw _stopped;
+    try {
+      for (final worker in _started.toList()) {
+        if (worker._packagePath == path) await worker._stopHelper();
       }
+      await change();
+    } finally {
+      _mutatingPackages.remove(path);
     }
   }
 

@@ -16,25 +16,21 @@ void registerReadAloudServices(GetIt getIt) {
   // with the daemon. A typed `tts.egyptian_helper_dir` wins; without it the
   // worker reads the folder the voice package installs into, so an installed
   // package is found without editing `config.yaml`.
-  getIt.registerLazySingleton<EgyptianTtsWorker>(
-    () => EgyptianTtsWorker(
+  getIt.registerLazySingleton<EgyptianTtsWorker>(() {
+    final typed = getIt<Config>().modelAwarePolicy.ttsEgyptianHelperDir;
+    final package = typed == null ? currentTtsVoicePackage() : null;
+    return EgyptianTtsWorker(
+      packageManaged: package != null,
       config: TtsEgyptianConfig(
-        helperDir: _egyptianHelperDir(getIt<Config>()),
+        helperDir: package == null
+            ? typed
+            : ttsVoiceHelperDir(getSanadHome(), package),
       ),
-    ),
-  );
+    );
+  });
   getIt.registerLazySingleton<ReadAloudCommandHandler>(
     () => ReadAloudCommandHandler(
       sessions: ReadAloudSessionOwner(engine: () => getIt<EgyptianTtsWorker>()),
     ),
   );
-}
-
-/// The typed `tts.egyptian_helper_dir`, else the folder the voice package for
-/// this device installs into; null on a target the Agent ships no package for.
-String? _egyptianHelperDir(Config config) {
-  final typed = config.modelAwarePolicy.ttsEgyptianHelperDir;
-  if (typed != null) return typed;
-  final package = currentTtsVoicePackage();
-  return package == null ? null : ttsVoiceHelperDir(getSanadHome(), package);
 }
