@@ -1,4 +1,7 @@
+import 'dart:collection';
 import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
@@ -33,6 +36,26 @@ void main() {
 
       expect(catalog.entries[2].isMissing, isTrue, reason: 'an unavailable descriptor is still a picture, and it is known gone');
       expect(catalog.entries[4].isMissing, isTrue, reason: 'an unavailable attachment is known gone');
+    });
+
+    testWidgets('does not scan event updates until a picture is opened', (tester) async {
+      final events = _ReadCountingEvents(_conversationEvents());
+      final updated = _ReadCountingEvents(_conversationEvents());
+
+      Future<void> publish(List<CanonicalEvent> events) => tester.pumpWidget(
+        ConversationImageCatalogHost(
+          events: events,
+          sessionId: 'session-1',
+          viewImageMediaLoader: null,
+          userAttachmentMediaLoader: null,
+          child: const SizedBox(),
+        ),
+      );
+
+      await publish(events);
+      await publish(updated);
+      expect(events.reads, 0);
+      expect(updated.reads, 0);
     });
 
     test('starts no load until the viewer asks for one picture', () {
@@ -157,6 +180,28 @@ Map<String, dynamic> _attachment(
   'mediaId': 'media-$id',
   'status': status,
 };
+
+class _ReadCountingEvents extends ListBase<CanonicalEvent> {
+  _ReadCountingEvents(this._events);
+
+  final List<CanonicalEvent> _events;
+  int reads = 0;
+
+  @override
+  int get length => _events.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only');
+
+  @override
+  CanonicalEvent operator [](int index) {
+    reads++;
+    return _events[index];
+  }
+
+  @override
+  void operator []=(int index, CanonicalEvent value) => throw UnsupportedError('read-only');
+}
 
 class _CountingLoader implements ViewImageMediaLoader, UserAttachmentMediaLoader {
   final List<String> mediaLoads = [];

@@ -125,13 +125,13 @@ final class ConversationImageCatalog {
 class ConversationImageCatalogScope extends InheritedWidget {
   const ConversationImageCatalogScope({
     super.key,
-    required this.catalog,
+    required this.readCatalog,
     required this.viewImageMediaLoader,
     required this.userAttachmentMediaLoader,
     required super.child,
   });
 
-  final ConversationImageCatalog catalog;
+  final ConversationImageCatalog Function() readCatalog;
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
 
@@ -141,6 +141,7 @@ class ConversationImageCatalogScope extends InheritedWidget {
   /// The conversation's pictures with [self] in its own slot, or just [self]
   /// when this conversation does not hold [imageId].
   ({List<LightboxImage> images, int index}) open(String imageId, LightboxImage self) {
+    final catalog = readCatalog();
     final index = catalog.indexOf(imageId);
     if (index < 0) return (images: [self], index: 0);
     final images = [
@@ -152,7 +153,7 @@ class ConversationImageCatalogScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(ConversationImageCatalogScope oldWidget) =>
-      catalog != oldWidget.catalog ||
+      readCatalog != oldWidget.readCatalog ||
       viewImageMediaLoader != oldWidget.viewImageMediaLoader ||
       userAttachmentMediaLoader != oldWidget.userAttachmentMediaLoader;
 }
@@ -203,19 +204,20 @@ class ConversationImageCatalogHost extends StatefulWidget {
 }
 
 class _ConversationImageCatalogHostState extends State<ConversationImageCatalogHost> {
-  late ConversationImageCatalog _catalog = _build();
+  ConversationImageCatalog? _catalog;
 
-  ConversationImageCatalog _build() => ConversationImageCatalog.fromEvents(widget.events, sessionId: widget.sessionId);
+  ConversationImageCatalog _readCatalog() =>
+      _catalog ??= ConversationImageCatalog.fromEvents(widget.events, sessionId: widget.sessionId);
 
   @override
   void didUpdateWidget(covariant ConversationImageCatalogHost oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(widget.events, oldWidget.events) || widget.sessionId != oldWidget.sessionId) _catalog = _build();
+    if (!identical(widget.events, oldWidget.events) || widget.sessionId != oldWidget.sessionId) _catalog = null;
   }
 
   @override
   Widget build(BuildContext context) => ConversationImageCatalogScope(
-    catalog: _catalog,
+    readCatalog: _readCatalog,
     viewImageMediaLoader: widget.viewImageMediaLoader,
     userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
     child: widget.child,

@@ -236,6 +236,9 @@ void main() {
     expect(counter(tester), '4 / 6');
     expect(find.byKey(ImageLightbox.unavailableKey), findsOneWidget, reason: 'the missing picture says so');
     expect(loader.media['c'], isNull, reason: 'a picture known gone is never loaded');
+    await tester.tap(find.byKey(ImageLightbox.downloadKey));
+    await tester.pumpAndSettle();
+    expect(counter(tester), '4 / 6', reason: 'tapping the disabled download control does not dismiss the viewer');
 
     await tester.tap(find.byKey(ImageLightbox.nextKey));
     await tester.pumpAndSettle();

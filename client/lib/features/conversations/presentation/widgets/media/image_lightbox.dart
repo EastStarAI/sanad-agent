@@ -499,25 +499,30 @@ class _ImageLightboxState extends State<ImageLightbox> {
                       PositionedDirectional(
                         top: 8,
                         end: 8,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (widget.saver != null)
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          excludeFromSemantics: true,
+                          onTap: () {},
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.saver != null)
+                                IconButton.filledTonal(
+                                  key: ImageLightbox.downloadKey,
+                                  tooltip: l10n.lightboxDownload,
+                                  onPressed: bytes != null && !_saving ? () => unawaited(_download(l10n)) : null,
+                                  icon: _saving
+                                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                      : const Icon(Icons.download_rounded),
+                                ),
                               IconButton.filledTonal(
-                                key: ImageLightbox.downloadKey,
-                                tooltip: l10n.lightboxDownload,
-                                onPressed: bytes != null && !_saving ? () => unawaited(_download(l10n)) : null,
-                                icon: _saving
-                                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                                    : const Icon(Icons.download_rounded),
+                                key: widget.closeKey,
+                                tooltip: l10n.lightboxClose,
+                                onPressed: widget.onClose,
+                                icon: const Icon(Icons.close),
                               ),
-                            IconButton.filledTonal(
-                              key: widget.closeKey,
-                              tooltip: l10n.lightboxClose,
-                              onPressed: widget.onClose,
-                              icon: const Icon(Icons.close),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                       if (_message != null)
