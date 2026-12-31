@@ -176,24 +176,40 @@ them and the Client voice list are later cards.
   downloads to `.partial/eghelper-<version>-<target>.tar.gz` through the shared
   resumable transfer (`agent/lib/infrastructure/stt/artifact_transfer.dart`,
   the same one dictation uses: `Range` resume, bounded retries, digest while
-  writing), and a cancel keeps the partial so a later install resumes it. The
-  digest is compared with the pinned SHA-256 before anything is unpacked; a
-  mismatch deletes the partial and extracts nothing (`checksum_mismatch`). The
-  free-space guard charges the archive plus the unpacked size and the shared
-  256 MB margin before the first byte (`storage_full`), and a non-https address
-  outside loopback is refused (`download_failed`). Unpacking lists the archive
-  with `tar -tzf`, refuses more than 4096 members, an absolute or drive path, a
-  hidden member, a traversal, or a repeated member, then extracts into
-  `.staging` and refuses any extracted entity that is not a listed file, or any
-  link whose target is absolute, leaves the folder, or resolves outside it
-  (`extract_failed`). The declared executable members must carry the +x bit
-  after extraction. Activation closes any running helper
-  (`EgyptianTtsWorker.closeStarted()`), renames an older folder aside, moves the
-  staged folder in, restores the old one on failure, and deletes the archive;
-  `delete` closes running helpers and removes the installed folder (refusing a
-  package a sentence is sounding from belongs to the owner that knows the
-  session). No helper is started and nothing leaves the folder before the
-  digest matches.
+  writing), and a cancel keeps the partial so a later install resumes it. A
+  cancel is honoured after the last chunk and again after unpacking, before the
+  swap: the checked archive stays and the retry reuses it without downloading
+  again. The digest is compared with the pinned SHA-256 before anything is
+  unpacked; a mismatch deletes the partial and extracts nothing
+  (`checksum_mismatch`). The free-space guard charges the archive plus the
+  unpacked size and the shared 256 MB margin before the first byte
+  (`storage_full`), and a starting address must be https on the pinned
+  github.com SanadAgent repository path, or loopback in tests
+  (`download_failed`). Redirects are followed by the store, never
+  automatically: at most five hops, every one https, only the pinned repository
+  path on github.com and `*.githubusercontent.com` (a loopback fixture only to
+  loopback), so a redirect cannot move the request to another host or downgrade
+  it; dictation keeps its automatic redirects. The archive is unpacked into a
+  private `.staging/<target>` folder and the result is then checked: only files
+  and folders, a link must stay inside the folder (the macOS build carries one
+  internal link), the unpacked total may not exceed the declared unpacked size
+  plus 5 %, and every declared executable must exist (and keep its +x bit on
+  POSIX). A failure removes the staging folder (`extract_failed`); no listing
+  pass or tar parser of its own runs, because the digest already pins the
+  content. One change runs at a time per store: a second install of the same
+  target joins the running one, any other install or a delete is refused with
+  `busy`. The partial, the staging folder and the rollback folder are per
+  target, and an install first restores a `.rollback/<target>` left without a
+  current folder. Activation quiesces the running helper through
+  `EgyptianTtsWorker.stopHelpersUnder(root)` — the process exits, in-flight
+  requests fail with `stopped`, and the worker stays usable so the next
+  sentence starts the new helper in the same daemon; a helper started from a
+  typed folder elsewhere is not touched. The previous folder is parked in
+  `.rollback/<target>`, the staged folder moves in, the old one is restored on
+  failure, and the archive is deleted after the swap; `delete` quiesces the
+  helper the same way and removes the installed folder (refusing a package a
+  sentence is sounding from belongs to the owner that knows the session). No
+  helper is started and nothing is unpacked before the digest matches.
 - `agent/lib/infrastructure/tts/egyptian_tts_protocol.dart` — the wire owner:
   `TtsLineBuffer` caps every stdout line's bytes before UTF-8/JSON decoding and
   `decodeTtsFrame` validates frame field types, returning typed frames or
@@ -288,7 +304,7 @@ the 15 s progress watchdog; no frame for 15 s tears the helper down with
 `helper_stalled`. A child whose stdout closes while the process still lives is
 treated as a crash and killed/reaped. The worker adds `not_installed`,
 `helper_failed`, `helper_crashed`, `ready_timeout`, `protocol_error`,
-`helper_stalled`, `bad_request` and `closed` to the stable helper codes
+`helper_stalled`, `bad_request`, `stopped` and `closed` to the stable helper codes
 (`bad_message`, `unknown_command`, `unsupported_voice`, `invalid_speed`,
 `empty_text`, `nothing_to_pronounce`, `too_long`, `synthesis_failed`,
 `lexicon_missing`, `model_missing`).

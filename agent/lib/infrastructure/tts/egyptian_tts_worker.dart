@@ -84,6 +84,7 @@ class EgyptianTtsWorker implements TtsEngine {
   Timer? _idleTimer;
   Timer? _progressTimer;
   Future<void>? _closing;
+  Future<void>? _quiescing;
   bool _closed = false;
   int _crashesWithoutSuccess = 0;
   TtsException? _fatal;
@@ -163,6 +164,39 @@ class EgyptianTtsWorker implements TtsEngine {
 
   @override
   Future<void> close() => _closing ??= _close();
+
+  /// Stops the running helper process and fails its in-flight requests without
+  /// closing this worker: the next `speak` starts a fresh helper from the same
+  /// folder. A package replace or delete quiesces the helper this way.
+  Future<void> stopHelper() => _quiescing ??= _stopHelper();
+
+  Future<void> _stopHelper() async {
+    _disarmIdle();
+    _clearProgress();
+    const stopped = TtsException(
+      'stopped',
+      'the Egyptian voice helper was stopped',
+    );
+    try {
+      final session = _session;
+      if (session != null) await session.stop(quit: true, reason: stopped);
+      final starting = _starting;
+      if (starting != null) {
+        try {
+          final launched = await starting;
+          if (launched.alive) await launched.stop(quit: true, reason: stopped);
+        } on Object {
+          // A start that failed already reported its own typed state.
+        }
+      }
+      for (final request in _requests.values.toList()) {
+        _finishRequest(request, error: stopped);
+      }
+    } finally {
+      _quiescing = null;
+    }
+  }
+
 
   Future<void> _close() async {
     _closed = true;
@@ -283,7 +317,26 @@ class EgyptianTtsWorker implements TtsEngine {
     return session;
   }
 
-  // ── frames, session end, process pipe ────────────────────────────────────
+  /// Stops the helper of every started worker whose folder is inside [folder],
+  /// leaving each worker usable: the next sentence starts the helper again.
+  ///
+  /// A helper started from another (typed) folder is not touched. Each stop
+  /// awaits the process exit, bounded by the session shutdown timeout.
+  static Future<void> stopHelpersUnder(String folder) async {
+    final root = p.normalize(p.absolute(folder));
+    for (final worker in _started.toList()) {
+      final dir = worker._helperDir;
+      if (dir == null) continue;
+      final path = p.normalize(p.absolute(dir));
+      if (path != root && !p.isWithin(root, path)) continue;
+      try {
+        await worker.stopHelper();
+      } on Object {
+        // Best effort: the caller reports its own outcome.
+      }
+    }
+  }
+
   void _onFrame(EgyptianHelperSession session, TtsFrame frame) {
     _touchProgress();
     switch (frame) {

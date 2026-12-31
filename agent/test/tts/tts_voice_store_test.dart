@@ -11,6 +11,7 @@ import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/infrastructure/tts/egyptian_tts_worker.dart';
 import 'package:sanad_agent/infrastructure/tts/tts_egyptian_config.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_engine.dart';
 import 'package:sanad_agent/infrastructure/tts/tts_voice_catalog.dart';
 import 'package:sanad_agent/infrastructure/tts/tts_voice_store.dart';
 import 'package:test/test.dart';
@@ -34,12 +35,28 @@ class _ArchiveServer {
   int chunkBytes = 0;
   Duration chunkPause = Duration.zero;
 
+  /// When set, answers `302` to this location (`''` redirects to itself).
+  String? redirectTo;
+
   late HttpServer server;
+
+  String url(String path) => 'http://${server.address.address}:${server.port}$path';
 
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       requests++;
+      final redirect = redirectTo;
+      if (redirect != null) {
+        request.response
+          ..statusCode = HttpStatus.found
+          ..headers.set(
+            HttpHeaders.locationHeader,
+            redirect.isEmpty ? request.uri.toString() : redirect,
+          );
+        await request.response.close();
+        return;
+      }
       final range = request.headers.value(HttpHeaders.rangeHeader);
       ranges.add(range);
       var start = 0;
@@ -101,17 +118,21 @@ void main() {
   late Directory home;
   late Directory workspace;
   late _ArchiveServer server;
+  late _ArchiveServer destination;
   var archiveCounter = 0;
 
   setUp(() async {
     home = Directory.systemTemp.createTempSync('tts-voice-home-');
     workspace = Directory.systemTemp.createTempSync('tts-voice-pkg-');
     server = _ArchiveServer();
+    destination = _ArchiveServer();
     await server.start();
+    await destination.start();
   });
 
   tearDown(() async {
     await server.stop();
+    await destination.stop();
     for (final dir in [home, workspace]) {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     }
@@ -154,11 +175,16 @@ void main() {
     return archive.readAsBytesSync();
   }
 
-  /// A small valid package: the running helper plus a 100 KB payload member.
+  /// A small valid package: the running helper plus a 120 KB payload member.
   Future<Uint8List> goodArchive({String payload = 'v1'}) => buildArchive(
     {
       'eghelper': _helperScript,
-      '_internal/data.txt': List<String>.filled(20000, payload).join('\n'),
+      '_internal/data.txt':
+          '$payload\n${List<String>.generate(
+            40000,
+            (index) =>
+                ((index * 2654435761) & 0xff).toRadixString(16).padLeft(2, '0'),
+          ).join('\n')}',
     },
     executables: {'eghelper': _helperScript},
   );
@@ -167,7 +193,7 @@ void main() {
     Uint8List archive, {
     String? url,
     String? sha,
-    int unpacked = 1024,
+    int unpacked = 160 * 1024,
     List<String> executables = const ['eghelper'],
   }) => TtsVoicePackage(
     target: 'macos-arm64',
@@ -232,6 +258,103 @@ void main() {
         ),
       );
       expect(server.requests, 0);
+    });
+
+    test('not_hosted never builds an HTTP client', () async {
+      final store = TtsVoiceStore(
+        sanadHome: home.path,
+        httpClient: () => throw StateError('the HTTP client was built'),
+      );
+      await expectLater(
+        store.install(kTtsVoiceCatalog.first),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'not_hosted'),
+        ),
+      );
+    });
+  });
+
+  group('redirects', () {
+    final pinned = Uri.parse(
+      'https://github.com/EastStarAI/sanad-agent/releases/download/v1.0.0/'
+      'eghelper-1.0.0-macos-arm64.tar.gz',
+    );
+    final asset = Uri.parse(
+      'https://release-assets.githubusercontent.com/github-production-asset/1/x',
+    );
+
+    test('only the pinned repository and its asset hosts are https hops', () {
+      expect(ttsVoiceRedirect(pinned, asset), asset);
+      expect(
+        ttsVoiceRedirect(
+          pinned,
+          Uri.parse(
+            'https://github.com/EastStarAI/sanad-agent/releases/download/v1.0.0/b.tar.gz',
+          ),
+        ),
+        isNotNull,
+      );
+      expect(ttsVoiceRedirect(asset, Uri.parse('https://objects.githubusercontent.com/x')), isNotNull);
+      for (final refused in [
+        'https://github.com/other/repo/x.tar.gz',
+        'https://evilygithubusercontent.com/x',
+        'http://release-assets.githubusercontent.com/x',
+        'https://example.com/x',
+      ]) {
+        expect(ttsVoiceRedirect(pinned, Uri.parse(refused)), isNull, reason: refused);
+      }
+      expect(ttsVoiceRedirect(asset, pinned), isNull);
+    });
+
+    test('a loopback fixture redirects only to loopback', () {
+      final from = Uri.parse('http://127.0.0.1:9/pkg.tar.gz');
+      expect(ttsVoiceRedirect(from, Uri.parse('http://127.0.0.1:10/pkg.tar.gz')), isNotNull);
+      expect(ttsVoiceRedirect(from, pinned), isNull);
+    });
+
+    test('a loopback redirect hop is followed', () async {
+      server.bytes = await goodArchive();
+      destination.bytes = server.bytes;
+      server.redirectTo = destination.url('/moved.tar.gz');
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+
+      await store.install(package);
+
+      expect(server.requests, 1);
+      expect(destination.requests, 1);
+      expect(store.isInstalled(package), isTrue);
+    });
+
+    test('a refused redirect is never requested', () async {
+      server.bytes = await goodArchive();
+      server.redirectTo = 'http://example.com/pkg.tar.gz';
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+
+      await expectLater(
+        store.install(package),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'download_failed'),
+        ),
+      );
+      expect(server.requests, 1);
+      expect(store.isInstalled(package), isFalse);
+    });
+
+    test('more than five redirects are refused', () async {
+      server.bytes = await goodArchive();
+      server.redirectTo = '';
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+
+      await expectLater(
+        store.install(package),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'download_failed'),
+        ),
+      );
+      expect(server.requests, 6);
     });
   });
 
@@ -369,8 +492,9 @@ void main() {
       expect(storeWith().isInstalled(package), isTrue);
     });
 
-    test('a member outside the folder is refused', () async {
-      // An absolute member name only exists in an archive written with `-P`.
+    test('an absolute member only lands inside the staging folder', () async {
+      // An absolute member name only exists in an archive written with `-P`;
+      // the file it names outside the folder must stay untouched.
       final abs = File('${workspace.path}/outside.txt')..writeAsStringSync('x');
       final crafted = File('${workspace.path}/abs.tar.gz');
       final tar = Process.runSync('tar', [
@@ -392,26 +516,9 @@ void main() {
               .having((error) => error.code, 'code', 'extract_failed'),
         ),
       );
+      expect(abs.readAsStringSync(), 'x');
       expect(Directory(store.installDir(package)).existsSync(), isFalse);
-      expect(
-        Directory('${store.root}/.staging').existsSync(),
-        isFalse,
-      );
-    });
-
-    test('a hidden member is refused', () async {
-      server.bytes = await buildArchive({
-        'eghelper': _helperScript,
-        '.secret': 'x',
-      });
-      final store = storeWith();
-
-      await expectLater(
-        store.install(packageFor(server.bytes)),
-        throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'extract_failed'),
-        ),
-      );
+      expect(Directory(store.stagingDir(package)).existsSync(), isFalse);
     });
 
     test('a link that leaves the folder is refused', () async {
@@ -445,6 +552,139 @@ void main() {
         Link('${store.installDir(package)}/alias').existsSync(),
         isTrue,
       );
+    });
+
+    test('an archive larger than its declared unpacked size is refused',
+        () async {
+      server.bytes = await goodArchive();
+      final store = storeWith();
+      final package = packageFor(server.bytes, unpacked: 1024);
+
+      await expectLater(
+        store.install(package),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'extract_failed'),
+        ),
+      );
+      expect(Directory(store.installDir(package)).existsSync(), isFalse);
+    });
+
+    test('a package missing a required executable is refused', () async {
+      server.bytes = await buildArchive({'other.txt': 'x'});
+      final store = storeWith();
+
+      await expectLater(
+        store.install(packageFor(server.bytes)),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'extract_failed'),
+        ),
+      );
+    });
+
+    test('a cancel after the last chunk keeps the checked archive', () async {
+      server.bytes = await goodArchive();
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+      var cancelled = false;
+
+      await expectLater(
+        store.install(
+          package,
+          onProgress: (_, received, total) {
+            if (received == total) cancelled = true;
+          },
+          isCancelled: () => cancelled,
+        ),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'cancelled'),
+        ),
+      );
+
+      expect(
+        File(store.partialPath(package)).lengthSync(),
+        server.bytes.length,
+      );
+      expect(Directory(store.installDir(package)).existsSync(), isFalse);
+      // The retry reuses the verified archive instead of downloading again.
+      await store.install(package);
+      expect(server.requests, 1);
+      expect(store.isInstalled(package), isTrue);
+    });
+
+    test('a cancel during extraction keeps the archive and installs nothing',
+        () async {
+      server.bytes = await goodArchive();
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+      var cancelled = false;
+
+      await expectLater(
+        store.install(
+          package,
+          onPhase: (phase) {
+            if (phase == TtsVoiceInstallPhase.extracting) cancelled = true;
+          },
+          isCancelled: () => cancelled,
+        ),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'cancelled'),
+        ),
+      );
+
+      expect(Directory(store.installDir(package)).existsSync(), isFalse);
+      expect(
+        Directory('${store.root}/.staging/${package.target}').existsSync(),
+        isFalse,
+      );
+      await store.install(package);
+      expect(server.requests, 1);
+      expect(store.isInstalled(package), isTrue);
+    });
+
+    test('a second install joins the running one and delete is busy',
+        () async {
+      server.bytes = await goodArchive();
+      server.chunkBytes = 4096;
+      server.chunkPause = const Duration(milliseconds: 30);
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+
+      final first = store.install(package);
+      await waitFor(() => server.requests == 1, 'download started');
+      final joined = store.install(package);
+      await expectLater(
+        store.delete(package),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'busy'),
+        ),
+      );
+      await Future.wait([first, joined]);
+
+      expect(server.requests, 1);
+      expect(store.isInstalled(package), isTrue);
+    });
+
+    test('an interrupted swap restores the previous install first', () async {
+      server.bytes = await goodArchive();
+      final store = storeWith();
+      final package = packageFor(server.bytes, sha: '0' * 64);
+      final rollback = Directory('${store.root}/.rollback/${package.target}')
+        ..createSync(recursive: true);
+      File('${rollback.path}/eghelper').writeAsStringSync('old');
+
+      await expectLater(
+        store.install(package),
+        throwsA(
+          isA<SttException>()
+              .having((error) => error.code, 'code', 'checksum_mismatch'),
+        ),
+      );
+
+      expect(
+        File('${store.installDir(package)}/eghelper').readAsStringSync(),
+        'old',
+      );
+      expect(rollback.existsSync(), isFalse);
     });
 
     test('a member without the executable bit fails the install', () async {
@@ -498,9 +738,42 @@ void main() {
         contains('v2'),
       );
       expect(
-        Directory('${store.installDir(package)}.rollback').existsSync(),
+        Directory('${store.root}/.rollback/${package.target}').existsSync(),
         isFalse,
       );
+      // The same worker, not a disposed one: the next sentence starts the new
+      // helper again in the same daemon.
+      worker.speak('again', id: 'two').listen(
+        (_) {},
+        onError: (Object _) {},
+        onDone: () {},
+      );
+      await waitFor(() => worker.state == TtsWorkerState.ready, 'helper restarted');
+    });
+
+    test('a helper from a typed folder is not touched', () async {
+      server.bytes = await goodArchive();
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+      final typedDir = Directory('${workspace.path}/typed')
+        ..createSync(recursive: true);
+      final typedHelper = File('${typedDir.path}/eghelper')
+        ..writeAsStringSync(_helperScript);
+      Process.runSync('chmod', ['755', typedHelper.path]);
+      final typed = EgyptianTtsWorker(
+        config: TtsEgyptianConfig(helperDir: typedDir.path),
+      );
+      addTearDown(typed.close);
+      typed.speak('hello', id: 'one').listen(
+        (_) {},
+        onError: (Object _) {},
+        onDone: () {},
+      );
+      await waitFor(() => typed.state == TtsWorkerState.ready, 'typed ready');
+
+      await store.install(package);
+
+      expect(typed.state, TtsWorkerState.ready);
     });
   });
 
@@ -526,6 +799,14 @@ void main() {
       expect(Directory(store.installDir(package)).existsSync(), isFalse);
       expect(store.isInstalled(package), isFalse);
       expect(worker.state, TtsWorkerState.stopped);
+      // The worker stays usable: the next sentence reports the missing helper
+      // (`not_installed`), not a permanently closed engine (`closed`).
+      await expectLater(
+        worker.speak('again', id: 'two').toList(),
+        throwsA(
+          isA<TtsException>().having((error) => error.code, 'code', 'not_installed'),
+        ),
+      );
     });
   });
 }

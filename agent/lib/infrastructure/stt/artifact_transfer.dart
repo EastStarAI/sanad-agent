@@ -58,6 +58,11 @@ typedef ArtifactProgressCallback = void Function(
   int total,
 );
 
+/// Decides one redirect hop: returns the URI to request next, or null to refuse
+/// the hop. Absent, the transfer follows redirects automatically, as dictation
+/// always has.
+typedef ArtifactRedirectPolicy = Uri? Function(Uri from, Uri to);
+
 /// Transfer, digest and free-space seams of one install owner.
 class ArtifactTransfer {
   ArtifactTransfer({
@@ -93,6 +98,9 @@ class ArtifactTransfer {
   /// Backoff before retry `n`; it grows linearly, so the whole retry budget for
   /// one artifact stays inside ten seconds.
   static const Duration retryBackoff = Duration(seconds: 1);
+
+  /// Redirect hops a hand-followed chain may take before it is refused.
+  static const int maxRedirects = 5;
 
   /// Refuses an install the volume cannot hold, before a byte is written.
   ///
@@ -158,6 +166,7 @@ class ArtifactTransfer {
     ArtifactProgressCallback? onProgress,
     void Function(SttInstallPhase phase)? onPhase,
     bool Function()? isCancelled,
+    ArtifactRedirectPolicy? redirects,
     int offsetBase = 0,
     int? grandTotal,
   }) async {
@@ -183,6 +192,7 @@ class ArtifactTransfer {
           onProgress: onProgress,
           onPhase: onPhase,
           isCancelled: isCancelled,
+          redirects: redirects,
           offsetBase: offsetBase,
           grandTotal: total,
         );
@@ -218,6 +228,11 @@ class ArtifactTransfer {
     if (result == null) {
       throw failure ?? const SttException('download_failed', 'download failed');
     }
+    // A cancel that arrives with the last chunk still counts: the bytes stay
+    // for the next run and the artifact is not activated.
+    if (isCancelled?.call() ?? false) {
+      throw const SttException('cancelled', 'download cancelled');
+    }
     onPhase?.call(SttInstallPhase.verifying);
     final digest = result.digest;
     if (digest == null || digest != pin.sha256) {
@@ -240,6 +255,7 @@ class ArtifactTransfer {
     ArtifactProgressCallback? onProgress,
     void Function(SttInstallPhase phase)? onPhase,
     bool Function()? isCancelled,
+    ArtifactRedirectPolicy? redirects,
     required int offsetBase,
     required int grandTotal,
   }) async {
@@ -247,12 +263,13 @@ class ArtifactTransfer {
     SttWritePipeline? pipeline;
     SttDigest? hashInput;
     try {
-      final request = await client.getUrl(Uri.parse(pin.url));
-      request.followRedirects = true;
-      if (resumeFrom > 0) {
-        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$resumeFrom-');
-      }
-      final response = await request.close();
+      final response = await _open(
+        client,
+        Uri.parse(pin.url),
+        pin: pin,
+        resumeFrom: resumeFrom,
+        redirects: redirects,
+      );
       var start = resumeFrom;
       if (response.statusCode == HttpStatus.partialContent) {
         // The requested range is what the body carries.
@@ -343,6 +360,48 @@ class ArtifactTransfer {
         // also failed changes nothing about it.
       }
       client.close(force: true);
+    }
+  }
+
+  /// Opens [uri] for [pin], keeping the `Range` header on every hop.
+  ///
+  /// Without [redirects] the client follows redirects itself, as dictation
+  /// always has. With it each hop is decided by the policy before the next
+  /// request is made, and a refused hop or an exhausted hop budget is a
+  /// `download_failed`.
+  Future<HttpClientResponse> _open(
+    HttpClient client,
+    Uri uri, {
+    required ArtifactPin pin,
+    required int resumeFrom,
+    ArtifactRedirectPolicy? redirects,
+  }) async {
+    var current = uri;
+    for (var hops = 0; ; hops++) {
+      final request = await client.getUrl(current);
+      request.followRedirects = redirects == null;
+      if (resumeFrom > 0) {
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$resumeFrom-');
+      }
+      final response = await request.close();
+      final moved =
+          response.statusCode >= 300 && response.statusCode < 400;
+      if (redirects == null || !moved) return response;
+      await response.drain<void>();
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      final target = location == null ? null : Uri.tryParse(location);
+      final next = target == null || hops >= maxRedirects
+          ? null
+          : redirects(current, current.resolveUri(target));
+      if (next == null) {
+        throw ArtifactDownloadRejected(
+          SttException(
+            'download_failed',
+            'refused redirect for ${pin.name}',
+          ),
+        );
+      }
+      current = next;
     }
   }
 
