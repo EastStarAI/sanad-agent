@@ -36,7 +36,9 @@ const _threeSentences = 'First one. Second one. Third one.';
 
 /// The Agent side of the wire: reads the captured commands, answers events.
 class _FakeAgent {
-  final cloud = FakeSanadSocketService(hardwareId: 'client')..setConnected(true);
+  final cloud = FakeSanadSocketService(hardwareId: 'client')
+    ..autoReadAloudAvailable = null
+    ..setConnected(true);
   final local = FakeSanadSocketService(hardwareId: 'client', isLocalTransport: true);
   late final coordinator = DeviceConnectionCoordinator(
     cloudSocketService: cloud,
@@ -1081,6 +1083,22 @@ void main() {
     await settle(tester);
     await settle(tester);
     expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('an unanswered refresh retires the previous hosted answer', (tester) async {
+    await pump(tester, declared: const {});
+    await settle(tester);
+    agent.stateResult(agent.stateAsks.single['request_id'] as String, available: true);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsOneWidget);
+
+    capabilities.refreshEqual();
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(2));
+    await tester.pump(ReadAloudClient.stateTimeout);
+    await settle(tester);
+    expect(button, findsNothing);
   });
 
   testWidgets('a reconnect retires the hosted answer until the Agent answers again', (tester) async {

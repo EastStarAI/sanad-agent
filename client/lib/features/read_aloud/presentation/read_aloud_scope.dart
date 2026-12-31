@@ -145,7 +145,7 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
       _cubit.askState(device).then((available) {
         if (!mounted || generation != _askGeneration) return;
         _askedRoute = null;
-        if (available == null || _stateAvailable == available) return;
+        if (_stateAvailable == available) return;
         _stateAvailable = available;
         _syncAvailability();
       }),

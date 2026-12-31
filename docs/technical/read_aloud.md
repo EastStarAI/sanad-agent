@@ -22,8 +22,8 @@ changing the route drops it, and a late answer of an old connection is ignored.
 The question goes out when the route appears or changes and after each
 successful capability refresh, even one with unchanged values; triggers
 arriving together share one question, and the local route uses only the
-declared capability. An older Agent ignores the command: the Client shows no
-button and no error. The icon is a
+declared capability. An unanswered question clears the hosted answer at timeout,
+so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
