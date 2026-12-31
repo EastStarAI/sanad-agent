@@ -3,7 +3,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 
 /// Expansion state for the timeline's tool groups, child tools, and standalone
-/// event rows, including the media rows and groups that start expanded until
+/// event rows, including the standalone media rows that start expanded until
 /// the user explicitly collapses them.
 class TimelineExpansionState {
   final Set<String> _expandedIds = {};
@@ -19,7 +19,6 @@ class TimelineExpansionState {
     if (_explicitlyInteractedToolGroupIds.contains(id)) {
       return _expandedIds.contains(id);
     }
-    if (item.events.any((event) => event.isMediaToolEvent)) return true;
     final firstEventId = item.events.firstOrNull?.id;
     if (firstEventId != null) {
       return _expandedIds.contains(firstEventId);
