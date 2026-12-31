@@ -774,7 +774,11 @@ class SuspendedResumeService {
     } else {
       final workspaceId = request.effectiveWorkspaceId;
       if (workspaceId == null || workspaceId.isEmpty) {
-        return _runtimeContextBuilder.buildWithoutWorkspace();
+        return _runtimeContextBuilder.buildWithoutWorkspace(
+          hasAttachmentTools: _runtimeContextBuilder.hasAttachmentTools(
+            agentRunner.registry,
+          ),
+        );
       }
 
       final workspace = await _workspaceRuntimeService.describeWorkspace(
@@ -785,7 +789,11 @@ class SuspendedResumeService {
     }
 
     if (workspacePath == null || workspacePath.isEmpty) {
-      return _runtimeContextBuilder.buildWithoutWorkspace();
+      return _runtimeContextBuilder.buildWithoutWorkspace(
+        hasAttachmentTools: _runtimeContextBuilder.hasAttachmentTools(
+          agentRunner.registry,
+        ),
+      );
     }
 
     return _runtimeContextBuilder.build(
