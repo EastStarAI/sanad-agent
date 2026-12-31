@@ -2,6 +2,7 @@ import 'package:logging/logging.dart';
 
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_endpoint_resolver.dart';
 import 'package:sanad_agent/core/utils/credential_sanitizer.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
@@ -29,6 +30,9 @@ class ProviderConfigService {
     String? model,
     bool makeActive = false,
   }) async {
+    if (baseUrl != null && baseUrl.trim().isNotEmpty) {
+      ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
+    }
     final profile = ProviderRegistry.findByNameOrAlias(providerId);
     final sanitizedKey = sanitizeCredential(apiKey);
 
@@ -79,6 +83,7 @@ class ProviderConfigService {
     String? providerId,
     bool makeActive = false,
   }) async {
+    ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
     final profile = providerId != null
         ? ProviderRegistry.findByNameOrAlias(providerId)
         : null;

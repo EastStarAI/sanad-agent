@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../../../core/provider_runtime/credential_redirect_client.dart';
 import 'web_search_provider.dart';
 
 class SerperProvider implements WebSearchProvider {
@@ -13,7 +14,8 @@ class SerperProvider implements WebSearchProvider {
   bool get isConfigured => _apiKey != null && _apiKey.isNotEmpty;
 
   SerperProvider({required http.Client client, String? apiKey})
-    : _client = client,
+    // The X-API-KEY header must never follow a redirect off serper.dev.
+    : _client = CredentialRedirectClient.wrap(client),
       _apiKey = apiKey;
 
   @override

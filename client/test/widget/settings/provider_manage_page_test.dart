@@ -48,6 +48,7 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
   final List<String> renameCalls = [];
   final List<String> removed = [];
   final List<String> testCalls = [];
+  int listCalls = 0;
   final List<String> resetCalls = [];
   bool failLoad = false;
   bool failUpdate = false;
@@ -74,6 +75,7 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
 
   @override
   Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    listCalls++;
     if (loadGate != null) await loadGate!.future;
     if (failLoad) throw StateError('offline');
     return instances.map(ProviderInstanceDto.fromJson).toList();
@@ -1017,14 +1019,22 @@ void main() {
   });
 
   testWidgets(
-      'test connection shows success, failure cause and transport failure',
+      'Test keeps its verdict and refreshes the account from the list once',
       (tester) async {
+    final account = _instanceJson(
+      templateId: 'openai-codex',
+      authMethod: 'device_code',
+      accountLabel: 'before@example.com',
+    );
     final setup = await pumpManagePage(
       tester,
-      instances: [_instanceJson()],
+      instances: [account],
       size: const Size(402, 1400),
     );
     final l10n = l10nOf(tester);
+    final initialListCalls = setup.client.listCalls;
+    expect(find.text('before@example.com'), findsOneWidget);
+    (account['credential'] as Map)['account_label'] = 'listed@example.com';
     await tester.tap(find.byKey(ProviderManageKeys.testButton));
     await _pump(tester);
     expect(
@@ -1034,10 +1044,19 @@ void main() {
       findsOneWidget,
     );
 
+    expect(find.text('listed@example.com'), findsOneWidget);
+    expect(setup.client.listCalls, initialListCalls + 1);
+
     setup.client.testPayload = {
       'success': false,
       'models_count': 0,
       'probe_state': 'failed',
+      // Older Agents also include an instance; the list remains authoritative.
+      'instance': _instanceJson(
+        templateId: 'openai-codex',
+        authMethod: 'device_code',
+        accountLabel: 'stale@example.com',
+      ),
       'failure': {
         'kind': 'network',
         'message': 'dial failed',
@@ -1051,6 +1070,9 @@ void main() {
       find.byKey(const Key('provider_test_failure_notice_go')),
       findsOneWidget,
     );
+    expect(find.text('listed@example.com'), findsOneWidget);
+    expect(find.text('stale@example.com'), findsNothing);
+    expect(setup.client.listCalls, initialListCalls + 2);
 
     setup.client
       ..testPayload = null

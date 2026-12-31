@@ -25,6 +25,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 
 import '../sanad_protocol_bridge.dart';
 import 'provider_ability_command_handler.dart';
+import 'provider_credential_command_handler.dart';
 import 'provider_default_command_handler.dart';
 import 'provider_instance_mutation_command_handler.dart';
 import 'provider_instances_list_command.dart';
@@ -86,6 +87,17 @@ class ProviderCommandHandler {
         bridge: _bridge,
         projectInstanceWithoutCredential: (instance) =>
             _projectInstance(instance, withCredential: false),
+        invalidateRuntimeCache: _invalidateRuntimeCache,
+      );
+
+  /// The test and credential-edit wire commands, each its own owner so this
+  /// handler stays inside its size ratchet.
+  late final ProviderCredentialCommandHandler _credentialCommands =
+      ProviderCredentialCommandHandler(
+        credentials: _credentialService,
+        instances: _instanceService,
+        verifier: _verifier,
+        bridge: _bridge,
         invalidateRuntimeCache: _invalidateRuntimeCache,
       );
 
@@ -288,71 +300,11 @@ class ProviderCommandHandler {
 
   Future<Map<String, dynamic>> buildInstanceTestEnvelope(
     CanonicalEvent event,
-  ) async {
-    final requestId = event.payload['request_id'] as String?;
-    final instanceId = event.payload['provider_instance_id'] as String? ?? '';
-    // Setup gates pass `probe: false`: discovery alone decides, no probe runs.
-    final probe = (event.payload['probe'] as bool?) ?? true;
-    final verification = await _verifier.verify(instanceId, probe: probe);
-    final instance = probe ? _repository.findById(instanceId) : null;
-    return _bridge.buildAgentEventEnvelope(
-      CanonicalEvent(
-        type: CanonicalEventTypes.providerInstanceTestResult,
-        payload: {
-          'request_id': requestId,
-          'provider_instance_id': instanceId,
-          ...verification.toMap(),
-          if (instance != null) 'instance': _projectInstance(instance),
-        },
-      ),
-    );
-  }
+  ) => _credentialCommands.buildTestEnvelope(event);
 
   Future<Map<String, dynamic>> buildCredentialUpdateEnvelope(
     CanonicalEvent event,
-  ) async {
-    final requestId = event.payload['request_id'] as String?;
-    final instanceId = event.payload['provider_instance_id'] as String? ?? '';
-    final action = event.payload['action'] as String? ?? '';
-    final apiKey = event.payload['api_key'] as String?;
-
-    try {
-      final summary = await _credentialService.applyApiKeyEdit(
-        instanceId,
-        action: action,
-        newApiKey: apiKey,
-      );
-
-      _instanceService.reconcileStatus(
-        instanceId,
-        credentialConfigured: summary.configured,
-      );
-
-      _invalidateRuntimeCache();
-
-      return _bridge.buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: CanonicalEventTypes.providerCredentialUpdated,
-          payload: {
-            'request_id': requestId,
-            'provider_instance_id': instanceId,
-            'credential': summary.toMap(),
-          },
-        ),
-      );
-    } catch (e) {
-      return _bridge.buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: CanonicalEventTypes.providerCredentialUpdated,
-          payload: {
-            'request_id': requestId,
-            'provider_instance_id': instanceId,
-            'error': e.toString(),
-          },
-        ),
-      );
-    }
-  }
+  ) => _credentialCommands.buildCredentialUpdateEnvelope(event);
 
   Future<Map<String, dynamic>> buildAuthReconnectEnvelope(
     CanonicalEvent event,
@@ -868,15 +820,16 @@ class ProviderCommandHandler {
   }
 
   /// Instance map every client surface receives, including the sanitized
-  /// credential and connection projection (issue 339).
+  /// credential and connection projection (issue 339). This projection is
+  /// only for the provider list and its change broadcast — the test result
+  /// carries no instance at all.
   Map<String, dynamic> _projectInstance(
     ProviderInstance instance, {
     bool withCredential = true,
     List<ProviderAbilityState>? states,
   }) => {
     ...instance.toMap(),
-    if (withCredential)
-      'credential': _credentialService.summary(instance.id).toMap(),
+    if (withCredential) 'credential': _credentialService.summary(instance.id).toMap(),
     ...ProviderDiscoveryProjection.of(_repository, instance).toMap(instance),
     'runtime_ready': _readiness.runtimeReadinessOf(instance).runtimeReady,
     'abilities':

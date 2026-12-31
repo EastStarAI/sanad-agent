@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/constants.dart';
+import '../../core/provider_runtime/credential_redirect_client.dart';
 import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 
 /// Fetches and parses the OAuth-backed ChatGPT Codex model catalog.
@@ -22,7 +23,7 @@ class CodexModelsService {
     String provider = 'openai-codex',
   }) async {
     final endpoint = _modelsEndpoint(baseUrl);
-    final response = await client
+    final response = await CredentialRedirectClient.wrap(client)
         .get(
           endpoint,
           headers: {

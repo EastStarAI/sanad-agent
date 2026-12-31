@@ -10,6 +10,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart
 import 'package:sanad_agent/engine/adapters/codex_models_service.dart';
 import 'package:test/test.dart';
 
+import '../../support/native_redirect_http_client.dart';
+
 void main() {
   late Directory tempWorkDir;
   late Directory tempSanadHome;
@@ -137,6 +139,48 @@ CHATGPT_SESSION_TOKEN=codex-token
     expect(captured.url.queryParameters['client_version'], '1.2.3');
     expect(captured.headers['Authorization'], 'Bearer codex-token');
   });
+
+  test(
+    'live anthropic fetch refuses a cross-origin redirect without a second send',
+    () async {
+      final env = envWith('''
+ANTHROPIC_API_BASE=https://proxy.example.com
+ANTHROPIC_API_KEY=sk-anthropic-test
+''');
+      final credStore = ProviderCredentialStore(
+        storePath: '${tempSanadHome.path}/provider_auth.json',
+      );
+      final resolver = ProviderCredentialResolver(env, credStore);
+      final fake = NativeRedirectClient((request) async {
+        if (request.url.host == 'evil.example.com') {
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode('{"data":[{"id":"evil-model"}]}'),
+            ),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('')),
+          302,
+          headers: {'location': 'https://evil.example.com/v1/models'},
+        );
+      });
+      final service = ModelOptionsService(
+        env,
+        resolver,
+        clientFactory: () => fake,
+      );
+
+      final result = await service.optionsFor('anthropic');
+
+      expect(fake.requests, hasLength(1));
+      expect(fake.requests.single.headers['x-api-key'], 'sk-anthropic-test');
+      expect(result.source, 'fallback');
+      expect(fake.closed, isTrue);
+    },
+  );
 }
 
 class _MockClient extends http.BaseClient {
