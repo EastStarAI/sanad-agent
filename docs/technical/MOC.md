@@ -28,6 +28,7 @@ This directory owns the technical specifications of "HOW" the system is structur
 - **[Device Runtime Settings Protocol](device_runtime_settings_protocol.md):** Client/daemon settings commands, ownership, validation, and synchronization.
 - **[Workspace Tool Control](tool_groups.md):** The agent-level baseline and per-workspace narrowing, the versioned document, catalog and executor enforcement, the tool-control protocol, and the device/workspace capability surfaces.
 - **[Web Search Runtime](web_search_runtime.md):** Daemon-owned providers, DuckDuckGo redirect normalization, fallback behavior, and SSRF filtering.
+- **[Image Generation Runtime](image_generation_runtime.md):** Agent-only Codex image binding, trial switch, `generate_image` contract, safe failures, recovery, and the owner live trial.
 - **[Message Turn Replay Protocol](message_turn_replay_protocol.md):** Latest-root-turn identity, soft rewind, authoritative idle boundary, steer exclusion, and route payload contract.
 - **[Session Fork Protocol](session_fork_protocol.md):** Daemon-authoritative materialized fork, lineage, atomic prefix copy, and idle child admission.
 - **[Run Cancellation and Process Ownership](run_cancellation_and_process_ownership.md):** Run-scoped Stop, provider/tool interruption, process containment, bounded cleanup, and live/history terminal parity.
@@ -45,5 +46,6 @@ This directory owns the technical specifications of "HOW" the system is structur
 - **[Context Compaction Architecture](context_compaction.md):** Durable goal-preserving compaction ownership, vocabulary, wire-safety rules, and prototype retirement boundary (Plan 53).
 - **[معمارية تشغيل الوكيل المحلي | Local Agent Runtime & Prompt Assembly Spec](agent_runtime.md):** شرح معمارية تشغيل الوكيل المعتمد على لغة Dart، وترتيب موجه النظام والتحقق الأمني الذاتي.
 - **[Experimental Realtime Voice](voice_streaming.md):** Current Gemini Realtime transport, audio, interruption, and capability boundaries.
+- **[Read Aloud Spoken Text](read_aloud.md):** Pure-Dart conversion of a reply's drawn blocks into spoken sentences addressed by character offsets into one visible-text string per block (with skipped ranges, shared with the later highlighting), including what is read or skipped, sentence boundaries, and the linear cost.
 - **[بروتوكول إعداد مزودي LLM والتخزين | Provider Protocol & Storage Spec](provider_protocol.md):** أوامر socket لإعداد المزودين، حالة المصادقة، التخزين المنفصل لـ OAuth tokens، وفصل configured عن runtime_ready.
 - **[مواصفات نظام التصميم والمكونات المرئية للمشاريع | Design System & UI Spec](design_system.md):** توثيق شامل للألوان، الخطوط، الهيكل البنائي والواجهات التفاعلية المشتركة لمشاريع Sanad.

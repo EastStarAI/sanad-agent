@@ -41,9 +41,16 @@ delegation, and permissioned platform actions remain unsafe unless their exact
 contract proves otherwise.
 
 **Tool families.** The registered catalog covers workspace file operations,
-shell execution, web search and fetch, image inspection (`view_image`),
-long-term memory, interactive user questions, schedule management, and the
-three owner-only user-secret tools described below. Platform tools
+shell execution, web search and fetch, image inspection (`view_image`), the
+off-by-default trial image generation tool (`generate_image`), long-term memory,
+interactive user questions, schedule management, and the three owner-only
+user-secret tools described below. `generate_image` enters the catalog only
+when `IMAGE_GENERATION_TRIAL` is true and a signed-in Codex instance resolves a
+binding; its defaults are `low`/`square`, it asks once through
+`PermissionManager` in default mode (`full_access` runs without asking), returns
+text then one image block stored through `ToolResultMediaStore`, and is never
+restart-replay-safe. See
+[Image Generation Runtime](../technical/image_generation_runtime.md). Platform tools
 (`system_screenshot`, `system_mouse`, `system_keyboard`) register only when the
 device enables computer use, `host_capability_discovery` is offered only to a
 local-owner turn without a Direct host shell, and `delegate_task` is present in

@@ -90,10 +90,10 @@ abstract final class UserAttachmentWireDiscloser {
   /// attachment store without reading any bytes.
   ///
   /// A store-owned attachment resolves through the store jail. When no store is
-  /// available, the canonical `<state home>/attachments/<id>/payload` layout is
-  /// derived from the opaque attachment id only. A foreign absolute or
-  /// client-side reference is therefore never echoed; the result is either an
-  /// agent-side store path or null.
+  /// available, the store owner's payload lookup derives
+  /// `<state home>/attachments/<id>/payload[.ext]` from the opaque attachment
+  /// id only. A foreign absolute or client-side reference is therefore never
+  /// echoed; the result is either an agent-side store path or null.
   static String? resolveAgentAttachmentPath(
     UserAttachment attachment, {
     AttachmentStore? attachmentStore,
@@ -109,10 +109,7 @@ abstract final class UserAttachmentWireDiscloser {
     final root = p.normalize(
       p.join(getSanadStateHome(), AttachmentStore.storageDirectoryName),
     );
-    final canonical = p.normalize(
-      p.join(root, attachment.id, AttachmentStore.payloadFileName),
-    );
-    return p.isWithin(root, canonical) ? canonical : null;
+    return AttachmentStore.payloadPathForId(root, attachment.id);
   }
 
   /// Formats a single file disclosure reference line:
