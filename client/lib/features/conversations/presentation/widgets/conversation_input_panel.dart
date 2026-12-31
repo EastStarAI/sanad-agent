@@ -59,6 +59,7 @@ class ConversationInputPanel extends StatefulWidget {
 
   final bool showBlur;
   final int maxLines;
+  final bool joinedWithStatusBar;
 
   const ConversationInputPanel({
     super.key,
@@ -67,6 +68,7 @@ class ConversationInputPanel extends StatefulWidget {
     this.sessionId,
     this.showBlur = true,
     this.maxLines = 8,
+    this.joinedWithStatusBar = false,
   });
 
   @override
@@ -888,12 +890,13 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
       child: Padding(
         padding: EdgeInsets.only(bottom: ComposerSurface.edgeGap + MediaQuery.paddingOf(context).bottom),
         child: ClipRRect(
-          borderRadius: ComposerSurface.radiusFor(context),
+          borderRadius: ComposerSurface.radiusFor(context, joinedTop: widget.joinedWithStatusBar),
           // Without the blur the composer stays opaque, exactly as before.
           child: ComposerSurface(
             key: const Key('composer_surface'),
             blur: isBlurEnabled,
             translucent: isBlurEnabled,
+            joinedTop: widget.joinedWithStatusBar,
             color: _isDragging ? theme.colorScheme.primary.withValues(alpha: 0.1) : null,
             borderColor: _isDragging ? theme.colorScheme.primary : null,
             child: mainContent,

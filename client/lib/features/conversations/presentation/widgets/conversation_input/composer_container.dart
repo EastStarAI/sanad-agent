@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -40,6 +41,7 @@ import 'package:sanad_client/utils/toast_utils.dart';
 import 'attachment_source_sheet.dart';
 import 'composer_attachment_rail.dart';
 import 'composer_helpers.dart';
+import 'composer_mode_row.dart';
 import 'composer_model_chip.dart';
 import 'composer_permission_mode_chip.dart';
 import 'composer_send_stop_button.dart';
@@ -351,14 +353,14 @@ class ComposerContainer extends StatelessWidget {
     if (dictationCubit == null) {
       return _buildBottomRowContent(context, dictationActive: false);
     }
-    // The row is the only place the live meter lives, and every selector in it
-    // steps aside while the user speaks, so the swap must follow the session.
+    // The row stays in dictation mode for the whole session, including
+    // finalizing and a pending send, so x is always reachable.
     return BlocBuilder<DictationCubit, DictationState>(
       bloc: dictationCubit,
       buildWhen: (previous, current) => previous.status != current.status || previous.isActive != current.isActive,
       builder: (context, state) => _buildBottomRowContent(
         context,
-        dictationActive: state.isRecording,
+        dictationActive: state.isActive,
       ),
     );
   }
@@ -382,21 +384,6 @@ class ComposerContainer extends StatelessWidget {
       borderColor: borderColor,
     );
 
-    final sendStopButton = ValueListenableBuilder<TextEditingValue>(
-      valueListenable: chatController,
-      builder: (context, value, _) {
-        return ComposerSendStopButton(
-          agentSlice: agentSlice,
-          inputSlice: inputSlice,
-          capabilities: capabilities,
-          chatController: chatController,
-          onSendAttempt: onSendAttempt,
-          onStop: onStop,
-          dimTextColor: dimTextColor,
-        );
-      },
-    );
-
     // Dictation is optional surface-wise: when the app shell has not provided a
     // cubit (some composer tests, embedded composers), the mic simply does not
     // render. When it is provided, visibility follows the agent, never the
@@ -407,15 +394,77 @@ class ComposerContainer extends StatelessWidget {
     } on Object {
       dictationCubit = null;
     }
-    final dictationMicButton = dictationCubit != null && agentSlice.activeAgent != null
-        ? DictationMicButton(
-            chatController: chatController,
-            device: agentSlice.activeAgent,
-            scopeKey: sessionId,
-            focusNode: chatFocusNode,
-            dimTextColor: dimTextColor,
-          )
-        : null;
+    final canDictate = dictationCubit != null && agentSlice.activeAgent != null;
+    final l10n = AppLocalizations.of(context)!;
+
+    // The leading control turns into x while dictating: one key, one tap path.
+    Widget buildLeading(BuildContext context, double o) {
+      final scheme = Theme.of(context).colorScheme;
+      final label = dictationActive ? l10n.dictationCancelTooltip : l10n.attachmentAdd;
+      final width = 30 + 6 * o;
+      return Semantics(
+        label: label,
+        button: true,
+        child: SizedBox(
+          width: width,
+          height: 36,
+          child: IconButton(
+            key: const Key('composer_add_attachment'),
+            tooltip: label,
+            onPressed: () {
+              if (dictationActive) {
+                final cubit = dictationCubit;
+                if (cubit != null) unawaited(cubit.abort());
+                return;
+              }
+              unawaited(_handleAddAttachment(context));
+            },
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints.tightFor(width: width, height: 36),
+            style: IconButton.styleFrom(
+              backgroundColor: scheme.onSurface.withValues(alpha: 0.12 * o),
+              disabledBackgroundColor: Colors.transparent,
+              shape: const CircleBorder(),
+            ),
+            icon: Transform.rotate(
+              angle: 45 * o * math.pi / 180,
+              child: Icon(
+                Symbols.add,
+                size: 22,
+                color: Color.lerp(dimTextColor, scheme.onSurface, o),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget buildSend(BuildContext context, bool recordingLook) => ValueListenableBuilder<TextEditingValue>(
+      valueListenable: chatController,
+      builder: (context, value, _) {
+        return ComposerSendStopButton(
+          agentSlice: agentSlice,
+          inputSlice: inputSlice,
+          capabilities: capabilities,
+          chatController: chatController,
+          onSendAttempt: onSendAttempt,
+          onStop: onStop,
+          dimTextColor: dimTextColor,
+          dictationLook: recordingLook,
+        );
+      },
+    );
+
+    Widget buildMic(BuildContext context, bool recordingLook) {
+      return DictationMicButton(
+        chatController: chatController,
+        device: agentSlice.activeAgent,
+        scopeKey: sessionId,
+        focusNode: chatFocusNode,
+        dimTextColor: dimTextColor,
+        recordingLook: recordingLook,
+      );
+    }
 
     // One row for every width: the row's own width decides the selector shape,
     // and the model chip is the only flexible child, so nothing ever wraps.
@@ -434,80 +483,49 @@ class ComposerContainer extends StatelessWidget {
             compact: rowCompact,
           ),
         );
-        final showPermission =
-            !dictationActive &&
-            ComposerPermissionGate.shouldShow(
-              hasPendingRequest: hasPendingRequest,
-              capabilities: capabilities,
-              inputSlice: inputSlice,
-            );
+        final showPermission = ComposerPermissionGate.shouldShow(
+          hasPendingRequest: hasPendingRequest,
+          capabilities: capabilities,
+          inputSlice: inputSlice,
+        );
         const gap = SizedBox(width: 5);
-        return Container(
-          key: const Key('composer_bottom_row'),
-          constraints: const BoxConstraints(minHeight: 48),
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Semantics(
-                label: AppLocalizations.of(context)!.attachmentAdd,
-                button: true,
-                child: SizedBox(
-                  width: 30,
-                  height: 36,
-                  child: IconButton(
-                    key: const Key('composer_add_attachment'),
-                    tooltip: AppLocalizations.of(context)!.attachmentAdd,
-                    icon: Icon(Symbols.add, size: 22, color: dimTextColor),
-                    onPressed: () => _handleAddAttachment(context),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(width: 30, height: 36),
-                  ),
-                ),
-              ),
-              // The permission picker steps aside while dictation is active: the
-              // row shows the live meter instead, and the value is unchanged.
-              if (showPermission) ...[
-                gap,
-                ComposerPermissionModeChip(
-                  permissionMode: inputSlice.permissionMode,
-                  isLoadingPermissionMode: inputSlice.isLoadingPermissionMode,
-                  iconOnly: rowCompact,
-                  dimTextColor: dimTextColor,
-                  chipBgColor: chipBgColor,
-                  borderColor: borderColor,
-                  onConfirmFullAccess: onConfirmFullAccess,
-                  workspacePath: inputSlice.selectedWorkspace?.path,
-                ),
-              ],
-              if (!dictationActive) ...[
-                gap,
-                thinkingModeChip,
-              ],
-              gap,
-              // The middle slot is the only one that swaps. While listening, the
-              // model and thinking selectors give it to the meter, which fills the
-              // space they had; nothing about their state changes, so they return
-              // exactly as they were when the session ends.
-              Expanded(
-                child: dictationActive
-                    ? const Padding(
-                        padding: EdgeInsetsDirectional.only(start: 5),
-                        child: DictationComposerBackdrop(),
-                      )
-                    : Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: modelChip,
-                      ),
+        final chips = Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (showPermission) ...[
+              ComposerPermissionModeChip(
+                permissionMode: inputSlice.permissionMode,
+                isLoadingPermissionMode: inputSlice.isLoadingPermissionMode,
+                iconOnly: rowCompact,
+                dimTextColor: dimTextColor,
+                chipBgColor: chipBgColor,
+                borderColor: borderColor,
+                onConfirmFullAccess: onConfirmFullAccess,
+                workspacePath: inputSlice.selectedWorkspace?.path,
               ),
               gap,
-              if (dictationMicButton != null) ...[
-                dictationMicButton,
-                gap,
-              ],
-              sendStopButton,
             ],
+            thinkingModeChip,
+            gap,
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: modelChip,
+              ),
+            ),
+          ],
+        );
+        return ComposerModeRow(
+          key: const Key('composer_bottom_row'),
+          dictating: dictationActive,
+          chips: chips,
+          leadingBuilder: buildLeading,
+          meterBuilder: (context, progress) => DictationComposerBackdrop(
+            progress: progress,
+            visible: dictationActive || progress > 0,
           ),
+          micBuilder: canDictate ? buildMic : null,
+          sendBuilder: buildSend,
         );
       },
     );
@@ -544,7 +562,7 @@ class ComposerContainer extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.55,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 32),
+        constraints: const BoxConstraints(minHeight: 36),
         padding: const EdgeInsets.symmetric(horizontal: 7),
         decoration: decoration,
         child: Row(
