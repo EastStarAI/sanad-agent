@@ -195,11 +195,33 @@ void main() {
       transport.controller.add({
         'event': 'dictation_done',
         'segments': 0,
-        'dropped_chunks': 2,
+        'dropped_chunks': 0,
       });
 
       expect(await sent, isFalse);
       expect(cubit.state.errorCode, 'no_speech');
+    });
+
+    test('a drain that dropped audio surfaces the overflow cause', () async {
+      await startSession();
+      final sent = cubit.sendWhenSettled(
+        timeout: const Duration(seconds: 5),
+      );
+      await settle();
+      transport.controller.add({
+        'event': 'dictation_final',
+        'seq': 0,
+        'text': 'spoken words',
+      });
+      await settle();
+      transport.controller.add({
+        'event': 'dictation_done',
+        'segments': 1,
+        'dropped_chunks': 2,
+      });
+
+      expect(await sent, isTrue);
+      expect(cubit.state.errorCode, 'audio_overflow');
     });
   });
 

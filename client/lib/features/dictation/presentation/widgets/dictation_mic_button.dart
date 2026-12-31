@@ -185,12 +185,12 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         _insertion.begin(widget.chatController);
         await cubit.start(device);
       case DictationStatus.listening:
+      case DictationStatus.preparing:
         await cubit.stop();
         if (!AppPlatform.isMobile) {
           if (!mounted) return;
           widget.focusNode?.requestFocus();
         }
-      case DictationStatus.preparing:
       case DictationStatus.finalizing:
         break;
     }
@@ -213,6 +213,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
     final message = switch (code) {
       'no_speech' => l10n.dictationNoSpeechDetected,
       'session_limit' => l10n.dictationLimitReached,
+      'audio_overflow' => l10n.dictationAudioOverflow,
       'microphone_denied' => l10n.dictationMicrophoneDenied,
       'dictation_busy' => l10n.dictationBusy,
       'native_runtime_preparing' => l10n.dictationRuntimePreparing,
@@ -288,7 +289,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           _syncText(state);
         }
         if (!AppPlatform.isMobile) {
-          if (state.status == DictationStatus.listening) {
+          if (state.isRecording) {
             widget.focusNode?.unfocus();
           }
           if (state.status == DictationStatus.idle) {
@@ -300,13 +301,15 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       },
       builder: (context, state) {
         final isActive = state.isActive;
-        final isBusy = state.status == DictationStatus.preparing || state.status == DictationStatus.finalizing;
+        final isBusy = state.status == DictationStatus.finalizing;
         final notReady = !state.model.isReady || state.model.blockedReason != null;
         final heldByPeer = !isActive && state.model.busy;
-        if (state.status == DictationStatus.listening) {
+        if (state.isRecording) {
           // The session control IS the product's stop control: the same widget
-          // the conversation composer uses, so the two cannot drift apart. Only
-          // the key and the action belong to dictation.
+          // the conversation composer uses to stop a reply, so the two cannot
+          // drift apart. Capture opens at the press, so it is a Stop at once;
+          // the recording surface carries the loading mark until the recognizer
+          // is ready.
           return StopActionButton(
             buttonKey: const Key('dictation_mic_btn'),
             tooltip: l10n.dictationStopTooltip,
