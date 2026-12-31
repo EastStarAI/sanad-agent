@@ -440,6 +440,18 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     }
   }
 
+  /// One failed-test line: a definitive cause stands alone; a non-definitive
+  /// one keeps the saved-list sentence, matching the discovery notice words.
+  String _testFailureLine(
+    AppLocalizations l10n,
+    ProviderInstanceTestResultDto result,
+  ) {
+    final failure = result.failure;
+    if (failure == null) return l10n.providerDiscoveryUnknown;
+    final cause = ProviderDiscoveryNotice.messageForFailure(l10n, failure);
+    return failure.definitive ? cause : l10n.providerLastCheckFailed(cause);
+  }
+
   Future<void> _delete() async {
     final instance = _instance;
     if (instance == null) return;
@@ -835,21 +847,20 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
               ),
             ),
           )
-        else if (_testResult != null)
+        else if (_testResult != null && _testResult!.success)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (_testResult!.success)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Icon(
-                      Icons.check,
-                      size: 17,
-                      color: manageSuccessColor(context),
-                    ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Icon(
+                    Icons.check,
+                    size: 17,
+                    color: manageSuccessColor(context),
                   ),
+                ),
                 Expanded(
                   child: ProviderInstanceTestNotice(
                     instanceId: widget.providerId,
@@ -857,6 +868,21 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
                   ),
                 ),
               ],
+            ),
+          )
+        else if (_testResult != null)
+          // A failed test is one short amber line where the green success
+          // line sits — no box — carrying the localized reason.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+            child: Text(
+              _testFailureLine(l10n, _testResult!),
+              key: ProviderManageKeys.testFailure,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: manageWarningColor(context),
+                height: 1.35,
+              ),
             ),
           ),
         const SizedBox(height: 16),

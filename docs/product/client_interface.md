@@ -477,9 +477,16 @@ Change/Choose opens that task's dedicated change sheet (chat, transcription,
 or web search), and the built-in Sanad row's **Models** action opens the
 Sanad models page. **Providers** lists the built-in Sanad row
 first (installed-model count, transcription chip, not removable) then stored
-instances in repository order with a **Local server** place badge when local
-(cloud entries show no place label), connection state, ability chips, and
-**Manage** opens the provider manage page for that instance: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here); the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
+instances in repository order. Each row shows the name with its **Default**
+mark when it is the chat default (and, on wide layouts, its **Local server**
+or **Inside Sanad** place badge beside the name; cloud entries show no place
+label), then the account sign-in or the default model under the name (the
+built-in row shows its installed-model count there; a row with neither shows
+no second line, and no row carries a connection-state word), then the ability
+chips beside that line on wide layouts and under it on phone width. **Manage**
+opens the provider manage page for that instance, **Models** the built-in
+Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an
+unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here); the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one amber line carrying the reason in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
 opens the three-step Add provider surface even when instances exist: a bottom
 sheet on phone and a small centered window on desktop. Step 1 searches and
 filters templates by ability, grouped into account/key, local server, and
@@ -499,11 +506,17 @@ newer attempt; a failed removal of the incomplete provider shows a localized
 line and keeps the entry. Refused keys, expired codes,
 and a missing model list keep what was typed and offer recovery (retry, New
 code, reload, or type the model name), and closing before Done leaves no
-provisional instance, default, or secret. On phone width each task and
-provider row stacks its content above wrapped badges and actions by its own
-available width, and the Providers header stacks its Add action.
-Filter chips (All, Chat, Transcription, Speech, Search, Images) narrow the
-list by enabled declared ability without writing anything. The provider
+provisional instance, default, or secret. On phone width each provider row puts its action at the row end beside the
+name, with long names and account addresses ellipsized so the button stays
+whole; task rows stack their content above wrapped badges and actions by
+their own available width. On wide layouts every provider row uses the same
+fixed columns — name and marks at the start, a free middle column reserved
+for usage, and the action in a fixed end column — inside one framed list with
+thin dividers between rows. The **Providers** heading and **Add provider**
+share one line at every width. Filter chips (All, Chat, Transcription,
+Speech, Search, Images) narrow the
+list by enabled declared ability without writing anything; they stay on one
+horizontally scrolling line so no label is cut on narrow widths. The provider
 auto-failover switch stays below the list. Opening the page only reads, and
 against an older Agent answer it renders the chat-only fallback from the old
 instance list instead of an empty catalog. All copy is localized in English

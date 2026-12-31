@@ -28,6 +28,7 @@ class ProviderManageKeys {
   static const Key saveError = Key('provider_manage_save_error');
   static const Key testButton = Key('provider_manage_test');
   static const Key testResult = Key('provider_manage_test_result');
+  static const Key testFailure = Key('provider_manage_test_failure');
   static const Key testError = Key('provider_manage_test_error');
   static const Key deleteButton = Key('provider_manage_delete');
   static const Key deleteConfirm = Key('provider_manage_delete_confirm');
