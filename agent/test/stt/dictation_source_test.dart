@@ -81,7 +81,9 @@ void main() {
         final dictation = service();
         await dictation.selectCloudTranscriptionSource(providerId: 'g1');
 
-        final stored = DictationSourceStore(sanadHome: home.path).read();
+        final stored = DictationSourceStore(
+          sanadHome: home.path,
+        ).readState().choice;
         expect(stored?.providerId, 'g1');
         expect(stored?.mode, CloudDictationMode.batch);
         expect(stored?.language, 'ar');
@@ -226,6 +228,137 @@ void main() {
       expect(dictation.readiness().isReady, isTrue);
     },
   );
+
+  group('a stored source file across a restart', () {
+    File sourceFile() => File(dictationSourcePath(home.path));
+
+    test('a missing file stays internal after a restart', () {
+      final dictation = service();
+      expect(dictation.transcriptionSourceState.isInternal, isTrue);
+      final restarted = service();
+      expect(restarted.transcriptionSourceState.isInternal, isTrue);
+      expect(
+        (restarted.statusPayload()['source'] as Map<String, dynamic>)['source'],
+        'internal',
+      );
+    });
+
+    test('a valid file stays cloud after a restart', () async {
+      await DictationSourceStore(sanadHome: home.path).write(
+        const DictationSourceChoice(
+          providerId: 'g1',
+          mode: CloudDictationMode.batch,
+          language: 'ar',
+        ),
+      );
+      groqConnection();
+      final restarted = service();
+      expect(restarted.transcriptionSourceChoice?.providerId, 'g1');
+      expect(
+        (restarted.statusPayload()['source'] as Map<String, dynamic>)['source'],
+        'cloud',
+      );
+      expect(
+        restarted.readiness().isReady,
+        isTrue,
+        reason: 'a cloud source needs no installed local model',
+      );
+    });
+
+    test('a write is atomic and leaves no temporary file', () async {
+      final store = DictationSourceStore(sanadHome: home.path);
+      await store.write(
+        const DictationSourceChoice(
+          providerId: 'g1',
+          mode: CloudDictationMode.batch,
+          language: 'ar',
+        ),
+      );
+      expect(File('${store.path}.tmp').existsSync(), isFalse);
+      expect(store.readState().choice?.providerId, 'g1');
+      // A leftover temporary file never shadows the saved choice.
+      File('${store.path}.tmp').writeAsStringSync('{"source":"cloud","pro');
+      expect(store.readState().choice?.providerId, 'g1');
+      await store.clear();
+      expect(store.readState().isInternal, isTrue);
+      expect(File('${store.path}.tmp').existsSync(), isFalse);
+    });
+
+    test('a truncated file after a restart shows a source error and runs '
+        'nothing until a source is chosen', () async {
+      groqConnection();
+      await DictationSourceStore(sanadHome: home.path).write(
+        const DictationSourceChoice(
+          providerId: 'g1',
+          mode: CloudDictationMode.batch,
+          language: 'ar',
+        ),
+      );
+      sourceFile().writeAsStringSync('{"source":"cloud","provider_id":"g');
+
+      final restarted = service();
+      expect(restarted.transcriptionSourceChoice, isNull);
+      expect(restarted.transcriptionSourceState.error?.code, 'source_invalid');
+      final readiness = restarted.readiness();
+      expect(readiness.isReady, isFalse);
+      expect(readiness.reason, 'source_invalid');
+      final source =
+          restarted.statusPayload()['source'] as Map<String, dynamic>;
+      expect(source['source'], 'invalid');
+      expect(source['error'], {
+        'code': 'source_invalid',
+        'message':
+            'the saved transcription source is invalid; choose a source again',
+      });
+
+      await restarted.selectCloudTranscriptionSource(providerId: 'g1');
+      expect(restarted.transcriptionSourceState.isInvalid, isFalse);
+      expect(restarted.transcriptionSourceChoice?.providerId, 'g1');
+      expect(restarted.readiness().isReady, isTrue);
+    });
+
+    test(
+      'an unreadable file shows its own error and a local selection repairs it',
+      () async {
+        Directory(
+          File(dictationSourcePath(home.path)).parent.path,
+        ).createSync(recursive: true);
+        sourceFile().writeAsBytesSync(const [0xC3, 0x28]);
+
+        final restarted = service();
+        expect(
+          restarted.transcriptionSourceState.error?.code,
+          'source_unreadable',
+        );
+        expect(restarted.readiness().reason, 'source_unreadable');
+        final source =
+            restarted.statusPayload()['source'] as Map<String, dynamic>;
+        expect(source['source'], 'invalid');
+        expect(
+          (source['error'] as Map<String, dynamic>)['code'],
+          'source_unreadable',
+        );
+
+        await restarted.selectModel(defaultUsableSttEntry(kAvailability)!.id);
+        expect(restarted.transcriptionSourceState.isInternal, isTrue);
+        expect(restarted.readiness().reason, isNot('source_unreadable'));
+      },
+    );
+  });
+
+  test('selecting a local model switches the source to internal', () async {
+    groqConnection();
+    final dictation = service();
+    await dictation.selectCloudTranscriptionSource(providerId: 'g1');
+    expect(dictation.transcriptionSourceChoice?.providerId, 'g1');
+
+    await dictation.selectModel(defaultUsableSttEntry(kAvailability)!.id);
+
+    expect(dictation.transcriptionSourceState.isInternal, isTrue);
+    expect(File(dictationSourcePath(home.path)).existsSync(), isFalse);
+    final source = dictation.statusPayload()['source'] as Map<String, dynamic>;
+    expect(source['source'], 'internal');
+  });
 }
 
 const kAvailability = SttEngineAvailability.build();

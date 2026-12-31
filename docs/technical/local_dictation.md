@@ -672,9 +672,14 @@ reinstall.
 `DictationSourceStore` (`agent/lib/infrastructure/stt/dictation_source.dart`) is
 the single owner of `<Sanad Home>/models/stt/dictation-source.json`
 (`{"source": "cloud", "provider_id": "<instance UUID>", "mode": "batch",
-"language": "ar"}`). An absent, `internal` or corrupt file means the internal
-model; a Home that never chose a source sends no cloud request. Reading is
-tolerant and never fails a status request.
+"language": "ar"}`). Writes are atomic: a flushed temporary file in the same
+directory is renamed over the target, so a crash or lost power leaves either
+the previous choice or the new one. An absent file means the internal model; a
+file that exists but is invalid (`source_invalid`) or unreadable
+(`source_unreadable`) is its own error state, never the internal model:
+`readiness()` reports `ready: false` with that reason, the start refuses with
+it, and neither engine runs until the user chooses a source again (selecting a
+cloud source, switching to internal, or selecting a local model all repair it).
 
 The read projection `transcriptionSourceProjection` answers where dictation
 sends audio and is carried on `stt_status.source` and the settings snapshot
@@ -682,17 +687,19 @@ sends audio and is carried on `stt_status.source` and the settings snapshot
 
 | Field | Values |
 |---|---|
-| `source` | `internal` or `cloud` |
-| `provider_id` | provider instance UUID, or `null` for internal |
-| `provider_name` | connection display name, `Sanad` for internal, `null` when the stored connection disappeared |
-| `place` | `inside_sanad` or `cloud` (`ProviderPlace.wireName`) |
-| `mode` | `batch` or `streaming` |
+| `source` | `internal`, `cloud`, or `invalid` |
+| `provider_id` | provider instance UUID, or `null` for internal/invalid |
+| `provider_name` | connection display name, `Sanad` for internal, `null` when the stored connection disappeared or the file is invalid |
+| `place` | `inside_sanad` or `cloud` (`ProviderPlace.wireName`), `null` when invalid |
+| `mode` | `batch` or `streaming`, `null` when invalid |
 | `language` | explicit language (`ar`, `en`, `ar-EG`, …) |
+| `error` | only when `source` is `invalid`: `{code, message}` |
 
 It never carries a credential. A stored cloud choice whose connection vanished
 still projects as `cloud` with a null name and never silently becomes internal.
 
-`DictationService` owns the choice: `transcriptionSourceChoice`,
+`DictationService` owns the choice: `transcriptionSourceState` (internal,
+cloud choice, or typed error), `transcriptionSourceChoice`,
 `transcriptionSourcePayload()`, `selectCloudTranscriptionSource(providerId:,
 mode:, language:)` and `selectInternalTranscriptionSource()`. Selection
 validates before writing: the connection must exist and its template must be
@@ -701,6 +708,9 @@ bound to the requested mode in `cloud_transcription_bindings.dart`, otherwise
 Only the Groq batch slice is bound; a custom or OpenAI connection and a
 streaming mode on Groq stay unselectable. Choosing a source or switching back
 unloads the warm local recognizer and leaves every installed model untouched.
+The existing `select` command (a local model) also clears any stored cloud
+choice, so an existing Client that only knows `select` switches the next take
+back to the internal model.
 
 The Client page (card 759) still owes: a wire command that calls the two
 `select*` methods and shows `source.provider_name` + `source.place` + `source.mode`
@@ -757,12 +767,19 @@ batch wire (evidence pinned 2026-12-31 in
   transcription) is the declaration a Groq connection is created from; its
   instance UUID is the `provider_id` the source choice stores.
 
+The HTTP transport (`HttpCloudBatchTransport`) never follows a redirect (a 3xx
+answer is returned as its status, so the bearer key only reaches the pinned
+endpoint) and reads every answer, for any status code, under a 1 MiB byte cap
+(`kMaxCloudBatchResponseBytes`); a larger answer fails with `response_too_large`
+instead of being accumulated.
+
 Typed, sanitized causes (`CloudDictationFailure`): `missing_key`,
 `auth_refused` (401/403), `quota_exceeded` (429), `audio_too_large` (413 or the
 local bound), `timeout`, `offline`, `provider_unavailable` (5xx),
-`request_refused` (other HTTP), `unreadable_response`, `source_not_found`,
-`unsupported_source`. Messages are one short sentence and never include a
-response body, audio or transcript text.
+`request_refused` (other HTTP), `unreadable_response`, `response_too_large`,
+`source_not_found`, `unsupported_source`, `source_invalid`, `source_unreadable`.
+Messages are one short sentence and never include a response body, audio or
+transcript text.
 
 Logs carry counts only (`cloud take: requests=… audio_bytes=…`,
 `cloud segment: bytes=… audio_ms=…`, `cloud transcript: chars=… ms=…`); audio,

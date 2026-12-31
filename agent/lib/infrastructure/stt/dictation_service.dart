@@ -160,10 +160,19 @@ class DictationService implements DictationControlHost {
     if (!_platformSupported) {
       return const SttReadiness.unavailable('unsupported_platform');
     }
+    // A stored source that cannot be read or understood is its own refusal:
+    // no engine (local or cloud) runs until the user chooses a source again.
+    final sourceState = transcriptionSourceState;
+    if (sourceState.isInvalid) {
+      return SttReadiness.unavailable(
+        sourceState.error!.code,
+        isSupported: true,
+      );
+    }
     // A cloud source sends to its provider and loads no local model, so an
     // absent local install never blocks it. Its failures (missing key, refusal)
     // surface on the press from the recognizer, never here.
-    if (transcriptionSourceChoice != null) {
+    if (sourceState.choice != null) {
       return const SttReadiness.ready();
     }
     // A build with no usable engine cannot dictate at all. It reports the same
@@ -420,21 +429,35 @@ class DictationService implements DictationControlHost {
 
   /// Persists the selected model — the same owner the `select` command uses, so
   /// the model sheet and the Device settings page can never disagree.
+  ///
+  /// An acknowledged local selection also ends any stored cloud source, so an
+  /// existing Client that only knows `select` never leaves the next take on a
+  /// cloud provider. It also repairs an invalid stored source file.
   @override
   Future<void> selectModel(String modelId) async {
     await _writeSelection(modelId);
+    await _sourceStore.clear();
     await unloadWarmEngine();
   }
 
-  /// The stored transcription source choice, or null for the internal model.
-  DictationSourceChoice? get transcriptionSourceChoice => _sourceStore.read();
+  /// What reading the stored source found: internal, a cloud choice, or a
+  /// typed error for an invalid/unreadable file.
+  DictationSourceState get transcriptionSourceState =>
+      _sourceStore.readState();
+
+  /// The stored transcription source choice, or null when no valid cloud choice
+  /// is stored (absent or invalid).
+  DictationSourceChoice? get transcriptionSourceChoice =>
+      transcriptionSourceState.choice;
 
   /// Where dictation sends audio, readable before the press: provider, place,
   /// mode and language. Never carries a credential.
   Map<String, dynamic> transcriptionSourcePayload() {
-    final choice = transcriptionSourceChoice;
+    final state = transcriptionSourceState;
+    final choice = state.choice;
     return transcriptionSourceProjection(
       choice: choice,
+      error: state.error,
       provider: choice == null
           ? null
           : _cloudProviders?.find(choice.providerId),
@@ -488,9 +511,12 @@ class DictationService implements DictationControlHost {
   ///
   /// A stored cloud choice always yields a cloud target and never falls back to
   /// the internal model; only a Home that never chose a source resolves local
-  /// model files.
+  /// model files. An invalid stored source resolves to nothing — readiness
+  /// already refuses it before this is reached, so neither engine runs.
   DictationTarget? resolveDictationTarget() {
-    final choice = transcriptionSourceChoice;
+    final state = transcriptionSourceState;
+    if (state.isInvalid) return null;
+    final choice = state.choice;
     if (choice != null) return DictationTarget.cloud(_cloudSource(choice));
     final files = _store.resolve(
       _settings,

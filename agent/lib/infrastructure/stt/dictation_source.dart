@@ -1,8 +1,10 @@
 /// The stored transcription source choice and its read projection (746h).
 ///
-/// A Home that never chose a source has no choice and uses the internal model.
+/// A Home that never chose a source has no file and uses the internal model.
 /// The store owns `<sanadHome>/models/stt/dictation-source.json` only; choosing
-/// a source never reinstalls or removes a local model.
+/// a source never reinstalls or removes a local model. A file that exists but
+/// is invalid or unreadable is its own error state — never silently the
+/// internal model — and nothing runs until the user chooses a source again.
 library;
 
 import 'dart:convert';
@@ -38,6 +40,27 @@ class DictationSourceChoice {
   final String language;
 }
 
+/// What reading the stored transcription source found.
+///
+/// Three distinct outcomes: absent ([DictationSourceState.internal]), a valid
+/// cloud [choice], or a sanitized source [error] for a file that exists but is
+/// invalid or unreadable. An error state never degrades into the local model.
+class DictationSourceState {
+  const DictationSourceState.internal() : choice = null, error = null;
+  const DictationSourceState.cloud(DictationSourceChoice this.choice)
+    : error = null;
+  const DictationSourceState.invalid(SttException this.error) : choice = null;
+
+  /// The stored cloud choice when the file is valid, else null.
+  final DictationSourceChoice? choice;
+
+  /// The typed cause when the stored file is invalid or unreadable.
+  final SttException? error;
+
+  bool get isInternal => choice == null && error == null;
+  bool get isInvalid => error != null;
+}
+
 /// The one owner of the stored transcription source choice.
 class DictationSourceStore {
   DictationSourceStore({required this.sanadHome});
@@ -46,52 +69,99 @@ class DictationSourceStore {
 
   String get path => dictationSourcePath(sanadHome);
 
-  /// The stored cloud choice, or null when this Home uses the internal model.
-  ///
-  /// Reading is tolerant: an absent or corrupt file is the internal default,
-  /// never a failed status request.
-  DictationSourceChoice? read() {
-    final file = File(path);
-    if (!file.existsSync()) return null;
+  /// Reads the stored source: absent is the internal model, a valid file is
+  /// the cloud choice, anything else is a typed source error.
+  DictationSourceState readState() {
+    final type = FileSystemEntity.typeSync(path);
+    if (type == FileSystemEntityType.notFound) {
+      return const DictationSourceState.internal();
+    }
+    if (type != FileSystemEntityType.file) {
+      return DictationSourceState.invalid(
+        CloudDictationFailure.sourceUnreadable(),
+      );
+    }
+    final String raw;
     try {
-      final decoded = jsonDecode(file.readAsStringSync());
-      if (decoded is! Map) return null;
+      raw = File(path).readAsStringSync();
+    } on Object {
+      return DictationSourceState.invalid(
+        CloudDictationFailure.sourceUnreadable(),
+      );
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return DictationSourceState.invalid(
+          CloudDictationFailure.sourceInvalid(),
+        );
+      }
       final source = decoded['source'];
-      if (source != 'cloud') return null;
       final providerId = decoded['provider_id'];
       final mode = CloudDictationMode.tryParse('${decoded['mode'] ?? ''}');
       final language = decoded['language'];
-      if (providerId is! String || providerId.isEmpty || mode == null) {
-        return null;
+      if (source != 'cloud' ||
+          providerId is! String ||
+          providerId.isEmpty ||
+          mode == null ||
+          language is! String ||
+          language.trim().isEmpty) {
+        return DictationSourceState.invalid(
+          CloudDictationFailure.sourceInvalid(),
+        );
       }
-      return DictationSourceChoice(
-        providerId: providerId,
-        mode: mode,
-        language: language is String && language.trim().isNotEmpty
-            ? language.trim()
-            : 'ar',
+      return DictationSourceState.cloud(
+        DictationSourceChoice(
+          providerId: providerId,
+          mode: mode,
+          language: language.trim(),
+        ),
       );
     } on Object {
-      return null;
+      return DictationSourceState.invalid(
+        CloudDictationFailure.sourceInvalid(),
+      );
     }
   }
 
+  /// Writes the choice atomically: a flushed temporary file in the same
+  /// directory is renamed over the target, so a crash or lost power leaves
+  /// either the previous choice or the new one, never a truncated file.
   Future<void> write(DictationSourceChoice choice) async {
-    await Directory(File(path).parent.path).create(recursive: true);
-    await File(path).writeAsString(
-      jsonEncode({
-        'source': 'cloud',
-        'provider_id': choice.providerId,
-        'mode': choice.mode.wireName,
-        'language': choice.language,
-      }),
-    );
+    final target = File(path);
+    await target.parent.create(recursive: true);
+    final temp = File('${target.path}.tmp');
+    try {
+      await temp.writeAsString(
+        jsonEncode({
+          'source': 'cloud',
+          'provider_id': choice.providerId,
+          'mode': choice.mode.wireName,
+          'language': choice.language,
+        }),
+        flush: true,
+      );
+      await temp.rename(target.path);
+    } on Object {
+      try {
+        if (temp.existsSync()) temp.deleteSync();
+      } on FileSystemException {
+        // A leftover temporary file never shadows the saved choice.
+      }
+      rethrow;
+    }
   }
 
   /// Returns this Home to the internal model.
   Future<void> clear() async {
     final file = File(path);
     if (file.existsSync()) await file.delete();
+    final temp = File('$path.tmp');
+    try {
+      if (temp.existsSync()) await temp.delete();
+    } on FileSystemException {
+      // The temporary file is never read, so a failed cleanup is harmless.
+    }
   }
 }
 
@@ -114,17 +184,30 @@ class DictationTarget {
 
 /// Read projection of where dictation sends audio, read before the press.
 ///
-/// Fields: `source` (`internal` or `cloud`), `provider_id`, `provider_name`,
-/// `place` ([ProviderPlace.wireName]), `mode` (`batch` or `streaming`) and
-/// `language`. It never carries a credential. A stored cloud choice whose
-/// connection disappeared still projects as `cloud` with a null name — it never
-/// silently becomes the internal model.
+/// Fields: `source` (`internal`, `cloud`, or `invalid`), `provider_id`,
+/// `provider_name`, `place` ([ProviderPlace.wireName]), `mode` (`batch` or
+/// `streaming`) and `language`; an invalid stored choice also carries `error`
+/// (`code` and `message`). It never carries a credential. A stored cloud choice
+/// whose connection disappeared still projects as `cloud` with a null name — it
+/// never silently becomes the internal model.
 Map<String, dynamic> transcriptionSourceProjection({
   required DictationSourceChoice? choice,
+  SttException? error,
   required CloudProviderRecord? provider,
   required String language,
   required SttCatalogEntry? selectedEntry,
 }) {
+  if (error != null) {
+    return {
+      'source': 'invalid',
+      'provider_id': null,
+      'provider_name': null,
+      'place': null,
+      'mode': null,
+      'language': language,
+      'error': {'code': error.code, 'message': error.message},
+    };
+  }
   if (choice == null) {
     return {
       'source': 'internal',

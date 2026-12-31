@@ -295,12 +295,18 @@ defaults and from the ability switches: `provider_capability_settings` is
 unchanged and `ProviderAbility.transcription` stays `executable: false`. The
 Agent owner is `DictationSourceStore` (`<Sanad Home>/models/stt/dictation-source.json`,
 `{"source": "cloud", "provider_id": "<instance UUID>", "mode": "batch",
-"language": "ar"}`); an absent file means the internal model. The read
-projection rides on `stt_status.source` and the settings snapshot
-`dictation.source` with `source` (`internal`|`cloud`), `provider_id`,
-`provider_name`, `place` (`inside_sanad`|`cloud`), `mode` (`batch`|`streaming`)
-and `language`, never a credential. A failure never rewrites the choice and
-never falls back to another provider or the local model.
+"language": "ar"}`); the file is written atomically (temporary file then
+rename), and an absent file means the internal model. An invalid
+(`source_invalid`) or unreadable (`source_unreadable`) file is reported as a
+source error in status and at start with no engine running until the user
+chooses a source again; the existing `select` command for a local model clears
+any stored cloud choice. The read projection rides on `stt_status.source` and
+the settings snapshot `dictation.source` with `source`
+(`internal`|`cloud`|`invalid`), `provider_id`, `provider_name`, `place`
+(`inside_sanad`|`cloud`), `mode` (`batch`|`streaming`), `language`, and
+`error` (`{code, message}`, only when `invalid`), never a credential. A failure
+never rewrites the choice and never falls back to another provider or the local
+model.
 
 Only a bound wire is selectable (`cloud_transcription_bindings.dart`): the Groq
 template id `groq` in `batch` mode (`whisper-large-v3-turbo`, multipart

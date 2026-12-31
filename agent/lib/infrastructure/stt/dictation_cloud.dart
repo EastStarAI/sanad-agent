@@ -164,6 +164,25 @@ class CloudDictationFailure {
     'this provider does not offer ${mode.wireName} transcription in this build',
   );
 
+  /// The saved transcription source cannot be used until it is chosen again.
+  static SttException sourceInvalid() => const SttException(
+    'source_invalid',
+    'the saved transcription source is invalid; choose a source again',
+  );
+
+  /// The saved transcription source file could not be read; nothing runs
+  /// until the user chooses a source again.
+  static SttException sourceUnreadable() => const SttException(
+    'source_unreadable',
+    'the saved transcription source could not be read; choose a source again',
+  );
+
+  /// The provider answer exceeded the transport's accepted byte bound.
+  static SttException responseTooLarge() => const SttException(
+    'response_too_large',
+    'the provider response was larger than accepted',
+  );
+
   /// Maps one HTTP status to its typed failure.
   static SttException fromHttpStatus(int status) => switch (status) {
     401 || 403 => authRefused(),
@@ -175,6 +194,7 @@ class CloudDictationFailure {
 
   /// Maps a transport exception to its typed failure.
   static SttException fromTransportError(Object error) {
+    if (error is SttException) return error;
     if (error is TimeoutException) return timeout();
     return offline();
   }

@@ -12,6 +12,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'dictation_cloud.dart';
+
+/// Largest provider answer the transport accepts, for any status code. A
+/// transcription answer is one JSON object whose `text` is a transcript of one
+/// bounded audio segment; a larger body is refused instead of accumulated.
+const int kMaxCloudBatchResponseBytes = 1024 * 1024;
+
 /// One multipart batch transcription request.
 class CloudBatchRequest {
   const CloudBatchRequest({
@@ -178,6 +185,10 @@ class _HttpBatchUpload implements CloudBatchUpload {
       );
       final httpRequest = await _client.postUrl(_request.uri);
       if (_aborted) return;
+      // The credential travels only to the pinned endpoint: a redirect is
+      // returned as its 3xx answer, never followed.
+      httpRequest.followRedirects = false;
+      httpRequest.maxRedirects = 0;
       httpRequest.headers.set(
         HttpHeaders.authorizationHeader,
         'Bearer ${_request.apiKey}',
@@ -190,7 +201,7 @@ class _HttpBatchUpload implements CloudBatchUpload {
       httpRequest.contentLength = body.length;
       httpRequest.add(body);
       final response = await httpRequest.close();
-      final text = await utf8.decoder.bind(response).join();
+      final text = await _readBounded(response);
       if (!_done.isCompleted) {
         _done.complete(
           CloudBatchResponse(statusCode: response.statusCode, body: text),
@@ -201,5 +212,19 @@ class _HttpBatchUpload implements CloudBatchUpload {
     } finally {
       _client.close(force: true);
     }
+  }
+
+  /// Reads the whole answer only while it stays inside
+  /// [kMaxCloudBatchResponseBytes]; a larger answer (any status code) fails the
+  /// upload with a typed cause and the connection is dropped.
+  Future<String> _readBounded(HttpClientResponse response) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response) {
+      if (bytes.length + chunk.length > kMaxCloudBatchResponseBytes) {
+        throw CloudDictationFailure.responseTooLarge();
+      }
+      bytes.add(chunk);
+    }
+    return utf8.decode(bytes.takeBytes(), allowMalformed: true);
   }
 }

@@ -8,6 +8,8 @@ import 'package:sanad_agent/infrastructure/stt/dictation_cloud.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_session.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_source.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_catalog.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_dictation_channel.dart';
@@ -230,7 +232,9 @@ stt:
         expect(local.started, isFalse);
         expect(transport.requests, hasLength(1));
         expect(
-          DictationSourceStore(sanadHome: home.path).read()?.providerId,
+          DictationSourceStore(
+            sanadHome: home.path,
+          ).readState().choice?.providerId,
           'g1',
           reason: 'a failure never rewrites the chosen source',
         );
@@ -351,9 +355,98 @@ stt:
         expect(local.started, isFalse);
         expect(transport.requests, isEmpty);
         expect(
-          DictationSourceStore(sanadHome: home.path).read()?.providerId,
+          DictationSourceStore(
+            sanadHome: home.path,
+          ).readState().choice?.providerId,
           'gone',
         );
+      },
+    );
+
+    test(
+      'selecting a local model switches the source to internal; the next take sends no request',
+      () async {
+        final local = FakeSttEngine();
+        final transport = _Transport(
+          (_) async => const CloudBatchResponse(
+            statusCode: 200,
+            body: '{"text":"hello"}',
+          ),
+        );
+        final service = await chosenGroqOnly(transport, local);
+        expect(service.transcriptionSourceChoice?.providerId, 'g1');
+
+        final localId = defaultUsableSttEntry(
+          SttEngineAvailability.build(),
+        )!.id;
+        await service.selectModel(localId);
+        expect(service.transcriptionSourceState.isInternal, isTrue);
+
+        final channel = FakeDictationChannel();
+        final run = service.handleChannel(channel);
+        final status = await channel.awaitEvent('stt_status');
+        expect(
+          (status['source'] as Map<String, dynamic>)['source'],
+          'internal',
+        );
+        channel.sendCommand(DictationCommand.start);
+        await until(() => local.started, reason: 'local engine load');
+        addAudio(channel);
+        channel.sendCommand(DictationCommand.stop);
+        await channel.awaitEvent('dictation_done');
+        await run;
+
+        expect(local.started, isTrue);
+        expect(local.audioLengths, isNotEmpty);
+        expect(transport.requests, isEmpty);
+      },
+    );
+
+    test(
+      'a corrupt stored source refuses the start with its error and runs no engine until repaired',
+      () async {
+        Directory(
+          File(dictationSourcePath(home.path)).parent.path,
+        ).createSync(recursive: true);
+        File(
+          dictationSourcePath(home.path),
+        ).writeAsStringSync('{"source":"cloud","provider_id":"g');
+        final local = FakeSttEngine();
+        final transport = _Transport(
+          (_) async => const CloudBatchResponse(statusCode: 200, body: '{}'),
+        );
+        final service = cloudService(transport: transport, local: local);
+
+        final channel = FakeDictationChannel();
+        final run = service.handleChannel(channel);
+        final status = await channel.awaitEvent('stt_status');
+        expect(status['ready'], isFalse);
+        expect(status['reason'], 'source_invalid');
+        final source = status['source'] as Map<String, dynamic>;
+        expect(source['source'], 'invalid');
+        expect(
+          (source['error'] as Map<String, dynamic>)['code'],
+          'source_invalid',
+        );
+
+        channel.sendCommand(DictationCommand.start);
+        final error = await channel.awaitEvent('dictation_error');
+        await run;
+        expect(error['reason'], 'source_invalid');
+        expect(channel.eventsOf('dictation_ready'), isEmpty);
+        expect(local.started, isFalse, reason: 'no local engine load');
+        expect(transport.requests, isEmpty, reason: 'no cloud request');
+        expect(service.isBusy, isFalse);
+
+        await service.selectCloudTranscriptionSource(providerId: 'g1');
+        final repaired = FakeDictationChannel();
+        final repairedRun = service.handleChannel(repaired);
+        repaired.sendCommand(DictationCommand.start);
+        await repaired.awaitEvent('dictation_ready');
+        repaired.sendCommand(DictationCommand.cancel);
+        await repairedRun;
+        expect(local.started, isFalse);
+        expect(transport.requests, isEmpty);
       },
     );
   });

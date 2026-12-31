@@ -113,8 +113,16 @@ rate limits (a 429 is surfaced as its own cause, never retried).
 > at once; the abandoned take's late text never enters the next take (tests in
 > `test/stt/groq_transcription_test.dart` and
 > `test/stt/dictation_cloud_session_test.dart`).
+> The source file is written atomically (temp file then rename); an invalid or
+> unreadable file reports `source_invalid` / `source_unreadable` in status and
+> at start, and neither engine runs until the user chooses again. The existing
+> `select` command for a local model clears the stored cloud choice. The HTTP
+> transport follows no redirect and bounds every answer to 1 MiB.
 > The Client page still owes the wire command calling those two methods and the
 > row showing those six fields before the press.
+> Client page (card 759): showing the source before the press and requiring
+> `start` to match the source the caller saw belongs to that card, so a stale
+> or unaware Client cannot start a cloud take from a local-only view.
 
 ### G3 — Evidence and close
 
