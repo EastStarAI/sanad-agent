@@ -73,13 +73,15 @@ Deepgram hosted Listen v1, checked 2026-12-31 (revision
 `SttEngine.ready` replays readiness; Sherpa partials reuse the zero-based
 segment index until a final advances it. 746h describes the source but its
 selector is not present on this base; model, language and credential come
-from the caller. Current: G1, three gates remaining.
+from the caller. Current: G1 verified by `agent/test/stt/deepgram_stt_engine_test.dart`
+(loopback, including cancel during Stop). Remaining: inspect the actual 746h
+fields when available, then G2 and G3.
 
 ### G1 — Streaming adapter
 
-- [ ] The adapter opens on the press, streams frames, maps interim and final
+- [x] The adapter opens on the press, streams frames, maps interim and final
       results into the existing transcript events, and closes in order.
-- [ ] First-audio timeout, duration cap and byte cap are enforced with visible
+- [x] First-audio timeout, duration cap and byte cap are enforced with visible
       terminal causes; a close during streaming leaks no socket and holds no
       lease.
 

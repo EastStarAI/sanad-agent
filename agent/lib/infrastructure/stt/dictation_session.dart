@@ -201,6 +201,7 @@ class DictationSession {
 
   bool _started = false;
   bool _closing = false;
+  bool _draining = false;
   int _segments = 0;
 
   /// The in-flight termination.
@@ -272,6 +273,7 @@ class DictationSession {
             'code': event.error.code,
             'message': event.error.message,
           });
+          if (!_closing) unawaited(_stop(drain: false));
       }
     });
 
@@ -297,7 +299,12 @@ class DictationSession {
         case DictationCommand.stop:
           unawaited(_stop(drain: true));
         case DictationCommand.cancel:
-          unawaited(_stop(drain: false));
+          if (_draining) {
+            _draining = false;
+            unawaited(engine.cancel());
+          } else {
+            unawaited(_stop(drain: false));
+          }
         default:
           // start/install/select are owned by the caller's service layer.
           break;
@@ -326,6 +333,10 @@ class DictationSession {
       _firstAudioTimer = null;
       if (_closing || _firstAudioSeen) return;
       _logger.warning('dictation start timed out: audio_ms=0 model=$modelId');
+      transport.send('dictation_error', {
+        'code': 'first_audio_timeout',
+        'message': 'No dictation audio received',
+      });
       unawaited(_stop(drain: false));
     });
   }
@@ -351,12 +362,14 @@ class DictationSession {
     _firstAudioTimer = null;
     _sessionClock.stop();
     if (drain) {
+      _draining = true;
       try {
         await engine.finish();
       } on SttException {
         // The engine already published the typed failure; cleanup below still
         // releases the lease, microphone and transport.
       }
+      _draining = false;
     } else {
       await engine.cancel();
     }
