@@ -1,7 +1,8 @@
 /// The cloud provider templates this build binds to a dictation wire.
 ///
-/// Only a bound slice is offered (746h): the Groq batch wire. A custom or
-/// OpenAI batch connection stays unselectable until its own wire ships.
+/// Only a bound slice is offered: the Groq batch wire (746h) and the
+/// Deepgram streaming wire (746i). A custom or OpenAI batch connection stays
+/// unselectable until its own wire ships.
 library;
 
 import 'dictation_cloud.dart';
@@ -11,9 +12,9 @@ class CloudTranscriptionBinding {
   const CloudTranscriptionBinding({
     required this.templateId,
     required this.mode,
-    required this.baseUrl,
+    this.baseUrl,
     required this.model,
-    required this.maxSegmentBytes,
+    this.maxSegmentBytes,
   });
 
   /// Template id of the provider connection this wire serves.
@@ -22,19 +23,24 @@ class CloudTranscriptionBinding {
   /// How audio reaches the provider.
   final CloudDictationMode mode;
 
-  /// Base URL of the wire (the endpoint path is owned by the adapter).
-  final String baseUrl;
+  /// Base URL of the wire (the endpoint path is owned by the adapter); null
+  /// when the adapter owns a fixed endpoint instead, as streaming does.
+  final String? baseUrl;
 
   /// Transcription model id sent on the wire.
   final String model;
 
-  /// Largest PCM16 payload of one request, so a closed segment stays under the
-  /// provider's file-size bound once its WAV header is added.
-  final int maxSegmentBytes;
+  /// Largest PCM16 payload of one request, so a closed segment stays under
+  /// the provider's file-size bound once its WAV header is added. Batch
+  /// wires only: null for a streaming wire, which sends no segments.
+  final int? maxSegmentBytes;
 }
 
 /// Template id of the Groq slice.
 const String kGroqTemplateId = 'groq';
+
+/// Template id of the Deepgram streaming wire.
+const String kDeepgramTemplateId = 'deepgram';
 
 /// Largest accepted audio file (pinned evidence: 25 MB free tier, 100 MB dev
 /// tier; the lower bound is enforced because both tiers accept it).
@@ -53,9 +59,21 @@ const CloudTranscriptionBinding kGroqBatchTranscription =
       maxSegmentBytes: kGroqMaxFileBytes - kWavHeaderBytes,
     );
 
+/// The Deepgram streaming slice (746i): binary PCM16 frames on Listen v1,
+/// model `nova-3`. The endpoint and frame parameters are owned by
+/// `DeepgramSttEngine`; the stored choice's language rides unchanged. No
+/// batch field is invented for this wire.
+const CloudTranscriptionBinding kDeepgramStreamingTranscription =
+    CloudTranscriptionBinding(
+      templateId: kDeepgramTemplateId,
+      mode: CloudDictationMode.streaming,
+      model: 'nova-3',
+    );
+
 /// Every wire this build binds, in one place.
 const List<CloudTranscriptionBinding> kBoundCloudTranscriptions = [
   kGroqBatchTranscription,
+  kDeepgramStreamingTranscription,
 ];
 
 /// Wire identity of a cloud recognizer (`cloud:<template>:<model>`), used as

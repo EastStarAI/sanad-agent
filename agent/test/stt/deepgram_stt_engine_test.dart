@@ -256,6 +256,57 @@ void main() {
       expect(channel.events.toString(), isNot(contains('fixture')));
     },
   );
+  test('the upgrade never follows a redirect to a second origin', () async {
+    var secondOriginHits = 0;
+    final second = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => second.close(force: true));
+    final secondSub = second.listen((request) async {
+      secondOriginHits++;
+      try {
+        await WebSocketTransformer.upgrade(request);
+      } on Object {
+        // The assertion is that this listener is never reached.
+      }
+    });
+    addTearDown(secondSub.cancel);
+    final redirector = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => redirector.close(force: true));
+    final answered = Completer<void>();
+    final redirectSub = redirector.listen((request) async {
+      request.response.statusCode = 302;
+      request.response.headers.set(
+        'Location',
+        'http://127.0.0.1:${second.port}/listen',
+      );
+      await request.response.close();
+      if (!answered.isCompleted) answered.complete();
+    });
+    addTearDown(redirectSub.cancel);
+
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    await expectLater(
+      DeepgramSttEngine.openSocket(
+        Uri.parse('ws://127.0.0.1:${redirector.port}/listen'),
+        {'Authorization': 'Token fixtureword'},
+        client,
+      ),
+      throwsA(
+        isA<WebSocketException>().having(
+          (e) => e.httpStatusCode,
+          'httpStatusCode',
+          302,
+        ),
+      ),
+    );
+    await answered.future;
+    await pumpEventQueue();
+    expect(
+      secondOriginHits,
+      0,
+      reason: 'a redirect must never open a second connection',
+    );
+  });
   test('auth refusal is typed', () async {
     refuse = true;
     await expectLater(
