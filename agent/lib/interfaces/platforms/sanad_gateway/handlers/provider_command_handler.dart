@@ -15,6 +15,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dar
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_page_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
@@ -27,6 +28,7 @@ import '../sanad_protocol_bridge.dart';
 import 'provider_ability_command_handler.dart';
 import 'provider_model_projection.dart';
 import 'provider_model_snapshot_command_handler.dart';
+import 'provider_page_dictation_reader.dart';
 import 'provider_usage_command_mapper.dart';
 
 /// Handles provider setup, model selection, credentials, auth, and instance
@@ -176,10 +178,16 @@ class ProviderCommandHandler {
     final instances = _instanceService.findAll();
     final list = instances.map(_projectInstance).toList();
 
+    final page = ProviderPageProjection(
+      repository: _repository,
+      abilities: _abilities,
+      config: _config,
+      dictationSnapshot: readDictationSettingsSnapshot(),
+    ).build();
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
         type: CanonicalEventTypes.providerInstancesResult,
-        payload: {'request_id': requestId, 'instances': list},
+        payload: {'request_id': requestId, 'instances': list, 'page': page},
       ),
     );
   }
