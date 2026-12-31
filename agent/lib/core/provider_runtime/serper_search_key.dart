@@ -264,6 +264,10 @@ class SerperCredentialOwner {
       }
     }
     final state = carryState;
+    // Retirement is effective even when a crash or refusal leaves the vault entry intact.
+    if (state.phase == SerperCarryPhase.removed) {
+      return const SerperKeyResolution.none();
+    }
     for (final connection in userConnections(state)) {
       final key = _secrets.read(connection.id)?.apiKey?.trim() ?? '';
       if (key.isNotEmpty) {
@@ -337,9 +341,10 @@ class SerperCredentialOwner {
       final wasPendingCarry =
           state.phase == SerperCarryPhase.pending &&
           state.instanceId == instanceId;
-      if (wasPendingCarry &&
-          stateAfterWrite.phase == SerperCarryPhase.pending &&
-          stateAfterWrite.instanceId == instanceId) {
+      if (stateAfterWrite.phase == SerperCarryPhase.removed ||
+          (wasPendingCarry &&
+              stateAfterWrite.phase == SerperCarryPhase.pending &&
+              stateAfterWrite.instanceId == instanceId)) {
         await _stateStore.write(
           SerperCarryState(SerperCarryPhase.done, instanceId),
         );

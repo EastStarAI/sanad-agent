@@ -95,6 +95,11 @@ class _GatedSecretStore extends MemoryProviderSecretStore {
   }
 }
 
+class _InterruptedRemovalStore extends MemoryProviderSecretStore {
+  @override
+  Future<void> remove(String id) async => throw StateError('Removal interrupted');
+}
+
 /// Stops right before the row is deleted after the `removed` state is written.
 class _ThrowingDeleteService extends ProviderInstanceService {
   _ThrowingDeleteService(super.repository);
@@ -784,6 +789,32 @@ void main() {
       expect(serperRows(), hasLength(1));
       expect(envFile.get(serperLegacyApiKeyName), legacyKey);
     });
+
+    for (final clear in [false, true]) {
+      test('retirement blocks dispatch before vault ${clear ? 'clear' : 'delete'} completes', () async {
+        await seedLegacyEnv();
+        final store = _InterruptedRemovalStore();
+        final keyOwner = owner(store: store);
+        await keyOwner.setLegacyKey(storedKey);
+        final id = serperRows().single.id;
+
+        await expectLater(
+          clear
+              ? keyOwner.updateConnectionCredential(id, action: CredentialAction.remove)
+              : keyOwner.deleteConnection(id),
+          throwsStateError,
+        );
+        final restarted = owner(store: store);
+        expect(restarted.carryState.phase, SerperCarryPhase.removed);
+        expect(store.listIds(), [id]);
+        expect((await dispatch(restarted)).map((call) => call.split(':').first), ['ddg']);
+        expect(await carry(ownerOverride: restarted).run(), SerperKeyCarryOutcome.alreadyComplete);
+        expect(restarted.configured, isFalse);
+
+        await restarted.updateConnectionCredential(id, action: CredentialAction.replace, newApiKey: replacementKey);
+        expect(restarted.effectiveKey == replacementKey, isTrue);
+      });
+    }
 
     test('a startup carry error logs only its type, never the error content', () async {
       final keyOwner = owner();

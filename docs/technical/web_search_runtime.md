@@ -48,8 +48,9 @@ credential and carry mutation (the startup carry, create, key set, key clear,
 explicit delete and the legacy settings call) runs under one lock owned by
 `SerperCredentialOwner`. Every explicit delete or key clear goes through that
 owner and writes the durable `removed` state before the row or credential goes,
-including before any carry ran; the legacy `.env` key is then never used or
-carried again, while a later user key works normally. One Serper connection at
+including before any carry ran. Dispatch ignores a stored entry left behind by
+an interrupted removal as well as the legacy `.env` value; a successful explicit
+replacement re-enables the connection. One Serper connection at
 most is enforced when an instance is created: the Agent refuses a second
 Serper instance, and the Client Add provider path surfaces the existing save
 refusal without adding a second connection or a new screen.
