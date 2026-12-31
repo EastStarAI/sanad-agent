@@ -3,7 +3,6 @@ import 'provider_abilities.dart';
 import 'provider_ability_service.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
-import 'provider_protocol_constants.dart';
 import 'serper_search_key.dart';
 import '../config.dart';
 
@@ -23,13 +22,15 @@ class ProviderPageProjection {
     Map<String, List<ProviderAbilityState>>? abilityStates,
     Map<String, ({String? accountLabel, String? accountName})>
     accountIdentities = const {},
+    SerperCredentialOwner? serperOwner,
   }) : _repository = repository,
        _abilities = abilities,
        _config = config,
        _dictation = dictationSnapshot,
        _instances = instances,
        _abilityStates = abilityStates,
-       _accountIdentities = accountIdentities;
+       _accountIdentities = accountIdentities,
+       _serperOwner = serperOwner;
 
   final ProviderInstanceRepository _repository;
   final ProviderAbilityService _abilities;
@@ -44,13 +45,24 @@ class ProviderPageProjection {
   final Map<String, ({String? accountLabel, String? accountName})>
   _accountIdentities;
 
+  /// Plan 746d: the one owner answering the Serper key question; also hides a
+  /// pending carry connection from every user-facing row.
+  final SerperCredentialOwner? _serperOwner;
+
   static const Map<String, String> _searchProviderNames = {
     'ddg': 'DuckDuckGo',
     'serper': 'Serper',
   };
 
   Map<String, dynamic> build() {
-    final instances = _instances ?? _repository.findAll();
+    final allInstances = _instances ?? _repository.findAll();
+    final instances = _serperOwner == null
+        ? allInstances
+        : allInstances
+              .where(
+                (instance) => !_serperOwner.isHiddenCarryInstance(instance.id),
+              )
+              .toList(growable: false);
     final statesById = _abilityStates ?? _abilities.statesForAll(instances);
     bool chatEnabled(String instanceId) {
       final states = statesById[instanceId];
@@ -83,7 +95,7 @@ class ProviderPageProjection {
         'state': 'not_ready',
         'executable': false,
       },
-      _searchTask(instances),
+      _searchTask(),
       {
         'ability': ProviderAbility.imageGeneration.wireName,
         'state': 'not_ready',
@@ -109,7 +121,7 @@ class ProviderPageProjection {
         'provider_name': hasSearchProvider
             ? _searchProviderNames[searchProvider]
             : null,
-        'has_key': _searchHasKey(instances),
+        'has_key': _searchHasKey(),
       },
     };
   }
@@ -209,7 +221,7 @@ class ProviderPageProjection {
     'reason': reason,
   };
 
-  Map<String, dynamic> _searchTask(List<ProviderInstance> instances) {
+  Map<String, dynamic> _searchTask() {
     final provider = _searchProvider();
     if (!_searchProviderNames.containsKey(provider)) {
       return const {
@@ -225,20 +237,17 @@ class ProviderPageProjection {
       'provider_kind': 'search',
       'provider_name': _searchProviderNames[provider],
       'search_provider': provider,
-      'has_key': _searchHasKey(instances),
+      'has_key': _searchHasKey(),
       'place': 'cloud',
     };
   }
 
-  /// Plan 746d: a ready Serper connection carries the key even when the legacy
-  /// `.env` value was never set (a fresh Home that added the connection).
-  bool _searchHasKey(List<ProviderInstance> instances) {
-    if (_config?.serperApiKey.isNotEmpty ?? false) return true;
-    return instances.any(
-      (instance) =>
-          instance.templateId == serperSearchTemplateId &&
-          instance.status == InstanceStatus.ready,
-    );
+  /// Plan 746d: `has_key` asks the one Serper key owner; a config-only
+  /// projection (older callers and tests) keeps the previous `.env` answer.
+  bool _searchHasKey() {
+    final owner = _serperOwner;
+    if (owner != null) return owner.configured;
+    return _config?.serperApiKey.isNotEmpty ?? false;
   }
 
   List<Map<String, dynamic>> _decisionsTask(

@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 
 class DeviceSettingsUpdate {
@@ -20,10 +21,12 @@ class DeviceSettingsService {
     required Config config,
     required EnvFileService envFileService,
     required RuntimeRecoveryService runtimeRecovery,
+    required SerperCredentialOwner serperOwner,
     DictationService? dictation,
   }) : _config = config,
        _envFileService = envFileService,
        _runtimeRecovery = runtimeRecovery,
+       _serperOwner = serperOwner,
        _dictation = dictation;
 
   static const supportedWebSearchProviders = {'ddg', 'serper'};
@@ -31,6 +34,10 @@ class DeviceSettingsService {
   final Config _config;
   final EnvFileService _envFileService;
   final RuntimeRecoveryService _runtimeRecovery;
+
+  /// Plan 746d: the legacy `serper_api_key` setting acts on the same single
+  /// Serper connection and reports the same effective key dispatch uses.
+  final SerperCredentialOwner _serperOwner;
 
   /// The same daemon dictation owner the mic and the hosted relay use, so the
   /// settings page reports the readiness the user actually has.
@@ -47,7 +54,7 @@ class DeviceSettingsService {
     },
     'web_search': {
       'provider': _config.webSearchProvider,
-      'serper_configured': _config.serperApiKey.isNotEmpty,
+      'serper_configured': _serperOwner.configured,
       'provider_managed_externally': _config.isProcessManaged(
         'WEB_SEARCH_PROVIDER',
       ),
@@ -86,6 +93,7 @@ class DeviceSettingsService {
 
     final updates = <String, String>{};
     var restartRequired = false;
+    String? serperKeyUpdate;
 
     void requireWritable(String setting, String envKey) {
       if (_config.isProcessManaged(envKey)) {
@@ -129,7 +137,9 @@ class DeviceSettingsService {
       if (apiKey is! String) {
         throw const FormatException('serper_api_key must be a string.');
       }
-      updates['SERPER_API_KEY'] = apiKey.trim();
+      // Plan 746d: the key lives in the one Serper connection; `.env` keeps
+      // only the original rollback copy and this Agent never reads it again.
+      serperKeyUpdate = apiKey.trim();
     }
     if (changes.containsKey('provider_auto_failover_enabled')) {
       requireWritable('Provider Auto Failover', 'PROVIDER_AUTO_FAILOVER');
@@ -166,7 +176,11 @@ class DeviceSettingsService {
 
     // Validation completes before the single environment-file mutation so an
     // invalid mixed request cannot partially apply. A dictation-only change
-    // writes no environment key, so it never touches the file.
+    // writes no environment key, so it never touches the file. The Serper key
+    // acts on the one Serper connection through the key owner.
+    if (serperKeyUpdate != null) {
+      await _serperOwner.applyLegacyKeySetting(serperKeyUpdate);
+    }
     if (updates.isNotEmpty) {
       await _envFileService.upsert(updates);
       _config.reload();

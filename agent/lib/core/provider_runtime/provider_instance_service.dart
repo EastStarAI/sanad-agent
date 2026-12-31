@@ -75,6 +75,7 @@ class ProviderInstanceService {
     bool allowAutoFailover = true,
     bool makeDefault = false,
     DateTime? now,
+    String? id,
   }) {
     final trimmed = displayName.trim();
     if (trimmed.isEmpty) {
@@ -83,10 +84,24 @@ class ProviderInstanceService {
     if (!_isTemplateKnown(templateId)) {
       throw ArgumentError('Unknown provider template: $templateId');
     }
+    final template = ProviderRegistry.findByNameOrAlias(templateId);
+    if (template?.name == serperSearchTemplateId) {
+      final existingSerper = _repo
+          .findAll()
+          .where(
+            (instance) => instance.templateId == serperSearchTemplateId,
+          )
+          .toList(growable: false);
+      if (existingSerper.isNotEmpty) {
+        throw ArgumentError('Only one Serper connection can exist.');
+      }
+    }
+    if (id != null && _repo.findById(id) != null) {
+      throw ArgumentError('Provider instance already exists: $id');
+    }
     if (_repo.isDisplayNameTaken(trimmed)) {
       throw ArgumentError('Display name "$trimmed" is already in use.');
     }
-    final template = ProviderRegistry.findByNameOrAlias(templateId);
     final isCustom = templateId == kCustomProviderTemplateId;
     if (isCustom && (protocol == null || !ProviderProtocol.isValid(protocol))) {
       throw ArgumentError('Custom provider requires an explicit protocol.');
@@ -125,7 +140,7 @@ class ProviderInstanceService {
     // non-zero values are normalized by the database migration.
     const effRpm = 0;
     final instance = ProviderInstance(
-      id: _uuid.v4(),
+      id: id ?? _uuid.v4(),
       templateId: templateId,
       displayName: trimmed,
       protocol: effProtocol,

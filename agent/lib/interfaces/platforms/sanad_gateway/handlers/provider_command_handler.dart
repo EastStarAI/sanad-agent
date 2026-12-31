@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
@@ -19,6 +20,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.da
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_usage/provider_usage_service.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -54,6 +56,10 @@ class ProviderCommandHandler {
   final Config? _config;
   final AgentRuntimeService? _agentRuntime;
   final ProviderUsageService? _usageService;
+
+  /// Plan 746d: hides the hidden pending carry connection from every client
+  /// list and broadcast.
+  final SerperCredentialOwner? _serperOwner;
 
   /// "Does this instance actually work?" owner shared by the Test action and
   /// setup verification (issue 339). Built from the handler's own collaborators
@@ -133,6 +139,7 @@ class ProviderCommandHandler {
         bridge: _bridge,
         projectInstance: _projectInstance,
         config: _config,
+        serperOwner: _serperOwner,
       );
 
   late final ProviderModelSnapshotCommandHandler _modelSnapshots =
@@ -176,6 +183,7 @@ class ProviderCommandHandler {
     AgentRuntimeService? agentRuntime,
     ProviderUsageService? usageService,
     ProviderInstanceVerifier? verifier,
+    SerperCredentialOwner? serperOwner,
   }) : _catalog = catalog,
        _instanceService = instanceService,
        _credentialService = credentialService,
@@ -191,7 +199,8 @@ class ProviderCommandHandler {
        _config = config,
        _agentRuntime = agentRuntime,
        _usageService = usageService,
-       _verifierOverride = verifier;
+       _verifierOverride = verifier,
+       _serperOwner = serperOwner ?? _registeredSerperOwner();
 
   Map<String, dynamic> buildProviderReadinessEnvelope(
     CanonicalEvent event, {
@@ -805,7 +814,13 @@ class ProviderCommandHandler {
   }
 
   Future<Map<String, dynamic>> buildInstancesChangedBroadcastEnvelope() async {
-    final instances = _instanceService.findAll();
+    final allInstances = _instanceService.findAll();
+    final owner = _serperOwner;
+    final instances = owner == null
+        ? allInstances
+        : allInstances
+              .where((instance) => !owner.isHiddenCarryInstance(instance.id))
+              .toList(growable: false);
     final list = instances.map(_projectInstance).toList();
 
     return _bridge.buildAgentEventEnvelope(
@@ -824,8 +839,7 @@ class ProviderCommandHandler {
   /// only for the provider list and its change broadcast — the test result
   /// carries no instance at all.
   Map<String, dynamic> _projectInstance(
-    ProviderInstance instance, {
-    bool withCredential = true,
+    ProviderInstance instance, {    bool withCredential = true,
     List<ProviderAbilityState>? states,
   }) => {
     ...instance.toMap(),
@@ -860,4 +874,11 @@ class ProviderCommandHandler {
   Future<Map<String, dynamic>> buildUsageSupportEnvelope(
     CanonicalEvent event,
   ) => _usageEnvelopes.buildSupport(event);
+}
+
+SerperCredentialOwner? _registeredSerperOwner() {
+  final getIt = GetIt.instance;
+  return getIt.isRegistered<SerperCredentialOwner>()
+      ? getIt<SerperCredentialOwner>()
+      : null;
 }

@@ -13,6 +13,7 @@ import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/provider_instance_update_command.dart';
@@ -1068,5 +1069,66 @@ void main() {
         expect(h.runtime.invalidations, 1);
       },
     );
+  });
+
+  group('Plan 746d hidden pending carry', () {
+    test('a pending Serper connection is hidden from list, page and broadcast', () async {
+      final pending = h.instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      await const SerperCarryStateStore().write(
+        SerperCarryState(
+          SerperCarryPhase.pending,
+          pending.id,
+          credentialRevision: 1,
+        ),
+      );
+
+      final legacy = h.payloadOf(
+        await h.instancesList(body: {'request_id': 'legacy'}),
+      );
+      expect(legacy['instances'], isEmpty);
+
+      final optedIn = h.payloadOf(
+        await h.instancesList(
+          body: {'request_id': 'page', 'include_page': true},
+        ),
+      );
+      expect(optedIn['instances'], isEmpty);
+      final page = optedIn['page'] as Map;
+      final rows = (page['providers'] as List).cast<Map>();
+      expect(rows.where((row) => row['id'] == pending.id), isEmpty);
+      expect((page['search'] as Map)['has_key'], isFalse);
+
+      final broadcast = h.payloadOf(
+        await h.handler.buildInstancesChangedBroadcastEnvelope(),
+      );
+      expect(broadcast['instances'], isEmpty);
+    });
+
+    test('a second Serper connection is refused at the create boundary', () async {
+      h.instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+
+      final envelope = await h.instanceCreate({
+        'request_id': 'second',
+        'template_id': serperSearchTemplateId,
+        'display_name': 'Serper 2',
+        'auth_method': ProviderAuthMethod.apiKey,
+      });
+
+      expect(h.payloadOf(envelope)['error'], contains('Only one Serper connection'));
+      expect(
+        h.repo
+            .findAll()
+            .where((instance) => instance.templateId == serperSearchTemplateId),
+        hasLength(1),
+      );
+    });
   });
 }

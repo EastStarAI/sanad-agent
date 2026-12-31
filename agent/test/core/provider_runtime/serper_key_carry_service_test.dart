@@ -1,12 +1,12 @@
-// Plan 746d G1/G4: the existing Serper key carries over once and safely into a
-// Serper connection through the secret owner, and the legacy path keeps
-// working when anything fails.
+// Plan 746d G1/G4: the legacy Serper key carries once into one Serper
+// connection, the one key owner answers the table for dispatch/page/settings,
+// and a pending carry resumes safely across restarts and vault refusals.
 
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:logging/logging.dart';
-import 'package:sanad_agent/capabilities/runtime/web_search/web_search_provider.dart';
 import 'package:sanad_agent/capabilities/runtime/web_search/web_search_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -24,16 +24,22 @@ import 'package:sanad_agent/core/provider_runtime/serper_key_carry_service.dart'
 import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:test/test.dart';
 
+import '../../../bin/daemon.dart' as daemon_entry;
 import '../../support/memory_provider_secret_store.dart';
 
-/// A secret owner whose write fails, standing in for an unavailable vault.
+/// A secret owner whose write refuses with text that names a fake key, so the
+/// negative fixture proves no error content reaches a log line.
 class _RefusingSecretStore implements SecretStore {
+  _RefusingSecretStore(this.refusedText);
+
+  final String refusedText;
+
   @override
   SecretRecord? read(String instanceId) => null;
 
   @override
   Future<void> write(String instanceId, SecretRecord record) async {
-    throw StateError('secret owner refused the write');
+    throw StateError('secret owner refused $refusedText');
   }
 
   @override
@@ -50,31 +56,37 @@ class _RefusingSecretStore implements SecretStore {
   Future<void> pruneOrphans(Set<String> validInstanceIds) async {}
 }
 
+/// A secret owner that refuses while locked, then behaves normally.
+class _FlakySecretStore extends MemoryProviderSecretStore {
+  _FlakySecretStore(this.refusedText);
+
+  final String refusedText;
+  bool locked = true;
+
+  @override
+  Future<void> write(String instanceId, SecretRecord record) async {
+    if (locked) throw StateError('vault locked while holding $refusedText');
+    await super.write(instanceId, record);
+  }
+}
+
 /// A secret owner that accepts a write but never reads the value back.
 class _AmnesiacSecretStore extends MemoryProviderSecretStore {
   @override
   SecretRecord? read(String instanceId) => null;
 }
 
-class _RecordingProvider implements WebSearchProvider {
-  _RecordingProvider(this.name, this.calls, {this.configured = true});
+/// A carry service whose run throws an error naming a fake key, so the startup
+/// wrapper fixture proves the caught error content never reaches a log.
+class _ThrowingCarry extends SerperKeyCarryService {
+  _ThrowingCarry(SerperCredentialOwner owner, this.payload)
+    : super(owner: owner);
+
+  final String payload;
 
   @override
-  final String name;
-  final List<String> calls;
-  final bool configured;
-
-  @override
-  bool get isConfigured => configured;
-
-  @override
-  Future<WebSearchResult> search(
-    String query, {
-    List<String>? allowedDomains,
-    int? limit,
-  }) async {
-    calls.add(name);
-    throw StateError('Continue to fallback');
+  Future<SerperKeyCarryOutcome> run() async {
+    throw StateError('carry refused $payload');
   }
 }
 
@@ -83,12 +95,15 @@ void main() {
   late EnvFileService envFile;
   late ProviderInstanceRepository repo;
   late ProviderInstanceService instances;
-  late ProviderCredentialService credentials;
   late MemoryProviderSecretStore secrets;
+  late ProviderCredentialService credentials;
   late List<String> logLines;
 
   const legacyKey = 'word-like-legacy-serper-key';
   const storedKey = 'word-like-stored-serper-key';
+  const overrideKey = 'word-like-override-serper-key';
+  const replacementKey = 'word-like-replacement-serper-key';
+  const freshKey = 'word-like-fresh-serper-key';
 
   setUp(() {
     tempHome = Directory.systemTemp.createTempSync('sanad-serper-carry-');
@@ -102,7 +117,7 @@ void main() {
     logLines = <String>[];
     Logger.root.level = Level.ALL;
     final subscription = Logger.root.onRecord.listen((record) {
-      logLines.add('${record.message} ${record.error ?? ''}');
+      logLines.add('${record.message} ${record.error ?? ''} ${record.stackTrace ?? ''}');
     });
     addTearDown(subscription.cancel);
   });
@@ -113,288 +128,558 @@ void main() {
     if (tempHome.existsSync()) tempHome.deleteSync(recursive: true);
   });
 
-  SerperKeyCarryService carry({
+  SerperCredentialOwner owner({
     Config? config,
     SecretStore? store,
     ProviderCredentialService? credentialService,
-  }) => SerperKeyCarryService(
-    config: config ?? Config(environment: const {}),
-    envFile: envFile,
-    repository: repo,
-    instances: instances,
-    credentials: credentialService ?? credentials,
-    secrets: store ?? secrets,
-  );
+  }) {
+    final effectiveStore = store ?? secrets;
+    return SerperCredentialOwner(
+      config: config ?? Config(environment: const {}),
+      envFile: envFile,
+      repository: repo,
+      secrets: effectiveStore,
+      instances: instances,
+      credentials:
+          credentialService ?? ProviderCredentialService(repo, effectiveStore),
+    );
+  }
+
+  SerperKeyCarryService carry({SerperCredentialOwner? ownerOverride}) =>
+      SerperKeyCarryService(owner: ownerOverride ?? owner());
 
   Future<void> seedLegacyEnv({String provider = 'serper'}) => envFile.upsert({
     'WEB_SEARCH_PROVIDER': provider,
     serperLegacyApiKeyName: legacyKey,
   });
 
-  List<ProviderInstance> serperInstances() => repo
+  List<ProviderInstance> serperRows() => repo
       .findAll()
       .where((instance) => instance.templateId == serperSearchTemplateId)
       .toList();
 
   String markerPath() =>
-      '${tempHome.path}/${SerperKeyCarryService.markerFileName}';
+      '${tempHome.path}/${SerperCarryStateStore.markerFileName}';
 
-  test('stores the key once in the secret owner and marks the carry complete',
-      () async {
-    await seedLegacyEnv();
+  String markerText() => File(markerPath()).readAsStringSync();
 
-    final outcome = await carry().run();
-
-    expect(outcome, SerperKeyCarryOutcome.carried);
-    final connections = serperInstances();
-    expect(connections, hasLength(1));
-    expect(connections.single.status, InstanceStatus.ready);
-    expect(secrets.read(connections.single.id)?.apiKey, legacyKey);
-    expect(File(markerPath()).existsSync(), isTrue);
-    final marker = File(markerPath()).readAsStringSync();
-    expect(marker, contains(connections.single.id));
-    expect(marker, isNot(contains(legacyKey)));
-    // The original value stays readable and the present choice is unchanged.
-    expect(envFile.get(serperLegacyApiKeyName), legacyKey);
-    expect(envFile.get('WEB_SEARCH_PROVIDER'), 'serper');
-    // The key never reaches a log line or a credential summary.
-    expect(logLines.join('\n'), isNot(contains(legacyKey)));
-    expect(
-      credentials.summary(connections.single.id).toMap().toString(),
-      isNot(contains(legacyKey)),
+  Future<List<String>> dispatch(
+    SerperCredentialOwner keyOwner, {
+    String preferred = 'serper',
+  }) async {
+    final calls = <String>[];
+    final client = MockClient((request) async {
+      if (request.url.host == 'google.serper.dev') {
+        String? key;
+        for (final entry in request.headers.entries) {
+          if (entry.key.toLowerCase() == 'x-api-key') key = entry.value;
+        }
+        calls.add('serper:${key ?? ''}');
+      } else {
+        calls.add('ddg');
+      }
+      return http.Response('', 500);
+    });
+    final service = WebSearchService(
+      client: client,
+      serperApiKeyResolver: () => keyOwner.effectiveKey,
+      preferredProviderResolver: () => preferred,
     );
-  });
+    await service.search('query');
+    return calls;
+  }
 
-  test('a second start makes no duplicate and a deleted connection stays gone',
-      () async {
-    await seedLegacyEnv();
-    expect(await carry().run(), SerperKeyCarryOutcome.carried);
-    final carriedId = serperInstances().single.id;
-
-    expect(await carry().run(), SerperKeyCarryOutcome.alreadyComplete);
-    expect(serperInstances(), hasLength(1));
-    expect(secrets.listIds(), [carriedId]);
-    expect(secrets.read(carriedId)?.apiKey, legacyKey);
-
-    instances.delete(carriedId);
-    await credentials.deleteSecret(carriedId);
-    expect(await carry().run(), SerperKeyCarryOutcome.alreadyComplete);
-    expect(serperInstances(), isEmpty);
-  });
-
-  test('a failed credential write keeps today\'s key path working', () async {
-    await seedLegacyEnv();
-    final refusing = _RefusingSecretStore();
-
-    final outcome = await carry(
-      store: refusing,
-      credentialService: ProviderCredentialService(repo, refusing),
-    ).run();
-
-    expect(outcome, SerperKeyCarryOutcome.failed);
-    expect(serperInstances(), isEmpty);
-    expect(File(markerPath()).existsSync(), isFalse);
-    expect(envFile.get(serperLegacyApiKeyName), legacyKey);
-    expect(
-      resolveSerperSearchApiKey(
+  Map<String, dynamic> page(SerperCredentialOwner keyOwner, {Config? config}) =>
+      ProviderPageProjection(
         repository: repo,
-        secrets: secrets,
-        config: Config(environment: const {}),
-      ),
-      legacyKey,
-    );
-    expect(logLines.join('\n'), isNot(contains(legacyKey)));
-  });
+        abilities: ProviderAbilityService(repo),
+        config:
+            config ??
+            Config(environment: const {'WEB_SEARCH_PROVIDER': 'serper'}),
+        serperOwner: keyOwner,
+      ).build();
 
-  test('a stored credential that does not read back fails the carry', () async {
-    await seedLegacyEnv();
-    final amnesiac = _AmnesiacSecretStore();
+  group('effective key table', () {
+    test('a nonempty process override is used and never copied', () async {
+      await seedLegacyEnv();
+      final config = Config(
+        environment: const {serperLegacyApiKeyName: overrideKey},
+      );
+      final keyOwner = owner(config: config);
 
-    final outcome = await carry(
-      store: amnesiac,
-      credentialService: ProviderCredentialService(repo, amnesiac),
-    ).run();
+      final outcome = await carry(ownerOverride: keyOwner).run();
 
-    expect(outcome, SerperKeyCarryOutcome.failed);
-    expect(serperInstances(), isEmpty);
-    expect(File(markerPath()).existsSync(), isFalse);
-    expect(envFile.get(serperLegacyApiKeyName), legacyKey);
-  });
+      expect(outcome, SerperKeyCarryOutcome.externallyManaged);
+      expect(serperRows(), isEmpty);
+      expect(File(markerPath()).existsSync(), isFalse);
+      final resolution = keyOwner.resolve();
+      expect(resolution.source, SerperKeySource.processOverride);
+      expect(resolution.key, overrideKey);
+      expect(await dispatch(keyOwner), ['serper:$overrideKey', 'ddg']);
+      expect(envFile.get(serperLegacyApiKeyName), legacyKey);
+      expect(logLines.join('\n'), isNot(contains(overrideKey)));
+    });
 
-  test('a rerun after a failed carry completes once the owner works', () async {
-    await seedLegacyEnv();
-    final refusing = _RefusingSecretStore();
+    test('a process override keeps precedence over a carried connection', () async {
+      await seedLegacyEnv();
+      expect(await carry().run(), SerperKeyCarryOutcome.carried);
+      final connection = serperRows().single;
+      final config = Config(
+        environment: const {serperLegacyApiKeyName: overrideKey},
+      );
+      final keyOwner = owner(config: config);
 
-    expect(
-      await carry(
+      final outcome = await carry(ownerOverride: keyOwner).run();
+
+      expect(outcome, SerperKeyCarryOutcome.alreadyComplete);
+      expect(secrets.read(connection.id)?.apiKey, legacyKey);
+      expect(keyOwner.resolve().source, SerperKeySource.processOverride);
+      expect(await dispatch(keyOwner), ['serper:$overrideKey', 'ddg']);
+      expect(page(keyOwner)['search']['has_key'], isTrue);
+    });
+
+    test('the connection stored key is used before the legacy .env key', () async {
+      await seedLegacyEnv();
+      await carry().run();
+      final connection = serperRows().single;
+      await credentials.applyApiKeyEdit(
+        connection.id,
+        action: CredentialAction.replace,
+        newApiKey: storedKey,
+      );
+      final keyOwner = owner();
+
+      final resolution = keyOwner.resolve();
+      expect(resolution.source, SerperKeySource.connection);
+      expect(resolution.key, storedKey);
+      expect(resolution.connectionId, connection.id);
+      expect(await dispatch(keyOwner), ['serper:$storedKey', 'ddg']);
+    });
+
+    test('the carried connection is hidden while pending and the legacy key stays effective', () async {
+      await seedLegacyEnv();
+      final refusing = _RefusingSecretStore(legacyKey);
+      final lockedOwner = owner(
         store: refusing,
         credentialService: ProviderCredentialService(repo, refusing),
-      ).run(),
-      SerperKeyCarryOutcome.failed,
-    );
-    expect(await carry().run(), SerperKeyCarryOutcome.carried);
-    expect(serperInstances(), hasLength(1));
-    expect(await carry().run(), SerperKeyCarryOutcome.alreadyComplete);
-    expect(serperInstances(), hasLength(1));
+      );
+
+      final outcome = await carry(ownerOverride: lockedOwner).run();
+
+      expect(outcome, SerperKeyCarryOutcome.failed);
+      final state = lockedOwner.carryState;
+      expect(state.phase, SerperCarryPhase.pending);
+      final pending = serperRows().single;
+      expect(pending.id, state.instanceId);
+      expect(lockedOwner.isHiddenCarryInstance(pending.id), isTrue);
+      expect(lockedOwner.userConnections(), isEmpty);
+      expect(lockedOwner.resolve().source, SerperKeySource.legacyEnv);
+      expect(lockedOwner.effectiveKey, legacyKey);
+      expect(await dispatch(lockedOwner), ['serper:$legacyKey', 'ddg']);
+      final projection = page(lockedOwner);
+      expect(projection['search']['has_key'], isTrue);
+      final providers = (projection['providers'] as List).cast<Map>();
+      expect(providers.where((row) => row['id'] == pending.id), isEmpty);
+    });
+
+    test('a Home without a key stays on DuckDuckGo', () async {
+      await envFile.upsert({'WEB_SEARCH_PROVIDER': 'ddg'});
+      final keyOwner = owner();
+
+      expect(await carry(ownerOverride: keyOwner).run(), SerperKeyCarryOutcome.nothingToCarry);
+      expect(serperRows(), isEmpty);
+      expect(File(markerPath()).existsSync(), isFalse);
+      expect(keyOwner.resolve().source, SerperKeySource.none);
+      expect(await dispatch(keyOwner, preferred: 'ddg'), ['ddg']);
+      expect(page(keyOwner)['search']['has_key'], isFalse);
+    });
+
+    test('after a finished carry a deleted connection leaves no key and never revives .env', () async {
+      await seedLegacyEnv();
+      expect(await carry().run(), SerperKeyCarryOutcome.carried);
+      final carriedId = serperRows().single.id;
+
+      instances.delete(carriedId);
+      await credentials.deleteSecret(carriedId);
+      final keyOwner = owner();
+
+      expect(await carry(ownerOverride: keyOwner).run(), SerperKeyCarryOutcome.alreadyComplete);
+      expect(serperRows(), isEmpty);
+      expect(keyOwner.resolve().source, SerperKeySource.none);
+      expect(keyOwner.effectiveKey, isEmpty);
+      expect(await dispatch(keyOwner), ['ddg']);
+      expect(page(keyOwner)['search']['has_key'], isFalse);
+      expect(envFile.get(serperLegacyApiKeyName), legacyKey);
+      expect(markerText(), isNot(contains(legacyKey)));
+    });
+
+    test('removing the key from the carried connection leaves no key and no legacy revival', () async {
+      await seedLegacyEnv();
+      expect(await carry().run(), SerperKeyCarryOutcome.carried);
+      final connection = serperRows().single;
+      await credentials.applyApiKeyEdit(
+        connection.id,
+        action: CredentialAction.remove,
+      );
+      instances.reconcileStatus(connection.id, credentialConfigured: false);
+      final keyOwner = owner();
+
+      expect(keyOwner.resolve().source, SerperKeySource.none);
+      expect(await dispatch(keyOwner), ['ddg']);
+      expect(page(keyOwner)['search']['has_key'], isFalse);
+      expect(envFile.get(serperLegacyApiKeyName), legacyKey);
+    });
+
+    test('a user removal retires the legacy key even when .env keeps its text', () async {
+      await seedLegacyEnv();
+      final keyOwner = owner();
+
+      await keyOwner.clearLegacyKey();
+
+      expect(keyOwner.carryState.phase, SerperCarryPhase.removed);
+      expect(keyOwner.resolve().source, SerperKeySource.none);
+      expect(await dispatch(keyOwner), ['ddg']);
+      expect(await carry(ownerOverride: keyOwner).run(), SerperKeyCarryOutcome.alreadyComplete);
+      expect(serperRows(), isEmpty);
+      expect(envFile.get(serperLegacyApiKeyName), legacyKey);
+    });
+
+    test('a keyless user connection keeps the legacy path working while the carry is not finished', () async {
+      await seedLegacyEnv();
+      final user = instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      final keyOwner = owner();
+
+      expect(await carry(ownerOverride: keyOwner).run(), SerperKeyCarryOutcome.failed);
+      expect(serperRows(), hasLength(1));
+      expect(keyOwner.carryState.phase, SerperCarryPhase.none);
+      expect(keyOwner.resolve().source, SerperKeySource.legacyEnv);
+      expect(await dispatch(keyOwner), ['serper:$legacyKey', 'ddg']);
+      expect(keyOwner.currentConnection()?.id, user.id);
+    });
+
+    test('a keyed user connection is adopted once without copying the legacy key', () async {
+      await seedLegacyEnv();
+      final user = instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      await credentials.applyApiKeyEdit(
+        user.id,
+        action: CredentialAction.replace,
+        newApiKey: storedKey,
+      );
+      final keyOwner = owner();
+
+      expect(await carry(ownerOverride: keyOwner).run(), SerperKeyCarryOutcome.alreadyComplete);
+      expect(serperRows().single.id, user.id);
+      expect(secrets.read(user.id)?.apiKey, storedKey);
+      expect(keyOwner.carryState.phase, SerperCarryPhase.done);
+      expect(keyOwner.effectiveKey, storedKey);
+    });
   });
 
-  test('an environment override is not copied into a connection', () async {
-    await seedLegacyEnv();
+  group('carry state machine', () {
+    test('stores the key once, marks done, and a second start makes no duplicate', () async {
+      await seedLegacyEnv();
 
-    final outcome = await carry(
-      config: Config(environment: const {serperLegacyApiKeyName: 'env-override-word'}),
-    ).run();
+      final outcome = await carry().run();
 
-    expect(outcome, SerperKeyCarryOutcome.externallyManaged);
-    expect(serperInstances(), isEmpty);
-    expect(File(markerPath()).existsSync(), isFalse);
-    expect(envFile.get(serperLegacyApiKeyName), legacyKey);
-  });
+      expect(outcome, SerperKeyCarryOutcome.carried);
+      final connection = serperRows().single;
+      expect(connection.status, InstanceStatus.ready);
+      expect(secrets.read(connection.id)?.apiKey, legacyKey);
+      final state = owner().carryState;
+      expect(state.phase, SerperCarryPhase.done);
+      expect(state.instanceId, connection.id);
+      expect(envFile.get(serperLegacyApiKeyName), legacyKey);
+      expect(markerText(), isNot(contains(legacyKey)));
+      expect(logLines.join('\n'), isNot(contains(legacyKey)));
+      expect(
+        credentials.summary(connection.id).toMap().toString(),
+        isNot(contains(legacyKey)),
+      );
 
-  test('a Home without a key stays on DuckDuckGo', () async {
-    await envFile.upsert({'WEB_SEARCH_PROVIDER': 'ddg'});
+      expect(await carry().run(), SerperKeyCarryOutcome.alreadyComplete);
+      expect(serperRows(), hasLength(1));
+      expect(secrets.listIds(), [connection.id]);
+    });
 
-    final outcome = await carry().run();
+    test('restart after the pending marker with no row creates the same connection id', () async {
+      await seedLegacyEnv();
+      const pendingId = 'word-like-pending-id-1';
+      await SerperCarryStateStore().write(
+        const SerperCarryState(
+          SerperCarryPhase.pending,
+          pendingId,
+          credentialRevision: 1,
+        ),
+      );
 
-    expect(outcome, SerperKeyCarryOutcome.nothingToCarry);
-    expect(serperInstances(), isEmpty);
-    expect(File(markerPath()).existsSync(), isFalse);
-    expect(
-      resolveSerperSearchApiKey(
-        repository: repo,
-        secrets: secrets,
-        config: Config(environment: const {}),
-      ),
-      isEmpty,
-    );
-  });
+      expect(await carry().run(), SerperKeyCarryOutcome.carried);
 
-  test('an existing Serper connection is never duplicated or overwritten',
-      () async {
-    await seedLegacyEnv();
-    final existing = instances.create(
-      templateId: serperSearchTemplateId,
-      displayName: 'Serper',
-      authMethod: ProviderAuthMethod.apiKey,
-    );
-    await credentials.applyApiKeyEdit(
-      existing.id,
-      action: CredentialAction.replace,
-      newApiKey: storedKey,
-    );
+      expect(serperRows().single.id, pendingId);
+      expect(secrets.read(pendingId)?.apiKey, legacyKey);
+      expect(owner().carryState.phase, SerperCarryPhase.done);
+      expect(owner().carryState.instanceId, pendingId);
+    });
 
-    final outcome = await carry().run();
+    test('restart after the row exists without a key resumes the same connection', () async {
+      await seedLegacyEnv();
+      final refusing = _RefusingSecretStore(legacyKey);
+      final lockedOwner = owner(
+        store: refusing,
+        credentialService: ProviderCredentialService(repo, refusing),
+      );
+      expect(await carry(ownerOverride: lockedOwner).run(), SerperKeyCarryOutcome.failed);
+      final pendingId = serperRows().single.id;
 
-    expect(outcome, SerperKeyCarryOutcome.alreadyComplete);
-    expect(serperInstances(), hasLength(1));
-    expect(secrets.read(existing.id)?.apiKey, storedKey);
-    expect(File(markerPath()).existsSync(), isTrue);
-  });
+      expect(await carry(ownerOverride: owner()).run(), SerperKeyCarryOutcome.carried);
 
-  test('the search key resolver prefers the connection and keeps the legacy '
-      'path as fallback', () async {
-    await seedLegacyEnv();
-    final config = Config(environment: const {});
+      expect(serperRows(), hasLength(1));
+      expect(serperRows().single.id, pendingId);
+      expect(secrets.read(pendingId)?.apiKey, legacyKey);
+      expect(serperRows().single.status, InstanceStatus.ready);
+      expect(owner().carryState.phase, SerperCarryPhase.done);
+      expect(await carry().run(), SerperKeyCarryOutcome.alreadyComplete);
+    });
 
-    expect(
-      resolveSerperSearchApiKey(
-        repository: repo,
-        secrets: secrets,
-        config: config,
-      ),
-      legacyKey,
-    );
+    test('restart after the credential write completes the same connection without a second copy', () async {
+      await seedLegacyEnv();
+      const pendingId = 'word-like-pending-id-2';
+      instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+        id: pendingId,
+      );
+      await credentials.applyApiKeyEdit(
+        pendingId,
+        action: CredentialAction.replace,
+        newApiKey: legacyKey,
+      );
+      await SerperCarryStateStore().write(
+        const SerperCarryState(
+          SerperCarryPhase.pending,
+          pendingId,
+          credentialRevision: 1,
+        ),
+      );
 
-    await carry().run();
-    final connection = serperInstances().single;
-    await credentials.applyApiKeyEdit(
-      connection.id,
-      action: CredentialAction.replace,
-      newApiKey: storedKey,
-    );
+      expect(await carry().run(), SerperKeyCarryOutcome.carried);
 
-    expect(
-      resolveSerperSearchApiKey(
-        repository: repo,
-        secrets: secrets,
-        config: config,
-      ),
-      storedKey,
-    );
-  });
+      expect(serperRows().single.id, pendingId);
+      expect(secrets.listIds(), [pendingId]);
+      expect(secrets.read(pendingId)?.apiKey, legacyKey);
+      expect(serperRows().single.status, InstanceStatus.ready);
+      expect(owner().carryState.phase, SerperCarryPhase.done);
+    });
 
-  test('carried connection answers the page projection key state', () async {
-    await seedLegacyEnv();
-    await carry().run();
-    final abilities = ProviderAbilityService(repo);
-    final page = ProviderPageProjection(
-      repository: repo,
-      abilities: abilities,
-      config: Config(environment: const {'WEB_SEARCH_PROVIDER': 'serper'}),
-    ).build();
+    test('a stored credential that does not read back keeps pending and resumes when healthy', () async {
+      await seedLegacyEnv();
+      final amnesiac = _AmnesiacSecretStore();
+      final brokenOwner = owner(
+        store: amnesiac,
+        credentialService: ProviderCredentialService(repo, amnesiac),
+      );
+      expect(await carry(ownerOverride: brokenOwner).run(), SerperKeyCarryOutcome.failed);
+      final pending = serperRows().single;
+      expect(brokenOwner.carryState.phase, SerperCarryPhase.pending);
+      expect(brokenOwner.isHiddenCarryInstance(pending.id), isTrue);
+      expect(brokenOwner.resolve().source, SerperKeySource.legacyEnv);
+      expect(await dispatch(brokenOwner), ['serper:$legacyKey', 'ddg']);
+      expect(logLines.join('\n'), isNot(contains(legacyKey)));
 
-    final search = (page['search'] as Map);
-    expect(search['provider'], 'serper');
-    expect(search['has_key'], isTrue);
-    expect(page.toString(), isNot(contains(legacyKey)));
-  });
+      final healthyOwner = owner();
+      expect(await carry(ownerOverride: healthyOwner).run(), SerperKeyCarryOutcome.carried);
+      expect(serperRows(), hasLength(1));
+      expect(serperRows().single.id, pending.id);
+      expect(secrets.read(pending.id)?.apiKey, legacyKey);
+      expect(healthyOwner.carryState.phase, SerperCarryPhase.done);
+    });
 
-  test('DuckDuckGo never falls through to Serper', () async {
-    final calls = <String>[];
-    final service = WebSearchService(
-      providers: [
-        _RecordingProvider('serper', calls),
-        _RecordingProvider('ddg', calls),
-      ],
-      preferredProviderResolver: () => 'ddg',
-    );
+    test('locked vault then unlocked resumes the same connection and never logs the refusal', () async {
+      await seedLegacyEnv();
+      final flaky = _FlakySecretStore(legacyKey);
+      final lockedOwner = owner(
+        store: flaky,
+        credentialService: ProviderCredentialService(repo, flaky),
+      );
+      expect(await carry(ownerOverride: lockedOwner).run(), SerperKeyCarryOutcome.failed);
+      final pendingId = serperRows().single.id;
+      expect(lockedOwner.resolve().source, SerperKeySource.legacyEnv);
+      expect(await dispatch(lockedOwner), ['serper:$legacyKey', 'ddg']);
+      expect(logLines.join('\n'), isNot(contains(legacyKey)));
 
-    await service.search('query');
+      flaky.locked = false;
+      expect(await carry(ownerOverride: lockedOwner).run(), SerperKeyCarryOutcome.carried);
 
-    expect(calls, ['ddg']);
-  });
+      expect(serperRows(), hasLength(1));
+      expect(serperRows().single.id, pendingId);
+      expect(flaky.read(pendingId)?.apiKey, legacyKey);
+      expect(lockedOwner.carryState.phase, SerperCarryPhase.done);
+      expect(logLines.join('\n'), isNot(contains(legacyKey)));
+    });
 
-  test('a chosen Serper still tries Serper before the free fallback',
-      () async {
-    final calls = <String>[];
-    final service = WebSearchService(
-      providers: [
-        _RecordingProvider('ddg', calls),
-        _RecordingProvider('serper', calls),
-      ],
-      preferredProviderResolver: () => 'serper',
-    );
+    test('one connection only: creating a second Serper connection is refused', () async {
+      final first = instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
 
-    await service.search('query');
+      expect(
+        () => instances.create(
+          templateId: serperSearchTemplateId,
+          displayName: 'Serper 2',
+          authMethod: ProviderAuthMethod.apiKey,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(serperRows().single.id, first.id);
+    });
 
-    expect(calls, ['serper', 'ddg']);
-  });
+    test('a user edit of the pending connection wins over the carry and is not overwritten', () async {
+      await seedLegacyEnv();
+      final refusing = _RefusingSecretStore(legacyKey);
+      final lockedOwner = owner(
+        store: refusing,
+        credentialService: ProviderCredentialService(repo, refusing),
+      );
+      expect(await carry(ownerOverride: lockedOwner).run(), SerperKeyCarryOutcome.failed);
+      final pendingId = serperRows().single.id;
+      final workingOwner = owner();
 
-  test('a keyless Serper leaves DuckDuckGo effective', () async {
-    final calls = <String>[];
-    final service = WebSearchService(
-      providers: [
-        _RecordingProvider('serper', calls, configured: false),
-        _RecordingProvider('ddg', calls),
-      ],
-      preferredProviderResolver: () => 'serper',
-    );
+      await workingOwner.setLegacyKey(replacementKey);
 
-    await service.search('query');
+      expect(serperRows().single.id, pendingId);
+      expect(secrets.read(pendingId)?.apiKey, replacementKey);
+      expect(workingOwner.carryState.phase, SerperCarryPhase.done);
+      expect(await carry(ownerOverride: workingOwner).run(), SerperKeyCarryOutcome.alreadyComplete);
+      expect(secrets.read(pendingId)?.apiKey, replacementKey);
+      expect(workingOwner.effectiveKey, replacementKey);
+    });
 
-    expect(calls, ['ddg']);
-  });
+    test('a user clearing the pending connection removes it and retires the legacy key', () async {
+      await seedLegacyEnv();
+      final refusing = _RefusingSecretStore(legacyKey);
+      final lockedOwner = owner(
+        store: refusing,
+        credentialService: ProviderCredentialService(repo, refusing),
+      );
+      expect(await carry(ownerOverride: lockedOwner).run(), SerperKeyCarryOutcome.failed);
+      final workingOwner = owner();
 
-  test('the carry marker holds no secret and the env file stays intact',
-      () async {
-    await seedLegacyEnv();
-    await carry().run();
+      await workingOwner.clearLegacyKey();
 
-    final envText = File(envFile.envPath).readAsStringSync();
-    expect(envText, contains('$serperLegacyApiKeyName=$legacyKey'));
-    expect(envText, contains('WEB_SEARCH_PROVIDER=serper'));
-    final marker = jsonDecode(File(markerPath()).readAsStringSync()) as Map;
-    expect(marker['completed'], isTrue);
-    expect(marker.values.join(' '), isNot(contains(legacyKey)));
+      expect(serperRows(), isEmpty);
+      expect(workingOwner.carryState.phase, SerperCarryPhase.removed);
+      expect(workingOwner.resolve().source, SerperKeySource.none);
+      expect(await dispatch(workingOwner), ['ddg']);
+      expect(await carry(ownerOverride: workingOwner).run(), SerperKeyCarryOutcome.alreadyComplete);
+    });
+
+    test('a credential revision change with no key after a pending carry counts as user removal', () async {
+      await seedLegacyEnv();
+      const pendingId = 'word-like-pending-id-3';
+      instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+        id: pendingId,
+      );
+      await credentials.applyApiKeyEdit(
+        pendingId,
+        action: CredentialAction.remove,
+      );
+      await SerperCarryStateStore().write(
+        const SerperCarryState(
+          SerperCarryPhase.pending,
+          pendingId,
+          credentialRevision: 1,
+        ),
+      );
+
+      expect(await carry().run(), SerperKeyCarryOutcome.alreadyComplete);
+      expect(serperRows(), isEmpty);
+      expect(owner().carryState.phase, SerperCarryPhase.removed);
+      expect(owner().resolve().source, SerperKeySource.none);
+      expect(await dispatch(owner()), ['ddg']);
+    });
+
+    test('a keyed user connection created while pending wins and the hidden draft is reclaimed', () async {
+      await seedLegacyEnv();
+      const pendingId = 'word-like-pending-id-4';
+      await SerperCarryStateStore().write(
+        const SerperCarryState(
+          SerperCarryPhase.pending,
+          pendingId,
+          credentialRevision: 1,
+        ),
+      );
+      final user = instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: 'Serper',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      await credentials.applyApiKeyEdit(
+        user.id,
+        action: CredentialAction.replace,
+        newApiKey: storedKey,
+      );
+
+      expect(await carry().run(), SerperKeyCarryOutcome.alreadyComplete);
+      expect(serperRows().single.id, user.id);
+      expect(secrets.listIds(), [user.id]);
+      expect(secrets.read(user.id)?.apiKey, storedKey);
+      expect(owner().carryState.phase, SerperCarryPhase.done);
+      expect(owner().carryState.instanceId, user.id);
+    });
+
+    test('the legacy settings key calls act on the single connection and keep no .env copy', () async {
+      final keyOwner = owner();
+
+      await keyOwner.setLegacyKey(freshKey);
+      final created = serperRows().single;
+      expect(secrets.read(created.id)?.apiKey, freshKey);
+      expect(await dispatch(keyOwner), ['serper:$freshKey', 'ddg']);
+
+      await keyOwner.setLegacyKey(replacementKey);
+      expect(serperRows(), hasLength(1));
+      expect(serperRows().single.id, created.id);
+      expect(secrets.read(created.id)?.apiKey, replacementKey);
+      expect(await dispatch(keyOwner), ['serper:$replacementKey', 'ddg']);
+      expect(keyOwner.carryState.phase, SerperCarryPhase.done);
+      expect(envFile.get(serperLegacyApiKeyName), isEmpty);
+
+      await keyOwner.clearLegacyKey();
+      expect(serperRows(), hasLength(1));
+      expect(keyOwner.carryState.phase, SerperCarryPhase.removed);
+      expect(await dispatch(keyOwner), ['ddg']);
+    });
+
+    test('a startup carry error logs only its type, never the error content', () async {
+      final keyOwner = owner();
+      final logger = Logger('SerperCarryStartupTest');
+      final messages = <String>[];
+      final subscription = logger.onRecord.listen((record) {
+        messages.add('${record.message} ${record.error ?? ''} ${record.stackTrace ?? ''}');
+      });
+      addTearDown(subscription.cancel);
+
+      await daemon_entry.runSerperKeyCarrySafely(
+        logger: logger,
+        service: _ThrowingCarry(keyOwner, legacyKey),
+        vaultReady: Future<void>.value(),
+      );
+
+      expect(messages, isNotEmpty);
+      expect(messages.join('\n'), isNot(contains(legacyKey)));
+      expect(messages.join('\n'), contains('StateError'));
+    });
   });
 }

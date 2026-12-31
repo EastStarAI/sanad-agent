@@ -405,17 +405,22 @@ void setupDI() {
       getIt<SecretStore>(),
     ),
   );
-  // Plan 746d: the one-time carry of the legacy `.env` Serper key into a
-  // Serper connection through the secret owner.
-  getIt.registerLazySingleton<SerperKeyCarryService>(
-    () => SerperKeyCarryService(
+  // Plan 746d: the one owner answering "which Serper key is in use" for
+  // dispatch, the provider page, the legacy settings call and the carry.
+  getIt.registerLazySingleton<SerperCredentialOwner>(
+    () => SerperCredentialOwner(
       config: getIt<Config>(),
       envFile: getIt<EnvFileService>(),
       repository: getIt<ProviderInstanceRepository>(),
+      secrets: getIt<SecretStore>(),
       instances: getIt<ProviderInstanceService>(),
       credentials: getIt<ProviderCredentialService>(),
-      secrets: getIt<SecretStore>(),
     ),
+  );
+  // Plan 746d: the one-time carry of the legacy `.env` Serper key into a
+  // Serper connection through the secret owner.
+  getIt.registerLazySingleton<SerperKeyCarryService>(
+    () => SerperKeyCarryService(owner: getIt<SerperCredentialOwner>()),
   );
   // Plan 29: instance CRUD + name suggestion + draft/ready lifecycle.
   getIt.registerLazySingleton<ProviderInstanceService>(
@@ -604,6 +609,7 @@ void setupDI() {
       envFileService: getIt<EnvFileService>(),
       runtimeRecovery: getIt<RuntimeRecoveryService>(),
       dictation: getIt<DictationService>(),
+      serperOwner: getIt<SerperCredentialOwner>(),
     ),
   );
 
@@ -912,13 +918,8 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebSearchService>(
     () => WebSearchService(
-      // Plan 746d: a Serper connection's stored credential wins; a Home with
-      // no connection keeps today's `.env` path.
-      serperApiKeyResolver: () => resolveSerperSearchApiKey(
-        repository: getIt<ProviderInstanceRepository>(),
-        secrets: getIt<SecretStore>(),
-        config: getIt<Config>(),
-      ),
+      // Plan 746d: dispatch asks the one Serper key owner.
+      serperApiKeyResolver: () => getIt<SerperCredentialOwner>().effectiveKey,
       preferredProviderResolver: () => getIt<Config>().webSearchProvider,
     ),
   );

@@ -31,6 +31,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.da
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/provider_command_handler.dart';
@@ -70,6 +71,7 @@ class ProviderHandlerHarness {
   late EnvFileService env;
   late ProviderInstanceService instances;
   late ProviderCredentialService credentials;
+  late SerperCredentialOwner serperOwner;
   late ProviderCommandHandler handler;
   late RecordingRuntimeService runtime;
   late Config config;
@@ -94,6 +96,14 @@ class ProviderHandlerHarness {
     credentials = ProviderCredentialService(repo, secrets);
     instances = ProviderInstanceService(repo);
     config = Config();
+    serperOwner = SerperCredentialOwner(
+      config: config,
+      envFile: env,
+      repository: repo,
+      secrets: secrets,
+      instances: instances,
+      credentials: credentials,
+    );
     runtime = RecordingRuntimeService(config, repo);
 
     final authSession = ProviderAuthSessionService(
@@ -129,6 +139,7 @@ class ProviderHandlerHarness {
       state: ProviderStateService(env, credStore),
       config: config,
       agentRuntime: runtime,
+      serperOwner: serperOwner,
       bridge: SanadProtocolBridge(),
     );
   }

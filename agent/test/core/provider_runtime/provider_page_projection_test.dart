@@ -4,15 +4,20 @@ import 'dart:io';
 
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_capability_settings_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_page_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:test/test.dart';
+
+import '../../support/memory_provider_secret_store.dart';
 
 class _CountingRepository extends ProviderInstanceRepository {
   _CountingRepository(super.db) : super.fromDatabase();
@@ -110,11 +115,13 @@ void main() {
   ProviderPageProjection projection({
     Config? config,
     Map<String, dynamic>? dictation,
+    SerperCredentialOwner? serperOwner,
   }) => ProviderPageProjection(
     repository: repo,
     abilities: abilities,
     config: config,
     dictationSnapshot: dictation,
+    serperOwner: serperOwner,
   );
 
   test(
@@ -209,7 +216,7 @@ void main() {
 
   test(
     'a ready Serper connection reports the search key without a legacy key',
-    () {
+    () async {
       final home = Directory.systemTemp.createTempSync('sanad-projection-');
       setSanadHomeOverride(home.path);
       addTearDown(() {
@@ -222,8 +229,24 @@ void main() {
         templateId: 'serper',
         name: 'Serper',
       );
+      final secrets = MemoryProviderSecretStore();
+      final credentials = ProviderCredentialService(repo, secrets);
+      await credentials.applyApiKeyEdit(
+        serper.id,
+        action: CredentialAction.replace,
+        newApiKey: 'word-like-page-key',
+      );
+      final serperOwner = SerperCredentialOwner(
+        config: Config(environment: const {}),
+        envFile: EnvFileService(),
+        repository: repo,
+        secrets: secrets,
+        instances: instances,
+        credentials: credentials,
+      );
       final page = projection(
         config: Config(environment: const {'WEB_SEARCH_PROVIDER': 'serper'}),
+        serperOwner: serperOwner,
       ).build();
 
       final search = (page['tasks'] as List).cast<Map>().firstWhere(

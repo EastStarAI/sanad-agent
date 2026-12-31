@@ -322,13 +322,10 @@ Future<void> runSerperKeyCarrySafely({
     }
     final carry = service ?? getIt<SerperKeyCarryService>();
     await carry.run();
-  } catch (error, stack) {
-    log.warning(
-      'Serper key carry did not run; the existing search key path stays in '
-      'use.',
-      error,
-      stack,
-    );
+  } on Object catch (error) {
+    // Never log the error object's content: a refusal can carry a secret.
+    log.warning('Serper key carry did not run (${error.runtimeType}); the '
+        'existing search key path stays in use.');
   }
 }
 

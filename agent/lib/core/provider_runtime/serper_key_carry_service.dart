@@ -1,25 +1,17 @@
-import 'dart:convert';
-
 import 'package:logging/logging.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../engine/adapters/provider_registry.dart';
-import '../config.dart';
-import '../sanad_home/sanad_home_bootstrap.dart';
-import 'env_file_service.dart';
-import 'provider_credential_service.dart';
 import 'provider_instance.dart';
-import 'provider_instance_repository.dart';
-import 'provider_instance_service.dart';
 import 'provider_protocol_constants.dart';
-import 'secret_store.dart';
 import 'serper_search_key.dart';
 
 /// What one carry attempt did.
 enum SerperKeyCarryOutcome {
-  /// The legacy key was stored into a new, verified Serper connection.
+  /// The legacy key now lives in the one Serper connection, verified.
   carried,
 
-  /// The carry was already complete, or a verified connection already exists.
+  /// The carry was already finished, or a keyed connection already owns it.
   alreadyComplete,
 
   /// The Home has no legacy key, so the keyless default stays in effect.
@@ -28,154 +20,260 @@ enum SerperKeyCarryOutcome {
   /// A nonempty process environment override owns the key; nothing is copied.
   externallyManaged,
 
-  /// The carry failed; the legacy `.env` path stays in use and the next start
-  /// retries.
+  /// The carry failed; the previous key path stays in effect and a later
+  /// start resumes the same pending connection.
   failed,
 }
 
 /// Plan 746d G1: moves the existing `.env` `SERPER_API_KEY` once into a Serper
 /// provider connection whose credential lives in the secret owner.
 ///
-/// The legacy value is read where it lives today and stays readable so an
-/// older Agent and a downgrade keep working. The stored credential is read
-/// back before the carry is marked complete; a failed carry removes the
-/// partial connection so today's search path keeps working and nothing is
-/// lost. A completed carry writes no secret to the marker.
+/// The carry has a durable state (`none`, `pending` with the connection id,
+/// `done`, `removed`). A restart at any boundary resumes the same connection
+/// and never creates a second one; the pending connection is hidden from the
+/// user and never taken for theirs. The stored credential is read back before
+/// the carry is marked done, the legacy `.env` value stays for an older Agent,
+/// and a failed carry keeps the previous key path working.
 class SerperKeyCarryService {
-  SerperKeyCarryService({
-    required Config config,
-    required EnvFileService envFile,
-    required ProviderInstanceRepository repository,
-    required ProviderInstanceService instances,
-    required ProviderCredentialService credentials,
-    required SecretStore secrets,
-  }) : _config = config,
-       _envFile = envFile,
-       _repository = repository,
-       _instances = instances,
-       _credentials = credentials,
-       _secrets = secrets;
+  SerperKeyCarryService({required SerperCredentialOwner owner}) : _owner = owner;
 
-  /// Home marker recording that the one-time carry completed.
-  static const String markerFileName = 'serper_key_carry.json';
+  /// Home marker recording the durable carry state (never a secret).
+  static const String markerFileName = SerperCarryStateStore.markerFileName;
 
   final _logger = Logger('SerperKeyCarry');
-  final Config _config;
-  final EnvFileService _envFile;
-  final ProviderInstanceRepository _repository;
-  final ProviderInstanceService _instances;
-  final ProviderCredentialService _credentials;
-  final SecretStore _secrets;
+  final SerperCredentialOwner _owner;
 
   Future<SerperKeyCarryOutcome> run() async {
     try {
-      if (_markerComplete()) return SerperKeyCarryOutcome.alreadyComplete;
-      if (_config.isProcessManaged(serperLegacyApiKeyName)) {
-        return SerperKeyCarryOutcome.externallyManaged;
-      }
-      final legacyKey = _envFile.get(serperLegacyApiKeyName).trim();
-      if (legacyKey.isEmpty) return SerperKeyCarryOutcome.nothingToCarry;
-
-      final existing = _serperConnections();
-      if (existing.isNotEmpty) {
-        if (_hasStoredCredential(existing)) {
-          await _markComplete(existing.first.id);
-          return SerperKeyCarryOutcome.alreadyComplete;
-        }
-        _logger.warning(
-          'Serper key carry skipped: a Serper connection exists without a '
-          'stored credential; the existing search key path stays in use.',
-        );
-        return SerperKeyCarryOutcome.failed;
-      }
-
-      final profile = ProviderRegistry.findByNameOrAlias(
-        serperSearchTemplateId,
-      );
-      if (profile == null) {
-        throw StateError('The Serper template is not registered.');
-      }
-
-      ProviderInstance? created;
-      try {
-        created = _instances.create(
-          templateId: serperSearchTemplateId,
-          displayName: _instances.suggestName(profile),
-          authMethod: ProviderAuthMethod.apiKey,
-        );
-        await _credentials.applyApiKeyEdit(
-          created.id,
-          action: CredentialAction.replace,
-          newApiKey: legacyKey,
-        );
-        final stored = _secrets.read(created.id)?.apiKey?.trim() ?? '';
-        if (stored != legacyKey) {
-          throw StateError('The stored Serper credential did not read back.');
-        }
-        _instances.applyConnectionOutcome(
-          created.id,
-          null,
-          credentialConfigured: true,
-        );
-      } catch (error) {
-        await _rollback(created?.id);
-        _logger.warning(
-          'Serper key carry failed (${error.runtimeType}); the existing '
-          'search key path stays in use.',
-        );
-        return SerperKeyCarryOutcome.failed;
-      }
-
-      await _markComplete(created.id);
-      _logger.info('Carried the Serper key into a Serper connection.');
-      return SerperKeyCarryOutcome.carried;
-    } catch (error) {
-      _logger.warning(
-        'Serper key carry failed (${error.runtimeType}); the existing search '
-        'key path stays in use.',
-      );
+      return await _run();
+    } on Object catch (error) {
+      _logFailure('Serper key carry failed', error);
       return SerperKeyCarryOutcome.failed;
     }
   }
 
-  List<ProviderInstance> _serperConnections() => _repository
-      .findAll()
-      .where((instance) => instance.templateId == serperSearchTemplateId)
-      .toList(growable: false);
-
-  bool _hasStoredCredential(List<ProviderInstance> connections) {
-    for (final connection in connections) {
-      final key = _secrets.read(connection.id)?.apiKey?.trim() ?? '';
-      if (key.isNotEmpty) return true;
+  Future<SerperKeyCarryOutcome> _run() async {
+    final state = _owner.carryState;
+    if (state.phase == SerperCarryPhase.done ||
+        state.phase == SerperCarryPhase.removed) {
+      return SerperKeyCarryOutcome.alreadyComplete;
     }
-    return false;
-  }
-
-  bool _markerComplete() {
-    try {
-      return SanadHomeBootstrap.exists(markerFileName);
-    } on Object {
-      return false;
+    if (_owner.config.isProcessManaged(serperLegacyApiKeyName)) {
+      return SerperKeyCarryOutcome.externallyManaged;
     }
-  }
+    final userConnections = _owner.userConnections(state);
+    if (state.phase == SerperCarryPhase.pending) {
+      final pendingId = state.instanceId!;
+      if (userConnections.isNotEmpty) {
+        // An edit by the user wins over the carry: their connection stays and
+        // the hidden draft is reclaimed.
+        await _abandonPending(pendingId);
+        final keyed = _firstKeyed(userConnections);
+        if (keyed != null) {
+          await _owner.stateStore.write(
+            SerperCarryState(SerperCarryPhase.done, keyed.id),
+          );
+          return SerperKeyCarryOutcome.alreadyComplete;
+        }
+        await _owner.stateStore.write(const SerperCarryState.none());
+        _logger.warning(
+          'Serper key carry skipped: the user connection has no stored key; '
+          'the existing search key path stays in use.',
+        );
+        return SerperKeyCarryOutcome.failed;
+      }
+      return _resumePending(state);
+    }
 
-  Future<void> _markComplete(String instanceId) =>
-      SanadHomeBootstrap.writeConfig(
-        markerFileName,
-        jsonEncode({'completed': true, 'instance_id': instanceId}),
+    // State none: never finished, or a previous attempt left no marker.
+    if (userConnections.isNotEmpty) {
+      final keyed = _firstKeyed(userConnections);
+      if (keyed != null) {
+        await _owner.stateStore.write(
+          SerperCarryState(SerperCarryPhase.done, keyed.id),
+        );
+        return SerperKeyCarryOutcome.alreadyComplete;
+      }
+      _logger.warning(
+        'Serper key carry skipped: an existing Serper connection has no '
+        'stored key; the existing search key path stays in use.',
       );
+      return SerperKeyCarryOutcome.failed;
+    }
+    final legacyKey = _owner.envFile.get(serperLegacyApiKeyName).trim();
+    if (legacyKey.isEmpty) {
+      return SerperKeyCarryOutcome.nothingToCarry;
+    }
+    return _startCarry(legacyKey);
+  }
 
-  Future<void> _rollback(String? instanceId) async {
-    if (instanceId == null) return;
+  Future<SerperKeyCarryOutcome> _startCarry(String legacyKey) async {
+    final owner = _owner;
+    final id = const Uuid().v4();
     try {
-      await _secrets.remove(instanceId);
-    } on Object {
-      // A removal failure must not hide the original carry failure.
+      await owner.stateStore.write(
+        SerperCarryState(
+          SerperCarryPhase.pending,
+          id,
+          credentialRevision: 1,
+        ),
+      );
+    } on Object catch (error) {
+      _logFailure('Serper key carry state could not be written', error);
+      return SerperKeyCarryOutcome.failed;
     }
     try {
-      _instances.delete(instanceId);
-    } on Object {
-      // The next start sees the partial row and never stores a second copy.
+      owner.instances.create(
+        templateId: serperSearchTemplateId,
+        displayName: _suggestName(),
+        authMethod: ProviderAuthMethod.apiKey,
+        id: id,
+      );
+    } on Object catch (error) {
+      _logFailure('Serper key carry connection could not be created', error);
+      return SerperKeyCarryOutcome.failed;
     }
+    return _writeKeyForPending(
+      id: id,
+      legacyKey: legacyKey,
+      baselineRevision: 1,
+    );
+  }
+
+  Future<SerperKeyCarryOutcome> _resumePending(SerperCarryState state) async {
+    final owner = _owner;
+    final id = state.instanceId!;
+    var row = owner.repository.findById(id);
+    if (row == null) {
+      try {
+        row = owner.instances.create(
+          templateId: serperSearchTemplateId,
+          displayName: _suggestName(),
+          authMethod: ProviderAuthMethod.apiKey,
+          id: id,
+        );
+      } on Object catch (error) {
+        _logFailure(
+          'Serper key carry pending connection could not be restored',
+          error,
+        );
+        return SerperKeyCarryOutcome.failed;
+      }
+    }
+    final stored = owner.secrets.read(id)?.apiKey?.trim() ?? '';
+    if (stored.isNotEmpty) {
+      // The credential was already stored before the interruption; finish the
+      // same connection without writing a second copy.
+      owner.instances.applyConnectionOutcome(
+        id,
+        null,
+        credentialConfigured: true,
+      );
+      await owner.stateStore.write(SerperCarryState(SerperCarryPhase.done, id));
+      _logger.info('Completed the pending Serper key carry.');
+      return SerperKeyCarryOutcome.carried;
+    }
+    final baseline = state.credentialRevision ?? row.credentialRevision;
+    if (row.credentialRevision != baseline) {
+      // The user edited the connection's credential while the carry waited:
+      // their edit wins and the legacy key is never read again.
+      await _abandonPending(id);
+      await owner.stateStore.write(
+        const SerperCarryState(SerperCarryPhase.removed, null),
+      );
+      return SerperKeyCarryOutcome.alreadyComplete;
+    }
+    final legacyKey = owner.envFile.get(serperLegacyApiKeyName).trim();
+    if (legacyKey.isEmpty) {
+      await _abandonPending(id);
+      await owner.stateStore.write(const SerperCarryState.none());
+      return SerperKeyCarryOutcome.nothingToCarry;
+    }
+    return _writeKeyForPending(
+      id: id,
+      legacyKey: legacyKey,
+      baselineRevision: baseline,
+    );
+  }
+
+  Future<SerperKeyCarryOutcome> _writeKeyForPending({
+    required String id,
+    required String legacyKey,
+    required int baselineRevision,
+  }) async {
+    final owner = _owner;
+    try {
+      await owner.credentials.applyApiKeyEdit(
+        id,
+        action: CredentialAction.replace,
+        newApiKey: legacyKey,
+      );
+      // Remember our own revision bump before verifying the read-back, so a
+      // restart never mistakes this carry write for a user edit.
+      final afterWrite = owner.repository.findById(id)?.credentialRevision;
+      if (afterWrite != null && afterWrite != baselineRevision) {
+        try {
+          await owner.stateStore.write(
+            SerperCarryState(
+              SerperCarryPhase.pending,
+              id,
+              credentialRevision: afterWrite,
+            ),
+          );
+        } on Object catch (error) {
+          _logFailure('Serper key carry state could not be updated', error);
+        }
+      }
+      final stored = owner.secrets.read(id)?.apiKey?.trim() ?? '';
+      if (stored != legacyKey) {
+        throw StateError('The stored Serper credential did not read back.');
+      }
+      owner.instances.applyConnectionOutcome(
+        id,
+        null,
+        credentialConfigured: true,
+      );
+    } on Object catch (error) {
+      _logFailure('Serper key carry credential write failed', error);
+      return SerperKeyCarryOutcome.failed;
+    }
+    await owner.stateStore.write(SerperCarryState(SerperCarryPhase.done, id));
+    _logger.info('Carried the Serper key into a Serper connection.');
+    return SerperKeyCarryOutcome.carried;
+  }
+
+  ProviderInstance? _firstKeyed(List<ProviderInstance> connections) {
+    for (final connection in connections) {
+      final key = _owner.secrets.read(connection.id)?.apiKey?.trim() ?? '';
+      if (key.isNotEmpty) return connection;
+    }
+    return null;
+  }
+
+  String _suggestName() {
+    final profile = ProviderRegistry.findByNameOrAlias(serperSearchTemplateId);
+    if (profile == null) {
+      throw StateError('The Serper template is not registered.');
+    }
+    return _owner.instances.suggestName(profile);
+  }
+
+  Future<void> _abandonPending(String id) async {
+    try {
+      await _owner.credentials.deleteSecret(id);
+    } on Object catch (error) {
+      _logFailure('Serper key carry secret could not be removed', error);
+    }
+    try {
+      _owner.instances.delete(id);
+    } on Object catch (error) {
+      _logFailure('Serper key carry draft could not be removed', error);
+    }
+  }
+
+  /// Errors are logged by type only: an error object can carry secret text.
+  void _logFailure(String message, Object error) {
+    _logger.warning('$message (${error.runtimeType}); the previous search key '
+        'path stays in use.');
   }
 }

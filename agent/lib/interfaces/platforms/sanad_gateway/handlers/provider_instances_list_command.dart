@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_page_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 import '../sanad_protocol_bridge.dart';
@@ -29,12 +30,14 @@ class ProviderInstancesListCommandHandler {
     })
     projectInstance,
     Config? config,
+    SerperCredentialOwner? serperOwner,
   }) : _instances = instances,
        _repository = repository,
        _abilities = abilities,
        _bridge = bridge,
        _projectInstance = projectInstance,
-       _config = config;
+       _config = config,
+       _serperOwner = serperOwner;
 
   final ProviderInstanceService _instances;
   final ProviderInstanceRepository _repository;
@@ -47,9 +50,20 @@ class ProviderInstancesListCommandHandler {
   _projectInstance;
   final Config? _config;
 
+  /// Plan 746d: hides the hidden pending carry connection and answers the
+  /// page's search key state through the one Serper key owner.
+  final SerperCredentialOwner? _serperOwner;
+
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
-    final instances = _instances.findAll();
+    final allInstances = _instances.findAll();
+    final instances = _serperOwner == null
+        ? allInstances
+        : allInstances
+              .where(
+                (instance) => !_serperOwner.isHiddenCarryInstance(instance.id),
+              )
+              .toList(growable: false);
     if (event.payload[kProviderInstancesListIncludePageField] != true) {
       return _envelope({
         'request_id': requestId,
@@ -86,6 +100,7 @@ class ProviderInstancesListCommandHandler {
       instances: instances,
       abilityStates: statesById,
       accountIdentities: accountIdentities,
+      serperOwner: _serperOwner,
     ).build();
     return _envelope({
       'request_id': requestId,
