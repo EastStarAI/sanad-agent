@@ -28,7 +28,10 @@ enum DictationCommand {
   /// never stop a download, and this is the only command that does.
   cancelInstall,
   select,
-  prepareRuntime;
+  prepareRuntime,
+
+  /// Deletes one installed catalog model that the device is not using.
+  deleteModel;
 
   static DictationCommand? parse(String? name) {
     for (final command in DictationCommand.values) {

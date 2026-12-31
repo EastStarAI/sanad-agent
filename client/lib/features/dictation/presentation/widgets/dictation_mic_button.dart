@@ -38,6 +38,7 @@ class DictationMicButton extends StatefulWidget {
     this.focusNode,
     this.dimTextColor,
     this.sessionLimit = const Duration(minutes: 5),
+    this.recordingLook = true,
   });
 
   final SlashCommandTextController chatController;
@@ -48,6 +49,10 @@ class DictationMicButton extends StatefulWidget {
   final FocusNode? focusNode;
   final Color? dimTextColor;
   final Duration sessionLimit;
+
+  /// False for the first half of the visual mode change: the state already
+  /// records, while the row still shows the mic before the red Stop swap.
+  final bool recordingLook;
 
   @override
   State<DictationMicButton> createState() => _DictationMicButtonState();
@@ -326,7 +331,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         final isBusy = state.status == DictationStatus.finalizing;
         final notReady = !state.model.isReady || state.model.blockedReason != null;
         final heldByPeer = !isActive && state.model.busy;
-        if (state.isRecording) {
+        if (state.isRecording && widget.recordingLook) {
           // The session control IS the product's stop control: the same widget
           // the conversation composer uses to stop a reply, so the two cannot
           // drift apart. Capture opens at the press, so it is a Stop at once;
@@ -339,19 +344,21 @@ class _DictationMicButtonState extends State<DictationMicButton> {
             onLongPress: widget.device == null ? null : () => _openSheet(state),
           );
         }
-        final color = isActive
-            ? Theme.of(context).colorScheme.error
+        final scheme = Theme.of(context).colorScheme;
+        final errorLook = isActive && widget.recordingLook;
+        final color = errorLook
+            ? scheme.error
             : notReady
-            ? Theme.of(context).colorScheme.onSurfaceVariant
-            : Theme.of(context).colorScheme.primary;
+            ? scheme.onSurfaceVariant
+            : scheme.primary;
+        final iconColor = errorLook ? color : Color.lerp(color, scheme.onSurface, 0.5)!;
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              // Same footprint as the send button; the composer row keeps one
-              // rhythm and the icon stays 20 px inside it.
-              width: 32,
-              height: 32,
+              // 36 pt circle matching the send control (design `mic()`).
+              width: 36,
+              height: 36,
               child: Tooltip(
                 // Two lines on purpose: the actions differ, and one long line
                 // reads as a sentence the user has to parse instead of a hint.
@@ -369,11 +376,12 @@ class _DictationMicButtonState extends State<DictationMicButton> {
                   key: const Key('dictation_mic_btn'),
                   onPressed: widget.device == null ? null : () => _onPressed(state),
                   onLongPress: widget.device == null ? null : () => _openSheet(state),
+                  constraints: const BoxConstraints.tightFor(width: 36, height: 36),
                   style: IconButton.styleFrom(
-                    backgroundColor: isActive ? color.withValues(alpha: 0.12) : color.withValues(alpha: 0.08),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    backgroundColor: errorLook
+                        ? color.withValues(alpha: 0.12)
+                        : color.withValues(alpha: 0.15),
+                    shape: const CircleBorder(),
                     padding: EdgeInsets.zero,
                   ),
                   icon: isBusy
@@ -384,8 +392,8 @@ class _DictationMicButtonState extends State<DictationMicButton> {
                         )
                       : Icon(
                           Symbols.mic,
-                          size: 18,
-                          color: widget.dimTextColor ?? color,
+                          size: 20,
+                          color: iconColor,
                         ),
                 ),
               ),

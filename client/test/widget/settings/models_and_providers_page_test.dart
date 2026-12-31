@@ -2,17 +2,31 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_form_view.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instances_list_view.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_picker_view.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../helpers/pump_app.dart';
 import 'support/models_page_fixtures.dart';
+
+Map<String, dynamic> _sttStatus() => {
+  'event': 'stt_status',
+  'selected': 'whisper-ar',
+  'models': [
+    {
+      'id': 'whisper-ar',
+      'name': 'Whisper Arabic',
+      'hosted': true,
+      'installed': true,
+      'size_bytes': 874000000,
+    },
+  ],
+};
 
 void main() {
   AppLocalizations l10nOf(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProvidersPage)))!;
@@ -125,9 +139,14 @@ void main() {
 
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    dictation.transport.controller.add(_sttStatus());
     await tester.pump();
-    expect(find.byType(DictationModelSheet), findsOneWidget);
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
   });
 
   testWidgets('decisions row appears only when used and never has an action', (
@@ -311,14 +330,10 @@ void main() {
     ]);
   });
 
-  testWidgets('search row shows today provider and Change hands off', (
+  testWidgets('search row shows today provider and Change opens search sheet', (
     tester,
   ) async {
-    var opened = 0;
-    await pumpModelsPage(
-      tester,
-      onOpenWebSearch: () => opened++,
-    );
+    await pumpModelsPage(tester);
     final l10n = l10nOf(tester);
     expect(
       tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('search'))).data,
@@ -326,7 +341,13 @@ void main() {
     );
     await tester.tap(find.byKey(ModelsPageKeys.taskAction('search')));
     await tester.pump();
-    expect(opened, 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.searchOptionSerper), findsOneWidget);
+    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
 
     for (final hasKey in [true, false]) {
       await pumpModelsPage(
@@ -353,35 +374,75 @@ void main() {
     expect(find.byKey(ModelsPageKeys.taskAction('search')), findsNothing);
   });
 
-  testWidgets('transcription Change and Sanad Models open the dictation sheet', (
+  testWidgets('transcription Change and Sanad Models open their new sheets', (
     tester,
   ) async {
     final dictation = modelsDictation();
     await pumpModelsPage(tester, dictation: dictation.cubit);
     await tester.tap(find.byKey(ModelsPageKeys.taskAction('transcription')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+    dictation.transport.controller.add(_sttStatus());
     await tester.pump();
-    expect(find.byType(DictationModelSheet), findsOneWidget);
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    dictation.transport.controller.add(_sttStatus());
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
   });
 
-  testWidgets('chat Change opens instances list; Add opens picker; Manage opens editor', (
+  testWidgets('chat Change opens the chat sheet; Add opens picker; Manage opens editor', (
     tester,
   ) async {
     final setup = FakeProviderSetup(
       templates: providerTemplates(),
       instances: instanceJsons(),
+      snapshot: ModelCacheSnapshotDto.fromJson(const {
+        'instances': [
+          {
+            'id': 'go',
+            'display_name': 'OpenCode Go',
+            'status': 'ready',
+            'is_default': true,
+            'cache_status': 'fetched',
+            'models': [
+              {'id': 'kimi-k2.7-code'},
+              {'id': 'glm-5'},
+            ],
+          },
+          {
+            'id': 'ollama',
+            'display_name': 'Ollama',
+            'status': 'ready',
+            'cache_status': 'fetched',
+            'models': [
+              {'id': 'llama3'},
+            ],
+          },
+        ],
+        'recent': [],
+      }),
     );
     await pumpModelsPage(tester, setup: setup);
     await tester.tap(find.byKey(ModelsPageKeys.taskAction('chat')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
-    expect(find.byKey(const Key('models_provider_flow_dialog')), findsOneWidget);
-    expect(find.byType(ProviderInstancesListView), findsOneWidget);
-    await tester.tap(find.byKey(const Key('models_provider_flow_close')));
-    await tester.pump();
-    await tester.pump();
-    expect(find.byKey(const Key('models_provider_flow_dialog')), findsNothing);
 
     await tester.tap(find.byKey(ModelsPageKeys.addProvider));
     await tester.pump();
@@ -390,7 +451,9 @@ void main() {
     expect(find.byKey(const Key('provider_card_item_opencode-go')), findsOneWidget);
   });
 
-  testWidgets('Manage opens the existing editor for that instance', (tester) async {
+  testWidgets('Manage opens the provider manage page for that instance', (
+    tester,
+  ) async {
     final setup = FakeProviderSetup(
       templates: providerTemplates(),
       instances: instanceJsons(),
@@ -399,24 +462,28 @@ void main() {
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
     await tester.pump();
     await tester.pump();
-    expect(find.byType(ProviderInstanceFormView), findsOneWidget);
-    expect(find.byKey(const Key('models_provider_flow_dialog')), findsOneWidget);
+    expect(find.byType(ProviderManagePage), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsWidgets);
   });
 
-  testWidgets('Choose opens the picker when no instances exist', (tester) async {
-    final setup = FakeProviderSetup(
-      templates: providerTemplates(),
-      instances: const [],
-    );
+  testWidgets('Choose opens the chat sheet and names the empty state', (
+    tester,
+  ) async {
+    final page = pageJson(chatChosen: false);
+    page['providers'] = [];
     await pumpModelsPage(
       tester,
-      payload: modelsPayload(page: pageJson(chatChosen: false)),
-      setup: setup,
+      payload: modelsPayload(page: page),
+      setup: FakeProviderSetup(templates: providerTemplates(), instances: const []),
     );
     await tester.tap(find.byKey(ModelsPageKeys.taskAction('chat')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.noProviders), findsOneWidget);
+    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
-    expect(find.byType(ProviderPickerView), findsOneWidget);
   });
 
   testWidgets('auto failover switch is preserved and writes only when toggled', (

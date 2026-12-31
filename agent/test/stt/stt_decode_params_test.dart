@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:sanad_agent/infrastructure/stt/stt_decode_params.dart';
 import 'package:test/test.dart';
 
@@ -87,6 +89,29 @@ void main() {
         );
         previous = window;
       }
+    });
+  });
+
+  group('decode buffer geometry', () {
+    test('the encoder floor is expressed in samples for the segmenter guard', () {
+      expect(
+        kWhisperAudioCtxFloorSamples,
+        kWhisperAudioCtxFloor * kWhisperSamplesPerFrame,
+      );
+      expect(kWhisperAudioCtxFloorSamples, 143360);
+    });
+
+    test('the 0.5 s tail pad survives on every decoded group', () {
+      final source = Float32List.fromList([0.25, -0.5, 0.75]);
+      final padded = paddedForDecode(source);
+      expect(kWhisperTailPadSamples, 8000);
+      expect(padded.length, source.length + 8000);
+      expect(padded.sublist(0, source.length), source);
+      for (var i = source.length; i < padded.length; i++) {
+        expect(padded[i], 0.0);
+      }
+      // The caller's segment is not mutated by padding.
+      expect(source, [0.25, -0.5, 0.75]);
     });
   });
 }

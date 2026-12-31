@@ -240,6 +240,8 @@ void main() {
     });
     await tester.pump();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
   }
 
   Future<void> emit(WidgetTester tester, Map<String, dynamic> event) async {
@@ -259,6 +261,8 @@ void main() {
       );
       await tester.pump();
     }
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
   }
 
   /// The daemon drains only after it has received the stop command, so every

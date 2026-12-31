@@ -9,16 +9,25 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 
-/// Hosts the status bar above the composer: visible for activity, a waiting
-/// entry, or more than one drafted attachment, whose count it reads from the
-/// input cubit.
-class ComposerStatusBarHost extends StatelessWidget {
-  const ComposerStatusBarHost({
+/// Whether the status strip is shown for the current session state.
+bool composerStatusBarVisible({
+  required bool activityEligible,
+  required Widget? waitingIndicator,
+  required int attachmentCount,
+}) => activityEligible || waitingIndicator != null || attachmentCount > 1;
+
+/// One owner for the status bar and composer dock.
+///
+/// While the bar is shown the composer squares its top corners and the bar
+/// spans the same frame, so both read as one continuous outline (`b4`).
+class ComposerDock extends StatelessWidget {
+  const ComposerDock({
     super.key,
     required this.clock,
     required this.messages,
     required this.activityEligible,
     required this.executionSnapshot,
+    required this.composerBuilder,
     this.waitingIndicator,
     this.waitingCount,
     this.showComposerBlur = true,
@@ -28,6 +37,7 @@ class ComposerStatusBarHost extends StatelessWidget {
   final List<CanonicalEvent> messages;
   final bool activityEligible;
   final SessionExecutionSnapshot? executionSnapshot;
+  final Widget Function(BuildContext context, bool joinedWithStatusBar) composerBuilder;
   final Widget? waitingIndicator;
   final int? waitingCount;
   final bool showComposerBlur;
@@ -37,18 +47,27 @@ class ComposerStatusBarHost extends StatelessWidget {
     return BlocSelector<ConversationInputCubit, ConversationInputState, int>(
       selector: (state) => state.draftAttachments.length,
       builder: (context, attachmentCount) {
-        if (!activityEligible && waitingIndicator == null && attachmentCount <= 1) {
-          return const SizedBox.shrink();
-        }
-        return ConversationStatusBar(
-          clock: clock,
-          messages: messages,
+        final showBar = composerStatusBarVisible(
           activityEligible: activityEligible,
-          executionSnapshot: executionSnapshot,
           waitingIndicator: waitingIndicator,
-          waitingCount: waitingCount,
-          showComposerBlur: showComposerBlur,
           attachmentCount: attachmentCount,
+        );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showBar)
+              ConversationStatusBar(
+                clock: clock,
+                messages: messages,
+                activityEligible: activityEligible,
+                executionSnapshot: executionSnapshot,
+                waitingIndicator: waitingIndicator,
+                waitingCount: waitingCount,
+                showComposerBlur: showComposerBlur,
+                attachmentCount: attachmentCount,
+              ),
+            composerBuilder(context, showBar),
+          ],
         );
       },
     );
@@ -89,12 +108,15 @@ class ConversationStatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!activityEligible && waitingIndicator == null && (attachmentCount ?? 0) <= 1) {
+    if (!composerStatusBarVisible(
+      activityEligible: activityEligible,
+      waitingIndicator: waitingIndicator,
+      attachmentCount: attachmentCount ?? 0,
+    )) {
       return const SizedBox.shrink();
     }
-    return Padding(
+    return SizedBox(
       key: const ValueKey('conversation_status_bar'),
-      padding: const EdgeInsets.symmetric(horizontal: 24),
       child: ConversationActivityBar(
         key: const Key('fixed_conversation_activity_bar'),
         clock: clock,

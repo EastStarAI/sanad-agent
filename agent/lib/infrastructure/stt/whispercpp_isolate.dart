@@ -6,12 +6,14 @@
 library;
 
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'stt_decode_params.dart';
 import 'stt_repetition_guard.dart';
+import 'stt_segmenter.dart';
 import 'stt_speech_gate.dart';
 import 'stt_types.dart';
 import 'whispercpp_bindings.dart';
@@ -72,19 +74,26 @@ class _WhisperCppWorker {
         'message': message,
       });
 
-  /// The whole utterance is held and decoded once on stop, exactly like the
-  /// sherpa path: a decode per chunk is what cut words in half.
+  /// The whole utterance is held and decoded once on stop when no VAD is
+  /// available, exactly like before: a decode per chunk is what cut words in
+  /// half.
   final List<Float32List> _speech = <Float32List>[];
   int _bufferedSamples = 0;
 
   /// whisper.cpp decodes in 30 s windows; keep groups well under that.
   static const int _maxGroupSamples = 24 * 16000;
 
-  /// Hard ceiling: 5 minutes of 16 kHz mono PCM16.
+  /// Hard ceiling for the fallback take: 5 minutes of 16 kHz mono PCM16.
   static const int _maxBufferedSamples = 5 * 60 * 16000;
 
-  /// Trailing silence so the last phoneme is not dropped by the decoder.
-  static const int _tailPadSamples = 8000;
+  /// Optional Silero VAD state. Null means today's batch path.
+  Pointer<Void> _vadContext = nullptr;
+  SilenceSegmenter? _segmenter;
+  Float32List _vadCarry = Float32List(0);
+  double _lastVadProbability = 0;
+  int _liveFinals = 0;
+
+  bool get _live => _vadContext != nullptr && _segmenter != null;
 
   void handle(Map message) {
     _take = message['take'] as int? ?? _take;
@@ -96,13 +105,11 @@ class _WhisperCppWorker {
       case 'finish':
         _finish(message['threads'] as int? ?? 0);
       case 'cancel':
-        _speech.clear();
-        _bufferedSamples = 0;
+        _clearTake();
         _send({'evt': 'idle'});
       case 'reset':
         // The loaded context survives; only this session's audio goes away.
-        _speech.clear();
-        _bufferedSamples = 0;
+        _clearTake();
         _send({'evt': 'idle'});
       case 'dispose':
         _dispose();
@@ -146,6 +153,8 @@ class _WhisperCppWorker {
     }
     stopwatch.stop();
     _modelAudioCtx = _context == nullptr ? 0 : library.modelAudioCtx(_context);
+    _threadsForDecode = message['threads'] as int? ?? 0;
+    _initVad(library, (message['vad'] as String? ?? '').trim());
     _send({
       'evt': 'ready',
       'modelId': _modelId,
@@ -154,9 +163,52 @@ class _WhisperCppWorker {
     _send({'evt': 'idle'});
   }
 
+  /// Loads the optional Silero VAD. Missing model, missing shim exports, or a
+  /// load failure all leave the worker on today's batch path (D3).
+  void _initVad(WhisperCppLibrary library, String vadPath) {
+    _vadContext = nullptr;
+    _segmenter = null;
+    if (!library.supportsVad) {
+      _log('dictation vad unavailable: missing_symbols');
+      return;
+    }
+    if (vadPath.isEmpty || !File(vadPath).existsSync()) {
+      _log('dictation vad unavailable: model_missing');
+      return;
+    }
+    try {
+      _vadContext = library.loadVadModel(vadPath, threads: 1, useGpu: false);
+      _segmenter = SilenceSegmenter(
+        encoderFloor: kWhisperAudioCtxFloorDuration,
+      );
+      _log('dictation vad enabled');
+    } on SttException catch (error) {
+      _vadContext = nullptr;
+      _segmenter = null;
+      _log('dictation vad unavailable: ${error.code}');
+    }
+  }
+
+  void _clearTake() {
+    _speech.clear();
+    _bufferedSamples = 0;
+    _segmenter?.reset();
+    _vadCarry = Float32List(0);
+    _lastVadProbability = 0;
+    _liveFinals = 0;
+    final vad = _vadContext;
+    final library = _library;
+    if (vad != nullptr && library != null) library.resetVadModel(vad);
+  }
+
   void _audio(Uint8List pcm16) {
     if (_context == nullptr) {
       throw const SttException('not_ready', 'whisper context is not loaded');
+    }
+    if (_live) {
+      _audioLive(_pcm16ToFloat32(pcm16));
+      _send({'evt': 'idle'});
+      return;
     }
     if (_bufferedSamples >= _maxBufferedSamples) {
       _send({'evt': 'idle'});
@@ -168,10 +220,140 @@ class _WhisperCppWorker {
     _send({'evt': 'idle'});
   }
 
+  /// Feeds complete 512-sample VAD windows and decodes every closed segment
+  /// immediately, while later audio may still be arriving.
+  void _audioLive(Float32List samples) {
+    final library = _library;
+    final vad = _vadContext;
+    final segmenter = _segmenter;
+    if (library == null || vad == nullptr || segmenter == null) return;
+    Float32List all = samples;
+    if (_vadCarry.isNotEmpty) {
+      all = Float32List(_vadCarry.length + samples.length)
+        ..setRange(0, _vadCarry.length, _vadCarry)
+        ..setRange(_vadCarry.length, _vadCarry.length + samples.length, samples);
+      _vadCarry = Float32List(0);
+    }
+    final usable =
+        (all.length ~/ kWhisperVadWindowSamples) * kWhisperVadWindowSamples;
+    if (usable > 0) {
+      final windows = usable ~/ kWhisperVadWindowSamples;
+      final slice = usable == all.length ? all : all.sublist(0, usable);
+      final probs = library.vadDetect(vad, slice);
+      if (probs.length != windows) {
+        throw SttException(
+          'decode_failed',
+          'vad returned ${probs.length} probabilities for $windows windows',
+        );
+      }
+      for (var i = 0; i < windows; i++) {
+        final probability = probs[i].toDouble();
+        _lastVadProbability = probability;
+        final chunk = slice.sublist(
+          i * kWhisperVadWindowSamples,
+          (i + 1) * kWhisperVadWindowSamples,
+        );
+        final closed = segmenter.addFrame(
+          SpeechFrame(samples: chunk, speechProbability: probability),
+        );
+        for (final segment in closed) {
+          _decodeLiveSegment(library, segment, threads: _threadsForDecode);
+        }
+      }
+    }
+    if (usable < all.length) _vadCarry = all.sublist(usable);
+  }
+
+  /// Thread count used by live group decodes; the engine's `finish` passes the
+  /// session value, so live decodes read the same init value.
+  int _threadsForDecode = 0;
+
+  /// Decodes one closed segment and emits its final with the next `seq`.
+  void _decodeLiveSegment(
+    WhisperCppLibrary library,
+    SpeechSegment segment, {
+    required int threads,
+  }) {
+    final audioSamples = segment.samples.length;
+    if (audioSamples <= 0) return;
+    final stats = _statsOf(<Float32List>[segment.samples]);
+    // VAD already admitted this audio: a separate crest veto would drop short
+    // voiced tails. Only the fallback whole-take path keeps the silence gate.
+    final gain = stats.peak <= 0 ? 1.0 : decodeGain(stats.peak);
+    if ((gain - 1).abs() >= 0.01) {
+      for (var i = 0; i < segment.samples.length; i++) {
+        segment.samples[i] = segment.samples[i] * gain;
+      }
+    }
+    final decode = Stopwatch()..start();
+    // Reuse the buffered long-take path exactly: slice the pause-closed
+    // segment into the same 100 ms chunks the fallback buffers, then let
+    // `_transcribeChunks` group and join them into one final.
+    const chunkSamples = 1600; // 100 ms at 16 kHz, as buffered by `_audio`.
+    final chunks = <Float32List>[
+      for (
+        var offset = 0;
+        offset < segment.samples.length;
+        offset += chunkSamples
+      )
+        segment.samples.sublist(
+          offset,
+          math.min(offset + chunkSamples, segment.samples.length),
+        ),
+    ];
+    final text = _transcribeChunks(library, threads, chunks);
+    decode.stop();
+    if (text.isNotEmpty) {
+      _liveFinals++;
+      _send({
+        'evt': 'final',
+        'seq': _seq++,
+        'text': text,
+        'audioMs': audioSamples * 1000 ~/ 16000,
+        'decodeMs': decode.elapsedMilliseconds,
+      });
+    }
+  }
+
+  void _finishLive(WhisperCppLibrary library, int threads) {
+    final vad = _vadContext;
+    final segmenter = _segmenter;
+    if (vad == nullptr || segmenter == null) return;
+    if (_vadCarry.isNotEmpty) {
+      final carry = _vadCarry;
+      _vadCarry = Float32List(0);
+      final probs = library.vadDetect(vad, carry);
+      if (probs.isNotEmpty) {
+        // Keep a word that ends mid-window: the padded detection must not turn
+        // the last fragment into silence when the preceding window was speech.
+        final probability = math.max(
+          probs.first.toDouble(),
+          _lastVadProbability,
+        );
+        for (final segment in segmenter.addFrame(
+          SpeechFrame(samples: carry, speechProbability: probability),
+        )) {
+          _decodeLiveSegment(library, segment, threads: threads);
+        }
+      }
+    }
+    for (final segment in segmenter.finish()) {
+      _decodeLiveSegment(library, segment, threads: threads);
+    }
+    final finals = _liveFinals;
+    _clearTake();
+    _send({'evt': 'done', 'segments': finals});
+    _send({'evt': 'idle'});
+  }
+
   void _finish(int threads) {
     final library = _library;
     if (library == null || _context == nullptr) {
       _send({'evt': 'done', 'segments': 0});
+      return;
+    }
+    if (_live) {
+      _finishLive(library, threads);
       return;
     }
     final audioSamples = _bufferedSamples;
@@ -202,7 +384,7 @@ class _WhisperCppWorker {
       'crest=${gate.crest.toStringAsFixed(2)} gain=${gain.toStringAsFixed(2)}x',
     );
     final decode = Stopwatch()..start();
-    final text = _transcribeAll(library, threads);
+    final text = _transcribeChunks(library, threads, _speech);
     decode.stop();
     _speech.clear();
     _bufferedSamples = 0;
@@ -229,11 +411,13 @@ class _WhisperCppWorker {
   ///
   /// Sampling every 8th frame is plenty for a level decision and keeps the
   /// measurement cheaper than the decode it guards.
-  ({double peak, double rms}) _stats() {
+  ({double peak, double rms}) _stats() => _statsOf(_speech);
+
+  ({double peak, double rms}) _statsOf(Iterable<Float32List> chunks) {
     var peak = 0.0;
     var sum = 0.0;
     var count = 0;
-    for (final chunk in _speech) {
+    for (final chunk in chunks) {
       for (var i = 0; i < chunk.length; i += 8) {
         final value = chunk[i];
         final magnitude = value.abs();
@@ -262,10 +446,15 @@ class _WhisperCppWorker {
     return gain;
   }
 
-  /// Decodes the buffered utterance in groups and joins the results into the
-  /// single transcript the user sees.
-  String _transcribeAll(WhisperCppLibrary library, int threads) {
-    if (_speech.isEmpty) return '';
+  /// Decodes buffered chunks in groups and joins the results into one
+  /// transcript. Both the no-VAD fallback and live pause-closed segments pass
+  /// 100 ms chunks, so long takes use this one grouping path.
+  String _transcribeChunks(
+    WhisperCppLibrary library,
+    int threads,
+    List<Float32List> chunks,
+  ) {
+    if (chunks.isEmpty) return '';
     final parts = <String>[];
     var group = <Float32List>[];
     var groupSamples = 0;
@@ -273,7 +462,7 @@ class _WhisperCppWorker {
     void decodeGroup() {
       if (group.isEmpty) return;
       final speechSamples = groupSamples;
-      final total = groupSamples + _tailPadSamples;
+      final total = groupSamples + kWhisperTailPadSamples;
       final samples = Float32List(total);
       var offset = 0;
       for (final chunk in group) {
@@ -315,7 +504,7 @@ class _WhisperCppWorker {
       if (text.isNotEmpty) parts.add(text);
     }
 
-    for (final segment in _speech) {
+    for (final segment in chunks) {
       if (groupSamples > 0 && groupSamples + segment.length > _maxGroupSamples) {
         decodeGroup();
       }
@@ -330,6 +519,11 @@ class _WhisperCppWorker {
     if (_disposed) return;
     _disposed = true;
     final library = _library;
+    final vad = _vadContext;
+    if (vad != nullptr && library != null) {
+      library.freeVadModel(vad);
+    }
+    _vadContext = nullptr;
     if (_context != nullptr && library != null) {
       library.freeModel(_context);
     }

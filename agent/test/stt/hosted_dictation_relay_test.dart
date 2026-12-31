@@ -158,6 +158,12 @@ stt:
       expect(payloadsOf('dictation_error').single['code'], 'model_unknown');
       expect(relay.hasSession, isFalse);
     });
+
+    test('deleteModel is admitted on the control path', () async {
+      await relay.handleCommand(command(op: 'deleteModel', modelId: 'nope'));
+      expect(payloadsOf('dictation_error').single['code'], 'model_unknown');
+      expect(relay.hasSession, isFalse);
+    });
   });
 
   group('hosted dictation session lifecycle', () {
