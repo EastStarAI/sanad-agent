@@ -246,10 +246,14 @@ class Config {
     if (rawBaseUrl.contains('chatgpt.com') ||
         rawBaseUrl.contains('openai-codex')) {
       return 'openai-codex';
-    } else if (rawBaseUrl.contains('x.com') ||
-        rawBaseUrl.contains('grok-subscription') ||
-        rawBaseUrl.contains('xai-oauth')) {
-      return 'xai-oauth';
+    } else if (rawBaseUrl.contains('opencode.ai')) {
+      return 'opencode-go';
+    } else if (rawBaseUrl.contains('moonshot')) {
+      return 'kimi';
+    } else if (rawBaseUrl.contains('/coding/paas')) {
+      return 'zai-coding';
+    } else if (rawBaseUrl.contains('z.ai')) {
+      return 'zai';
     } else if (rawBaseUrl.contains('anthropic') ||
         rawModel.startsWith('claude')) {
       return 'anthropic';
@@ -264,6 +268,14 @@ class Config {
       return 'xai';
     } else if (rawBaseUrl.contains('11434') || rawBaseUrl.contains('ollama')) {
       return 'ollama';
+    } else if (rawBaseUrl.contains('1234') ||
+        rawBaseUrl.contains('lm-studio') ||
+        rawBaseUrl.contains('lmstudio')) {
+      return 'lm-studio';
+    } else if (rawBaseUrl.contains('9931') ||
+        rawBaseUrl.contains('llama-cpp') ||
+        rawBaseUrl.contains('llamacpp')) {
+      return 'llama-cpp';
     } else if (rawBaseUrl.contains('nvidia')) {
       return 'nvidia';
     }
@@ -324,10 +336,9 @@ class Config {
   Duration get compactionPassTimeout =>
       _modelAwarePolicy.compaction.passTimeout;
 
-  CompactionPolicy compactionPolicyForModel(String modelId) =>
-      _modelAwarePolicy.compaction.forModel(
-        ModelAwareRuntimePolicy.normalizeModelId(modelId),
-      );
+  CompactionPolicy compactionPolicyForModel(String modelId) => _modelAwarePolicy
+      .compaction
+      .forModel(ModelAwareRuntimePolicy.normalizeModelId(modelId));
 
   ModelAwareRuntimePolicy get modelAwarePolicy => _modelAwarePolicy;
 

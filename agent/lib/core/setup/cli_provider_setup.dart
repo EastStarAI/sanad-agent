@@ -210,6 +210,21 @@ List<String> presetChatChoices(
   ];
 }
 
+/// Asks for a model id until one is entered; only EOF ([readLine] returning
+/// null) ends the ask, with an empty id. Pressing Enter never supplies a
+/// hard-coded model (card 1209, item 8).
+@visibleForTesting
+String promptForModelId(String? Function() readLine) {
+  while (true) {
+    stdout.write('Enter default model name: ');
+    final input = readLine();
+    if (input == null) return '';
+    final trimmed = input.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    print('Please enter a model id.');
+  }
+}
+
 /// Interactive CLI wizard built on top of the Plan 19 provider runtime
 /// services. Replaces the legacy raw `.env` mutation and inline device-code
 /// flow so the CLI and Flutter onboarding share one contract.
@@ -260,20 +275,17 @@ class CliProviderSetup {
 
   Future<void> _runAddWizard() async {
     print('\n--- Add New Provider Instance ---');
+    // The catalog already lists `custom` first (card 1209); no separate
+    // appended custom option, and nothing depends on list position.
     final profiles = _s.catalog.visibleProfiles;
-    final options = [
-      ...profiles.map((p) => p.displayName),
-      'Custom API Endpoint',
-    ];
+    final options = profiles.map((p) => p.displayName).toList();
 
     final selectedIdx = selectInteractive('Choose a template:', options);
-    final isCustom = selectedIdx >= profiles.length;
-    final templateId = isCustom ? 'custom' : profiles[selectedIdx].name;
-    final profile = isCustom ? null : profiles[selectedIdx];
+    final profile = profiles[selectedIdx];
+    final isCustom = profile.isCustom;
+    final templateId = profile.name;
 
-    final defaultName = profile != null
-        ? _s.instanceService.suggestName(profile)
-        : 'Custom Provider';
+    final defaultName = _s.instanceService.suggestName(profile);
     stdout.write('Enter display name (default: $defaultName): ');
     final nameInput = stdin.readLineSync()?.trim();
     final displayName = (nameInput != null && nameInput.isNotEmpty)
@@ -281,9 +293,8 @@ class CliProviderSetup {
         : defaultName;
 
     // Choose Auth method — only API Key and OAuth (device_code/loopback/external)
-    final List<String> authMethods = profile == null
-        ? const ['api_key']
-        : ProviderAuthMethod.accountMethods.contains(profile.effectiveAuthFlow)
+    final List<String> authMethods =
+        ProviderAuthMethod.accountMethods.contains(profile.effectiveAuthFlow)
         ? [profile.effectiveAuthFlow, 'api_key']
         : const ['api_key'];
 
@@ -306,7 +317,7 @@ class CliProviderSetup {
           : ProviderProtocol.anthropicCompatible;
     }
 
-    final defaultUrl = profile?.defaultBaseUrl ?? '';
+    final defaultUrl = profile.defaultBaseUrl ?? '';
     String? baseUrl;
     if (isCustom || defaultUrl.isNotEmpty) {
       stdout.write('Enter base URL (default: $defaultUrl): ');
@@ -334,7 +345,7 @@ class CliProviderSetup {
     if (authMethod == 'api_key') {
       // For optional templates an empty key is valid (Plan 29 §7.1).
       final isOptional =
-          profile?.apiKeyRequirement == ApiKeyRequirement.optional || isCustom;
+          profile.apiKeyRequirement == ApiKeyRequirement.optional || isCustom;
       stdout.write(
         isOptional
             ? 'Enter API Key (optional, press Enter to skip): '
@@ -633,9 +644,7 @@ class CliProviderSetup {
     final defaultModel = candidateModels.firstOrNull ?? '';
 
     if (candidateModels.isEmpty) {
-      stdout.write('Enter default model name: ');
-      final input = stdin.readLineSync()?.trim() ?? '';
-      return input.isNotEmpty ? input : 'gpt-4o';
+      return promptForModelId(() => stdin.readLineSync());
     }
 
     final options = [

@@ -21,12 +21,17 @@ import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/codex_responses_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:test/test.dart';
 
 import '../../engine/adapters/projection_fixtures.dart';
 
-const _goTemplateBase = 'https://opencode.ai/zen/go/v1';
+// Derived from the registry: these tests pin "the route keeps the template's
+// base", not the address value itself (pinned in the catalog test, card 1209).
+final _goTemplateBase = ProviderRegistry.findByNameOrAlias(
+  'opencode-go',
+)!.defaultBaseUrl!;
 
 ProviderInstance _instance({
   String id = goInstance,
@@ -162,7 +167,7 @@ void main() {
     expect(url.toString(), '$_goTemplateBase/chat/completions');
     expect(
       response.message.providerState?.issuer,
-      'go-1|openai_compatible|https://opencode.ai/zen/go/v1',
+      'go-1|openai_compatible|$_goTemplateBase',
     );
   });
 

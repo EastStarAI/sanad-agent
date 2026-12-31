@@ -94,10 +94,14 @@ class ProviderStateService {
     final model = _env.get('LLM_MODEL').toLowerCase();
     if (baseUrl.contains('chatgpt.com') || baseUrl.contains('openai-codex')) {
       return 'openai-codex';
-    } else if (baseUrl.contains('x.com') ||
-        baseUrl.contains('grok-subscription') ||
-        baseUrl.contains('xai-oauth')) {
-      return 'xai-oauth';
+    } else if (baseUrl.contains('opencode.ai')) {
+      return 'opencode-go';
+    } else if (baseUrl.contains('moonshot')) {
+      return 'kimi';
+    } else if (baseUrl.contains('/coding/paas')) {
+      return 'zai-coding';
+    } else if (baseUrl.contains('z.ai')) {
+      return 'zai';
     } else if (baseUrl.contains('anthropic') || model.startsWith('claude')) {
       return 'anthropic';
     } else if (baseUrl.contains('openrouter')) {
@@ -111,6 +115,14 @@ class ProviderStateService {
       return 'xai';
     } else if (baseUrl.contains('11434') || baseUrl.contains('ollama')) {
       return 'ollama';
+    } else if (baseUrl.contains('1234') ||
+        baseUrl.contains('lm-studio') ||
+        baseUrl.contains('lmstudio')) {
+      return 'lm-studio';
+    } else if (baseUrl.contains('9931') ||
+        baseUrl.contains('llama-cpp') ||
+        baseUrl.contains('llamacpp')) {
+      return 'llama-cpp';
     } else if (baseUrl.contains('nvidia')) {
       return 'nvidia';
     } else if (baseUrl.isNotEmpty) {
@@ -125,32 +137,27 @@ class ProviderStateService {
       if (v.trim().isNotEmpty) return v;
     }
     final generic = _env.get('LLM_MODEL');
-    if (generic.trim().isNotEmpty &&
-        _isActiveProvider(profile.name, profile.defaultBaseUrl)) {
+    if (generic.trim().isNotEmpty && _isActiveProvider(profile)) {
       return generic;
     }
     return null;
   }
 
-  bool _isActiveProvider(String? profileName, String? defaultBaseUrl) {
+  bool _isActiveProvider(ProviderProfile profile) {
     final active = _activeProviderRaw;
-    if (active.isNotEmpty && profileName != null) {
-      return active == profileName.toLowerCase();
+    if (active.isNotEmpty) {
+      return active == profile.name.toLowerCase();
     }
-    if (defaultBaseUrl != null) {
-      final currentBaseUrl = _env.get('LLM_BASE_URL');
-      return currentBaseUrl.startsWith(defaultBaseUrl) ||
-          defaultBaseUrl.startsWith(currentBaseUrl);
-    }
-    return false;
+    // Accepts the template's current address and its legacy pre-correction
+    // addresses, so a stored connection never stops counting as current
+    // when a template address is corrected (card 1209).
+    return profile.baseUrlMatches(_env.get('LLM_BASE_URL'));
   }
 
   /// Builds the state for a single profile.
   ProviderState stateFor(ProviderProfile profile) {
     final activeId = resolveActiveProviderId();
-    final isCurrent =
-        activeId == profile.name ||
-        _isActiveProvider(profile.name, profile.defaultBaseUrl);
+    final isCurrent = activeId == profile.name || _isActiveProvider(profile);
 
     String? selectedModel = _selectedModelFor(profile);
     // Fallback to generic LLM_MODEL only when this is the active provider.

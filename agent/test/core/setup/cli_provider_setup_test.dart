@@ -104,6 +104,20 @@ void main() {
     );
   });
 
+  test('manual model prompt re-asks on empty input instead of gpt-4o', () {
+    final inputs = <String?>['', '   ', 'my/model-1'];
+    var index = 0;
+    expect(promptForModelId(() => inputs[index++]), 'my/model-1');
+    expect(index, 3);
+  });
+
+  test('manual model prompt returns empty on EOF, never a hard-coded id', () {
+    expect(promptForModelId(() => null), '');
+    final inputs = <String?>['', null];
+    var index = 0;
+    expect(promptForModelId(() => inputs[index++]), '');
+  });
+
   test('CLI setup offers and recommends only chat choices', () {
     final mixed = [
       ModelOption(

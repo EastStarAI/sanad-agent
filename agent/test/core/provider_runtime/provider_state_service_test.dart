@@ -134,6 +134,78 @@ CHATGPT_SESSION_TOKEN=legacy-token
     expect(codex.warning, isNotNull);
   });
 
+  test('old template addresses still resolve to their provider (1209)', () {
+    ProviderStateService serviceFor(String baseUrl) {
+      final env = envWith('''
+LLM_BASE_URL=$baseUrl
+LLM_MODEL=some-model
+''');
+      final credStore = ProviderCredentialStore(
+        storePath: '${tempSanadHome.path}/provider_auth.json',
+      );
+      return ProviderStateService(env, credStore);
+    }
+
+    expect(
+      serviceFor('https://opencode.ai/zen/go/v1').resolveActiveProviderId(),
+      'opencode-go',
+    );
+    expect(
+      serviceFor(
+        'https://opencode.ai/inference/go/openai/v1',
+      ).resolveActiveProviderId(),
+      'opencode-go',
+    );
+    expect(
+      serviceFor('https://api.moonshot.cn/v1').resolveActiveProviderId(),
+      'kimi',
+    );
+    expect(
+      serviceFor('https://api.moonshot.ai/v1').resolveActiveProviderId(),
+      'kimi',
+    );
+    expect(serviceFor('https://api.x.ai/v1').resolveActiveProviderId(), 'xai');
+    expect(
+      serviceFor('https://api.grok.com/v1').resolveActiveProviderId(),
+      'xai',
+    );
+    expect(
+      serviceFor('http://localhost:9931/v1').resolveActiveProviderId(),
+      'llama-cpp',
+    );
+    expect(
+      serviceFor('http://localhost:1234/v1').resolveActiveProviderId(),
+      'lm-studio',
+    );
+    expect(
+      serviceFor('https://api.z.ai/api/paas/v4').resolveActiveProviderId(),
+      'zai',
+    );
+    expect(
+      serviceFor(
+        'https://api.z.ai/api/coding/paas/v4',
+      ).resolveActiveProviderId(),
+      'zai-coding',
+    );
+  });
+
+  test('stored old opencode-go address counts as current (1209)', () {
+    final env = envWith('''
+LLM_BASE_URL=https://opencode.ai/zen/go/v1
+LLM_MODEL=kimi-k2.7-code
+OPENCODE_GO_API_KEY=sk-go-test
+''');
+    final credStore = ProviderCredentialStore(
+      storePath: '${tempSanadHome.path}/provider_auth.json',
+    );
+    final service = ProviderStateService(env, credStore);
+
+    final go = service.allStates().firstWhere((s) => s.id == 'opencode-go');
+    expect(go.isCurrent, isTrue);
+    expect(go.configured, isTrue);
+    expect(go.selectedModel, equals('kimi-k2.7-code'));
+  });
+
   test('providersPayload returns unified contract shape', () {
     final env = envWith('''
 ACTIVE_PROVIDER=openrouter

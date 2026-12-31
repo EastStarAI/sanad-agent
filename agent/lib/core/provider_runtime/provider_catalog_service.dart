@@ -11,9 +11,8 @@ class ProviderCatalogService {
   List<ProviderProfile> get allProfiles =>
       List<ProviderProfile>.from(ProviderRegistry.profiles);
 
-  /// Profiles safe to expose in user-facing setup surfaces right now.
-  /// Templates with unimplemented auth/runtime flows stay in the registry for
-  /// internal compatibility, but must not be presented by CLI or client.
+  /// Profiles safe to expose in user-facing setup surfaces: every registered
+  /// template, in registry declaration order.
   List<ProviderProfile> get visibleProfiles =>
       allProfiles.where(isVisible).toList(growable: false);
 
@@ -21,8 +20,9 @@ class ProviderCatalogService {
       ProviderRegistry.findByNameOrAlias(id);
 
   bool isVisible(ProviderProfile profile) {
-    // Hide account-auth templates whose runtime flow is not implemented yet.
-    return profile.name != 'xai-oauth';
+    // Every registered template is visible; the dead `xai-oauth` ghost was
+    // removed from the registry and must not hide anything (card 1209).
+    return true;
   }
 
   /// Returns transport-safe public maps for every supported provider.
