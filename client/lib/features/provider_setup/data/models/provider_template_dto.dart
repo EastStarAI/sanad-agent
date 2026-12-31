@@ -1,3 +1,5 @@
+import 'provider_ability_state_dto.dart';
+
 class ProviderTemplateDto {
   final String name;
   final String displayName;
@@ -32,6 +34,18 @@ class ProviderTemplateDto {
   /// requires every template to advertise `0` (unlimited).
   final int defaultRequestsPerMinute;
 
+  /// Plan 746a: the abilities this template declares. Empty for an older Agent.
+  final List<ProviderAbilityDeclarationDto> abilities;
+
+  /// Plan 746c: where the template runs (`local`, `cloud`), or null for the
+  /// user-defined custom template and older Agents.
+  final String? place;
+
+  /// Whether the answering Agent can change a server address and its
+  /// credential together in one `provider.instance.update`. False for an
+  /// older Agent that would ignore the additive credential fields.
+  final bool supportsCombinedAddressCredentialUpdate;
+
   const ProviderTemplateDto({
     required this.name,
     required this.displayName,
@@ -52,7 +66,13 @@ class ProviderTemplateDto {
     this.apiKeyRequirement = 'required',
     this.authMethods = const ['api_key'],
     this.defaultRequestsPerMinute = 0,
+    this.abilities = const [],
+    this.place,
+    this.supportsCombinedAddressCredentialUpdate = false,
   });
+
+  /// Whether the answering Agent declares template abilities at all.
+  bool get supportsAbilities => abilities.isNotEmpty;
 
   /// Whether this template requires a non-empty API key.
   bool get isApiKeyOptional => apiKeyRequirement == 'optional';
@@ -84,6 +104,13 @@ class ProviderTemplateDto {
       apiKeyRequirement: (json['api_key_requirement'] ?? 'required').toString(),
       authMethods: authMethods,
       defaultRequestsPerMinute: (json['default_requests_per_minute'] as num?)?.toInt() ?? 0,
+      abilities: parseProviderAbilities(
+        json['abilities'],
+        ProviderAbilityDeclarationDto.fromJson,
+      ),
+      place: json['place']?.toString(),
+      supportsCombinedAddressCredentialUpdate:
+          json['supports_combined_address_credential_update'] == true,
     );
   }
 
@@ -107,5 +134,10 @@ class ProviderTemplateDto {
     'api_key_requirement': apiKeyRequirement,
     'auth_methods': authMethods,
     'default_requests_per_minute': defaultRequestsPerMinute,
+    'supports_combined_address_credential_update':
+        supportsCombinedAddressCredentialUpdate,
+    if (abilities.isNotEmpty)
+      'abilities': abilities.map((e) => e.toJson()).toList(),
+    if (place != null) 'place': place,
   };
 }

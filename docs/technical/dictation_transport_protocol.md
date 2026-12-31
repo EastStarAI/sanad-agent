@@ -64,6 +64,7 @@ daemon registers. Readiness at this instant is never a capability.
 | Capability | Meaning | Rule |
 |---|---|---|
 | `supports_dictation` | This Agent can dictate at all | Existing field. False or absent means no dictation on any channel, including hosted relay. |
+| `supports_dictation_source_selection` | This Agent accepts `selectTranscriptionSource` and a source-named cloud `start` (§3) | Additive flag, announced positively only by an Agent that implements the command. Absent (older Agent) means the Client never offers source selection and never sends the command. |
 | `dictation_unavailable_reason` | Machine-readable reason | Present only with `supports_dictation: false`; the Client localizes it. |
 | `dictation_relay_v1` | This Agent accepts the hosted dictation relay | Additive metadata. Absent means unavailable at the consumer; malformed recognized metadata fails registration. The Client also refuses unsupported versions defensively. |
 | `voice_origin_v1` | This Agent produces origin-correlated voice output | Additive flag required by the legacy voice repair in §10. Absent means the Gateway MUST NOT relay that device's voice output. |
@@ -130,13 +131,14 @@ Commands (Client → daemon):
 
 | Command | Extra fields | Effect |
 |---|---|---|
-| `start` | — | Load the selected recognizer and open one session. |
+| `start` | `source`, `provider_id` (additive, optional) | Load the selected recognizer and open one session. When the current source is `cloud`, the caller MUST name the source it saw: `source: "cloud"` with that `provider_id`. Missing or different is refused with `dictation_error` code `source_changed` carrying the current source projection in `source` — no capture is consumed, no audio is sent, and there is never a fallback to another source. An `internal` source without the fields works as before, so older Clients keep working and can never start a cloud take unaware. |
 | `stop` | — | Drain the session; final transcripts then `dictation_done`. |
 | `cancel` | — | Abandon the session and drop its transcript. |
 | `status` | — | Emit a fresh `stt_status`. |
 | `install` | `model_id` | Download and verify one catalog model, streaming progress. A second `install` for a model already downloading **joins** the running install; a different model is refused with `install_in_progress`. The running install is announced with `stt_status` to every channel of the device, and its `install` payload states the bytes a resumed download already has on disk — never zero. |
 | `cancelInstall` | — | Abandon the running install. It is the **only** thing that stops one, and it is not the session `cancel`. |
 | `select` | `model_id` | Persist the selected model and emit `stt_status`. |
+| `selectTranscriptionSource` | `source` (`cloud` or `internal`), `provider_id` (cloud only), `mode` (optional, default `batch`), `language` (optional) | Choose the transcription source. Every request is answered `stt_status` (its `source` is the new projection) on its **own origin** (its own request id), so overlapping hosted requests never lose their acknowledgement; the same snapshot is then broadcast to every other attached **local** channel. The local-model `select` takes this same path, because it too clears the cloud choice. Hosted origins are not announced to one another (origin-only delivery, D9): a hosted Client converges on its next ask or on a refused `start` carrying the current source. Refusals answer the caller only with `dictation_error`: `source_not_found` (unknown connection, or cloud without `provider_id`) and `unsupported_source` (no bound wire for that provider/mode — only the Groq batch slice is bound). A missing API key is not a selection refusal; it surfaces on the take as `missing_key`. |
 | `prepareRuntime` | — | Start native runtime preparation, then emit `stt_status`. |
 
 Events (daemon → Client):
@@ -148,8 +150,8 @@ Events (daemon → Client):
 | `dictation_ready` | `model_id`, `load_ms` | Recognizer loaded; audio is accepted from now on |
 | `dictation_partial` | `seq`, `text` | Streaming only: mutable segment text, replacing its own range |
 | `dictation_final` | `seq`, `text`, `audio_ms`, `decode_ms` | Terminal text of that segment |
-| `dictation_done` | `segments`, `dropped_chunks` | Session drained; nothing follows |
-| `dictation_error` | `code`, `message`, `reason?` | Typed failure; no text is fabricated |
+| `dictation_done` | `segments`, `dropped_chunks`, `lost_chunks` | Session drained; nothing follows. `dropped_chunks` is the legacy dropped/duplicate count; `lost_chunks` counts real lost audio |
+| `dictation_error` | `code`, `message`, `reason?`, `source?` | Typed failure; no text is fabricated. `source` (the current source projection) rides only the `source_changed` refusal of a mismatched `start`. |
 
 `seq` inside these events is the **transcript segment index** owned by the
 daemon. It is distinct from the audio-frame `seq` in §6 and the two must never be
@@ -290,7 +292,8 @@ it can never overwrite the active recipient.
    channel, session identity, or client tag.
 2. Parse `op` with the same parser the local channel uses. An unknown `op` is a
    typed `dictation_error`, never a silent drop.
-3. Serve `status`, `install`, `cancelInstall`, `select`, and `prepareRuntime`
+3. Serve `status`, `install`, `cancelInstall`, `select`,
+   `selectTranscriptionSource`, and `prepareRuntime`
    from the shared service path, so the local and hosted channels cannot diverge
    in catalog, install, selection, or preparation behavior. These commands create
    no per-`dictation_id` context: at most one install is in flight per device,
@@ -489,9 +492,11 @@ route, and a repeat or regression is `sequence_conflict`, which closes the route
 The daemon enforces contiguity because it owns the transcript: a forwarded frame
 whose `seq` skips a value ends the session as
 `dictation_error.code = "audio_gap"` instead of emitting a transcript with a hole
-in it, and exact duplicates are dropped and counted in `dropped_chunks`, which
-`dictation_done` already reports. A gap therefore fails closed once, at the owner
-of the text, and no layer ever fabricates continuity.
+in it, and exact duplicates are dropped and counted in the legacy
+`dropped_chunks` metric; duplicates are not loss and never appear in
+`dictation_done.lost_chunks`, which carries real lost audio (engine queue drops
+and pre-session loss). A gap therefore fails closed once, at the owner of the
+text, and no layer ever fabricates continuity.
 
 Enforcement is atomic and shared. Ownership, ordering, the byte cap, and the rate
 bucket are enforced through the existing registry and limiter, so the result is
@@ -524,7 +529,8 @@ hosted sessions on socket disconnect and on its own session caps.
 
 ### 6.6 Control-only lifecycle
 
-`status`, `install`, `cancelInstall`, `select`, and `prepareRuntime` can run with
+`status`, `install`, `cancelInstall`, `select`, `selectTranscriptionSource`,
+and `prepareRuntime` can run with
 no route at all, so their lifecycle is bounded without route cleanup:
 
 - they create no per-`dictation_id` state in the daemon and no listener that
@@ -822,8 +828,9 @@ identical:
   is never delivered to any client.
 - **D10** No log line, metric, or stored route record contains audio bytes or
   transcript text.
-- **D11** Model `status`, `install`, `cancelInstall`, `select`, and
-  `prepareRuntime` behave identically over both channels, including progress
+- **D11** Model `status`, `install`, `cancelInstall`, `select`,
+  `selectTranscriptionSource`, and `prepareRuntime` behave identically over
+  both channels, including progress
   events, and every reply is origin-only. A second `install` for a model already
   downloading joins it instead of starting a second writer, an install survives
   the disconnect of the channel that requested it, and `stt_status.install`

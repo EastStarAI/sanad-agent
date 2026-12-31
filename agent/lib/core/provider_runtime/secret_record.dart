@@ -221,14 +221,22 @@ class SecretSummary {
     required this.reloginRequired,
   });
 
-  Map<String, dynamic> toMap() => {
+  /// The wire projection. Only the provider list (and its change broadcast)
+  /// may carry the account-detail fields — [maskedKeyHint], [accountLabel],
+  /// [accountName]; test and mutation responses pass
+  /// `includeAccountDetails: false` so they expose only configured state,
+  /// auth method/status, expiry, and the relogin flag.
+  Map<String, dynamic> toMap({bool includeAccountDetails = true}) => {
     'instance_id': instanceId,
     'configured': configured,
     'auth_method': authMethod,
     'status': status,
-    if (maskedKeyHint != null) 'masked_key_hint': maskedKeyHint,
-    if (accountLabel != null) 'account_label': accountLabel,
-    if (accountName != null) 'account_name': accountName,
+    if (includeAccountDetails && maskedKeyHint != null)
+      'masked_key_hint': maskedKeyHint,
+    if (includeAccountDetails && accountLabel != null)
+      'account_label': accountLabel,
+    if (includeAccountDetails && accountName != null)
+      'account_name': accountName,
     if (expiresAt != null) 'expires_at': expiresAt,
     'relogin_required': reloginRequired,
   };

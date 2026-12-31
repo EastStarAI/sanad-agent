@@ -438,4 +438,200 @@ void main() {
       );
     });
   });
+
+  group('sanad models saved and non-chat routes', () {
+    test('--model names a non-chat cached model instead of calling it uncached', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: const [
+            {'value': 'deepseek-v4.1-flash'},
+            {'value': 'zen-decision', 'type': 'decision'},
+            {'value': 'embed-1', 'type': 'embedding'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--model', 'zen-decision']), 2);
+      expect(err.toString(), contains('decision model'));
+      expect(err.toString(), contains('not a chat model'));
+      expect(err.toString(), isNot(contains('not in the cached catalog')));
+
+      err.clear();
+      expect(await runModels(['--model', 'embed-1']), 2);
+      expect(err.toString(), contains('embedding model'));
+      expect(err.toString(), contains('not a chat model'));
+      expect(err.toString(), isNot(contains('not in the cached catalog')));
+    });
+
+    test('--model compares normalized ids on both sides', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: const [
+            {'value': 'opencode-go/chat-one'},
+            {'value': 'opencode-go/zen-decision', 'type': 'decision'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--model', 'chat-one']), 0);
+      expect(out.toString(), contains('chat-one'));
+
+      err.clear();
+      expect(await runModels(['--model', 'zen-decision']), 2);
+      expect(err.toString(), contains('decision model'));
+      expect(err.toString(), contains('not a chat model'));
+
+      err.clear();
+      expect(await runModels(['--model', 'opencode-go/zen-decision']), 2);
+      expect(err.toString(), contains('decision model'));
+    });
+
+    test('--model matches case-insensitively after normalization on both sides', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: const [
+            {'value': 'gpt-4o'},
+            {'value': 'opencode-go/zen-decision', 'type': 'decision'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--model', 'GPT-4O']), 0);
+      expect(out.toString(), contains('gpt-4o'));
+
+      err.clear();
+      expect(await runModels(['--model', 'ZEN-DECISION']), 2);
+      expect(err.toString(), contains('decision model'));
+      expect(err.toString(), contains('not a chat model'));
+    });
+
+    test('a catalog with only non-chat entries says no chat choices', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: const [
+            {'value': 'zen-decision', 'type': 'decision'},
+            {'value': 'embed-1', 'type': 'embedding'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--provider', 'opencode-go']), 0);
+      expect(out.toString(), contains('no chat choices'));
+      expect(out.toString(), isNot(contains('none cached')));
+    });
+
+    test('a saved decision default stays reported and is never offered as a chat choice', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.createInstance(
+          _instance(
+            id: 'saved-decision-instance',
+            templateId: 'opencode-go',
+            displayName: 'Saved Decision',
+            defaultModel: 'zen-decision',
+          ),
+        );
+        repo.upsertModelCache(
+          instanceId: 'saved-decision-instance',
+          cacheKey: 'models',
+          models: const [
+            {'value': 'zen-decision', 'type': 'decision'},
+            {'value': 'chat-one'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(
+        await runModels(['--provider', 'saved-decision-instance', '--json']),
+        0,
+      );
+      final decoded = jsonDecode(out.toString()) as Map<String, dynamic>;
+      final provider = (decoded['providers'] as List).single as Map;
+      expect(provider['default_model'], 'zen-decision');
+      final ids = (provider['models'] as List)
+          .map((m) => (m as Map)['value'])
+          .toList();
+      expect(ids, ['chat-one']);
+    });
+  });
+
+  group('sanad models chat list', () {
+    test('decision and embedding entries never appear in the chat list', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: [
+            {'value': 'deepseek-v4.1-flash', 'label': 'Chat model'},
+            {'value': 'kimi-k3', 'label': 'Decision model', 'type': 'decision'},
+            {'value': 'embed-1', 'label': 'Embedding model', 'type': 'embedding'},
+            {'value': 'plain-model', 'label': 'No type stays chat'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--provider', 'opencode-go', '--json']), 0);
+      final decoded = jsonDecode(out.toString()) as Map<String, dynamic>;
+      final ids = ((decoded['providers'] as List<dynamic>).single['models']
+              as List<dynamic>)
+          .map((m) => (m as Map<String, dynamic>)['value'])
+          .toList();
+      expect(ids, ['deepseek-v4.1-flash', 'plain-model']);
+    });
+  });
 }

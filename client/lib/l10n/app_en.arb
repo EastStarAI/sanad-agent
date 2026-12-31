@@ -128,7 +128,7 @@
   "disconnected": "Disconnected",
   "connecting": "Connecting…",
   "connectionError": "Connection error",
-  "providers": "Providers",
+  "providers": "Models and Providers",
   "providerSetup": "Provider setup",
   "apiKey": "API key",
   "model": "Model",
@@ -1255,6 +1255,19 @@
   "@attachmentUploadFailed": {
     "description": "Composer attachment rail status when an image upload failed; the item keeps its Retry action."
   },
+  "attachmentUploadFailedRetry": "Upload failed — tap to retry",
+  "@attachmentUploadFailedRetry": {
+    "description": "Attachment tile status while an image upload failed; tapping the tile retries it."
+  },
+  "attachmentCount": "{count, plural, one{1 attachment} other{{count} attachments}}",
+  "@attachmentCount": {
+    "description": "Status bar count of drafted attachments, shown only when more than one is attached.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceBrowserTitle": "Choose Workspace",
   "workspaceBrowserNewFolder": "New Folder",
   "workspaceBrowserFolderNameLabel": "Folder Name",
@@ -1352,6 +1365,7 @@
   "dictationUpdateRequired": "Update the Agent to use dictation on this device.",
   "dictationUnavailable": "Dictation is not available on this device.",
   "dictationFailedGeneric": "Dictation could not start. Try again.",
+  "dictationAudioOverflow": "Some audio was lost, so the text may be incomplete.",
   "dictationPathOverrideModel": "Model file set in Agent settings",
   "dictationModelSizeMb": "{size} MB",
   "@dictationModelSizeMb": {
@@ -1389,6 +1403,16 @@
   "dictationDownloadFinishing": "Finishing…",
   "dictationCancelDownload": "Cancel",
   "dictationStorageFull": "Not enough free disk space to install this model.",
+  "dictationSourceAuthRefused": "The provider refused the key. Check the key, then try again.",
+  "dictationSourceMissingKey": "No key is saved for this provider. Add a key, then try again.",
+  "dictationSourceQuotaExceeded": "The usage limit for this provider is reached. Try again later, or choose another source.",
+  "dictationSourceOffline": "No internet connection. Check the connection, then try again.",
+  "dictationSourceTimeout": "The provider took too long to answer. Try again.",
+  "dictationSourceUnavailable": "The provider is unavailable right now. Try again later.",
+  "dictationSourceNotFound": "The chosen source is no longer available. Choose a source again.",
+  "dictationSourceChanged": "Transcription now uses {source}. Press again to start.",
+  "@dictationSourceChanged": {"placeholders": {"source": {"type": "String"}}},
+  "dictationSourceInvalid": "The saved transcription source cannot be used. Choose a source again.",
   "voiceUpdateRequired": "Update the Agent or the Client to use voice on this device.",
   "voiceUnavailable": "Voice is unavailable for this device right now.",
   "deviceSettingsDictationTitle": "Dictation",
@@ -1744,10 +1768,6 @@
       }
     }
   },
-  "providerPickerSearchHint": "Search providers",
-  "@providerPickerSearchHint": {
-    "description": "Placeholder hint of the provider picker search field"
-  },
   "providerPickerEmptyResults": "No providers match your search.",
   "@providerPickerEmptyResults": {
     "description": "Empty state shown when provider search filters out every provider"
@@ -1882,9 +1902,6 @@
       }
     }
   },
-  "providerFormBackToList": "Back to providers",
-  "providerInstanceDefaultBadge": "Default",
-  "providerUsageTitle": "Usage & limits",
   "providerUsageRefresh": "Refresh",
   "providerUsageUpdatedJustNow": "Updated just now",
   "providerUsageUpdated": "Updated {when}",
@@ -1922,75 +1939,6 @@
   },
   "providerUsageLoading": "Loading usage…",
   "providerUsageRefreshing": "Refreshing…",
-  "providerUsagePlan": "Plan: {plan}",
-  "@providerUsagePlan": {
-    "placeholders": {
-      "plan": {
-        "type": "String"
-      }
-    }
-  },
-  "providerUsageUsedPercent": "{percent}% used",
-  "@providerUsageUsedPercent": {
-    "placeholders": {
-      "percent": {
-        "type": "String"
-      }
-    }
-  },
-  "providerUsageRemainingPercent": "{percent}% remaining",
-  "@providerUsageRemainingPercent": {
-    "placeholders": {
-      "percent": {
-        "type": "String"
-      }
-    }
-  },
-  "providerUsageResetsAnyMoment": "Resets any moment",
-  "providerUsageResetsInMoment": "Resets in a moment",
-  "providerUsageResetsInMinutes": "Resets in {count} min",
-  "@providerUsageResetsInMinutes": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "providerUsageResetsInHours": "Resets in {count} h",
-  "@providerUsageResetsInHours": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "providerUsageResetsInDays": "Resets in {count} d",
-  "@providerUsageResetsInDays": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "providerUsageResetsInDaysHours": "Resets in {days} d {hours} h",
-  "@providerUsageResetsInDaysHours": {
-    "placeholders": {
-      "days": {
-        "type": "int"
-      },
-      "hours": {
-        "type": "int"
-      }
-    }
-  },
-  "providerUsageResetsOnDate": "Resets on {when}",
-  "@providerUsageResetsOnDate": {
-    "placeholders": {
-      "when": {
-        "type": "String"
-      }
-    }
-  },
   "providerUsageResetsAvailable": "{count} resets available",
   "@providerUsageResetsAvailable": {
     "placeholders": {
@@ -2143,7 +2091,6 @@
   "elicitationRequestMaskedNotice": "Masked value — not stored.",
   "elicitationRequestEnumPlaceholder": "Select an option",
   "remove": "Remove",
-  "providerSetupEditTitle": "Edit Provider Instance",
   "providerSetupAddTitle": "Add {name}",
   "@providerSetupAddTitle": {
     "placeholders": {
@@ -2154,60 +2101,19 @@
   },
   "providerSetupProviderFallback": "Provider",
   "providerSetupDisplayName": "Display Name",
-  "providerSetupDisplayNameHint": "e.g. Work OpenAI Account",
   "providerSetupDisplayNameRequired": "Please enter a display name",
   "providerSetupDisplayNameDuplicate": "This display name is already in use",
-  "providerSetupConnection": "Connection",
-  "providerSetupConnectionFixed": "Connection settings are fixed after setup.",
-  "providerSetupConnectionConfirm": "Confirm how Sanad connects to this provider.",
-  "providerSetupBaseUrl": "Base URL",
-  "providerSetupProviderDefault": "Provider default",
-  "providerSetupBaseUrlRequired": "Please enter a base URL",
-  "providerSetupProtocol": "Protocol",
   "providerSetupProtocolOpenAi": "OpenAI API Compatible",
   "providerSetupProtocolAnthropic": "Anthropic API Compatible",
   "providerSetupApiKey": "API Key",
   "providerSetupApiKeyOptional": "API Key (optional)",
   "providerSetupApiKeyRequired": "Please enter an API key",
-  "providerSetupDefaultModel": "Default Model",
-  "providerSetupCurrentModel": "Current model",
-  "providerSetupNotSelected": "Not selected",
-  "providerSetupChangeModel": "Change Model",
-  "providerSetupReliability": "Reliability",
-  "providerSetupAllowAutoFailover": "Allow automatic failover",
-  "providerSetupGlobalFailoverOff": "Global auto failover is off. This preference is preserved.",
-  "providerSetupFailoverBody": "When enabled, Sanad may automatically use this provider if another provider fails.",
-  "providerSetupDangerZone": "Danger Zone",
   "providerSetupDeleteProvider": "Delete Provider",
-  "providerSetupSaving": "Saving...",
-  "providerSetupSaveChanges": "Save changes",
-  "providerSetupContinue": "Continue",
-  "providerSetupCredential": "Credential",
-  "providerSetupStoredApiKey": "Stored API Key",
-  "providerSetupStoredSecurely": "Stored securely",
   "providerSetupNotSet": "Not set",
-  "providerSetupConnected": "Connected",
-  "providerSetupDisconnected": "Disconnected",
-  "providerSetupConnectedAccount": "Connected Account",
-  "providerSetupAccountName": "Account Name",
-  "providerSetupReplaceOrRemoveKey": "Replace or remove key",
-  "providerSetupAddApiKey": "Add API Key",
-  "providerSetupCredentialAction": "Credential Action",
-  "providerSetupKeepExisting": "Keep existing",
-  "providerSetupKeepAsIs": "Keep as-is (no key stored)",
-  "providerSetupReplaceWithNewKey": "Replace with new key",
-  "providerSetupRemoveCredential": "Remove credential",
   "providerSetupNewApiKey": "New API Key",
-  "providerSetupNewApiKeyRequired": "Please enter a new API key",
-  "providerSetupReconnectAccount": "Reconnect account",
   "providerSetupDiscardSetupTitle": "Discard provider setup?",
-  "providerSetupDiscardSetupBody": "This removes the incomplete provider created by this setup attempt.",
   "providerSetupKeepSetup": "Keep setup",
   "providerSetupDiscard": "Discard",
-  "providerSetupDiscardChangesTitle": "Discard changes?",
-  "providerSetupDiscardChangesBody": "Your unsaved provider changes will be lost.",
-  "providerSetupKeepEditing": "Keep editing",
-  "providerSetupDiscardChanges": "Discard changes",
   "providerSetupDeleteProviderTitle": "Delete Provider?",
   "providerSetupDeleteDefaultBody": "This is the default provider. Deleting it may stop model requests until another ready provider is made default.",
   "providerSetupDeleteNamedBody": "Delete “{name}” and its stored credentials?",
@@ -2220,25 +2126,7 @@
   },
   "providerSetupRemoveApiKeyTitle": "Remove API key?",
   "providerSetupRemoveApiKeyBody": "The provider will stop working until a new credential is added.",
-  "providerSetupApiKeySubtitle": "Enter your API key to continue.",
-  "providerSetupApiKeyLabel": "{name} API Key",
-  "@providerSetupApiKeyLabel": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "providerSetupApiKeyHint": "Paste your API key",
-  "providerSetupBaseUrlOptional": "Base URL (optional)",
-  "providerSetupGetKey": "Get a key",
   "providerSetupBack": "Back",
-  "providerSetupSaveAndContinue": "Save & continue",
-  "providerSetupCustomEndpointFallback": "Custom Endpoint",
-  "providerSetupCustomEndpointSubtitle": "Connect to a local or self-hosted LLM endpoint.",
-  "providerSetupBaseUrlHint": "http://localhost:11434/v1",
-  "providerSetupModelName": "Model name",
-  "providerSetupModelNameHint": "llama3.1",
   "providerSetupSignInWith": "Sign in with {name}",
   "@providerSetupSignInWith": {
     "placeholders": {
@@ -2266,85 +2154,13 @@
   "providerSetupLoopbackSubtitle": "Complete sign-in in your browser. Sanad continues automatically after authorization.",
   "providerSetupOpenAuthorizationPage": "Open authorization page",
   "providerSetupWaitingForBrowserAuthorization": "Waiting for browser authorization...",
-  "providerSetupChooseModel": "Choose a model",
-  "providerSetupChooseModelSubtitle": "Select the default model for {name}.",
-  "@providerSetupChooseModelSubtitle": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "providerSetupThisProvider": "this provider",
-  "providerSetupCouldNotLoadModels": "Could not load models from this provider.",
-  "providerSetupModelNameHintExact": "Enter the exact model identifier",
-  "providerSetupEnterModelName": "Enter a model name",
-  "providerSetupAddModel": "Add Model",
-  "providerSetupUseModel": "Use Model",
-  "providerSetupConfirmModel": "Confirm Model",
   "providerSetupLoadingModels": "Loading models from the provider...",
-  "providerSetupCachedSuggestions": "Cached suggestions",
   "providerSetupNoModels": "No models are available. Retry or add one manually.",
-  "providerSetupConfiguredProviders": "Configured Providers",
-  "providerSetupAddProvider": "Add Provider",
-  "providerSetupManageCredentials": "Manage your AI credentials and models. Multiple accounts/keys are supported.",
-  "providerSetupNoInstances": "No provider instances configured here yet.",
-  "providerSetupModelValue": "Model: {model}",
-  "@providerSetupModelValue": {
-    "placeholders": {
-      "model": {
-        "type": "String"
-      }
-    }
-  },
-  "providerSetupAccountValue": "Account: {account}",
-  "@providerSetupAccountValue": {
-    "placeholders": {
-      "account": {
-        "type": "String"
-      }
-    }
-  },
-  "providerSetupNameValue": "Name: {name}",
-  "@providerSetupNameValue": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "providerSetupOauthAccount": "OAuth Account",
-  "providerSetupMakeDefault": "Make Default",
-  "providerSetupResumeSetup": "Resume setup",
-  "providerSetupDeleteInstanceTitle": "Delete Provider Instance?",
-  "providerSetupDeleteInstanceDefaultBody": "\"{name}\" is the default provider. Deleting it removes its credentials and may stop model requests until another ready provider is made default.",
-  "@providerSetupDeleteInstanceDefaultBody": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "providerSetupDeleteInstanceNamedBody": "Delete \"{name}\" and its stored credentials?",
-  "@providerSetupDeleteInstanceNamedBody": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "test": "Test",
   "edit": "Edit",
-  "providerSetupChooseProvider": "Choose your AI provider",
-  "providerSetupChooseProviderBody": "The agent needs an LLM provider before you can start chatting. Pick one below to configure it.",
-  "providerSetupReady": "Provider is ready",
-  "providerSetupPickerActive": "Active",
-  "providerSetupPickerConfigured": "Configured",
   "providerUsageResetUnsupported": "Usage resets are not supported for this account.",
   "providerUsageResetCompleted": "Usage limits were reset.",
   "providerUsageResetFailed": "Reset could not be completed. Please try again.",
-  "providerSetupNoProviders": "No providers available.",
-  "providerSetupLoading": "Loading...",
   "providerSetupSomethingWentWrong": "Something went wrong.",
   "sessionsNoSessions": "No sessions are available.",
   "sessionsTitle": "Sessions & Devices",
@@ -2724,9 +2540,6 @@
   "attachedFileUnavailable": "Attached file unavailable",
   "unavailable": "Unavailable",
   "attachmentUnavailable": "Attachment unavailable",
-  "activityThinking": "Thinking: ",
-  "activityRunning": "Running: ",
-  "activityWorking": "Working…",
   "selectDevice": "Select Device",
   "manageAgents": "Manage Agents",
   "runtimeContinuingIn": "Continuing automatically in {duration}.",
@@ -2962,8 +2775,6 @@
   },
   "permissionValueLabel": "Value",
   "permissionNoneValue": "None",
-  "continueWithProvider": "Continue With Provider",
-  "noDefaultModel": "No default model",
   "queuedMessagesHeader": "Queued Messages ({count})",
   "@queuedMessagesHeader": {
     "placeholders": {
@@ -2974,9 +2785,6 @@
   },
   "steer": "Steer",
   "deleteQueuedMessage": "Delete queued message",
-  "noAgentsAvailable": "No agents available",
-  "noSessions": "No sessions",
-  "messageInputHint": "Message...",
   "conversationSidebarSemantics": "Conversation sidebar",
   "newConversationWithoutWorkspace": "New conversation without a workspace",
   "conversationTitle": "Conversation",
@@ -3066,7 +2874,7 @@
   },
   "splashCompletingSignIn": "Completing sign-in...",
   "generalSettingsTooltip": "General settings",
-  "providersTitle": "Providers",
+  "providersTitle": "Models and Providers",
   "providersSubtitle": "Models, credentials, and recovery policy for {name}.",
   "@providersSubtitle": {
     "placeholders": {
@@ -3077,6 +2885,302 @@
   },
   "providersAutoFailover": "Provider Auto Failover",
   "providersAutoFailoverBody": "Allow eligible provider instances to replace a failed provider. Per-provider preferences are preserved while this is off.",
+  "modelsAndProvidersCaption": "On device: {name}",
+  "@modelsAndProvidersCaption": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSectionTasks": "What Sanad uses for each task",
+  "modelsSectionProviders": "Providers",
+  "modelsAddProvider": "Add provider",
+  "modelsTaskChat": "Chat",
+  "modelsTaskTranscription": "Transcription",
+  "modelsTaskReadAloud": "Read aloud",
+  "modelsTaskSearch": "Web search",
+  "modelsTaskImageGeneration": "Image generation",
+  "modelsTaskRealtime": "Realtime",
+  "modelsTaskDecisions": "Decisions",
+  "modelsNotChosenYet": "Not chosen yet",
+  "modelsComingSoon": "Coming soon",
+  "modelsNotReady": "Not ready",
+  "modelsFromProvider": "{model} from {provider}",
+  "@modelsFromProvider": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSearchReadyNoKey": "{provider} ready without a key",
+  "@modelsSearchReadyNoKey": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSearchReadyWithKey": "{provider} ready with a key",
+  "@modelsSearchReadyWithKey": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSearchNeedsKey": "{provider} needs a key",
+  "@modelsSearchNeedsKey": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsPlaceLocal": "Local server",
+  "modelsPlaceInsideSanad": "Inside Sanad",
+  "modelsProviderSanad": "Sanad",
+  "modelsActionChange": "Change",
+  "modelsActionChoose": "Choose",
+  "modelsActionManage": "Manage",
+  "modelsActionModels": "Models",
+  "modelsActionComplete": "Complete",
+  "modelsActionRelink": "Relink",
+  "modelsUsageRemainingNote": "The percent is what is left, with the reset time beside it",
+  "modelsUsageSignInEnded": "Sign-in ended",
+  "modelsUsageSetupIncomplete": "Setup is not complete",
+  "modelsUsageLoadFailed": "Usage could not be loaded.",
+  "modelsUsageRetry": "Try again",
+  "modelsProviderDefault": "Default",
+  "modelsStateConnected": "Connected",
+  "modelsStateOnDevice": "On this device",
+  "modelsStateSignIn": "Sign in required",
+  "modelsStateNotConnected": "Not connected",
+  "modelsAbilityChat": "Chat",
+  "modelsAbilityTranscription": "Transcription",
+  "modelsAbilitySpeech": "Speech",
+  "modelsAbilitySearch": "Search",
+  "modelsAbilityImages": "Images",
+  "modelsFilterAll": "All",
+  "modelsInstalledCount": "{count, plural, =0{No models installed} =1{One model installed} =2{Two models installed} other{{count} models installed}}",
+  "@modelsInstalledCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelsLoadError": "Could not load models and providers.",
+  "modelsFailoverLoadError": "Could not load provider settings.",
+  "addProviderSearchHint": "Search for a provider",
+  "addProviderGroupAccountKey": "With an account or key",
+  "addProviderGroupLocal": "Local server",
+  "addProviderGroupOther": "Not in the list",
+  "addProviderCustomRow": "Another address compatible with OpenAI or Anthropic",
+  "addProviderAlreadyAdded": "Already added",
+  "addProviderWithSubscription": "With your subscription",
+  "addProviderAccountsCount": "{count, plural, one{Already added} other{You have {count} accounts}}",
+  "@addProviderAccountsCount": {"placeholders": {"count": {"type": "int"}}},
+  "addProviderDisplayNameLabel": "The name shown to you",
+  "addProviderServerAddress": "Server address",
+  "addProviderServerAddressRequired": "Enter the server address",
+  "addProviderConnectionMethod": "Connection method",
+  "addProviderProtocolOpenAi": "Compatible with OpenAI",
+  "addProviderProtocolAnthropic": "Compatible with Anthropic",
+  "addProviderWhereKey": "Where do I find the key?",
+  "addProviderKeySavedNote": "The key is saved securely on {device} and is never shown again.",
+  "@addProviderKeySavedNote": {"placeholders": {"device": {"type": "String"}}},
+  "addProviderConnect": "Connect",
+  "addProviderOtherAddressTitle": "Another address",
+  "addProviderLocalServerNote": "{provider} must be running on {device}.",
+  "@addProviderLocalServerNote": {"placeholders": {"provider": {"type": "String"}, "device": {"type": "String"}}},
+  "addProviderSignInInstructions": "Open the sign-in page and enter this code:",
+  "addProviderOpenSignInPage": "Open sign-in page",
+  "addProviderWaitingSignIn": "Waiting for you to sign in…",
+  "addProviderCodeExpired": "The code has expired.",
+  "addProviderNewCode": "New code",
+  "addProviderKeyRejected": "{provider} rejected this key. Check it and try again.",
+  "@addProviderKeyRejected": {"placeholders": {"provider": {"type": "String"}}},
+  "addProviderSaveFailed": "Could not save the provider. Try again.",
+  "addProviderDeleteFailed": "Could not remove the incomplete provider. Try again.",
+  "addProviderModelListFailed": "The server did not send its model list.",
+  "addProviderModelManualLabel": "Type the model name exactly as the server has it",
+  "addProviderModelNameRequired": "Type a model name first.",
+  "addProviderReloadModels": "Load the list again",
+  "addProviderUseThisModel": "Use this model",
+  "addProviderConnectedTitle": "Connected {name}",
+  "@addProviderConnectedTitle": {"placeholders": {"name": {"type": "String"}}},
+  "addProviderChatModelAt": "Chat model at {name}",
+  "@addProviderChatModelAt": {"placeholders": {"name": {"type": "String"}}},
+  "addProviderUseNowQuestion": "Do you want to use it now?",
+  "addProviderNow": "Now: {value}",
+  "@addProviderNow": {"placeholders": {"value": {"type": "String"}}},
+  "addProviderInUse": "In use",
+  "addProviderUseNamed": "Use {name}",
+  "@addProviderUseNamed": {"placeholders": {"name": {"type": "String"}}},
+  "addProviderDoneNote": "Nothing changes unless you press.",
+  "addProviderDoneNoteTranscription": "Nothing changes unless you press. Using it for transcription sends your voice to {name}.",
+  "@addProviderDoneNoteTranscription": {"placeholders": {"name": {"type": "String"}}},
+  "addProviderStreamingTranscriptionSubtitle": "Transcription while you speak",
+  "addProviderDone": "Done",
+  "addProviderChatModelPicker": "Chat model",
+  "addProviderUseTask": "Use",
+  "providerManageBack": "Back",
+  "providerManageRename": "Rename",
+  "providerManageRenameTitle": "Rename provider",
+  "providerManageRenameSave": "Save",
+  "providerManageKeyStored": "Key saved safely",
+  "providerManageKey": "Key",
+  "providerManageKeyTitle": "API key",
+  "providerManageKeyChange": "Change key",
+  "providerManageKeyAdd": "Add key",
+  "providerManageKeyRemove": "Remove key",
+  "providerManageKeyNeverShown": "The stored key is never shown.",
+  "providerManageReconnect": "Reconnect",
+  "providerManageConnectedPlan": "Connected · {plan} plan",
+  "@providerManageConnectedPlan": {
+    "placeholders": {
+      "plan": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageAddress": "Server address",
+  "providerManageEdit": "Edit",
+  "providerManageConnectionType": "Connection type",
+  "providerManageLastCheckFailed": "Last check failed, and Sanad uses the saved model list.",
+  "providerManageSettings": "Settings",
+  "providerManageUsedNow": "Used now",
+  "providerManageNotUsedNow": "Not used now",
+  "providerManageDefaultModel": "Default model",
+  "providerManageNoModel": "Not selected",
+  "providerManageAutoFailover": "Use automatically if another provider fails",
+  "providerManageUsageTitle": "Remaining of usage",
+  "providerManageRemainingPercent": "{percent}%",
+  "@providerManageRemainingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageTest": "Test connection",
+  "providerManageTesting": "Testing connection…",
+  "providerManageTestFailed": "Connection test could not run.",
+  "providerManageSaveFailed": "Couldn't save this setting.",
+  "providerManageSaveFailedCause": "Couldn't save this setting: {cause}",
+  "@providerManageSaveFailedCause": {
+    "placeholders": {
+      "cause": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageLoadFailed": "Couldn't load this provider.",
+  "providerManageKeyQuestion": "The address changed to a new server. The saved key will not be sent to the new address.",
+  "providerManageAddressField": "Server address",
+  "providerManageAddressHint": "https://llm.example.com/v1",
+  "providerManageAddressSave": "Save address",
+  "providerManageAddressSaveWithoutKey": "Save without a key",
+  "providerManageAddressKeyRequired": "Enter the key again, or save without a key.",
+  "providerManageAddressEditUnavailable": "This device's app version can't change the address and key together, so the address can't be edited here.",
+  "providerManageDeleteLastOnlyBody": "Delete {name}? No provider will remain on this device, and Sanad will have no provider to use until you add one.",
+  "@providerManageDeleteLastOnlyBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsChangeChatTitle": "Chat model",
+  "modelsChangeSearchHint": "Search for a model",
+  "modelsChangeUsedNow": "Used now",
+  "modelsChangeAudioNeverLeaves": "Audio never leaves the device.",
+  "modelsChangeLoadError": "Could not load this section.",
+  "modelsChangeSaveFailed": "Could not save the choice. Try again.",
+  "modelsChangeChatDisabled": "Chat is turned off for this provider.",
+  "modelsChangeAtomicDefaultUnsupported": "This device's Agent can't change the provider and model together. Update the Agent, then try again.",
+  "modelsChangeNoUsableProviders": "No provider is ready for chat.",
+  "modelsChangeSearchDdgUsedNoKey": "Used now \u00b7 without a key",
+  "modelsChangeSearchDdgNoKey": "Without a key",
+  "modelsChangeSearchSerperNeedsKey": "Google results \u00b7 needs a key",
+  "modelsChangeSearchSerperHasKey": "Google results \u00b7 key saved",
+  "modelsChangeSearchAddKey": "Add key",
+  "modelsChangeWithYourKey": "With your key",
+  "modelsChangeTranscriptionBatch": "The text arrives after each segment",
+  "modelsChangeTranscriptionStreaming": "The text arrives while you speak",
+  "modelsChangeTranscriptionConnected": "Connected",
+  "modelsChangeTranscriptionCloudNote": "The sound is sent to the company you choose, and the cost is charged to your account there.",
+  "modelsTranscriptionChooseSource": "Choose a transcription source",
+  "modelsChangeSearchKeyLabel": "Serper API key",
+  "modelsChangeSearchKeyHint": "Enter the key",
+  "modelsSanadPageTitle": "Sanad models",
+  "modelsSanadInstalled": "Transcription: installed",
+  "modelsSanadAvailable": "Available to download",
+  "modelsSanadNote": "They run on this device without internet, and audio never leaves it. To delete the used model, choose another first.",
+  "modelsSanadDeleteTitle": "Delete model",
+  "modelsSanadDeleteConfirm": "Delete \"{name}\" from this device?",
+  "@modelsSanadDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageAddressInvalid": "Enter a valid http or https address.",
+  "providerManageChatReplacementTitle": "Use which provider for chat?",
+  "providerManageChatReplacementBody": "Chat is turned off on the current chat provider. Choose a replacement, or leave chat unassigned.",
+  "providerManageChatLeaveUnassigned": "Leave chat unassigned",
+  "providerManageChatUnassigned": "Chat is unassigned",
+  "providerManageConfirm": "Confirm",
+  "providerManageResetInAnyMoment": "Any moment",
+  "providerManageResetInMoment": "In a moment",
+  "providerManageResetInMinutes": "In {count} min",
+  "@providerManageResetInMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerManageResetInHours": "In {count} h",
+  "@providerManageResetInHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerManageResetInDays": "In {count} d",
+  "@providerManageResetInDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "providerManageResetInDate": "On {when}",
+  "@providerManageResetInDate": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "providerManageResetCreditLabelCount": "Reset credit: {count}",
+  "@providerManageResetCreditLabelCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelsSanadDeleteFailed": "Could not delete the model.",
+  "modelsSanadDeleteInUse": "Choose another model before deleting this one.",
   "skillsNoneFound": "No skills found.",
   "skillsNoDescription": "No description",
   "skillsShadowedBy": "Shadowed by {name}",

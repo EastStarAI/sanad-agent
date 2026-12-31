@@ -6,11 +6,14 @@ import 'package:test/test.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
@@ -253,6 +256,62 @@ void main() {
       expect(updated.configRevision, equals(inst.configRevision));
     });
 
+    test('creating with a userinfo base URL is refused before storage', () {
+      expect(
+        () => instanceService.create(
+          templateId: 'custom',
+          displayName: 'Legacy GW',
+          authMethod: ProviderAuthMethod.apiKey,
+          protocol: ProviderProtocol.openaiCompatible,
+          baseUrl: 'https://user:s3cret-fixture@gw.example.com/v1',
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            isNot(contains('s3cret-fixture')),
+          ),
+        ),
+      );
+      expect(repo.findAll(), isEmpty);
+    });
+
+    test(
+      'a stored userinfo address keeps working; writing it again is refused',
+      () {
+        final legacy = ProviderInstance(
+          id: 'legacy-userinfo',
+          templateId: 'custom',
+          displayName: 'Legacy GW',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          baseUrl: 'https://user:s3cret-fixture@gw.example.com/v1',
+          status: InstanceStatus.draft,
+          configRevision: 1,
+          credentialRevision: 1,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        );
+        repo.createInstance(legacy);
+
+        // Metadata edits that do not write the address keep working.
+        final updated = instanceService.updateMetadata(
+          legacy.id,
+          defaultModel: 'some-model',
+        );
+        expect(updated.baseUrl, legacy.baseUrl);
+
+        expect(
+          () => instanceService.updateMetadata(
+            legacy.id,
+            baseUrl: 'https://user:s3cret-fixture@other.example.com/v1',
+          ),
+          throwsA(isA<FormatException>()),
+        );
+        expect(repo.findById(legacy.id)!.baseUrl, legacy.baseUrl);
+      },
+    );
+
     test('changing base URL demotes a ready instance back to draft', () {
       final inst = instanceService.create(
         templateId: 'openai',
@@ -367,6 +426,117 @@ void main() {
       expect(() => instanceService.setDefault(inst.id), throwsStateError);
     });
 
+    ProviderInstance readyInstance(
+      String id,
+      String name, {
+      String templateId = 'openai',
+      required String model,
+      bool isDefault = false,
+    }) => ProviderInstance(
+      id: id,
+      templateId: templateId,
+      displayName: name,
+      protocol: ProviderProtocol.openaiCompatible,
+      authMethod: ProviderAuthMethod.apiKey,
+      defaultModel: model,
+      status: InstanceStatus.ready,
+      isDefault: isDefault,
+      configRevision: 1,
+      credentialRevision: 1,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+
+    test('setDefault with defaultModel writes provider and model together', () {
+      repo.createInstance(
+        readyInstance('inst-first', 'First', model: 'gpt-4o', isDefault: true),
+      );
+      repo.createInstance(
+        readyInstance('inst-second', 'Second', model: 'gpt-4o'),
+      );
+
+      instanceService.setDefault('inst-second', defaultModel: 'gpt-4.1');
+
+      final stored = repo.findById('inst-second')!;
+      expect(stored.isDefault, isTrue);
+      expect(stored.defaultModel, contains('gpt-4.1'));
+      expect(repo.findById('inst-first')!.isDefault, isFalse);
+    });
+
+    test('setDefault with defaultModel rolls back the model write when the '
+        'second (default flag) write fails', () {
+      repo.createInstance(
+        readyInstance(
+          'inst-current',
+          'Current',
+          model: 'gpt-4o',
+          isDefault: true,
+        ),
+      );
+      repo.createInstance(
+        readyInstance('inst-other', 'Other', model: 'gpt-4o'),
+      );
+      // Fail the SECOND SQL write inside the atomic pair: clearing the
+      // defaults succeeds, setting the new default aborts. The model
+      // rewrite that ran first must roll back with it, unlike the
+      // non-chat rejection above which fires before any write.
+      repo.db.execute('''
+          CREATE TRIGGER fail_second_default_write
+          BEFORE UPDATE OF is_default ON provider_instances
+          WHEN NEW.is_default = 1
+          BEGIN
+            SELECT RAISE(ABORT, 'second write failed');
+          END
+        ''');
+
+      expect(
+        () => instanceService.setDefault('inst-other', defaultModel: 'gpt-4.1'),
+        throwsA(anything),
+      );
+
+      expect(repo.findById('inst-current')!.isDefault, isTrue);
+      expect(repo.findById('inst-other')!.isDefault, isFalse);
+      expect(repo.findById('inst-other')!.defaultModel, 'gpt-4o');
+      repo.db.execute('DROP TRIGGER fail_second_default_write');
+    });
+
+    test(
+      'setDefault with a non-chat model leaves the previous default untouched',
+      () {
+        repo.createInstance(
+          readyInstance(
+            'inst-current',
+            'Current',
+            model: 'gpt-4o',
+            isDefault: true,
+          ),
+        );
+        repo.createInstance(
+          readyInstance('inst-other', 'Other', model: 'gpt-4o'),
+        );
+        repo.upsertModelCache(
+          instanceId: 'inst-other',
+          cacheKey: 'models',
+          models: [
+            {'value': 'gpt-4o'},
+            {'value': 'glm-5', 'type': 'decision'},
+          ],
+          fetchedAt: DateTime.utc(2026, 1, 2),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+
+        expect(
+          () => instanceService.setDefault('inst-other', defaultModel: 'glm-5'),
+          throwsA(anything),
+        );
+        expect(repo.findById('inst-current')!.isDefault, isTrue);
+        expect(repo.findById('inst-other')!.isDefault, isFalse);
+        expect(repo.findById('inst-other')!.defaultModel, 'gpt-4o');
+      },
+    );
+
     /// Seeds a cache row for the instance's current revisions.
     void seedCache(
       String instanceId, {
@@ -397,47 +567,60 @@ void main() {
           message: ProviderDiscoveryError.reasonForStatus(statusCode),
         );
 
-    test('applyConnectionOutcome promotes a rejected credential to needs_auth', () {
-      final inst = instanceService.create(
-        templateId: 'openai',
-        displayName: 'OpenAI',
-        authMethod: ProviderAuthMethod.apiKey,
-        defaultModel: 'gpt-4o',
-      );
-      seedCache(inst.id, source: 'fallback', error: failureFor(
-        ProviderFailureCategory.invalidCredential,
-        statusCode: 401,
-      ));
+    test(
+      'applyConnectionOutcome promotes a rejected credential to needs_auth',
+      () {
+        final inst = instanceService.create(
+          templateId: 'openai',
+          displayName: 'OpenAI',
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+        );
+        seedCache(
+          inst.id,
+          source: 'fallback',
+          error: failureFor(
+            ProviderFailureCategory.invalidCredential,
+            statusCode: 401,
+          ),
+        );
 
-      instanceService.applyConnectionOutcome(
-        inst.id,
-        failureFor(ProviderFailureCategory.invalidCredential, statusCode: 401),
-      );
+        instanceService.applyConnectionOutcome(
+          inst.id,
+          failureFor(
+            ProviderFailureCategory.invalidCredential,
+            statusCode: 401,
+          ),
+        );
 
-      expect(
-        instanceService.findById(inst.id)!.status,
-        equals(InstanceStatus.needsAuth),
-      );
-    });
+        expect(
+          instanceService.findById(inst.id)!.status,
+          equals(InstanceStatus.needsAuth),
+        );
+      },
+    );
 
-    test('applyConnectionOutcome marks a definitive endpoint failure error', () {
-      final inst = instanceService.create(
-        templateId: 'openai',
-        displayName: 'OpenAI',
-        authMethod: ProviderAuthMethod.apiKey,
-        defaultModel: 'gpt-4o',
-      );
+    test(
+      'applyConnectionOutcome marks a definitive endpoint failure error',
+      () {
+        final inst = instanceService.create(
+          templateId: 'openai',
+          displayName: 'OpenAI',
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+        );
 
-      instanceService.applyConnectionOutcome(
-        inst.id,
-        failureFor(ProviderFailureCategory.endpointNotFound, statusCode: 404),
-      );
+        instanceService.applyConnectionOutcome(
+          inst.id,
+          failureFor(ProviderFailureCategory.endpointNotFound, statusCode: 404),
+        );
 
-      expect(
-        instanceService.findById(inst.id)!.status,
-        equals(InstanceStatus.error),
-      );
-    });
+        expect(
+          instanceService.findById(inst.id)!.status,
+          equals(InstanceStatus.error),
+        );
+      },
+    );
 
     test('applyConnectionOutcome never demotes for an unproven failure', () {
       final inst = instanceService.create(
@@ -487,10 +670,14 @@ void main() {
         authMethod: ProviderAuthMethod.apiKey,
         defaultModel: 'gpt-4o',
       );
-      seedCache(inst.id, source: 'fallback', error: failureFor(
-        ProviderFailureCategory.invalidCredential,
-        statusCode: 401,
-      ));
+      seedCache(
+        inst.id,
+        source: 'fallback',
+        error: failureFor(
+          ProviderFailureCategory.invalidCredential,
+          statusCode: 401,
+        ),
+      );
 
       instanceService.reconcileStatus(inst.id, credentialConfigured: true);
 
@@ -515,10 +702,14 @@ void main() {
         authMethod: ProviderAuthMethod.apiKey,
         defaultModel: 'gpt-4o',
       );
-      seedCache(inst.id, source: 'cache_stale', error: failureFor(
-        ProviderFailureCategory.endpointNotFound,
-        statusCode: 404,
-      ));
+      seedCache(
+        inst.id,
+        source: 'cache_stale',
+        error: failureFor(
+          ProviderFailureCategory.endpointNotFound,
+          statusCode: 404,
+        ),
+      );
 
       instanceService.reconcileStatus(inst.id, credentialConfigured: true);
 
@@ -535,10 +726,11 @@ void main() {
         authMethod: ProviderAuthMethod.apiKey,
         defaultModel: 'gpt-4o',
       );
-      seedCache(outage.id, source: 'fallback', error: failureFor(
-        ProviderFailureCategory.serverError,
-        statusCode: 503,
-      ));
+      seedCache(
+        outage.id,
+        source: 'fallback',
+        error: failureFor(ProviderFailureCategory.serverError, statusCode: 503),
+      );
 
       instanceService.reconcileStatus(outage.id, credentialConfigured: true);
 
@@ -971,6 +1163,137 @@ void main() {
 
       expect(secrets.read(inst.id), isNull);
       expect(instanceService.findById(inst.id), isNull);
+    });
+  });
+  group('ProviderInstanceService — saved prefixed default', () {
+    test('keeping an old prefixed decision default is accepted', () {
+      final created = instanceService.create(
+        templateId: 'opencode-go',
+        displayName: 'Legacy Go',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      repo.db.execute(
+        'UPDATE provider_instances SET default_model = ?, config_revision = 1, credential_revision = 1 WHERE id = ?',
+        ['opencode-go/zen-decision', created.id],
+      );
+      repo.upsertModelCache(
+        instanceId: created.id,
+        cacheKey: 'models',
+        models: const [
+          {'value': 'opencode-go/zen-decision', 'type': 'decision'},
+          {'value': 'embed-1', 'type': 'embedding'},
+          {'value': 'gpt-4o'},
+        ],
+        fetchedAt: DateTime.utc(2026, 3, 1),
+        source: 'live',
+        configRevision: 1,
+        credentialRevision: 1,
+      );
+
+      final unchanged = instanceService.updateMetadata(
+        created.id,
+        baseUrl: 'https://new.example/v1',
+        defaultModel: 'opencode-go/zen-decision',
+      );
+      expect(unchanged.defaultModel, 'zen-decision');
+      expect(unchanged.baseUrl, 'https://new.example/v1');
+
+      // A real change to a cached non-chat model is still refused.
+      expect(
+        () =>
+            instanceService.updateMetadata(created.id, defaultModel: 'embed-1'),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'model_not_chat',
+          ),
+        ),
+      );
+      expect(repo.findById(created.id)!.defaultModel, 'zen-decision');
+    });
+  });
+
+  group('stored connections keep their old addresses (card 1209)', () {
+    // A stored connection's address, model, key and id never change when a
+    // template address is corrected: template edits apply to new instances
+    // only. This group fails if anything rewrites a stored address to the
+    // new template default.
+    test('stored opencode-go, kimi (.cn/.ai) and xai rows stay unchanged', () {
+      const cases = [
+        (
+          templateId: 'opencode-go',
+          name: 'Go stored',
+          baseUrl: 'https://opencode.ai/zen/go/v1',
+          model: 'kimi-k2.7-code',
+        ),
+        (
+          templateId: 'kimi',
+          name: 'Kimi CN stored',
+          baseUrl: 'https://api.moonshot.cn/v1',
+          model: 'moonshot-v1-8k',
+        ),
+        (
+          templateId: 'kimi',
+          name: 'Kimi AI stored',
+          baseUrl: 'https://api.moonshot.ai/v1',
+          model: 'moonshot-v1-32k',
+        ),
+        (
+          templateId: 'xai',
+          name: 'XAI stored',
+          baseUrl: 'https://api.x.ai/v1',
+          model: 'grok-2-1212',
+        ),
+      ];
+
+      for (final c in cases) {
+        final created = instanceService.create(
+          templateId: c.templateId,
+          displayName: c.name,
+          authMethod: ProviderAuthMethod.apiKey,
+          baseUrl: c.baseUrl,
+          defaultModel: c.model,
+        );
+
+        final stored = repo.findById(created.id)!;
+        expect(stored.id, created.id, reason: c.name);
+        expect(stored.baseUrl, c.baseUrl, reason: c.name);
+        expect(
+          stored.defaultModel,
+          ProviderModelId.normalize(
+            templateId: c.templateId,
+            protocol: stored.protocol,
+            rawModelId: c.model,
+          ),
+          reason: c.name,
+        );
+        // The corrected template still recognizes the stored address.
+        expect(
+          stored.template!.baseUrlMatches(stored.baseUrl),
+          isTrue,
+          reason: c.name,
+        );
+        expect(stored.effectiveBaseUrl, c.baseUrl, reason: c.name);
+      }
+    });
+
+    test('new instances receive the corrected template address', () {
+      final go = instanceService.create(
+        templateId: 'opencode-go',
+        displayName: 'Go new',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      expect(go.baseUrl, 'https://opencode.ai/inference/go/openai/v1');
+
+      final llama = instanceService.create(
+        templateId: 'llama-cpp',
+        displayName: 'Llama new',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      expect(llama.baseUrl, 'http://localhost:9931/v1');
+      // No fixed model: creation works with an empty default.
+      expect(llama.defaultModel, isNull);
     });
   });
 }

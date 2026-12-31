@@ -9,12 +9,52 @@
 // behavior. The model snapshot, refresh, and capability projections live in
 // `provider_command_handler_projection_test.dart`.
 
+import 'package:get_it/get_it.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
+import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/provider_instance_update_command.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:test/test.dart';
 
 import 'support/provider_handler_harness.dart';
+
+class _CountingDictation implements DictationService {
+  int snapshotReads = 0;
+
+  @override
+  Map<String, dynamic> settingsSnapshot() {
+    snapshotReads++;
+    return const {
+      'enabled': true,
+      'supported': true,
+      'ready': true,
+      'selected_model_id': null,
+      'models': <Map<String, dynamic>>[],
+    };
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FailingMetadataService extends ProviderInstanceService {
+  _FailingMetadataService(super.repo);
+
+  @override
+  ProviderInstance updateMetadata(
+    String id, {
+    String? baseUrl,
+    String? defaultModel,
+    String? protocol,
+    int? requestsPerMinute,
+    bool? allowAutoFailover,
+    DateTime? now,
+  }) => throw StateError('metadata storage failed');
+}
 
 void main() {
   final h = installProviderHandlerHarness();
@@ -90,6 +130,129 @@ void main() {
         );
         expect(credential['configured'], isFalse);
         expect(credential['status'], 'missing');
+      },
+    );
+
+    test(
+      'provider.instances.list projects runtime readiness per instance',
+      () async {
+        final runnable = h.createInstance(displayName: 'Runnable');
+        h.instances.markReady(runnable.id);
+        await h.secrets.write(
+          runnable.id,
+          SecretRecord(
+            instanceId: runnable.id,
+            accessToken: 'sk-test',
+            authMethod: ProviderAuthMethod.apiKey,
+          ),
+        );
+        final stale = h.createInstance(displayName: 'Stale Key');
+        h.instances.markReady(stale.id);
+
+        final envelope = await h.instancesList(
+          body: {'request_id': 'req-rr'},
+        );
+        final list = h.payloadOf(envelope)['instances'] as List;
+        final byName = {
+          for (final row in list)
+            (row as Map)['display_name'] as String: row,
+        };
+
+        expect(byName['Runnable']?['status'], 'ready');
+        expect(byName['Runnable']?['runtime_ready'], isTrue);
+        expect(byName['Stale Key']?['status'], 'ready');
+        expect(byName['Stale Key']?['runtime_ready'], isFalse);
+      },
+    );
+
+    test('chat replacement needing sign-in is hidden by readiness and refused', () async {
+      final primary = h.createInstance(makeDefault: true);
+      final replacement = h.createInstance(
+        templateId: 'openai-codex',
+        displayName: 'Signed-out account',
+        defaultModel: 'gpt-5.4',
+      );
+      h.instances.markReady(replacement.id);
+      await h.secrets.write(
+        replacement.id,
+        SecretRecord(
+          instanceId: replacement.id,
+          authMethod: ProviderAuthMethod.deviceCode,
+          status: 'relogin_required',
+        ),
+      );
+      final list = h.payloadOf(await h.instancesList())['instances'] as List;
+      final row = list.cast<Map>().singleWhere((row) => row['id'] == replacement.id);
+      expect(row['status'], InstanceStatus.ready);
+      expect(row['runtime_ready'], isFalse);
+
+      final response = await h.abilitySetSequence({
+        'request_id': 'req-signed-out',
+        'provider_instance_id': primary.id,
+        'ability': 'chat',
+        'enabled': false,
+        'replacement_instance_id': replacement.id,
+      });
+      expect(h.payloadOf(response.single)['error_code'], 'replacement_not_ready');
+      expect(h.repo.findDefault()?.id, primary.id);
+      final current = h.payloadOf(await h.instancesList())['instances'] as List;
+      final primaryAbilities = current.cast<Map>().singleWhere(
+        (row) => row['id'] == primary.id,
+      )['abilities'] as List;
+      expect(primaryAbilities.cast<Map>().singleWhere(
+        (ability) => ability['ability'] == 'chat',
+      )['enabled'], isTrue);
+    });
+
+    test(
+      'provider.instances.list adds page only on opt-in and legacy reads no dictation',
+      () async {
+        final dictation = _CountingDictation();
+        GetIt.instance.registerSingleton<DictationService>(dictation);
+        final created = h.createInstance(
+          displayName: 'Account Row',
+          defaultModel: 'gpt-5.4',
+          makeDefault: true,
+        );
+        await h.secrets.write(
+          created.id,
+          SecretRecord(
+            instanceId: created.id,
+            accessToken: 'oauth-token',
+            authMethod: ProviderAuthMethod.deviceCode,
+            accountLabel: 'work@example.com',
+            accountName: 'Work User',
+          ),
+        );
+
+        final legacy = await h.instancesList(body: {'request_id': 'legacy'});
+        final legacyPayload = h.payloadOf(legacy);
+        expect(legacyPayload.keys.toSet(), {'request_id', 'instances'});
+        expect(legacyPayload.containsKey('page'), isFalse);
+        expect(dictation.snapshotReads, 0);
+
+        final off = await h.instancesList(
+          body: {'request_id': 'off', 'include_page': false},
+        );
+        expect(h.payloadOf(off).keys.toSet(), {'request_id', 'instances'});
+        expect(dictation.snapshotReads, 0);
+
+        final optedIn = await h.instancesList(
+          body: {'request_id': 'page', 'include_page': true},
+        );
+        final pagePayload = h.payloadOf(optedIn);
+        expect(pagePayload.keys.toSet(), {'request_id', 'instances', 'page'});
+        expect(pagePayload['page'], isA<Map>());
+        expect(pagePayload['instances'], legacyPayload['instances']);
+        expect(dictation.snapshotReads, 1);
+
+        final page = pagePayload['page'] as Map;
+        final rows = (page['providers'] as List).cast<Map>();
+        final createdRow = rows.singleWhere((row) => row['id'] == created.id);
+        expect(createdRow['account_label'], 'work@example.com');
+        expect(createdRow['account_name'], 'Work User');
+        expect(createdRow['default_model'], 'gpt-5.4');
+        expect(createdRow['is_default'], isTrue);
       },
     );
 
@@ -309,6 +472,9 @@ void main() {
         'provider_instance_id': instance.id,
         'display_name': 'Renamed',
         'base_url': 'https://gateway.example.invalid/v1/',
+        // A new origin cannot carry the stored key silently; the editor saves
+        // the address and the replacement key together.
+        'api_key': 'plain-words-0002',
       });
       final updated = Map<String, dynamic>.from(
         h.payloadOf(changed)['instance'] as Map,
@@ -321,6 +487,270 @@ void main() {
       // The verified cache belongs to the previous revision, so the instance
       // leaves `ready` until discovery runs again.
       expect(updated['status'], InstanceStatus.draft);
+    });
+
+    test('an origin change with a stored key is refused without a key answer',
+        () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+
+      for (final newUrl in [
+        'https://evil.example.invalid/v1',
+        'http://127.0.0.1:11434/v1',
+        'http://127.0.0.1:8080/v1',
+      ]) {
+        final refused = await h.instanceUpdate({
+          'request_id': 'req-origin',
+          'provider_instance_id': instance.id,
+          'display_name': 'Should Not Rename',
+          'base_url': newUrl,
+        });
+        final payload = h.payloadOf(refused);
+        expect(refused['event'], CanonicalEventTypes.providerInstanceUpdated);
+        expect(payload['error_code'], 'credential_required');
+        expect(h.repo.findById(instance.id)!.baseUrl, instance.baseUrl);
+        expect(h.repo.findById(instance.id)!.displayName, 'Address');
+        expect(
+          h.repo.findById(instance.id)!.configRevision,
+          instance.configRevision,
+        );
+        expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
+      }
+    });
+
+    test('an origin change saves the address and the new key together',
+        () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+
+      final saved = await h.instanceUpdate({
+        'request_id': 'req-origin-key',
+        'provider_instance_id': instance.id,
+        'base_url': 'https://gateway.example.invalid/v1/',
+        'api_key': 'sk-new-origin-key-0003',
+      });
+      final updated = Map<String, dynamic>.from(
+        h.payloadOf(saved)['instance'] as Map,
+      );
+      expect(saved['event'], CanonicalEventTypes.providerInstanceUpdated);
+      expect(updated['base_url'], 'https://gateway.example.invalid/v1');
+      expect(h.secrets.read(instance.id)!.apiKey, 'sk-new-origin-key-0003');
+    });
+
+    test('an origin change can save the address without a key', () async {
+      final custom = h.instances.create(
+        templateId: 'custom',
+        displayName: 'Company Server',
+        authMethod: 'api_key',
+        protocol: 'openai_compatible',
+        baseUrl: 'https://old.example.invalid/v1',
+        defaultModel: 'company-llm-70b',
+      );
+      await h.credentials.applyApiKeyEdit(
+        custom.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+
+      final saved = await h.instanceUpdate({
+        'request_id': 'req-origin-remove',
+        'provider_instance_id': custom.id,
+        'base_url': 'https://new.example.invalid/v1',
+        'credential_action': CredentialAction.remove,
+      });
+      final updated = Map<String, dynamic>.from(
+        h.payloadOf(saved)['instance'] as Map,
+      );
+      expect(saved['event'], CanonicalEventTypes.providerInstanceUpdated);
+      expect(updated['base_url'], 'https://new.example.invalid/v1');
+      expect(h.secrets.summary(custom.id).configured, isFalse);
+    });
+
+    test('templates announce combined address and credential updates', () async {
+      final envelope = await h.templates(body: {'request_id': 'req-cap'});
+      final templates = h.payloadOf(envelope)['templates'] as List;
+
+      expect(templates, isNotEmpty);
+      for (final template in templates) {
+        expect(
+          (template as Map)['supports_combined_address_credential_update'],
+          isTrue,
+        );
+      }
+    });
+
+    test('an invalid base URL refuses address and credential writes', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final before = h.repo.findById(instance.id)!;
+
+      for (final body in [
+        {
+          'base_url': 'not a url',
+          'api_key': 'sk-must-not-stick-0004',
+        },
+        {
+          'base_url': 'ftp://gateway.example.invalid/v1',
+          'credential_action': CredentialAction.remove,
+        },
+      ]) {
+        await expectLater(
+          h.instanceUpdate({
+            'request_id': 'req-invalid-url',
+            'provider_instance_id': instance.id,
+            ...body,
+          }),
+          throwsA(anything),
+        );
+        final after = h.repo.findById(instance.id)!;
+        expect(after.baseUrl, before.baseUrl, reason: '$body');
+        expect(after.configRevision, before.configRevision, reason: '$body');
+        expect(
+          after.credentialRevision,
+          before.credentialRevision,
+          reason: '$body',
+        );
+        expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey, reason: '$body');
+      }
+    });
+
+    test('a duplicate rename refuses address and credential writes', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      h.createInstance(displayName: 'Taken');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final before = h.repo.findById(instance.id)!;
+
+      await expectLater(
+        h.instanceUpdate({
+          'request_id': 'req-duplicate',
+          'provider_instance_id': instance.id,
+          'display_name': 'Taken',
+          'base_url': 'https://gateway.example.invalid/v1',
+          'api_key': 'sk-must-not-stick-0005',
+        }),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      final after = h.repo.findById(instance.id)!;
+      expect(after.displayName, before.displayName);
+      expect(after.baseUrl, before.baseUrl);
+      expect(after.configRevision, before.configRevision);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
+    });
+
+    test('a non-chat default model refuses address and credential writes', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      h.repo.upsertModelCache(
+        instanceId: instance.id,
+        cacheKey: 'models',
+        models: const [
+          {'value': 'embed-model', 'type': 'embedding'},
+        ],
+        fetchedAt: DateTime.utc(2026, 1, 2, 3, 4, 5),
+        source: 'live',
+        configRevision: instance.configRevision,
+        credentialRevision: instance.credentialRevision,
+      );
+      final before = h.repo.findById(instance.id)!;
+
+      await expectLater(
+        h.instanceUpdate({
+          'request_id': 'req-nonchat',
+          'provider_instance_id': instance.id,
+          'base_url': 'https://gateway.example.invalid/v1',
+          'default_model': 'embed-model',
+          'api_key': 'sk-must-not-stick-0006',
+        }),
+        throwsA(anything),
+      );
+
+      final after = h.repo.findById(instance.id)!;
+      expect(after.baseUrl, before.baseUrl);
+      expect(after.defaultModel, before.defaultModel);
+      expect(after.configRevision, before.configRevision);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
+    });
+
+    test('a metadata storage failure rolls back the credential write', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final before = h.repo.findById(instance.id)!;
+      final command = ProviderInstanceUpdateCommand(
+        instanceService: _FailingMetadataService(h.repo),
+        credentialService: h.credentials,
+        bridge: SanadProtocolBridge(),
+        projectInstance: (instance, {withCredential = false}) => {},
+        invalidateRuntimeCache: () {},
+      );
+
+      await expectLater(
+        command.buildEnvelope(
+          h.event(CanonicalEventTypes.providerInstanceUpdate, {
+            'request_id': 'req-rollback',
+            'provider_instance_id': instance.id,
+            'base_url': 'https://gateway.example.invalid/v1',
+            'api_key': 'sk-must-not-stick-0007',
+          }),
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      final after = h.repo.findById(instance.id)!;
+      expect(after.baseUrl, before.baseUrl);
+      expect(after.configRevision, before.configRevision);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(after.status, before.status);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
+    });
+
+    test('a same-origin path change keeps the stored key', () async {
+      final instance = h.createInstance(displayName: 'Same Origin');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final oldBase = h.repo.findById(instance.id)!.baseUrl!;
+      final sameOrigin = Uri.parse(oldBase).replace(path: '/v2').toString();
+
+      final saved = await h.instanceUpdate({
+        'request_id': 'req-path',
+        'provider_instance_id': instance.id,
+        'base_url': sameOrigin,
+      });
+      final updated = Map<String, dynamic>.from(
+        h.payloadOf(saved)['instance'] as Map,
+      );
+      expect(saved['event'], CanonicalEventTypes.providerInstanceUpdated);
+      expect(updated['base_url'], sameOrigin);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
     });
 
     test('rename rejects blank and duplicate names', () async {
@@ -456,8 +886,21 @@ void main() {
 
       expect(envelope['event'], CanonicalEventTypes.providerCredentialUpdated);
       expect(credential['configured'], isTrue);
-      expect(credential['masked_key_hint'], maskApiKey(harnessApiKey));
+      // A mutation response carries no account detail or key hint; those
+      // stay on the provider list projection only.
+      expect(credential.containsKey('masked_key_hint'), isFalse);
+      expect(credential.containsKey('account_label'), isFalse);
+      expect(credential.containsKey('account_name'), isFalse);
       expect(envelope.toString(), isNot(contains(harnessApiKey)));
+      expect(envelope.toString(), isNot(contains(maskApiKey(harnessApiKey))));
+
+      final listEnvelope = await h.instancesList();
+      final listed =
+          (h.payloadOf(listEnvelope)['instances'] as List).single as Map;
+      final listedCredential = Map<String, dynamic>.from(
+        listed['credential'] as Map,
+      );
+      expect(listedCredential['masked_key_hint'], maskApiKey(harnessApiKey));
       expect(h.repo.findById(instance.id)!.status, InstanceStatus.draft);
       expect(h.runtime.invalidations, 1);
     });

@@ -75,6 +75,28 @@ void main() {
     await transport.close();
   });
 
+  test('a streaming transcription choice forwards its mode without an audio route', () async {
+    final transport = openTransport();
+    addTearDown(transport.close);
+
+    transport.sendCommand('selectTranscriptionSource', {
+      'source': 'cloud',
+      'provider_id': 'deepgram-1',
+      'mode': 'streaming',
+    });
+
+    expect(wireOrder(), ['dictation']);
+    expect(socket.capturedCommands.single['payload'], {
+      'version': 'v1',
+      'dictation_id': 'dict-1',
+      'request_id': 'dict-1',
+      'op': 'selectTranscriptionSource',
+      'source': 'cloud',
+      'provider_id': 'deepgram-1',
+      'mode': 'streaming',
+    });
+  });
+
   test('a repeated start opens no second route', () async {
     final transport = openTransport();
 

@@ -4,6 +4,7 @@ import 'package:sanad_client/features/provider_setup/data/models/auth_session_dt
 import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_state_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
@@ -131,6 +132,7 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
     int? requestsPerMinute,
     bool? allowAutoFailover,
     bool isDefault = false,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) => throw UnimplementedError();
 
@@ -143,6 +145,7 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) => throw UnimplementedError();
 
@@ -213,6 +216,40 @@ void main() {
 
     expect(client.manualRefreshCalls, isNotEmpty);
     expect(client.manualRefreshCalls, everyElement(isTrue));
+  });
+
+  test('the chat picker skips a chat-off instance but keeps the connection', () async {
+    final client = _FakeProviderRuntimeClient()
+      ..snapshotInstances = const [
+        ModelCacheInstanceDto(
+          id: 'inst-chat-off',
+          displayName: 'Go',
+          status: 'ready',
+          isDefault: false,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'glm-5.1')],
+          abilities: [
+            ProviderAbilityStateDto(ability: 'chat', enabled: false),
+          ],
+        ),
+        ModelCacheInstanceDto(
+          id: 'inst-chat-on',
+          displayName: 'OpenAI',
+          status: 'ready',
+          isDefault: false,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'gpt-4o')],
+        ),
+      ];
+    final cubit = ProviderRuntimeCubit(client: client);
+    addTearDown(cubit.close);
+
+    await pumpEventQueue();
+
+    expect(
+      cubit.state.groups.map((g) => g.providerId).toList(),
+      ['inst-chat-on'],
+    );
   });
 
   test('startup reads one snapshot before the first refresh and one fresh snapshot after', () async {

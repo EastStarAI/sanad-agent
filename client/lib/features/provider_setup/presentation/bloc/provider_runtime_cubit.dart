@@ -228,7 +228,9 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
   }
 
   List<ProviderModelGroupDto> _buildGroups(ModelCacheSnapshotDto snapshot) {
-    return snapshot.instances.map((inst) {
+    // Plan 746a: the chat picker skips a chat-off instance; the connection
+    // itself stays in the provider list and usable for its other abilities.
+    return snapshot.instances.where((inst) => inst.chatEnabled).map((inst) {
       // runtimeReady reflects whether the instance is actually usable
       // (status == 'ready'), NOT whether it is the default. Using isDefault
       // here wrongly marked ready non-default instances with an error badge

@@ -111,6 +111,13 @@ void main() {
 
     await cubit.stop();
 
+    // Stop emits `finalizing` synchronously and sends the daemon `stop`
+    // behind the recorder drain (the dictation-exit redesign), so the
+    // command lands after this await returns rather than inside it.
+    await _until(
+      () => transport.commands.contains('stop'),
+      reason: 'stop sent after the recorder drain',
+    );
     expect(transport.commands, containsAllInOrder(['start', 'stop']));
     expect(cubit.state.status, DictationStatus.finalizing);
   });

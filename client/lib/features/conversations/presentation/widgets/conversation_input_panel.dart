@@ -59,6 +59,7 @@ class ConversationInputPanel extends StatefulWidget {
 
   final bool showBlur;
   final int maxLines;
+  final bool joinedWithStatusBar;
 
   const ConversationInputPanel({
     super.key,
@@ -67,6 +68,7 @@ class ConversationInputPanel extends StatefulWidget {
     this.sessionId,
     this.showBlur = true,
     this.maxLines = 8,
+    this.joinedWithStatusBar = false,
   });
 
   @override
@@ -90,6 +92,12 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   StreamSubscription? _draftCleanupSubscription;
   bool _isSettingDraftText = false;
   bool _hasUnsavedDraftChanges = false;
+
+  /// The last composer value this panel handled. Visual-only controller
+  /// notifications (the dictation word fade repaints every frame) carry an
+  /// unchanged value and must not re-query slash commands or reschedule
+  /// the draft save.
+  TextEditingValue? _lastHandledComposerValue;
 
   /// Editor access registered with the messages cubit so a stop-draft
   /// recovery for the shown session merges with the current editor text
@@ -272,7 +280,10 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   }
 
   void _handleComposerChanged() {
-    _slashCommandsCubit.onComposerChanged(_chatController.value);
+    final value = _chatController.value;
+    if (value == _lastHandledComposerValue) return;
+    _lastHandledComposerValue = value;
+    _slashCommandsCubit.onComposerChanged(value);
     if (_isSettingDraftText) return;
     _hasUnsavedDraftChanges = true;
     _observedPendingRequestId = null;
@@ -780,15 +791,14 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
                           );
                         }
 
-                        return Container(
-                          padding: const EdgeInsets.all(8),
-                          color: Colors.transparent,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (inputSlice.queuedMessages.isNotEmpty) ...[
-                                QueuedMessagesBox(
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (inputSlice.queuedMessages.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                                child: QueuedMessagesBox(
                                   key: const Key('queued_messages_box'),
                                   messages: inputSlice.queuedMessages,
                                   borderColor: borderColor,
@@ -807,31 +817,31 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
                                   pendingRequestIds: inputSlice.queuedMutationRequestIds,
                                   canSteer: inputSlice.canSteer,
                                 ),
-                                const SizedBox(height: 12),
-                              ],
-                              ConversationInputComposer(
-                                chatController: _chatController,
-                                chatFocusNode: _chatFocusNode,
-                                agentSlice: agentSlice,
-                                inputSlice: inputSlice,
-                                capabilities: capabilities,
-                                inputBgColor: inputBgColor,
-                                borderColor: borderColor,
-                                dimTextColor: dimTextColor,
-                                chipBgColor: chipBgColor,
-                                onSelectSlashSuggestion: _selectSlashSuggestion,
-                                onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) =>
-                                    _handleSendAttempt(agentSlice, inputSlice, intent: intent, sendStamp: sendStamp),
-                                lastSendIntent: _lastSendIntent,
-                                onStop: widget.onStop,
-                                sessionId: widget.sessionId,
-                                onConfirmFullAccess: _confirmFullAccess,
-                                agentSelectorKey: _agentSelectorKey,
-                                onPickAndCreateWorkspace: _pickAndCreateWorkspace,
-                                maxLines: widget.maxLines,
                               ),
+                              const SizedBox(height: 12),
                             ],
-                          ),
+                            ConversationInputComposer(
+                              chatController: _chatController,
+                              chatFocusNode: _chatFocusNode,
+                              agentSlice: agentSlice,
+                              inputSlice: inputSlice,
+                              capabilities: capabilities,
+                              inputBgColor: inputBgColor,
+                              borderColor: borderColor,
+                              dimTextColor: dimTextColor,
+                              chipBgColor: chipBgColor,
+                              onSelectSlashSuggestion: _selectSlashSuggestion,
+                              onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) =>
+                                  _handleSendAttempt(agentSlice, inputSlice, intent: intent, sendStamp: sendStamp),
+                              lastSendIntent: _lastSendIntent,
+                              onStop: widget.onStop,
+                              sessionId: widget.sessionId,
+                              onConfirmFullAccess: _confirmFullAccess,
+                              agentSelectorKey: _agentSelectorKey,
+                              onPickAndCreateWorkspace: _pickAndCreateWorkspace,
+                              maxLines: widget.maxLines,
+                            ),
+                          ],
                         );
                       },
                     );
@@ -877,15 +887,16 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         );
         _chatFocusNode.requestFocus();
       },
-      child: Container(
-        margin: const EdgeInsets.only(left: 8, right: 8, bottom: 8),
+      child: Padding(
+        padding: EdgeInsets.only(bottom: ComposerSurface.edgeGap + MediaQuery.paddingOf(context).bottom),
         child: ClipRRect(
-          borderRadius: ComposerSurface.radius,
+          borderRadius: ComposerSurface.radiusFor(context, joinedTop: widget.joinedWithStatusBar),
           // Without the blur the composer stays opaque, exactly as before.
           child: ComposerSurface(
             key: const Key('composer_surface'),
             blur: isBlurEnabled,
             translucent: isBlurEnabled,
+            joinedTop: widget.joinedWithStatusBar,
             color: _isDragging ? theme.colorScheme.primary.withValues(alpha: 0.1) : null,
             borderColor: _isDragging ? theme.colorScheme.primary : null,
             child: mainContent,

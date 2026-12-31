@@ -36,10 +36,16 @@ class ProviderSetupStepScaffold extends StatelessWidget {
             Builder(
               builder: (context) {
                 final appearance = context.watch<AppearanceCubit?>()?.state;
-                final isCustomBg = appearance != null && appearance.backgroundOption != AppBackgroundOption.defaultTheme;
+                final isCustomBg =
+                    appearance != null && appearance.backgroundOption != AppBackgroundOption.defaultTheme;
+                // 1283: the footer strip takes the window's own surface
+                // (transparent here shows the host window behind it)
+                // instead of a darker band of its own.
                 final footerColor = isCustomBg
-                    ? (Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface).withValues(alpha: 0.60)
-                    : Theme.of(context).colorScheme.surface;
+                    ? (Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface).withValues(
+                        alpha: 0.60,
+                      )
+                    : Colors.transparent;
 
                 return DecoratedBox(
                   decoration: BoxDecoration(

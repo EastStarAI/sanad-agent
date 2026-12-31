@@ -27,13 +27,19 @@ class DeviceOverviewPage extends StatefulWidget {
     super.key,
     required this.device,
     required this.isActive,
+    this.focusWebSearchRequest = 0,
     this.onOpenToolGroups,
   });
   final DeviceConfig device;
   final bool isActive;
 
+  /// Incremented by Settings when another page hands off to Web Search.
+  final int focusWebSearchRequest;
+
   /// Opens the Tools tab, which owns the single computer-use control.
   final VoidCallback? onOpenToolGroups;
+
+  static const webSearchCardKey = Key('device_overview_web_search_card');
 
   @override
   State<DeviceOverviewPage> createState() => _DeviceOverviewPageState();
@@ -49,6 +55,11 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
       : DeviceAgentUpdateFlow(_runtimeClient);
   final _coordinator = getIt<DeviceConnectionCoordinator>();
   final _serperKeyController = TextEditingController();
+  final _webSearchCardKey = GlobalKey(
+    debugLabel: 'device_overview_web_search_card',
+  );
+  int _handledWebSearchRequest = 0;
+  bool _webSearchScrollScheduled = false;
   DeviceSettingsSnapshot? _settings;
   DeviceUpdateCheckSnapshot? _updateCheck;
   String? _error;
@@ -76,8 +87,27 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
       _updateCheck = null;
       _runtimeStatus = null;
       _syncedOutcome = _updateFlow.lastOutcomeFor(widget.device.id);
+      _handledWebSearchRequest = 0;
       unawaited(_load());
+    } else if (oldWidget.focusWebSearchRequest != widget.focusWebSearchRequest) {
+      _scheduleWebSearchReveal();
     }
+  }
+
+  void _scheduleWebSearchReveal() {
+    final request = widget.focusWebSearchRequest;
+    if (request <= _handledWebSearchRequest || _webSearchScrollScheduled) {
+      return;
+    }
+    _webSearchScrollScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _webSearchScrollScheduled = false;
+      if (!mounted || request <= _handledWebSearchRequest) return;
+      final target = _webSearchCardKey.currentContext;
+      if (target == null) return;
+      _handledWebSearchRequest = request;
+      unawaited(Scrollable.ensureVisible(target, alignment: 0.08));
+    });
   }
 
   @override
@@ -118,7 +148,9 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     setState(() => _error = null);
     try {
       final value = await _client.load(widget.device);
-      if (mounted) setState(() => _settings = value);
+      if (!mounted) return;
+      setState(() => _settings = value);
+      _scheduleWebSearchReveal();
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
@@ -416,92 +448,98 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
               ),
             ),
             const SizedBox(height: 16),
-            SettingsCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.deviceWebSearch,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    // Guard against providers the client does not yet know about
-                    // (e.g. the agent reports 'brave' but the client build only
-                    // ships ddg/serper). Dropping the unknown initialValue keeps
-                    // the dropdown usable instead of tripping Flutter's
-                    // "exactly one item" assertion.
-                    initialValue:
-                        _knownWebSearchProviders.contains(
-                          settings.webSearchProvider,
-                        )
-                        ? settings.webSearchProvider
-                        : null,
-                    decoration: InputDecoration(
-                      labelText: l10n.deviceSearchProvider,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: 'ddg',
-                        child: Text(l10n.deviceSearchDuckDuckGo),
+            KeyedSubtree(
+              key: _webSearchCardKey,
+              child: SettingsCard(
+                key: DeviceOverviewPage.webSearchCardKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.deviceWebSearch,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
-                      DropdownMenuItem(
-                        value: 'serper',
-                        child: Text(l10n.deviceSearchSerper),
-                      ),
-                    ],
-                    onChanged: _saving || settings.webSearchProviderManagedExternally
-                        ? null
-                        : (value) {
-                            if (value != null) {
-                              unawaited(
-                                _update({'web_search_provider': value}),
-                              );
-                            }
-                          },
-                  ),
-                  if (settings.webSearchProvider == 'serper') ...[
+                    ),
                     const SizedBox(height: 12),
-                    TextField(
-                      cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
-                      controller: _serperKeyController,
-                      onChanged: (_) => setState(() {}),
-                      obscureText: true,
-                      enabled: !_saving && !settings.serperKeyManagedExternally,
+                    DropdownButtonFormField<String>(
+                      // Guard against providers the client does not yet know about
+                      // (e.g. the agent reports 'brave' but the client build only
+                      // ships ddg/serper). Dropping the unknown initialValue keeps
+                      // the dropdown usable instead of tripping Flutter's
+                      // "exactly one item" assertion.
+                      initialValue:
+                          _knownWebSearchProviders.contains(
+                            settings.webSearchProvider,
+                          )
+                          ? settings.webSearchProvider
+                          : null,
                       decoration: InputDecoration(
-                        labelText: l10n.deviceSerperKey,
-                        hintText: settings.serperConfigured ? l10n.deviceSerperConfigured : l10n.deviceSerperEnterKey,
+                        labelText: l10n.deviceSearchProvider,
                         border: const OutlineInputBorder(),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        if (settings.serperConfigured)
-                          TextButton(
-                            onPressed: _saving || settings.serperKeyManagedExternally
-                                ? null
-                                : () => _update({'serper_api_key': ''}),
-                            child: Text(l10n.deviceClearKey),
-                          ),
-                        const SizedBox(width: 8),
-                        FilledButton(
-                          onPressed:
-                              _saving || settings.serperKeyManagedExternally || _serperKeyController.text.trim().isEmpty
-                              ? null
-                              : () => _update({
-                                  'serper_api_key': _serperKeyController.text.trim(),
-                                }),
-                          child: Text(l10n.deviceSaveKey),
+                      items: [
+                        DropdownMenuItem(
+                          value: 'ddg',
+                          child: Text(l10n.deviceSearchDuckDuckGo),
+                        ),
+                        DropdownMenuItem(
+                          value: 'serper',
+                          child: Text(l10n.deviceSearchSerper),
                         ),
                       ],
+                      onChanged: _saving || settings.webSearchProviderManagedExternally
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                unawaited(
+                                  _update({'web_search_provider': value}),
+                                );
+                              }
+                            },
                     ),
+                    if (settings.webSearchProvider == 'serper') ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+                        controller: _serperKeyController,
+                        onChanged: (_) => setState(() {}),
+                        obscureText: true,
+                        enabled: !_saving && !settings.serperKeyManagedExternally,
+                        decoration: InputDecoration(
+                          labelText: l10n.deviceSerperKey,
+                          hintText: settings.serperConfigured ? l10n.deviceSerperConfigured : l10n.deviceSerperEnterKey,
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (settings.serperConfigured)
+                            TextButton(
+                              onPressed: _saving || settings.serperKeyManagedExternally
+                                  ? null
+                                  : () => _update({'serper_api_key': ''}),
+                              child: Text(l10n.deviceClearKey),
+                            ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed:
+                                _saving ||
+                                    settings.serperKeyManagedExternally ||
+                                    _serperKeyController.text.trim().isEmpty
+                                ? null
+                                : () => _update({
+                                    'serper_api_key': _serperKeyController.text.trim(),
+                                  }),
+                            child: Text(l10n.deviceSaveKey),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
             if (settings.dictation != null) ...[

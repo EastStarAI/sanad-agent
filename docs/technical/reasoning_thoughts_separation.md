@@ -247,12 +247,10 @@ stopped row Stop stores.
   metadata footer. (The transient `Thinking`/`Thoughts` labels were removed.)
 - `EventKind.reasoning` never renders as a Markdown bubble or independent event
   tile. While running it feeds one compact, non-expandable
-  `ConversationActivityTile`: a small spinner, a dim `Thinking:` prefix, then
-  the first five words of the streamed reasoning content. The candidate must
-  remain latest for one full second before replacing the text directly; Activity
-  never receives the generic event-entrance or a text-transition animation, and
-  burst intermediates never render. The tile is projected only at the current
-  timeline tail while authoritative attention is running/resuming. Ask-user and
+  `ConversationActivityBar` directly above the composer: a small spinner beside
+  the first line of the streamed reasoning content (at most seven words,
+  ellipsized). Activity never receives the generic event-entrance or a
+  text-transition animation. Ask-user and
   non-tool boundaries prevent later reasoning from being inserted beneath an
   older group, and unsafe/non-executing states remove it immediately. A
   standalone tool never gets a duplicate activity row. It has no copy action,
@@ -340,9 +338,9 @@ adopts those principles without a nested reasoning viewport.
   invalidation, and hand off parse state through the conversation-scoped
   bounded cache; reasoning never renders as a Markdown bubble.
 - `thinking` renders with no header label or icon; reasoning feeds only the
-  transient, single-line `ConversationActivityTile` (`spinner + "Thinking:" +
-  first five words`) while running and never creates an independent timeline
-  row.
+  transient, single-line `ConversationActivityBar` (spinner + first reasoning
+  line, at most seven words) while running and never creates an independent
+  timeline row.
 - `thinking` never receives Final Answer metadata but retains its own copy
   action; the transient reasoning row has no copy action.
 - Reasoning is removed from state when any successor turn event arrives and is

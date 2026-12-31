@@ -13,6 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include "whisper.h"
 
 // The daemon loads this shim through dart:ffi, so its five entry points must be
@@ -33,6 +39,39 @@ static void sanad_whisper_quiet_log(enum ggml_log_level level, const char* text,
   (void)user_data;
 }
 
+#if defined(_WIN32)
+static INIT_ONCE sanad_whisper_log_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK sanad_whisper_init_log_callback(PINIT_ONCE once, PVOID parameter, PVOID* context) {
+  (void)once;
+  (void)parameter;
+  (void)context;
+  whisper_log_set(sanad_whisper_quiet_log, NULL);
+  return TRUE;
+}
+
+static void sanad_whisper_ensure_quiet_log(void) {
+  InitOnceExecuteOnce(&sanad_whisper_log_once, sanad_whisper_init_log_callback, NULL, NULL);
+}
+#else
+static pthread_once_t sanad_whisper_log_once = PTHREAD_ONCE_INIT;
+
+static void sanad_whisper_init_log_callback(void) {
+  whisper_log_set(sanad_whisper_quiet_log, NULL);
+}
+
+static void sanad_whisper_ensure_quiet_log(void) {
+  (void)pthread_once(&sanad_whisper_log_once, sanad_whisper_init_log_callback);
+}
+#endif
+
+// Installs the quiet whisper/ggml logger exactly once per process. Dart calls
+// this before a worker's first native call; the once-guards also make a
+// second worker's VAD load safe while a retiring worker is still decoding.
+SANAD_WHISPER_EXPORT void sanad_whisper_init_log(void) {
+  sanad_whisper_ensure_quiet_log();
+}
+
 // Loads the ggml model with mmap and returns an opaque context.
 // Returns NULL on failure and writes a short reason into `err`.
 //
@@ -40,7 +79,7 @@ static void sanad_whisper_quiet_log(enum ggml_log_level level, const char* text,
 // at load time because whisper.cpp binds the backend when the model is
 // created; a caller that loses the GPU falls back by reopening on the CPU.
 SANAD_WHISPER_EXPORT void* sanad_whisper_load(const char* path_model, int use_gpu, char* err, int err_cap) {
-  whisper_log_set(sanad_whisper_quiet_log, NULL);
+  sanad_whisper_ensure_quiet_log();
   struct whisper_context_params cparams = whisper_context_default_params();
   cparams.use_gpu = use_gpu != 0;
   cparams.flash_attn = use_gpu != 0;
@@ -168,4 +207,63 @@ cleanup:
 // Reports the ggml backend actually in use ("CPU" for the CPU-only build).
 SANAD_WHISPER_EXPORT const char* sanad_whisper_system_info(void) {
   return whisper_print_system_info();
+}
+
+// --- Silero VAD surface (whisper.cpp v1.9.5 built-in VAD) ---
+//
+// The VAD is a tiny encoder+LSTM over the ggml Silero v6.2.0 model. It is an
+// optional capability: an older shim without these exports still loads, and
+// the daemon falls back to its batch path. `sanad_whisper_vad_detect` feeds one
+// or more full 512-sample windows through the streaming entry point (LSTM state
+// kept between calls) and copies the per-window probabilities out.
+
+SANAD_WHISPER_EXPORT void* sanad_whisper_vad_load(const char* path_model,
+                          int n_threads,
+                          int use_gpu,
+                          char* err,
+                          int err_cap) {
+  sanad_whisper_ensure_quiet_log();
+  struct whisper_vad_context_params params = whisper_vad_default_context_params();
+  params.n_threads = n_threads > 0 ? n_threads : 1;
+  params.use_gpu = use_gpu != 0;
+  struct whisper_vad_context* vctx =
+      whisper_vad_init_from_file_with_params(path_model, params);
+  if (vctx == NULL) {
+    if (err != NULL && err_cap > 0) {
+      snprintf(err, (size_t)err_cap, "whisper_vad_init_from_file_with_params failed");
+    }
+    return NULL;
+  }
+  return vctx;
+}
+
+SANAD_WHISPER_EXPORT void sanad_whisper_vad_free(void* handle) {
+  if (handle == NULL) return;
+  whisper_vad_free((struct whisper_vad_context*)handle);
+}
+
+SANAD_WHISPER_EXPORT void sanad_whisper_vad_reset(void* handle) {
+  if (handle == NULL) return;
+  whisper_vad_reset_state((struct whisper_vad_context*)handle);
+}
+
+// Returns the number of probabilities copied into `out_probs`, or -1 on
+// failure or when the caller's buffer cannot hold them.
+SANAD_WHISPER_EXPORT int sanad_whisper_vad_detect(void* handle,
+                          const float* samples,
+                          int n_samples,
+                          float* out_probs,
+                          int out_cap) {
+  if (handle == NULL || samples == NULL || n_samples <= 0 ||
+      out_probs == NULL || out_cap <= 0) {
+    return -1;
+  }
+  struct whisper_vad_context* vctx = (struct whisper_vad_context*)handle;
+  if (!whisper_vad_detect_speech_no_reset(vctx, samples, n_samples)) return -1;
+  const int n = whisper_vad_n_probs(vctx);
+  if (n < 0 || n > out_cap) return -1;
+  const float* probs = whisper_vad_probs(vctx);
+  if (probs == NULL) return -1;
+  memcpy(out_probs, probs, (size_t)n * sizeof(float));
+  return n;
 }

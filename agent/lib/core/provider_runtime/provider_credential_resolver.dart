@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
+import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
@@ -112,7 +113,9 @@ class ProviderCredentialResolver {
       if (baseUrl.isEmpty && genericKey.isEmpty) {
         return CredentialResolutionResult(
           status: CredentialResolutionStatus.missing,
-          profile: ProviderRegistry.profiles.first,
+          // By id, never by list position: the first template is `custom`
+          // since card 1209, and no default may depend on declaration order.
+          profile: ProviderRegistry.findByNameOrAlias('openai')!,
           reason: 'No provider configured.',
         );
       }
@@ -244,7 +247,9 @@ class ProviderCredentialResolver {
       return null;
     }
 
-    final client = _clientFactory();
+    // The refresh POST carries the refresh token; guard it like every other
+    // credential-bearing request.
+    final client = CredentialRedirectClient.wrap(_clientFactory());
     try {
       final resp = await client.post(
         Uri.parse(refreshTokenUrl),

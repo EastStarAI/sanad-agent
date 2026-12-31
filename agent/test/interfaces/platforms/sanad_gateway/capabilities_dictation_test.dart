@@ -13,21 +13,20 @@ void main() {
     required bool supported,
     String? reason,
     Map<String, dynamic>? relay,
+    bool sourceSelection = false,
   }) => AgentCapabilities(
     displayName: 'Sanad Agent',
     thinkingModes: const [],
     thinkingModeSource: 'model',
     supportsDictation: supported,
+    supportsDictationSourceSelection: sourceSelection,
     dictationUnavailableReason: reason,
     dictationRelay: relay,
   );
 
   test('a ready supported device advertises support without a reason', () {
     final payload = capabilitiesOf(
-      build(
-        supported: true,
-        relay: const {'max_session_bytes': 1048576},
-      ),
+      build(supported: true, relay: const {'max_session_bytes': 1048576}),
     );
 
     expect(payload['supports_dictation'], isTrue);
@@ -44,7 +43,8 @@ void main() {
     expect(
       payload.containsKey('dictation_unavailable_reason'),
       isFalse,
-      reason: 'A missing model or native runtime is transient readiness, not a '
+      reason:
+          'A missing model or native runtime is transient readiness, not a '
           'refused capability; registration must not fail on it.',
     );
     expect(payload['dictation_relay_v1'], isNull);
@@ -58,9 +58,9 @@ void main() {
     expect(payload['supports_dictation'], isFalse);
     expect(payload['dictation_unavailable_reason'], 'unsupported_platform');
     expect(
-      RegExp(r'^[a-z][a-z0-9_]{0,63}$').hasMatch(
-        payload['dictation_unavailable_reason'] as String,
-      ),
+      RegExp(
+        r'^[a-z][a-z0-9_]{0,63}$',
+      ).hasMatch(payload['dictation_unavailable_reason'] as String),
       isTrue,
     );
     expect(payload['dictation_relay_v1'], isNull);
@@ -79,6 +79,20 @@ void main() {
       payload.containsKey('dictation_unavailable_reason'),
       isFalse,
       reason: 'Prose or paths must never reach the Gateway schema.',
+    );
+  });
+
+  test('source selection is announced positively only when supported', () {
+    final supported = capabilitiesOf(
+      build(supported: true, sourceSelection: true),
+    );
+    expect(supported['supports_dictation_source_selection'], isTrue);
+
+    final older = capabilitiesOf(build(supported: true));
+    expect(
+      older.containsKey('supports_dictation_source_selection'),
+      isFalse,
+      reason: 'an Agent without the wire command never advertises it',
     );
   });
 

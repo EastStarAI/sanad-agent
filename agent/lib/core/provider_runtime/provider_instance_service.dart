@@ -2,6 +2,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../engine/adapters/provider_profile.dart';
 import '../../engine/adapters/provider_registry.dart';
+import '../../evolution/db/sqlite_transaction.dart';
+import 'provider_abilities.dart';
 import 'provider_discovery_error.dart';
 import 'provider_discovery_projection.dart';
 import 'provider_endpoint_resolver.dart';
@@ -103,6 +105,14 @@ class ProviderInstanceService {
     if (isCustom && (baseUrl == null || baseUrl.trim().isEmpty)) {
       throw ArgumentError('Custom provider requires a base URL.');
     }
+    // Task 1277: a transcription-only template has no chat model to store
+    // and can never become the chat default.
+    if (template != null &&
+        !template.declaresChat &&
+        defaultModel != null &&
+        defaultModel.isNotEmpty) {
+      throw ArgumentError('Template $templateId declares no chat model.');
+    }
     final ts = now ?? DateTime.now();
     final normalizedDefaultModel = defaultModel == null || defaultModel.isEmpty
         ? defaultModel
@@ -132,7 +142,7 @@ class ProviderInstanceService {
       updatedAt: ts,
     );
     _repo.createInstance(instance);
-    if (makeDefault) {
+    if (makeDefault && (template?.declaresChat ?? true)) {
       _repo.setDefault(instance.id);
     }
     return _repo.findById(instance.id)!;
@@ -186,6 +196,9 @@ class ProviderInstanceService {
     final normalizedBaseUrl = baseUrl == null
         ? null
         : _normalizeBaseUrl(baseUrl);
+    if (defaultModel != null) {
+      _validateChatDefault(existing, protocol, defaultModel);
+    }
     final changedConfig =
         (normalizedBaseUrl != null && normalizedBaseUrl != existing.baseUrl) ||
         (protocol != null && protocol != existing.protocol);
@@ -225,6 +238,72 @@ class ProviderInstanceService {
     return _repo.findById(id)!;
   }
 
+  /// Validates a metadata edit without writing anything: base URL shape,
+  /// protocol vocabulary, and the chat-default model rule. Combined
+  /// address/credential commands run this before any write so a refused
+  /// command leaves address, key, and revisions untouched.
+  void validateMetadataEdit(
+    String id, {
+    String? baseUrl,
+    String? defaultModel,
+    String? protocol,
+  }) {
+    final existing = _repo.findById(id);
+    if (existing == null) {
+      throw StateError('Provider instance not found: $id');
+    }
+    if (baseUrl != null) _normalizeBaseUrl(baseUrl);
+    if (protocol != null && !ProviderProtocol.isValid(protocol)) {
+      throw ArgumentError('Unknown provider protocol: $protocol');
+    }
+    if (defaultModel != null) {
+      _validateChatDefault(existing, protocol, defaultModel);
+    }
+  }
+
+  void _validateChatDefault(
+    ProviderInstance existing,
+    String? protocol,
+    String defaultModel,
+  ) {
+    if (!existing.declaresChat) {
+      throw ProviderAbilityException(
+        code: 'model_not_chat',
+        message: 'Template ${existing.templateId} has no chat model.',
+      );
+    }
+    final effectiveProtocol = protocol ?? existing.protocol;
+    final next = ProviderModelId.normalize(
+      templateId: existing.templateId,
+      protocol: effectiveProtocol,
+      rawModelId: defaultModel,
+    );
+    final storedDefault = existing.defaultModel == null
+        ? null
+        : ProviderModelId.normalize(
+            templateId: existing.templateId,
+            protocol: effectiveProtocol,
+            rawModelId: existing.defaultModel!,
+          );
+    if (next != storedDefault) {
+      _requireChatModel(
+        instanceId: existing.id,
+        templateId: existing.templateId,
+        protocol: effectiveProtocol,
+        candidate: next,
+      );
+    }
+  }
+
+  /// Whether another instance already uses [name] (case-insensitive).
+  bool isDisplayNameTaken(String name, {String? excludeId}) =>
+      _repo.isDisplayNameTaken(name, excludeId: excludeId);
+
+  /// Restores a previously read instance row verbatim. Rollback only: a
+  /// failed combined update puts the exact pre-command row back, revisions
+  /// included.
+  void restoreInstance(ProviderInstance snapshot) => _repo.update(snapshot);
+
   // ── Status lifecycle ──────────────────────────────────────────────────
 
   /// Marks the instance ready (credential + endpoint + model resolved).
@@ -255,11 +334,51 @@ class ProviderInstanceService {
     // Optional templates may proceed without a credential.
     final needsCred = requiresCredential(existing);
     final credOk = !needsCred || credentialConfigured;
+    // Task 1277: a transcription-only connection is ready on its verified
+    // key alone — it has no chat model to select.
+    if (!existing.declaresChat) {
+      if (credOk && existing.status != InstanceStatus.ready) {
+        _setStatus(id, InstanceStatus.ready);
+      }
+      return;
+    }
     if (hasModel &&
         endpointVerified &&
         credOk &&
         existing.status != InstanceStatus.ready) {
       _setStatus(id, InstanceStatus.ready);
+    }
+  }
+
+  /// Plan 746a: a cached model whose declared catalog type is not chat
+  /// (decision, embedding) cannot be newly chosen as the chat default. An
+  /// existing default keeps working. Both ids are compared normalized.
+  void _requireChatModel({
+    required String instanceId,
+    required String templateId,
+    required String protocol,
+    required String candidate,
+  }) {
+    final cache = _repo.readModelCache(instanceId, 'models');
+    final models = cache?['models'];
+    if (models is! List) return;
+    for (final entry in models) {
+      if (entry is! Map) continue;
+      final rawId = (entry['value'] ?? entry['id'] ?? '').toString();
+      if (rawId.trim().isEmpty) continue;
+      final normalizedEntryId = ProviderModelId.normalize(
+        templateId: templateId,
+        protocol: protocol,
+        rawModelId: rawId,
+      );
+      if (normalizedEntryId != candidate) continue;
+      if (!ProviderAbility.mayOfferForChat(entry)) {
+        throw ProviderAbilityException(
+          code: 'model_not_chat',
+          message: 'Model "$candidate" is not a chat model.',
+        );
+      }
+      return;
     }
   }
 
@@ -276,6 +395,18 @@ class ProviderInstanceService {
     if (needsCred && !credentialConfigured) {
       if (existing.status != InstanceStatus.needsAuth) {
         _setStatus(id, InstanceStatus.needsAuth);
+      }
+      return;
+    }
+
+    // Task 1277: a transcription-only connection keeps its status across a
+    // reconcile; only a stored definitive failure may demote it. The
+    // missing chat model must never read as incomplete here.
+    if (!existing.declaresChat) {
+      final failure = _discoveryFailure(existing);
+      final target = failure == null ? null : statusForFailure(failure);
+      if (target != null && existing.status != target) {
+        _setStatus(id, target);
       }
       return;
     }
@@ -371,15 +502,29 @@ class ProviderInstanceService {
 
   // ── Default ──────────────────────────────────────────────────────────
 
-  void setDefault(String id) {
+  void setDefault(String id, {String? defaultModel}) {
     final existing = _repo.findById(id);
     if (existing == null) {
       throw StateError('Provider instance not found: $id');
     }
+    if (!existing.declaresChat) {
+      throw StateError(
+        'A transcription-only provider cannot become the chat default.',
+      );
+    }
     if (existing.status != InstanceStatus.ready) {
       throw StateError('Only ready provider instances can become default.');
     }
-    _repo.setDefault(id);
+    if (defaultModel == null) {
+      _repo.setDefault(id);
+      return;
+    }
+    // The provider and its default model land together or not at all: a
+    // rejected model leaves the previous default untouched.
+    SqliteTransaction.joinOrRun<void>(_repo.db, () {
+      updateMetadata(id, defaultModel: defaultModel);
+      _repo.setDefault(id);
+    });
   }
 
   void clearDefault() => _repo.clearDefault();
@@ -425,6 +570,10 @@ class ProviderInstanceService {
     if (baseUrl == null) return null;
     final trimmed = baseUrl.trim();
     if (trimmed.isEmpty) return null;
+    // Every caller of this helper is writing the address (create or
+    // metadata update), so embedded credentials are refused here. Stored
+    // legacy addresses never pass through on a read path.
+    ProviderEndpointResolver.assertWritableBaseUrl(trimmed);
     return ProviderEndpointResolver.parseHttpBaseUrl(trimmed).toString();
   }
 }

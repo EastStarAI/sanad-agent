@@ -18,6 +18,7 @@ import 'schema/attachments_schema.dart';
 import 'schema/compaction_schema.dart';
 import 'schema/conversation_hooks_schema.dart';
 import 'schema/maintenance_schema.dart';
+import 'schema/provider_capability_schema.dart';
 import 'schema/provider_schema.dart';
 import 'schema/runtime_work_schema.dart';
 import 'schema/scheduling_schema.dart';
@@ -359,6 +360,10 @@ class AgentStateDatabase {
     // Task 720: conversation hooks get their own session-keyed table,
     // appended last like every additive module above.
     ConversationHooksSchema.apply(db);
+    // Plan 746a: the additive per-ability state record, appended last for the
+    // same reason: no earlier table, index or row moves and old rows need no
+    // backfill (an absent row means enabled).
+    ProviderCapabilitySchema.apply(db);
   }
 
   /// Forwarder kept for the migration suites that migrate a bare legacy

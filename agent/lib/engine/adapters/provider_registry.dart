@@ -1,3 +1,4 @@
+import '../../core/provider_runtime/provider_abilities.dart';
 import '../../core/provider_runtime/provider_protocol_constants.dart';
 import 'provider_profile.dart';
 
@@ -11,15 +12,33 @@ import 'provider_profile.dart';
 /// hardcoded gateway name.
 class ProviderRegistry {
   static const List<ProviderProfile> profiles = [
-    // opencode-go — declared first on purpose: provider setup surfaces (CLI
-    // `sanad setup`, Client onboarding, Client Settings → Add Provider) render
-    // this list in declaration order through `ProviderCatalogService`, so
-    // OpenCode Go is the first template a user sees. Do not re-sort downstream.
+    // custom — declared first on purpose (card 1209): provider setup surfaces
+    // (CLI `sanad setup`, Client onboarding, Client Settings → Add Provider)
+    // render this list in declaration order through `ProviderCatalogService`,
+    // so Custom Provider is the first template a user sees and every other
+    // template keeps its previous relative order. Do not re-sort downstream,
+    // and nothing may depend on list position (no "first template" default).
+    ProviderProfile(
+      name: kCustomProviderTemplateId,
+      displayName: 'Custom Provider',
+      description:
+          'Any OpenAI-compatible or Anthropic-compatible endpoint you configure manually',
+      authType: 'api_key',
+      authFlow: 'custom_endpoint',
+      apiMode: 'chat_completions',
+      aliases: ['custom-provider', 'generic'],
+      supportsModelFetch: true,
+      apiKeyRequirement: ApiKeyRequirement.optional,
+      authMethods: [ProviderAuthMethod.apiKey],
+      place: null,
+    ),
+    // opencode-go
     ProviderProfile(
       name: 'opencode-go',
       displayName: 'OpenCode Go',
       description: '\$10/month subscription for open coding models',
-      defaultBaseUrl: 'https://opencode.ai/zen/go/v1',
+      defaultBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      legacyBaseUrls: ['https://opencode.ai/zen/go/v1'],
       envApiKeyName: 'OPENCODE_GO_API_KEY',
       envModelName: 'OPENCODE_GO_MODEL',
       envBaseUrlName: 'OPENCODE_GO_BASE_URL',
@@ -29,6 +48,7 @@ class ProviderRegistry {
       catalogModelWire: true,
       aliases: ['opencode_go', 'go', 'opencode-go-sub'],
       fallbackModels: [
+        'kimi-k3',
         'kimi-k2.7-code',
         'kimi-k2.6',
         'kimi-k2.5',
@@ -52,6 +72,10 @@ class ProviderRegistry {
       docsUrl: 'https://opencode.ai/auth',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
+      // Plan 746a: its catalog also lists decision models; they are classified
+      // out of the chat list with no execution path. The curated list itself
+      // is pending its separate review.
+      abilities: [ProviderAbility.chat, ProviderAbility.decisions],
     ),
     // codex
     ProviderProfile(
@@ -69,7 +93,7 @@ class ProviderRegistry {
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.deviceCode],
       fallbackModels: [
-        'gpt-5.5',
+        'gpt-6.2-sol',
         'gpt-5.4',
         'gpt-5.4-mini',
         'gpt-5.3-codex',
@@ -86,7 +110,8 @@ class ProviderRegistry {
       name: 'kimi',
       displayName: 'Kimi Moonshot',
       description: 'Moonshot AI API (Kimi)',
-      defaultBaseUrl: 'https://api.moonshot.cn/v1',
+      defaultBaseUrl: 'https://api.moonshot.ai/v1',
+      legacyBaseUrls: ['https://api.moonshot.cn/v1'],
       envApiKeyName: 'KIMI_API_KEY',
       envModelName: 'KIMI_MODEL',
       envBaseUrlName: 'KIMI_API_BASE',
@@ -94,8 +119,8 @@ class ProviderRegistry {
       apiMode: 'chat_completions',
       thinkingPolicyId: 'kimi_thinking',
       aliases: ['moonshot'],
-      fallbackModels: ['moonshot-v1-8k', 'moonshot-v1-32k'],
-      docsUrl: 'https://platform.moonshot.cn/console/api-keys',
+      fallbackModels: ['kimi-k3.2-flash', 'kimi-k3.1-pro'],
+      docsUrl: 'https://platform.kimi.ai/docs/get-your-api-key.md',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
     ),
@@ -111,7 +136,7 @@ class ProviderRegistry {
       authType: 'api_key',
       apiMode: 'anthropic_messages',
       aliases: ['claude', 'anthropic-chat'],
-      fallbackModels: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+      fallbackModels: ['claude-sonnet-5-6', 'claude-haiku-5-5'],
       docsUrl: 'https://console.anthropic.com/settings/keys',
       protocol: ProviderProtocol.anthropicCompatible,
       apiKeyRequirement: ApiKeyRequirement.required,
@@ -133,8 +158,11 @@ class ProviderRegistry {
       docsUrl: 'https://build.nvidia.com',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
+      // First preset is the GLM the hosted endpoint actually lists today
+      // (integrate.api.nvidia.com/v1/models); the 5.1 NIM spelling is not
+      // served there (repair round 1).
       fallbackModels: [
-        'z-ai/glm-5.1',
+        'z-ai/glm-5.3-flash',
         'moonshotai/kimi-k2.6',
         'minimaxai/minimax-m3',
         'nex-agi/nex-n2-pro:free',
@@ -159,7 +187,7 @@ class ProviderRegistry {
       apiMode: 'chat_completions',
       thinkingPolicyId: 'openai_chat_effort',
       aliases: ['gpt', 'openai-chat'],
-      fallbackModels: ['gpt-4o', 'gpt-4o-mini', 'o1-mini'],
+      fallbackModels: ['gpt-6-luna'],
       docsUrl: 'https://platform.openai.com/api-keys',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
@@ -226,7 +254,7 @@ class ProviderRegistry {
       apiMode: 'chat_completions',
       thinkingPolicyId: 'google_thinking',
       aliases: ['google', 'google-gemini'],
-      fallbackModels: ['gemini-1.5-pro', 'gemini-1.5-flash'],
+      fallbackModels: ['gemini-4-carbon', 'gemini-helium'],
       docsUrl: 'https://aistudio.google.com/app/apikey',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
@@ -244,7 +272,7 @@ class ProviderRegistry {
       apiMode: 'chat_completions',
       thinkingPolicyId: 'deepseek_thinking',
       aliases: ['deep-seek'],
-      fallbackModels: ['deepseek-chat', 'deepseek-reasoner'],
+      fallbackModels: ['deepseek-flash', 'deepseek-v4-pro'],
       docsUrl: 'https://platform.deepseek.com/api_keys',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
@@ -265,6 +293,7 @@ class ProviderRegistry {
       supportsModelFetch: true,
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.apiKey],
+      place: ProviderPlace.local,
     ),
     // lm-studio
     ProviderProfile(
@@ -278,41 +307,46 @@ class ProviderRegistry {
       authFlow: 'custom_endpoint',
       apiMode: 'chat_completions',
       aliases: ['lmstudio', 'lm-studio-local'],
-      fallbackModels: ['meta-llama-3-8b-instruct'],
+      // No fixed model: the server's own list (`/v1/models`) is the catalog.
+      fallbackModels: [],
       supportsModelFetch: true,
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.apiKey],
+      place: ProviderPlace.local,
     ),
     // llama.cpp
     ProviderProfile(
       name: 'llama-cpp',
       displayName: 'llama.cpp (Local)',
       description: 'Local models run via llama.cpp server',
-      defaultBaseUrl: 'http://localhost:8080/v1',
+      defaultBaseUrl: 'http://localhost:9931/v1',
       envModelName: 'LLAMA_CPP_MODEL',
       envBaseUrlName: 'LLAMA_CPP_BASE_URL',
       authType: 'api_key',
       authFlow: 'custom_endpoint',
       apiMode: 'chat_completions',
       aliases: ['llamacpp', 'llama.cpp'],
-      fallbackModels: ['custom-model'],
+      // No fixed model: the server-loaded model (`/v1/models`) is the catalog.
+      fallbackModels: [],
       supportsModelFetch: true,
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.apiKey],
+      place: ProviderPlace.local,
     ),
     // xai
     ProviderProfile(
       name: 'xai',
       displayName: 'xAI Grok',
       description: 'Official xAI Grok API',
-      defaultBaseUrl: 'https://api.x.ai/v1',
+      defaultBaseUrl: 'https://api.grok.com/v1',
+      legacyBaseUrls: ['https://api.x.ai/v1'],
       envApiKeyName: 'XAI_API_KEY',
       envModelName: 'XAI_MODEL',
       envBaseUrlName: 'XAI_API_BASE',
       authType: 'api_key',
       apiMode: 'chat_completions',
       aliases: ['grok', 'x-ai', 'x.ai'],
-      fallbackModels: ['grok-2-1212', 'grok-beta'],
+      fallbackModels: ['grok-4.7'],
       docsUrl: 'https://console.x.ai',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
@@ -330,14 +364,8 @@ class ProviderRegistry {
       apiMode: 'chat_completions',
       thinkingPolicyId: 'zai_thinking',
       aliases: ['glm', 'z-ai', 'z.ai', 'zhipu'],
-      fallbackModels: [
-        'glm-4-plus',
-        'glm-4-flash',
-        'glm-4-9b',
-        'glm-4.5-air',
-        'glm-4.7-flash',
-      ],
-      docsUrl: 'https://open.bigmodel.cn/',
+      fallbackModels: ['glm-5.4', 'glm-4.5-air', 'glm-4.7-flash'],
+      docsUrl: 'https://docs.z.ai/guides/overview',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
     ),
@@ -359,19 +387,44 @@ class ProviderRegistry {
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
     ),
-    // custom
+    // groq — plan 746h: the one cloud batch transcription slice bound in this
+    // build (template id `groq`), chat on the same OpenAI-compatible base.
+    // Declared last so every earlier template keeps its relative order.
     ProviderProfile(
-      name: kCustomProviderTemplateId,
-      displayName: 'Custom Provider',
-      description:
-          'Any OpenAI-compatible or Anthropic-compatible endpoint you configure manually',
+      name: 'groq',
+      displayName: 'Groq',
+      description: 'Groq inference (chat and batch transcription)',
+      defaultBaseUrl: 'https://api.groq.com/openai/v1',
+      envApiKeyName: 'GROQ_API_KEY',
+      envModelName: 'GROQ_MODEL',
+      envBaseUrlName: 'GROQ_API_BASE',
       authType: 'api_key',
-      authFlow: 'custom_endpoint',
       apiMode: 'chat_completions',
-      aliases: ['custom-provider', 'generic'],
-      supportsModelFetch: true,
-      apiKeyRequirement: ApiKeyRequirement.optional,
+      aliases: ['groq-cloud'],
+      docsUrl: 'https://console.groq.com/docs/speech-to-text',
+      apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
+      abilities: [ProviderAbility.chat, ProviderAbility.transcription],
+      transcriptionWire: 'batch',
+    ),
+    // deepgram — task 1277 (card 807): transcription ONLY, streaming wire
+    // (746i binding `deepgram`). No chat protocol: this template never
+    // enters chat model lists, the chat default, fallback order, model
+    // discovery, or usage. Declared last, after Groq.
+    ProviderProfile(
+      name: 'deepgram',
+      displayName: 'Deepgram',
+      description: 'Deepgram speech-to-text (transcription while you speak)',
+      defaultBaseUrl: 'https://api.deepgram.com/v1',
+      envApiKeyName: 'DEEPGRAM_API_KEY',
+      authType: 'api_key',
+      apiMode: 'transcription_streaming',
+      docsUrl: 'https://console.deepgram.com/api-keys',
+      apiKeyRequirement: ApiKeyRequirement.required,
+      authMethods: [ProviderAuthMethod.apiKey],
+      supportsModelFetch: false,
+      abilities: [ProviderAbility.transcription],
+      transcriptionWire: 'streaming',
     ),
   ];
 

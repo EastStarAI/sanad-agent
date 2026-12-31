@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
@@ -27,6 +28,7 @@ class ConversationActivityBar extends StatefulWidget {
     this.showActivity = true,
     this.waitingIndicator,
     this.waitingCount,
+    this.attachmentCount,
     this.showComposerBlur = true,
   });
 
@@ -50,6 +52,9 @@ class ConversationActivityBar extends StatefulWidget {
   /// appear only while this is positive; a background-only indicator uses no
   /// label.
   final int? waitingCount;
+
+  /// Drafted attachments; the bar names the count only when more than one.
+  final int? attachmentCount;
 
   /// Whether the composer uses its translucent blur surface. The bar shares
   /// that material, so it stays solid exactly when the composer does.
@@ -232,7 +237,10 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     final showActivity = widget.showActivity;
     final text = showActivity ? _currentText(context) : null;
     final waitingIndicator = widget.waitingIndicator;
-    if (!showActivity && waitingIndicator == null) return const SizedBox.shrink();
+    final attachmentCount = (widget.attachmentCount ?? 0) > 1 ? widget.attachmentCount : null;
+    if (!showActivity && waitingIndicator == null && attachmentCount == null) {
+      return const SizedBox.shrink();
+    }
     final waitingOnly =
         !showActivity && waitingIndicator != null && (widget.waitingCount == null || widget.waitingCount! > 0);
     final l10n = AppLocalizations.of(context)!;
@@ -243,8 +251,8 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     // edge is the seam where the two meet. Its height follows its content.
     final showComposerBlur = widget.showComposerBlur;
     final topRadius = BorderRadius.only(
-      topLeft: ComposerSurface.radius.topLeft,
-      topRight: ComposerSurface.radius.topRight,
+      topLeft: Radius.circular(ComposerSurface.topRadius),
+      topRight: Radius.circular(ComposerSurface.topRadius),
     );
     final outline = BorderSide(color: colors.outline.withValues(alpha: ComposerSurface.outlineAlpha), width: 1.0);
 
@@ -311,6 +319,44 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
               child: waitingIndicator,
             ),
           if (showActivity) _buildElapsedText(context, colors),
+          if (attachmentCount != null)
+            Flexible(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                widthFactor: showActivity || waitingOnly ? null : 1,
+                heightFactor: 1,
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    start: showActivity || waitingOnly || waitingIndicator != null ? 8 : 0,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Symbols.attach_file,
+                        size: 16,
+                        color: colors.onSurface.withValues(alpha: 0.6),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          l10n.attachmentCount(attachmentCount),
+                          key: const Key('conversation_attachment_count'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.text(
+                            context,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: colors.onSurface.withValues(alpha: 0.8),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -1246,26 +1246,21 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
                           constraints: const BoxConstraints(
                             maxWidth: ConversationTimelineGeometry.maxContentWidth,
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_activityEligible || widget.waitingIndicator != null)
-                                ConversationStatusBar(
-                                  clock: _clock.notifier,
-                                  messages: _messages,
-                                  activityEligible: _activityEligible,
-                                  executionSnapshot: widget.executionSnapshot,
-                                  waitingIndicator: widget.waitingIndicator,
-                                  waitingCount: widget.waitingCount,
-                                  showComposerBlur: widget.showComposerBlur,
-                                ),
-                              ConversationInputPanel(
-                                onSendMessage: _handleSendMessage,
-                                onStop: widget.onStop == null ? null : _handleStopRequested,
-                                sessionId: widget.composerSessionId ?? widget.sessionId,
-                                showBlur: widget.showComposerBlur,
-                              ),
-                            ],
+                          child: ComposerDock(
+                            clock: _clock.notifier,
+                            messages: _messages,
+                            activityEligible: _activityEligible,
+                            executionSnapshot: widget.executionSnapshot,
+                            waitingIndicator: widget.waitingIndicator,
+                            waitingCount: widget.waitingCount,
+                            showComposerBlur: widget.showComposerBlur,
+                            composerBuilder: (context, joinedWithStatusBar) => ConversationInputPanel(
+                              onSendMessage: _handleSendMessage,
+                              onStop: widget.onStop == null ? null : _handleStopRequested,
+                              sessionId: widget.composerSessionId ?? widget.sessionId,
+                              showBlur: widget.showComposerBlur,
+                              joinedWithStatusBar: joinedWithStatusBar,
+                            ),
                           ),
                         ),
                       ),

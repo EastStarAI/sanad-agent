@@ -418,71 +418,6 @@ void main() {
       },
     );
 
-    test(
-      'keeps xAI Responses schema sanitization inside provider policy',
-      () async {
-        late Map<String, dynamic> requestBody;
-        const xaiProfile = ProviderProfile(
-          name: 'xai-oauth',
-          defaultBaseUrl: 'https://x.com/i/api/v1/grok',
-          fallbackModels: ['grok-3'],
-          apiMode: 'codex_responses',
-        );
-        final adapter = CodexResponsesAdapter(
-          config,
-          xaiProfile,
-          client: MockClient.streaming((request, _) async {
-            requestBody = _map(jsonDecode((request as http.Request).body));
-            return http.StreamedResponse(
-              Stream.value(
-                utf8.encode(
-                  _sseResponse({
-                    'status': 'completed',
-                    'output': [
-                      {
-                        'type': 'message',
-                        'role': 'assistant',
-                        'status': 'completed',
-                        'content': [
-                          {'type': 'output_text', 'text': 'ok'},
-                        ],
-                      },
-                    ],
-                  }),
-                ),
-              ),
-              200,
-            );
-          }),
-          defaultModelOverride: 'grok-3',
-        );
-
-        await adapter.generateResponse(
-          [Message(role: MessageRole.user, content: 'Use tool')],
-          tools: [
-            ToolSchema(
-              name: 'choose_model',
-              description: 'Choose',
-              parameters: {
-                'type': 'object',
-                'properties': {
-                  'model': {
-                    'type': 'string',
-                    'enum': ['safe-model', 'Qwen/Qwen3.5-0.8B'],
-                  },
-                },
-              },
-            ),
-          ],
-        );
-
-        expect(
-          requestBody['tools'][0]['parameters']['properties']['model']['enum'],
-          ['safe-model'],
-        );
-      },
-    );
-
     test('replays guarded encrypted reasoning without wire IDs', () async {
       final capturedBodies = <Map<String, dynamic>>[];
       var call = 0;
@@ -1747,15 +1682,15 @@ void main() {
     });
 
     test('xAI keeps the body key without Codex-only headers', () async {
-      const baseUrl = 'https://api.x.ai/v1';
+      const baseUrl = 'https://api.grok.com/v1';
       final xaiConfig = configFor(
         baseUrl,
-        provider: 'xai-oauth',
+        provider: 'xai',
         model: 'grok-4.7',
       );
       final xaiProfile = profileFor(
         baseUrl,
-        name: 'xai-oauth',
+        name: 'xai',
         model: 'grok-4.7',
       );
       final history = [systemMessage(), userMessage('Inspect the cache')];

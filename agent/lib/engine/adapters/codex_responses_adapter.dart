@@ -120,7 +120,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
       history: history,
       model: resolveModel(modelOverride),
       options: options,
-      tools: _policy.normalizeTools(tools),
+      tools: tools,
       preloadedAttachments: verifiedAttachments,
     );
     final measured = <String, dynamic>{
@@ -177,7 +177,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
       history: history,
       model: resolvedModel,
       options: options,
-      tools: _policy.normalizeTools(tools),
+      tools: tools,
       stream: true,
       preloadedAttachments: verifiedAttachments,
     );
@@ -314,7 +314,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
       history: history,
       model: resolvedModel,
       options: options,
-      tools: _policy.normalizeTools(tools),
+      tools: tools,
       stream: true,
       preloadedAttachments: verifiedAttachments,
     );

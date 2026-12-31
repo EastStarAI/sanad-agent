@@ -10,6 +10,10 @@ import '../../../core/provider_runtime/provider_instance.dart';
 import '../../../core/provider_runtime/provider_instance_repository.dart';
 import '../../../evolution/db/agent_state_database.dart';
 import '../client/local_gateway_cli_client.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
+
 import '../models/model_provider_resolver.dart';
 import '../ui/terminal_renderer.dart';
 import '../workspace/workspace_locator.dart';
@@ -71,8 +75,7 @@ class SlashCommandContext {
     this.locator,
     this.history,
     this.onStopRequested,
-    this.compactAcknowledgementTimeout =
-        defaultCompactAcknowledgementTimeout,
+    this.compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
   });
 }
 
@@ -477,22 +480,33 @@ Shortcuts:
     return SlashCommandResult.success;
   }
 
+  /// One instance-local normalized model id for display and comparison.
+  String _normalize(ProviderInstance instance, String rawModelId) =>
+      ProviderModelId.normalize(
+        templateId: instance.templateId,
+        protocol: instance.protocol,
+        rawModelId: rawModelId,
+      );
+
+  /// Registry-derived fallback rows: each template's first fallback model
+  /// under its display name (card 1209; no second hard-coded list).
+  List<({String name, String provider})> _registryDefaultModels() => [
+    for (final profile in ProviderRegistry.profiles)
+      if (profile.fallbackModels.isNotEmpty)
+        (name: profile.fallbackModels.first, provider: profile.displayName),
+  ];
+
   Future<void> _listModels() async {
     if (context.allowModelFallback) {
-      final defaultModels = [
-        {'name': 'claude-3-7-sonnet', 'provider': 'Anthropic'},
-        {'name': 'gpt-4o', 'provider': 'OpenAI'},
-        {'name': 'gemini-2.5-pro', 'provider': 'Google Gemini'},
-        {'name': 'llama3.3:70b', 'provider': 'Ollama / Local'},
-      ];
+      final defaultModels = _registryDefaultModels();
       final headers = [' ', 'MODEL', 'PROVIDER', 'STATUS'];
       final rows = <List<String>>[];
       for (final m in defaultModels) {
-        final isCurrent = m['name'] == context.currentModel;
+        final isCurrent = m.name == context.currentModel;
         rows.add([
           isCurrent ? '*' : ' ',
-          m['name']!,
-          m['provider']!,
+          m.name,
+          m.provider,
           isCurrent ? 'ACTIVE' : 'available',
         ]);
       }
@@ -519,18 +533,13 @@ Shortcuts:
       final rows = <List<String>>[];
 
       if (instances.isEmpty) {
-        final defaultModels = [
-          {'name': 'claude-3-7-sonnet', 'provider': 'Anthropic'},
-          {'name': 'gpt-4o', 'provider': 'OpenAI'},
-          {'name': 'gemini-2.5-pro', 'provider': 'Google Gemini'},
-          {'name': 'llama3.3:70b', 'provider': 'Ollama / Local'},
-        ];
+        final defaultModels = _registryDefaultModels();
         for (final m in defaultModels) {
-          final isCurrent = m['name'] == context.currentModel;
+          final isCurrent = m.name == context.currentModel;
           rows.add([
             isCurrent ? '*' : ' ',
-            m['name']!,
-            m['provider']!,
+            m.name,
+            m.provider,
             isCurrent ? 'ACTIVE' : 'available',
           ]);
         }
@@ -546,10 +555,18 @@ Shortcuts:
 
         if (cache != null && cache['models'] is List) {
           for (final m in cache['models'] as List) {
-            final val = (m is Map ? (m['value'] ?? m['id'] ?? m['name']) : m)
+            // Plan 746a: the one shared chat-choice rule; decision and
+            // embedding entries are never offered as new chat choices.
+            if (!ProviderAbility.mayOfferForChat(m)) continue;
+            final raw = (m is Map ? (m['value'] ?? m['id'] ?? m['name']) : m)
                 .toString();
-            final isCurrent = val == context.currentModel;
-            final isDefault = val == inst.defaultModel ? ' (default)' : '';
+            final val = _normalize(inst, raw);
+            final isCurrent = val == _normalize(inst, context.currentModel);
+            final isDefault =
+                inst.defaultModel != null &&
+                    val == _normalize(inst, inst.defaultModel!)
+                ? ' (default)'
+                : '';
             rows.add([
               isCurrent ? '*' : ' ',
               val,
@@ -558,10 +575,11 @@ Shortcuts:
             ]);
           }
         } else if (inst.defaultModel != null) {
-          final isCurrent = inst.defaultModel == context.currentModel;
+          final val = _normalize(inst, inst.defaultModel!);
+          final isCurrent = val == _normalize(inst, context.currentModel);
           rows.add([
             isCurrent ? '*' : ' ',
-            inst.defaultModel!,
+            val,
             inst.displayName,
             isCurrent ? 'ACTIVE (default)' : 'default',
           ]);
