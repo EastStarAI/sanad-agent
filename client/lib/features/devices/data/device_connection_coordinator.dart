@@ -250,6 +250,29 @@ class DeviceConnectionCoordinator {
 
   Future<void> _connectLocal() async {
     await checkAndStartLocalDaemon();
+    await _reconnectLocalSocket();
+  }
+
+  /// Reconnects the local socket only — never pairs or updates the agent.
+  ///
+  /// Callers that just ran [checkAndStartLocalDaemon] (the failed-update
+  /// retry) use this so one action cannot start a second sequential update
+  /// through [ensureLocalConnection].
+  Future<void> reconnectLocalSocket() async {
+    if (!AppPlatform.isDesktop || _localSocketService.isConnected) return;
+    final inFlight = _localConnectionFuture;
+    if (inFlight != null) return inFlight;
+    final attempt = _reconnectLocalSocket();
+    _localConnectionFuture = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (identical(_localConnectionFuture, attempt)) _localConnectionFuture = null;
+      _emitChange();
+    }
+  }
+
+  Future<void> _reconnectLocalSocket() async {
     try {
       await _localSocketService.connect();
     } catch (_) {

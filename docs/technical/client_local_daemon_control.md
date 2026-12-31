@@ -70,6 +70,24 @@ change. `LocalAgentLifecycleNotice` renders the localized `newerAgentInUseNotice
 (en/ar) for the local device in Settings, and **Run Sanad Locally**
 (`InstallationTerminalView`) logs the same notice as `[INFO]` and completes.
 
+When a startup update actually began (`updateAttempted`) but failed while the
+old Agent still runs (`isFailedUpdate`), the same notice instead shows
+`agentUpdateFailedRunningVersion` with a **Try again** action in Settings.
+In the sidebar it is the compact one-line `CompactNoticeRow` (card 749) at
+the top for this computer's own device: warning icon, the short
+`agentUpdateFailedShort` text (one line, ellipsized), and an icon-button
+retry; hover or long-press on the row or its button shows the full
+`agentUpdateFailedRunningVersion` plus **Try again** as a tooltip, and the
+button's icon becomes a small spinner while busy. The sidebar status banner
+hides for that one cause and follows the coordinator's changes live, so the
+two never show together and suppression lifts as soon as the failure clears.
+The retry reruns the one pairing update (`checkAndStartLocalDaemon(force:
+true)`) and then reconnects the local socket directly
+(`reconnectLocalSocket`), so one tap starts exactly one update even when the
+socket is down; on success the notice disappears. Results whose update never
+began carry `updateAttempted == false` and are never claimed as a failed
+update.
+
 ### Executable probes
 
 Probes are read-only, bounded, and Home-pinned. The capability probe is the

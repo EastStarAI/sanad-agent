@@ -1418,6 +1418,7 @@
   "workspacePermissionModeChangeFailed": "Could not change the permission mode. Try again.",
   "newerAgentInUseNotice": "The installed agent {agentVersion} is newer than this client {clientVersion}. It was kept and is in use; update the client when convenient.",
   "localAgentRestartFailed": "The local agent did not come back after the restart. Start it again from Settings, or check the agent logs.",
+  "agentUpdateFailedShort": "Agent update failed",
   "agentUpdateFailedRunningVersion": "Could not update the Agent. It is running version {version}.",
   "@agentUpdateFailedRunningVersion": {
     "placeholders": {

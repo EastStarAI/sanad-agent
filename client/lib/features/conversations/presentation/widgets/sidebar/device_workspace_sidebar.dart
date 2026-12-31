@@ -313,10 +313,6 @@ class _SidebarBody extends StatelessWidget {
     final localAgentCoordinator = getIt.isRegistered<DeviceConnectionCoordinator>()
         ? getIt<DeviceConnectionCoordinator>()
         : null;
-    final failedLocalUpdate =
-        localAgentCoordinator != null &&
-        localAgentCoordinator.isLocalCandidate(device) &&
-        (localAgentCoordinator.localAgentLifecycle?.isFailedUpdate ?? false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -325,7 +321,7 @@ class _SidebarBody extends StatelessWidget {
         _SidebarStatusBanner(
           device: device,
           isDrawerMode: isDrawerMode,
-          suppressForFailedUpdate: failedLocalUpdate,
+          coordinator: localAgentCoordinator,
           onRetry: () => sidebarCubit.refreshDevice(device),
         ),
         // The product actions are the fixed top section: they stay visible
@@ -473,84 +469,95 @@ class _SidebarStatusBanner extends StatelessWidget {
   final DeviceConfig device;
   final bool isDrawerMode;
 
-  /// The failed-update notice above owns this cause; never show both.
-  final bool suppressForFailedUpdate;
+  /// When the failed-update notice owns this device's cause, this banner
+  /// hides — following the coordinator's changes live, so it can neither
+  /// appear beside that notice nor stay suppressed after it clears.
+  final DeviceConnectionCoordinator? coordinator;
   final Future<void> Function() onRetry;
 
   const _SidebarStatusBanner({
     required this.device,
     required this.isDrawerMode,
-    this.suppressForFailedUpdate = false,
+    this.coordinator,
     required this.onRetry,
   });
 
   @override
   Widget build(BuildContext context) {
-    return BlocSelector<SessionSidebarCubit, SessionSidebarState, bool>(
-      selector: (state) =>
-          state.workspacesState == ConversationResourceState.staleError ||
-          state.sectionStates.values.contains(ConversationResourceState.staleError),
-      builder: (context, hasStaleError) {
-        if (suppressForFailedUpdate) return const SizedBox.shrink();
-        if (!hasStaleError && device.isOnline) {
-          return const SizedBox.shrink();
-        }
-        final theme = Theme.of(context);
-        final messages = <String>[
-          if (!device.isOnline) 'Offline — showing cached conversations',
-          if (hasStaleError) 'Could not refresh all sections',
-        ];
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(
-            8,
-            8,
-            8,
-            4,
-          ),
-          child: Semantics(
-            container: true,
-            liveRegion: true,
-            label: messages.join('. '),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+    return StreamBuilder<void>(
+      stream: coordinator?.changes,
+      builder: (context, _) {
+        final suppressForFailedUpdate =
+            coordinator != null &&
+            coordinator!.isLocalCandidate(device) &&
+            (coordinator!.localAgentLifecycle?.isFailedUpdate ?? false);
+        return BlocSelector<SessionSidebarCubit, SessionSidebarState, bool>(
+          selector: (state) =>
+              state.workspacesState == ConversationResourceState.staleError ||
+              state.sectionStates.values.contains(ConversationResourceState.staleError),
+          builder: (context, hasStaleError) {
+            if (suppressForFailedUpdate) return const SizedBox.shrink();
+            if (!hasStaleError && device.isOnline) {
+              return const SizedBox.shrink();
+            }
+            final theme = Theme.of(context);
+            final messages = <String>[
+              if (!device.isOnline) 'Offline — showing cached conversations',
+              if (hasStaleError) 'Could not refresh all sections',
+            ];
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(
+                8,
+                8,
+                8,
+                4,
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    !device.isOnline ? Icons.cloud_off_outlined : (hasStaleError ? Icons.info_outline : Icons.sync),
-                    size: 16,
-                    color: theme.colorScheme.onSurfaceVariant,
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                label: messages.join('. '),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      messages.join(' • '),
-                      style: TextStyle(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        !device.isOnline ? Icons.cloud_off_outlined : (hasStaleError ? Icons.info_outline : Icons.sync),
+                        size: 16,
                         color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11,
-                        height: 1.35,
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          messages.join(' • '),
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontSize: 11,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                      if (hasStaleError || !device.isOnline)
+                        TextButton(
+                          onPressed: onRetry,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(44, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                          ),
+                          child: Text(AppLocalizations.of(context)!.retry),
+                        ),
+                    ],
                   ),
-                  if (hasStaleError || !device.isOnline)
-                    TextButton(
-                      onPressed: onRetry,
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(44, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        tapTargetSize: MaterialTapTargetSize.padded,
-                      ),
-                      child: Text(AppLocalizations.of(context)!.retry),
-                    ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );

@@ -183,9 +183,11 @@ through the coordinator's change stream for exactly that window.
 When a begun update fails but the old Agent still runs and reports its
 version, the app opens as usual with the notice visible: the existing
 `LocalAgentLifecycleNotice` shows one message naming the running version in
-both the local device overview and, in the sidebar status-banner look, at
-the top of the device sidebar for this computer's own device (the sidebar
-status banner is suppressed for that one cause, never shown twice). The
+the local device overview; in the sidebar it is a compact one-line row
+(`CompactNoticeRow`) at the top for this computer's own device — short
+`agentUpdateFailedShort` text, icon-button retry, spinner while busy, and
+the full version detail on hover/long-press (card 749) — and the sidebar
+status banner is suppressed for that one cause, never shown twice. The
 retry reruns the same pairing update through the connection coordinator —
 whose in-flight attempt is the busy state, so a second tap starts nothing —
 and reconnects the local socket afterwards; on success the notice

@@ -50,7 +50,9 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
     setState(() => _retrying = true);
     try {
       await widget.coordinator.checkAndStartLocalDaemon(force: true);
-      await widget.coordinator.ensureLocalConnection();
+      // Reconnect only: ensureLocalConnection would pair (update) again
+      // whenever the socket is down, doubling one tap into two updates.
+      await widget.coordinator.reconnectLocalSocket();
     } finally {
       if (mounted) setState(() => _retrying = false);
     }
@@ -114,73 +116,88 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
   }
 
   /// The failed-update notice in the sidebar status-banner look: same
-  /// container, spacing, and text size as `_SidebarStatusBanner`, with the
-  /// retry under the text when the sidebar is too narrow for both.
+  /// container and text size as `_SidebarStatusBanner`, as a compact
+  /// one-line row (owner decision, card 749): short text, icon-button retry,
+  /// and the full version + Try again detail on hover/long-press.
   Widget _sidebarBanner(BuildContext context, String runningVersion) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final message = l10n.agentUpdateFailedRunningVersion(runningVersion);
+    final tooltip = '${l10n.agentUpdateFailedRunningVersion(runningVersion)} ${l10n.tryAgain}';
     final busy = _retrying || widget.coordinator.isUpdatingLocalAgent;
-    final textStyle = TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 11, height: 1.35);
-    final retry = TextButton(
-      key: const Key('sidebar_local_agent_update_retry_button'),
-      onPressed: busy ? null : _retryUpdate,
-      style: TextButton.styleFrom(
-        minimumSize: const Size(44, 36),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        tapTargetSize: MaterialTapTargetSize.padded,
-      ),
-      child: Text(l10n.tryAgain),
-    );
-    final icon = Icon(
-      Icons.warning_amber_outlined,
-      size: 16,
-      color: theme.colorScheme.onSurfaceVariant,
-    );
     return Padding(
       key: const Key('sidebar_local_agent_update_failed_notice'),
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       child: Semantics(
         container: true,
         liveRegion: true,
-        label: message,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+        label: tooltip,
+        child: CompactNoticeRow(
+          icon: Icon(Icons.warning_amber_outlined, size: 16, color: theme.colorScheme.onSurfaceVariant),
+          text: l10n.agentUpdateFailedShort,
+          tooltipMessage: tooltip,
+          action: IconButton(
+            key: const Key('sidebar_local_agent_update_retry_button'),
+            tooltip: tooltip,
+            onPressed: busy ? null : _retryUpdate,
+            style: IconButton.styleFrom(
+              minimumSize: const Size(36, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.all(6),
+            ),
+            iconSize: 16,
+            icon: busy
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh, size: 16),
           ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final text = Text(message, style: textStyle);
-              if (constraints.maxWidth < 280) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        icon,
-                        const SizedBox(width: 8),
-                        Expanded(child: text),
-                      ],
-                    ),
-                    Align(alignment: AlignmentDirectional.centerEnd, child: retry),
-                  ],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  icon,
-                  const SizedBox(width: 8),
-                  Expanded(child: text),
-                  retry,
-                ],
-              );
-            },
-          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A compact one-line notice row in the sidebar banner look: icon, short
+/// ellipsized text, a hover/long-press [tooltipMessage] over the whole row,
+/// and one trailing [action]. Reusable by the next compact sidebar notice.
+class CompactNoticeRow extends StatelessWidget {
+  const CompactNoticeRow({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.tooltipMessage,
+    required this.action,
+  });
+
+  final Widget icon;
+  final String text;
+  final String tooltipMessage;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: tooltipMessage,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          children: [
+            icon,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 11, height: 1.35),
+              ),
+            ),
+            action,
+          ],
         ),
       ),
     );

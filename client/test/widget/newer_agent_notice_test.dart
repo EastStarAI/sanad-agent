@@ -82,6 +82,16 @@ class _TlsTrustFailedController implements LocalDaemonController {
 
 /// A running older agent whose update fails; [runningVersion] is what the
 /// agent still reports afterwards (`null` when no agent runs at all).
+class _ReconnectingSocket extends FakeSanadSocketService {
+  _ReconnectingSocket() : super(hardwareId: 'device-1', isLocalTransport: true);
+
+  @override
+  Future<void> connect() async => setConnected(true);
+
+  @override
+  bool get isReady => isConnected;
+}
+
 class _FailedUpdateController implements LocalDaemonController {
   _FailedUpdateController({
     this.runningVersion = '1.0.16',
@@ -89,7 +99,7 @@ class _FailedUpdateController implements LocalDaemonController {
   });
 
   final String? runningVersion;
-  final AgentLifecycleStatus status;
+  AgentLifecycleStatus status;
   int updateCalls = 0;
   Completer<void>? updateGate;
 
@@ -339,6 +349,58 @@ void main() {
         await coordinator.checkAndStartLocalDaemon();
         await tester.pumpAndSettle();
 
+        expect(find.byKey(const Key('local_agent_update_failed_notice')), findsNothing);
+      });
+
+      testWidgets('one tap starts exactly one update with a disconnected socket (failure) ($locale)', (tester) async {
+        await GetIt.instance.reset();
+        final socket = _ReconnectingSocket();
+        final failing = _FailedUpdateController();
+        coordinator.dispose();
+        coordinator = DeviceConnectionCoordinator(
+          cloudSocketService: FakeSanadSocketService(hardwareId: 'device-1'),
+          localSocketService: socket,
+          currentDeviceId: 'device-1',
+          daemonController: failing,
+          expectedVersion: '1.0.23',
+        );
+        expect(socket.isConnected, isFalse);
+
+        await tester.pumpWidget(_app(LocalAgentLifecycleNotice(coordinator: coordinator), locale));
+        await coordinator.checkAndStartLocalDaemon();
+        await tester.pumpAndSettle();
+        expect(failing.updateCalls, 1);
+        expect(socket.isConnected, isFalse);
+
+        await tester.tap(find.byKey(const Key('local_agent_update_retry_button')));
+        await tester.pumpAndSettle();
+        expect(failing.updateCalls, 2, reason: 'one tap must not start a second update via reconnect');
+      });
+
+      testWidgets('one tap starts exactly one update and reconnects after success ($locale)', (tester) async {
+        await GetIt.instance.reset();
+        final socket = _ReconnectingSocket();
+        final flaky = _FailedUpdateController();
+        coordinator.dispose();
+        coordinator = DeviceConnectionCoordinator(
+          cloudSocketService: FakeSanadSocketService(hardwareId: 'device-1'),
+          localSocketService: socket,
+          currentDeviceId: 'device-1',
+          daemonController: flaky,
+          expectedVersion: '1.0.23',
+        );
+
+        await tester.pumpWidget(_app(LocalAgentLifecycleNotice(coordinator: coordinator), locale));
+        await coordinator.checkAndStartLocalDaemon();
+        await tester.pumpAndSettle();
+        expect(flaky.updateCalls, 1);
+        expect(socket.isConnected, isFalse);
+
+        flaky.status = AgentLifecycleStatus.ready;
+        await tester.tap(find.byKey(const Key('local_agent_update_retry_button')));
+        await tester.pumpAndSettle();
+        expect(flaky.updateCalls, 2, reason: 'one tap must not start a second update via reconnect');
+        expect(socket.isConnected, isTrue, reason: 'the local socket reconnects after a successful retry');
         expect(find.byKey(const Key('local_agent_update_failed_notice')), findsNothing);
       });
 

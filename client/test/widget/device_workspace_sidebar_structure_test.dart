@@ -16,6 +16,8 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/device_product_surface.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
@@ -1048,8 +1050,16 @@ void main() {
 
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
       expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsOneWidget);
-      expect(find.text(l10n.agentUpdateFailedRunningVersion('1.0.16')), findsOneWidget);
-      expect(find.text(l10n.tryAgain), findsOneWidget);
+      expect(find.text(l10n.agentUpdateFailedShort), findsOneWidget);
+      expect(
+        find.byTooltip('${l10n.agentUpdateFailedRunningVersion('1.0.16')} ${l10n.tryAgain}'),
+        findsWidgets,
+        reason: 'hover/long-press on the notice or its button shows version + Try again',
+      );
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('sidebar_local_agent_update_retry_button'))).tooltip,
+        contains('1.0.16'),
+      );
 
       final before = failedDaemon.updateCalls;
       await tester.tap(find.byKey(const Key('sidebar_local_agent_update_retry_button')));
@@ -1058,15 +1068,78 @@ void main() {
       expect(failedDaemon.updateCalls, before + 1, reason: 'one tap starts exactly one update');
     });
 
-    testWidgets('keeps the message readable above the button at narrow sidebar width (ar RTL)', (tester) async {
+    testWidgets('stays one line with ellipsis at narrow sidebar width (ar RTL)', (tester) async {
       await seedFailedUpdate(ownDevice: true);
       await pumpSidebar(tester, locale: const Locale('ar'), width: 240);
       await tester.pump();
 
       final l10n = await AppLocalizations.delegate.load(const Locale('ar'));
-      final textRect = tester.getRect(find.text(l10n.agentUpdateFailedRunningVersion('1.0.16')));
-      final buttonRect = tester.getRect(find.byKey(const Key('sidebar_local_agent_update_retry_button')));
-      expect(buttonRect.top, greaterThanOrEqualTo(textRect.bottom - 1), reason: 'button sits under the text');
+      final text = tester.widget<Text>(find.text(l10n.agentUpdateFailedShort));
+      expect(text.maxLines, 1);
+      expect(text.overflow, TextOverflow.ellipsis);
+      final row = tester.getRect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')));
+      expect(row.height, lessThan(64), reason: 'compact one-line row height incl. banner padding');
+      final iconCenter = tester.getCenter(find.byIcon(Icons.warning_amber_outlined)).dy;
+      final textCenter = tester.getCenter(find.text(l10n.agentUpdateFailedShort)).dy;
+      expect((iconCenter - textCenter).abs(), lessThan(4), reason: 'icon and text share the one line');
+    });
+
+    testWidgets('shows a spinner in place of the retry icon while busy', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      await pumpSidebar(tester);
+      await tester.pump();
+
+      failedDaemon.updateGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('sidebar_local_agent_update_retry_button')));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('sidebar_local_agent_update_retry_button'))).onPressed,
+        isNull,
+      );
+
+      failedDaemon.updateGate!.complete();
+      failedDaemon.updateGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+
+    testWidgets('never shows both banners, and unsuppresses the status banner once cleared', (tester) async {
+      await seedFailedUpdate(ownDevice: true);
+      // Rebuild the failed state from scratch on an offline device so the
+      // status banner has its own cause while the update failure lands.
+      await getIt.unregister<DeviceConnectionCoordinator>();
+      failedCoordinator.dispose();
+      failedDaemon = _FailedUpdateDaemon();
+      failedCoordinator = DeviceConnectionCoordinator(
+        cloudSocketService: FakeSanadSocketService(hardwareId: 'test-device-id'),
+        localSocketService: FakeSanadSocketService(hardwareId: 'test-device-id')..setConnected(true),
+        currentDeviceId: 'test-device-id',
+        daemonController: failedDaemon,
+        expectedVersion: '1.0.23',
+      );
+      getIt.registerSingleton<DeviceConnectionCoordinator>(failedCoordinator);
+      final offlineOwn = device.copyWith(hardwareId: 'test-device-id', isOnline: false);
+      agentRepository.seedAgents([offlineOwn], activeAgentId: offlineOwn.id);
+      agentCubit.emitState(DeviceActive(activeAgent: offlineOwn, agents: [offlineOwn]));
+      cacheStore.setActiveDevice(offlineOwn.id);
+
+      await pumpSidebar(tester);
+      await tester.pump();
+      expect(find.textContaining('Offline'), findsOneWidget, reason: 'status banner owns the offline cause first');
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsNothing);
+
+      await failedCoordinator.checkAndStartLocalDaemon();
+      await tester.pump();
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsOneWidget);
+      expect(find.textContaining('Offline'), findsNothing, reason: 'never both banners for the failed update');
+
+      failedDaemon.status = AgentLifecycleStatus.ready;
+      await failedCoordinator.checkAndStartLocalDaemon();
+      await tester.pump();
+      expect(find.byKey(const Key('sidebar_local_agent_update_failed_notice')), findsNothing);
+      expect(find.textContaining('Offline'), findsOneWidget, reason: 'suppression lifts once the failure clears');
     });
 
     testWidgets('hides the failed-update notice for a remote device', (tester) async {
@@ -1082,6 +1155,8 @@ void main() {
 /// A running older agent whose begun update fails; the old version stays up.
 class _FailedUpdateDaemon implements LocalDaemonController {
   int updateCalls = 0;
+  AgentLifecycleStatus status = AgentLifecycleStatus.networkFailed;
+  Completer<void>? updateGate;
 
   @override
   bool get ownsStoppedAgentLifecycle => true;
@@ -1111,7 +1186,8 @@ class _FailedUpdateDaemon implements LocalDaemonController {
   }) async {
     updateCalls++;
     onUpdateStarted?.call();
-    return const AgentLifecycleResult(AgentLifecycleStatus.networkFailed);
+    await updateGate?.future;
+    return AgentLifecycleResult(status);
   }
 }
 
