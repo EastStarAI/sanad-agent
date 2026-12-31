@@ -11,6 +11,10 @@ class ProviderInstanceDto {
   final String? baseUrl;
   final String? defaultModel;
   final String status;
+
+  /// The Agent's shared per-instance runtime readiness answer. Absent from an
+  /// older Agent, which reads as not runnable.
+  final bool runtimeReady;
   final bool isDefault;
   final int configRevision;
   final int credentialRevision;
@@ -40,6 +44,7 @@ class ProviderInstanceDto {
     this.baseUrl,
     this.defaultModel,
     required this.status,
+    this.runtimeReady = false,
     required this.isDefault,
     required this.configRevision,
     required this.credentialRevision,
@@ -73,6 +78,7 @@ class ProviderInstanceDto {
       baseUrl: json['base_url']?.toString(),
       defaultModel: json['default_model']?.toString(),
       status: (json['status'] ?? '').toString(),
+      runtimeReady: json['runtime_ready'] == true,
       isDefault: (json['is_default'] as bool?) ?? false,
       configRevision: (json['config_revision'] as int?) ?? 1,
       credentialRevision: (json['credential_revision'] as int?) ?? 1,
@@ -99,6 +105,7 @@ class ProviderInstanceDto {
     if (baseUrl != null) 'base_url': baseUrl,
     if (defaultModel != null) 'default_model': defaultModel,
     'status': status,
+    'runtime_ready': runtimeReady,
     'is_default': isDefault,
     'config_revision': configRevision,
     'credential_revision': credentialRevision,

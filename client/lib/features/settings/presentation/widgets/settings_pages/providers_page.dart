@@ -19,6 +19,7 @@ import 'models_chat_change_sheet.dart';
 import 'models_page_widgets.dart';
 import 'models_search_change_sheet.dart';
 import 'models_transcription_change_sheet.dart';
+import 'provider_manage_page.dart';
 import 'sanad_models_page.dart';
 
 class ProvidersPage extends StatefulWidget {
@@ -136,6 +137,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
     } finally {
       if (mounted) setState(() => _savingFailover = false);
     }
+  }
+
+  Future<void> _openProviderManage(ProviderPageProviderDto provider) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ProviderManagePage(
+          device: widget.device,
+          providerId: provider.id,
+          initialName: provider.name,
+          setupClient: widget.providerSetupClient,
+          usageCubit: widget.usageCubit,
+        ),
+      ),
+    );
+    if (mounted) await _load();
   }
 
   Future<void> _openProviderFlow({
@@ -350,7 +366,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               unawaited(_openProviderFlow(forcePicker: true)),
           onModels: () => unawaited(_openSanadModelsPage()),
           onManage: (provider) =>
-              unawaited(_openProviderFlow(instanceId: provider.id)),
+              unawaited(_openProviderManage(provider)),
         ),
         const SizedBox(height: 20),
         _buildFailoverCard(context, l10n),

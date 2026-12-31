@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_form_view.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_picker_view.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
@@ -30,7 +30,7 @@ Map<String, dynamic> _phoneInstance({
 };
 
 void main() {
-  for (final width in [360.0, 390.0]) {
+  for (final width in [360.0, 390.0, 402.0]) {
     for (final locale in const [Locale('en'), Locale('ar')]) {
       testWidgets('phone ${width.toInt()}px $locale keeps all controls tappable', (
         tester,
@@ -92,12 +92,16 @@ void main() {
         await reveal(ModelsPageKeys.providerAction('go'));
         await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
         await tester.pump();
+        // The entering route can still put the RTL leading edge offscreen.
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(ProviderManagePage), findsOneWidget);
+        final back = find.byKey(ProviderManageKeys.back);
+        expect(back.hitTestable(), findsOneWidget);
+        await tester.tap(back);
         await tester.pump();
-        expect(find.byType(ProviderInstanceFormView), findsOneWidget);
-        await reveal(const Key('models_provider_flow_close'));
-        await tester.tap(find.byKey(const Key('models_provider_flow_close')));
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump();
-        await tester.pump();
+        expect(find.byType(ProviderManagePage), findsNothing);
 
         for (final filter in [
           'all',
