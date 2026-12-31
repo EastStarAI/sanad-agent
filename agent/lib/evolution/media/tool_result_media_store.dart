@@ -212,6 +212,39 @@ class ToolResultMediaStore {
     }
   }
 
+  /// Gives [targetSessionId] its own copy of every generated picture [text]
+  /// links to and returns [text] pointing at those copies, or null when an
+  /// intact picture could not be copied. A missing or replaced picture keeps
+  /// the source link, which the child is refused.
+  String? adoptGeneratedLinksSync({
+    required String sourceSessionId,
+    required String targetSessionId,
+    required String text,
+  }) {
+    if (!_sessionIdPattern.hasMatch(targetSessionId)) return null;
+    var adopted = text;
+    try {
+      for (final path in generatedPicturePaths(sourceSessionId)) {
+        final link = Uri.file(path).toString();
+        if (!adopted.contains(link) ||
+            FileSystemEntity.typeSync(path, followLinks: false) !=
+                FileSystemEntityType.file) {
+          continue;
+        }
+        final directory = Directory(p.join(_root.path, targetSessionId));
+        _ensureDirectory(directory);
+        final copy = File(path).copySync(
+          p.join(directory.path, p.basename(path)),
+        );
+        _secureFile(copy);
+        adopted = adopted.replaceAll(link, Uri.file(copy.path).toString());
+      }
+      return adopted;
+    } on Object {
+      return null;
+    }
+  }
+
   /// Releases only the bytes this conversation owns. Idempotent.
   void deleteSessionSync(String sessionId) {
     if (!_sessionIdPattern.hasMatch(sessionId)) return;

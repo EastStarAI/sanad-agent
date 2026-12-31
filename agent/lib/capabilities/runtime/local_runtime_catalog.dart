@@ -219,16 +219,39 @@ class LocalRuntimeCatalog {
       ),
     ];
 
-    final hasConfig = getIt.isRegistered<Config>();
-    final imageGenerationBinding =
-        hasConfig && getIt<Config>().imageGenerationTrial
-            ? _imageGenerationBindingResolver?.call()
-            : null;
-    // A picture generated in this turn needs the read tools to exist already.
-    final hasReadableFiles =
-        admittedAttachmentPaths.isNotEmpty || imageGenerationBinding != null;
+    final hasWorkspace = workspacePath != null && workspacePath.isNotEmpty;
+    BaseTool viewImageTool() => buildViewImageTool(
+      pathResolver: _pathResolver,
+      workspacePath: workspacePath,
+      admittedAttachmentPaths: admittedAttachmentPaths,
+      authorizeExternal: (canonicalPath, originalArguments, toolContext) =>
+          authorizeExternalWorkspacePath(
+            pathResolver: _pathResolver,
+            permissionManager: _permissionManager,
+            toolName: 'view_image',
+            arguments: {...originalArguments, 'path': canonicalPath},
+            context: toolContext,
+            request: request,
+            workspacePath: workspacePath!,
+          ),
+    );
+    // No project folder: the read/search tools exist for this conversation's
+    // own files only, so the guidance sentence sent with every disclosed file
+    // is true. Writing tools stay absent.
+    List<BaseTool> ownFileTools() => [
+      ...buildWorkspaceFileTools(
+        workspacePath: null,
+        request: request,
+        pathResolver: _pathResolver,
+        permissionManager: _permissionManager,
+        workspacePolicyStore: _workspacePolicyStore,
+        userSecrets: _userSecrets,
+        admittedAttachmentPaths: admittedAttachmentPaths,
+      ),
+      viewImageTool(),
+    ];
 
-    if (workspacePath != null && workspacePath.isNotEmpty) {
+    if (hasWorkspace) {
       tools.addAll(
         buildWorkspaceFileTools(
           workspacePath: workspacePath,
@@ -252,50 +275,28 @@ class LocalRuntimeCatalog {
         fields: {'included': discovery != null},
       );
       if (discovery != null) tools.add(discovery);
-    } else if (hasReadableFiles) {
-      // No project folder: the read/search tools exist for this conversation's
-      // admitted attachments only, so the guidance sentence sent with every
-      // disclosed file is true. Writing tools stay absent.
-      tools.addAll(
-        buildWorkspaceFileTools(
-          workspacePath: null,
-          request: request,
-          pathResolver: _pathResolver,
-          permissionManager: _permissionManager,
-          workspacePolicyStore: _workspacePolicyStore,
-          userSecrets: _userSecrets,
-          admittedAttachmentPaths: admittedAttachmentPaths,
-        ),
-      );
-    }
-    if ((workspacePath != null && workspacePath.isNotEmpty) ||
-        hasReadableFiles) {
-      tools.add(
-        buildViewImageTool(
-          pathResolver: _pathResolver,
-          workspacePath: workspacePath,
-          admittedAttachmentPaths: admittedAttachmentPaths,
-          authorizeExternal: (canonicalPath, originalArguments, toolContext) =>
-              authorizeExternalWorkspacePath(
-                pathResolver: _pathResolver,
-                permissionManager: _permissionManager,
-                toolName: 'view_image',
-                arguments: {...originalArguments, 'path': canonicalPath},
-                context: toolContext,
-                request: request,
-                workspacePath: workspacePath!,
-              ),
-        ),
-      );
+      tools.add(viewImageTool());
+    } else if (admittedAttachmentPaths.isNotEmpty) {
+      tools.addAll(ownFileTools());
     }
 
+    final hasConfig = getIt.isRegistered<Config>();
+    final imageGenerationBinding =
+        hasConfig && getIt<Config>().imageGenerationTrial
+            ? _imageGenerationBindingResolver?.call()
+            : null;
     if (imageGenerationBinding != null) {
       tools.add(
         buildGenerateImageTool(
           binding: imageGenerationBinding,
           permissionManager: _permissionManager,
           mediaStore: _toolResultMediaStore,
-          onPictureStored: admittedAttachmentPaths.add,
+          // The registry is read again for every model step, so registering
+          // here offers the read tools in the same turn as the first picture.
+          onPictureStored: (path) {
+            admittedAttachmentPaths.add(path);
+            if (!hasWorkspace) registry.registerTools(ownFileTools());
+          },
         ),
       );
     }

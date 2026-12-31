@@ -94,7 +94,25 @@ view-image identity (`session_id`, `tool_call_id`, block index 1), and returns a
 typed text-then-image result. The text states dimensions, MIME, requested
 quality/size, and any differing quality/size from the known wire values; other
 metadata is not copied into the tool text. A failed
-store write never discards the inline image block. `generate_image` is included
+store write never discards the inline image block.
+
+A stored generated picture is named `<media_id>.<png|jpg|webp>`; only generated
+pictures carry an extension, so older bare files stay readable and no migration
+is needed. The success text then ends with `Saved file: file:///...` for that
+file; when nothing was stored there is no link. The file is the prepared picture,
+which may be re-encoded from the provider's bytes. `view_image`, `file_read` and
+the search tools accept the link exactly as they accept an attachment link: the
+conversation's own files only, through the one admitted-file matcher, with no
+write authority. A missing or replaced entry is refused as unavailable. The grant
+is read from the conversation's media folder at each turn, so it survives restart
+and compaction; within the generating turn the stored path is added to the turn's
+scope. Without a workspace and without any earlier file, the read tools are
+registered at that moment and offered from the next model step. That turn's
+runtime context was built earlier and still says file tools are unavailable.
+
+The link is ordinary tool-result text: it stays verbatim in the retained tail and
+reaches the compaction summary input, and it is visible wherever the tool result
+is shown. `generate_image` is included
 in `ViewImageMediaMetadata.mediaToolNames`, so existing local media projection,
 durable pruning, and retrieval treat its image like the other media tools; card
 2 owns any generated-specific naming or Client presentation.

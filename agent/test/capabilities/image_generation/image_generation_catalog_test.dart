@@ -233,6 +233,9 @@ void main() {
     );
 
     final turn = await build('own');
+    for (final name in ['file_read', 'search_grep', 'view_image']) {
+      expect(turn.getTool(name), isNull, reason: name);
+    }
     final generated = await turn.getTool('generate_image')!.executeResult({
       'prompt': 'a dot',
     }, context: context('own'));
@@ -253,6 +256,7 @@ void main() {
         }),
         contains('.png'),
       );
+      expect(registry.getTool('file_write'), isNull);
       // A binary is refused for reading as a binary, not for its location.
       final read = await registry
           .getTool('file_read')!
@@ -265,6 +269,10 @@ void main() {
     await readable(await build('own'));
 
     final other = await build('other');
+    expect(other.getTool('file_read'), isNull);
+    await other.getTool('generate_image')!.executeResult({
+      'prompt': 'a dot',
+    }, context: context('other'));
     await expectLater(
       other.getTool('file_read')!.execute({'path': link}),
       throwsA(predicate((Object e) => '$e'.contains('outside the admitted'))),
