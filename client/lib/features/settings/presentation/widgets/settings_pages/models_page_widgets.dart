@@ -202,8 +202,16 @@ _TaskVisual? _taskVisual(
         );
       }
       if (source != null && source.isInternal) {
+        if (answered!.blockedReason == 'model_not_installed') {
+          return _TaskVisual(
+            title: title,
+            value: l10n.modelsNotChosenYet,
+            actionLabel: task.executable ? l10n.modelsActionChoose : null,
+            onAction: task.executable ? onOpenTranscription : null,
+          );
+        }
         String? modelTitle;
-        for (final option in answered!.models) {
+        for (final option in answered.models) {
           if (option.id == answered.selectedModelId) {
             modelTitle = dictationModelTitle(
               l10n,

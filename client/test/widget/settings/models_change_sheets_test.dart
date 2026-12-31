@@ -1137,6 +1137,34 @@ void main() {
       expect(rowText(l10n.modelsPlaceInsideSanad), findsOneWidget);
     });
 
+    testWidgets('an internal answer without an installed model still lets the user choose a source', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      final status = {
+        'event': 'stt_status',
+        'ready': false,
+        'reason': 'model_not_installed',
+        'models': [_model(id: 'whisper-ar', name: 'Whisper Arabic', installed: false)],
+        'source': _internalSource,
+      };
+      final pending = dictation.cubit.refreshStatus(modelsPageDevice);
+      await tester.pump();
+      dictation.transport.controller.add(status);
+      await tester.pump();
+      await pending;
+      await _frames(tester);
+
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(status);
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')), findsOneWidget);
+    });
+
     testWidgets('a local source broadcast reaches the open page row, the sheet and the next press', (
       tester,
     ) async {
