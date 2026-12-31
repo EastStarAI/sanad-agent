@@ -344,6 +344,7 @@ void main() {
     ConversationInputCubit? inputCubit,
     SessionCubit? sessionCubit,
     Locale? locale,
+    ValueNotifier<ThemeMode>? themeMode,
   }) {
     Widget child = Scaffold(
       body: RouteThinkingModeSelector(
@@ -367,12 +368,20 @@ void main() {
         child: child,
       );
     }
-    return MaterialApp(
+    Widget app(ThemeMode mode) => MaterialApp(
       home: child,
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      themeMode: mode,
+      darkTheme: ThemeData.dark(),
     );
+    return themeMode == null
+        ? app(ThemeMode.system)
+        : ValueListenableBuilder<ThemeMode>(
+            valueListenable: themeMode,
+            builder: (_, mode, _) => app(mode),
+          );
   }
 
   group('level colour', () {
@@ -384,6 +393,9 @@ void main() {
       required ThinkingControlKind kind,
       required String? selected,
       required List<ThinkingControlOptionDto> options,
+      String? defaultOptionId,
+      ValueNotifier<ThemeMode>? themeMode,
+      ConversationInputCubit? inputCubit,
     }) async {
       fakeClient.snapshotResult = ModelCacheSnapshotDto(
         instances: [
@@ -399,6 +411,7 @@ void main() {
                 thinkingControl: ThinkingControlDescriptorDto(
                   status: ThinkingCapabilityStatus.supported,
                   kind: kind,
+                  defaultOptionId: defaultOptionId,
                   options: options,
                 ),
               ),
@@ -414,6 +427,8 @@ void main() {
             nextMessageModel: 'model-a',
             nextMessageThinkingMode: selected,
           ),
+          themeMode: themeMode,
+          inputCubit: inputCubit,
         ),
       );
       await tester.pump();
@@ -473,6 +488,48 @@ void main() {
       await tester.pumpAndSettle();
       expect(menuIconColor(tester, 'high'), neutral(tester));
       expect(menuIconColor(tester, 'off'), grey);
+    });
+
+    testWidgets('theme switch only recolours; a large-font annotated row sends its exact id', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      tester.binding.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.binding.platformDispatcher.clearTextScaleFactorTestValue);
+      final mode = ValueNotifier(ThemeMode.light);
+      addTearDown(mode.dispose);
+      final input = _TestConversationInputCubit();
+      addTearDown(input.close);
+      await pumpLevel(
+        tester,
+        kind: ThinkingControlKind.effort,
+        selected: 'high',
+        defaultOptionId: 'Vendor-Default',
+        options: const [
+          ThinkingControlOptionDto(id: 'Vendor-Default', label: 'Vendor default'),
+          ThinkingControlOptionDto(id: 'high', label: 'High'),
+        ],
+        themeMode: mode,
+        inputCubit: input,
+      );
+      expect(chipColor(tester, 'High'), purple);
+      final reads = fakeClient.callCount;
+      mode.value = ThemeMode.dark;
+      await tester.pumpAndSettle();
+      expect(chipColor(tester, 'High'), const Color(0xFFA78BFA));
+      expect(fakeClient.callCount, reads);
+      expect(input.selectCount, 0);
+
+      await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
+      await tester.pumpAndSettle();
+      final row = find.byKey(const Key('thinking_mode_option_Vendor-Default'));
+      final hint = find.byKey(const Key('thinking_mode_default_hint_Vendor-Default'));
+      expect(tester.getRect(row).contains(tester.getRect(hint).center), isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(input.selectCount, 1);
+      expect(input.selectedThinkingMode, 'Vendor-Default');
     });
 
     testWidgets('no selection shows Provider default without a level colour', (tester) async {

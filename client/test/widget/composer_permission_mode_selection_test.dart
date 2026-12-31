@@ -171,6 +171,7 @@ void main() {
       ThemeData theme,
       WorkspacePermissionMode mode, {
       bool isLoading = false,
+      bool iconOnly = false,
     }) async {
       await tester.pumpWidget(
         BlocProvider<ConversationInputCubit>.value(
@@ -186,6 +187,7 @@ void main() {
                   body: ComposerPermissionModeChip(
                     permissionMode: mode,
                     isLoadingPermissionMode: isLoading,
+                    iconOnly: iconOnly,
                     dimTextColor: dim,
                     chipBgColor: Colors.grey.shade200,
                     borderColor: Colors.grey,
@@ -210,6 +212,18 @@ void main() {
     Color labelColor(String label) =>
         tester.widget<Text>(find.text(label)).style!.color!;
 
+    BoxDecoration shieldDecoration() => tester
+        .widgetList<DecoratedBox>(
+          find.ancestor(of: find.byIcon(Icons.shield_outlined), matching: find.byType(DecoratedBox)),
+        )
+        .first
+        .decoration as BoxDecoration;
+
+    void expectNeutralDecoration() {
+      expect(shieldDecoration().color, Colors.grey.shade200.withValues(alpha: 0.50));
+      expect(shieldDecoration().border, Border.all(color: Colors.grey));
+    }
+
     for (final entry in expectedTertiary.entries) {
       final theme = AppThemes.themeForStyle(entry.key);
       await pumpThemed(theme, WorkspacePermissionMode.fullAccess);
@@ -219,6 +233,16 @@ void main() {
       expect(arrowColor(), entry.value, reason: '${entry.key} arrow');
       expect(labelColor('Full Access'), entry.value, reason: '${entry.key} label');
       expect(shieldColor(), isNot(dim));
+      expectNeutralDecoration();
+
+      await pumpThemed(theme, WorkspacePermissionMode.fullAccess, iconOnly: true);
+      expect(shieldColor(), entry.value);
+      expect(shieldDecoration().color, entry.value.withValues(alpha: 0.10));
+      expect(shieldDecoration().border, Border.all(color: entry.value.withValues(alpha: 0.20)));
+
+      await pumpThemed(theme, WorkspacePermissionMode.defaultMode, iconOnly: true);
+      expect(shieldColor(), dim);
+      expectNeutralDecoration();
 
       await pumpThemed(theme, WorkspacePermissionMode.defaultMode);
       expect(shieldColor(), dim, reason: '${entry.key} default shield');
@@ -229,6 +253,10 @@ void main() {
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true);
     expect(shieldColor(), dim);
     expect(arrowColor(), dim);
+
+    await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true, iconOnly: true);
+    expect(shieldColor(), dim);
+    expectNeutralDecoration();
   });
 
   testWidgets('the icon-only chip names its mode even without a path', (tester) async {
