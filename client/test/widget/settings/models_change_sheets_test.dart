@@ -224,6 +224,64 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
     });
 
+    testWidgets('new-conversation note shows only in the chat sheet at 320 in both languages', (
+      tester,
+    ) async {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        final dictation = modelsDictation();
+        await pumpModelsPage(
+          tester,
+          size: const Size(320, 844),
+          locale: locale,
+          setup: FakeProviderSetup(
+            templates: providerTemplates(),
+            instances: instanceJsons(),
+            snapshot: _chatSnapshot(),
+          ),
+          dictation: dictation.cubit,
+        );
+
+        await _openChat(tester);
+        expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+        expect(
+          find.text(_l10n(tester).modelsChangeChatNewConversationNote),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await _frames(tester);
+
+        await _openTranscription(tester);
+        dictation.transport.controller.add(
+          _sttStatus(
+            selected: 'whisper-ar',
+            models: [
+              _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+            ],
+          ),
+        );
+        await _frames(tester);
+        expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+        expect(
+          find.text(_l10n(tester).modelsChangeChatNewConversationNote),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await _frames(tester);
+
+        await _openSearch(tester);
+        expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+        expect(
+          find.text(_l10n(tester).modelsChangeChatNewConversationNote),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await _frames(tester);
+      }
+    });
+
     testWidgets('current provider comes first without reordering others', (tester) async {
       final page = pageJson();
       final providers = page['providers'] as List<Map<String, dynamic>>;
