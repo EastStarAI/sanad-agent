@@ -447,6 +447,19 @@ mutates anything, and exits non-zero on any hard failure.
 - every library's header reports the target architecture (Mach-O `cputype`, ELF
   `e_machine`, or PE `Machine`), so a cross-architecture artifact is rejected
   before publication;
+- the shim carries every export the FFI bindings look up (`sttRequiredShimExports`
+  in `agent/tool/stt_native_runtime.dart`: the four core calls plus
+  `sanad_whisper_vad_*`), found as plain strings in the Mach-O/ELF/PE bytes on
+  macOS, Linux and Windows alike. Presence and architecture cannot see a shim
+  built before an export entered `sanad_whisper.c` — that shim reported
+  `native stt ready` while the daemon logged `dictation vad unavailable:
+  missing_symbols` and live text never appeared. A shim missing an export
+  (`missing_shim_export:<name>`) counts as missing in the installer: it is
+  rebuilt or fetched and published through the same atomic rename swap, never
+  overwritten in place. When no compiler, source, or pinned download can
+  restore it, the installer keeps the working old shim, says so in one line,
+  and batch dictation continues; a current shim is left untouched, so nothing
+  rebuilds on every start;
 - on Linux, every library records an `$ORIGIN` search path and the loader
   resolves every shipped member when it is asked from another working directory
   (see [Relocatable runtime](#relocatable-runtime-every-member-carries-its-own-search-path));

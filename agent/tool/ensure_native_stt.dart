@@ -215,6 +215,16 @@ Linux (x64, arm64). The agent keeps running without it; dictation reports
       report: report,
     );
     if (!installed) {
+      if (state.isStaleOnly) {
+        // No compiler/source/download restored it, and a failed attempt never
+        // replaces it (`_install` publishes by atomic rename swap only), so
+        // keep the working old shim and say so in one line.
+        stdout.writeln(
+          'native stt keeping existing shim in $directory: missing exports '
+          '${state.staleShimExports.join(', ')} — batch dictation continues');
+        report.stage = 'ready';
+        return 0;
+      }
       report.fail('acquisition_failed');
       return 2;
     }
@@ -588,18 +598,35 @@ class _LocalState {
     required this.missing,
     required this.foreignArchitecture,
     required this.checksumMismatches,
+    required this.staleShimExports,
   });
 
   final List<String> missing;
   final List<String> foreignArchitecture;
   final List<String> checksumMismatches;
 
-  bool get isReady => missing.isEmpty && foreignArchitecture.isEmpty;
+  /// Exports the bindings need that the installed shim does not carry.
+  final List<String> staleShimExports;
+
+  bool get isReady =>
+      missing.isEmpty &&
+      foreignArchitecture.isEmpty &&
+      staleShimExports.isEmpty;
+
+  /// Present and loadable, only older than the source: usable for batch
+  /// dictation, so a failed restore keeps it instead of failing.
+  bool get isStaleOnly =>
+      missing.isEmpty &&
+      foreignArchitecture.isEmpty &&
+      staleShimExports.isNotEmpty;
 
   String describe() {
     if (!isReady) {
       if (missing.isNotEmpty) return missing.join(', ');
-      return 'wrong architecture: ${foreignArchitecture.join(', ')}';
+      if (foreignArchitecture.isNotEmpty) {
+        return 'wrong architecture: ${foreignArchitecture.join(', ')}';
+      }
+      return 'stale shim: missing exports ${staleShimExports.join(', ')}';
     }
     return 'checksums only';
   }
@@ -613,6 +640,7 @@ Future<_LocalState> _localState(
   final missing = <String>[];
   final foreign = <String>[];
   final mismatches = <String>[];
+  final staleShim = <String>[];
   final entry = manifest.entryFor(target);
   for (final name in target.requiredLibraries) {
     final path = '$directory/$name';
@@ -627,6 +655,11 @@ Future<_LocalState> _localState(
       foreign.add(name);
       continue;
     }
+    // A shim predating the current exports counts as missing, so the normal
+    // rebuild/fetch path (atomic rename publish) replaces it.
+    if (name == target.shimFileName) {
+      staleShim.addAll(sttMissingShimExports(file.readAsBytesSync()));
+    }
     final want = entry?[name];
     if (want is! String || want.length != 64) continue;
     if (await sha256OfFile(file) != want) mismatches.add(name);
@@ -635,6 +668,7 @@ Future<_LocalState> _localState(
     missing: missing,
     foreignArchitecture: foreign,
     checksumMismatches: mismatches,
+    staleShimExports: staleShim,
   );
 }
 

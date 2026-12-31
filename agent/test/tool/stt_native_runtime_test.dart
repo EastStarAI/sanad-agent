@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
 import 'package:sanad_stt_sherpa/sanad_stt_sherpa.dart' show sherpaEngineAvailable;
@@ -172,9 +173,16 @@ void main() {
     test('a library without a recorded deployment target only warns', () async {
       final directory = runtimeDirectory();
       for (final name in target.requiredLibraries) {
-        File('${directory.path}/$name').writeAsBytesSync(
-          machOThin(cpu: SttNativeCpu.x64),
-        );
+        final bytes = machOThin(cpu: SttNativeCpu.x64);
+        // The shim must also be current, or this test would measure the
+        // stale-export failure instead of the deployment-target warning.
+        final shimBytes = name == target.shimFileName
+            ? Uint8List.fromList([
+                ...bytes,
+                ...utf8.encode(sttRequiredShimExports.join('\n')),
+              ])
+            : bytes;
+        File('${directory.path}/$name').writeAsBytesSync(shimBytes);
       }
 
       final verification = await verifySttRuntime(
@@ -253,6 +261,48 @@ void main() {
       );
       expect(strict.ok, isFalse);
       expect(strict.problems, contains('checksum_mismatch:libggml.0.dylib'));
+    });
+
+    test('a shim without the current VAD exports is stale, not ready', () async {
+      final directory = runtimeDirectory();
+      writeFakeRuntime(directory: directory, target: target);
+      // The proven defect: a shim built before `sanad_whisper_vad_*` entered
+      // `sanad_whisper.c` kept the core exports, passed presence and
+      // architecture, and the daemon then ran without live text.
+      final coreExports = const [
+        'sanad_whisper_load',
+        'sanad_whisper_free',
+        'sanad_whisper_audio_ctx',
+        'sanad_whisper_run',
+      ].join('\n');
+      final shim = File('${directory.path}/libsanad_whisper.dylib');
+      shim.writeAsBytesSync([
+        ...fakeLibraryBytes(
+          target: target,
+          fileName: 'libsanad_whisper.dylib',
+        ),
+        ...utf8.encode(coreExports),
+      ]);
+
+      final verification = await verifySttRuntime(
+        nativeRoot: nativeRoot,
+        target: target,
+        manifest: manifestWith(const {}),
+      );
+
+      expect(verification.ok, isFalse);
+      for (final name in const [
+        'sanad_whisper_vad_load',
+        'sanad_whisper_vad_free',
+        'sanad_whisper_vad_reset',
+        'sanad_whisper_vad_detect',
+      ]) {
+        expect(
+          verification.problems,
+          contains('missing_shim_export:$name'),
+          reason: '$name must mark the pre-VAD shim stale',
+        );
+      }
     });
 
     test('the legacy Apple Silicon directory is never a build output', () async {
