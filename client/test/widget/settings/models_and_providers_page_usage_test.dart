@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
@@ -253,6 +257,22 @@ Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 5; i++) {
     await tester.pump();
   }
+}
+
+/// Loads the real Cairo family (the fit tests measure glyphs, so the test
+/// font's square metrics would lie).
+Future<void> _loadCairoForFit() async {
+  final loader = FontLoader('Cairo');
+  for (final name in [
+    'Cairo-Regular.ttf',
+    'Cairo-Medium.ttf',
+    'Cairo-SemiBold.ttf',
+    'Cairo-Bold.ttf',
+  ]) {
+    final bytes = await File('assets/fonts/$name').readAsBytes();
+    loader.addFont(Future.value(ByteData.sublistView(bytes)));
+  }
+  await loader.load();
 }
 
 void main() {
@@ -764,7 +784,9 @@ void main() {
       setup.results['work'] = _avail('work', [_win('session', 66, const Duration(hours: 2))]);
       result.commands.response = _payload([_sanadRow(), readyRow]);
     };
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(ProviderManageKeys.reconnect));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(ProviderManageKeys.reconnect));
     await _settle(tester);
     expect(find.byKey(const Key('provider_manage_setup_dialog')), findsOneWidget);
@@ -797,6 +819,167 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  // Card 1285: a ready instance whose usage answers auth_required shows the
+  // list's truth on Manage too — red Sign-in ended with Relink as the one
+  // way out, no green Connected, no second relink button in the usage box,
+  // and the stored instance status untouched. A confirmed relink restores
+  // Connected.
+  testWidgets('ready account with ended sign-in shows Sign-in ended and one Relink on Manage', (tester) async {
+    final setup = _UsageSetup(
+      instances: [
+        _manageInstance('work', 'ChatGPT Work', authMethod: 'device_code'),
+      ],
+    );
+    setup.support['work'] = true;
+    setup.results['work'] = const ProviderUsageResultDto(
+      status: 'auth_required',
+      providerInstanceId: 'work',
+    );
+    setup.snapshot = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'work',
+          displayName: 'ChatGPT Work',
+          status: 'ready',
+          isDefault: false,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'gpt-6.2-sol')],
+        ),
+      ],
+      recent: [],
+    );
+    final readyRow = providerJson(
+      id: 'work',
+      name: 'ChatGPT Work',
+      place: 'cloud',
+      state: 'ready',
+      accountLabel: 'work@example.com',
+      defaultModel: 'gpt-6.2-sol',
+    );
+    await pumpModelsPage(
+      tester,
+      payload: _payload([_sanadRow(), readyRow]),
+      setup: setup,
+      size: const Size(402, 2000),
+    );
+    await _settle(tester);
+    final listRow = find.byKey(ModelsPageKeys.providerRow('work'));
+    expect(
+      find.descendant(of: listRow, matching: find.text('Sign-in ended')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('work')));
+    await _settle(tester);
+    expect(find.byType(ProviderManagePage), findsOneWidget);
+    final card = find.byKey(ProviderManageKeys.connectionCard);
+    expect(
+      find.descendant(of: card, matching: find.text('Sign-in ended')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('Connected')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: card, matching: find.byIcon(Icons.check_circle_outline)),
+      findsNothing,
+    );
+    final warningIcon = find.descendant(of: card, matching: find.byIcon(Icons.error_outline));
+    expect(warningIcon, findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(ProviderManageKeys.status)).style?.color,
+      tester.widget<Icon>(warningIcon).color,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('Relink')),
+      findsOneWidget,
+    );
+    // The usage box holds no second relink/reconnect way out.
+    expect(find.byKey(const Key('provider_usage_panel_reconnect_work')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(ProviderManagePage),
+        matching: find.text('Reconnect'),
+      ),
+      findsNothing,
+    );
+    // Displaying the ended sign-in never mutates the stored instance.
+    expect(setup.instances.single['status'], 'ready');
+    expect(setup.instances.single['credential_revision'], 1);
+    expect(tester.takeException(), isNull);
+
+    // A confirmed relink makes the same card Connected again.
+    setup.onAuthPoll = () {
+      setup.results['work'] = _avail('work', [_win('session', 66, const Duration(hours: 2))]);
+    };
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(ProviderManageKeys.reconnect));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ProviderManageKeys.reconnect));
+    await _settle(tester);
+    expect(find.byKey(const Key('provider_manage_setup_dialog')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('provider_manage_setup_dialog')), findsNothing);
+    expect(tester.takeException(), isNull);
+    expect(
+      find.descendant(
+        of: find.byType(ProviderManagePage),
+        matching: find.text('Sign-in ended'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('Connected')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ProviderManagePage),
+        matching: find.text('66%'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final scenario in [
+    (auth: 'device_code', state: 'needs_auth', usage: 'unavailable', title: 'Sign in required'),
+    (auth: 'api_key', state: 'ready', usage: 'auth_required', title: 'Connected'),
+  ]) {
+    testWidgets('Manage does not show Sign-in ended for ${scenario.auth}/${scenario.usage}', (tester) async {
+      final setup = _UsageSetup(instances: [
+        _manageInstance('work', 'Work', authMethod: scenario.auth, status: scenario.state),
+      ]);
+      setup.support['work'] = true;
+      setup.results['work'] = ProviderUsageResultDto(
+        status: scenario.usage,
+        providerInstanceId: 'work',
+      );
+      await pumpModelsPage(
+        tester,
+        payload: _payload([
+          providerJson(id: 'work', name: 'Work', place: 'cloud', state: scenario.state),
+        ]),
+        setup: setup,
+      );
+      await _settle(tester);
+      await tester.tap(find.byKey(ModelsPageKeys.providerAction('work')));
+      await _settle(tester);
+      final card = find.byKey(ProviderManageKeys.connectionCard);
+      expect(find.descendant(of: card, matching: find.text('Sign-in ended')), findsNothing);
+      expect(find.descendant(of: card, matching: find.text(scenario.title)), findsOneWidget);
+      expect(setup.getCalls, contains('work'));
+      if (scenario.auth == 'api_key') {
+        expect(find.byKey(const Key('provider_usage_panel_api_key_work')), findsOneWidget);
+        expect(find.byKey(ProviderManageKeys.reconnect), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('back from Manage after delete the row is gone', (
     tester,
@@ -884,6 +1067,127 @@ void main() {
       expect(find.textContaining('23'), findsNothing);
       expect(tester.takeException(), isNull);
     });
+  }
+
+  // Card 1285: the usage line (window label, bar, percent, longest reset
+  // text) fits on one line at 320 and 360 in both languages, in the list
+  // and on Manage. The painter check uses the rendered text's own style, so
+  // an ellipsized reset or percent fails even though the row never throws.
+  for (final width in [320.0, 360.0]) {
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      testWidgets('usage line fits ${width.toInt()} $locale longest reset', (tester) async {
+        final ar = locale == const Locale('ar');
+        final setup = _UsageSetup(
+          instances: [
+            _manageInstance('work', 'ChatGPT Work', authMethod: 'device_code'),
+          ],
+        );
+        setup.support['work'] = true;
+        setup.results['work'] = _avail('work', [
+          _win('session', 100, const Duration(minutes: 59)),
+          _win('weekly', 42, const Duration(seconds: 45)),
+          _win('monthly', 7, const Duration(days: 31)),
+        ]);
+        final readyRow = providerJson(
+          id: 'work',
+          name: 'ChatGPT Work',
+          place: 'cloud',
+          state: 'ready',
+          accountLabel: 'work@example.com',
+          defaultModel: 'gpt-6.2-sol',
+        );
+        await tester.runAsync(_loadCairoForFit);
+        await pumpModelsPage(
+          tester,
+          payload: _payload([_sanadRow(), readyRow]),
+          setup: setup,
+          locale: locale,
+          size: Size(width, 2200),
+          theme: AppThemes.themeForStyle(
+            AppThemeStyle.light,
+            fontFamily: AppFontFamily.cairo,
+          ),
+        );
+        await _settle(tester);
+        final resets = ar
+            ? ['بعد 59 دقيقة', 'بعد لحظات', 'بعد 31 يوماً']
+            : ['In 59 min', 'In a moment', 'In 31 d'];
+        void expectFits(Finder scope, String where) {
+          for (final reset in resets) {
+            final found = find.descendant(of: scope, matching: find.text(reset));
+            expect(found, findsOneWidget, reason: '$where reset $reset');
+            final textWidget = tester.widget<Text>(found);
+            expect(
+              textWidget.maxLines,
+              1,
+              reason: '$where reset $reset stays one line',
+            );
+            final element = tester.element(found);
+            final painter = TextPainter(
+              text: TextSpan(
+                text: reset,
+                style: DefaultTextStyle.of(element).style.merge(textWidget.style),
+              ),
+              textDirection: Directionality.of(element),
+            )..layout();
+            final width = tester.getSize(found).width;
+            expect(
+              painter.width,
+              lessThanOrEqualTo(width),
+              reason: '$where reset "$reset" needs ${painter.width} pt, has $width pt',
+            );
+            painter.dispose();
+            // The full string fits the column, so the rendered line cannot
+            // be ellipsized; its height proves it stayed on one line (the
+            // tight column makes the rendered width the column width).
+            expect(
+              tester.getSize(found).height,
+              lessThan(20),
+              reason: '$where reset "$reset" wrapped past one line',
+            );
+          }
+          final percent = find.descendant(of: scope, matching: find.text('100%'));
+          expect(percent, findsOneWidget, reason: '$where percent 100%');
+          final percentElement = tester.element(percent);
+          final percentPainter = TextPainter(
+            text: TextSpan(
+              text: '100%',
+              style: DefaultTextStyle.of(percentElement).style.merge(
+                tester.widget<Text>(percent).style,
+              ),
+            ),
+            textDirection: Directionality.of(percentElement),
+          )..layout();
+          expect(
+            percentPainter.width,
+            lessThanOrEqualTo(tester.getSize(percent).width),
+            reason: '$where percent 100% needs ${percentPainter.width} pt',
+          );
+          percentPainter.dispose();
+          for (final type in ['session', 'weekly', 'monthly']) {
+            final bar = find.descendant(
+              of: scope,
+              matching: find.byKey(_bar('work', type)),
+            );
+            expect(bar, findsOneWidget, reason: '$where bar $type');
+            expect(
+              tester.getSize(bar).width,
+              greaterThan(0),
+              reason: '$where bar $type keeps a positive width',
+            );
+          }
+        }
+
+        expectFits(find.byKey(ModelsPageKeys.providerRow('work')), 'list');
+        expect(tester.takeException(), isNull, reason: 'list at $width $locale');
+
+        await tester.tap(find.byKey(ModelsPageKeys.providerAction('work')));
+        await _settle(tester);
+        expect(find.byType(ProviderManagePage), findsOneWidget);
+        expectFits(find.byType(ProviderManagePage), 'manage');
+        expect(tester.takeException(), isNull, reason: 'manage at $width $locale');
+      });
+    }
   }
 
   testWidgets('wide row blocks stand in the vertical middle', (tester) async {

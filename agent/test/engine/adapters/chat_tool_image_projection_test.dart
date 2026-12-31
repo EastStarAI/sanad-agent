@@ -484,13 +484,17 @@ void main() {
   test(
     'reasoning replay remains issuer-scoped with synthetic images',
     () async {
+      // The issuer is built from the profile this adapter runs (its current
+      // default address), never a hard-coded copy of the registry's address.
+      final profile = ProviderRegistry.findByNameOrAlias('opencode-go')!;
       final source = history();
       source[1] = Message(
         role: MessageRole.assistant,
         toolCalls: source[1].toolCalls,
         providerState: LLMProviderState(
           namespace: 'openai_chat_completions',
-          issuer: 'opencode-go|openai_compatible|https://opencode.ai/zen/go/v1',
+          issuer:
+              '${profile.name}|${profile.effectiveProtocol}|${profile.defaultBaseUrl}',
           data: const {'reasoning_content': 'opaque reasoning'},
         ),
         // Legacy state without `issuer_model` replays only when the stored
@@ -498,6 +502,35 @@ void main() {
         metadata: {'model': adapter().resolveModel(null)},
       );
       await adapter().generateResponse(source);
+      expect(
+        (requests.single['messages'] as List)[1]['reasoning_content'],
+        'opaque reasoning',
+      );
+    },
+  );
+
+  test(
+    'reasoning replay still works for an instance stored at the legacy Go address',
+    () async {
+      // An instance created before the registry re-pointed opencode-go
+      // stores the old address; its stored reasoning was minted under that
+      // issuer and must still replay on that instance's own route.
+      const legacyAddress = 'https://opencode.ai/zen/go/v1';
+      final profile = ProviderRegistry.findByNameOrAlias('opencode-go')!;
+      final subject = adapter(endpoint: legacyAddress);
+      final source = history();
+      source[1] = Message(
+        role: MessageRole.assistant,
+        toolCalls: source[1].toolCalls,
+        providerState: LLMProviderState(
+          namespace: 'openai_chat_completions',
+          issuer:
+              '${profile.name}|${profile.effectiveProtocol}|$legacyAddress',
+          data: const {'reasoning_content': 'opaque reasoning'},
+        ),
+        metadata: {'model': subject.resolveModel(null)},
+      );
+      await subject.generateResponse(source);
       expect(
         (requests.single['messages'] as List)[1]['reasoning_content'],
         'opaque reasoning',

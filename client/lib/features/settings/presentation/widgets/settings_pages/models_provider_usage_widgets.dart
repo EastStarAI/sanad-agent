@@ -15,7 +15,11 @@ bool providerUsageAuthRequired(
   ProviderPageProviderDto provider,
   ProviderUsageEntry? entry,
 ) {
-  if (provider.state == 'needs_auth') return true;
+  return provider.state == 'needs_auth' || providerUsageAnswerAuthRequired(entry);
+}
+
+/// The usage verdict alone, independent of the stored connection lifecycle.
+bool providerUsageAnswerAuthRequired(ProviderUsageEntry? entry) {
   final attention =
       entry?.attentionResult ?? (entry?.phase == ProviderUsagePhase.needsAttention ? entry!.result : null);
   return attention?.status == 'auth_required';

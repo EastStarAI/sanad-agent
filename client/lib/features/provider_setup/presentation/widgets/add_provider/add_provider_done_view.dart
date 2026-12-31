@@ -356,7 +356,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
               ),
             const SizedBox(height: 16),
             AddProviderPrimaryButton(
-              keyName: 'add_provider_done_button',
+              buttonKey: const Key('add_provider_done_button'),
               label: l10n.addProviderDone,
               onPressed: saving ? null : () => unawaited(widget.onDone()),
             ),
@@ -454,7 +454,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
         if (_declaresChat) ...[
           const SizedBox(height: 16),
           AddProviderPrimaryButton(
-            keyName: 'add_provider_use_manual_model',
+            buttonKey: const Key('add_provider_use_manual_model'),
             label: l10n.addProviderUseThisModel,
             onPressed: busy ? null : () => unawaited(_useManualModel()),
           ),

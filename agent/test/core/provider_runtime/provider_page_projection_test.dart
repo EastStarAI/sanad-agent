@@ -553,7 +553,8 @@ void main() {
         'enabled': true,
         'default_model': null,
         'is_default': false,
-        'executable': false,
+        // Card 801: a streaming transcription row is executable.
+        'executable': true,
         'wire': 'streaming',
       },
     ]);

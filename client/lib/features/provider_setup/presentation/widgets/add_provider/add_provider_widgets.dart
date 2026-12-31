@@ -261,13 +261,16 @@ class AddProviderPrimaryButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
-    this.keyName,
+    this.buttonKey,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
-  final String? keyName;
+
+  /// Literal key carried by the inner button itself (never this wrapper),
+  /// so keyed finds and driver taps resolve to one FilledButton.
+  final Key? buttonKey;
 
   @override
   Widget build(BuildContext context) {
@@ -280,7 +283,7 @@ class AddProviderPrimaryButton extends StatelessWidget {
       width: double.infinity,
       height: 44,
       child: FilledButton(
-        key: keyName == null ? null : Key(keyName!),
+        key: buttonKey,
         onPressed: onPressed,
         style: FilledButton.styleFrom(
           backgroundColor: theme.colorScheme.solidActionColor,

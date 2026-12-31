@@ -17,6 +17,7 @@ import 'package:sanad_client/features/provider_setup/presentation/widgets/provid
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_usage_panel.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
+import 'models_provider_usage_widgets.dart';
 import 'provider_manage_dialogs.dart';
 import 'provider_manage_keys.dart';
 import 'provider_manage_widgets.dart';
@@ -654,15 +655,23 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final instance = _instance!;
     final account = _isAccount(instance);
     final addressShape = _isAddressShape(instance);
-    final ready = instance.status == 'ready';
-    final planName = usageState.entry(widget.device.id, widget.providerId)?.result?.snapshot?.planName;
-    final statusTitle = ready
+    final usageEntry = usageState.entry(widget.device.id, widget.providerId);
+    // Share the list's usage verdict without treating lifecycle needs_auth
+    // (which can mean a sign-in never happened) as an expired sign-in.
+    final signInEnded = account && providerUsageAnswerAuthRequired(usageEntry);
+    final ready = instance.status == 'ready' && !signInEnded;
+    final planName = usageEntry?.result?.snapshot?.planName;
+    final statusTitle = signInEnded
+        ? l10n.modelsUsageSignInEnded
+        : ready
         ? (account && planName != null && planName.isNotEmpty
               ? l10n.providerManageConnectedPlan(planName)
               : l10n.modelsStateConnected)
         : (instance.status == 'needs_auth' ? l10n.modelsStateSignIn : l10n.modelsStateNotConnected);
     final String statusDetail;
-    if (ready) {
+    if (signInEnded) {
+      statusDetail = instance.credential?.accountLabel ?? instance.credential?.accountName ?? '';
+    } else if (ready) {
       statusDetail = account
           ? (instance.credential?.accountLabel ?? instance.credential?.accountName ?? '')
           : l10n.providerManageKeyStored;
@@ -683,6 +692,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
         ManageConnectionCard(
           instance: instance,
           ready: ready,
+          signInEnded: signInEnded,
           statusTitle: statusTitle,
           statusDetail: statusDetail,
           account: account,
@@ -713,6 +723,9 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
           isApiKeyAuth: !account,
           onReconnect: account ? _reconnect : null,
           onUpdateCredential: account ? null : _openKeyDialog,
+          // The connection card above already carries the one Relink way
+          // out for an ended sign-in; the panel keeps its message only.
+          suppressReconnectAction: signInEnded,
         ),
         // Task 1277: a transcription-only connection has an empty settings
         // section; its heading goes with it.
