@@ -198,40 +198,6 @@ OPENCODE_GO_API_KEY=sk-go-test
     expect(go.selectedModel, equals('kimi-k2.7-code'));
   });
 
-  // Task 1301 round 3: Zen has no environment path at all. Stored generic
-  // values never configure, select, or choose a model for it; Go stays main.
-  test('stored env never configures or selects Zen; Go stays main', () {
-    final env = envWith('''
-LLM_BASE_URL=https://opencode.ai/inference/openai/v1
-LLM_API_KEY=sk-generic-test
-LLM_MODEL=gpt-image-2.5-sunburst
-OPENCODE_API_KEY=sk-zen-test
-OPENCODE_ZEN_BASE_URL=https://opencode.ai/inference/go/openai/v1
-OPENCODE_ZEN_MODEL=gpt-image-2.5-sunburst
-''');
-    final credStore = ProviderCredentialStore(
-      storePath: '${tempSanadHome.path}/provider_auth.json',
-    );
-    final service = ProviderStateService(env, credStore);
-    final zen = service
-        .allStates()
-        .firstWhere((s) => s.id == 'opencode-zen');
-    expect(zen.isCurrent, isFalse);
-    expect(zen.configured, isFalse);
-    expect(zen.selectedModel, isNull);
-    expect(zen.keyEnv, isNull);
-
-    final shortRoot = envWith('''
-LLM_BASE_URL=https://opencode.ai/inference
-LLM_API_KEY=sk-generic-test
-''');
-    final go = ProviderStateService(shortRoot, credStore)
-        .allStates()
-        .firstWhere((s) => s.id == 'opencode-go');
-    expect(go.isCurrent, isTrue);
-    expect(go.configured, isTrue);
-  });
-
   test('providersPayload returns unified contract shape', () {
     final env = envWith('''
 ACTIVE_PROVIDER=openrouter

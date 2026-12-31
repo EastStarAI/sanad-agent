@@ -26,9 +26,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.d
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
-import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
@@ -118,7 +115,12 @@ class CliProviderServices {
     ProviderInstanceVerifier? verifier,
   }) {
     final repo = instanceRepo ?? ProviderInstanceRepository.inMemory();
-    final instances = instanceService ?? ProviderInstanceService(repo);
+    final modelsDevLookup = getIt.isRegistered<ModelsDevService>()
+        ? getIt<ModelsDevService>().modelEntrySync
+        : null;
+    final instances =
+        instanceService ??
+        ProviderInstanceService(repo, modelsDevLookup: modelsDevLookup);
     final secrets = secretStore ?? SecureFileSecretStore();
     final credentials =
         credentialService ?? ProviderCredentialService(repo, secrets);
@@ -130,9 +132,7 @@ class CliProviderServices {
           getIt.isRegistered<ThinkingCapabilityAssembler>()
               ? getIt<ThinkingCapabilityAssembler>()
               : buildDefaultThinkingCapabilityAssembler(
-                  modelsDevLookup: getIt.isRegistered<ModelsDevService>()
-                      ? getIt<ModelsDevService>().modelEntrySync
-                      : null,
+                  modelsDevLookup: modelsDevLookup,
                 ),
           instances: instances,
           credentialConfigured: (instanceId) =>
@@ -193,41 +193,10 @@ class CliProviderServices {
 /// Decision and embedding entries are never recommended or listed, and a saved
 /// route is unaffected — it keeps running, it is just not offered as a new
 /// choice (Plan 746a).
-ProviderProfile? _offerProfile(String templateId) =>
-    ProviderRegistry.findByNameOrAlias(templateId);
-
-ModelWireEntryLookup? _offerLookup() => getIt.isRegistered<ModelsDevService>()
-    ? getIt<ModelsDevService>().modelEntrySync
-    : null;
-
-bool _offeredForChat(
-  Object? entry,
-  ProviderProfile? profile,
-  ModelWireEntryLookup? lookup,
-) {
-  if (!ProviderZenPolicy.isZenProfile(profile)) {
-    return ProviderAbility.mayOfferForChat(entry);
-  }
-  final map = entry is Map ? Map<String, dynamic>.from(entry) : null;
-  final id = map != null
-      ? (map['value'] ?? map['id'] ?? map['name'] ?? '').toString()
-      : entry?.toString();
-  return ProviderZenPolicy.decide(
-    template: profile,
-    modelId: id,
-    cachedEntry: map,
-    lookup: lookup,
-  ).allowed;
-}
-
 @visibleForTesting
-List<String> chatChoiceModelIds(
-  Iterable<ModelOption> models, {
-  ProviderProfile? profile,
-  ModelWireEntryLookup? modelWireLookup,
-}) => [
+List<String> chatChoiceModelIds(Iterable<ModelOption> models) => [
   for (final model in models)
-    if (_offeredForChat(model.toJson(), profile, modelWireLookup)) model.value,
+    if (ProviderAbility.mayOfferForChat(model.toJson())) model.value,
 ];
 
 /// Preset model ids the wizard may recommend: a preset whose id is known to be
@@ -645,9 +614,7 @@ class CliProviderSetup {
         final chatChoices = cachedModels == null
             ? const <String>[]
             : chatChoiceModelIds(
-                cachedModels,
-                profile: _offerProfile(fresh.templateId),
-                modelWireLookup: _offerLookup(),
+                _s.instanceService.zen.offered(fresh, cachedModels),
               );
         if (cache != null && chatChoices.isNotEmpty) {
           print(
@@ -684,7 +651,11 @@ class CliProviderSetup {
 
   Future<String?> _promptModelForInstance(ProviderInstance instance) async {
     final template = ProviderRegistry.findByNameOrAlias(instance.templateId);
-    final fallbackModels = template?.fallbackModels ?? const <String>[];
+    final zen = _s.instanceService.zen;
+    final fallbackModels = [
+      for (final id in template?.fallbackModels ?? const <String>[])
+        if (zen.decide(instance, id).allowed) id,
+    ];
 
     // Try live model discovery first (Plan 29 §13 / criterion 8). Uses the
     // instance's stored credential + base URL so the list reflects this
@@ -692,19 +663,11 @@ class CliProviderSetup {
     List<String> candidateModels = const [];
     try {
       final live = await _s.modelCache.refresh(instance.id, manual: true);
-      candidateModels = chatChoiceModelIds(
-        live,
-        profile: _offerProfile(instance.templateId),
-        modelWireLookup: _offerLookup(),
-      );
+      candidateModels = chatChoiceModelIds(zen.offered(instance, live));
     } catch (_) {
       final cached = _s.modelCache.snapshot(instance.id);
       if (cached != null && cached.isNotEmpty) {
-        candidateModels = chatChoiceModelIds(
-          cached,
-          profile: _offerProfile(instance.templateId),
-          modelWireLookup: _offerLookup(),
-        );
+        candidateModels = chatChoiceModelIds(zen.offered(instance, cached));
       }
     }
     if (candidateModels.isEmpty) {
@@ -716,12 +679,7 @@ class CliProviderSetup {
       final raw = cache?['models'];
       if (raw is List) {
         for (final entry in raw) {
-          final offered = _offeredForChat(
-            entry,
-            _offerProfile(instance.templateId),
-            _offerLookup(),
-          );
-          if (entry is! Map || offered) continue;
+          if (entry is! Map || ProviderAbility.mayOfferForChat(entry)) continue;
           final id = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
               .toString();
           if (id.trim().isEmpty) continue;

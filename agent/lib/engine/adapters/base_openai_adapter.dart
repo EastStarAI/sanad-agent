@@ -28,6 +28,7 @@ import '../../core/provider_runtime/provider_protocol_constants.dart';
 import '../../core/provider_runtime/provider_instance_repository.dart';
 import '../../core/provider_runtime/credential_redirect_client.dart';
 import '../../core/provider_runtime/provider_endpoint_resolver.dart';
+import '../../core/provider_runtime/provider_zen_policy.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'context_window_evidence.dart';
@@ -525,6 +526,7 @@ class BaseOpenAIAdapter
       adapterSharedClient: client,
       requestClientFactory:
           requestClientFactory ?? options.requestClientFactory,
+      followRedirects: !ProviderZenPolicy.isZen(profile),
     );
     late http.Response response;
     try {
@@ -650,6 +652,7 @@ class BaseOpenAIAdapter
       adapterSharedClient: client,
       requestClientFactory:
           requestClientFactory ?? options.requestClientFactory,
+      followRedirects: !ProviderZenPolicy.isZen(profile),
     );
     final request = http.Request('POST', url);
     request.headers.addAll(_requestHeaders(options));
@@ -1439,7 +1442,10 @@ class BaseOpenAIAdapter
     Map<String, String>? headers,
     Duration? timeout,
   }) async {
-    final httpClient = CredentialRedirectClient.wrap(client ?? http.Client());
+    final httpClient = CredentialRedirectClient.wrap(
+      client ?? http.Client(),
+      followRedirects: !ProviderZenPolicy.isZen(profile),
+    );
     try {
       return await _withTimeout(httpClient.get(url, headers: headers), timeout);
     } finally {

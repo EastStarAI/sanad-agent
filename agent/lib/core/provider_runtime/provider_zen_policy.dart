@@ -1,246 +1,181 @@
 import '../../engine/adapters/provider_profile.dart';
+import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'provider_abilities.dart';
+import 'provider_endpoint_resolver.dart';
+import 'provider_instance.dart';
+import 'provider_instance_repository.dart';
+import 'provider_model_id.dart';
 import 'provider_model_wire.dart';
-import 'provider_zen_base.dart';
+import 'provider_protocol_constants.dart';
 
-/// The single decision result for an OpenCode Zen model.
+/// The wire an admitted Zen model is served on.
+typedef ZenWire = ({String protocol, String baseUrl});
+
+/// One Zen answer: refused with a [refusal], or allowed with its [wire].
+/// Another template is always allowed here and carries no wire.
 class ZenModelDecision {
-  final bool allowed;
-  final String? reason;
+  const ZenModelDecision._({this.refusal, this.wire});
 
-  const ZenModelDecision.allowed() : allowed = true, reason = null;
+  final String? refusal;
+  final ZenWire? wire;
 
-  const ZenModelDecision.refused(String this.reason) : allowed = false;
+  bool get allowed => refusal == null;
 }
 
-/// The one function that decides whether a Zen model may be used.
+/// The one owner of what an OpenCode Zen instance may do (card 765): Chat
+/// Completions models only, on one exact address.
 ///
-/// It is asked by list and snapshot projections, default create/update, turn
-/// admission and failover candidate choice. Non-Zen templates are always
-/// allowed here and continue to use the shared main rules at their surfaces.
+/// The picker, default create and update, recents, failover and turn admission
+/// all ask [decide]. It reads the instance's cached model rows plus the
+/// models.dev entry and returns the wire, so no caller resolves either again.
 class ProviderZenPolicy {
-  ProviderZenPolicy._();
+  const ProviderZenPolicy(this._repo, this._modelsDevLookup);
 
-  static bool isZenProfile(ProviderProfile? template) =>
-      template != null &&
-      ProviderZenBase.isZenTemplateName(template.name);
+  final ProviderInstanceRepository _repo;
+  final ModelWireEntryLookup? _modelsDevLookup;
 
-  /// Decides whether [modelId] on [template] is a usable Zen chat model.
-  ///
-  /// [cachedEntry] is an optional cached/live row supplying declared type and
-  /// wire metadata. [lookup] is the same models.dev lookup dispatch reads, so
-  /// Responses and Messages models are accepted only when that wire resolves.
-  static ZenModelDecision decide({
-    required ProviderProfile? template,
-    required String? modelId,
-    Map<String, dynamic>? cachedEntry,
-    required ModelWireEntryLookup? lookup,
-  }) {
-    if (!isZenProfile(template)) return const ZenModelDecision.allowed();
-    final id = (modelId ?? _entryId(cachedEntry) ?? '').trim();
-    if (id.isEmpty) return const ZenModelDecision.refused('model id is required');
-    final lower = id.toLowerCase();
-    if (lower.endsWith('-free')) {
-      return const ZenModelDecision.refused(
-        'free-tier Zen models are not available to external clients',
-      );
-    }
+  static const templateName = 'opencode-zen';
+  static const chatWire = (
+    protocol: ProviderProtocol.openaiCompatible,
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+  );
+  static const _chatFamily = 'chat-completions';
+  static const _chatPackage = '@ai-sdk/openai-compatible';
 
-    final row = _rowSource(cachedEntry);
-    if (row != null) {
-      final problem = _rowProblem(row);
-      if (problem != null) return ZenModelDecision.refused(problem);
-    }
+  static bool isZen(ProviderProfile? template) => template?.name == templateName;
 
-    final lookupEntry = lookup?.call(template!.name, id);
-    final declaredType = _declaredType(row);
-    final families = _declaredFamilies(row);
-    final presets = {
-      for (final preset in template!.fallbackModels) preset.trim().toLowerCase(),
-    };
+  static bool _isOnChatWire(ProviderInstance instance) =>
+      instance.protocol == chatWire.protocol &&
+      _isChatBase(instance.effectiveBaseUrl);
 
-    if (lookupEntry != null) {
-      final lookupProblem = _lookupEntryProblem(lookupEntry);
-      if (lookupProblem != null) return ZenModelDecision.refused(lookupProblem);
-      final lookupProvider = lookupEntry['provider'];
-      final npm = lookupProvider is Map
-          ? lookupProvider['npm']?.toString()
-          : null;
-      final String family;
-      if (npm == null || npm == '@ai-sdk/openai-compatible') {
-        family = 'chat-completions';
-      } else if (npm == '@ai-sdk/openai') {
-        final wire = ProviderModelWire.fromCatalog(
-          template: template,
-          entry: lookupEntry,
-        );
-        if (wire == null || wire.apiMode != 'codex_responses') {
-          return const ZenModelDecision.refused(
-            'Responses wire evidence is unavailable for this Zen model',
-          );
-        }
-        family = 'responses';
-      } else if (npm == '@ai-sdk/anthropic') {
-        final wire = ProviderModelWire.fromCatalog(
-          template: template,
-          entry: lookupEntry,
-        );
-        if (wire == null || wire.apiMode != 'anthropic_messages') {
-          return const ZenModelDecision.refused(
-            'Messages wire evidence is unavailable for this Zen model',
-          );
-        }
-        family = 'messages';
-      } else {
-        return ZenModelDecision.refused(
-          'Zen wire package "$npm" is not routed by Sanad',
-        );
-      }
-      if (declaredType != null && declaredType != 'chat') {
-        return ZenModelDecision.refused('not a chat model ($declaredType)');
-      }
-      if (families.isNotEmpty && !families.contains(family)) {
-        return ZenModelDecision.refused(
-          'catalog wire does not match the dispatching wire',
-        );
-      }
-      return const ZenModelDecision.allowed();
-    }
+  static bool _isChatBase(String? url) =>
+      url != null &&
+      ProviderEndpointResolver.normalizeBaseUrl(url) == chatWire.baseUrl;
 
-    if (row == null) {
-      return presets.contains(lower)
-          ? const ZenModelDecision.allowed()
-          : const ZenModelDecision.refused(
-              'no catalog evidence for this Zen model',
-            );
-    }
-    if (declaredType == null) {
-      if (!presets.contains(lower)) {
-        return const ZenModelDecision.refused('model type is missing');
-      }
-      if (families.isNotEmpty && !families.contains('chat-completions')) {
-        return const ZenModelDecision.refused(
-          'preset wire does not match chat-completions',
-        );
-      }
-      return const ZenModelDecision.allowed();
-    }
-    if (declaredType != 'chat') {
-      return ZenModelDecision.refused('not a chat model ($declaredType)');
-    }
-    if (families.isEmpty) {
-      return presets.contains(lower)
-          ? const ZenModelDecision.allowed()
-          : const ZenModelDecision.refused(
-              'no declared wire for this Zen model',
-            );
-    }
-    if (families.contains('chat-completions')) {
-      return const ZenModelDecision.allowed();
-    }
-    return const ZenModelDecision.refused(
-      'responses/messages Zen models need models.dev wire evidence',
+  /// Refuses a Zen [instance] on any other address or protocol, before its key
+  /// is stored or attached. Other templates pass untouched.
+  static void requireWire(ProviderInstance instance) {
+    if (!isZen(instance.template) || _isOnChatWire(instance)) return;
+    throw ProviderAbilityException(
+      code: 'invalid_base_url',
+      message:
+          'OpenCode Zen works only with the base URL ${chatWire.baseUrl} '
+          'and the OpenAI-compatible protocol.',
     );
   }
 
-  static Map<String, dynamic>? _rowSource(Map<String, dynamic>? entry) {
-    if (entry == null) return null;
-    final metadata = entry['model_metadata'];
-    return metadata is Map ? Map<String, dynamic>.from(metadata) : entry;
-  }
+  /// Decides [modelId] on [instance]. [rows] are the cached model rows when the
+  /// caller already holds them; otherwise they are read here.
+  ZenModelDecision decide(
+    ProviderInstance instance,
+    String? modelId, {
+    Iterable<Object?>? rows,
+  }) {
+    final template = instance.template;
+    if (template == null || !isZen(template)) return const ZenModelDecision._();
+    final id = _normalize(instance, modelId ?? '');
+    if (id.isEmpty) return _refuse('a model id is required');
+    if (!_isOnChatWire(instance)) {
+      return _refuse('the connection is not on the Zen address');
+    }
+    if (id.toLowerCase().endsWith('-free')) {
+      return _refuse('free models are closed to outside programs');
+    }
 
-  static String? _entryId(Map<String, dynamic>? entry) {
-    if (entry == null) return null;
-    final row = _rowSource(entry);
-    for (final candidate in [
-      entry['value'],
-      entry['id'],
-      row?['id'],
-      entry['name'],
-    ]) {
-      if (candidate is String && candidate.trim().isNotEmpty) {
-        return candidate.trim();
+    // A built-in preset is Chat evidence of its own; a row or a models.dev
+    // entry that says otherwise still refuses it.
+    var isChat = template.fallbackModels.contains(id);
+    final cached =
+        rows ?? _repo.readModelCache(instance.id, 'models')?['models'] as List?;
+    for (final row in (cached ?? const <Object?>[]).map(_rowMap)) {
+      if (_normalize(instance, _rowId(row)) != id) continue;
+      final type = ProviderAbility.catalogTypeOf(row);
+      if (type != null && type != 'chat') {
+        return _refuse('it is not a chat model ($type)');
       }
-    }
-    return null;
-  }
-
-  static String? _declaredType(Map<String, dynamic>? row) {
-    if (row == null) return null;
-    final raw = row['type'];
-    if (raw is! String) return null;
-    final value = raw.trim().toLowerCase();
-    return value.isEmpty ? null : value;
-  }
-
-  static Set<String> _declaredFamilies(Map<String, dynamic>? row) {
-    if (row == null) return const {};
-    final recommended = row['recommended_api'];
-    if (recommended is String && recommended.trim().isNotEmpty) {
-      return {recommended.trim().toLowerCase()};
-    }
-    final api = row['api'];
-    if (api is Map && api.isNotEmpty) {
-      return {
-        for (final family in api.keys)
-          if (family is String && family.trim().isNotEmpty)
-            family.trim().toLowerCase(),
-      };
-    }
-    return const {};
-  }
-
-  static String? _rowProblem(Map<String, dynamic> row) {
-    final type = _declaredType(row);
-    if (type != null && type != 'chat') {
-      return 'not a chat model ($type)';
-    }
-    final api = row['api'];
-    if (api is Map) {
-      for (final value in api.values) {
-        if (value is Map) {
-          final base = value['base_url'] ?? value['api'];
-          if (base is String &&
-              base.trim().isNotEmpty &&
-              !ProviderZenBase.isAllowedCatalogApi(base)) {
-            return 'Zen catalog base is on another host or the Go path';
-          }
-        }
+      final metadata = row['model_metadata'];
+      final source = metadata is Map ? metadata : row;
+      final api = source['api'];
+      final recommended = source['recommended_api'];
+      final families = recommended is String && recommended.isNotEmpty
+          ? [recommended]
+          : (api is Map ? api.keys.toList() : const []);
+      if (families.isEmpty) continue;
+      if (!families.contains(_chatFamily)) {
+        return _refuse('it is served on ${families.join(', ')}');
       }
-    }
-    final provider = row['provider'];
-    if (provider is Map) {
-      final apiValue = provider['api'];
-      if (apiValue is String &&
-          apiValue.trim().isNotEmpty &&
-          !ProviderZenBase.isAllowedCatalogApi(apiValue)) {
-        return 'Zen catalog base is on another host or the Go path';
+      final chatApi = api is Map ? api[_chatFamily] : null;
+      if (!_isOwnAddress(chatApi is Map ? chatApi['base_url'] : null)) {
+        return _refuse('its catalog names another address');
       }
+      isChat = isChat || type == 'chat';
     }
-    final base = row['base_url'];
-    if (base is String &&
-        base.trim().isNotEmpty &&
-        !ProviderZenBase.isAllowedCatalogApi(base)) {
-      return 'Zen catalog base is on another host or the Go path';
+
+    final entry = _modelsDevLookup?.call(templateName, id);
+    if (entry != null) {
+      final modalities = entry['modalities'];
+      final output = modalities is Map ? modalities['output'] : null;
+      if (output is List && !output.contains('text')) {
+        return _refuse('it is not a chat model');
+      }
+      final provider = entry['provider'];
+      final package = provider is Map ? provider['npm'] : null;
+      if (package != null && package != _chatPackage) {
+        return _refuse('it is served through $package');
+      }
+      if (!_isOwnAddress(provider is Map ? provider['api'] : null)) {
+        return _refuse('its catalog names another address');
+      }
+      isChat = true;
     }
-    return null;
+    return isChat
+        ? const ZenModelDecision._(wire: chatWire)
+        : _refuse('nothing shows that it is a chat model');
   }
 
-  static String? _lookupEntryProblem(Map<String, dynamic> entry) {
-    final type = entry['type'];
-    if (type is String &&
-        type.trim().isNotEmpty &&
-        type.trim().toLowerCase() != 'chat') {
-      return 'not a chat model ($type)';
-    }
-    final provider = entry['provider'];
-    if (provider is Map) {
-      final api = provider['api'];
-      if (api is String &&
-          api.trim().isNotEmpty &&
-          !ProviderZenBase.isAllowedCatalogApi(api)) {
-        return 'Zen catalog base is on another host or the Go path';
-      }
-    }
-    return null;
+  /// [decide] for a write or a turn: throws the refusal, returns the wire
+  /// (null for another template).
+  ZenWire? require(ProviderInstance instance, String modelId) {
+    final decision = decide(instance, modelId);
+    if (decision.allowed) return decision.wire;
+    throw ProviderAbilityException(
+      code: 'model_not_chat',
+      message:
+          'Model "$modelId" cannot be used on OpenCode Zen: '
+          '${decision.refusal}.',
+    );
   }
+
+  /// The cached [rows] a picker may show for [instance]. Another template keeps
+  /// every row; `ProviderAbility.mayOfferForChat` stays its rule.
+  List<T> offered<T>(ProviderInstance instance, List<T> rows) =>
+      !isZen(instance.template)
+      ? rows
+      : [
+          for (final row in rows)
+            if (decide(instance, _rowId(_rowMap(row)), rows: rows).allowed) row,
+        ];
+
+  static ZenModelDecision _refuse(String reason) =>
+      ZenModelDecision._(refusal: reason);
+
+  /// An address a catalog leaves out is not a conflict.
+  static bool _isOwnAddress(Object? address) =>
+      address == null || (address is String && _isChatBase(address));
+
+  static Map<String, dynamic> _rowMap(Object? row) => switch (row) {
+    final ModelOption option => option.toJson(),
+    final Map map => Map<String, dynamic>.from(map),
+    _ => {'value': row},
+  };
+
+  static String _rowId(Map<String, dynamic> row) =>
+      (row['value'] ?? row['id'] ?? row['name'] ?? '').toString();
+
+  static String _normalize(ProviderInstance instance, String modelId) =>
+      ProviderModelId.normalize(
+        templateId: instance.templateId,
+        protocol: instance.protocol,
+        rawModelId: modelId,
+      );
 }

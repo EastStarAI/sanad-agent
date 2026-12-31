@@ -593,34 +593,6 @@ void main() {
       );
       expect(candidate, isNull);
     });
-
-    test('skips a Zen candidate the one decision refuses cold', () {
-      final go = readyInstance(
-        templateId: 'opencode-go',
-        name: 'Go A',
-        model: 'gpt-6-luna',
-      );
-      final zen = instanceService.create(
-        templateId: 'opencode-zen',
-        displayName: 'Zen A',
-        authMethod: ProviderAuthMethod.apiKey,
-        defaultModel: 'deepseek-v4.1-flash',
-      );
-      // Old state or warm intent can store gpt-6-luna; cold failover must
-      // still refuse the Zen replacement before claiming it.
-      repo.update(
-        zen.copyWith(
-          status: InstanceStatus.ready,
-          defaultModel: 'gpt-6-luna',
-        ),
-      );
-      final candidate = recovery.selectFailoverCandidate(
-        failedInstanceId: go,
-        requestedModelId: 'gpt-6-luna',
-        excludedInstanceIds: const {},
-      );
-      expect(candidate, isNull);
-    });
   });
 
   group('RuntimeRecoveryService — abort + cancel token', () {

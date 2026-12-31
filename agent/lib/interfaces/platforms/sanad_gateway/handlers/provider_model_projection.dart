@@ -1,9 +1,6 @@
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
-import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
 /// Wire projection of cached provider models onto the `model.snapshot_result`
 /// contract.
@@ -18,41 +15,16 @@ class ProviderModelProjection {
   /// Maps [cachedModels] onto the snapshot contract, normalizing each model id
   /// for [templateId] and [protocol] and dropping the internal metadata field.
   ///
-  /// Only entries the shared rule allows are offered as chat choices; a
-  /// saved route is never erased from the cache or refused, it is only
-  /// never offered again (Plan 746a). Zen asks the one Zen decision with
-  /// [modelWireLookup] as its dispatch evidence; every other template keeps
-  /// the shared main rule exactly.
+  /// Only entries the one shared rule (`ProviderAbility.mayOfferForChat`)
+  /// allows are offered as chat choices; a saved route is never erased from
+  /// the cache or refused, it is only never offered again (Plan 746a).
   static List<dynamic> normalizeCachedModels(
     List<dynamic> cachedModels, {
     required String templateId,
     required String protocol,
-    ModelWireEntryLookup? modelWireLookup,
   }) {
-    final profile = ProviderRegistry.findByNameOrAlias(templateId);
-    final isZen = ProviderZenPolicy.isZenProfile(profile);
-    bool offered(Object? entry) {
-      if (!isZen) return ProviderAbility.mayOfferForChat(entry);
-      if (entry is! Map) {
-        return ProviderZenPolicy.decide(
-          template: profile,
-          modelId: entry?.toString(),
-          lookup: modelWireLookup,
-        ).allowed;
-      }
-      final map = Map<String, dynamic>.from(entry);
-      final id =
-          (map['value'] ?? map['id'] ?? map['name'] ?? '').toString();
-      return ProviderZenPolicy.decide(
-        template: profile,
-        modelId: id,
-        cachedEntry: map,
-        lookup: modelWireLookup,
-      ).allowed;
-    }
-
     return cachedModels
-        .where(offered)
+        .where(ProviderAbility.mayOfferForChat)
         .map((entry) {
           if (entry is! Map) {
             return entry;

@@ -16,7 +16,6 @@ import '../../engine/adapters/provider_profile.dart';
 import 'provider_endpoint_resolver.dart';
 import 'provider_instance.dart';
 import 'provider_protocol_constants.dart';
-import 'provider_zen_base.dart';
 
 /// Reads the serving vendor's exact models.dev entry without I/O.
 typedef ModelWireEntryLookup =
@@ -75,10 +74,6 @@ class ProviderModelWire {
         context: 'catalog provider.api',
       );
       if (uri.scheme != 'https') return null;
-      if (ProviderZenBase.isZenTemplateName(template.name) &&
-          !ProviderZenBase.isAllowedCatalogApi(api)) {
-        return null;
-      }
     } on FormatException {
       return null;
     }

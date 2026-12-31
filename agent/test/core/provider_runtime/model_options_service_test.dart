@@ -182,128 +182,12 @@ ANTHROPIC_API_KEY=sk-anthropic-test
     },
   );
 
-  // Task 1301 round 3: Zen has no env path at all; both directions are
-  // proven through intercepted requests, and non-Zen parsing stays main's.
-  group('OpenCode Zen env isolation and live eligibility', () {
-    List<http.BaseRequest> captured = [];
+  group('OpenCode Zen beside the legacy options', () {
+    late List<http.BaseRequest> captured;
 
-    ModelOptionsService zenService(EnvFileService env) {
+    ModelOptionsService serviceFor(EnvFileService env, List<Object?> data) {
       captured = [];
-      final credStore = ProviderCredentialStore(
-        storePath: '${tempSanadHome.path}/provider_auth.json',
-      );
       return ModelOptionsService(
-        env,
-        ProviderCredentialResolver(env, credStore),
-        clientFactory: () => _MockClient((request) async {
-          captured.add(request);
-          return http.Response(
-            jsonEncode({
-              'data': [
-                {
-                  'id': 'deepseek-v4.1-flash',
-                  'type': 'chat',
-                  'recommended_api': 'chat-completions',
-                },
-                {
-                  'id': 'gpt-6-luna',
-                  'type': 'chat',
-                  'recommended_api': 'responses',
-                },
-                {
-                  'id': 'deepseek-v4.1-flash-free',
-                  'type': 'chat',
-                  'recommended_api': 'chat-completions',
-                },
-                {
-                  'id': 'some-image-model',
-                  'type': 'image',
-                  'recommended_api': 'images',
-                },
-              ],
-            }),
-            200,
-          );
-        }),
-      );
-    }
-
-    test('Go-only env: no Go key is sent to the Zen endpoint', () async {
-      final env = envWith('''
-ACTIVE_PROVIDER=opencode-go
-OPENCODE_GO_API_KEY=go-secret
-LLM_API_KEY=go-secret
-LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
-''');
-      final result = await zenService(env).optionsFor(
-        'opencode-zen',
-        fetchLive: true,
-      );
-
-      expect(captured, isEmpty);
-      expect(result.authenticated, isFalse);
-      expect(result.models, isEmpty);
-    });
-
-    test('Zen env fields are ignored; Zen key is never sent to Go', () async {
-      final env = envWith('''
-ACTIVE_PROVIDER=opencode-zen
-LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
-OPENCODE_API_KEY=zen-secret
-OPENCODE_ZEN_BASE_URL=https://opencode.ai/inference/go/openai/v1
-OPENCODE_ZEN_MODEL=gpt-image-2.5-sunburst
-''');
-      final result = await zenService(env).optionsFor(
-        'opencode-zen',
-        fetchLive: true,
-      );
-      expect(captured, isEmpty);
-      expect(result.selectedModel, isNull);
-      expect(result.models, isEmpty);
-
-      // Direction two: the Zen key from env never reaches a Go request.
-      final goEnv = envWith('''
-OPENCODE_API_KEY=zen-secret
-OPENCODE_ZEN_BASE_URL=https://opencode.ai/inference/go/openai/v1
-OPENCODE_ZEN_MODEL=gpt-image-2.5-sunburst
-LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
-''');
-      captured = [];
-      final goService = ModelOptionsService(
-        goEnv,
-        ProviderCredentialResolver(
-          goEnv,
-          ProviderCredentialStore(
-            storePath: '${tempSanadHome.path}/provider_auth.json',
-          ),
-        ),
-        clientFactory: () => _MockClient((request) async {
-          captured.add(request);
-          return http.Response(
-            jsonEncode({'data': [{'id': 'kimi-k3'}]}),
-            200,
-          );
-        }),
-      );
-      await goService.optionsFor('opencode-go', fetchLive: true);
-      expect(captured, hasLength(1));
-      expect(
-        captured.single.url.toString(),
-        'https://opencode.ai/inference/go/openai/v1/models',
-      );
-      expect(captured.single.headers.containsKey('Authorization'), isFalse);
-    });
-
-    test('instance-only Zen stays out of the legacy options list', () async {
-      final env = envWith('OPENCODE_API_KEY=zen-secret\n');
-      final result = await zenService(env).allOptions();
-      expect(result.map((row) => row['provider_id']), isNot(contains('opencode-zen')));
-      expect(captured, isEmpty);
-    });
-
-    test('malformed non-Zen live list keeps main parse and fallback', () async {
-      final env = envWith('ANTHROPIC_API_KEY=sk-anthropic-test\n');
-      final service = ModelOptionsService(
         env,
         ProviderCredentialResolver(
           env,
@@ -312,15 +196,57 @@ LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
           ),
         ),
         clientFactory: () => _MockClient((request) async {
-          return http.Response(
-            jsonEncode({
-              'data': [null, {'id': 'valid'}],
-            }),
-            200,
-          );
+          captured.add(request);
+          return http.Response(jsonEncode({'data': data}), 200);
         }),
       );
-      final result = await service.optionsFor('anthropic', fetchLive: true);
+    }
+
+    test('Zen has no legacy options and sends no request', () async {
+      final service = serviceFor(
+        envWith('''
+ACTIVE_PROVIDER=opencode-zen
+LLM_API_KEY=go-secret
+OPENCODE_API_KEY=zen-secret
+OPENCODE_ZEN_MODEL=gpt-6-luna
+'''),
+        const [],
+      );
+      final result = await service.optionsFor('opencode-zen');
+      expect(result.models, isEmpty);
+      expect(result.selectedModel, isNull);
+      expect(result.authenticated, isFalse);
+      expect(
+        (await service.allOptions(
+          fetchLive: false,
+        )).map((row) => row['provider_id']),
+        isNot(contains('opencode-zen')),
+      );
+      expect(captured, isEmpty);
+    });
+
+    test('a Zen environment key never reaches a Go request', () async {
+      const goBase = 'https://opencode.ai/inference/go/openai/v1';
+      final service = serviceFor(
+        envWith('OPENCODE_API_KEY=zen-secret\nLLM_BASE_URL=$goBase\n'),
+        const [
+          {'id': 'kimi-k3'},
+        ],
+      );
+      await service.optionsFor('opencode-go');
+      expect(captured.single.url.toString(), '$goBase/models');
+      expect(captured.single.headers, isNot(contains('Authorization')));
+    });
+
+    test('a malformed list of another provider still falls back', () async {
+      final service = serviceFor(
+        envWith('ANTHROPIC_API_KEY=sk-anthropic-test\n'),
+        const [
+          null,
+          {'id': 'valid'},
+        ],
+      );
+      final result = await service.optionsFor('anthropic');
       expect(result.source, 'fallback');
       expect(result.models, isNot(contains('valid')));
     });

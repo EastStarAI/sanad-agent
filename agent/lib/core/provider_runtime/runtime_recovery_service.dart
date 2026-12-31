@@ -8,12 +8,10 @@ import 'package:sanad_agent/evolution/db/runtime/provider_admission_wait.dart';
 import 'provider_instance.dart';
 import 'provider_ability_service.dart';
 import 'provider_instance_repository.dart';
-import 'provider_model_id.dart';
 import 'provider_model_wire.dart';
 import 'provider_protocol_constants.dart';
-import 'provider_zen_base.dart';
-import 'provider_zen_policy.dart';
 import 'provider_rate_limiter.dart';
+import 'provider_zen_policy.dart';
 import 'recovery_notice_copy.dart';
 import 'recovery_resume_scheduler.dart';
 import 'runtime_failure_reason.dart';
@@ -125,9 +123,7 @@ class RuntimeRecoveryService {
   late final ProviderAbilityService _abilities =
       _abilityServiceOverride ?? ProviderAbilityService(_repo);
   final ProviderAbilityService? _abilityServiceOverride;
-
-  /// Catalog evidence for selecting a Zen failover candidate; null is cold.
-  final ModelWireEntryLookup? _modelWireLookup;
+  final ProviderZenPolicy _zen;
 
   RuntimeRecoveryService(
     this._repo,
@@ -138,9 +134,9 @@ class RuntimeRecoveryService {
     DateTime Function()? now,
     Timer Function(Duration, void Function())? scheduleTimer,
     ProviderAbilityService? abilityService,
-    ModelWireEntryLookup? modelWireLookup,
+    ModelWireEntryLookup? modelsDevLookup,
   }) : _random = random ?? Random(),
-       _modelWireLookup = modelWireLookup,
+       _zen = ProviderZenPolicy(_repo, modelsDevLookup),
        _now = now ?? DateTime.now,
        _scheduleTimer = scheduleTimer ?? Timer.new,
        _abilityServiceOverride = abilityService {
@@ -754,7 +750,7 @@ class RuntimeRecoveryService {
       if (i.status != InstanceStatus.ready) return false;
       if (!i.allowAutoFailover) return false;
       if (!_abilities.chatEnabled(i.id)) return false;
-      if (_isZenCandidateRefused(i, requestedModelId)) return false;
+      if (!_zen.decide(i, requestedModelId).allowed) return false;
       return true;
     }).toList();
 
@@ -778,38 +774,6 @@ class RuntimeRecoveryService {
     if (anyTemplate.isNotEmpty) return anyTemplate.first;
 
     return null;
-  }
-
-  bool _isZenCandidateRefused(ProviderInstance candidate, String modelId) {
-    if (!ProviderZenPolicy.isZenProfile(candidate.template)) return false;
-    if (!ProviderZenBase.isFixedInstanceBase(candidate.effectiveBaseUrl ?? '')) {
-      return true;
-    }
-    final cache = _repo.readModelCache(candidate.id, 'models');
-    Map<String, dynamic>? matched;
-    final models = cache?['models'];
-    if (models is List) {
-      for (final entry in models) {
-        if (entry is! Map) continue;
-        final raw = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
-            .toString();
-        if (raw.trim().isEmpty) continue;
-        final normalized = ProviderModelId.normalize(
-          templateId: candidate.templateId,
-          protocol: candidate.protocol,
-          rawModelId: raw,
-        );
-        if (normalized != modelId) continue;
-        matched = Map<String, dynamic>.from(entry);
-        break;
-      }
-    }
-    return !ProviderZenPolicy.decide(
-      template: candidate.template,
-      modelId: modelId,
-      cachedEntry: matched,
-      lookup: _modelWireLookup,
-    ).allowed;
   }
 
   /// Clears the active notice for [sessionId] and emits a `cleared` event.

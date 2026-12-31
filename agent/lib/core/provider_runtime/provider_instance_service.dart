@@ -11,10 +11,9 @@ import 'provider_failure_status.dart';
 import 'provider_instance.dart';
 import 'provider_model_id.dart';
 import 'provider_model_wire.dart';
-import 'provider_zen_base.dart';
-import 'provider_zen_policy.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
+import 'provider_zen_policy.dart';
 
 /// Creates, validates, renames, and deletes [`ProviderInstance`]
 /// connections and drives draft/ready/default lifecycle (Plan 29 §8.1).
@@ -35,11 +34,15 @@ class ProviderInstanceService {
   final ProviderInstanceRepository _repo;
   final Uuid _uuid;
 
-  /// Catalog wire evidence for strict-template (Zen) default choices.
-  final ModelWireEntryLookup? modelWireLookup;
+  /// The one Zen decision, shared with every offer built on this service.
+  final ProviderZenPolicy zen;
 
-  ProviderInstanceService(this._repo, {Uuid? uuid, this.modelWireLookup})
-    : _uuid = uuid ?? const Uuid();
+  ProviderInstanceService(
+    this._repo, {
+    Uuid? uuid,
+    ModelWireEntryLookup? modelsDevLookup,
+  }) : _uuid = uuid ?? const Uuid(),
+       zen = ProviderZenPolicy(_repo, modelsDevLookup);
 
   // ── Name suggestion ───────────────────────────────────────────────────
 
@@ -127,19 +130,6 @@ class ProviderInstanceService {
             protocol: effProtocol,
             rawModelId: defaultModel,
           );
-    if (template != null && ProviderZenPolicy.isZenProfile(template)) {
-      if (baseUrl != null &&
-          baseUrl.trim().isNotEmpty &&
-          !ProviderZenBase.isFixedInstanceBase(baseUrl)) {
-        throw ArgumentError(
-          'OpenCode Zen requires the fixed base URL ${ProviderZenBase.baseUrl}.',
-        );
-      }
-      if (normalizedDefaultModel != null &&
-          normalizedDefaultModel.isNotEmpty) {
-        _requireZenAllowed(template, normalizedDefaultModel);
-      }
-    }
     // Rate-limit storage remains protocol-compatible but is dormant. Existing
     // non-zero values are normalized by the database migration.
     const effRpm = 0;
@@ -160,6 +150,10 @@ class ProviderInstanceService {
       createdAt: ts,
       updatedAt: ts,
     );
+    ProviderZenPolicy.requireWire(instance);
+    if (normalizedDefaultModel != null && normalizedDefaultModel.isNotEmpty) {
+      zen.require(instance, normalizedDefaultModel);
+    }
     _repo.createInstance(instance);
     if (makeDefault && (template?.declaresChat ?? true)) {
       _repo.setDefault(instance.id);
@@ -212,10 +206,6 @@ class ProviderInstanceService {
     if (existing == null) {
       throw StateError('Provider instance not found: $id');
     }
-    if (baseUrl != null &&
-        ProviderZenPolicy.isZenProfile(existing.template)) {
-      _requireZenBase(baseUrl, existing.template!);
-    }
     final normalizedBaseUrl = baseUrl == null
         ? null
         : _normalizeBaseUrl(baseUrl);
@@ -243,6 +233,7 @@ class ProviderInstanceService {
       allowAutoFailover: allowAutoFailover ?? existing.allowAutoFailover,
       updatedAt: now ?? DateTime.now(),
     );
+    ProviderZenPolicy.requireWire(next);
     _repo.update(next);
     if (next.defaultModel != existing.defaultModel && !changedConfig) {
       final cache = _repo.readModelCache(id, 'models');
@@ -275,18 +266,13 @@ class ProviderInstanceService {
     if (existing == null) {
       throw StateError('Provider instance not found: $id');
     }
-    if (ProviderZenPolicy.isZenProfile(existing.template)) {
-      _requireZenBase(
-        baseUrl ?? existing.baseUrl ?? existing.template!.defaultBaseUrl ?? '',
-        existing.template!,
-      );
-    }
-    if (baseUrl != null) {
-      _normalizeBaseUrl(baseUrl);
-    }
+    if (baseUrl != null) _normalizeBaseUrl(baseUrl);
     if (protocol != null && !ProviderProtocol.isValid(protocol)) {
       throw ArgumentError('Unknown provider protocol: $protocol');
     }
+    ProviderZenPolicy.requireWire(
+      existing.copyWith(baseUrl: _normalizeBaseUrl(baseUrl), protocol: protocol),
+    );
     if (defaultModel != null) {
       _validateChatDefault(existing, protocol, defaultModel);
     }
@@ -317,6 +303,7 @@ class ProviderInstanceService {
             rawModelId: existing.defaultModel!,
           );
     if (next != storedDefault) {
+      zen.require(existing, next);
       _requireChatModel(
         instanceId: existing.id,
         templateId: existing.templateId,
@@ -381,15 +368,6 @@ class ProviderInstanceService {
     }
   }
 
-  void _requireZenBase(String baseUrl, ProviderProfile template) {
-    if (ProviderZenPolicy.isZenProfile(template) &&
-        !ProviderZenBase.isFixedInstanceBase(baseUrl)) {
-      throw ArgumentError(
-        'OpenCode Zen requires the fixed base URL ${ProviderZenBase.baseUrl}.',
-      );
-    }
-  }
-
   /// Plan 746a: a cached model whose declared catalog type is not chat
   /// (decision, embedding) cannot be newly chosen as the chat default. An
   /// existing default keeps working. Both ids are compared normalized.
@@ -399,26 +377,8 @@ class ProviderInstanceService {
     required String protocol,
     required String candidate,
   }) {
-    final profile = ProviderRegistry.findByNameOrAlias(templateId);
     final cache = _repo.readModelCache(instanceId, 'models');
     final models = cache?['models'];
-    if (ProviderZenPolicy.isZenProfile(profile)) {
-      final matched = _matchingCacheEntry(models, templateId, protocol, candidate);
-      final decision = ProviderZenPolicy.decide(
-        template: profile,
-        modelId: candidate,
-        cachedEntry: matched,
-        lookup: modelWireLookup,
-      );
-      if (!decision.allowed) {
-        throw ProviderAbilityException(
-          code: 'model_not_chat',
-          message:
-              'Model "$candidate" cannot be used on OpenCode Zen: ${decision.reason}.',
-        );
-      }
-      return;
-    }
     if (models is! List) return;
     for (final entry in models) {
       if (entry is! Map) continue;
@@ -438,44 +398,6 @@ class ProviderInstanceService {
       }
       return;
     }
-  }
-
-  void _requireZenAllowed(ProviderProfile template, String candidate) {
-    final decision = ProviderZenPolicy.decide(
-      template: template,
-      modelId: candidate,
-      lookup: modelWireLookup,
-    );
-    if (!decision.allowed) {
-      throw ProviderAbilityException(
-        code: 'model_not_chat',
-        message:
-            'Model "$candidate" cannot be used on OpenCode Zen: ${decision.reason}.',
-      );
-    }
-  }
-
-  Map<String, dynamic>? _matchingCacheEntry(
-    Object? models,
-    String templateId,
-    String protocol,
-    String candidate,
-  ) {
-    if (models is! List) return null;
-    for (final entry in models) {
-      if (entry is! Map) continue;
-      final rawId = (entry['value'] ?? entry['id'] ?? '').toString();
-      if (rawId.trim().isEmpty) continue;
-      final normalizedEntryId = ProviderModelId.normalize(
-        templateId: templateId,
-        protocol: protocol,
-        rawModelId: rawId,
-      );
-      if (normalizedEntryId == candidate) {
-        return Map<String, dynamic>.from(entry);
-      }
-    }
-    return null;
   }
 
   /// Recomputes the visible lifecycle status after a metadata/credential edit
@@ -611,21 +533,9 @@ class ProviderInstanceService {
     if (existing.status != InstanceStatus.ready) {
       throw StateError('Only ready provider instances can become default.');
     }
+    final model = defaultModel ?? existing.defaultModel;
+    if (model != null && model.isNotEmpty) zen.require(existing, model);
     if (defaultModel == null) {
-      if (ProviderZenPolicy.isZenProfile(existing.template) &&
-          existing.defaultModel != null &&
-          existing.defaultModel!.isNotEmpty) {
-        _requireChatModel(
-          instanceId: id,
-          templateId: existing.templateId,
-          protocol: existing.protocol,
-          candidate: ProviderModelId.normalize(
-            templateId: existing.templateId,
-            protocol: existing.protocol,
-            rawModelId: existing.defaultModel!,
-          ),
-        );
-      }
       _repo.setDefault(id);
       return;
     }

@@ -77,11 +77,9 @@ class ProviderRegistry {
       // is pending its separate review.
       abilities: [ProviderAbility.chat, ProviderAbility.decisions],
     ),
-    // opencode-zen (task 1301, card 765) — Zen is OpenCode's pay-per-use
-    // Console service beside Go's monthly plan: a separate template with its
-    // own key instances at the pay-as-you-go base. Instance-only: no env or
-    // legacy setup path. Chat only, routed per model through the same catalog
-    // wire as Go.
+    // opencode-zen (card 765) — OpenCode's pay-per-use service beside Go's
+    // monthly plan. Instance-only: no env or legacy setup path. Chat
+    // Completions models only; `ProviderZenPolicy` owns that decision.
     ProviderProfile(
       name: 'opencode-zen',
       displayName: 'OpenCode Zen',
@@ -90,7 +88,6 @@ class ProviderRegistry {
       authType: 'api_key',
       apiMode: 'chat_completions',
       thinkingPolicyId: 'openai_chat_effort',
-      catalogModelWire: true,
       aliases: ['opencode_zen', 'zen'],
       fallbackModels: ['deepseek-v4.1-flash', 'kimi-k3', 'minimax-m3'],
       docsUrl: 'https://opencode.ai/auth',

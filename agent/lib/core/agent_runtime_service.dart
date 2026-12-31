@@ -11,7 +11,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_zen_base.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
@@ -116,6 +115,10 @@ class AgentRuntimeService {
   late final ProviderAbilityService _abilities =
       _abilityServiceOverride ?? ProviderAbilityService(_instanceRepo);
   final ProviderAbilityService? _abilityServiceOverride;
+  late final ProviderZenPolicy _zen = ProviderZenPolicy(
+    _instanceRepo,
+    _modelsDevService?.modelEntrySync,
+  );
 
   /// Optional adapter factory. Tests that prove provider admission wiring
   /// supply a counting adapter here instead of building a real HTTP client.
@@ -138,9 +141,6 @@ class AgentRuntimeService {
        _recoveryService = recoveryService,
        _abilityServiceOverride = abilityService;
   ProviderCredentialService? get credentialService => _credService;
-
-  /// The catalog lookup dispatch reads; Zen decisions use the same evidence.
-  ModelWireEntryLookup? get modelWireLookup => _modelsDevService?.modelEntrySync;
 
   /// Resolves the signature for a given provider instance (by UUID) and model.
   /// Fails closed with a clear error — no fallback to legacy env vars (Plan 29 §3.10).
@@ -210,44 +210,10 @@ class AgentRuntimeService {
       rawModelId: effModel,
     );
 
-    final zen = ProviderZenPolicy.isZenProfile(instance.template);
-    if (zen) {
-      final instanceBase = instance.effectiveBaseUrl ?? '';
-      if (!ProviderZenBase.isFixedInstanceBase(instanceBase)) {
-        throw StateError(
-          'OpenCode Zen uses the fixed base URL ${ProviderZenBase.baseUrl}; '
-          'configure that address on the instance.',
-        );
-      }
-      if (!chatOn) {
-        // Catalog reads work before any model is chosen and never route
-        // through a catalog wire or the one chat eligibility decision.
-        return RouteSignature(
-          providerInstanceId: instance.id,
-          templateId: instance.templateId,
-          protocol: instance.protocol,
-          normalizedBaseUrl: ProviderEndpointResolver.normalizeBaseUrl(
-            instanceBase,
-          ),
-          modelId: normalizedModel,
-          configRevision: instance.configRevision,
-          credentialRevision: instance.credentialRevision,
-        );
-      }
-      final decision = ProviderZenPolicy.decide(
-        template: instance.template,
-        modelId: normalizedModel,
-        lookup: _modelsDevService?.modelEntrySync,
-      );
-      if (!decision.allowed) {
-        throw ProviderAbilityException(
-          code: 'model_not_chat',
-          message:
-              'Model "$normalizedModel" cannot be used on OpenCode Zen: '
-              '${decision.reason}.',
-        );
-      }
-    }
+    // Zen's one decision carries its wire. A catalog read chooses no model,
+    // so only the address is checked for it.
+    ProviderZenPolicy.requireWire(instance);
+    final zenWire = chatOn ? _zen.require(instance, normalizedModel) : null;
 
     // Task 120: a model the catalog serves on another wire is frozen onto
     // that wire here; every other route keeps the configured wire and base.
@@ -256,18 +222,14 @@ class AgentRuntimeService {
       normalizedModel,
       lookup: _modelsDevService?.modelEntrySync,
     );
-    if (zen && wire != null && !ProviderZenBase.isAllowedCatalogApi(wire.baseUrl)) {
-      throw StateError(
-        'OpenCode Zen refused a catalog base outside its fixed host.',
-      );
-    }
-    final effBaseUrl = wire?.baseUrl ?? instance.effectiveBaseUrl ?? '';
+    final effBaseUrl =
+        zenWire?.baseUrl ?? wire?.baseUrl ?? instance.effectiveBaseUrl ?? '';
     final normalizedUrl = ProviderEndpointResolver.normalizeBaseUrl(effBaseUrl);
 
     return RouteSignature(
       providerInstanceId: instance.id,
       templateId: instance.templateId,
-      protocol: wire?.protocol ?? instance.protocol,
+      protocol: zenWire?.protocol ?? wire?.protocol ?? instance.protocol,
       normalizedBaseUrl: normalizedUrl,
       modelId: normalizedModel,
       configRevision: instance.configRevision,

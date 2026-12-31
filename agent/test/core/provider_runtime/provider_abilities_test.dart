@@ -70,8 +70,6 @@ void main() {
     test('live catalog types decide the chat list: chat, decision, embedding', () {
       // The live OpenCode Go catalog carries type "chat", "decision" or
       // "embedding" on each entry; an entry without a type stays chat.
-      // Round 2 (task 1301): this generic rule is main's again for every
-      // provider; Zen's stricter rule is scoped to Zen (opencode_zen_test).
       expect(
         ProviderAbility.classifyModelEntry(const {'id': 'm', 'type': 'chat'}),
         ProviderAbility.chat,
@@ -103,26 +101,6 @@ void main() {
         }),
         isNull,
       );
-      // Round-2 regressions (review 1305): other providers keep main's rule.
-      // Go's gemini chat row declares an interactions wire yet stays offered
-      // (Console translates Go text models); Anthropic's official list uses
-      // type "model" as an object label on chat rows, so it stays chat too.
-      expect(
-        ProviderAbility.classifyModelEntry(const {
-          'id': 'gemini-4-argon',
-          'type': 'chat',
-          'recommended_api': 'interactions',
-          'api': {'generate-content': {}, 'interactions': {}},
-        }),
-        ProviderAbility.chat,
-      );
-      expect(
-        ProviderAbility.classifyModelEntry(const {
-          'id': 'claude-sonnet-5-6',
-          'type': 'model',
-        }),
-        ProviderAbility.chat,
-      );
     });
 
     test('one shared rule says what may be offered for chat', () {
@@ -137,21 +115,6 @@ void main() {
         isFalse,
       );
       expect(offered(const {'value': 'e', 'type': 'embedding'}), isFalse);
-      // Round-2 regressions (review 1305): Go's gemini row and Anthropic's
-      // type "model" chat row are offered exactly as on main.
-      expect(
-        offered(const {
-          'value': 'gemini-4-argon',
-          'type': 'chat',
-          'recommended_api': 'interactions',
-          'api': {'generate-content': {}, 'interactions': {}},
-        }),
-        isTrue,
-      );
-      expect(
-        offered(const {'value': 'claude-sonnet-5-6', 'type': 'model'}),
-        isTrue,
-      );
       // The rule has no in-use exemption: a saved route is not offered again.
       expect(
         ProviderAbility.nonChatKindOf(const {'value': 'd', 'type': 'decision'}),

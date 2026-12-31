@@ -4,7 +4,6 @@ import '../constants.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
-import 'provider_zen_base.dart';
 import 'provider_zen_policy.dart';
 import 'secret_record.dart';
 import 'secret_store.dart';
@@ -93,15 +92,7 @@ class ProviderCredentialService {
         if (key.isEmpty) {
           throw ArgumentError('replace requires a non-empty API key.');
         }
-        if (ProviderZenPolicy.isZenProfile(existing.template) &&
-            !ProviderZenBase.isFixedInstanceBase(
-              existing.effectiveBaseUrl ?? '',
-            )) {
-          throw StateError(
-            'OpenCode Zen requires the fixed base URL '
-            '${ProviderZenBase.baseUrl} before a key is stored.',
-          );
-        }
+        ProviderZenPolicy.requireWire(existing);
         await _pruneOrphanedSecrets();
         await _secrets.write(
           instanceId,

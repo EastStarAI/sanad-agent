@@ -407,10 +407,7 @@ void setupDI() {
   getIt.registerLazySingleton<ProviderInstanceService>(
     () => ProviderInstanceService(
       getIt<ProviderInstanceRepository>(),
-      // Round 2 (task 1301): catalog evidence for strict-template defaults.
-      modelWireLookup: getIt.isRegistered<ModelsDevService>()
-          ? getIt<ModelsDevService>().modelEntrySync
-          : null,
+      modelsDevLookup: getIt<ModelsDevService>().modelEntrySync,
     ),
   );
   getIt.registerLazySingleton<ProviderCredentialStore>(
@@ -572,9 +569,7 @@ void setupDI() {
       getIt<ProviderInstanceRepository>(),
       getIt<ProviderRateLimiter>(),
       autoFailoverEnabled: getIt<Config>().providerAutoFailover,
-      modelWireLookup: getIt.isRegistered<ModelsDevService>()
-          ? getIt<ModelsDevService>().modelEntrySync
-          : null,
+      modelsDevLookup: getIt<ModelsDevService>().modelEntrySync,
     )..attachPersistedState(getIt<PersistedRuntimeStateRepository>()),
   );
   getIt.registerLazySingleton<DaemonRestartCoordinator>(

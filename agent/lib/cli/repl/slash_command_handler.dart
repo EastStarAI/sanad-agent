@@ -13,6 +13,7 @@ import '../client/local_gateway_cli_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
+import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
 import '../models/model_provider_resolver.dart';
@@ -548,32 +549,18 @@ Shortcuts:
         return;
       }
 
+      final zen = ProviderZenPolicy(repo!, ModelsDevService().modelEntrySync);
       for (final inst in instances) {
         final cache =
-            repo?.readModelCache(inst.id, 'models') ??
-            repo?.readModelCache(inst.id, 'all') ??
-            repo?.readModelCache(inst.id, 'default');
+            repo.readModelCache(inst.id, 'models') ??
+            repo.readModelCache(inst.id, 'all') ??
+            repo.readModelCache(inst.id, 'default');
 
         if (cache != null && cache['models'] is List) {
-          for (final m in cache['models'] as List) {
+          for (final m in zen.offered(inst, cache['models'] as List)) {
             // Plan 746a: the one shared chat-choice rule; decision and
             // embedding entries are never offered as new chat choices.
-            // Zen asks its one decision; cold here means chat-completions
-            // rows and presets only.
-            final profile = ProviderRegistry.findByNameOrAlias(inst.templateId);
-            final map = m is Map ? Map<String, dynamic>.from(m) : null;
-            final rawValue = map != null
-                ? (map['value'] ?? map['id'] ?? map['name'] ?? '').toString()
-                : m.toString();
-            final offered = ProviderZenPolicy.isZenProfile(profile)
-                ? ProviderZenPolicy.decide(
-                    template: profile,
-                    modelId: rawValue,
-                    cachedEntry: map,
-                    lookup: null,
-                  ).allowed
-                : ProviderAbility.mayOfferForChat(m);
-            if (!offered) continue;
+            if (!ProviderAbility.mayOfferForChat(m)) continue;
             final raw = (m is Map ? (m['value'] ?? m['id'] ?? m['name']) : m)
                 .toString();
             final val = _normalize(inst, raw);
@@ -590,7 +577,8 @@ Shortcuts:
               isCurrent ? 'ACTIVE$isDefault' : isDefault.trim(),
             ]);
           }
-        } else if (inst.defaultModel != null) {
+        } else if (inst.defaultModel != null &&
+            zen.decide(inst, inst.defaultModel).allowed) {
           final val = _normalize(inst, inst.defaultModel!);
           final isCurrent = val == _normalize(inst, context.currentModel);
           rows.add([

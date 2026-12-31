@@ -3,8 +3,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
@@ -25,9 +23,6 @@ class ProviderModelSnapshotCommandHandler {
   final ProviderAbilityCommandHandler abilityCommands;
   final SanadProtocolBridge bridge;
 
-  /// Catalog wire evidence for Zen offers; null is cold.
-  final ModelWireEntryLookup? modelWireLookup;
-
   ProviderModelSnapshotCommandHandler({
     required this.instances,
     required this.repository,
@@ -35,7 +30,6 @@ class ProviderModelSnapshotCommandHandler {
     required this.abilities,
     required this.abilityCommands,
     required this.bridge,
-    this.modelWireLookup,
   });
 
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
@@ -52,17 +46,10 @@ class ProviderModelSnapshotCommandHandler {
       recent: recentService.getRecentSelections(),
       findInstance: instances.findById,
     ).where((entry) {
-      final instance = instances.findById(
-        entry['instance_id']?.toString() ?? '',
-      );
-      if (instance == null) return true;
-      return _zenAllowed(instance, entry['model_id']?.toString());
+      final instance = instances.findById(entry['instance_id'].toString());
+      return instance == null ||
+          instances.zen.decide(instance, entry['model_id']?.toString()).allowed;
     }).toList();
-    final defaultModel = defaultInstance?.defaultModel ?? '';
-    final defaultAllowed =
-        defaultInstance == null ||
-        defaultModel.isEmpty ||
-        _zenAllowed(defaultInstance, defaultModel);
 
     return bridge.buildAgentEventEnvelope(
       CanonicalEvent(
@@ -71,11 +58,12 @@ class ProviderModelSnapshotCommandHandler {
           'request_id': requestId,
           'instances': list,
           'recent': recent,
-          // A chat-off instance or an unusable Zen default is never a default.
+          // A chat-off instance or a refused Zen default is never a chat
+          // default.
           'default_instance_id':
               defaultInstance != null &&
-                  defaultAllowed &&
-                  abilities.chatEnabled(defaultInstance.id)
+                  abilities.chatEnabled(defaultInstance.id) &&
+                  !_isRefusedZenDefault(defaultInstance)
               ? defaultInstance.id
               : null,
         },
@@ -119,22 +107,14 @@ class ProviderModelSnapshotCommandHandler {
       }
     }
 
-    final defaultModel = ProviderModelProjection.normalizeModelId(
-      instance.templateId,
-      instance.protocol,
-      instance.defaultModel,
-    );
-    final projectedDefaultModel =
-        defaultModel == null ||
-            defaultModel.isEmpty ||
-            _zenAllowed(instance, defaultModel)
-        ? defaultModel
-        : null;
-
     return {
       'id': instance.id,
       'display_name': instance.displayName,
-      'default_model': projectedDefaultModel,
+      'default_model': ProviderModelProjection.normalizeModelId(
+        instance.templateId,
+        instance.protocol,
+        _isRefusedZenDefault(instance) ? null : instance.defaultModel,
+      ),
       'status': instance.status,
       'is_default': instance.isDefault,
       'cache_status': cacheStatus,
@@ -143,51 +123,16 @@ class ProviderModelSnapshotCommandHandler {
       // (issue 339).
       'warning': discovery.error?.summary,
       'models': ProviderModelProjection.normalizeCachedModels(
-        cachedModels,
+        instances.zen.offered(instance, cachedModels),
         templateId: instance.templateId,
         protocol: instance.protocol,
-        modelWireLookup: modelWireLookup,
       ),
       ...discovery.toMap(instance),
       'abilities': abilityCommands.statesOf(instance),
     };
   }
 
-  bool _zenAllowed(ProviderInstance instance, String? modelId) {
-    if (!ProviderZenPolicy.isZenProfile(instance.template)) return true;
-    if (modelId == null || modelId.isEmpty) return false;
-    final normalized = ProviderModelProjection.normalizeModelId(
-      instance.templateId,
-      instance.protocol,
-      modelId,
-    );
-    return ProviderZenPolicy.decide(
-      template: instance.template,
-      modelId: normalized,
-      cachedEntry: _cachedEntryFor(instance, normalized),
-      lookup: modelWireLookup,
-    ).allowed;
-  }
-
-  Map<String, dynamic>? _cachedEntryFor(
-    ProviderInstance instance,
-    String? modelId,
-  ) {
-    if (modelId == null || modelId.isEmpty) return null;
-    final models = repository.readModelCache(instance.id, 'models')?['models'];
-    if (models is! List) return null;
-    for (final entry in models) {
-      if (entry is! Map) continue;
-      final raw = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
-          .toString();
-      if (raw.trim().isEmpty) continue;
-      final normalized = ProviderModelProjection.normalizeModelId(
-        instance.templateId,
-        instance.protocol,
-        raw,
-      );
-      if (normalized == modelId) return Map<String, dynamic>.from(entry);
-    }
-    return null;
-  }
+  bool _isRefusedZenDefault(ProviderInstance instance) =>
+      (instance.defaultModel ?? '').isNotEmpty &&
+      !instances.zen.decide(instance, instance.defaultModel).allowed;
 }
