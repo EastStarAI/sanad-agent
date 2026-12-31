@@ -373,10 +373,13 @@ abstract class CloudTranscriptionEngine implements SttEngine {
   }
 
   /// Publishes a typed failure; the take is unusable afterwards.
+  ///
+  /// Terminal: a cloud error ends the take, so the session closes at once
+  /// instead of waiting for a stop that may never come.
   void fail(SttException error) {
     if (_failed || cancelled || _events.isClosed) return;
     _failed = true;
-    emit(SttErrorEvent(error));
+    emit(SttErrorEvent(error, terminal: true));
   }
 
   /// Logs a metadata line: counts, durations and codes only, never audio,

@@ -124,13 +124,22 @@ class DictationSourceStore {
     }
   }
 
+  /// Monotonic counter making each staging path unique within this process.
+  static int _stagingCounter = 0;
+
   /// Writes the choice atomically: a flushed temporary file in the same
   /// directory is renamed over the target, so a crash or lost power leaves
   /// either the previous choice or the new one, never a truncated file.
+  ///
+  /// The staging path is unique per write (pid, clock, counter): two
+  /// near-simultaneous changes — in this process or another store over the
+  /// same Home — never write or rename one shared temporary file.
   Future<void> write(DictationSourceChoice choice) async {
     final target = File(path);
     await target.parent.create(recursive: true);
-    final temp = File('${target.path}.tmp');
+    final stamp =
+        '${target.path}.tmp.$pid.${DateTime.now().microsecondsSinceEpoch}.${_stagingCounter++}';
+    final temp = File(stamp);
     try {
       await temp.writeAsString(
         jsonEncode({

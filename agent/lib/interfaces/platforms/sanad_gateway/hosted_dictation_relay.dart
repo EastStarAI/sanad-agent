@@ -71,6 +71,7 @@ class HostedDictationRelay {
     'install',
     'cancelInstall',
     'select',
+    'selectTranscriptionSource',
     'prepareRuntime',
   };
 
@@ -101,8 +102,8 @@ class HostedDictationRelay {
     final payload = _asMap(envelope['payload']);
     final op = payload['op'];
     final dictationId = payload['dictation_id'];
-    final requestId = envelope['request_id']?.toString() ??
-        payload['request_id']?.toString();
+    final requestId =
+        envelope['request_id']?.toString() ?? payload['request_id']?.toString();
     final envelopeDevice =
         envelope['device_id']?.toString() ?? payload['device_id']?.toString();
 
@@ -172,7 +173,17 @@ class HostedDictationRelay {
     }
 
     if (op == 'start') {
-      await _start(dictationId, requestId, clientTag);
+      final source = payload['source'];
+      final providerId = payload['provider_id'];
+      await _start(
+        dictationId,
+        requestId,
+        clientTag,
+        source: source is String && source.isNotEmpty ? source : null,
+        providerId: providerId is String && providerId.isNotEmpty
+            ? providerId
+            : null,
+      );
       return;
     }
     if (op == 'stop' || op == 'cancel') {
@@ -210,10 +221,23 @@ class HostedDictationRelay {
       'install' => DictationCommand.install,
       'cancelInstall' => DictationCommand.cancelInstall,
       'select' => DictationCommand.select,
+      'selectTranscriptionSource' => DictationCommand.selectTranscriptionSource,
       _ => DictationCommand.prepareRuntime,
     };
+    final source = payload['source'];
+    final providerId = payload['provider_id'];
+    final mode = payload['mode'];
+    final language = payload['language'];
     final message = DictationMessage(command, {
       'model_id': ?modelId,
+      'source': ?(source is String && source.isNotEmpty ? source : null),
+      'provider_id': ?(providerId is String && providerId.isNotEmpty
+          ? providerId
+          : null),
+      'mode': ?(mode is String && mode.isNotEmpty ? mode : null),
+      'language': ?(language is String && language.isNotEmpty
+          ? language
+          : null),
     });
     void emit(String event, Map<String, dynamic> fields) {
       // A retired claim or an expired producer deadline drops the event: the
@@ -255,8 +279,10 @@ class HostedDictationRelay {
   Future<void> _start(
     String dictationId,
     String requestId,
-    String? clientTag,
-  ) async {
+    String? clientTag, {
+    String? source,
+    String? providerId,
+  }) async {
     final existing = _session;
     if (existing != null && !existing.isClosed) {
       if (existing.dictationId == dictationId) {
@@ -301,7 +327,7 @@ class HostedDictationRelay {
     );
     // The channel buffers the start until the service subscribes, so the one
     // session path begins here without a second engine or session owner.
-    channel.beginSession();
+    channel.beginSession(source: source, providerId: providerId);
   }
 
   /// `dictation_audio` frame forwarded by the gateway.
@@ -322,7 +348,9 @@ class HostedDictationRelay {
     final session = _session;
     if (session != null &&
         session.dictationId == dictationId &&
-        (requestId == null || requestId.isEmpty || requestId == session.requestId)) {
+        (requestId == null ||
+            requestId.isEmpty ||
+            requestId == session.requestId)) {
       session.onOrderedControl(control);
       return;
     }
@@ -351,7 +379,9 @@ class HostedDictationRelay {
     final session = _session;
     if (session != null &&
         session.dictationId == dictationId &&
-        (requestId == null || requestId.isEmpty || requestId == session.requestId)) {
+        (requestId == null ||
+            requestId.isEmpty ||
+            requestId == session.requestId)) {
       session.onAbort(reason);
     }
     final control = _control;

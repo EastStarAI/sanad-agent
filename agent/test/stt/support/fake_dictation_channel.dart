@@ -46,9 +46,15 @@ class FakeDictationChannel implements DictationChannel {
   /// True once the service attached its command listener.
   bool get hasListener => _commands.hasListener;
 
-  void sendCommand(DictationCommand command, {String? modelId}) {
+  void sendCommand(
+    DictationCommand command, {
+    String? modelId,
+    Map<String, dynamic> payload = const {},
+  }) {
     if (_commands.isClosed) return;
-    _commands.add(DictationMessage(command, {'model_id': ?modelId}));
+    _commands.add(
+      DictationMessage(command, {'model_id': ?modelId, ...payload}),
+    );
   }
 
   List<Map<String, dynamic>> eventsOf(String name) => [

@@ -516,6 +516,7 @@ class DictationService implements DictationControlHost {
   ///
   /// Validation happens before the write: only a bound wire is offered, and a
   /// refusal leaves the stored choice and every local model untouched.
+  @override
   Future<void> selectCloudTranscriptionSource({
     required String providerId,
     CloudDictationMode mode = CloudDictationMode.batch,
@@ -549,6 +550,7 @@ class DictationService implements DictationControlHost {
   }
 
   /// Returns this Home to the internal dictation model.
+  @override
   Future<void> selectInternalTranscriptionSource() async {
     await _sourceStore.clear();
   }

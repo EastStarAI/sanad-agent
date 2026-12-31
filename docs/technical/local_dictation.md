@@ -34,7 +34,7 @@ The client opens `ws://127.0.0.1:<port>/ws?type=dictation` on the local gateway
 mono PCM16 little-endian audio; text frames are JSON commands.
 
 Commands (client → daemon): `start`, `stop`, `cancel`, `status`, `install`,
-`cancelInstall`, `select`.
+`cancelInstall`, `select`, `selectTranscriptionSource`, `prepareRuntime`.
 
 Events (daemon → client):
 
@@ -788,7 +788,10 @@ the single owner of `<Sanad Home>/models/stt/dictation-source.json`
 (`{"source": "cloud", "provider_id": "<instance UUID>", "mode": "batch",
 "language": "ar"}`). Writes are atomic: a flushed temporary file in the same
 directory is renamed over the target, so a crash or lost power leaves either
-the previous choice or the new one. An absent file means the internal model; a
+the previous choice or the new one. The staging path is unique per write
+(pid, clock, counter), so two near-simultaneous source changes — from two
+devices or two stores over one Home — never share a temporary file. An absent
+file means the internal model; a
 file that exists but is invalid (`source_invalid`) or unreadable
 (`source_unreadable`) is its own error state, never the internal model:
 `readiness()` reports `ready: false` with that reason, the start refuses with
@@ -826,9 +829,35 @@ The existing `select` command (a local model) also clears any stored cloud
 choice, so an existing Client that only knows `select` switches the next take
 back to the internal model.
 
-The Client page (card 759) still owes: a wire command that calls the two
-`select*` methods and shows `source.provider_name` + `source.place` + `source.mode`
-+ `source.language` in the transcription task row before the press.
+### Choosing and naming the source on the wire (card 801 contract)
+
+The wire command is `selectTranscriptionSource`, beside the other dictation
+commands on both channels (local text frame, hosted `dictation` op):
+
+- Cloud: `{event: "selectTranscriptionSource", source: "cloud", provider_id:
+  "<instance UUID>"}` with optional `mode` (`batch` default) and `language`.
+- Internal: `{event: "selectTranscriptionSource", source: "internal"}`.
+- Answer: `stt_status`, whose `source` is the new projection (the six fields
+  above), broadcast to **every attached channel of the device** including the
+  caller, so a second device sees the change before its next press.
+- Refusals answer the caller only, as `dictation_error`: `source_not_found`
+  (unknown connection, or cloud without `provider_id`) and
+  `unsupported_source` (custom/OpenAI, or streaming mode — only the Groq batch
+  slice is bound). Nothing is written and nothing is broadcast.
+- The Agent announces support positively before any send: capability
+  `supports_dictation_source_selection: true` (absent on an older Agent).
+
+A cloud take starts only when the caller names the source it saw: `start`
+carries the additive optional fields `source` and `provider_id`. When the
+current source is `cloud`, a missing or different pair is refused with
+`dictation_error` code `source_changed` carrying the current source projection
+in `source` — before any engine or lease exists, so no capture is consumed
+and no audio is sent. An `internal` source without the fields starts as
+before, so older Clients keep working and can never start a cloud take
+unaware. There is no fallback to another source, ever. The Client page
+(card 801) shows `source.provider_name` + `source.place` + `source.mode` +
+`source.language` in the transcription task row before the press and sends
+those two fields on `start`.
 
 ### Session use and no fallback
 
@@ -843,7 +872,8 @@ the warm lifecycle never parks, resets or queues it as a retiree. A cancel while
 an upload is in flight aborts the HTTP request at once
 (`CloudBatchUpload.abort()`), and the abandoned take's late answer is dropped by
 the take counter, never entering the next take.
-A cloud recognizer failure is published once as `SttErrorEvent`; nothing falls
+A cloud recognizer failure is published once as a terminal `SttErrorEvent`
+(`terminal: true`), which ends the take at once; nothing falls
 back to the local model or to another provider, and the stored choice is never
 rewritten by a failure. A stored choice whose connection is gone resolves to
 `UnavailableCloudEngine`, which publishes `source_not_found` at the end of the

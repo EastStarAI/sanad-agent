@@ -179,7 +179,10 @@ stt:
           'language': 'ar',
         });
 
-        channel.sendCommand(DictationCommand.start);
+        channel.sendCommand(
+          DictationCommand.start,
+          payload: const {'source': 'cloud', 'provider_id': 'g1'},
+        );
         final ready = await channel.awaitEvent('dictation_ready');
         expect(
           ready['model_id'],
@@ -220,7 +223,10 @@ stt:
         final service = await chosenGroqOnly(transport, local);
         final channel = FakeDictationChannel();
         final run = service.handleChannel(channel);
-        channel.sendCommand(DictationCommand.start);
+        channel.sendCommand(
+          DictationCommand.start,
+          payload: const {'source': 'cloud', 'provider_id': 'g1'},
+        );
         await channel.awaitEvent('dictation_ready');
         addAudio(channel);
         channel.sendCommand(DictationCommand.stop);
@@ -259,7 +265,10 @@ stt:
 
         final first = FakeDictationChannel();
         final firstRun = service.handleChannel(first);
-        first.sendCommand(DictationCommand.start);
+        first.sendCommand(
+          DictationCommand.start,
+          payload: const {'source': 'cloud', 'provider_id': 'g1'},
+        );
         await first.awaitEvent('dictation_ready');
         addAudio(first);
         first.sendCommand(DictationCommand.stop);
@@ -287,7 +296,10 @@ stt:
 
         final second = FakeDictationChannel();
         final secondRun = service.handleChannel(second);
-        second.sendCommand(DictationCommand.start);
+        second.sendCommand(
+          DictationCommand.start,
+          payload: const {'source': 'cloud', 'provider_id': 'g1'},
+        );
         await second.awaitEvent('dictation_ready');
         addAudio(second);
         second.sendCommand(DictationCommand.stop);
@@ -312,7 +324,10 @@ stt:
       final service = await chosenGroqOnly(transport, local);
       final channel = FakeDictationChannel();
       final run = service.handleChannel(channel);
-      channel.sendCommand(DictationCommand.start);
+      channel.sendCommand(
+        DictationCommand.start,
+        payload: const {'source': 'cloud', 'provider_id': 'g1'},
+      );
       await channel.awaitEvent('dictation_ready');
       addAudio(channel);
       channel.sendCommand(DictationCommand.stop);
@@ -344,7 +359,10 @@ stt:
         final service = cloudService(transport: transport, local: local);
         final channel = FakeDictationChannel();
         final run = service.handleChannel(channel);
-        channel.sendCommand(DictationCommand.start);
+        channel.sendCommand(
+          DictationCommand.start,
+          payload: const {'source': 'cloud', 'provider_id': 'gone'},
+        );
         await channel.awaitEvent('dictation_ready');
         addAudio(channel);
         channel.sendCommand(DictationCommand.stop);
@@ -403,6 +421,187 @@ stt:
     );
 
     test(
+      'a cloud take that does not name the source it saw is refused and sends nothing',
+      () async {
+        final local = FakeSttEngine();
+        final transport = _Transport(
+          (_) async => const CloudBatchResponse(
+            statusCode: 200,
+            body: '{"text":"hello"}',
+          ),
+        );
+        final service = await chosenGroqOnly(transport, local);
+        final channel = FakeDictationChannel();
+        final run = service.handleChannel(channel);
+        // No source/provider_id fields: an older or stale Client must never
+        // start a cloud take unaware.
+        channel.sendCommand(DictationCommand.start);
+        final error = await channel.awaitEvent('dictation_error');
+        await run;
+
+        expect(error['code'], 'source_changed');
+        expect(error['source'], {
+          'source': 'cloud',
+          'provider_id': 'g1',
+          'provider_name': 'Groq personal',
+          'place': 'cloud',
+          'mode': 'batch',
+          'language': 'ar',
+        });
+        expect(transport.requests, isEmpty, reason: 'no audio sent');
+        expect(local.started, isFalse, reason: 'no capture consumed');
+        expect(service.isBusy, isFalse);
+        expect(service.transcriptionSourceChoice?.providerId, 'g1');
+      },
+    );
+
+    test(
+      'a cloud take naming a different provider is refused with the current source',
+      () async {
+        final local = FakeSttEngine();
+        final transport = _Transport(
+          (_) async => const CloudBatchResponse(
+            statusCode: 200,
+            body: '{"text":"hello"}',
+          ),
+        );
+        final service = await chosenGroqOnly(transport, local);
+        final channel = FakeDictationChannel();
+        final run = service.handleChannel(channel);
+        channel.sendCommand(
+          DictationCommand.start,
+          payload: const {'source': 'cloud', 'provider_id': 'other'},
+        );
+        final error = await channel.awaitEvent('dictation_error');
+        await run;
+
+        expect(error['code'], 'source_changed');
+        expect((error['source'] as Map<String, dynamic>)['provider_id'], 'g1');
+        expect(transport.requests, isEmpty);
+        expect(local.started, isFalse);
+        expect(service.isBusy, isFalse);
+      },
+    );
+
+    test(
+      'selectTranscriptionSource answers and broadcasts the new source to every attached channel',
+      () async {
+        final local = FakeSttEngine();
+        final transport = _Transport(
+          (_) async => const CloudBatchResponse(statusCode: 200, body: '{}'),
+        );
+        final service = cloudService(transport: transport, local: local);
+        final first = FakeDictationChannel();
+        final second = FakeDictationChannel();
+        final firstRun = service.handleChannel(first);
+        final secondRun = service.handleChannel(second);
+        await first.awaitEvent('stt_status');
+        await second.awaitEvent('stt_status');
+
+        first.sendCommand(
+          DictationCommand.selectTranscriptionSource,
+          payload: const {'source': 'cloud', 'provider_id': 'g1'},
+        );
+        await until(
+          () =>
+              first.eventsOf('stt_status').isNotEmpty &&
+              (first.eventsOf('stt_status').last['source']
+                      as Map<String, dynamic>)['source'] ==
+                  'cloud',
+          reason: 'caller answered with the cloud source',
+        );
+        await until(
+          () =>
+              (second.eventsOf('stt_status').last['source']
+                  as Map<String, dynamic>)['source'] ==
+              'cloud',
+          reason: 'second attached channel broadcast',
+        );
+        expect(first.eventsOf('stt_status').last['source'], {
+          'source': 'cloud',
+          'provider_id': 'g1',
+          'provider_name': 'Groq personal',
+          'place': 'cloud',
+          'mode': 'batch',
+          'language': 'ar',
+        });
+        expect(service.transcriptionSourceChoice?.providerId, 'g1');
+
+        second.sendCommand(
+          DictationCommand.selectTranscriptionSource,
+          payload: const {'source': 'internal'},
+        );
+        await until(
+          () =>
+              (first.eventsOf('stt_status').last['source']
+                  as Map<String, dynamic>)['source'] ==
+              'internal',
+          reason: 'switch-back broadcast',
+        );
+        expect(service.transcriptionSourceChoice, isNull);
+
+        await first.close();
+        await second.close();
+        await firstRun;
+        await secondRun;
+      },
+    );
+
+    test(
+      'selectTranscriptionSource refuses unknown and unsupported sources with typed errors and broadcasts nothing',
+      () async {
+        directory.records['c1'] = const CloudProviderRecord(
+          id: 'c1',
+          templateId: 'custom',
+          displayName: 'My endpoint',
+        );
+        final local = FakeSttEngine();
+        final transport = _Transport(
+          (_) async => const CloudBatchResponse(statusCode: 200, body: '{}'),
+        );
+        final service = cloudService(transport: transport, local: local);
+        final first = FakeDictationChannel();
+        final second = FakeDictationChannel();
+        final firstRun = service.handleChannel(first);
+        final secondRun = service.handleChannel(second);
+        await first.awaitEvent('stt_status');
+        await second.awaitEvent('stt_status');
+        final secondStatuses = second.eventsOf('stt_status').length;
+
+        first.sendCommand(
+          DictationCommand.selectTranscriptionSource,
+          payload: const {'source': 'cloud', 'provider_id': 'missing'},
+        );
+        final unknown = await first.awaitEvent('dictation_error');
+        expect(unknown['code'], 'source_not_found');
+
+        first.sendCommand(
+          DictationCommand.selectTranscriptionSource,
+          payload: const {'source': 'cloud', 'provider_id': 'c1'},
+        );
+        await until(
+          () => first.eventsOf('dictation_error').length == 2,
+          reason: 'unsupported source refusal',
+        );
+        expect(
+          first.eventsOf('dictation_error').last['code'],
+          'unsupported_source',
+        );
+        expect(service.transcriptionSourceChoice, isNull);
+        expect(
+          second.eventsOf('stt_status'),
+          hasLength(secondStatuses),
+          reason: 'a refused change broadcasts nothing',
+        );
+
+        await first.close();
+        await second.close();
+        await firstRun;
+        await secondRun;
+      },
+    );
+
+    test(
       'a corrupt stored source refuses the start with its error and runs no engine until repaired',
       () async {
         Directory(
@@ -441,7 +640,10 @@ stt:
         await service.selectCloudTranscriptionSource(providerId: 'g1');
         final repaired = FakeDictationChannel();
         final repairedRun = service.handleChannel(repaired);
-        repaired.sendCommand(DictationCommand.start);
+        repaired.sendCommand(
+          DictationCommand.start,
+          payload: const {'source': 'cloud', 'provider_id': 'g1'},
+        );
         await repaired.awaitEvent('dictation_ready');
         repaired.sendCommand(DictationCommand.cancel);
         await repairedRun;

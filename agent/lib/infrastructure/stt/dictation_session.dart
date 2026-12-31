@@ -28,7 +28,11 @@ enum DictationCommand {
   /// never stop a download, and this is the only command that does.
   cancelInstall,
   select,
-  prepareRuntime;
+  prepareRuntime,
+
+  /// Chooses the transcription source (`source` + `provider_id`): the cloud
+  /// provider named, or `internal` for the built-in model.
+  selectTranscriptionSource;
 
   static DictationCommand? parse(String? name) {
     for (final command in DictationCommand.values) {
@@ -45,6 +49,19 @@ class DictationMessage {
 
   String? get modelId {
     final value = payload['model_id'];
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  /// The transcription source this command names (`cloud` or `internal`),
+  /// read on `start` and `selectTranscriptionSource`.
+  String? get transcriptionSource {
+    final value = payload['source'];
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  /// The provider connection a cloud source names.
+  String? get transcriptionProviderId {
+    final value = payload['provider_id'];
     return value is String && value.isNotEmpty ? value : null;
   }
 }
@@ -332,7 +349,8 @@ class DictationSession {
   Future<void> _stopWithLimit() async {
     transport.send('dictation_error', {
       'code': 'session_limit',
-      'message': 'dictation stopped at the ${maxSessionDuration.inMinutes} min limit',
+      'message':
+          'dictation stopped at the ${maxSessionDuration.inMinutes} min limit',
     });
     await _stop(drain: false);
   }

@@ -21,6 +21,7 @@ library;
 
 import 'package:logging/logging.dart';
 
+import 'dictation_cloud.dart';
 import 'dictation_session.dart';
 import 'stt_install_control.dart';
 import 'stt_model_store.dart';
@@ -53,6 +54,17 @@ abstract class DictationControlHost {
   ({int received, int total})? installSeed(String modelId);
 
   Future<void> selectModel(String modelId);
+
+  /// Chooses one cloud transcription provider; throws the typed source
+  /// failures (`source_not_found`, `unsupported_source`) and writes nothing.
+  Future<void> selectCloudTranscriptionSource({
+    required String providerId,
+    CloudDictationMode mode,
+    String? language,
+  });
+
+  /// Returns to the internal transcription model.
+  Future<void> selectInternalTranscriptionSource();
 
   bool prepareNativeRuntime();
 }
@@ -94,6 +106,12 @@ class DictationControl {
 
   /// `stt_status.install`: what any client rebuilds its bar from.
   Map<String, dynamic>? get installPayload => _installs.state?.toWire();
+
+  /// Attaches [channel] so a later source change can be broadcast to it even
+  /// before it sends a control command.
+  void attachChannel(Object channel, DictationEmit emit) {
+    _channelTarget(channel, emit);
+  }
 
   /// Stops sending install progress to [channel]; the install keeps running.
   ///
@@ -157,6 +175,12 @@ class DictationControl {
           }
           await _service.selectModel(modelId);
           emit('stt_status', _service.statusPayload());
+        case DictationCommand.selectTranscriptionSource:
+          await _selectTranscriptionSource(message);
+          // The answer is the new truth on `stt_status.source`, broadcast to
+          // every attached channel: a second device must see the source
+          // change before its next press, never learn of it from a refusal.
+          _broadcast('stt_status', _service.statusPayload());
         case DictationCommand.prepareRuntime:
           final started = _service.prepareNativeRuntime();
           emit('stt_status', _service.statusPayload());
@@ -190,6 +214,50 @@ class DictationControl {
         'code': 'internal',
         'message': '$error',
       });
+    }
+  }
+
+  /// Applies one `selectTranscriptionSource` command: `source: internal`, or
+  /// `source: cloud` with its `provider_id` (and optional `mode`/`language`).
+  ///
+  /// Refusals keep the typed codes the service already throws; the caller's
+  /// `handle` catch answers them on this channel only and broadcasts nothing.
+  Future<void> _selectTranscriptionSource(DictationMessage message) async {
+    switch (message.transcriptionSource) {
+      case 'internal':
+        await _service.selectInternalTranscriptionSource();
+      case 'cloud':
+        final providerId = message.transcriptionProviderId;
+        if (providerId == null) {
+          throw const SttException(
+            'source_not_found',
+            'selectTranscriptionSource needs provider_id for a cloud source',
+          );
+        }
+        final modeValue = message.payload['mode'];
+        final mode = switch (modeValue) {
+          null => CloudDictationMode.batch,
+          String value => CloudDictationMode.tryParse(value),
+          _ => null,
+        };
+        if (mode == null) {
+          throw SttException(
+            'unsupported_source',
+            'unknown transcription mode "$modeValue"',
+          );
+        }
+        final language = message.payload['language'];
+        await _service.selectCloudTranscriptionSource(
+          providerId: providerId,
+          mode: mode,
+          language: language is String ? language : null,
+        );
+      case final other:
+        throw SttException(
+          'source_invalid',
+          'selectTranscriptionSource needs source "cloud" or "internal", '
+          'got "$other"',
+        );
     }
   }
 

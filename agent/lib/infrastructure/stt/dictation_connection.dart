@@ -66,6 +66,9 @@ class DictationConnection {
   int _inChunks = 0;
 
   Future<void> run() async {
+    // Attached from connect, so a source change made elsewhere is broadcast
+    // here too — not only to channels that already sent a control command.
+    service.control.attachChannel(this, transport.send);
     transport.send('stt_status', service.statusPayload());
     _commands = transport.commands.listen((message) {
       unawaited(_handleCommand(message));
@@ -165,7 +168,7 @@ class DictationConnection {
   Future<void> _handleCommand(DictationMessage message) async {
     switch (message.command) {
       case DictationCommand.start:
-        await _startSession();
+        await _startSession(message);
       case DictationCommand.stop:
         if (_session != null && _sessionReady) {
           _forwardToSession(message);
@@ -196,6 +199,7 @@ class DictationConnection {
       case DictationCommand.install:
       case DictationCommand.cancelInstall:
       case DictationCommand.select:
+      case DictationCommand.selectTranscriptionSource:
       case DictationCommand.prepareRuntime:
         await service.control.handle(
           message,
@@ -210,13 +214,13 @@ class DictationConnection {
     if (commands != null && !commands.isClosed) commands.add(message);
   }
 
-  Future<void> _startSession() async {
+  Future<void> _startSession(DictationMessage message) async {
     // A client may repeat `start` (a double press, or a reconnect) while the
     // recognizer is still loading. The second command must be ignored, not
     // answered with `dictation_busy`, which would look like a stuck session.
     if (_session != null || _starting || _closed) return;
     _starting = true;
-    final attempt = _startSessionOnce();
+    final attempt = _startSessionOnce(message);
     _startAttempt = attempt;
     try {
       await attempt;
@@ -226,7 +230,7 @@ class DictationConnection {
     }
   }
 
-  Future<void> _startSessionOnce() async {
+  Future<void> _startSessionOnce(DictationMessage message) async {
     if (_session != null || _closed) return;
     final generation = _startGeneration;
     service.reloadSettings();
@@ -236,6 +240,32 @@ class DictationConnection {
         'code': 'unavailable',
         'reason': readiness.reason ?? 'dictation unavailable',
         'message': readiness.reason ?? 'dictation unavailable',
+      });
+      await _abandonStart();
+      return;
+    }
+    // The caller names the source it saw (`source` + `provider_id` on
+    // `start`). A cloud source with the field missing or different is
+    // refused before any engine or lease exists: no capture is consumed and
+    // no audio leaves to a provider the user never saw — the source may have
+    // changed on this or another device since the row was rendered. An
+    // internal source without the field works as before, so older Clients
+    // keep working and can never start a cloud take unaware. There is no
+    // fallback to another source, ever.
+    final choice = service.transcriptionSourceChoice;
+    final namedSource = message.transcriptionSource;
+    final namedProvider = message.transcriptionProviderId;
+    final matches = choice == null
+        ? namedProvider == null &&
+              (namedSource == null || namedSource == 'internal')
+        : namedSource == 'cloud' && namedProvider == choice.providerId;
+    if (!matches) {
+      transport.send('dictation_error', {
+        'code': 'source_changed',
+        'message':
+            'the transcription source changed; review the current source '
+            'before pressing the microphone again',
+        'source': service.transcriptionSourcePayload(),
       });
       await _abandonStart();
       return;
@@ -282,7 +312,9 @@ class DictationConnection {
       // The channel closed (or cancelled, or overflowed) while the model was
       // loading. Free the recognizer instead of publishing an orphan session,
       // and keep the lease until it is gone.
-      _logger.info('dictation start abandoned during load: model=${target.modelId}');
+      _logger.info(
+        'dictation start abandoned during load: model=${target.modelId}',
+      );
       _stopLatched = false;
       _preSession.drain();
       await engine.dispose();

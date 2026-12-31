@@ -284,6 +284,30 @@ void main() {
       expect(File('${store.path}.tmp').existsSync(), isFalse);
     });
 
+    test('two near-simultaneous writes never share a staging file', () async {
+      final store = DictationSourceStore(sanadHome: home.path);
+      final other = DictationSourceStore(sanadHome: home.path);
+      await Future.wait([
+        store.write(
+          const DictationSourceChoice(
+            providerId: 'g1',
+            mode: CloudDictationMode.batch,
+            language: 'ar',
+          ),
+        ),
+        other.write(
+          const DictationSourceChoice(
+            providerId: 'g2',
+            mode: CloudDictationMode.batch,
+            language: 'en',
+          ),
+        ),
+      ]);
+      final state = store.readState();
+      expect(state.isInvalid, isFalse, reason: 'the surviving file parses');
+      expect(state.choice?.providerId, anyOf('g1', 'g2'));
+    });
+
     test('a truncated file after a restart shows a source error and runs '
         'nothing until a source is chosen', () async {
       groqConnection();
