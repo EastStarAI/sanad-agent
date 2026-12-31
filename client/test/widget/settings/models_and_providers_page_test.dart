@@ -10,6 +10,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../helpers/pump_app.dart';
@@ -83,6 +84,44 @@ void main() {
       {ProviderPageClient.includePageField: true},
     ]);
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('cards share chrome and abilities are legible in $brightness', (
+      tester,
+    ) async {
+      final theme = ThemeData(brightness: brightness);
+      await pumpModelsPage(tester, theme: theme);
+      final dark = brightness == Brightness.dark;
+      final surface = dark
+          ? const Color(0xFF2A2A2A)
+          : theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow;
+      for (final anchor in [
+        find.byKey(ModelsPageKeys.taskRow('chat')),
+        find.byKey(ModelsPageKeys.providerRow('go')),
+        find.byKey(const Key('models_auto_failover_switch')),
+      ]) {
+        final card = find.ancestor(of: anchor, matching: find.byType(SettingsCard));
+        final material = tester.widget<Material>(find.descendant(
+          of: card, matching: find.byType(Material),
+        ).first);
+        expect(material.color, surface);
+        final frame = material.child! as Container;
+        expect(((frame.decoration! as BoxDecoration).border! as Border).top.color,
+            dark ? const Color(0xFF3B3B3B) : theme.colorScheme.outline.withValues(alpha: 0.15));
+      }
+      final chip = tester.widget<Container>(find.byKey(const Key('models_provider_ability_chat')).first);
+      final fill = (chip.decoration! as BoxDecoration).color!;
+      final ink = (chip.child! as Text).style!.color!;
+      if (dark) {
+        expect(fill, const Color(0xFF3A3A3A));
+        expect(ink, const Color(0xFFCFCFCF));
+      }
+      final bg = Color.alphaBlend(fill, surface).computeLuminance();
+      final fg = ink.computeLuminance();
+      expect(fg > bg ? (fg + .05) / (bg + .05) : (bg + .05) / (fg + .05),
+          greaterThanOrEqualTo(4.5));
+    });
+  }
 
   testWidgets('task rows follow Agent order and unexecutable rows say coming soon', (
     tester,
@@ -207,31 +246,24 @@ void main() {
       tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('sanad'))).data,
       l10n.modelsInstalledCount(2),
     );
-    expect(
-      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('ollama'))).data,
-      l10n.modelsStateOnDevice,
-    );
-    expect(
-      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('go'))).data,
-      l10n.modelsStateConnected,
-    );
-    expect(
-      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('openai'))).data,
-      l10n.modelsStateSignIn,
-    );
+    // No connection-state word on a row, and no guessed secondary line.
+    expect(find.byKey(ModelsPageKeys.providerState('ollama')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerState('go')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerState('openai')), findsNothing);
+    expect(find.text(l10n.modelsStateConnected), findsNothing);
+    expect(find.text(l10n.modelsStateOnDevice), findsNothing);
+    expect(find.text(l10n.modelsStateSignIn), findsNothing);
     expect(find.text(l10n.modelsPlaceLocal), findsOneWidget);
     expect(find.byKey(ModelsPageKeys.providerPlace('ollama')), findsOneWidget);
     expect(find.byKey(ModelsPageKeys.providerPlace('go')), findsNothing);
     expect(find.byKey(ModelsPageKeys.providerPlace('openai')), findsNothing);
     expect(find.text(l10n.modelsActionModels), findsOneWidget);
-    expect(find.text(l10n.modelsActionManage), findsNWidgets(4));
+    expect(find.text(l10n.modelsActionRelink), findsOneWidget);
+    expect(find.text(l10n.modelsActionManage), findsNWidgets(3));
     expect(find.byKey(ModelsPageKeys.providerPlace('mystery')), findsNothing);
     expect(find.text('mystery_place'), findsNothing);
     expect(find.text('mystery_ability'), findsNothing);
-    expect(
-      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('mystery'))).data,
-      l10n.modelsNotReady,
-    );
+    expect(find.byKey(ModelsPageKeys.providerState('mystery')), findsNothing);
   });
 
   testWidgets('filter chips label and narrow without writes', (tester) async {
@@ -531,7 +563,7 @@ void main() {
     ]);
   });
 
-  testWidgets('chat off renders chat not chosen and provider not connected', (
+  testWidgets('chat off renders chat not chosen and a Complete action', (
     tester,
   ) async {
     await pumpModelsPage(
@@ -545,10 +577,8 @@ void main() {
       tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('chat'))).data,
       l10n.modelsNotChosenYet,
     );
-    expect(
-      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('go'))).data,
-      l10n.modelsStateNotConnected,
-    );
+    expect(find.byKey(ModelsPageKeys.providerState('go')), findsNothing);
+    expect(find.text(l10n.modelsActionComplete), findsOneWidget);
   });
 
   testWidgets('a late answer for the previous device never publishes over the new device', (
@@ -602,4 +632,206 @@ void main() {
       lessThan(tester.getTopLeft(find.text(l10n.modelsSectionProviders)).dx),
     );
   });
+
+  for (final width in [360.0, 402.0]) {
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      testWidgets(
+        'phone ${width.toInt()} $locale: heading and Add share a line, '
+        'filters one scrolling line, action beside the name',
+        (tester) async {
+          await pumpModelsPage(
+            tester,
+            size: Size(width, 1800),
+            locale: locale,
+          );
+          final l10n = l10nOf(tester);
+
+          expect(
+            tester.getCenter(find.text(l10n.modelsSectionProviders)).dy,
+            closeTo(
+              tester.getCenter(find.byKey(ModelsPageKeys.addProvider)).dy,
+              2,
+            ),
+          );
+          // The Add button carries its plus icon before the label.
+          expect(
+            find.descendant(
+              of: find.byKey(ModelsPageKeys.addProvider),
+              matching: find.byIcon(Icons.add),
+            ),
+            findsOneWidget,
+          );
+
+          // Phone task rows: Change stands at the row end beside the name
+          // and text, and the place mark sits under the text.
+          final taskRowRect = tester.getRect(
+            find.byKey(ModelsPageKeys.taskRow('transcription')),
+          );
+          final taskActionRect = tester.getRect(
+            find.byKey(ModelsPageKeys.taskAction('transcription')),
+          );
+          expect(taskActionRect.top - taskRowRect.top, lessThan(24));
+          expect(
+            tester
+                .getTopLeft(find.byKey(ModelsPageKeys.taskPlace('transcription')))
+                .dy,
+            greaterThan(
+              tester
+                  .getTopLeft(
+                    find.byKey(ModelsPageKeys.taskValue('transcription')),
+                  )
+                  .dy,
+            ),
+          );
+
+          expect(
+            tester.getTopLeft(find.byKey(ModelsPageKeys.filter('all'))).dy,
+            closeTo(
+              tester
+                  .getTopLeft(
+                    find.byKey(ModelsPageKeys.filter('image_generation')),
+                  )
+                  .dy,
+              2,
+            ),
+          );
+
+          await tester.ensureVisible(
+            find.byKey(ModelsPageKeys.providerAction('go')),
+          );
+          await tester.pump();
+          final rowRect = tester.getRect(
+            find.byKey(ModelsPageKeys.providerRow('go')),
+          );
+          final actionRect = tester.getRect(
+            find.byKey(ModelsPageKeys.providerAction('go')),
+          );
+          // The action sits beside the name line, whole, inside the row.
+          expect(actionRect.top - rowRect.top, lessThan(24));
+          expect(actionRect.left, greaterThanOrEqualTo(rowRect.left));
+          expect(actionRect.right, lessThanOrEqualTo(rowRect.right));
+          final nameRect = tester.getRect(find.text('OpenCode Go'));
+          expect(
+            actionRect.overlaps(nameRect),
+            isFalse,
+            reason: 'the button must not cover the name',
+          );
+          // Row actions are white text on a thin frame, never accent text.
+          final actionButton = tester.widget<OutlinedButton>(
+            find.descendant(
+              of: find.byKey(ModelsPageKeys.providerAction('go')),
+              matching: find.byType(OutlinedButton),
+            ),
+          );
+          expect(
+            actionButton.style?.foregroundColor?.resolve(const {}),
+            Theme.of(
+              tester.element(find.byKey(ModelsPageKeys.providerAction('go'))),
+            ).colorScheme.onSurface,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    testWidgets('desktop 1100 $locale: fixed usage and action columns align', (
+      tester,
+    ) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(1100, 1800),
+        locale: locale,
+      );
+      final usageRects = [
+        for (final id in ['sanad', 'ollama', 'go', 'openai'])
+          tester.getRect(find.byKey(ModelsPageKeys.providerUsage(id))),
+      ];
+      final actionRects = [
+        for (final id in ['sanad', 'ollama', 'go', 'openai'])
+          tester.getRect(find.byKey(ModelsPageKeys.providerAction(id))),
+      ];
+      // Columns align on their logical start edges; buttons differ in
+      // width by label, so the action column aligns on its end edge.
+      final rtl =
+          Directionality.of(
+            tester.element(find.byKey(ModelsPageKeys.providerUsage('sanad'))),
+          ) ==
+          TextDirection.rtl;
+      double startEdge(Rect r) => rtl ? r.right : r.left;
+      double endEdge(Rect r) => rtl ? r.left : r.right;
+      for (final rect in usageRects.skip(1)) {
+        expect(startEdge(rect), closeTo(startEdge(usageRects.first), 0.5));
+        expect(rect.width, closeTo(usageRects.first.width, 0.5));
+      }
+      for (final rect in actionRects.skip(1)) {
+        expect(endEdge(rect), closeTo(endEdge(actionRects.first), 0.5));
+      }
+      // The free middle column sits between the name column and the action.
+      if (rtl) {
+        expect(
+          usageRects.first.left,
+          greaterThanOrEqualTo(actionRects.first.right - 0.5),
+        );
+      } else {
+        expect(
+          usageRects.first.right,
+          lessThanOrEqualTo(actionRects.first.left + 0.5),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets('long provider row fits at 360 in $locale', (tester) async {
+      const longName = 'A very long provider name that keeps going and going';
+      const longAccount =
+          'a.very.long.account.name@some-long-domain.example.com';
+      final page = pageJson();
+      final providers = (page['providers'] as List)
+          .cast<Map<String, dynamic>>();
+      providers[2] = providerJson(
+        id: 'go',
+        name: longName,
+        place: 'cloud',
+        state: 'ready',
+        accountLabel: longAccount,
+        isDefault: true,
+      );
+      await pumpModelsPage(
+        tester,
+        payload: modelsPayload(page: page),
+        size: const Size(360, 1800),
+        locale: locale,
+      );
+      final l10n = l10nOf(tester);
+
+      await tester.ensureVisible(
+        find.byKey(ModelsPageKeys.providerAction('go')),
+      );
+      await tester.pump();
+      final nameWidget = tester.widget<Text>(find.text(longName));
+      expect(nameWidget.overflow, TextOverflow.ellipsis);
+      expect(nameWidget.maxLines, 1);
+      final secondary = tester.widget<Text>(
+        find.byKey(ModelsPageKeys.providerState('go')),
+      );
+      expect(secondary.data, longAccount);
+      expect(secondary.overflow, TextOverflow.ellipsis);
+      expect(find.text(l10n.modelsProviderDefault), findsOneWidget);
+
+      final rowRect = tester.getRect(
+        find.byKey(ModelsPageKeys.providerRow('go')),
+      );
+      final actionRect = tester.getRect(
+        find.byKey(ModelsPageKeys.providerAction('go')),
+      );
+      expect(actionRect.width, greaterThan(80));
+      expect(actionRect.left, greaterThanOrEqualTo(rowRect.left));
+      expect(actionRect.right, lessThanOrEqualTo(rowRect.right));
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

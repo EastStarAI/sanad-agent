@@ -63,6 +63,21 @@ class ProviderInstancesListCommandHandler {
       for (final instance in instances)
         _projectInstance(instance, states: statesById[instance.id]),
     ];
+    // Account identity for the page rows rides the credential summaries this
+    // same pass already projected; no second per-row credential read.
+    final accountIdentities =
+        <String, ({String? accountLabel, String? accountName})>{};
+    for (final row in list) {
+      final credential = row['credential'];
+      if (credential is! Map) continue;
+      final label = credential['account_label']?.toString();
+      final name = credential['account_name']?.toString();
+      if (label == null && name == null) continue;
+      accountIdentities[row['id'] as String] = (
+        accountLabel: label,
+        accountName: name,
+      );
+    }
     final page = ProviderPageProjection(
       repository: _repository,
       abilities: _abilities,
@@ -70,6 +85,7 @@ class ProviderInstancesListCommandHandler {
       dictationSnapshot: readDictationSettingsSnapshot(),
       instances: instances,
       abilityStates: statesById,
+      accountIdentities: accountIdentities,
     ).build();
     return _envelope({
       'request_id': requestId,

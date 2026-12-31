@@ -298,6 +298,9 @@ Map<String, dynamic> providerJson({
   String templateId = 'opencode-go',
   int installedModels = 0,
   bool chatEnabled = true,
+  String? accountLabel,
+  String? defaultModel,
+  bool isDefault = false,
   List<Map<String, dynamic>>? abilities,
   String kind = 'instance',
 }) => {
@@ -309,6 +312,9 @@ Map<String, dynamic> providerJson({
   'state': state,
   'installed_models': installedModels,
   'chat_enabled': chatEnabled,
+  if (accountLabel != null) 'account_label': accountLabel,
+  if (defaultModel != null) 'default_model': defaultModel,
+  if (isDefault) 'is_default': true,
   'abilities':
       abilities ??
       [

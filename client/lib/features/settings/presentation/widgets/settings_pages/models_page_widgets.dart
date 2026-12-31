@@ -26,6 +26,10 @@ class ModelsPageKeys {
   static Key filter(String id) => Key('models_filter_$id');
   static Key providerRow(String id) => Key('models_provider_row_$id');
   static Key providerAction(String id) => Key('models_provider_action_$id');
+
+  /// The fixed free middle column of a wide provider row; card 796 renders
+  /// the usage lines into this slot.
+  static Key providerUsage(String id) => Key('models_provider_usage_$id');
   static Key providerPlace(String id) => Key('models_provider_place_$id');
   static Key providerState(String id) => Key('models_provider_state_$id');
 }
@@ -88,7 +92,7 @@ class ModelsTasksSection extends StatelessWidget {
           ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 12),
-        SettingsCard(child: Column(children: rows)),
+        SettingsCard.modelsPage(child: Column(children: rows)),
       ],
     );
   }
@@ -292,7 +296,6 @@ class _TaskRow extends StatelessWidget {
       fontSize: 15,
     );
     final hasAction = visual.actionLabel != null && visual.onAction != null;
-    final hasTrailing = visual.place != null || hasAction;
     return Padding(
       key: ModelsPageKeys.taskRow(ability),
       padding: const EdgeInsets.symmetric(vertical: 14),
@@ -300,37 +303,40 @@ class _TaskRow extends StatelessWidget {
         builder: (context, constraints) {
           final compact = constraints.maxWidth < _compactRowBreakpoint;
           if (compact) {
+            // Phone: the action stands at the row end beside the name and
+            // its text; a place mark goes under the text.
             return SizedBox(
               width: double.infinity,
-              child: Column(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(visual.title, style: titleStyle),
-                  const SizedBox(height: 6),
-                  Text(
-                    visual.value,
-                    key: ModelsPageKeys.taskValue(ability),
-                    style: valueStyle,
-                  ),
-                  if (hasTrailing) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (visual.place != null)
+                        Text(visual.title, style: titleStyle),
+                        const SizedBox(height: 6),
+                        Text(
+                          visual.value,
+                          key: ModelsPageKeys.taskValue(ability),
+                          style: valueStyle,
+                        ),
+                        if (visual.place != null) ...[
+                          const SizedBox(height: 10),
                           _PlaceBadge(
                             key: ModelsPageKeys.taskPlace(ability),
                             place: visual.place!,
                           ),
-                        if (hasAction)
-                          _ActionButton(
-                            key: ModelsPageKeys.taskAction(ability),
-                            label: visual.actionLabel!,
-                            onPressed: visual.onAction!,
-                          ),
+                        ],
                       ],
+                    ),
+                  ),
+                  if (hasAction) ...[
+                    const SizedBox(width: 12),
+                    _ActionButton(
+                      key: ModelsPageKeys.taskAction(ability),
+                      label: visual.actionLabel!,
+                      onPressed: visual.onAction!,
                     ),
                   ],
                 ],
@@ -434,48 +440,41 @@ class ModelsProvidersSection extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
-      child: Text(l10n.modelsAddProvider),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.add, size: 18, color: Colors.white),
+          const SizedBox(width: 6),
+          Text(l10n.modelsAddProvider),
+        ],
+      ),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth < 420) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  sectionTitle,
-                  const SizedBox(height: 10),
-                  addButton,
-                ],
-              );
-            }
-            return Row(
-              children: [
-                Expanded(child: sectionTitle),
-                addButton,
-              ],
-            );
-          },
+        Row(
+          children: [Expanded(child: sectionTitle), addButton],
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final filter in availableFilters)
-              _FilterChip(
-                key: ModelsPageKeys.filter(filter),
-                label: _filterLabel(l10n, filter),
-                selected: activeFilter == filter,
-                onSelected: () => onFilterChanged(filter),
-              ),
-          ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < availableFilters.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                _FilterChip(
+                  key: ModelsPageKeys.filter(availableFilters[i]),
+                  label: _filterLabel(l10n, availableFilters[i]),
+                  selected: activeFilter == availableFilters[i],
+                  onSelected: () => onFilterChanged(availableFilters[i]),
+                ),
+              ],
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         if (visible.isEmpty)
-          SettingsCard(
+          SettingsCard.modelsPage(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
@@ -486,7 +485,7 @@ class ModelsProvidersSection extends StatelessWidget {
             ),
           )
         else
-          SettingsCard(
+          SettingsCard.modelsPage(
             key: ModelsPageKeys.providersCard,
             child: Column(children: rows),
           ),
@@ -519,9 +518,18 @@ class _ProviderRow extends StatelessWidget {
     final theme = Theme.of(context);
     final isBuiltIn = provider.isBuiltIn;
     final name = isBuiltIn ? l10n.modelsProviderSanad : provider.name;
-    final state = isBuiltIn
+    // No connection-state word on a row: the line under the name carries the
+    // account sign-in, else the default model, else nothing. The built-in
+    // row keeps its installed-model count there.
+    final account = provider.accountLabel?.trim() ?? '';
+    final model = provider.defaultModel?.trim() ?? '';
+    final secondary = isBuiltIn
         ? l10n.modelsInstalledCount(provider.installedModels)
-        : _providerStateLabel(l10n, provider.state, provider.place);
+        : account.isNotEmpty
+            ? account
+            : model.isNotEmpty
+                ? model
+                : null;
     final place = _knownPlace(provider.place);
     final abilities = <String>[];
     for (final ability in provider.abilities) {
@@ -532,16 +540,24 @@ class _ProviderRow extends StatelessWidget {
       }
     }
     final nameStyle = theme.textTheme.titleMedium?.copyWith(
-      fontWeight: FontWeight.w700,
+      fontWeight: FontWeight.w600,
+      fontSize: 15,
       color: theme.colorScheme.onSurface,
     );
     final stateStyle = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
-      fontSize: 15,
+      fontSize: 13,
     );
+    final actionLabel = isBuiltIn
+        ? l10n.modelsActionModels
+        : switch (provider.state) {
+            'needs_auth' => l10n.modelsActionRelink,
+            'draft' => l10n.modelsActionComplete,
+            _ => l10n.modelsActionManage,
+          };
     final action = _ActionButton(
       key: ModelsPageKeys.providerAction(provider.id),
-      label: isBuiltIn ? l10n.modelsActionModels : l10n.modelsActionManage,
+      label: actionLabel,
       onPressed: onAction,
     );
     return Padding(
@@ -563,48 +579,125 @@ class _ProviderRow extends StatelessWidget {
                   key: ModelsPageKeys.providerPlace(provider.id),
                   place: place,
                 );
+          Widget nameLine({required bool withPlace}) => Row(
+            children: [
+              Flexible(
+                fit: FlexFit.loose,
+                child: Text(
+                  name,
+                  style: nameStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (provider.isDefault) ...[
+                const SizedBox(width: 8),
+                _DefaultBadge(l10n: l10n),
+              ],
+              if (withPlace && badge != null) ...[
+                const SizedBox(width: 8),
+                badge,
+              ],
+            ],
+          );
+          Widget secondaryText() => Text(
+            secondary!,
+            key: ModelsPageKeys.providerState(provider.id),
+            style: stateStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
           if (compact) {
+            // Phone: name line with the action at the row end beside the
+            // name; the secondary line and ability (and place) marks stack
+            // under the name in the same column, so the taller button never
+            // pushes the second line down.
             return SizedBox(
               width: double.infinity,
-              child: Column(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(name, style: nameStyle),
-                  const SizedBox(height: 6),
-                  Text(
-                    state,
-                    key: ModelsPageKeys.providerState(provider.id),
-                    style: stateStyle,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        nameLine(withPlace: false),
+                        if (secondary != null) ...[
+                          const SizedBox(height: 4),
+                          secondaryText(),
+                        ],
+                        if (badge != null || chips.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [if (badge != null) badge, ...chips],
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [...chips, if (badge != null) badge, action],
-                  ),
+                  const SizedBox(width: 8),
+                  action,
                 ],
               ),
             );
           }
+          // Wide: fixed columns every row — name and marks at the start, a
+          // free middle column reserved for the usage lines (card 796), the
+          // action at the end. The place badge joins the name line here, and
+          // the ability marks sit beside the secondary line.
           return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    nameLine(withPlace: true),
+                    if (secondary != null || chips.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          if (secondary != null)
+                            Flexible(
+                              fit: FlexFit.loose,
+                              child: secondaryText(),
+                            ),
+                          if (secondary != null && chips.isNotEmpty)
+                            const SizedBox(width: 8),
+                          if (chips.isNotEmpty)
+                            Flexible(
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment:
+                                    WrapCrossAlignment.center,
+                                children: chips,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
               SizedBox(
-                width: _labelColumnWidth(constraints.maxWidth),
-                child: Text(name, style: nameStyle),
+                width: _usageColumnWidth(constraints.maxWidth),
+                child: SizedBox(
+                  key: ModelsPageKeys.providerUsage(provider.id),
+                  height: 1,
+                ),
               ),
-              Text(
-                state,
-                key: ModelsPageKeys.providerState(provider.id),
-                style: stateStyle,
+              const SizedBox(width: 12),
+              SizedBox(
+                width: _actionColumnWidth,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: action,
+                ),
               ),
-              for (final chip in chips) ...[
-                const SizedBox(width: 8),
-                chip,
-              ],
-              const Spacer(),
-              if (badge != null) ...[badge, const SizedBox(width: 12)],
-              action,
             ],
           );
         },
@@ -624,19 +717,33 @@ String _abilityLabel(AppLocalizations l10n, String ability) {
   };
 }
 
-String _providerStateLabel(
-  AppLocalizations l10n,
-  String state,
-  String? place,
-) {
-  if (state == 'ready') {
-    return place == 'local' ? l10n.modelsStateOnDevice : l10n.modelsStateConnected;
+/// The blue mark beside a default provider's name.
+class _DefaultBadge extends StatelessWidget {
+  const _DefaultBadge({required this.l10n});
+
+  final AppLocalizations l10n;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: dark
+            ? const Color(0xFF1E3A6E)
+            : const Color(0xFF1E3A6E).withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        l10n.modelsProviderDefault,
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: dark ? const Color(0xFF93C5FD) : const Color(0xFF1E3A6E),
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
   }
-  return switch (state) {
-    'needs_auth' => l10n.modelsStateSignIn,
-    'draft' => l10n.modelsStateNotConnected,
-    _ => l10n.modelsNotReady,
-  };
 }
 
 class _AbilityChip extends StatelessWidget {
@@ -648,17 +755,20 @@ class _AbilityChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
     return Container(
       key: Key('models_provider_ability_$ability'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        color: dark
+            ? const Color(0xFF3A3A3A)
+            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         label,
         style: theme.textTheme.labelMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+          color: dark ? const Color(0xFFCFCFCF) : theme.colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -759,10 +869,11 @@ class _ActionButton extends StatelessWidget {
     final theme = Theme.of(context);
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 88),
-      child: OutlinedButton(
+        child: OutlinedButton(
         onPressed: onPressed,
         style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          foregroundColor: theme.colorScheme.onSurface,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           side: BorderSide(
             color: theme.colorScheme.outline.withValues(alpha: 0.5),
           ),
@@ -777,11 +888,21 @@ class _ActionButton extends StatelessWidget {
 Widget _rowDivider(BuildContext context) => Divider(
   height: 1,
   thickness: 1,
-  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.12),
+  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.35),
 );
 
 /// The design gives the label/name column about a quarter of a wide page;
 /// narrower content areas stack the row so every action stays reachable.
 const double _compactRowBreakpoint = 600;
 
-double _labelColumnWidth(double availableWidth) => availableWidth >= 1450 ? 380 : 190;
+double _labelColumnWidth(double availableWidth) =>
+    availableWidth >= 1450 ? 380 : 190;
+
+/// Fixed middle column of a wide provider row, reserved for the usage
+/// lines; every row shares the same width at a given page width.
+double _usageColumnWidth(double availableWidth) =>
+    (availableWidth * 0.36).clamp(180.0, 390.0);
+
+/// Fixed end column of a wide provider row: the action button sits at its
+/// end edge, so every row's columns align whatever the label width is.
+const double _actionColumnWidth = 132;

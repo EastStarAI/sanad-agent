@@ -53,8 +53,12 @@ class PageFrame extends StatelessWidget {
 }
 
 class SettingsCard extends StatelessWidget {
-  const SettingsCard({super.key, required this.child});
+  const SettingsCard({super.key, required this.child}) : _modelsPage = false;
+
+  const SettingsCard.modelsPage({super.key, required this.child}) : _modelsPage = true;
+
   final Widget child;
+  final bool _modelsPage;
 
   @override
   Widget build(BuildContext context) {
@@ -62,9 +66,12 @@ class SettingsCard extends StatelessWidget {
     final appearance = context.watch<AppearanceCubit?>()?.state;
     final isCustomBg = appearance != null && appearance.backgroundOption != AppBackgroundOption.defaultTheme;
 
-    final cardColor = isCustomBg
-        ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(alpha: 0.60)
-        : (theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow);
+    final useModelsPalette = _modelsPage && theme.brightness == Brightness.dark;
+    final cardColor = useModelsPalette
+        ? const Color(0xFF2A2A2A)
+        : (isCustomBg
+              ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(alpha: 0.60)
+              : (theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow));
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
@@ -78,7 +85,11 @@ class SettingsCard extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: theme.colorScheme.outline.withValues(alpha: isCustomBg ? 0.25 : 0.15),
+                color: useModelsPalette
+                    ? const Color(0xFF3B3B3B)
+                    : theme.colorScheme.outline.withValues(
+                        alpha: isCustomBg ? 0.25 : 0.15,
+                      ),
               ),
             ),
             padding: const EdgeInsets.all(20),

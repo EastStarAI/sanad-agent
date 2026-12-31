@@ -51,7 +51,9 @@ class GroqBatchRecognizer extends CloudTranscriptionEngine {
        _requestTimeout = requestTimeout,
        _segmenter =
            segmenter ??
-           WholeTakeSegmenter(maxSegmentBytes: binding.maxSegmentBytes),
+           // Only the Groq batch binding reaches this recognizer, and it
+           // always declares its segment cap.
+           WholeTakeSegmenter(maxSegmentBytes: binding.maxSegmentBytes!),
        super(modelId: cloudModelId(source), language: source.language);
 
   final CloudTranscriptionSource _source;
@@ -111,7 +113,7 @@ class GroqBatchRecognizer extends CloudTranscriptionEngine {
   Future<void> _send(ClosedPcmSegment segment) async {
     if (failed || cancelled) return;
     if (segment.pcm16.isEmpty) return;
-    if (segment.bytes > _binding.maxSegmentBytes) {
+    if (segment.bytes > _binding.maxSegmentBytes!) {
       fail(CloudDictationFailure.audioTooLarge());
       return;
     }
@@ -126,7 +128,7 @@ class GroqBatchRecognizer extends CloudTranscriptionEngine {
     }
     final wav = wavBytesFromPcm16(segment.pcm16);
     final request = CloudBatchRequest(
-      uri: Uri.parse('${_binding.baseUrl}/audio/transcriptions'),
+      uri: Uri.parse('${_binding.baseUrl!}/audio/transcriptions'),
       apiKey: apiKey,
       fields: {
         'model': _binding.model,

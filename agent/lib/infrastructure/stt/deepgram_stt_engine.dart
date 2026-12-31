@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import 'stt_engine.dart';
 import 'stt_model_store.dart';
@@ -21,16 +24,70 @@ class DeepgramSttEngine extends SttEngine {
     required this.language,
     this.maxDuration = const Duration(minutes: 5),
     this.finishTimeout = const Duration(seconds: 10),
-    DeepgramConnect connect = _open,
+    DeepgramConnect connect = openSocket,
   }) : _credential = credential,
        _connect = connect;
 
-  static Future<WebSocket> _open(
+  static const _wsGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+  /// Opens the WebSocket upgrade without ever following a redirect.
+  ///
+  /// `WebSocket.connect` follows redirects by default, which would open a
+  /// second connection to whatever origin the redirect names. This handshake
+  /// uses `followRedirects: false` and refuses
+  /// every non-101 answer (including 3xx) as a typed
+  /// [WebSocketException] carrying the HTTP status, so a redirect can never
+  /// produce a second connection.
+  static Future<WebSocket> openSocket(
     Uri uri,
     Map<String, String> headers,
     HttpClient client,
-  ) =>
-      WebSocket.connect(uri.toString(), headers: headers, customClient: client);
+  ) async {
+    final httpUri = uri.replace(scheme: uri.scheme == 'wss' ? 'https' : 'http');
+    final nonce = base64Encode(
+      Uint8List.fromList(
+        List<int>.generate(16, (_) => Random.secure().nextInt(256)),
+      ),
+    );
+    final request = await client.openUrl('GET', httpUri);
+    request.followRedirects = false;
+    headers.forEach((name, value) => request.headers.add(name, value));
+    request.headers
+      ..set(HttpHeaders.connectionHeader, 'Upgrade')
+      ..set(HttpHeaders.upgradeHeader, 'websocket')
+      ..set('Sec-WebSocket-Key', nonce)
+      ..set('Cache-Control', 'no-cache')
+      ..set('Sec-WebSocket-Version', '13');
+    final response = await request.close();
+    Future<Never> refuse(String message, [int? status]) async {
+      try {
+        (await response.detachSocket()).destroy();
+      } on Object {
+        // The peer is already gone.
+      }
+      throw WebSocketException(message, status);
+    }
+
+    final connection = response.headers[HttpHeaders.connectionHeader];
+    if (response.statusCode != HttpStatus.switchingProtocols ||
+        connection == null ||
+        !connection.any((value) => value.toLowerCase() == 'upgrade') ||
+        response.headers.value(HttpHeaders.upgradeHeader)?.toLowerCase() !=
+            'websocket') {
+      await refuse(
+        'Connection=${httpUri.origin} was not upgraded to websocket',
+        response.statusCode,
+      );
+    }
+    final expected = base64Encode(
+      sha1.convert(utf8.encode('$nonce$_wsGuid')).bytes,
+    );
+    if (response.headers.value('Sec-WebSocket-Accept') != expected) {
+      await refuse('Response did not contain a valid Sec-WebSocket-Accept');
+    }
+    final socket = await response.detachSocket();
+    return WebSocket.fromUpgradedSocket(socket, serverSide: false);
+  }
 
   static const _maxBytes = 16000 * 2 * 300;
   final String _credential;

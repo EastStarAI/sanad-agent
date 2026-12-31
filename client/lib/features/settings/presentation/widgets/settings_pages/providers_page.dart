@@ -357,7 +357,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final settings = _settings;
     if (settings == null) {
       if (_settingsError && !_settingsLoading) {
-        return SettingsCard(
+        return SettingsCard.modelsPage(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -375,12 +375,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
         );
       }
-      return const SettingsCard(
+      return const SettingsCard.modelsPage(
         child: LinearProgressIndicator(),
       );
     }
     final failover = settings.providerAutoFailover;
-    return SettingsCard(
+    return SettingsCard.modelsPage(
       child: SwitchListTile(
         key: const Key('models_auto_failover_switch'),
         contentPadding: EdgeInsets.zero,
