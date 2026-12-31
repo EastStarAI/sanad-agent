@@ -6,6 +6,7 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -97,6 +98,17 @@ class _ProvidersPageState extends State<ProvidersPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.device.id != widget.device.id) {
       unawaited(_load());
+    }
+    if (!oldWidget.device.isOnline && widget.device.isOnline) {
+      // The inspected device just reconnected: ask the transcription
+      // status once so the row converges without opening Change.
+      DictationCubit? cubit;
+      try {
+        cubit = context.read<DictationCubit>();
+      } on ProviderNotFoundException {
+        cubit = null;
+      }
+      if (cubit != null) unawaited(cubit.refreshStatus(widget.device));
     }
   }
 
@@ -202,7 +214,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (mounted) await _load();
   }
 
-  Future<void> _openAddProviderSheet() async {
+  Future<void> _openAddProviderSheet({String? initialTemplateId}) async {
     final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
     final device = widget.device;
     final tasks = _page?.tasks ?? const <ProviderPageTaskDto>[];
@@ -229,6 +241,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         cubit: cubit,
         deviceName: device.name,
         tasks: tasks,
+        initialTemplateId: initialTemplateId,
         supportsDictationSourceSelection: supportsSelection,
         onUseTranscriptionSource: dictation == null
             ? null
@@ -287,12 +300,35 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
+  /// Providers the Agent can use for transcription through the user's key.
+  List<ProviderPageProviderDto> _transcriptionProviders(ProviderPageDto page) {
+    final usable = <ProviderPageProviderDto>[];
+    for (final provider in page.providers) {
+      if (!provider.isInstance) continue;
+      final transcription = provider.abilities.any(
+        (ability) => ability.ability == 'transcription' && ability.enabled && ability.executable,
+      );
+      if (transcription) usable.add(provider);
+    }
+    return usable;
+  }
+
   Future<void> _openTranscriptionChangeSheet() async {
     final cubit = context.read<DictationCubit>();
+    final page = _page;
     final changed = await showTranscriptionChangeSheet(
       context,
       device: widget.device,
       cubit: cubit,
+      providers: page == null ? const [] : _transcriptionProviders(page),
+      showGroqAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'groq'),
+      onAddGroqKey: () => unawaited(
+        _openAddProviderSheet(initialTemplateId: 'groq'),
+      ),
+      showDeepgramAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'deepgram'),
+      onAddDeepgramKey: () => unawaited(
+        _openAddProviderSheet(initialTemplateId: 'deepgram'),
+      ),
     );
     if (changed && mounted) await _load();
   }
@@ -356,12 +392,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ModelsTasksSection(
-          tasks: page.tasks,
-          onOpenChat: () => unawaited(_openChatChangeSheet()),
-          onOpenTranscription: () => unawaited(_openTranscriptionChangeSheet()),
-          onOpenSearch: () => unawaited(_openSearchChangeSheet()),
-        ),
+        // The row reads the dictation Cubit's answered projection first
+        // (the same state the sheet and the microphone read); before any
+        // answer for this device the Agent page projection owns the row.
+        _buildTasksSection(context, page),
         const SizedBox(height: 24),
         ModelsProvidersSection(
           device: widget.device,
@@ -377,6 +411,32 @@ class _ProvidersPageState extends State<ProvidersPage> {
         const SizedBox(height: 20),
         _buildFailoverCard(context, l10n),
       ],
+    );
+  }
+
+  Widget _buildTasksSection(BuildContext context, ProviderPageDto page) {
+    Widget section(DictationModelStatus? answered) => ModelsTasksSection(
+      tasks: page.tasks,
+      answeredDictation: answered,
+      onOpenChat: () => unawaited(_openChatChangeSheet()),
+      onOpenTranscription: () => unawaited(_openTranscriptionChangeSheet()),
+      onOpenSearch: () => unawaited(_openSearchChangeSheet()),
+    );
+    DictationCubit? cubit;
+    try {
+      cubit = context.read<DictationCubit>();
+    } on ProviderNotFoundException {
+      cubit = null;
+    }
+    if (cubit == null) return section(null);
+    final dictationCubit = cubit;
+    return BlocBuilder<DictationCubit, DictationState>(
+      bloc: dictationCubit,
+      builder: (context, state) => section(
+        // Only a real status answer for this device outranks the Agent
+        // page projection; a mere command never does.
+        dictationCubit.answeredSourceDeviceId == widget.device.id ? state.model : null,
+      ),
     );
   }
 

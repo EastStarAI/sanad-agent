@@ -28,9 +28,17 @@ class FakeDictationTransport implements DictationTransport {
   @override
   bool get isOpen => !closed;
 
+  final List<Map<String, dynamic>> commandPayloads = <Map<String, dynamic>>[];
+
   @override
   void sendCommand(String event, [Map<String, dynamic> payload = const {}]) {
     commands.add(event);
+    commandPayloads.add(Map<String, dynamic>.from(payload));
+  }
+
+  Map<String, dynamic> payloadFor(String event) {
+    final index = commands.indexOf(event);
+    return index < 0 ? const {} : commandPayloads[index];
   }
 
   @override
@@ -1757,6 +1765,199 @@ void main() {
         expect(seen, contains('late full text'));
         unawaited(sub.cancel());
       });
+    });
+  });
+
+  group('transcription source (card 801)', () {
+    Map<String, dynamic> statusWithSource(Map<String, dynamic> source) => {
+      'event': 'stt_status',
+      'supported': true,
+      'ready': true,
+      'selected': 'whisper-ar',
+      'models': const [],
+      'source': source,
+    };
+
+    const cloudSource = {
+      'source': 'cloud',
+      'provider_id': 'groq-1',
+      'provider_name': 'Groq',
+      'place': 'cloud',
+      'mode': 'batch',
+      'language': 'ar',
+    };
+
+    test('stt_status source is projected onto the model state', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(cloudSource));
+      await pump();
+
+      expect(cubit.state.model.source?.source, 'cloud');
+      expect(cubit.state.model.source?.providerId, 'groq-1');
+      expect(cubit.state.model.source?.providerName, 'Groq');
+      expect(cubit.state.model.source?.place, 'cloud');
+      expect(cubit.state.model.source?.mode, 'batch');
+      expect(cubit.state.model.source?.language, 'ar');
+    });
+
+    test('start names the cloud source last seen, with no language', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(cloudSource));
+      await pump();
+      transport.commands.clear();
+      transport.commandPayloads.clear();
+
+      await cubit.start(device);
+      expect(transport.payloadFor('start'), {
+        'source': 'cloud',
+        'provider_id': 'groq-1',
+      });
+    });
+
+    test('start names an internal source', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(const {
+        'source': 'internal',
+        'provider_id': null,
+        'provider_name': 'Sanad',
+        'place': 'inside_sanad',
+        'mode': 'batch',
+        'language': 'ar',
+      }));
+      await pump();
+      transport.commands.clear();
+      transport.commandPayloads.clear();
+
+      await cubit.start(device);
+      expect(transport.payloadFor('start'), {'source': 'internal'});
+    });
+
+    test('an older Agent status without source: start carries no new field', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add({
+        'event': 'stt_status',
+        'supported': true,
+        'ready': true,
+        'selected': 'whisper-ar',
+        'models': const [],
+      });
+      await pump();
+      transport.commands.clear();
+      transport.commandPayloads.clear();
+
+      await cubit.start(device);
+      expect(transport.payloadFor('start'), isEmpty);
+    });
+
+    test('selectTranscriptionSource names the cloud provider and no language', () async {
+      cubit = build();
+      final selecting = cubit.selectTranscriptionSource(
+        device: device,
+        providerId: 'groq-1',
+      );
+      await pump();
+      expect(transport.payloadFor('selectTranscriptionSource'), {
+        'source': 'cloud',
+        'provider_id': 'groq-1',
+      });
+      transport.controller.add(statusWithSource(cloudSource));
+      expect(await selecting, isTrue);
+    });
+
+    test('source_changed adopts the new source and never restarts by itself', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(const {
+        'source': 'internal',
+        'provider_id': null,
+        'provider_name': 'Sanad',
+        'place': 'inside_sanad',
+        'mode': 'batch',
+        'language': 'ar',
+      }));
+      await pump();
+      await cubit.start(device);
+      final starts = transport.commands.where((c) => c == 'start').length;
+
+      transport.controller.add({
+        'event': 'dictation_error',
+        'code': 'source_changed',
+        'source': cloudSource,
+      });
+      await pump();
+
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.errorCode, 'source_changed');
+      expect(cubit.state.model.source?.providerId, 'groq-1');
+      expect(
+        transport.commands.where((c) => c == 'start').length,
+        starts,
+        reason: 'the user presses again; the Client never starts by itself',
+      );
+    });
+
+    test('a status broadcast during start prep cannot change the named source', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(const {
+        'source': 'internal',
+        'provider_id': null,
+        'provider_name': 'Sanad',
+        'place': 'inside_sanad',
+        'mode': 'batch',
+        'language': 'ar',
+      }));
+      await pump();
+      transport.commands.clear();
+      transport.commandPayloads.clear();
+
+      capture.startGate = Completer<void>();
+      final started = cubit.start(device);
+      transport.controller.add(statusWithSource(cloudSource));
+      await pump();
+      capture.startGate!.complete();
+      await started;
+
+      expect(cubit.state.model.source?.providerId, 'groq-1');
+      expect(
+        transport.payloadFor('start'),
+        {'source': 'internal'},
+        reason: 'the press names only the source visible when it began',
+      );
+    });
+
+    test('source_not_found during a take ends it and keeps its reason', () async {
+      cubit = build();
+      await cubit.refreshStatus(device);
+      transport.controller.add(statusWithSource(cloudSource));
+      await pump();
+      await cubit.start(device);
+      transport.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-ar',
+        'load_ms': 12,
+      });
+      await pump();
+      expect(cubit.state.isActive, isTrue);
+
+      // The Agent sends the failure and the take's done back to back.
+      transport.controller.add({
+        'event': 'dictation_error',
+        'code': 'source_not_found',
+      });
+      transport.controller.add({'event': 'dictation_done'});
+      await pump();
+      await pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(
+        cubit.state.errorCode,
+        'source_not_found',
+        reason: 'the following done cannot replace the specific reason',
+      );
     });
   });
 }

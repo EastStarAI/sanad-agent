@@ -1,4 +1,5 @@
 import '../../engine/adapters/provider_registry.dart';
+import '../../infrastructure/stt/cloud_transcription_bindings.dart';
 import '../../evolution/db/sqlite_transaction.dart';
 import 'provider_abilities.dart';
 import 'provider_capability_settings_repository.dart';
@@ -109,7 +110,15 @@ class ProviderAbilityService {
         defaultModel: stored[declaration.ability]?.defaultModel,
         isDefault: stored[declaration.ability]?.isDefault ?? false,
         wire: declaration.wire,
-        executable: declaration.ability.executable,
+        // The enum answer stays the authority for ability-switch validation;
+        // the wire additionally marks transcription executable when this
+        // build binds a cloud transcription source for the template (the
+        // bound list is the one owner), so the Client never re-derives it.
+        executable: declaration.ability.executable ||
+            (declaration.ability == ProviderAbility.transcription &&
+                kBoundCloudTranscriptions.any(
+                  (binding) => binding.templateId == instance.templateId,
+                )),
       ),
   ];
 

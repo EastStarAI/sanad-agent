@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter/widgets.dart' show Locale;
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 
 /// How live transcript text is surfaced in the composer.
 enum DictationPreviewPolicy { live, onStop }
@@ -100,6 +101,7 @@ class DictationModelStatus extends Equatable {
     this.installBytesPerSecond,
     this.installPhase,
     this.fetchedAt,
+    this.source,
   });
 
   final String? selectedModelId;
@@ -170,6 +172,10 @@ class DictationModelStatus extends Equatable {
   /// `downloading`, `verifying`, or `activating`; null when nothing is in flight.
   final String? installPhase;
 
+  /// Where dictation sends audio as the Agent last projected it
+  /// (`stt_status.source`); null from an older Agent that sends none.
+  final DictationTranscriptionSource? source;
+
   bool get isDownloading => installingModelId != null;
 
   /// Remaining time from the daemon's own rate, or null when it cannot be known.
@@ -212,6 +218,8 @@ class DictationModelStatus extends Equatable {
     int? installBytesPerSecond,
     String? installPhase,
     DateTime? fetchedAt,
+    DictationTranscriptionSource? source,
+    bool clearSource = false,
   }) {
     return DictationModelStatus(
       selectedModelId: selectedModelId ?? this.selectedModelId,
@@ -242,6 +250,7 @@ class DictationModelStatus extends Equatable {
           ? null
           : (installPhase ?? this.installPhase),
       fetchedAt: fetchedAt ?? this.fetchedAt,
+      source: clearSource ? null : (source ?? this.source),
     );
   }
 
@@ -262,6 +271,7 @@ class DictationModelStatus extends Equatable {
         installBytesPerSecond,
         installPhase,
         fetchedAt,
+        source,
       ];
 }
 

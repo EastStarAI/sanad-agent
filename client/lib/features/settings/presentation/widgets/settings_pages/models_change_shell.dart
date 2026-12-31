@@ -162,6 +162,13 @@ class ModelsChangeKeys {
   static Key group(String providerId) => Key('models_change_group_$providerId');
   static Key option(String providerId, String model) => Key('models_change_option_${providerId}_$model');
   static Key transcriptionOption(String id) => Key('models_change_transcription_$id');
+  static Key transcriptionSource(String id) => Key('models_change_transcription_source_$id');
+  static const Key transcriptionGroqAddKey = Key(
+    'models_change_transcription_groq_add_key',
+  );
+  static const Key transcriptionDeepgramAddKey = Key(
+    'models_change_transcription_deepgram_add_key',
+  );
   static Key sanadDelete(String id) => Key('models_sanad_delete_$id');
   static Key sanadUsed(String id) => Key('models_sanad_used_$id');
   static Key sanadRow(String id) => Key('models_sanad_row_$id');

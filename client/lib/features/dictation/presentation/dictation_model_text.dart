@@ -7,6 +7,7 @@
 /// describe the same model differently.
 library;
 
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// The row title: the model's proper noun, or the localized identity of a row
@@ -46,7 +47,34 @@ String? dictationModelBadge(AppLocalizations l10n, String? badge) {
 /// The daemon reports codes, never sentences (it has no locale). An unknown code
 /// falls back to a neutral sentence instead of being rendered verbatim, so a
 /// parser or config message can never reach a surface.
-String dictationReasonLabel(AppLocalizations l10n, String reason) {
+/// The name a changed-source line shows: the cloud provider's connection
+/// name, or the selected local model's name inside Sanad.
+String dictationSourceDisplayName(AppLocalizations l10n, DictationModelStatus model) {
+  final source = model.source;
+  if (source != null && source.isCloud) {
+    final name = source.providerName?.trim() ?? '';
+    if (name.isNotEmpty) return name;
+  }
+  for (final option in model.models) {
+    if (option.id == model.selectedModelId) {
+      final title = dictationModelTitle(
+        l10n,
+        id: option.id,
+        name: option.name,
+        labelCode: option.labelCode,
+      ).trim();
+      if (title.isNotEmpty) return title;
+    }
+  }
+  final providerName = source?.providerName?.trim() ?? '';
+  return providerName.isNotEmpty ? providerName : l10n.modelsProviderSanad;
+}
+
+String dictationReasonLabel(
+  AppLocalizations l10n,
+  String reason, {
+  DictationModelStatus? model,
+}) {
   return switch (reason) {
     'native_runtime_preparing' => l10n.dictationRuntimePreparing,
     'native_runtime_missing' => l10n.dictationRuntimeMissing,
@@ -66,6 +94,21 @@ String dictationReasonLabel(AppLocalizations l10n, String reason) {
     // The daemon refuses to delete the selected model; the Sanad models page
     // names that refusal instead of a generic failure.
     'model_in_use' => l10n.modelsSanadDeleteInUse,
+    // Cloud-source causes (card 801): each gets its own sentence because the
+    // remedy differs; every other cloud cause keeps the general text.
+    'auth_refused' => l10n.dictationSourceAuthRefused,
+    'missing_key' => l10n.dictationSourceMissingKey,
+    'quota_exceeded' => l10n.dictationSourceQuotaExceeded,
+    'offline' => l10n.dictationSourceOffline,
+    'timeout' => l10n.dictationSourceTimeout,
+    'provider_unavailable' => l10n.dictationSourceUnavailable,
+    'source_not_found' => l10n.dictationSourceNotFound,
+    'source_changed' => l10n.dictationSourceChanged(
+      model == null
+          ? l10n.modelsProviderSanad
+          : dictationSourceDisplayName(l10n, model),
+    ),
+    'source_invalid' || 'source_unreadable' => l10n.dictationSourceInvalid,
     _ => l10n.dictationUnavailable,
   };
 }

@@ -31,6 +31,7 @@ class AddProviderFlow extends StatefulWidget {
     this.verificationLauncher,
     this.onCompleted,
     this.onClose,
+    this.initialTemplateId,
     this.hidePickHeader = false,
     this.hidePickClose = false,
     this.onHeaderClose,
@@ -47,6 +48,10 @@ class AddProviderFlow extends StatefulWidget {
   final VerificationPageLauncher? verificationLauncher;
   final VoidCallback? onCompleted;
   final VoidCallback? onClose;
+
+  /// Template to open the flow on once the catalog loads (for example Groq
+  /// from the transcription sheet's Add key row); null opens the picker.
+  final String? initialTemplateId;
 
   /// 1282 review: a host that renders its own header on the pick step (the
   /// phone gate) hides this flow's pick header entirely; later steps keep
@@ -86,6 +91,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _usedTranscription = false;
   bool _completed = false;
   bool _closing = false;
+  bool _initialTemplatePicked = false;
   bool _allowPop = false;
   bool _deleteFailed = false;
   bool _doneFailed = false;
@@ -103,6 +109,16 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   void _onStateChanged(BuildContext context, ProviderSetupState next) {
+    final initialId = widget.initialTemplateId;
+    if (!_initialTemplatePicked && initialId != null && _template == null) {
+      for (final template in next.templates) {
+        if (template.name == initialId) {
+          _initialTemplatePicked = true;
+          _pickTemplate(template);
+          break;
+        }
+      }
+    }
     if (next.provisionalDeleteFailed && !_deleteFailed && mounted) {
       setState(() => _deleteFailed = true);
     }
@@ -667,6 +683,7 @@ Future<void> showAddProviderSheet({
   required List<ProviderPageTaskDto> tasks,
   VerificationPageLauncher? verificationLauncher,
   VoidCallback? onCompleted,
+  String? initialTemplateId,
   bool supportsDictationSourceSelection = false,
   Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource,
 }) async {
@@ -708,7 +725,9 @@ Future<void> showAddProviderSheet({
                       showGrab: true,
                       verificationLauncher: verificationLauncher,
                       onCompleted: onCompleted,
-                      supportsDictationSourceSelection: supportsDictationSourceSelection,
+                      initialTemplateId: initialTemplateId,
+                      supportsDictationSourceSelection:
+                          supportsDictationSourceSelection,
                       onUseTranscriptionSource: onUseTranscriptionSource,
                     ),
                   ),
@@ -753,7 +772,9 @@ Future<void> showAddProviderSheet({
                   tasks: tasks,
                   verificationLauncher: verificationLauncher,
                   onCompleted: onCompleted,
-                  supportsDictationSourceSelection: supportsDictationSourceSelection,
+                  initialTemplateId: initialTemplateId,
+                  supportsDictationSourceSelection:
+                      supportsDictationSourceSelection,
                   onUseTranscriptionSource: onUseTranscriptionSource,
                 ),
               ),

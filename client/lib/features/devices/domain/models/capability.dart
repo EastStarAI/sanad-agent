@@ -216,8 +216,9 @@ class Capability {
       supportsVoiceMessage: _boolField(caps['supports_voice_message']),
       supportsVoiceCall: _boolField(caps['supports_voice_call']),
       supportsDictation: _boolField(caps['supports_dictation']),
-      supportsDictationSourceSelection:
-          caps['supports_dictation_source_selection'] == true,
+      supportsDictationSourceSelection: _boolField(
+        caps['supports_dictation_source_selection'],
+      ),
       dictationUnavailableReason:
           _stringField(caps['dictation_unavailable_reason']),
       dictationRelayVersion: _parseDictationRelayVersion(

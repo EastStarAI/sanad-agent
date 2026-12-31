@@ -3,7 +3,7 @@ part of 'dictation_cubit.dart';
 /// Task 1277: choosing the cloud transcription source over the existing
 /// dictation transport. Kept beside the take lifecycle so the cubit file
 /// itself stays inside its size ratchet.
-extension DictationTranscriptionSource on DictationCubit {
+extension DictationTranscriptionSourceSelection on DictationCubit {
   /// Chooses one provider connection as the cloud transcription source
   /// (`selectTranscriptionSource`, local_dictation.md contract).
   ///

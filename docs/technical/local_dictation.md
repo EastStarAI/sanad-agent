@@ -911,9 +911,36 @@ in `source` — before any engine or lease exists, so no capture is consumed
 and no audio is sent. An `internal` source without the fields starts as
 before, so older Clients keep working and can never start a cloud take
 unaware. There is no fallback to another source, ever. The Client page
-(card 801) shows `source.provider_name` + `source.place` + `source.mode` +
-`source.language` in the transcription task row before the press and sends
-those two fields on `start`.
+(card 801) transcription task row shows the provider name for a cloud
+source (the local model for an internal one, and a choose-a-source prompt
+when the stored choice is invalid or its connection vanished), all read
+from the one device-scoped projection the press itself reads: a press
+names only a source that projection already showed before the press, so a
+cloud source learned during that press is published and announced but
+starts only on the next press, while a change to a local model starts at
+once. The Agent marks a provider's transcription ability `executable` on
+the wire exactly when this build binds a cloud transcription source for
+its template (the bound list in `cloud_transcription_bindings.dart` is the
+one owner), and the Client reads that value instead of deriving
+eligibility itself.
+
+The Client side of that contract: `stt_status.source` is parsed into
+`DictationTranscriptionSource` on the dictation model projection, and a
+`start` names `source` (+ `provider_id` for cloud) from the last projection
+the Client saw — never a language, which the Agent takes from its dictation
+settings. On `source_changed` the Client adopts the projection the refusal
+carries, ends the press with one localized line, and starts nothing until
+the next press. Without `supports_dictation_source_selection` (or, before
+the capability is fetched, without a source projection) `start` carries no
+new field and the Change sheet shows no source section. The transcription
+Change sheet's **With your key** section lists the connected providers the
+page projection marks usable for transcription (nothing assumes Groq is
+the only one) and chooses one with `selectTranscriptionSource`; choosing a
+Sanad model (`select`) returns to the internal source. Cloud take failures
+map one cause per sentence (`auth_refused`, `missing_key`,
+`quota_exceeded`, `offline`, `timeout`, `provider_unavailable`,
+`source_not_found`) with the general failure text for the rest, exactly as
+a local failure reads today.
 
 ### Session use and no fallback
 

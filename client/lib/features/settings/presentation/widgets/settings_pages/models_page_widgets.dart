@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_color_scheme.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
@@ -10,6 +11,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
 import 'models_provider_usage_widgets.dart';
+import 'models_row_widgets.dart';
 
 /// Stable widget keys owned by the Models and Providers page and its tests.
 class ModelsPageKeys {
@@ -58,12 +60,17 @@ class ModelsTasksSection extends StatelessWidget {
     required this.onOpenChat,
     required this.onOpenTranscription,
     required this.onOpenSearch,
+    this.answeredDictation,
   });
 
   final List<ProviderPageTaskDto> tasks;
   final VoidCallback onOpenChat;
   final VoidCallback onOpenTranscription;
   final VoidCallback onOpenSearch;
+
+  /// The last answered transcription status for the inspected device;
+  /// null before any answer (or on an older Agent).
+  final DictationModelStatus? answeredDictation;
 
   @override
   Widget build(BuildContext context) {
@@ -79,9 +86,10 @@ class ModelsTasksSection extends StatelessWidget {
         onOpenChat: onOpenChat,
         onOpenTranscription: onOpenTranscription,
         onOpenSearch: onOpenSearch,
+        answeredDictation: answeredDictation,
       );
       if (visual == null) continue;
-      if (rows.isNotEmpty) rows.add(_rowDivider(context));
+      if (rows.isNotEmpty) rows.add(modelsRowDivider(context));
       rows.add(_TaskRow(ability: task.ability, visual: visual));
     }
     if (rows.isEmpty) return const SizedBox.shrink();
@@ -144,6 +152,7 @@ _TaskVisual? _taskVisual(
   required VoidCallback onOpenChat,
   required VoidCallback onOpenTranscription,
   required VoidCallback onOpenSearch,
+  DictationModelStatus? answeredDictation,
 }) {
   final title = _taskTitle(l10n, task.ability);
   if (title == null) return null;
@@ -170,6 +179,71 @@ _TaskVisual? _taskVisual(
       }
       return _TaskVisual(title: title, value: l10n.modelsNotReady);
     case 'transcription':
+      // The answered status owns this row (card 801): a cloud source names
+      // its provider, an internal one names its Sanad model, and an invalid
+      // or vanished one asks for a choice. The Agent page task is only the
+      // pre-answer projection.
+      final answered = answeredDictation;
+      final source = answered?.source;
+      if (source != null && source.needsChoice) {
+        return _TaskVisual(
+          title: title,
+          value: l10n.modelsTranscriptionChooseSource,
+          actionLabel: l10n.modelsActionChange,
+          onAction: onOpenTranscription,
+        );
+      }
+      if (source != null && source.isCloud) {
+        return _TaskVisual(
+          title: title,
+          value: source.providerName!,
+          actionLabel: task.executable ? l10n.modelsActionChange : null,
+          onAction: task.executable ? onOpenTranscription : null,
+        );
+      }
+      if (source != null && source.isInternal) {
+        if (answered!.blockedReason == 'model_not_installed') {
+          return _TaskVisual(
+            title: title,
+            value: l10n.modelsNotChosenYet,
+            actionLabel: task.executable ? l10n.modelsActionChoose : null,
+            onAction: task.executable ? onOpenTranscription : null,
+          );
+        }
+        String? modelTitle;
+        for (final option in answered.models) {
+          if (option.id == answered.selectedModelId) {
+            modelTitle = dictationModelTitle(
+              l10n,
+              id: option.id,
+              name: option.name,
+              labelCode: option.labelCode,
+            ).trim();
+            break;
+          }
+        }
+        if (modelTitle == null || modelTitle.isEmpty) {
+          return _TaskVisual(title: title, value: l10n.modelsNotReady);
+        }
+        return _TaskVisual(
+          title: title,
+          value: l10n.modelsFromProvider(modelTitle, l10n.modelsProviderSanad),
+          place: _knownPlace('inside_sanad'),
+          actionLabel: task.executable ? l10n.modelsActionChange : null,
+          onAction: task.executable ? onOpenTranscription : null,
+        );
+      }
+      if (task.isChosen && task.place == 'cloud') {
+        final providerName = task.providerName?.trim() ?? '';
+        if (providerName.isNotEmpty) {
+          return _TaskVisual(
+            title: title,
+            value: providerName,
+            actionLabel: task.executable ? l10n.modelsActionChange : null,
+            onAction: task.executable ? onOpenTranscription : null,
+          );
+        }
+      }
       if (task.isChosen) {
         final modelTitle = dictationModelTitle(
           l10n,
@@ -295,7 +369,7 @@ class _TaskRow extends StatelessWidget {
                         ),
                         if (visual.place != null) ...[
                           const SizedBox(height: 10),
-                          _PlaceBadge(
+                          ModelsPlaceBadge(
                             key: ModelsPageKeys.taskPlace(ability),
                             place: visual.place!,
                           ),
@@ -305,7 +379,7 @@ class _TaskRow extends StatelessWidget {
                   ),
                   if (hasAction) ...[
                     const SizedBox(width: 12),
-                    _ActionButton(
+                    ModelsActionButton(
                       key: ModelsPageKeys.taskAction(ability),
                       label: visual.actionLabel!,
                       onPressed: visual.onAction!,
@@ -332,14 +406,14 @@ class _TaskRow extends StatelessWidget {
                 ),
               ),
               if (visual.place != null) ...[
-                _PlaceBadge(
+                ModelsPlaceBadge(
                   key: ModelsPageKeys.taskPlace(ability),
                   place: visual.place!,
                 ),
                 const SizedBox(width: 12),
               ],
               if (hasAction)
-                _ActionButton(
+                ModelsActionButton(
                   key: ModelsPageKeys.taskAction(ability),
                   label: visual.actionLabel!,
                   onPressed: visual.onAction!,
@@ -398,7 +472,7 @@ class ModelsProvidersSection extends StatelessWidget {
               .toList(growable: false);
     final rows = <Widget>[];
     for (final provider in visible) {
-      if (rows.isNotEmpty) rows.add(_rowDivider(context));
+      if (rows.isNotEmpty) rows.add(modelsRowDivider(context));
       rows.add(
         _ProviderRow(
           provider: provider,
@@ -446,7 +520,7 @@ class ModelsProvidersSection extends StatelessWidget {
             children: [
               for (var i = 0; i < availableFilters.length; i++) ...[
                 if (i > 0) const SizedBox(width: 8),
-                _FilterChip(
+                ModelsFilterChip(
                   key: ModelsPageKeys.filter(availableFilters[i]),
                   label: _filterLabel(l10n, availableFilters[i]),
                   selected: activeFilter == availableFilters[i],
@@ -580,7 +654,7 @@ class _ProviderRow extends StatelessWidget {
                   'draft' => l10n.modelsActionComplete,
                   _ => l10n.modelsActionManage,
                 };
-          final action = _ActionButton(
+          final action = ModelsActionButton(
             key: ModelsPageKeys.providerAction(provider.id),
             label: actionLabel,
             onPressed: onAction,
@@ -595,7 +669,7 @@ class _ProviderRow extends StatelessWidget {
           ];
           final badge = place == null
               ? null
-              : _PlaceBadge(
+              : ModelsPlaceBadge(
                   key: ModelsPageKeys.providerPlace(provider.id),
                   place: place,
                 );
@@ -805,122 +879,6 @@ class _AbilityChip extends StatelessWidget {
     );
   }
 }
-
-class _PlaceBadge extends StatelessWidget {
-  const _PlaceBadge({super.key, required this.place});
-
-  final String place;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final (Color background, Color foreground, String label) = switch (place) {
-      'local' => (
-        const Color(0xFF45350F),
-        const Color(0xFFE5B04F),
-        l10n.modelsPlaceLocal,
-      ),
-      'inside_sanad' => (
-        const Color(0xFF103B2D),
-        const Color(0xFF4FD1A5),
-        l10n.modelsPlaceInsideSanad,
-      ),
-      _ => (
-        theme.colorScheme.surfaceContainerHighest,
-        theme.colorScheme.onSurfaceVariant,
-        place,
-      ),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: dark ? background : background.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        label,
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: dark ? foreground : foreground.withValues(alpha: 0.95),
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => onSelected(),
-      showCheckmark: false,
-      selectedColor: theme.colorScheme.onSurface,
-      backgroundColor: Colors.transparent,
-      labelStyle: theme.textTheme.labelMedium?.copyWith(
-        color: selected ? theme.colorScheme.surface : theme.colorScheme.onSurfaceVariant,
-        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-      ),
-      side: BorderSide(
-        color: selected ? theme.colorScheme.onSurface : theme.colorScheme.outline.withValues(alpha: 0.5),
-      ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    );
-  }
-}
-
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    super.key,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 88),
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: theme.colorScheme.onSurface,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-          side: BorderSide(
-            color: theme.colorScheme.outline.withValues(alpha: 0.5),
-          ),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-        child: Text(label),
-      ),
-    );
-  }
-}
-
-Widget _rowDivider(BuildContext context) => Divider(
-  height: 1,
-  thickness: 1,
-  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.35),
-);
 
 /// The design gives the label/name column about a quarter of a wide page;
 /// narrower content areas stack the row so every action stays reachable.

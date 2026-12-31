@@ -179,7 +179,9 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
         final Widget body;
         if (model.models.isEmpty && state.errorCode != null) {
           body = ModelsChangeRetryCard(
-            message: channelReason ?? dictationReasonLabel(l10n, state.errorCode!),
+            message:
+                channelReason ??
+                dictationReasonLabel(l10n, state.errorCode!, model: state.model),
             onRetry: () => unawaited(widget.cubit.refreshStatus(widget.device)),
           );
         } else if (model.models.isEmpty && model.fetchedAt == null) {

@@ -229,15 +229,20 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
 }
 
 class FakeDictationTransport implements DictationTransport {
-  final StreamController<Map<String, dynamic>> controller = StreamController<Map<String, dynamic>>.broadcast();
+  StreamController<Map<String, dynamic>> controller = StreamController<Map<String, dynamic>>.broadcast();
+
+  /// The transport the resolver hands out on the next resolve (a later
+  /// connection), instead of this one.
+  FakeDictationTransport? nextOnResolve;
   final List<String> commands = [];
   final List<Map<String, dynamic>> commandPayloads = [];
+  bool isOpenNow = true;
 
   @override
   Stream<Map<String, dynamic>> get events => controller.stream;
 
   @override
-  bool get isOpen => true;
+  bool get isOpen => isOpenNow;
 
   @override
   void sendCommand(String event, [Map<String, dynamic> payload = const {}]) {
@@ -260,7 +265,12 @@ class _FakeResolver implements DictationTransportResolver {
   Future<DictationTransport> resolve({
     required DeviceConfig device,
     required String sessionId,
-  }) async => transport;
+  }) async {
+    final next = transport.nextOnResolve;
+    if (next == null) return transport;
+    transport.nextOnResolve = null;
+    return next;
+  }
 }
 
 class _FakeCapture implements DictationCapture {

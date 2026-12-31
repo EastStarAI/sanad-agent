@@ -483,8 +483,19 @@ unavailable shows **Not ready** with the Agent's own reason and no control,
 while other unexecutable rows say **Not ready**; chosen rows show their model
 and, only for **Local server** or **Inside Sanad**, a place badge (cloud rows
 show no place label), and a task with no assignment says **Not chosen yet**.
+For transcription the chosen row shows the source in use: the local model
+from Sanad as before, or the connected provider's name when audio goes to
+the cloud, and an invalid or vanished source says a source must be chosen.
 Change/Choose opens that task's dedicated change sheet (chat, transcription,
-or web search), and the built-in Sanad row's **Models** action opens the
+or web search). The transcription sheet lists the Sanad models first (audio
+never leaves the device) and then, on an Agent that can choose the source,
+a **With your key** section: every connected provider usable for
+transcription with how the text arrives and a **Connected** mark, the check
+and highlighted row on the one in use, and the note that the sound goes to
+the chosen company at the user's cost there; Groq without a connection
+offers **Add key** into the Add provider flow at Groq. Pressing a provider
+row chooses it and closes the sheet; pressing a Sanad model goes back to
+the internal model. The built-in Sanad row's **Models** action opens the
 Sanad models page. **Providers** lists the built-in Sanad row
 first (installed-model count, transcription chip, not removable) then stored
 instances in repository order. Each row shows the name with its **Default**

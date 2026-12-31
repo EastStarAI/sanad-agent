@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/controllers/sla
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
+import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/dictation/presentation/utils/dictation_insertion.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -179,6 +180,10 @@ class _DictationMicButtonState extends State<DictationMicButton> {
     switch (state.status) {
       case DictationStatus.idle:
         _forgetAnnouncement();
+        // The source visible before this press: a refresh below may publish
+        // a different one, and a press never starts a cloud source the user
+        // had not seen when they pressed.
+        final seenAtPress = cubit.state.model.source;
         // One press starts recording when a model is ready; the sheet only
         // appears when there is nothing to record with (or on long press).
         final model = cubit.state.model;
@@ -193,6 +198,15 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           // restarted since the composer last asked.
           await cubit.refreshStatus(device);
           if (!mounted) return;
+          final refreshed = cubit.state.model.source;
+          if (refreshed != null &&
+              refreshed.isCloud &&
+              (seenAtPress == null ||
+                  !seenAtPress.isCloud ||
+                  seenAtPress.providerId != refreshed.providerId)) {
+            cubit.refuseUnseenSourceChange();
+            return;
+          }
         }
         final ready = cubit.state.model.isReady && cubit.state.model.blockedReason == null;
         // `selected` is the daemon's own last answer (`stt_status`, or the model
@@ -234,7 +248,14 @@ class _DictationMicButtonState extends State<DictationMicButton> {
 
   void _announce(DictationState state) {
     final code = state.errorCode;
-    if (code == null || code == _announcedCode) return;
+    if (code == null) return;
+    // A second source change before any take must speak again even though
+    // the code is unchanged: the latch keys on the destination it named.
+    final source = state.model.source;
+    final latchKey = code == 'source_changed'
+        ? '$code|${source?.source}|${source?.providerId}|${state.model.selectedModelId}'
+        : code;
+    if (latchKey == _announcedCode) return;
     final l10n = AppLocalizations.of(context)!;
     final message = switch (code) {
       'no_speech' => l10n.dictationNoSpeechDetected,
@@ -266,6 +287,19 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // same refusal.
       'engine_load_failed' => l10n.dictationEngineLoadFailed,
       'storage_full' => l10n.dictationStorageFull,
+      // Cloud-source causes (card 801): one sentence per cause; the rest
+      // keep the general failure text below.
+      'auth_refused' => l10n.dictationSourceAuthRefused,
+      'missing_key' => l10n.dictationSourceMissingKey,
+      'quota_exceeded' => l10n.dictationSourceQuotaExceeded,
+      'offline' => l10n.dictationSourceOffline,
+      'timeout' => l10n.dictationSourceTimeout,
+      'provider_unavailable' => l10n.dictationSourceUnavailable,
+      'source_not_found' => l10n.dictationSourceNotFound,
+      'source_changed' => l10n.dictationSourceChanged(
+        dictationSourceDisplayName(l10n, state.model),
+      ),
+      'source_invalid' || 'source_unreadable' => l10n.dictationSourceInvalid,
       'audio_gap' => l10n.dictationFailedGeneric,
       'load_timeout' => l10n.dictationFailedGeneric,
       'prepare_unavailable' => l10n.dictationFailedGeneric,
@@ -273,7 +307,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // the raw daemon code. Lifecycle/preparing/ready states stay inline.
       _ => l10n.dictationFailedGeneric,
     };
-    _announcedCode = code;
+    _announcedCode = latchKey;
     _logger.info('dictation announce code=$code');
     // A notice, not a blocking bar: the toast surface is the app-wide feedback
     // owner, so dictation never pushes a SnackBar over the composer.

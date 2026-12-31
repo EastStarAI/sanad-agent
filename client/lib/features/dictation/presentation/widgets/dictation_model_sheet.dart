@@ -216,7 +216,7 @@ class _DictationModelSheetState extends State<DictationModelSheet> {
                           Text(
                             [
                               l10n.dictationUnavailableTitle,
-                              dictationReasonLabel(l10n, model.blockedReason!),
+                              dictationReasonLabel(l10n, model.blockedReason!, model: model),
                             ].join(' · '),
                             key: const Key('dictation_blocked_reason'),
                             style: bodyStyle,
