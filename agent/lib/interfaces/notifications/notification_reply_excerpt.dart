@@ -3,18 +3,24 @@
 ///
 /// Code fences, HTML-like blocks and assembly-line tool output are not prose:
 /// the first paragraph outside them that contains readable text supplies the
-/// sentence. Markdown markers are stripped before sentence splitting so the
-/// body stays plain text. Redaction and the final length bound belong to
-/// `NotificationPayloadComposer` so every notification text field crosses the
-/// same secret-redaction path.
+/// sentence. Secrets are redacted over the whole reply before any sentence is
+/// cut, because a sentence boundary can fall inside a quoted secret and break
+/// the shape the redactor recognizes. Markdown markers are stripped before
+/// sentence splitting so the body stays plain text. The final length bound
+/// still belongs to `NotificationPayloadComposer`, which redacts again.
 library;
 
+import '../../core/secrets_redactor.dart';
+
 abstract final class NotificationReplyExcerpt {
+  static const _redactor = SecretsRedactor();
+
   /// Returns the first readable sentence of [reply], or an empty string when
   /// no readable sentence exists (for example a code-only reply).
   static String firstSentence(String? reply) {
     if (reply == null || reply.trim().isEmpty) return '';
-    final withoutCode = _stripCodeBlocks(reply);
+    final redacted = _redactor.redact(reply);
+    final withoutCode = _stripCodeBlocks(redacted);
     for (final rawLine in withoutCode.split(RegExp(r'\r?\n'))) {
       if (RegExp(r'^\s*#{1,6}\s+').hasMatch(rawLine)) continue;
       final line = _stripMarkdown(rawLine);
@@ -58,8 +64,20 @@ abstract final class NotificationReplyExcerpt {
       (match) => match.group(1)!,
     );
     line = line.replaceAllMapped(
-      RegExp(r'(\*\*|__|\*|_|~~)(.*?)\1'),
+      RegExp(r'(\*\*|~~)(.*?)\1'),
       (match) => match.group(2)!,
+    );
+    line = line.replaceAllMapped(
+      RegExp(r'(?<![\w])__(.+?)__(?![\w])'),
+      (match) => match.group(1)!,
+    );
+    line = line.replaceAllMapped(
+      RegExp(r'(?<![\w])_(.+?)_(?![\w])'),
+      (match) => match.group(1)!,
+    );
+    line = line.replaceAllMapped(
+      RegExp(r'\*(.+?)\*'),
+      (match) => match.group(1)!,
     );
     line = line.replaceAllMapped(
       RegExp(r'\[([^\]]+)\]\([^)]*\)'),

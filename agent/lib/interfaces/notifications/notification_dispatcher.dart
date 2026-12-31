@@ -675,10 +675,16 @@ class NotificationDispatcher {
   NotificationDeliveryPlan _planFor(NotificationOrigin? origin) {
     final lastUsed = _lastUsedDeviceId;
     if (lastUsed != null) return _policy.planForLastUsed(lastUsed);
-    if (_profiles.supportsNotificationPolicy(origin?.clientInstanceId)) {
-      return _policy.planWithoutLastUsed();
+    final originId = origin?.clientInstanceId;
+    final profile = _profiles.profileFor(originId);
+    if (profile != null && !profile.notificationPolicy) {
+      // Only an origin known to be an older Client keeps origin-first
+      // delivery. A modern Client that has not reported last-used yet (for
+      // example a cloud Client right after an Agent restart) and an unknown
+      // origin both fan out immediately so no device is left unalerted.
+      return _policy.plan(origin);
     }
-    return _policy.plan(origin);
+    return _policy.planWithoutLastUsed();
   }
 
   void _dispatchFirst(

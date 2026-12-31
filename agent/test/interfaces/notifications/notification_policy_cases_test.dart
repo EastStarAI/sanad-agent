@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 
 const _desktop = '11111111-1111-4111-8111-111111111111';
 const _phone = '22222222-2222-4222-8222-222222222222';
+const _cloudUnknown = '33333333-3333-4333-8333-333333333333';
 
 final class _Timer implements NotificationTimer {
   _Timer(this.delay, this.onFire);
@@ -579,6 +580,23 @@ void main() {
       expect(body, 'I fixed the build and tests now pass.');
     });
 
+    test('a secret containing a period is redacted before the sentence is cut', () {
+      final reply = 'The config reports "password":"hunter2. shadow" for the user.';
+      final excerpt = NotificationReplyExcerpt.firstSentence(reply);
+
+      expect(excerpt, isNot(contains('hunter2')));
+      expect(excerpt, isNot(contains('shadow')));
+    });
+
+    test('inline emphasis leaves identifiers with underscores unchanged', () {
+      expect(
+        NotificationReplyExcerpt.firstSentence(
+          'Check foo_bar_baz and __bold__ words.',
+        ),
+        'Check foo_bar_baz and bold words.',
+      );
+    });
+
     test('a code-only reply falls back to the existing fixed body', () {
       expect(NotificationReplyExcerpt.firstSentence('```dart\nvoid main() {}\n```'), '');
 
@@ -628,6 +646,23 @@ void main() {
     test('a modern client with no device used report notifies all immediately', () {
       final h = _Harness();
       h.dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+
+      expect(h.steps, ['immediate']);
+      expect(h.targets, ['account']);
+      expect(h.timers.started, isEmpty);
+    });
+
+    test('an unregistered cloud origin notifies every device at once', () {
+      final h = _Harness(attached: {_desktop, _phone, _cloudUnknown});
+      const cloudOrigin = OriginContext(
+        platformFamily: PlatformFamily.sanadClient,
+        transport: PlatformTransport.cloud,
+        platformId: 'cloud',
+        sessionId: 'session-1',
+        clientInstanceId: _cloudUnknown,
+      );
+
+      h.dispatcher.onResultCreated(result: _result(), origin: cloudOrigin);
 
       expect(h.steps, ['immediate']);
       expect(h.targets, ['account']);
