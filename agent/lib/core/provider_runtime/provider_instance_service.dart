@@ -531,6 +531,10 @@ class ProviderInstanceService {
     if (baseUrl == null) return null;
     final trimmed = baseUrl.trim();
     if (trimmed.isEmpty) return null;
+    // Every caller of this helper is writing the address (create or
+    // metadata update), so embedded credentials are refused here. Stored
+    // legacy addresses never pass through on a read path.
+    ProviderEndpointResolver.assertWritableBaseUrl(trimmed);
     return ProviderEndpointResolver.parseHttpBaseUrl(trimmed).toString();
   }
 }

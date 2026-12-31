@@ -11,6 +11,7 @@ import '../../core/models/message.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/tool_call.dart';
 import '../../capabilities/models/tool_schema.dart';
+import '../../core/provider_runtime/credential_redirect_client.dart';
 import '../../core/provider_runtime/provider_instance_repository.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../core/provider_thinking/ollama_thinking_probe.dart';
@@ -47,7 +48,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
     setLastModelsException(null);
     try {
       final url = Uri.parse('${super.baseUrl}/api/tags');
-      final response = await (client ?? http.Client()).get(url);
+      final response = await CredentialRedirectClient.wrap(client ?? http.Client()).get(url);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final modelsList = data['models'] as List?;
@@ -150,7 +151,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
   Future<Map<String, Object?>> _probeModelMetadata(String modelName) async {
     try {
       final url = Uri.parse('${super.baseUrl}/api/show');
-      final response = await (client ?? http.Client()).post(
+      final response = await CredentialRedirectClient.wrap(client ?? http.Client()).post(
         url,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'name': modelName}),
@@ -214,7 +215,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
     // 2. Probe Ollama live via /api/show to read the exact GGUF context_length
     try {
       final url = Uri.parse('${super.baseUrl}/api/show');
-      final response = await (client ?? http.Client()).post(
+      final response = await CredentialRedirectClient.wrap(client ?? http.Client()).post(
         url,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'name': resolvedModel}),

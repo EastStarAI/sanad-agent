@@ -30,6 +30,7 @@ class ProviderRegistry {
       supportsModelFetch: true,
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.apiKey],
+      place: null,
     ),
     // opencode-go
     ProviderProfile(
@@ -292,6 +293,7 @@ class ProviderRegistry {
       supportsModelFetch: true,
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.apiKey],
+      place: ProviderPlace.local,
     ),
     // lm-studio
     ProviderProfile(
@@ -310,6 +312,7 @@ class ProviderRegistry {
       supportsModelFetch: true,
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.apiKey],
+      place: ProviderPlace.local,
     ),
     // llama.cpp
     ProviderProfile(
@@ -328,6 +331,7 @@ class ProviderRegistry {
       supportsModelFetch: true,
       apiKeyRequirement: ApiKeyRequirement.optional,
       authMethods: [ProviderAuthMethod.apiKey],
+      place: ProviderPlace.local,
     ),
     // xai
     ProviderProfile(

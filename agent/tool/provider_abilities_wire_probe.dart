@@ -175,9 +175,77 @@ void main() async {
       ),
     );
 
+    // Plan 746c: the real commands accept per-ability state on create/update
+    // and refuse an unexecutable declaration before writing anything.
+    final createAbilities = _payloadOf(
+      await handler.buildInstanceCreateEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.providerInstanceCreate,
+          payload: {
+            'request_id': 'probe-create-abilities',
+            'template_id': 'groq',
+            'display_name': 'Groq Probe',
+            'auth_method': 'api_key',
+            'abilities': [
+              {'ability': 'chat', 'enabled': true},
+            ],
+          },
+        ),
+      ),
+    );
+    final createAbilitiesId =
+        (createAbilities['instance'] as Map)['id'] as String;
+    final updateAbilities = _payloadOf(
+      await handler.buildInstanceUpdateEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.providerInstanceUpdate,
+          payload: {
+            'request_id': 'probe-update-abilities',
+            'provider_instance_id': createAbilitiesId,
+            'abilities': [
+              {'ability': 'chat', 'enabled': false},
+            ],
+          },
+        ),
+      ),
+    );
+    final createUnexecutable = _payloadOf(
+      await handler.buildInstanceCreateEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.providerInstanceCreate,
+          payload: {
+            'request_id': 'probe-create-unexecutable',
+            'template_id': 'groq',
+            'display_name': 'Groq Refused',
+            'auth_method': 'api_key',
+            'abilities': [
+              {'ability': 'transcription', 'enabled': true},
+            ],
+          },
+        ),
+      ),
+    );
+    final olderClientCreate = _payloadOf(
+      await handler.buildInstanceCreateEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.providerInstanceCreate,
+          payload: {
+            'request_id': 'probe-create-older-client',
+            'template_id': 'openai',
+            'display_name': 'OpenAI Legacy Probe',
+            'auth_method': 'api_key',
+          },
+        ),
+      ),
+    );
+
     stdout.write(
       jsonEncode({
         'templates': templates,
+        'create_with_abilities': createAbilities['instance'],
+        'update_with_abilities': updateAbilities['instance'],
+        'create_unexecutable_error_code': createUnexecutable['error_code'],
+        'older_client_create': olderClientCreate['instance'],
         'instance_chat_on': onProjection,
         'instance_chat_off': offProjection,
         'legacy_instance_without_abilities': legacyProjection,

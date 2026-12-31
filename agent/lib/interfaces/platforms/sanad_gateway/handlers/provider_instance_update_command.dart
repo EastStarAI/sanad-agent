@@ -1,3 +1,5 @@
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_endpoint_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
@@ -22,10 +24,15 @@ class ProviderInstanceUpdateCommand {
     required this.bridge,
     required this.projectInstance,
     required this.invalidateRuntimeCache,
+    this.abilities,
   });
 
   final ProviderInstanceService instanceService;
   final ProviderCredentialService credentialService;
+
+  /// Plan 746c: optional declared-ability payload applied with the metadata
+  /// edit. Null keeps the older update behaviour for direct callers.
+  final ProviderAbilityService? abilities;
   final SanadProtocolBridge bridge;
   final Map<String, dynamic> Function(
     ProviderInstance instance, {
@@ -49,6 +56,32 @@ class ProviderInstanceUpdateCommand {
       throw StateError('Instance not found: $instanceId');
     }
 
+    // Plan 746c: validate the optional declared abilities before any write,
+    // so a refused payload leaves metadata, credential, and abilities intact.
+    final List<MapEntry<ProviderAbility, bool>> abilityStates;
+    final abilityService = abilities;
+    if (abilityService != null) {
+      try {
+        abilityStates = abilityService.validateDeclaredAbilityStates(
+          templateId: current.templateId,
+          raw: event.payload['abilities'],
+        );
+      } on ProviderAbilityException catch (e) {
+        return bridge.buildAgentEventEnvelope(
+          CanonicalEvent(
+            type: CanonicalEventTypes.providerInstanceUpdated,
+            payload: {
+              'request_id': requestId,
+              'error_code': e.code,
+              'error': e.message,
+            },
+          ),
+        );
+      }
+    } else {
+      abilityStates = const [];
+    }
+
     // Validate the whole command before anything is written: credential
     // action shape, base URL parse, rename uniqueness, and metadata rules.
     // A failure here leaves address, key, and revisions exactly as they were.
@@ -66,6 +99,13 @@ class ProviderInstanceUpdateCommand {
       throw ArgumentError('replace requires a non-empty API key.');
     }
     final removesKey = credentialAction == CredentialAction.remove;
+    // A supplied address is about to be persisted below (alone or with its
+    // replacement key), so embedded credentials are refused at this write
+    // boundary before anything is snapshotted or written. This mirrors the
+    // create/metadata guards in ProviderInstanceService._normalizeBaseUrl.
+    if (baseUrl != null && baseUrl.trim().isNotEmpty) {
+      ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
+    }
     final newBaseUri = baseUrl == null
         ? null
         : ProviderEndpointResolver.parseHttpBaseUrl(baseUrl);
@@ -154,6 +194,13 @@ class ProviderInstanceUpdateCommand {
           requestsPerMinute: requestsPerMinute,
           allowAutoFailover: allowAutoFailover,
         );
+      }
+      if (abilityService != null && abilityStates.isNotEmpty) {
+        abilityService.applyDeclaredAbilityStates(
+          instance: instanceService.findById(instanceId)!,
+          states: abilityStates,
+        );
+        current = instanceService.findById(instanceId)!;
       }
     } catch (_) {
       try {

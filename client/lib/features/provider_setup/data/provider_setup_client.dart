@@ -68,6 +68,7 @@ abstract class ProviderSetupClient {
     int? requestsPerMinute,
     bool? allowAutoFailover,
     bool isDefault = false,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   });
 
@@ -79,6 +80,7 @@ abstract class ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   });
 

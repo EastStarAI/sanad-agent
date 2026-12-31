@@ -155,5 +155,32 @@ void main() {
       expect(map['account_label'], equals('user@example.com'));
       expect(map['account_name'], equals('User Name'));
     });
+
+    test('toMap without account details drops label, name and key hint', () {
+      final record = SecretRecord(
+        instanceId: 'inst-6',
+        authMethod: ProviderAuthMethod.deviceCode,
+        accessToken: 'oauth-fixture-token',
+        apiKey: 'plain words only',
+        accountLabel: 'owner@example.com',
+        accountName: 'Fixture Owner',
+      );
+
+      final map = SecretSummary.fromRecord(
+        record,
+        'inst-6',
+      ).toMap(includeAccountDetails: false);
+
+      expect(map.containsKey('account_label'), isFalse);
+      expect(map.containsKey('account_name'), isFalse);
+      expect(map.containsKey('masked_key_hint'), isFalse);
+      expect(map['configured'], isTrue);
+      expect(map['auth_method'], ProviderAuthMethod.deviceCode);
+      expect(map['status'], isNotNull);
+      final encoded = map.toString();
+      expect(encoded, isNot(contains('owner@example.com')));
+      expect(encoded, isNot(contains('Fixture Owner')));
+      expect(encoded, isNot(contains('plain words only')));
+    });
   });
 }

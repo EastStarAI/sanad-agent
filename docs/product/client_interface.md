@@ -473,24 +473,45 @@ unavailable shows **Not ready** with the Agent's own reason and no control,
 while other unexecutable rows say **Not ready**; chosen rows show their model
 and, only for **Local server** or **Inside Sanad**, a place badge (cloud rows
 show no place label), and a task with no assignment says **Not chosen yet**.
-Change/Choose opens today's provider surface for chat and today's dictation
-model sheet for transcription (and for the built-in Sanad row's **Models**
-action). The web search row states today's DuckDuckGo or Serper readiness
-without exposing a key, and Change opens Device Overview scrolled to the Web
-Search card where its controls sit. **Providers** lists the built-in Sanad row
+Change/Choose opens that task's dedicated change sheet (chat, transcription,
+or web search), and the built-in Sanad row's **Models** action opens the
+Sanad models page. **Providers** lists the built-in Sanad row
 first (installed-model count, transcription chip, not removable) then stored
 instances in repository order with a **Local server** place badge when local
 (cloud entries show no place label), connection state, ability chips, and
 **Manage** opens the provider manage page for that instance: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here); the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
-opens the existing provider picker even when instances exist. On phone width
-each task and provider row stacks its content above wrapped badges and actions
-by its own available width, and the Providers header stacks its Add action.
+opens the three-step Add provider surface even when instances exist: a bottom
+sheet on phone and a small centered window on desktop. Step 1 searches and
+filters templates by ability, grouped into account/key, local server, and
+another OpenAI- or Anthropic-compatible address; rows mark accounts already
+added and allow another account for the same provider. Step 2 shows only what
+the provider needs — API key with show/hide and a where-to-find link only for a
+provider with a documented key page, sign-in code with copy and waiting state,
+local server address with optional key, or address, connection method, and
+optional key. Step 3 shows the chat model and one Use row per executable task
+it serves (today chat only; a declared but unexecutable ability has no row).
+The default is never set at create, not even on an empty chat slot: a pressed
+Use changes only that task and commits the provider (closing afterwards keeps
+it), while Done changes no task unless the chat slot is empty on the target
+device at that moment, in which case Done assigns it. Back, X, or choosing
+another provider ends the attempt first, so a late answer never changes a
+newer attempt; a failed removal of the incomplete provider shows a localized
+line and keeps the entry. Refused keys, expired codes,
+and a missing model list keep what was typed and offer recovery (retry, New
+code, reload, or type the model name), and closing before Done leaves no
+provisional instance, default, or secret. On phone width each task and
+provider row stacks its content above wrapped badges and actions by its own
+available width, and the Providers header stacks its Add action.
 Filter chips (All, Chat, Transcription, Speech, Search, Images) narrow the
 list by enabled declared ability without writing anything. The provider
 auto-failover switch stays below the list. Opening the page only reads, and
 against an older Agent answer it renders the chat-only fallback from the old
 instance list instead of an empty catalog. All copy is localized in English
-and Arabic with RTL checked.
+and Arabic with RTL checked. In Add provider, navigation icons follow reading
+order and the external-link icon keeps its up-right direction. Solid actions
+use the Models and Providers button color with white labels and icons. Use is
+outlined. The template names ChatGPT, Ollama, LM Studio and llama.cpp are
+shortened here without changing template identifiers or user-entered names.
 
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do

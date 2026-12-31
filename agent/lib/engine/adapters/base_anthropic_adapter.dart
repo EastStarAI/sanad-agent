@@ -33,6 +33,7 @@ import 'chat_reasoning_replay_policy.dart';
 import 'provider_history_projection_exception.dart';
 import 'user_attachment_wire_discloser.dart';
 import '../llm_request_dumper.dart';
+import '../../core/provider_runtime/credential_redirect_client.dart';
 import '../../core/provider_runtime/provider_endpoint_resolver.dart';
 
 class BaseAnthropicAdapter
@@ -113,7 +114,9 @@ class BaseAnthropicAdapter
     }
     for (final headers in _modelFetchHeaderCandidates()) {
       try {
-        final response = await (client ?? http.Client()).get(
+        final response = await CredentialRedirectClient.wrap(
+          client ?? http.Client(),
+        ).get(
           modelsEndpoint,
           headers: headers,
         );
