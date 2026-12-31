@@ -776,89 +776,95 @@ void main() {
     },
   );
 
-  test(
-    'a restored scheduled wake that stopped mid-tool repairs the unpaired '
-    'tool call instead of executing it again',
-    () async {
-      const sessionId = 's-1099-wake-midtool';
-      const turnRequestId = 'req-wake-midtool';
-      const wakeRequestId = 'background-wake:task-wake-midtool';
-      const runId = 'run-wake-midtool';
-      await createSession(sessionId);
-      sessions.saveSessionHistory(sessionId, [
-        Message(
-          role: MessageRole.user,
-          content: 'summarize the file',
-          metadata: const {'request_id': turnRequestId},
-        ),
-        Message(
-          role: MessageRole.user,
-          content: 'background result ready',
-          metadata: const {'message_id': 'background:task-wake-midtool'},
-        ),
-        Message(
-          role: MessageRole.assistant,
-          toolCalls: [
-            ToolCall(
-              id: 'call-wake-midtool',
-              name: 'shell_execute',
-              arguments: const {'command': 'echo should-not-run-twice'},
-            ),
-          ],
-        ),
-      ]);
-      seedWorkItem(
-        workItemId: 'work-wake-midtool',
-        sessionId: sessionId,
-        requestId: wakeRequestId,
-        sequence: 0,
-        workState: SessionWorkState.resuming,
-        payload: {
-          'message': '',
-          'eventMetadata': const <String, dynamic>{
-            'command': 'think',
-            'payload': <String, dynamic>{},
+  for (final (toolName, expectedResult) in const [
+    ('shell_execute', 'interrupted before completion'),
+    ('generate_image', 'unknown, may have been generated'),
+  ]) {
+    test(
+      'a restored scheduled wake repairs an interrupted $toolName without replay',
+      () async {
+        const sessionId = 's-1099-wake-midtool';
+        const turnRequestId = 'req-wake-midtool';
+        const wakeRequestId = 'background-wake:task-wake-midtool';
+        const runId = 'run-wake-midtool';
+        await createSession(sessionId);
+        sessions.saveSessionHistory(sessionId, [
+          Message(
+            role: MessageRole.user,
+            content: 'summarize the file',
+            metadata: const {'request_id': turnRequestId},
+          ),
+          Message(
+            role: MessageRole.user,
+            content: 'background result ready',
+            metadata: const {'message_id': 'background:task-wake-midtool'},
+          ),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: 'call-wake-midtool',
+                name: toolName,
+                arguments: toolName == 'generate_image'
+                    ? const {'prompt': 'A red circle'}
+                    : const {'command': 'echo should-not-run-twice'},
+              ),
+            ],
+          ),
+        ]);
+        seedWorkItem(
+          workItemId: 'work-wake-midtool',
+          sessionId: sessionId,
+          requestId: wakeRequestId,
+          sequence: 0,
+          workState: SessionWorkState.resuming,
+          payload: {
+            'message': '',
+            'eventMetadata': const <String, dynamic>{
+              'command': 'think',
+              'payload': <String, dynamic>{},
+            },
+            'runId': runId,
+            'machine_continuation': true,
+            workNotificationAttributionMetadataKey: const {
+              'origin': 'scheduled',
+              'schedule_id': 'sched-midtool',
+              'schedule_run_id': 'sched-run-midtool',
+            },
           },
-          'runId': runId,
-          'machine_continuation': true,
-          workNotificationAttributionMetadataKey: const {
-            'origin': 'scheduled',
-            'schedule_id': 'sched-midtool',
-            'schedule_run_id': 'sched-run-midtool',
+          continuationMetadata: {
+            'owner_run_id': runId,
+            'owner_generation': 1,
+            'checkpoint_kind': AgentRunner.checkpointKindInitialModelRequest,
+            'resume_history_length': 2,
+            'currentTurnStartIndex': 1,
+            'currently_executing_tools': const ['call-wake-midtool'],
+            'tool_replay_safety': const {'call-wake-midtool': false},
           },
-        },
-        continuationMetadata: {
-          'owner_run_id': runId,
-          'owner_generation': 1,
-          'checkpoint_kind': AgentRunner.checkpointKindInitialModelRequest,
-          'resume_history_length': 2,
-          'currentTurnStartIndex': 1,
-          'currently_executing_tools': const ['call-wake-midtool'],
-          'tool_replay_safety': const {'call-wake-midtool': false},
-        },
-      );
+        );
 
-      await orchestrator.restorePersistedState();
+        await orchestrator.restorePersistedState();
 
-      await waitUntil(
-        () => terminalFor(runId) != null,
-        reason: 'the restored wake must finish',
-      );
-      expect(adapter.calls, 1);
-      expect(terminalFor(runId)!.message.metadata?['error_code'], isNull);
-      expect(
-        adapter.historyTexts.first,
-        contains('interrupted before completion'),
-        reason:
-            'the unpaired tool call gets the same unknown-outcome repair as '
-            'a normal resumed turn, so nothing runs twice',
-      );
-      expect(
-        runtime.workItems.findByRequestId(sessionId, wakeRequestId)?.state,
-        SessionWorkState.completed,
-      );
-    },
-  );
+        await waitUntil(
+          () => terminalFor(runId) != null,
+          reason: 'the restored wake must finish',
+        );
+        expect(adapter.calls, 1);
+        expect(terminalFor(runId)!.message.metadata?['error_code'], isNull);
+        expect(
+          adapter.historyTexts.first,
+          contains(expectedResult),
+          reason:
+              'the unpaired tool call gets the same unknown-outcome repair as '
+              'a normal resumed turn, so nothing runs twice',
+        );
+        expect(
+          runtime.workItems.findByRequestId(sessionId, wakeRequestId)?.state,
+          SessionWorkState.completed,
+        );
+      },
+    );
+  }
 
   test('CronScheduler startup keeps a scheduled run open while its wake work '
       'item is active', () async {

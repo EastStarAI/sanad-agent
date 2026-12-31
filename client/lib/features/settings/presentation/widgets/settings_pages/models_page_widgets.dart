@@ -278,7 +278,7 @@ _TaskVisual? _taskVisual(
     case 'search':
       final providerName = switch (task.searchProvider) {
         'ddg' => l10n.deviceSearchDuckDuckGo,
-        'serper' => l10n.deviceSearchSerper,
+        'serper' => task.providerName ?? l10n.deviceSearchSerper,
         _ => null,
       };
       if (task.isChosen && task.executable && providerName != null) {

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../../../core/models/tool_execution_result.dart';
 import '../workspace_path_resolver.dart';
+import 'local_file_link.dart';
 import 'workspace_tools_utils.dart';
 import 'project_env_redactor.dart';
 
@@ -264,9 +265,13 @@ class SearchGrepHandler {
         pathArgument.trim() == '.') {
       return workspaceRoot;
     }
+    final plainPath = plainToolPath(pathArgument);
+    if (plainPath == null) {
+      throw const FormatException('search_grep accepts local file paths only.');
+    }
     return _pathResolver.resolveExistingPath(
       workspaceRoot: workspaceRoot,
-      inputPath: pathArgument,
+      inputPath: plainPath,
       authorizedExternalRoot: authorizedExternalRoot,
     );
   }

@@ -21,14 +21,13 @@ class SpokenSentence {
 
 List<SpokenSentence> cutBlockText(int blockIndex, BlockSpokenText block) {
   final text = block.text;
-  final skipped = _mergeRanges(<SpokenRange>[
-    ...block.skipped,
-    ..._bracketRanges(text, block.units, block.skipped),
-  ]);
+  final marked = _mergeRanges(block.skipped);
+  final skipped = _mergeRanges([...marked, ..._bracketRanges(text, block.units, marked)]);
   final sentences = <SpokenSentence>[];
   bool digitBetween(int i) =>
       i > 0 && i + 1 < text.length && _digitPattern.hasMatch(text[i - 1]) && _digitPattern.hasMatch(text[i + 1]);
 
+  var speechSkip = 0;
   void emitRange(int pos, int b) {
     while (pos < b) {
       while (pos < b && _spaces.contains(text[pos])) {
@@ -56,22 +55,36 @@ List<SpokenSentence> cutBlockText(int blockIndex, BlockSpokenText block) {
           if (rest > end + 1 && b - rest <= 250) end = b;
         }
       }
-      var s = pos, e2 = end;
+      final s = pos;
+      var e2 = end;
       while (e2 > s && _spaces.contains(text[e2 - 1])) {
         e2--;
       }
       if (s < e2) {
-        final spoken = _spokenText(text, skipped, s, e2);
+        while (speechSkip < skipped.length && skipped[speechSkip].end <= s) {
+          speechSkip++;
+        }
+        final spoken = _spokenText(text, skipped, speechSkip, s, e2);
         if (_letterOrDigitPattern.hasMatch(spoken)) sentences.add(SpokenSentence(blockIndex, s, e2, spoken, false));
       }
       pos = end;
     }
   }
 
+  var boundarySkip = 0;
   for (final unit in block.units) {
     var pos = unit.start, i = unit.start;
     while (i < unit.end) {
-      final end = _terminatorEnd(text, i, unit.end);
+      while (boundarySkip < skipped.length && skipped[boundarySkip].end <= i) {
+        boundarySkip++;
+      }
+      final next = boundarySkip < skipped.length ? skipped[boundarySkip] : null;
+      if (next != null && next.start <= i) {
+        i = next.end;
+        continue;
+      }
+      final limit = next != null && next.start < unit.end ? next.start : unit.end;
+      final end = _terminatorEnd(text, i, limit);
       if (end != null) {
         emitRange(pos, end);
         pos = end;
@@ -88,7 +101,7 @@ List<SpokenSentence> cutBlockText(int blockIndex, BlockSpokenText block) {
   return sentences;
 }
 
-String _spokenText(String text, List<SpokenRange> skipped, int s, int e) {
+String _spokenText(String text, List<SpokenRange> skipped, int index, int s, int e) {
   // One space where a removal fell between words.
   final buf = StringBuffer();
   var lastChar = '';
@@ -101,14 +114,13 @@ String _spokenText(String text, List<SpokenRange> skipped, int s, int e) {
     lastChar = part[part.length - 1];
   }
 
-  for (final r in skipped) {
-    if (r.end <= s) continue;
-    if (r.start >= e) break;
+  for (var i = index; i < skipped.length && skipped[i].start < e; i++) {
+    final r = skipped[i];
     addPart(text.substring(s, r.start < s ? s : r.start));
     s = r.end < e ? r.end : e;
   }
   addPart(text.substring(s, e));
-  return buf.toString().replaceAll(_spaceRun, ' ').replaceAll(_tightRun, r'$1').trim();
+  return buf.toString().replaceAll(_spaceRun, ' ').replaceAllMapped(_tightRun, (m) => m[1]!).trim();
 }
 
 List<SpokenRange> _bracketRanges(String text, List<SpokenUnitRange> units, List<SpokenRange> merged) {
@@ -120,7 +132,11 @@ List<SpokenRange> _bracketRanges(String text, List<SpokenUnitRange> units, List<
       while (ri < merged.length && merged[ri].end <= i) {
         ri++;
       }
-      final skippedHere = ri < merged.length && merged[ri].start <= i;
+      if (ri < merged.length && merged[ri].start <= i) {
+        if (hasSkip.isNotEmpty) hasSkip[hasSkip.length - 1] = true;
+        i = merged[ri].end - 1;
+        continue;
+      }
       final ch = text[i];
       if ('([{'.contains(ch)) {
         pos.add(i);
@@ -141,14 +157,7 @@ List<SpokenRange> _bracketRanges(String text, List<SpokenUnitRange> units, List<
         continue;
       }
       if (pos.isEmpty) continue;
-      if (skippedHere) {
-        hasSkip[hasSkip.length - 1] = true;
-      } else {
-        final cu = ch.codeUnitAt(0);
-        if (cu >= 0x80 ? _letterPattern.hasMatch(ch) : (cu >= 0x41 && cu <= 0x5A) || (cu >= 0x61 && cu <= 0x7A)) {
-          letters[letters.length - 1]++;
-        }
-      }
+      if (_letterOrDigitPattern.hasMatch(ch)) letters[letters.length - 1]++;
     }
   }
   return ranges;

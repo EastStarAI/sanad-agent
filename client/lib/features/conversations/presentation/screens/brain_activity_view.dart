@@ -18,6 +18,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/agent_e
 import 'package:sanad_client/features/conversations/presentation/widgets/completion_paint_observer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/turn_replay_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
@@ -1159,7 +1160,12 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
             }
             _applyPendingRequests(pendingRequestsFor(state, widget.sessionId));
           },
-          child: Stack(
+          child: ConversationImageCatalogHost(
+            events: _messages,
+            sessionId: widget.sessionId,
+            viewImageMediaLoader: widget.viewImageMediaLoader,
+            userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
+            child: Stack(
             children: [
               Positioned.fill(
                 child: !_hasMeasuredComposer || _timelineItems.isEmpty
@@ -1269,6 +1275,7 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),

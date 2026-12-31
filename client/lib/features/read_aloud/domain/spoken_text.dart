@@ -16,6 +16,7 @@ BlockSpokenText spokenTextOfBlock(List<md.Node> ast) {
   final stack = <void Function()>[];
   SpokenUnitKind? openKind;
   var openStart = 0;
+  var tableJoin = ', ';
 
   void setUnit(SpokenUnitKind? kind) {
     if (openKind != null) units.add((kind: openKind!, start: openStart, end: buf.length));
@@ -23,12 +24,12 @@ BlockSpokenText spokenTextOfBlock(List<md.Node> ast) {
     openStart = buf.length;
   }
 
-  void appendTracked(String seg, bool markSkipped) {
-    buf.write(seg);
-    if (markSkipped) skipped.add((start: buf.length - seg.length, end: buf.length));
-  }
-
   void appendText(String raw, bool markSkipped) {
+    if (markSkipped) {
+      if (raw.isNotEmpty) skipped.add((start: buf.length, end: buf.length + raw.length));
+      buf.write(raw);
+      return;
+    }
     var i = 0;
     while (i < raw.length) {
       final space = ' \t\n\r\u00A0'.contains(raw[i]);
@@ -37,29 +38,24 @@ BlockSpokenText spokenTextOfBlock(List<md.Node> ast) {
         j++;
       }
       if (space) {
-        appendTracked(raw.substring(i, j), markSkipped);
+        buf.write(raw.substring(i, j));
         i = j;
         continue;
       }
       final token = raw.substring(i, j);
-      if (markSkipped) {
-        appendTracked(token, true);
+      final tokenStart = buf.length;
+      buf.write(token);
+      var cs = 0, ce = token.length;
+      while (cs < ce && '([{<"\'«“‘#*_~'.contains(token[cs])) {
+        cs++;
+      }
+      while (ce > cs && '.,;:!?؟،؛)]}>"\'”’*_~…'.contains(token[ce - 1])) {
+        ce--;
+      }
+      if (cs < ce && _isDroppedAddressOrPath(token.substring(cs, ce))) {
+        skipped.add((start: tokenStart + cs, end: tokenStart + ce));
       } else {
-        appendTracked(token, false);
-        var cs = 0;
-        while (cs < token.length && '([{<"\'`«“‘#*_~'.contains(String.fromCharCode(token.codeUnitAt(cs)))) {
-          cs++;
-        }
-        var ce = token.length;
-        while (ce > cs && '.,;:!?)]}>"\'”’*_~…'.contains(String.fromCharCode(token.codeUnitAt(ce - 1)))) {
-          ce--;
-        }
-        final tokenStart = buf.length - token.length;
-        if (cs < ce && _isDroppedAddressOrPath(token.substring(cs, ce))) {
-          skipped.add((start: tokenStart + cs, end: tokenStart + ce));
-        } else {
-          _markEmoji(token, tokenStart, skipped);
-        }
+        _markEmoji(token, tokenStart, skipped);
       }
       i = j;
     }
@@ -87,12 +83,14 @@ BlockSpokenText spokenTextOfBlock(List<md.Node> ast) {
         (node.attributes['class'] ?? '').contains('footnote');
     if (tag == 'br' && !forcedSkip) buf.write(' ');
     if (!forcedSkip) {
-      if (tag == 'th' && inHead && openKind == SpokenUnitKind.tableHeader) {
-        final soFar = buf.toString().substring(openStart);
-        if (soFar.trim().isNotEmpty) buf.write(_arabicPattern.hasMatch(soFar) ? '، ' : ', ');
+      if (tag == 'th' && inHead && openKind == SpokenUnitKind.tableHeader && buf.length > openStart) {
+        buf.write(tableJoin);
       }
       final enter = enterKind(tag, inHead);
       if (enter != null) {
+        if (enter == SpokenUnitKind.tableHeader) {
+          tableJoin = _arabicPattern.hasMatch(node.textContent) ? '، ' : ', ';
+        }
         setUnit(enter);
         stack.add(() => setUnit(null));
       }
@@ -127,12 +125,7 @@ String _cleanRaw(String raw) {
     var p = i + 1;
     if (p < raw.length && raw.codeUnitAt(p) == 0x2F) p++;
     final cu = p < raw.length ? raw.codeUnitAt(p) : 0;
-    if (p >= raw.length ||
-        !((cu >= 0x30 && cu <= 0x39) ||
-            (cu >= 0x41 && cu <= 0x5A) ||
-            (cu >= 0x61 && cu <= 0x7A) ||
-            cu == 0x21 ||
-            cu == 0x3F)) {
+    if (!((cu >= 0x41 && cu <= 0x5A) || (cu >= 0x61 && cu <= 0x7A) || cu == 0x21 || cu == 0x3F)) {
       buf.write('<');
       i++;
       continue;
@@ -160,7 +153,9 @@ void _markEmoji(String token, int tokenStart, List<SpokenRange> skipped) {
 }
 
 final RegExp _pictographPattern = RegExp(
-  r'[\p{Extended_Pictographic}\u200D\u20E3\u2190-\u21FF\uFE00-\uFE0F]+',
+  // The Dart runtime supports this Unicode property; the analyzer does not recognize it.
+  // ignore: valid_regexps
+  r'[\p{Extended_Pictographic}\u200D\u20E3\u2190-\u21FF\uFE00-\uFE0F\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}]+',
   unicode: true,
 );
 final RegExp _letterOrDigitPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);

@@ -70,8 +70,9 @@ border in the string, so nothing splits there.
 The highlight reuses this one helper (`spokenTextOfBlock`), so the offsets
 it paints are the offsets produced here, never a second counting of its own.
 
-Traversal is iterative and every scan is linear (trailing punctuation and
-tag-like runs are each scanned once from the end). Pathological trees — a
+Block traversal is iterative. Trailing punctuation and tag-like runs are
+scanned without backtracking; the cutter sorts and merges the skip ranges
+and walks them forward. Pathological trees — a
 text node of repeated `()` pairs, one 200k-character token, 200k spaces, a
 199999-period run, or `<b ` repeats with or without a closer — finish in
 well under a second and never throw.
@@ -83,8 +84,8 @@ header row of a table (cells joined by `،` for Arabic headers, `,` otherwise).
 Not read: code blocks and inline code, addresses and file paths, emoji and
 other pictographs (a whole keycap sequence goes; ordinary digits stay),
 formatting marks, table body rows, images, raw HTML, and horizontal rules.
-A sentence left without a letter or a digit is dropped, and removals leave
-no double spaces. Underscores inside a word stay (`snake_case_names` is
+Punctuation inside a skipped range does not end a sentence. A sentence left
+without a letter or a digit is dropped, and removals leave no double spaces. Underscores inside a word stay (`snake_case_names` is
 read as written); a bracket pair is skipped only when a skipped range lies
 inside it and at most five letters remain, so `(not)` and other short
 qualifiers stay while `(with \`x\`)` or `(https://example.com)` disappear

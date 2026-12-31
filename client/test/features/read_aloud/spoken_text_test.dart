@@ -255,6 +255,25 @@ void main() {
       expect(_texts(_sentencesOf('Press 1️⃣ or 42 now.\n')), ['Press or 42 now.']);
     });
 
+    test('only punctuation outside skipped text ends a sentence', () {
+      const source = 'Run `npm test!` now. See https://example.com/?q=test for details. '
+          'Read (with `a!`) before continuing. Great emoji 🎉!';
+      expect(_texts(_sentencesOf(source)), [
+        'Run now.', 'See for details.', 'Read before continuing.', 'Great emoji!',
+      ]);
+    });
+
+    test('all joins in a mixed Arabic header use the Arabic comma', () {
+      final source = '| Account | ${_ar(_arabicName)} | Total |\n| --- | --- | --- |\n| a | b | c |';
+      expect(_texts(_sentencesOf(source)), ['Account، ${_ar(_arabicName)}، Total']);
+    });
+
+    test('comparisons survive HTML filtering and flag emoji are silent', () {
+      expect(_texts(_sentencesOf('If x<3 and y>0, stop. Flag 🇪🇬 shown.')), [
+        'If x<3 and y>0, stop.', 'Flag shown.',
+      ]);
+    });
+
     test('raw HTML blocks and inline tags are not read', () {
       const source = '<div>hidden words</div>\n\nVisible <b>bold</b> words.\n';
       expect(_texts(_sentencesOf(source)), ['Visible bold words.']);

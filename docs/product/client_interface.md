@@ -330,12 +330,24 @@ temporary failure reads that the image could not be loaded right now and offers
 `Retry`, and any other failure keeps the neutral `Image unavailable` state with
 no action. An attached image follows the same three states.
 
-When several images sit together (a gallery of consecutive View Image or
-screenshot results, or the images attached to one message), the lightbox shows
-previous/next arrows and a `2 / 5` counter. It stops at the first and last
-image rather than wrapping. Arrows follow reading direction, so in Arabic the
-next image is on the left, and the keyboard Left/Right arrows move toward the
-arrow on that side. A single image shows no arrows. A Download button saves the
+Activating any picture in a conversation — a `view_image` or screenshot result,
+or an image attached to a message — opens the viewer over the whole window on
+the app's glass background, with the picture fitted to the screen and its
+controls inside the safe area. The viewer walks every picture the conversation
+holds, in conversation order, so it reaches pictures farther along the timeline
+than the tile just pressed; messages not loaded yet are not included until they
+are loaded. The `2 / 5` counter shows the full count at once, while each picture
+loads only when it is shown or next to the shown one, and pictures that arrive
+while the viewer is open never move the shown one. Escape, the close button, the
+system back gesture, or a tap beside the picture closes it. The viewer shows
+previous/next arrows and stops at the first and last image rather than wrapping.
+Arrows follow reading direction, so in Arabic the next image is on the left,
+and each arrow always points at its own edge of the screen (never mirrored); the
+keyboard Left/Right arrows move toward the arrow on that side. A swipe changes
+the picture in the reading direction, and pinch or double tap zooms it; while
+zoomed, a drag pans the picture instead of changing it, and the zoom resets when
+the picture changes. A single image shows no arrows or counter. A Download
+button saves the
 shown image to the Downloads folder on macOS, Windows, and Linux under its
 attachment name, or `image-<date>-<time>` for tool images. An existing file is
 never replaced: a ` (1)` style number is added instead. A short localized

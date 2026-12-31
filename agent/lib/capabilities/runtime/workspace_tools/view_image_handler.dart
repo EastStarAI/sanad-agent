@@ -11,6 +11,8 @@ import '../../image/image_worker.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/tool_image_preparation.dart';
 import '../workspace_path_resolver.dart';
+import 'admitted_attachment_scope.dart';
+import 'local_file_link.dart';
 
 typedef ExternalImagePathAuthorizer =
     Future<void> Function(
@@ -46,8 +48,8 @@ class ViewImageHandler {
         'view_image requires one local file path.',
       );
     }
-    final trimmedPath = inputPath.trim();
-    if (_isRemoteOrDataSource(trimmedPath)) {
+    final trimmedPath = plainToolPath(inputPath);
+    if (trimmedPath == null || trimmedPath.isEmpty) {
       return _failure(
         ToolResultErrorCode.invalidInput,
         'view_image accepts local file paths only.',
@@ -75,6 +77,17 @@ class ViewImageHandler {
       );
     }
 
+    final attachmentMatch = matchAdmittedAttachment(
+      trimmedPath,
+      workspacePath,
+      admittedAttachmentPaths,
+    );
+    if (attachmentMatch.matched && attachmentMatch.availablePath == null) {
+      return _failure(
+        ToolResultErrorCode.notFound,
+        attachmentNotAvailableMessage,
+      );
+    }
     WorkspacePathResolution resolution;
     try {
       resolution = _resolveTarget(
@@ -94,12 +107,7 @@ class ViewImageHandler {
       );
     }
 
-    final canonicalAttachments = _canonicalAttachmentPaths(
-      admittedAttachmentPaths,
-    );
-    final grantedByAttachment = canonicalAttachments.contains(
-      resolution.resolvedPath,
-    );
+    final grantedByAttachment = attachmentMatch.availablePath != null;
     if (!grantedByAttachment &&
         (workspacePath == null || workspacePath.trim().isEmpty)) {
       return _failure(
@@ -203,28 +211,6 @@ class ViewImageHandler {
     );
   }
 
-  Set<String> _canonicalAttachmentPaths(List<String> paths) {
-    final canonical = <String>{};
-    for (final path in paths) {
-      if (path.trim().isEmpty || !p.isAbsolute(path)) {
-        continue;
-      }
-      try {
-        canonical.add(
-          _pathResolver
-              .classifyExistingPath(
-                workspaceRoot: p.dirname(path),
-                inputPath: path,
-              )
-              .resolvedPath,
-        );
-      } on FileSystemException {
-        // Stale grants do not authorize any path.
-      }
-    }
-    return canonical;
-  }
-
   ToolImageDetail? _parseDetail(Object? value) {
     final wireValue = value?.toString() ?? ToolImageDetail.auto.name;
     for (final detail in ToolImageDetail.values) {
@@ -233,14 +219,6 @@ class ViewImageHandler {
       }
     }
     return null;
-  }
-
-  bool _isRemoteOrDataSource(String path) {
-    final lower = path.toLowerCase();
-    return lower.startsWith('http://') ||
-        lower.startsWith('https://') ||
-        lower.startsWith('data:') ||
-        lower.startsWith('file://');
   }
 
   static Future<List<int>> _readFileBytes(String path) =>

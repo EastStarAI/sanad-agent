@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 
+import '../adapters/user_attachment_wire_discloser.dart';
 import 'encoded_media_classifier.dart';
 
 /// Conservative token estimator for compaction preflight (Plan 53c C0).
@@ -108,6 +109,16 @@ abstract final class CompactionTokenEstimator {
       if (!_looksLikeMediaPayload(content)) {
         total += estimateText(content);
       }
+    }
+    // The wire adds link lines and guidance for user attachments. A wire
+    // measurement replaces this estimate, so the text is never counted twice.
+    if (message.role == MessageRole.user && message.attachments.isNotEmpty) {
+      total += estimateText(
+        UserAttachmentWireDiscloser.discloseContent(
+          originalContent: null,
+          nonSafeAttachments: message.attachments,
+        ),
+      );
     }
     if (message.toolCalls != null) {
       for (final call in message.toolCalls!) {

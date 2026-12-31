@@ -26,6 +26,8 @@ description: "Regression matrix for typed results, user attachments, View Image 
 | External path/default mode | Suspends before stat/read and requires canonical `view_image` approval. |
 | External path/full access | Executes without prompt while preserving canonical classification. |
 | Traversal or symlink escape | Classified by final canonical target and cannot bypass approval. |
+| Local `file://` link (encoded, `localhost`, Windows drive) | Same result, question, or refusal as its plain path, `..` segments included. |
+| `file://` link with another host, `http(s)`, `data:` | Refused as invalid input before any file access. |
 | PNG/JPEG/WebP with misleading extension | Magic MIME controls behavior. |
 | Empty/corrupt/text/animated/multi-frame | Typed terminal failure with no image block. |
 
@@ -107,7 +109,8 @@ Automated model/policy ownership: `agent/test/core/models/user_attachment_test.d
 |---|---|
 | Relative durable attachment reference | Local retrieval resolves within the selected Agent attachment store, not process working directory; hash/size/scope failures return no bytes. |
 | Sent user message | Ordered image thumbnails/file cards appear above text in live and history views. |
-| Image activation | Opens accessible Lightbox without exposing path or reusable credential. |
+| Image activation | Opens the full-window accessible viewer at that picture without exposing path or reusable credential. |
+| Image viewer | Lists every picture the loaded conversation holds in conversation order; opens at the pressed one; loads only the shown picture and its neighbours; arrows and counter show the full count for two or more pictures; swipe changes the picture in the reading direction; zoom pans instead of switching and resets on change; arrows are never mirrored and keyboard arrows follow the physical side; Escape, close, system back, and a tap beside the picture all close it. |
 | Enter Edit | Existing attachments appear ready immediately and are not uploaded again. |
 | Add/remove then Cancel | Original canonical bubble and attachment ownership remain unchanged. |
 | Save with pending/failed new file | Save disabled or controlled failure; original bubble remains. |

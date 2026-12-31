@@ -459,7 +459,9 @@ class LocalRuntimeOrchestrator {
   }) async {
     final target = await _targetResolver.resolve(request);
     if (target == null || target.path.isEmpty) {
-      return _runtimeContextBuilder.buildWithoutWorkspace();
+      return _runtimeContextBuilder.buildWithoutWorkspace(
+        hasAttachmentTools: _runtimeContextBuilder.hasAttachmentTools(registry),
+      );
     }
     return _runtimeContextBuilder.build(
       workspacePath: target.path,
