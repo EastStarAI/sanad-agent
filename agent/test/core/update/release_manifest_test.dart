@@ -864,6 +864,11 @@ void main() {
         expect(decoded, contains('Invoke-CimMethod'));
         expect(decoded, contains('Win32_Process'));
         expect(decoded, contains('MethodName Create'));
+        expect(decoded, contains('Win32_ProcessStartup'));
+        expect(decoded, contains('-ClientOnly'));
+        expect(decoded, contains('ShowWindow'));
+        expect(decoded, contains('[uint16]0'));
+        expect(decoded, contains('ProcessStartupInformation'));
         final scriptFile = File(_launcherScriptPath(launcherArguments!.last));
         final expectedCommandLine =
             'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden '
