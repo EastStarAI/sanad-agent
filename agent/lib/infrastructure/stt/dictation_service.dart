@@ -509,6 +509,10 @@ class DictationService implements DictationControlHost {
   Map<String, dynamic> transcriptionSourcePayload() =>
       _transcriptionSource.payload();
 
+  /// The projection of one already-read source snapshot.
+  Map<String, dynamic> transcriptionSourcePayloadFor(DictationSourceState state) =>
+      _transcriptionSource.payloadFor(state);
+
   /// Whether the source a caller named on `start` is still the stored one.
   bool matchesNamedTranscriptionSource({
     String? source,
@@ -517,6 +521,10 @@ class DictationService implements DictationControlHost {
     source: source,
     providerId: providerId,
   );
+
+  /// Whether the named source matches one pinned snapshot.
+  bool matchesNamedSourceIn(DictationSourceState state, {String? source, String? providerId}) =>
+      _transcriptionSource.matchesIn(state, source: source, providerId: providerId);
 
   @override
   Future<void> selectCloudTranscriptionSource({
@@ -534,21 +542,26 @@ class DictationService implements DictationControlHost {
       _transcriptionSource.selectInternal();
 
   /// Resolves what the next dictation session will run.
-  ///
-  /// A stored cloud choice always yields a cloud target and never falls back to
-  /// the internal model; only a Home that never chose a source resolves local
-  /// model files. An invalid stored source resolves to nothing — readiness
-  /// already refuses it before this is reached, so neither engine runs.
-  DictationTarget? resolveDictationTarget() {
-    final state = transcriptionSourceState;
-    if (state.isInvalid) return null;
+  DictationTarget? resolveDictationTarget() =>
+      snapshotDictationTarget().target;
+
+  /// One snapshot of the stored source and its target. A press compares the
+  /// source it named against this state and runs this exact target to the
+  /// end of the take, so a later switch — even mid-load — never reroutes
+  /// audio to a provider the caller never named. No fallback, ever.
+  ({DictationSourceState state, DictationTarget? target}) snapshotDictationTarget() {
+    final state = _transcriptionSource.snapshot();
     final choice = state.choice;
-    if (choice != null) return DictationTarget.cloud(_cloudSource(choice));
-    final files = _store.resolve(
-      _settings,
-      selectedModelId: selectedModelId,
-    );
-    return files == null ? null : DictationTarget.local(files);
+    final DictationTarget? target;
+    if (state.isInvalid) {
+      target = null;
+    } else if (choice != null) {
+      target = DictationTarget.cloud(_cloudSource(choice));
+    } else {
+      final files = _store.resolve(_settings, selectedModelId: selectedModelId);
+      target = files == null ? null : DictationTarget.local(files);
+    }
+    return (state: state, target: target);
   }
 
   CloudTranscriptionSource _cloudSource(DictationSourceChoice choice) {

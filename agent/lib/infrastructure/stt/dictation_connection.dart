@@ -235,6 +235,10 @@ class DictationConnection {
     if (_session != null || _closed) return;
     final generation = _startGeneration;
     service.reloadSettings();
+    // One snapshot decides this take: the named source is compared against
+    // it and its exact target runs to the end — a switch landing after this
+    // read (even while the engine starts) never reroutes the audio.
+    final snapshot = service.snapshotDictationTarget();
     final readiness = service.readiness();
     if (!readiness.isReady) {
       transport.send('dictation_error', {
@@ -253,7 +257,8 @@ class DictationConnection {
     // internal source without the field works as before, so older Clients
     // keep working and can never start a cloud take unaware. There is no
     // fallback to another source, ever.
-    final matches = service.matchesNamedTranscriptionSource(
+    final matches = service.matchesNamedSourceIn(
+      snapshot.state,
       source: message.transcriptionSource,
       providerId: message.transcriptionProviderId,
     );
@@ -263,12 +268,12 @@ class DictationConnection {
         'message':
             'the transcription source changed; review the current source '
             'before pressing the microphone again',
-        'source': service.transcriptionSourcePayload(),
+        'source': service.transcriptionSourcePayloadFor(snapshot.state),
       });
       await _abandonStart();
       return;
     }
-    final target = service.resolveDictationTarget();
+    final target = snapshot.target;
     if (target == null) {
       transport.send('dictation_error', {
         'code': 'model_not_installed',

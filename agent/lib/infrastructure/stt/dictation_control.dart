@@ -177,13 +177,12 @@ class DictationControl {
             return;
           }
           await _service.selectModel(modelId);
-          emit('stt_status', _service.statusPayload());
+          // Selecting a local model also clears any cloud source, so it
+          // takes the same publication path as a source switch (below).
+          _answerAndBroadcast(emit, channel);
         case DictationCommand.selectTranscriptionSource:
           await _selectTranscriptionSource(message);
-          // The answer is the new truth on `stt_status.source`, broadcast to
-          // every attached channel: a second device must see the source
-          // change before its next press, never learn of it from a refusal.
-          _broadcast('stt_status', _service.statusPayload());
+          _answerAndBroadcast(emit, channel);
         case DictationCommand.deleteModel:
           final modelId = message.modelId;
           if (modelId == null) {
@@ -359,6 +358,29 @@ class DictationControl {
     );
     if (lease == null) return;
     _observers[channel] = lease;
+  }
+
+  /// Answers the initiating request on its own [emit] — bound to that
+  /// request's origin, so overlapping hosted requests never steal each
+  /// other's acknowledgement through the shared channel target — then
+  /// broadcasts the same snapshot to every other attached channel.
+  ///
+  /// The initiating channel is excluded from the broadcast: it already has
+  /// its answer. On the hosted relay every origin shares one channel key,
+  /// so no hosted origin is broadcast to here (origin-only delivery); a
+  /// hosted Client converges on its next ask or its refused `start`, which
+  /// carries the current source. Local channels still converge at once.
+  void _answerAndBroadcast(DictationEmit emit, Object channel) {
+    final payload = _service.statusPayload();
+    emit('stt_status', payload);
+    for (final entry in _channels.entries.toList(growable: false)) {
+      if (identical(entry.key, channel)) continue;
+      try {
+        entry.value.emit('stt_status', payload);
+      } on Object {
+        // A channel that died since the command has nothing left to receive.
+      }
+    }
   }
 
   /// Sends one event to every channel that has spoken to this control surface.

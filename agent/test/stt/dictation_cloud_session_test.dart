@@ -602,6 +602,47 @@ stt:
     );
 
     test(
+      'a switch while the authorised internal engine starts does not move the take to the cloud',
+      () async {
+        final local = FakeSttEngine()..startGate = Completer<void>();
+        final transport = _Transport(
+          (_) async => const CloudBatchResponse(
+            statusCode: 200,
+            body: '{"text":"hello"}',
+          ),
+        );
+        final service = cloudService(transport: transport, local: local);
+        final channel = FakeDictationChannel();
+        final run = service.handleChannel(channel);
+        await channel.awaitEvent('stt_status');
+
+        // Unnamed start authorised against the internal snapshot, held
+        // inside the local engine load while the source switches to Groq.
+        channel.sendCommand(DictationCommand.start);
+        await until(() => local.started, reason: 'local engine load');
+        await service.selectCloudTranscriptionSource(providerId: 'g1');
+        local.startGate!.complete();
+
+        addAudio(channel);
+        channel.sendCommand(DictationCommand.stop);
+        await channel.awaitEvent('dictation_done');
+        await run;
+
+        expect(
+          local.audioLengths,
+          isNotEmpty,
+          reason: 'the authorised local engine took the audio',
+        );
+        expect(
+          transport.requests,
+          isEmpty,
+          reason: 'the mid-start switch never reroutes the take',
+        );
+        expect(service.transcriptionSourceChoice?.providerId, 'g1');
+      },
+    );
+
+    test(
       'a corrupt stored source refuses the start with its error and runs no engine until repaired',
       () async {
         Directory(

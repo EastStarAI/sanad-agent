@@ -48,10 +48,17 @@ class DictationSourceSelection {
   /// The stored cloud choice, or null when no valid cloud choice is stored.
   DictationSourceChoice? get choice => state.choice;
 
+  /// One read of the stored source. A press pins this snapshot and compares
+  /// the source it named against it; no later read decides its engine.
+  DictationSourceState snapshot() => _store.readState();
+
   /// Where dictation sends audio, readable before the press: provider, place,
   /// mode and language. Never carries a credential.
-  Map<String, dynamic> payload() {
-    final current = state;
+  Map<String, dynamic> payload() => payloadFor(state);
+
+  /// The projection of one already-read [current] snapshot, so a refusal
+  /// answers with the same source the press was compared against.
+  Map<String, dynamic> payloadFor(DictationSourceState current) {
     final stored = current.choice;
     return transcriptionSourceProjection(
       choice: stored,
@@ -105,8 +112,18 @@ class DictationSourceSelection {
   /// is still the stored one. An internal source without the field still
   /// matches, so older Clients keep working and can never start a cloud take
   /// unaware; a cloud source must name `cloud` and its provider.
-  bool matchesNamed({String? source, String? providerId}) {
-    final stored = choice;
+  bool matchesNamed({String? source, String? providerId}) =>
+      matchesIn(state, source: source, providerId: providerId);
+
+  /// Whether the named source matches one already-read [current] snapshot:
+  /// an internal snapshot still matches an unnamed start, a cloud snapshot
+  /// only its own `cloud` + provider pair.
+  bool matchesIn(
+    DictationSourceState current, {
+    String? source,
+    String? providerId,
+  }) {
+    final stored = current.choice;
     return stored == null
         ? providerId == null && (source == null || source == 'internal')
         : source == 'cloud' && providerId == stored.providerId;

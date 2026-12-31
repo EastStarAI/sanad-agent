@@ -852,14 +852,31 @@ commands on both channels (local text frame, hosted `dictation` op):
   "<instance UUID>"}` with optional `mode` (`batch` default) and `language`.
 - Internal: `{event: "selectTranscriptionSource", source: "internal"}`.
 - Answer: `stt_status`, whose `source` is the new projection (the six fields
-  above), broadcast to **every attached channel of the device** including the
-  caller, so a second device sees the change before its next press.
+  above). Every request is answered on its own origin (its own emit/request
+  id), so overlapping hosted requests never lose their acknowledgement. The
+  same snapshot is then broadcast to every **other** attached local channel,
+  so a second local device sees the change before its next press. Selecting
+  a local model (`select`) takes this same path, because it also clears the
+  cloud choice.
+- Hosted limit (no Gateway change): dictation delivery is origin-only
+  (`dictation_transport_protocol.md` D9), so a hosted Client B's switch
+  cannot be announced to hosted Client A. A is answered on its next ask,
+  and a refused `start` carries the current source — that is the hosted
+  convergence path. Audio and transcript still go only to the taking
+  Client's origin; this broadcast never widens that.
 - Refusals answer the caller only, as `dictation_error`: `source_not_found`
   (unknown connection, or cloud without `provider_id`) and
   `unsupported_source` (custom/OpenAI, or streaming mode — only the Groq batch
   slice is bound). Nothing is written and nothing is broadcast.
 - The Agent announces support positively before any send: capability
   `supports_dictation_source_selection: true` (absent on an older Agent).
+
+A take is decided by **one snapshot**: at `start` the daemon reads the stored
+source once, resolves that snapshot's target, compares the caller's named
+source against the same snapshot, and runs that exact target to the end of
+the take. A switch landing after the read — even while the authorised engine
+is starting — never reroutes the audio, and no second read decides the
+engine.
 
 A cloud take starts only when the caller names the source it saw: `start`
 carries the additive optional fields `source` and `provider_id`. When the

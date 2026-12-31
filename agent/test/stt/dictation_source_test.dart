@@ -106,6 +106,75 @@ void main() {
       },
     );
 
+    test(
+      'one snapshot pins the named source and its target across a later switch',
+      () async {
+        groqConnection();
+        final dictation = service();
+
+        // Snapshot while internal: an unnamed start matches this snapshot,
+        // and its target is not the cloud one stored a moment later.
+        final internal = dictation.snapshotDictationTarget();
+        expect(internal.state.isInternal, isTrue);
+        expect(internal.target?.isCloud, isNot(isTrue));
+        expect(
+          dictation.matchesNamedSourceIn(internal.state),
+          isTrue,
+          reason: 'unnamed matches the internal snapshot',
+        );
+
+        await dictation.selectCloudTranscriptionSource(providerId: 'g1');
+        expect(
+          dictation.matchesNamedSourceIn(internal.state),
+          isTrue,
+          reason: 'the pinned snapshot does not move with the disk',
+        );
+        expect(
+          dictation.matchesNamedTranscriptionSource(),
+          isFalse,
+          reason: 'a fresh read sees the cloud choice instead',
+        );
+
+        // Snapshot while cloud: only the Groq name matches it, and the
+        // pinned target stays cloud after switching back.
+        final cloud = dictation.snapshotDictationTarget();
+        expect(cloud.target?.cloud?.providerId, 'g1');
+        expect(
+          dictation.matchesNamedSourceIn(
+            cloud.state,
+            source: 'cloud',
+            providerId: 'g1',
+          ),
+          isTrue,
+        );
+        expect(
+          dictation.matchesNamedSourceIn(cloud.state),
+          isFalse,
+          reason: 'unnamed never matches a cloud snapshot',
+        );
+        expect(
+          dictation.matchesNamedSourceIn(
+            cloud.state,
+            source: 'cloud',
+            providerId: 'other',
+          ),
+          isFalse,
+          reason: 'a different provider never matches',
+        );
+
+        await dictation.selectInternalTranscriptionSource();
+        expect(cloud.target?.cloud?.providerId, 'g1');
+        expect(
+          dictation.matchesNamedSourceIn(
+            cloud.state,
+            source: 'cloud',
+            providerId: 'g1',
+          ),
+          isTrue,
+        );
+      },
+    );
+
     test('a language chosen with the source reaches the projection', () async {
       groqConnection();
       final dictation = service();
