@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
+import 'provider_manage_widgets.dart' show manageWarningColor;
+
 class ProviderKeyDialogResult {
   const ProviderKeyDialogResult.replace(this.apiKey) : remove = false;
   const ProviderKeyDialogResult.remove()
@@ -313,7 +315,7 @@ class _ProviderAddressDialogState extends State<_ProviderAddressDialog> {
                   key: const Key('provider_manage_address_key_question'),
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: const Color(0xFFF0B95A),
+                    color: manageWarningColor(context),
                     height: 1.4,
                   ),
                 ),

@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
@@ -13,6 +17,8 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -432,6 +438,7 @@ List<ProviderTemplateDto> _templates() => const [
     disconnectable: true,
     fallbackModels: ['m1'],
     aliases: [],
+    supportsCombinedAddressCredentialUpdate: true,
   ),
   ProviderTemplateDto(
     name: 'openai-codex',
@@ -444,6 +451,7 @@ List<ProviderTemplateDto> _templates() => const [
     disconnectable: true,
     fallbackModels: ['gpt-6.2-sol'],
     aliases: [],
+    supportsCombinedAddressCredentialUpdate: true,
   ),
   ProviderTemplateDto(
     name: 'custom',
@@ -457,6 +465,7 @@ List<ProviderTemplateDto> _templates() => const [
     fallbackModels: [],
     aliases: [],
     apiKeyRequirement: 'optional',
+    supportsCombinedAddressCredentialUpdate: true,
   ),
 ];
 
@@ -1052,7 +1061,10 @@ void main() {
       (tester) async {
     final setup = await pumpManagePage(
       tester,
-      instances: [_instanceJson(isDefault: true)],
+      instances: [
+        _instanceJson(isDefault: true),
+        _instanceJson(id: 'other', name: 'OpenAI', isDefault: false),
+      ],
       size: const Size(402, 1400),
     );
     final l10n = l10nOf(tester);
@@ -1073,7 +1085,11 @@ void main() {
   testWidgets('delete names a non-default provider', (tester) async {
     await pumpManagePage(
       tester,
-      instances: [_instanceJson(name: 'Groq', isDefault: false)],
+      instances: [
+        _instanceJson(name: 'Groq', isDefault: false),
+        _instanceJson(id: 'other', name: 'OpenAI', isDefault: true),
+      ],
+      providerId: 'go',
       size: const Size(402, 1400),
     );
     final l10n = l10nOf(tester);
@@ -1291,5 +1307,528 @@ void main() {
       await tester.tap(find.text(l10n.cancel).last);
       await _pump(tester);
     }
+  });
+
+  testWidgets(
+      'an older Agent without the announcement offers no address edit',
+      (tester) async {
+    // Legacy handler shape: a templates payload with no capability flag.
+    final legacyTemplates = [
+      ProviderTemplateDto.fromJson({
+        'name': 'custom',
+        'display_name': 'Custom',
+        'description': 'Custom endpoint',
+        'auth_type': 'api_key',
+        'auth_flow': 'custom_endpoint',
+        'api_mode': 'chat_completions',
+        'supports_model_fetch': true,
+        'disconnectable': true,
+        'fallback_models': <String>[],
+        'aliases': <String>[],
+        'protocol': 'openai_compatible',
+        'api_key_requirement': 'optional',
+      }),
+    ];
+    expect(
+      legacyTemplates.single.supportsCombinedAddressCredentialUpdate,
+      isFalse,
+    );
+    final result = await pumpManagePage(
+      tester,
+      instances: [
+        _instanceJson(
+          id: 'company',
+          name: 'Company Server',
+          templateId: 'custom',
+          baseUrl: 'https://old.example.invalid/v1',
+          defaultModel: 'company-llm-70b',
+          isDefault: false,
+        ),
+      ],
+      templates: legacyTemplates,
+      providerId: 'company',
+      size: const Size(402, 1400),
+    );
+    final l10n = l10nOf(tester);
+    expect(find.text('https://old.example.invalid/v1'), findsOneWidget);
+    expect(find.byKey(ProviderManageKeys.addressEdit), findsNothing);
+    expect(
+      find.text(l10n.providerManageAddressEditUnavailable),
+      findsOneWidget,
+    );
+    expect(result.client.addressCalls, isEmpty);
+  });
+
+  testWidgets(
+      'chat replacement offers only ready providers and a refusal keeps the old default',
+      (tester) async {
+    final setup = await pumpManagePage(
+      tester,
+      instances: [
+        _instanceJson(id: 'go', name: 'OpenCode Go', isDefault: true),
+        _instanceJson(
+          id: 'drafty',
+          name: 'Drafty',
+          templateId: 'openai',
+          status: 'draft',
+          isDefault: false,
+        ),
+        _instanceJson(
+          id: 'ready2',
+          name: 'Ready Two',
+          templateId: 'openai',
+          status: 'ready',
+          isDefault: false,
+        ),
+      ],
+      size: const Size(402, 1400),
+    );
+    final l10n = l10nOf(tester);
+    await tester.tap(find.byKey(ProviderManageKeys.chatSwitch));
+    await _pump(tester);
+    expect(
+      find.byKey(ProviderManageKeys.chatReplacement('ready2')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ProviderManageKeys.chatReplacement('drafty')),
+      findsNothing,
+    );
+
+    setup.client.failAbility = true;
+    await tester.tap(find.byKey(ProviderManageKeys.chatReplacement('ready2')));
+    await _pump(tester);
+    await tester.tap(find.byKey(ProviderManageKeys.chatConfirm));
+    await _pump(tester, 6);
+    expect(setup.client.abilityCalls, hasLength(1));
+    expect(
+      tester.widget<Switch>(find.byKey(ProviderManageKeys.chatSwitch)).value,
+      isTrue,
+    );
+    expect(find.text(l10n.providerManageUsedNow), findsOneWidget);
+    expect(find.byKey(ProviderManageKeys.saveError), findsOneWidget);
+  });
+
+  testWidgets(
+      'chat replacement with none ready warns and leaves chat unassigned',
+      (tester) async {
+    final setup = await pumpManagePage(
+      tester,
+      instances: [
+        _instanceJson(id: 'go', name: 'OpenCode Go', isDefault: true),
+        _instanceJson(
+          id: 'drafty',
+          name: 'Drafty',
+          templateId: 'openai',
+          status: 'draft',
+          isDefault: false,
+        ),
+      ],
+      size: const Size(402, 1400),
+    );
+    final l10n = l10nOf(tester);
+    await tester.tap(find.byKey(ProviderManageKeys.chatSwitch));
+    await _pump(tester);
+    expect(find.text(l10n.providerManageChatReplacementTitle), findsOneWidget);
+    expect(
+      find.byKey(ProviderManageKeys.chatReplacement('drafty')),
+      findsNothing,
+    );
+    expect(find.byKey(ProviderManageKeys.chatUnassigned), findsOneWidget);
+    await tester.tap(find.byKey(ProviderManageKeys.chatUnassigned));
+    await _pump(tester, 6);
+    expect(setup.client.abilityCalls, hasLength(1));
+    expect(setup.client.abilityCalls.single['enabled'], isFalse);
+    expect(setup.client.abilityCalls.single['replacementInstanceId'], isNull);
+    expect(find.text(l10n.providerManageChatUnassigned), findsOneWidget);
+  });
+
+  testWidgets('deleting the only provider says no provider remains',
+      (tester) async {
+    await pumpManagePage(
+      tester,
+      instances: [_instanceJson(isDefault: false)],
+      size: const Size(402, 1400),
+    );
+    final l10n = l10nOf(tester);
+    await tester.tap(find.byKey(ProviderManageKeys.deleteButton));
+    await _pump(tester);
+    expect(
+      find.text(l10n.providerManageDeleteLastOnlyBody('OpenCode Go')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('manage page renders in the light theme', (tester) async {
+    tester.view.physicalSize = const Size(402, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final client = _FakeManageClient(
+      instances: [_instanceJson()],
+      templates: _templates(),
+    );
+    final usage = ProviderUsageCubit(client: client, localDeviceId: _device.id);
+    addTearDown(usage.close);
+    final theme = AppThemes.themeForStyle(
+      AppThemeStyle.light,
+      fontFamily: AppFontFamily.cairo,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: theme,
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en'), Locale('ar')],
+        home: ProviderManagePage(
+          device: _device,
+          providerId: 'go',
+          initialName: 'OpenCode Go',
+          setupClient: client,
+          usageCubit: usage,
+        ),
+      ),
+    );
+    await _pump(tester);
+    expect(find.byKey(ProviderManageKeys.connectionCard), findsOneWidget);
+    final statusIcon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(ProviderManageKeys.connectionCard),
+        matching: find.byIcon(Icons.check_circle_outline),
+      ),
+    );
+    expect(statusIcon.color, const Color(0xFF15803D));
+    expect(tester.takeException(), isNull);
+  });
+
+  // Review captures for the manage page, folded into this widget test so no
+  // file exists only to skip. Each capture runs only when
+  // `SANAD_SCREENSHOT_DIR` is set, loads the real Cairo family, uses fixed
+  // pumps and never calls `pumpAndSettle`.
+  group('review screenshots', () {
+    final keyInstance = [_instanceJson()];
+    final keySnapshot = _captureSnapshot(
+      instanceId: 'go',
+      windows: _captureKeyMonths,
+    );
+    final accountInstance = [
+      _instanceJson(
+        id: 'chatgpt',
+        name: 'ChatGPT \u0627\u0644\u0639\u0645\u0644',
+        templateId: 'openai-codex',
+        authMethod: 'device_code',
+        baseUrl: null,
+        defaultModel: 'gpt-6.2-sol',
+        isDefault: false,
+        accountLabel: 'work@example.com',
+      ),
+    ];
+    final addressInstance = [
+      _instanceJson(
+        id: 'company',
+        name: '\u062e\u0627\u062f\u0645 \u0627\u0644\u0634\u0631\u0643\u0629',
+        templateId: 'custom',
+        baseUrl: 'https://llm.example.com/v1',
+        defaultModel: 'company-llm-70b',
+        status: 'error',
+        isDefault: false,
+        chatEnabled: false,
+        discoveryKind: 'network',
+      ),
+    ];
+    const accountWindows = [
+      (type: 'session', left: 25.0, resetsIn: Duration(hours: 1, minutes: 10)),
+      (type: 'weekly', left: 88.0, resetsIn: Duration(days: 5, hours: 1)),
+    ];
+
+    testWidgets('Arabic 402 key shape with three windows', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(402, 880),
+        fileName: 'ar-402-key.png',
+        instances: keyInstance,
+        providerId: 'go',
+        initialName: 'OpenCode Go',
+        usageSnapshot: keySnapshot,
+        interact: (tester) async {
+          await tester.tap(find.byKey(ProviderManageKeys.testButton));
+          await _pump(tester, 5);
+        },
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('Arabic 402 account shape with plan and reset credit', (
+      tester,
+    ) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(402, 880),
+        fileName: 'ar-402-account.png',
+        instances: accountInstance,
+        providerId: 'chatgpt',
+        initialName: 'ChatGPT \u0627\u0644\u0639\u0645\u0644',
+        usageSnapshot: _captureSnapshot(
+          instanceId: 'chatgpt',
+          templateId: 'openai-codex',
+          planName: 'Plus',
+          windows: accountWindows,
+        ),
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('Arabic 402 address shape with failure note', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(402, 880),
+        fileName: 'ar-402-address.png',
+        instances: addressInstance,
+        providerId: 'company',
+        initialName: '\u062e\u0627\u062f\u0645 \u0627\u0644\u0634\u0631\u0643\u0629',
+        usageSupported: false,
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('Arabic 402 three windows alignment', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(402, 880),
+        fileName: 'ar-402-three-windows.png',
+        instances: keyInstance,
+        providerId: 'go',
+        initialName: 'OpenCode Go',
+        usageSnapshot: keySnapshot,
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('Arabic 402 reset credit', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(402, 880),
+        fileName: 'ar-402-reset-credit.png',
+        instances: accountInstance,
+        providerId: 'chatgpt',
+        initialName: 'ChatGPT \u0627\u0644\u0639\u0645\u0644',
+        usageSnapshot: _captureSnapshot(
+          instanceId: 'chatgpt',
+          templateId: 'openai-codex',
+          planName: 'Plus',
+          windows: accountWindows,
+          resets: 1,
+          withCredit: true,
+        ),
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('Arabic 402 failed connection test', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(402, 880),
+        fileName: 'ar-402-failed-test.png',
+        instances: keyInstance,
+        providerId: 'go',
+        initialName: 'OpenCode Go',
+        usageSnapshot: keySnapshot,
+        testPayload: {
+          'success': false,
+          'models_count': 0,
+          'probe_state': 'failed',
+          'failure': {
+            'kind': 'network',
+            'message': 'dial failed',
+            'endpoint': 'https://opencode.ai/zen/v1/models',
+            'definitive': false,
+          },
+        },
+        interact: (tester) async {
+          await tester.tap(find.byKey(ProviderManageKeys.testButton));
+          await _pump(tester, 5);
+        },
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('Arabic 402 address editor key question', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(402, 880),
+        fileName: 'ar-402-address-key-question.png',
+        instances: addressInstance,
+        providerId: 'company',
+        initialName: '\u062e\u0627\u062f\u0645 \u0627\u0644\u0634\u0631\u0643\u0629',
+        usageSupported: false,
+        interact: (tester) async {
+          await tester.tap(find.byKey(ProviderManageKeys.addressEdit));
+          await _pump(tester, 5);
+          await tester.enterText(
+            find.byKey(const Key('provider_manage_address_field')),
+            'https://new.example.invalid/v1',
+          );
+          await _pump(tester, 5);
+        },
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('English 360 key shape', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('en'),
+        size: const Size(360, 880),
+        fileName: 'en-360-key.png',
+        instances: keyInstance,
+        providerId: 'go',
+        initialName: 'OpenCode Go',
+        usageSnapshot: keySnapshot,
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    testWidgets('Arabic desktop key shape', (tester) async {
+      await _renderManageCapture(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(1280, 900),
+        fileName: 'ar-desktop-key.png',
+        instances: keyInstance,
+        providerId: 'go',
+        initialName: 'OpenCode Go',
+        usageSnapshot: keySnapshot,
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+  });
+}
+
+const _captureKeyMonths = [
+  (type: 'session', left: 97.0, resetsIn: Duration(hours: 4, minutes: 10)),
+  (type: 'weekly', left: 51.0, resetsIn: Duration(days: 3, hours: 1)),
+  (type: 'monthly', left: 62.0, resetsIn: Duration(days: 18, hours: 1)),
+];
+
+Map<String, dynamic> _captureSnapshot({
+  required String instanceId,
+  String templateId = 'opencode-go',
+  String? planName,
+  required List<({String type, double left, Duration resetsIn})> windows,
+  int resets = 0,
+  bool withCredit = false,
+}) {
+  final now = DateTime.now().toUtc();
+  return {
+    'provider_instance_id': instanceId,
+    'provider_template_id': templateId,
+    'source': 'live',
+    'fetched_at': now.subtract(const Duration(seconds: 65)).toIso8601String(),
+    if (planName != null) 'plan_name': planName,
+    'windows': [
+      for (final window in windows)
+        {
+          'type': window.type,
+          'label': window.type,
+          'remaining_percent': window.left,
+          'reset_at': now.add(window.resetsIn).toIso8601String(),
+        },
+    ],
+    'available_resets': resets,
+    'applicable_resets': resets,
+    'reset_credits': [
+      if (withCredit)
+        {
+          'credit_id': 'cred-1',
+          'expires_at': now.add(const Duration(days: 6, hours: 1)).toIso8601String(),
+        },
+    ],
+    'extra_details': const [],
+  };
+}
+
+Future<void> _loadCairo() async {
+  final loader = FontLoader('Cairo');
+  for (final name in [
+    'Cairo-Regular.ttf',
+    'Cairo-Medium.ttf',
+    'Cairo-SemiBold.ttf',
+    'Cairo-Bold.ttf',
+  ]) {
+    final bytes = await File('assets/fonts/$name').readAsBytes();
+    loader.addFont(Future.value(ByteData.sublistView(bytes)));
+  }
+  await loader.load();
+  final icons = FontLoader('MaterialIcons');
+  icons.addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+  await icons.load();
+}
+
+Future<void> _renderManageCapture(
+  WidgetTester tester, {
+  required Locale locale,
+  required Size size,
+  required String fileName,
+  required List<Map<String, dynamic>> instances,
+  required String providerId,
+  required String initialName,
+  Map<String, dynamic>? usageSnapshot,
+  bool usageSupported = true,
+  Map<String, dynamic>? testPayload,
+  Future<void> Function(WidgetTester tester)? interact,
+}) async {
+  final outputDir = Platform.environment['SANAD_SCREENSHOT_DIR'];
+  if (outputDir == null || outputDir.trim().isEmpty) {
+    markTestSkipped('Set SANAD_SCREENSHOT_DIR to write the review screenshots.');
+    return;
+  }
+  await tester.runAsync(_loadCairo);
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final client = _FakeManageClient(
+    instances: instances,
+    templates: _templates(),
+  );
+  client.usageSupported = usageSupported;
+  client.usageSnapshot = usageSnapshot;
+  client.testPayload = testPayload;
+  final usage = ProviderUsageCubit(client: client, localDeviceId: _device.id);
+  addTearDown(usage.close);
+  final theme = AppThemes.themeForStyle(
+    AppThemeStyle.dark,
+    fontFamily: AppFontFamily.cairo,
+  );
+  const captureKey = Key('provider_manage_screenshot_capture');
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: captureKey,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: theme,
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en'), Locale('ar')],
+        home: ProviderManagePage(
+          device: _device,
+          providerId: providerId,
+          initialName: initialName,
+          setupClient: client,
+          usageCubit: usage,
+        ),
+      ),
+    ),
+  );
+  await _pump(tester, 5);
+  if (interact != null) await interact(tester);
+  await _pump(tester, 5);
+
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(captureKey),
+  );
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 1.0);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    final file = File('$outputDir${Platform.pathSeparator}$fileName');
+    await file.writeAsBytes(data!.buffer.asUint8List(), flush: true);
   });
 }

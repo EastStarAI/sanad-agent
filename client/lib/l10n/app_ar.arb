@@ -1726,6 +1726,8 @@
   "providerManageAddressSave": "حفظ العنوان",
   "providerManageAddressSaveWithoutKey": "حفظ بدون مفتاح",
   "providerManageAddressKeyRequired": "أدخل المفتاح مرة أخرى، أو احفظ بدون مفتاح.",
+  "providerManageAddressEditUnavailable": "إصدار التطبيق على هذا الجهاز لا يغيّر العنوان والمفتاح معًا، فلا يمكن تعديل العنوان من هنا.",
+  "providerManageDeleteLastOnlyBody": "حذف {name}؟ لن يبقى أي مزوّد على هذا الجهاز، ولن يكون لدى سند مزوّد تستخدمه حتى تضيف واحدًا.",
   "providerManageAddressInvalid": "أدخل عنوانًا صالحًا يبدأ بـ http أو https.",
   "providerManageChatReplacementTitle": "أي مزوّد تستخدم للمحادثة؟",
   "providerManageChatReplacementBody": "المحادثة متوقفة على مزوّد المحادثة الحالي. اختر بديلًا أو اترك المحادثة بلا مزوّد.",

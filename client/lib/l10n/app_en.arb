@@ -3232,6 +3232,15 @@
   "providerManageAddressSave": "Save address",
   "providerManageAddressSaveWithoutKey": "Save without a key",
   "providerManageAddressKeyRequired": "Enter the key again, or save without a key.",
+  "providerManageAddressEditUnavailable": "This device's app version can't change the address and key together, so the address can't be edited here.",
+  "providerManageDeleteLastOnlyBody": "Delete {name}? No provider will remain on this device, and Sanad will have no provider to use until you add one.",
+  "@providerManageDeleteLastOnlyBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "providerManageAddressInvalid": "Enter a valid http or https address.",
   "providerManageChatReplacementTitle": "Use which provider for chat?",
   "providerManageChatReplacementBody": "Chat is turned off on the current chat provider. Choose a replacement, or leave chat unassigned.",

@@ -292,7 +292,7 @@ class _UsageWindowRow extends StatelessWidget {
     final theme = Theme.of(context);
     final remaining = _remaining();
     final percent = remaining.clamp(0.0, 100.0);
-    final color = _barColor(remaining);
+    final color = _barColor(context, remaining);
     final textColor = remaining <= 20 ? color : theme.colorScheme.onSurface;
     return Padding(
       key: Key('provider_usage_panel_window_${instanceId}_${window.type}'),
@@ -390,10 +390,17 @@ class _UsageWindowRow extends StatelessWidget {
         : value.toStringAsFixed(1);
   }
 
-  Color _barColor(double remaining) {
-    if (remaining <= 5) return const Color(0xFFFB7185);
-    if (remaining <= 20) return const Color(0xFFF0B95A);
-    return const Color(0xFF60A5FA);
+  Color _barColor(BuildContext context, double remaining) {
+    final scheme = Theme.of(context).colorScheme;
+    if (remaining <= 5) return scheme.error;
+    if (remaining <= 20) {
+      // No theme role carries the approved warning amber; keep it readable
+      // on both brightnesses instead of fixing the dark value.
+      return Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFFF0B95A)
+          : const Color(0xFFB45309);
+    }
+    return scheme.primary;
   }
 
   String _resetLabel(BuildContext context, AppLocalizations l10n, DateTime at) {
@@ -732,7 +739,11 @@ class _AttentionRow extends StatelessWidget {
           Icon(
             needsAuth ? Icons.lock_outline : Icons.error_outline,
             size: 16,
-            color: needsAuth ? const Color(0xFFF0B95A) : theme.colorScheme.error,
+            color: needsAuth
+                ? (theme.brightness == Brightness.dark
+                      ? const Color(0xFFF0B95A)
+                      : const Color(0xFFB45309))
+                : theme.colorScheme.error,
           ),
           const SizedBox(width: 6),
           Expanded(

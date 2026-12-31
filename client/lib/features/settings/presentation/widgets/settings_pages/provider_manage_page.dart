@@ -259,9 +259,16 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     }
   }
 
+  bool get _canEditAddressTogether =>
+      _templates.isNotEmpty &&
+      _templates.every((t) => t.supportsCombinedAddressCredentialUpdate);
+
   Future<void> _editAddress() async {
     final instance = _instance;
     if (instance == null || _savingAddress) return;
+    // Fail closed: an Agent that never announced combined address/credential
+    // writes would ignore the credential fields and keep the old key.
+    if (!_canEditAddressTogether) return;
     final result = await showProviderAddressDialog(
       context,
       initialAddress: instance.baseUrl ?? '',
@@ -309,7 +316,12 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     if (instance == null || _savingChat) return;
     if (!value && instance.isDefault) {
       final choices = _instances
-          .where((other) => other.id != instance.id && other.chatEnabled)
+          .where(
+            (other) =>
+                other.id != instance.id &&
+                other.chatEnabled &&
+                other.status == 'ready',
+          )
           .toList(growable: false);
       final choice = await showChatReplacementDialog(
         context,
@@ -437,7 +449,9 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.providerSetupDeleteProviderTitle),
         content: Text(
-          instance.isDefault
+          _instances.length == 1
+              ? l10n.providerManageDeleteLastOnlyBody(instance.displayName)
+              : instance.isDefault
               ? l10n.providerSetupDeleteDefaultBody
               : l10n.providerSetupDeleteNamedBody(instance.displayName),
         ),
@@ -735,6 +749,9 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
           onKey: _openKeyDialog,
           onEditAddress: _editAddress,
           savingAddress: _savingAddress,
+          canEditAddress: _canEditAddressTogether,
+          addressEditUnavailableReason:
+              l10n.providerManageAddressEditUnavailable,
         ),
         if (showFailureNote)
           Padding(
@@ -742,9 +759,9 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
             child: Text(
               l10n.providerManageLastCheckFailed,
               key: ProviderManageKeys.failureNote,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: Color(0xFFF0B95A),
+                color: manageWarningColor(context),
               ),
             ),
           ),
@@ -825,12 +842,12 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (_testResult!.success)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
                     child: Icon(
                       Icons.check,
                       size: 17,
-                      color: Color(0xFF5FD3A4),
+                      color: manageSuccessColor(context),
                     ),
                   ),
                 Expanded(

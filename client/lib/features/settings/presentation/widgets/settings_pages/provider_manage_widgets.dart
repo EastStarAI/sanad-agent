@@ -4,8 +4,19 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'provider_manage_keys.dart';
 
-const Color _statusOk = Color(0xFF5FD3A4);
-const Color _statusError = Color(0xFFFB7185);
+/// Approved status green, adapted per brightness: the dark value is too
+/// pale on the light theme's card surface.
+Color manageSuccessColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF5FD3A4)
+        : const Color(0xFF15803D);
+
+/// Approved warning amber, adapted per brightness for the same reason. No
+/// theme role carries this hue, so the value stays brightness-aware.
+Color manageWarningColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFF0B95A)
+        : const Color(0xFFB45309);
 
 ButtonStyle manageSmallButtonStyle(
   BuildContext context, {
@@ -164,6 +175,8 @@ class ManageConnectionCard extends StatelessWidget {
     required this.onKey,
     required this.onEditAddress,
     required this.savingAddress,
+    required this.canEditAddress,
+    this.addressEditUnavailableReason,
   });
 
   final ProviderInstanceDto instance;
@@ -176,6 +189,8 @@ class ManageConnectionCard extends StatelessWidget {
   final VoidCallback onKey;
   final VoidCallback onEditAddress;
   final bool savingAddress;
+  final bool canEditAddress;
+  final String? addressEditUnavailableReason;
 
   @override
   Widget build(BuildContext context) {
@@ -192,7 +207,9 @@ class ManageConnectionCard extends StatelessWidget {
                 Icon(
                   ready ? Icons.check_circle_outline : Icons.error_outline,
                   size: 22,
-                  color: ready ? _statusOk : _statusError,
+                  color: ready
+                      ? manageSuccessColor(context)
+                      : theme.colorScheme.error,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -269,16 +286,28 @@ class ManageConnectionCard extends StatelessWidget {
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
+                        if (!canEditAddress &&
+                            addressEditUnavailableReason != null)
+                          Text(
+                            addressEditUnavailableReason!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.5,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    key: ProviderManageKeys.addressEdit,
-                    style: manageSmallButtonStyle(context),
-                    onPressed: savingAddress ? null : onEditAddress,
-                    child: Text(l10n.providerManageEdit),
-                  ),
+                  if (canEditAddress) ...[
+                    const SizedBox(width: 10),
+                    OutlinedButton(
+                      key: ProviderManageKeys.addressEdit,
+                      style: manageSmallButtonStyle(context),
+                      onPressed: savingAddress ? null : onEditAddress,
+                      child: Text(l10n.providerManageEdit),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -498,8 +527,10 @@ class ManageActionButtons extends StatelessWidget {
             onPressed: onDelete,
             style: manageFullButtonStyle(
               context,
-              foreground: _statusError,
-              side: _statusError.withValues(alpha: 0.4),
+              foreground: Theme.of(context).colorScheme.error,
+              side: Theme.of(
+                context,
+              ).colorScheme.error.withValues(alpha: 0.4),
             ),
             icon: const Icon(Icons.delete_outline, size: 18),
             label: Text(l10n.providerSetupDeleteProvider),
