@@ -194,7 +194,12 @@ class ProviderInstanceService {
         rawModelId: defaultModel,
       );
       if (next != existing.defaultModel) {
-        _requireChatModel(id, next);
+        _requireChatModel(
+          instanceId: id,
+          templateId: existing.templateId,
+          protocol: protocol ?? existing.protocol,
+          candidate: next,
+        );
       }
     }
     final changedConfig =
@@ -276,16 +281,27 @@ class ProviderInstanceService {
 
   /// Plan 746a: a cached model whose declared catalog type is not chat
   /// (decision, embedding) cannot be newly chosen as the chat default. An
-  /// existing default keeps working.
-  void _requireChatModel(String instanceId, String candidate) {
+  /// existing default keeps working. Both ids are compared normalized.
+  void _requireChatModel({
+    required String instanceId,
+    required String templateId,
+    required String protocol,
+    required String candidate,
+  }) {
     final cache = _repo.readModelCache(instanceId, 'models');
     final models = cache?['models'];
     if (models is! List) return;
     for (final entry in models) {
       if (entry is! Map) continue;
-      final id = (entry['value'] ?? entry['id'] ?? '').toString();
-      if (id.toLowerCase() != candidate.toLowerCase()) continue;
-      if (!ProviderAbility.isChatModelEntry(entry)) {
+      final rawId = (entry['value'] ?? entry['id'] ?? '').toString();
+      if (rawId.trim().isEmpty) continue;
+      final normalizedEntryId = ProviderModelId.normalize(
+        templateId: templateId,
+        protocol: protocol,
+        rawModelId: rawId,
+      );
+      if (normalizedEntryId != candidate) continue;
+      if (!ProviderAbility.mayOfferForChat(entry)) {
         throw ProviderAbilityException(
           code: 'model_not_chat',
           message: 'Model "$candidate" is not a chat model.',

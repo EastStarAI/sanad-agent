@@ -26,6 +26,7 @@ import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/setup/cli_provider_setup.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -92,6 +93,29 @@ void main() {
       secretStore: secretStore,
     );
   }
+
+  test('CLI setup offers and recommends only chat choices', () {
+    final mixed = [
+      ModelOption(
+        value: 'zen-decision',
+        label: 'Decision',
+        modelMetadata: const {'type': 'decision'},
+      ),
+      ModelOption(
+        value: 'embed-1',
+        label: 'Embed',
+        modelMetadata: const {'type': 'embedding'},
+      ),
+      ModelOption(
+        value: 'chat-1',
+        label: 'Chat',
+        modelMetadata: const {'type': 'chat'},
+      ),
+      ModelOption(value: 'plain', label: 'Plain'),
+    ];
+
+    expect(chatChoiceModelIds(mixed), ['chat-1', 'plain']);
+  });
 
   test('listProviders reports the configured instances source of truth', () {
     final env = envWith('''

@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_options_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_catalog_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_config_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
@@ -32,6 +33,8 @@ import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/core/setup/setup_helpers.dart';
 import 'package:sanad_agent/core/utils/terminal_prompts.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:meta/meta.dart';
 
 /// Bundle of provider runtime services shared by the CLI wizard and
 /// subcommands. Both the CLI and the Flutter onboarding consume the same
@@ -179,6 +182,18 @@ class CliProviderServices {
     required this.verifier,
   });
 }
+
+/// The chat choices the CLI setup lists, offers and recommends: the one shared
+/// "may be offered for chat" rule applied to [models].
+///
+/// Decision and embedding entries are never recommended or listed, and a saved
+/// route is unaffected — it keeps running, it is just not offered as a new
+/// choice (Plan 746a).
+@visibleForTesting
+List<String> chatChoiceModelIds(Iterable<ModelOption> models) => [
+  for (final model in models)
+    if (ProviderAbility.mayOfferForChat(model.toJson())) model.value,
+];
 
 /// Interactive CLI wizard built on top of the Plan 19 provider runtime
 /// services. Replaces the legacy raw `.env` mutation and inline device-code
@@ -522,13 +537,16 @@ class CliProviderSetup {
       } else if (action == 'Show Cached Models') {
         final cachedModels = _s.modelCache.snapshot(fresh.id);
         final cache = _s.instanceRepo.readModelCache(fresh.id, 'models');
-        if (cache != null && cachedModels != null && cachedModels.isNotEmpty) {
+        final chatChoices = cachedModels == null
+            ? const <String>[]
+            : chatChoiceModelIds(cachedModels);
+        if (cache != null && chatChoices.isNotEmpty) {
           print(
             '\nCached models for "${fresh.displayName}" '
             '(fetched: ${cache['fetched_at'] ?? "unknown"}):',
           );
-          for (final m in cachedModels) {
-            print('  - ${m.value}');
+          for (final id in chatChoices) {
+            print('  - $id');
           }
         } else {
           print(
@@ -565,11 +583,11 @@ class CliProviderSetup {
     List<String> candidateModels = const [];
     try {
       final live = await _s.modelCache.refresh(instance.id, manual: true);
-      candidateModels = live.map((m) => m.value).toList();
+      candidateModels = chatChoiceModelIds(live);
     } catch (_) {
       final cached = _s.modelCache.snapshot(instance.id);
       if (cached != null && cached.isNotEmpty) {
-        candidateModels = cached.map((m) => m.value).toList();
+        candidateModels = chatChoiceModelIds(cached);
       }
     }
     if (candidateModels.isEmpty) candidateModels = fallbackModels;

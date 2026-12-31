@@ -261,15 +261,18 @@ void main() {
         .toList();
     expect(ids, ['kimi-k2.7-code', 'plain-model']);
 
-    // A default already using a non-chat-typed model keeps working: it stays
-    // in the list and routes as before.
-    final legacy = await createGo(name: 'Legacy', isDefault: false);
+    // A saved route on a decision model is never offered as a new chat
+    // choice, yet nothing erases or refuses it: the default stays reported and
+    // the route still resolves and runs as before.
+    // CreateGo first (no cache yet), then save the decision default, then the
+    // catalog is refreshed with that entry tagged decision.
+    final legacy = await createGo(name: 'Legacy Saved');
     harness.instances.updateMetadata(legacy, defaultModel: 'zen-decision');
     harness.repo.upsertModelCache(
       instanceId: legacy,
       cacheKey: 'models',
       models: const [
-        {'value': 'zen-decision', 'type': 'decision'},
+        {'value': 'opencode-go/zen-decision', 'type': 'decision'},
         {'value': 'other-chat'},
       ],
       fetchedAt: DateTime.utc(2026, 12, 1),
@@ -281,15 +284,22 @@ void main() {
     final legacyRow = (second['instances'] as List)
         .cast<Map>()
         .firstWhere((r) => r['id'] == legacy);
+    expect(legacyRow['default_model'], 'zen-decision');
     expect(
       (legacyRow['models'] as List).map((m) => (m as Map)['value'] ?? m['id']),
-      containsAll(['zen-decision', 'other-chat']),
+      ['other-chat'],
     );
     final signature = harness.runtime.resolveSignature(
       providerId: legacy,
       modelId: 'zen-decision',
     );
     expect(signature.modelId, 'zen-decision');
+    // Unrelated metadata edits on the saved route are not refused.
+    final edited = harness.instances.updateMetadata(
+      legacy,
+      allowAutoFailover: true,
+    );
+    expect(edited.defaultModel, 'zen-decision');
   });
 
   test('setting a decision model as a new default is refused', () async {
@@ -319,5 +329,34 @@ void main() {
     expect(harness.repo.findById(id)!.defaultModel, 'kimi-k2.7-code');
     final updated = harness.instances.updateMetadata(id, defaultModel: 'other-chat');
     expect(updated.defaultModel, 'other-chat');
+
+    // Normalized comparison on both sides: a legacy prefixed cache entry is
+    // refused by its normalized id too.
+    final prefixed = await createGo(name: 'Prefixed');
+    harness.repo.upsertModelCache(
+      instanceId: prefixed,
+      cacheKey: 'models',
+      models: const [
+        {'value': 'opencode-go/zen-decision', 'type': 'decision'},
+        {'value': 'kimi-k2.7-code'},
+      ],
+      fetchedAt: DateTime.utc(2026, 12, 1),
+      source: 'live',
+      configRevision: 1,
+      credentialRevision: 1,
+    );
+    expect(
+      () => harness.instances.updateMetadata(
+        prefixed,
+        defaultModel: 'zen-decision',
+      ),
+      throwsA(
+        isA<ProviderAbilityException>().having(
+          (e) => e.code,
+          'code',
+          'model_not_chat',
+        ),
+      ),
+    );
   });
 }

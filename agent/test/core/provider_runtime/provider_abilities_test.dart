@@ -103,23 +103,28 @@ void main() {
       );
     });
 
-    test('chat list entries exclude decision and embedding, keeping the in-use model', () {
-      bool listed(Map<String, dynamic> entry, {String? keepModel}) =>
-          ProviderAbility.isChatModelEntry(entry, keepModel: keepModel);
+    test('one shared rule says what may be offered for chat', () {
+      bool offered(Object? entry) => ProviderAbility.mayOfferForChat(entry);
 
-      expect(listed(const {'value': 'a', 'model_metadata': {'type': 'chat'}}), isTrue);
-      expect(listed(const {'value': 'plain'}), isTrue);
-      expect(listed(const {'value': 'd', 'type': 'decision'}), isFalse);
-      expect(listed(const {'value': 'e', 'type': 'embedding'}), isFalse);
-      // A model a default already uses keeps working even when non-chat typed.
+      expect(offered(const {'value': 'a', 'model_metadata': {'type': 'chat'}}), isTrue);
+      expect(offered(const {'value': 'plain'}), isTrue);
+      expect(offered(const {'value': 'd', 'type': 'decision'}), isFalse);
+      expect(offered(const {'value': 'd', 'type': 'decisions'}), isFalse);
       expect(
-        listed(const {'value': 'd', 'type': 'decision'}, keepModel: 'd'),
-        isTrue,
-      );
-      expect(
-        listed(const {'value': 'd', 'type': 'decision'}, keepModel: 'other'),
+        offered(const {'value': 'd', 'model_metadata': {'type': 'decision'}}),
         isFalse,
       );
+      expect(offered(const {'value': 'e', 'type': 'embedding'}), isFalse);
+      // The rule has no in-use exemption: a saved route is not offered again.
+      expect(
+        ProviderAbility.nonChatKindOf(const {'value': 'd', 'type': 'decision'}),
+        'a decision model',
+      );
+      expect(
+        ProviderAbility.nonChatKindOf(const {'value': 'e', 'type': 'embedding'}),
+        'an embedding model',
+      );
+      expect(ProviderAbility.nonChatKindOf(const {'value': 'plain'}), isNull);
     });
   });
 

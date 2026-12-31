@@ -65,24 +65,36 @@ enum ProviderAbility {
     return ProviderAbility.chat;
   }
 
-  /// Whether one cached/catalog model entry belongs in a chat list (picker
-  /// projection, model.snapshot, default and fallback choice, CLI list).
+  /// The one shared "may be offered for chat" rule every surface uses before
+  /// it lists or recommends a chat model: `model.snapshot`, `sanad models`,
+  /// CLI setup recommendation and list, and the REPL `/model list`.
   ///
-  /// [keepModel] is the model the instance default or a conversation already
-  /// uses: it keeps working even when its declared type is not chat.
-  static bool isChatModelEntry(Object? raw, {String? keepModel}) {
+  /// Only an entry declared `chat`, or one with no declared catalog type, may
+  /// be offered; decision and embedding entries never are, and there is no
+  /// in-use exemption. The rule never erases or refuses a saved route: a
+  /// default, pinned conversation, schedule, helper or fallback that already
+  /// names a non-chat model keeps resolving and running; it is only never
+  /// offered as a new choice.
+  static bool mayOfferForChat(Object? raw) {
     if (raw is! Map) return true;
+    return classifyModelEntry(Map<String, dynamic>.from(raw)) ==
+        ProviderAbility.chat;
+  }
+
+  /// What a cached non-chat entry is, for inspection output; null when the
+  /// entry may be offered for chat.
+  static String? nonChatKindOf(Object? raw) {
+    if (raw is! Map) return null;
     final entry = Map<String, dynamic>.from(raw);
-    final id = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
-        .toString()
-        .trim()
-        .toLowerCase();
-    if (keepModel != null &&
-        id.isNotEmpty &&
-        id == keepModel.trim().toLowerCase()) {
-      return true;
+    if (classifyModelEntry(entry) == ProviderAbility.chat) return null;
+    final type = catalogTypeOf(entry);
+    if (type != null && _decisionCatalogTypes.contains(type)) {
+      return 'a decision model';
     }
-    return classifyModelEntry(entry) == ProviderAbility.chat;
+    if (type != null && _nonChatCatalogTypes.contains(type)) {
+      return 'an embedding model';
+    }
+    return 'not a chat model';
   }
 
   static const Set<String> _decisionCatalogTypes = {'decision', 'decisions'};

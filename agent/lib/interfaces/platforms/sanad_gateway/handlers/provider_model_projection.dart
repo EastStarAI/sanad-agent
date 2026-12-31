@@ -15,21 +15,16 @@ class ProviderModelProjection {
   /// Maps [cachedModels] onto the snapshot contract, normalizing each model id
   /// for [templateId] and [protocol] and dropping the internal metadata field.
   ///
-  /// [keepModel] is the model the instance default already uses: it stays in
-  /// the list even when its declared catalog type is not chat. Every other
-  /// decision or embedding entry is kept out of the chat list (Plan 746a).
+  /// Only entries the one shared rule (`ProviderAbility.mayOfferForChat`)
+  /// allows are offered as chat choices; a saved route is never erased from
+  /// the cache or refused, it is only never offered again (Plan 746a).
   static List<dynamic> normalizeCachedModels(
     List<dynamic> cachedModels, {
     required String templateId,
     required String protocol,
-    String? keepModel,
   }) {
     return cachedModels
-        .where(
-          (entry) =>
-              entry is! Map ||
-              ProviderAbility.isChatModelEntry(entry, keepModel: keepModel),
-        )
+        .where(ProviderAbility.mayOfferForChat)
         .map((entry) {
           if (entry is! Map) {
             return entry;
