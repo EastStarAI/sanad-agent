@@ -1,11 +1,13 @@
-/// Task 1374: the cloud read-aloud engine with a fake transport and a fake
-/// provider directory: unchanged PCM across chunk borders, the key out of
-/// every log/URL/error, redirect refusal, cancel, 429 and missing key.
+/// Task 1374: the cloud read-aloud engine behind a small binding: the Gemini
+/// SSE fixture, one raw PCM fixture binding (test only), unchanged PCM across
+/// chunk borders, the key out of every log/URL/error, redirect refusal, cancel,
+/// 429, missing key, and success only with sound plus the provider's end.
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
@@ -18,17 +20,17 @@ import 'package:test/test.dart';
 const _key = 'gemini-test-key-never-logged';
 
 class _Directory implements CloudProviderDirectory {
-  _Directory({this.key = _key});
+  _Directory({this.key = _key, this.templateId = 'gemini'});
 
   final String? key;
-  static const String templateId = 'gemini';
+  final String templateId;
 
   @override
   CloudProviderRecord? find(String providerId) => providerId == 'conn-1'
       ? CloudProviderRecord(
           id: providerId,
           templateId: templateId,
-          displayName: 'Gemini',
+          displayName: 'Voice',
         )
       : null;
 
@@ -37,11 +39,11 @@ class _Directory implements CloudProviderDirectory {
 }
 
 class _FakeStream implements CloudTtsStream {
-  final StreamController<String> controller = StreamController<String>();
+  final StreamController<List<int>> controller = StreamController<List<int>>();
   bool aborted = false;
 
   @override
-  Stream<String> get events => controller.stream;
+  Stream<List<int>> get bytes => controller.stream;
 
   @override
   void abort() {
@@ -62,23 +64,86 @@ class _FakeTransport implements CloudTtsTransport {
   }
 }
 
-CloudTtsBinding _bindingAt(String endpoint) => CloudTtsBinding(
-  templateId: kGeminiTemplateId,
-  endpoint: endpoint,
-  apiKeyHeader: kGeminiTts.apiKeyHeader,
-  maxCharacters: kGeminiTts.maxCharacters,
-  defaultModel: kGeminiTts.defaultModel,
-  defaultVoice: kGeminiTts.defaultVoice,
-  models: kGeminiTts.models,
-  voices: kGeminiTts.voices,
-  request: kGeminiTts.request,
-  audioOf: kGeminiTts.audioOf,
-);
+/// A second binding with its own origin, path, query, Bearer header and raw
+/// binary answer: it exists only in this test to prove the seam.
+class _RawPcmBinding implements CloudTtsBinding {
+  const _RawPcmBinding();
 
-String _audioEvent(List<int> pcm) => jsonEncode({
+  @override
+  String get templateId => 'raw-pcm-fixture';
+
+  @override
+  String get origin => 'https://raw.example.test';
+
+  @override
+  int get maxCharacters => 2000;
+
+  @override
+  String get defaultModel => 'raw-model';
+
+  @override
+  String get defaultVoice => 'raw-voice';
+
+  @override
+  List<CloudTtsModel> get models => const [
+    (id: 'raw-model', name: 'Raw PCM Fixture'),
+  ];
+
+  @override
+  List<CloudTtsVoice> get voices => const [
+    (id: 'raw-voice', name: 'Raw Voice', languages: ['ar-EG'], gender: null),
+  ];
+
+  @override
+  bool offers({required String model, String? voice}) =>
+      model == 'raw-model' && (voice == null || voice == 'raw-voice');
+
+  @override
+  CloudTtsRequestSpec request({
+    required String apiKey,
+    required String model,
+    required String voice,
+    required String text,
+  }) => CloudTtsRequestSpec(
+    path: '/tts',
+    query: const {'format': 'pcm', 'rate': '24000'},
+    headers: {
+      'authorization': 'Bearer $apiKey',
+      'content-type': 'application/json',
+    },
+    body: {'model': model, 'voice': voice, 'text': text},
+  );
+
+  @override
+  CloudTtsDecoder decoder() => const _RawPcmDecoder();
+}
+
+class _RawPcmDecoder implements CloudTtsDecoder {
+  const _RawPcmDecoder();
+
+  @override
+  List<Uint8List> add(List<int> bytes) =>
+      bytes.isEmpty ? const [] : [Uint8List.fromList(bytes)];
+
+  @override
+  void close() {}
+}
+
+List<int> _fixture() =>
+    File('test/tts/fixtures/gemini_sse_stream.txt').readAsBytesSync();
+
+List<int> _sse(Map<String, dynamic> event) =>
+    utf8.encode('data: ${jsonEncode(event)}\n\n');
+
+Map<String, dynamic> _audioDelta(String data, {String mime = 'audio/l16'}) => {
   'event_type': 'step.delta',
-  'delta': {'type': 'audio', 'data': base64Encode(pcm)},
-});
+  'delta': {'type': 'audio', 'mime_type': mime, 'data': data},
+};
+
+const Map<String, dynamic> _completed = {
+  'event_type': 'interaction.completed',
+  'interaction': {'id': 'int_1', 'status': 'completed'},
+};
 
 void main() {
   late List<({Object client, String event, Map<String, dynamic> payload})> sent;
@@ -106,49 +171,93 @@ void main() {
           '${entry.payload['seq'] ?? entry.payload['cancelled'] ?? entry.payload['code']}',
   ];
 
-  List<int> soundOf(List<int> pcm) => [
+  List<int> soundOf() => [
     for (final entry in sent)
       if (entry.payload['pcm'] case final String encoded)
         ...base64Decode(encoded),
   ];
 
-  test('the binding offers its models and voices with their languages', () {
-    final binding = boundCloudTtsBinding(
-      templateId: kGeminiTemplateId,
-      model: kGeminiFlashTtsModel,
-    )!;
+  CloudTtsEngine engineFor(
+    CloudTtsBinding binding,
+    _FakeTransport transport, {
+    _Directory? directory,
+    int? maxAnswerBytes,
+    Duration? answerDeadline,
+  }) => CloudTtsEngine(
+    binding: binding,
+    providers: directory ?? _Directory(),
+    providerId: 'conn-1',
+    transport: transport,
+    maxAnswerBytes: maxAnswerBytes ?? kMaxCloudTtsAnswerBytes,
+    answerDeadline: answerDeadline ?? kCloudTtsAnswerDeadline,
+  );
+
+  test('the Gemini binding offers its models and voices', () {
+    final binding = boundCloudTtsBinding(kGeminiTemplateId)!;
     expect(binding.models.map((model) => model.id), [
       kGeminiFlashLiteTtsModel,
       kGeminiFlashTtsModel,
     ]);
     expect(binding.defaultModel, kGeminiFlashLiteTtsModel);
     expect(binding.voices, hasLength(30));
-    expect(
-      binding.voices.map((voice) => voice.id),
-      contains(kGeminiDefaultVoice),
-    );
     expect(binding.voices.first.languages, contains('ar-EG'));
     expect(binding.voices.first.gender, isNull);
-    expect(binding.maxCharacters, kGeminiTtsMaxCharacters);
+    expect(binding.offers(model: kGeminiFlashTtsModel, voice: 'Puck'), isTrue);
     expect(
-      boundCloudTtsBinding(templateId: kGeminiTemplateId, model: 'unknown'),
-      isNull,
+      binding.offers(model: kGeminiFlashTtsModel, voice: 'Nobody'),
+      isFalse,
     );
-    expect(
-      boundCloudTtsBinding(templateId: 'groq', model: kGeminiFlashTtsModel),
-      isNull,
-    );
+    expect(boundCloudTtsBinding('groq'), isNull);
   });
 
   test(
-    'PCM reaches the owner unchanged across chunk and event borders',
+    'the Gemini SSE fixture reaches the owner as its PCM, across chunks',
     () async {
       final transport = _FakeTransport();
-      final engine = CloudTtsEngine(
-        binding: kGeminiTts,
-        providers: _Directory(),
-        providerId: 'conn-1',
-        transport: transport,
+      final engine = engineFor(kGeminiTts, transport);
+      final owner = ReadAloudSessionOwner(engine: () => engine);
+
+      speak(owner, 'one');
+      await settle();
+      final call = transport.calls.single;
+      expect(
+        call.uri.toString(),
+        'https://generativelanguage.googleapis.com/v1beta/interactions',
+      );
+      expect(call.headers[kGeminiTtsApiKeyHeader], _key);
+      expect(call.headers['content-type'], 'application/json');
+      final body = jsonDecode(utf8.decode(call.body)) as Map<String, dynamic>;
+      expect(body['model'], kGeminiFlashLiteTtsModel);
+      expect(body['stream'], isTrue);
+      expect((body['generation_config'] as Map)['speech_config'], [
+        {'voice': kGeminiDefaultVoice},
+      ]);
+
+      // Five-byte chunks cut the fixture's UTF-8 and SSE lines everywhere.
+      final bytes = _fixture();
+      final stream = transport.streams.single;
+      for (var start = 0; start < bytes.length; start += 5) {
+        stream.controller.add(
+          bytes.sublist(start, (start + 5).clamp(0, bytes.length)),
+        );
+      }
+      await stream.controller.close();
+      await settle();
+
+      expect(log(), ['audio 0', 'done false']);
+      expect(soundOf(), [1, 2, 3, 4, 5, 6]);
+    },
+  );
+
+  test(
+    'a raw PCM fixture binding reaches the engine through the same seam',
+    () async {
+      const binding = _RawPcmBinding();
+      final transport = _FakeTransport();
+      final engine = engineFor(
+        binding,
+        transport,
+        directory: _Directory(templateId: 'raw-pcm-fixture'),
       );
       final owner = ReadAloudSessionOwner(engine: () => engine);
       final pcm = List<int>.generate(
@@ -159,52 +268,73 @@ void main() {
       speak(owner, 'one');
       await settle();
       final call = transport.calls.single;
-      expect(call.uri.toString(), kGeminiTtsEndpoint);
-      expect(call.headers[kGeminiTtsApiKeyHeader], _key);
-      expect(call.headers[HttpHeaders.contentTypeHeader], 'application/json');
-      final body = jsonDecode(call.body) as Map<String, dynamic>;
-      expect(body['model'], kGeminiFlashLiteTtsModel);
-      expect(body['stream'], isTrue);
-      expect((body['generation_config'] as Map)['speech_config'], [
-        {'voice': kGeminiDefaultVoice},
-      ]);
-      expect(body['response_format'], {
-        'type': 'audio',
-        'mime_type': 'audio/l16',
-        'sample_rate': kTtsSampleRate,
+      expect(
+        call.uri.toString(),
+        'https://raw.example.test/tts?format=pcm&rate=24000',
+      );
+      expect(call.headers['authorization'], 'Bearer $_key');
+      expect(jsonDecode(utf8.decode(call.body)), {
+        'model': 'raw-model',
+        'voice': 'raw-voice',
+        'text': 'sentence',
       });
-
-      // The network pauses after splitting a sample. The first owner flush
-      // must play complete samples without losing the first byte of the next.
       final stream = transport.streams.single;
-      stream.controller.add(_audioEvent(pcm.sublist(0, 17001)));
-      await settle();
-      expect(soundOf(pcm), pcm.sublist(0, 17000));
-      stream.controller.add(_audioEvent(pcm.sublist(17001)));
+      for (var start = 0; start < pcm.length; start += 4001) {
+        stream.controller.add(
+          pcm.sublist(start, (start + 4001).clamp(0, pcm.length)),
+        );
+      }
       await stream.controller.close();
       await settle();
 
-      expect(log(), ['audio 0', 'audio 1', 'done false']);
-      expect(soundOf(pcm), pcm);
+      expect(log().last, 'done false');
+      expect(soundOf(), pcm);
     },
   );
 
-  test('a truncated final PCM sample ends in failure', () async {
-    final transport = _FakeTransport();
-    final engine = CloudTtsEngine(
-      binding: kGeminiTts,
-      providers: _Directory(),
-      providerId: 'conn-1',
-      transport: transport,
-    );
-    speak(ReadAloudSessionOwner(engine: () => engine), 'one');
-    final stream = transport.streams.single;
-    stream.controller.add(_audioEvent([1, 2, 3]));
-    await stream.controller.close();
-    await settle();
-    expect(log(), ['audio 0', 'error failed']);
-    expect(soundOf(const []), [1, 2]);
-  });
+  test(
+    'success needs sound and the provider end; otherwise failed, one POST',
+    () async {
+      final cases = <String, List<List<int>>>{
+        'empty answer': const [],
+        'metadata only': [
+          _sse(const {
+            'event_type': 'step.delta',
+            'delta': {'type': 'text', 'text': 'metadata'},
+          }),
+          _sse(_completed),
+        ],
+        'cut stream': [_fixture().sublist(0, _fixture().length - 140)],
+        'wav bytes': [
+          _sse(_audioDelta(base64Encode([82, 73, 70, 70]), mime: 'audio/wav')),
+          _sse(_completed),
+        ],
+        'incomplete interaction': [
+          _sse(_audioDelta(base64Encode([1, 2]))),
+          _sse(const {
+            'event_type': 'interaction.completed',
+            'interaction': {'id': 'int_1', 'status': 'incomplete'},
+          }),
+        ],
+      };
+      for (final entry in cases.entries) {
+        sent.clear();
+        final transport = _FakeTransport();
+        final engine = engineFor(kGeminiTts, transport);
+        final owner = ReadAloudSessionOwner(engine: () => engine);
+        speak(owner, 'one');
+        await settle();
+        for (final chunk in entry.value) {
+          transport.streams.single.controller.add(chunk);
+        }
+        await transport.streams.single.controller.close();
+        await settle();
+        expect(transport.calls, hasLength(1), reason: entry.key);
+        expect(log(), isNot(contains('done false')), reason: entry.key);
+        expect(log().last, 'error failed', reason: entry.key);
+      }
+    },
+  );
 
   test('the key is never in a log, URL, body or error', () async {
     final previousLevel = Logger.root.level;
@@ -230,8 +360,8 @@ void main() {
     await settle();
     final call = transport.calls.single;
     expect(call.uri.toString(), isNot(contains(_key)));
-    expect(call.body, isNot(contains(_key)));
-    final body = jsonDecode(call.body) as Map<String, dynamic>;
+    expect(utf8.decode(call.body), isNot(contains(_key)));
+    final body = jsonDecode(utf8.decode(call.body)) as Map<String, dynamic>;
     expect(body['model'], kGeminiFlashTtsModel);
     expect((body['generation_config'] as Map)['speech_config'], [
       {'voice': 'Puck'},
@@ -241,113 +371,122 @@ void main() {
     );
     await settle();
     expect(call.headers.values, contains(_key));
-    expect(
-      sent.where((entry) => entry.event == 'read_aloud.error').single.payload,
-      {'request_id': 'one', 'code': 'limit'},
-    );
+    expect(log(), ['error limit']);
     expect(
       records.map((record) => record.message).join('\n'),
       isNot(contains(_key)),
     );
   });
 
-  test('a redirect is refused and never followed with the key', () async {
+  test('a redirect is refused and a 429 is limit at the transport', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final hits = <String>[];
+    var status = HttpStatus.seeOther;
     server.listen((incoming) async {
       hits.add(incoming.uri.path);
       incoming.response
-        ..statusCode = HttpStatus.seeOther
+        ..statusCode = status
         ..headers.set(HttpHeaders.locationHeader, '/elsewhere')
         ..write('{"error":{"code":"moved"}}');
       await incoming.response.close();
     });
-    final binding = _bindingAt(
-      'http://${server.address.address}:${server.port}/v1beta/interactions',
-    );
-    final engine = CloudTtsEngine(
-      binding: binding,
-      providers: _Directory(),
-      providerId: 'conn-1',
-    );
-    final owner = ReadAloudSessionOwner(engine: () => engine);
-    speak(owner, 'one');
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    await settle();
-    expect(hits, ['/v1beta/interactions']);
-    expect(
-      sent.where((entry) => entry.event == 'read_aloud.error').single.payload,
-      {'request_id': 'one', 'code': 'failed'},
-    );
+    Future<TtsException> run() async {
+      final stream = HttpCloudTtsTransport().open(
+        CloudTtsCall(
+          uri: Uri.parse('http://${server.address.address}:${server.port}/tts'),
+          headers: const {kGeminiTtsApiKeyHeader: _key},
+          body: utf8.encode('{}'),
+        ),
+      );
+      try {
+        await stream.bytes.drain<void>();
+      } on TtsException catch (error) {
+        return error;
+      }
+      throw StateError('expected a failure');
+    }
+
+    expect((await run()).code, 'failed');
+    expect(hits, ['/tts'], reason: 'the 303 is never followed');
+    status = HttpStatus.tooManyRequests;
+    expect((await run()).code, 'limit');
   });
 
-  test('cancel aborts the request at once and late sound is dropped', () async {
-    final transport = _FakeTransport();
-    final engine = CloudTtsEngine(
-      binding: kGeminiTts,
-      providers: _Directory(),
-      providerId: 'conn-1',
-      transport: transport,
-    );
-    final owner = ReadAloudSessionOwner(engine: () => engine);
-    speak(owner, 'one');
-    await settle();
-    final stream = transport.streams.single;
-    stream.controller.add(_audioEvent([1, 2, 3, 4]));
-    await settle();
-    expect(soundOf(const []), [1, 2, 3, 4]);
+  test(
+    'cancel aborts, drops late bytes and closes the output stream',
+    () async {
+      final transport = _FakeTransport();
+      final engine = engineFor(kGeminiTts, transport);
+      final stream = transport.streams;
+      speak(ReadAloudSessionOwner(engine: () => engine), 'one');
+      await settle();
+      final fake = stream.single;
+      fake.controller.add(_fixture());
+      await settle();
+      expect(soundOf(), [1, 2, 3, 4, 5, 6]);
 
-    owner.cancel(client: 'a', requestId: 'one');
-    await settle();
-    expect(stream.aborted, isTrue);
-    stream.controller.add(_audioEvent([9, 9, 9, 9]));
-    await settle();
-    expect(log(), ['audio 0', 'done true']);
-    expect(soundOf(const []), [1, 2, 3, 4]);
-  });
+      sent.clear();
+      final done = Completer<void>();
+      final out = engine.speak('again', id: 'probe');
+      out.listen((_) {}, onDone: done.complete);
+      await settle();
+      final second = stream[1];
+      second.controller.add(_fixture());
+      await settle();
+      await engine.cancel('probe');
+      expect(second.aborted, isTrue);
+      await done.future.timeout(const Duration(seconds: 2));
+      second.controller.add(_fixture());
+      await settle();
+      expect(log(), isEmpty);
+    },
+  );
 
-  test('429 becomes limit and a missing key sends nothing', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    server.listen((incoming) async {
-      incoming.response
-        ..statusCode = HttpStatus.tooManyRequests
-        ..write('{"error":{"code":"resource_exhausted"}}');
-      await incoming.response.close();
-    });
-    final binding = _bindingAt(
-      'http://${server.address.address}:${server.port}/v1beta/interactions',
+  test('answer cap and deadline fail without a second POST', () async {
+    final capped = _FakeTransport();
+    speak(
+      ReadAloudSessionOwner(
+        engine: () => engineFor(
+          const _RawPcmBinding(),
+          capped,
+          directory: _Directory(templateId: 'raw-pcm-fixture'),
+          maxAnswerBytes: 100,
+        ),
+      ),
+      'one',
     );
-    final limited = CloudTtsEngine(
-      binding: binding,
-      providers: _Directory(),
-      providerId: 'conn-1',
-    );
-    final owner = ReadAloudSessionOwner(engine: () => limited);
-    speak(owner, 'one');
-    await Future<void>.delayed(const Duration(milliseconds: 200));
     await settle();
-    expect(
-      sent.where((entry) => entry.event == 'read_aloud.error').single.payload,
-      {'request_id': 'one', 'code': 'limit'},
-    );
+    capped.streams.single.controller.add(List<int>.filled(101, 1));
+    await settle();
+    expect(log(), ['error failed']);
+    expect(capped.calls, hasLength(1));
 
     sent.clear();
-    final transport = _FakeTransport();
-    final unkeyed = CloudTtsEngine(
-      binding: kGeminiTts,
-      providers: _Directory(key: null),
-      providerId: 'conn-1',
-      transport: transport,
+    final slow = _FakeTransport();
+    final engine = engineFor(
+      kGeminiTts,
+      slow,
+      answerDeadline: const Duration(milliseconds: 40),
     );
-    final owner2 = ReadAloudSessionOwner(engine: () => unkeyed);
-    speak(owner2, 'two');
+    speak(ReadAloudSessionOwner(engine: () => engine), 'two');
+    await Future<void>.delayed(const Duration(milliseconds: 120));
     await settle();
-    expect(
-      sent.where((entry) => entry.event == 'read_aloud.error').single.payload,
-      {'request_id': 'two', 'code': 'missing_key'},
+    expect(log(), ['error failed']);
+    expect(slow.streams.single.aborted, isTrue);
+    expect(slow.calls, hasLength(1));
+  });
+
+  test('a missing key sends nothing', () async {
+    final transport = _FakeTransport();
+    final engine = engineFor(
+      kGeminiTts,
+      transport,
+      directory: _Directory(key: null),
     );
+    speak(ReadAloudSessionOwner(engine: () => engine), 'one');
+    await settle();
+    expect(log(), ['error missing_key']);
     expect(transport.calls, isEmpty);
   });
 }

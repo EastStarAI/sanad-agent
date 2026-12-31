@@ -134,14 +134,12 @@ bool readAloudVoiceReady({
   final choice = state.choice;
   if (choice == null || !choice.isCloud) return localInstalled;
   final instance = providers?.find(choice.providerId!);
-  return instance != null &&
-      providers!.apiKey(choice.providerId!) != null &&
-      boundCloudTtsBinding(
-            templateId: instance.templateId,
-            model: choice.model!,
-            voice: choice.voice!,
-          ) !=
-          null;
+  if (instance == null || providers!.apiKey(choice.providerId!) == null) {
+    return false;
+  }
+  final binding = boundCloudTtsBinding(instance.templateId);
+  return binding != null &&
+      binding.offers(model: choice.model!, voice: choice.voice!);
 }
 
 /// The engine the stored [state] names, never a fallback.
@@ -156,12 +154,11 @@ TtsEngine readAloudEngineFor({
   if (choice == null || !choice.isCloud) return local;
   final instance = providers?.find(choice.providerId!);
   if (instance == null) return const UnavailableTtsEngine('missing_key');
-  final binding = boundCloudTtsBinding(
-    templateId: instance.templateId,
-    model: choice.model!,
-    voice: choice.voice!,
-  );
-  if (binding == null) return const UnavailableTtsEngine('failed');
+  final binding = boundCloudTtsBinding(instance.templateId);
+  if (binding == null ||
+      !binding.offers(model: choice.model!, voice: choice.voice!)) {
+    return const UnavailableTtsEngine('failed');
+  }
   return CloudTtsEngine(
     binding: binding,
     providers: providers!,

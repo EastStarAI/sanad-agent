@@ -331,29 +331,50 @@ the 30 prebuilt voices are offered.
 ### Binding
 
 `agent/lib/infrastructure/tts/cloud_tts_bindings.dart` holds one small binding
-per provider: the fixed address, the key header (`x-goog-api-key`), the
-request, how sound comes back (`step.delta` audio delta → base64 PCM), a
-default model and a default voice, the models and the voices it offers (id,
-name, languages, and gender only when the official page states it — the Gemini
-prebuilt voice table states none), and the largest text one request carries
-(2000, the read-aloud sentence bound). The user chooses provider, then model,
-then voice, like chat; the stored choice names all three. A further provider is
-one more binding, never a new engine.
+per provider. A binding describes one provider only: its pinned HTTPS origin,
+one POST request for one sentence (relative path, query, every header with the
+credential included, JSON body) and a decoder that turns the answer bytes into
+24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
+models and the voices it offers (id, name, languages, and gender only when the
+official page states it — the Gemini prebuilt voice table states none), and the
+largest text one request carries (2000, the read-aloud sentence bound). The
+user chooses provider, then model, then voice, like chat; the stored choice
+names all three. Bindings are looked up by provider template and checked with
+`offers(model, voice)`. A further provider is one more binding, never a new
+engine; no resampler, no mp3 decoder, no WAV container parser exists here.
+
+The Gemini binding posts JSON to `https://generativelanguage.googleapis.com`
+`/v1beta/interactions` with `x-goog-api-key` and `stream: true`, and decodes
+the SSE stream: a `step.delta` whose `delta` is `type: "audio"` carries base64
+`data` and `mime_type: "audio/l16"`; `interaction.completed` (status
+`completed`) is the provider's own end; `error` refuses the sentence. The
+shape is grounded in the Interactions API schema
+(<https://ai.google.dev/api/interactions>, read 2027-01-01) and the offline
+fixture `agent/test/tts/fixtures/gemini_sse_stream.txt`; no live request was
+made. Bytes of any other `mime_type` (for example `audio/wav`) are refused,
+never read as raw PCM.
 
 ### Engine and key
 
-`agent/lib/infrastructure/tts/cloud_tts_engine.dart` (`CloudTtsEngine`) sits
-behind `tts_engine.dart` and reuses the cloud dictation owners: the connection
-and its key come from `CloudProviderDirectory`/`ProviderRuntimeCloudDirectory`
-(key by instance UUID, read at request time), the address is the binding's
-fixed endpoint (never the stored connection's `baseUrl`), and the redirect rule
-is the one shared `denyCloudRedirects` helper of `cloud_batch_transport.dart`.
-The key travels only in the binding's header: never in a URL, a log, or an
-error. A 429, or a 403 whose body mentions quota, is the typed `limit`; a
-missing connection or key is `missing_key`; any other status, a provider
-`error` event or an unreadable answer is `failed`. `cancel(id)` closes the HTTP
-request at once and drops late sound; the session owner still speaks one
-sentence at a time, so no batching is added.
+`agent/lib/infrastructure/tts/cloud_tts_engine.dart` (`CloudTtsEngine`) is the
+single owner of the POST, cancel, redirect, answer size and answer time limits,
+and works for any binding: it resolves the request on the binding's pinned
+HTTPS origin (a path or query cannot leave it), reads the connection and key
+from `CloudProviderDirectory`/`ProviderRuntimeCloudDirectory` (key by instance
+UUID, at speak time), sends the key only in the binding's headers (never in a
+URL, log or error), and refuses redirects through the shared
+`denyCloudRedirects` helper of `cloud_batch_transport.dart`. An answer is
+successful only with valid non-empty even-length sound **and** the provider's
+own end: an empty answer, metadata only, a cut stream, an unreadable event or a
+refused format is `failed`, and no sentence is ever posted twice. The answer
+has a size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
+(`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
+sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
+the typed `limit`; a missing connection or key is `missing_key`. `cancel(id)`
+closes the HTTP request and the output stream at once, and late sound is
+dropped; the session owner still speaks one sentence at a time, so no batching
+is added. Dart's opt-in non-product HTTP profiler captures request headers and
+body, so it stays off for credentialed voice requests.
 
 ### Stored choice and capability
 
@@ -365,4 +386,6 @@ error state. Nothing switches the voice on its own: a missing or failed local
 helper never becomes a cloud voice, and a cloud failure never becomes the local
 voice. The `read_aloud` capability is true when the chosen voice can work: the
 local helper is installed, or the chosen connection exists with a key and a
-bound model and voice. Unknown stored voices fail before a request is sent.
+binding offering the model and voice. Unknown stored voices fail before a
+request is sent. The writer exists, but no command reaches it yet: choosing
+and saving the voice belongs to card 860.

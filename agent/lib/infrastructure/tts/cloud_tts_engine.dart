@@ -1,10 +1,13 @@
-/// The cloud read-aloud engine behind `tts_engine.dart`: one streaming
-/// request per sentence, driven by a [CloudTtsBinding], emitting 24 kHz mono
-/// 16-bit little-endian PCM unchanged.
+/// The cloud read-aloud engine behind `tts_engine.dart`: one POST per sentence
+/// on the binding's pinned origin, decoded by the binding into 24 kHz mono
+/// 16-bit little-endian PCM.
 ///
-/// The key is read from the provider runtime at request time and sent only in
-/// the binding's header; it never enters a URL, a log or an error. Cancel
-/// closes the request at once and late sound is dropped.
+/// The engine is the single owner of POST, cancel, redirect, answer size and
+/// answer time limits. The key is read from the provider runtime at speak
+/// time and travels only in the request headers, never in a URL, log or
+/// error. An answer succeeds only with valid sound and the provider's own
+/// end; anything else is `failed` and never a second POST. Cancel closes the
+/// request and the output stream at once, and late sound is dropped.
 library;
 
 import 'dart:async';
@@ -17,7 +20,17 @@ import '../stt/cloud_provider_directory.dart';
 import 'cloud_tts_bindings.dart';
 import 'tts_engine.dart';
 
-/// One streaming voice request: address, headers (key included) and body.
+/// Largest answer one sentence may receive, across all chunks.
+const int kMaxCloudTtsAnswerBytes = 8 * 1024 * 1024;
+
+/// Longest one sentence may take from POST to the provider's own end.
+const Duration kCloudTtsAnswerDeadline = Duration(seconds: 60);
+
+/// Bounds of reading a failed status body.
+const Duration kCloudTtsErrorReadDeadline = Duration(seconds: 10);
+const int kMaxCloudTtsErrorBytes = 64 * 1024;
+
+/// One POST: the resolved URI, every header and the JSON body bytes.
 class CloudTtsCall {
   const CloudTtsCall({
     required this.uri,
@@ -27,19 +40,18 @@ class CloudTtsCall {
 
   final Uri uri;
   final Map<String, String> headers;
-  final String body;
+  final List<int> body;
 }
 
-/// One open streaming answer.
+/// One open answer: raw response bytes in arrival order and abort.
 abstract class CloudTtsStream {
-  /// One JSON text per provider event; a failure arrives as an error.
-  Stream<String> get events;
+  Stream<List<int>> get bytes;
 
-  /// Closes the request at once; no later event is delivered.
+  /// Closes the request at once; no later byte is delivered.
   void abort();
 }
 
-/// Opens one streaming voice request. Faked in tests.
+/// Opens one answer. Faked in tests.
 abstract class CloudTtsTransport {
   CloudTtsStream open(CloudTtsCall call);
 }
@@ -77,6 +89,8 @@ class CloudTtsEngine implements TtsEngine {
     String? model,
     String? voice,
     CloudTtsTransport? transport,
+    this.maxAnswerBytes = kMaxCloudTtsAnswerBytes,
+    this.answerDeadline = kCloudTtsAnswerDeadline,
   }) : model = model ?? binding.defaultModel,
        voiceId = voice ?? binding.defaultVoice,
        _providers = providers,
@@ -92,6 +106,12 @@ class CloudTtsEngine implements TtsEngine {
 
   /// Voice id of the chosen voice: the stored choice's, or the binding default.
   final String voiceId;
+
+  /// Largest answer accepted; beyond it the sentence fails, never retried.
+  final int maxAnswerBytes;
+
+  /// Longest one sentence may take from POST to the provider's own end.
+  final Duration answerDeadline;
 
   final CloudProviderDirectory _providers;
   final CloudTtsTransport _transport;
@@ -115,72 +135,136 @@ class CloudTtsEngine implements TtsEngine {
     return controller.stream;
   }
 
+  /// The one URI of [spec] on the binding's pinned HTTPS origin; a path or
+  /// query that could leave that origin is refused.
+  Uri _pinnedUri(CloudTtsBinding binding, CloudTtsRequestSpec spec) {
+    final origin = Uri.tryParse(binding.origin);
+    if (origin == null ||
+        origin.scheme != 'https' ||
+        origin.host.isEmpty ||
+        origin.path.isNotEmpty ||
+        origin.hasQuery ||
+        origin.hasFragment) {
+      throw const TtsException('failed', 'voice origin is not pinned https');
+    }
+    if (!spec.path.startsWith('/') ||
+        spec.path.startsWith('//') ||
+        spec.path.contains('://')) {
+      throw const TtsException('failed', 'voice path is not origin-relative');
+    }
+    return origin.replace(
+      path: spec.path,
+      queryParameters: spec.query.isEmpty ? null : spec.query,
+    );
+  }
+
   Future<void> _start(
     String id,
     String text,
     StreamController<Uint8List> controller,
   ) async {
-    void fail(String code, String message) {
+    void failNow(TtsException error) {
       if (controller.isClosed) return;
-      controller.addError(TtsException(code, message));
+      controller.addError(error);
       unawaited(controller.close());
     }
 
-    if (text.length > binding.maxCharacters) {
-      return fail('failed', 'sentence too long for this voice');
-    }
-    final provider = _providers.find(providerId);
-    final key = _providers.apiKey(providerId);
-    if (provider == null ||
-        provider.templateId != binding.templateId ||
-        key == null) {
-      return fail('missing_key', 'The voice needs a stored key');
-    }
     final CloudTtsStream stream;
+    final CloudTtsDecoder decoder;
     try {
+      if (text.length > binding.maxCharacters) {
+        throw const TtsException('failed', 'sentence too long for this voice');
+      }
+      final provider = _providers.find(providerId);
+      final key = _providers.apiKey(providerId);
+      if (provider == null ||
+          provider.templateId != binding.templateId ||
+          key == null) {
+        throw const TtsException('missing_key', 'The voice needs a stored key');
+      }
+      final spec = binding.request(
+        apiKey: key,
+        model: model,
+        voice: voiceId,
+        text: text,
+      );
       stream = _transport.open(
         CloudTtsCall(
-          uri: Uri.parse(binding.endpoint),
-          headers: {
-            HttpHeaders.contentTypeHeader: 'application/json',
-            binding.apiKeyHeader: key,
-          },
-          body: jsonEncode(binding.request(model, voiceId, text)),
+          uri: _pinnedUri(binding, spec),
+          headers: spec.headers,
+          body: utf8.encode(jsonEncode(spec.body)),
         ),
       );
+      decoder = binding.decoder();
+    } on TtsException catch (error) {
+      failNow(error);
+      return;
     } on Object {
-      return fail('failed', 'voice request failed');
+      failNow(const TtsException('failed', 'voice request failed'));
+      return;
     }
-    final active = _ActiveTts(stream);
+
+    final active = _ActiveTts(stream, controller);
     _active[id] = active;
-    active.subscription = stream.events.listen(
-      (event) {
-        if (active.stopped || controller.isClosed) return;
+    var answerBytes = 0;
+    var soundBytes = 0;
+
+    void stopActive(TtsException error) {
+      if (identical(_active[id], active)) _active.remove(id);
+      active.stop(error: error);
+    }
+
+    active.deadline = Timer(
+      answerDeadline,
+      () => stopActive(const TtsException('failed', 'voice answer timed out')),
+    );
+    active.subscription = stream.bytes.listen(
+      (chunk) {
+        if (active.stopped) return;
+        answerBytes += chunk.length;
+        if (answerBytes > maxAnswerBytes) {
+          stopActive(const TtsException('failed', 'voice answer too large'));
+          return;
+        }
+        final List<Uint8List> pieces;
         try {
-          final decoded = jsonDecode(event);
-          if (decoded is! Map) return;
-          final data = binding.audioOf(Map<String, dynamic>.from(decoded));
-          if (data != null) controller.add(base64Decode(data));
-        } on Object catch (error) {
-          active.stop();
-          _active.remove(id);
-          fail(
-            error is TtsException ? error.code : 'failed',
-            'unreadable voice answer',
-          );
+          pieces = decoder.add(chunk);
+        } on TtsException catch (error) {
+          stopActive(error);
+          return;
+        } on Object {
+          stopActive(const TtsException('failed', 'unreadable voice answer'));
+          return;
+        }
+        for (final pcm in pieces) {
+          if (active.stopped || pcm.isEmpty) continue;
+          soundBytes += pcm.length;
+          controller.add(pcm);
         }
       },
       onError: (Object error) {
-        active.stop();
-        _active.remove(id);
-        fail(
-          error is TtsException ? error.code : 'failed',
-          'voice request failed',
+        stopActive(
+          error is TtsException
+              ? error
+              : const TtsException('failed', 'voice answer failed'),
         );
       },
       onDone: () {
+        if (active.stopped) return;
+        try {
+          decoder.close();
+        } on TtsException catch (error) {
+          stopActive(error);
+          return;
+        }
+        if (soundBytes == 0 || soundBytes.isOdd) {
+          stopActive(
+            const TtsException('failed', 'voice answer has no complete sound'),
+          );
+          return;
+        }
         if (identical(_active[id], active)) _active.remove(id);
-        if (!controller.isClosed) unawaited(controller.close());
+        active.finish();
       },
       cancelOnError: true,
     );
@@ -203,24 +287,40 @@ class CloudTtsEngine implements TtsEngine {
 }
 
 class _ActiveTts {
-  _ActiveTts(this.stream);
+  _ActiveTts(this.stream, this.controller);
 
   final CloudTtsStream stream;
-  StreamSubscription<String>? subscription;
+  final StreamController<Uint8List> controller;
+  StreamSubscription<List<int>>? subscription;
+  Timer? deadline;
   bool stopped = false;
 
-  /// Closes the request at once; late sound never reaches the caller.
-  void stop() {
+  /// Ends the request now: no later byte reaches the caller and the output
+  /// stream is closed (with [error] when the request failed).
+  void stop({TtsException? error}) {
     if (stopped) return;
     stopped = true;
+    deadline?.cancel();
+    deadline = null;
     unawaited(subscription?.cancel());
     stream.abort();
+    if (controller.isClosed) return;
+    if (error != null) controller.addError(error);
+    unawaited(controller.close());
+  }
+
+  /// The answer completed with sound: close the output stream.
+  void finish() {
+    if (stopped) return;
+    stopped = true;
+    deadline?.cancel();
+    deadline = null;
+    if (!controller.isClosed) unawaited(controller.close());
   }
 }
 
-/// Production transport over [HttpClient]: one POST to the fixed address, the
-/// key only in its header, redirects refused, and each SSE `data:` payload
-/// delivered as one event string.
+/// Production transport over [HttpClient]: one POST, the key only in a header,
+/// redirects refused, and the response body as raw bytes.
 class HttpCloudTtsTransport implements CloudTtsTransport {
   HttpCloudTtsTransport({HttpClient Function()? clientFactory})
     : _clientFactory = clientFactory ?? HttpClient.new;
@@ -239,18 +339,18 @@ class _HttpCloudTtsStream implements CloudTtsStream {
 
   final CloudTtsCall _call;
   final HttpClient _client;
-  final StreamController<String> _events = StreamController<String>();
+  final StreamController<List<int>> _bytes = StreamController<List<int>>();
   bool _aborted = false;
 
   @override
-  Stream<String> get events => _events.stream;
+  Stream<List<int>> get bytes => _bytes.stream;
 
   @override
   void abort() {
     if (_aborted) return;
     _aborted = true;
     _client.close(force: true);
-    if (!_events.isClosed) unawaited(_events.close());
+    if (!_bytes.isClosed) unawaited(_bytes.close());
   }
 
   Future<void> _run() async {
@@ -259,32 +359,22 @@ class _HttpCloudTtsStream implements CloudTtsStream {
       if (_aborted) return;
       denyCloudRedirects(request);
       _call.headers.forEach(request.headers.set);
-      request.add(utf8.encode(_call.body));
+      request.add(_call.body);
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
-        final body = await utf8.decoder.bind(response).join();
-        if (!_aborted) {
-          _events.addError(_statusError(response.statusCode, body));
+        final body = await _errorBody(response);
+        if (!_aborted && !_bytes.isClosed) {
+          _bytes.addError(_statusError(response.statusCode, body));
         }
         return;
       }
-      final data = StringBuffer();
-      final lines = response
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-      await for (final line in lines) {
-        if (_aborted) return;
-        if (line.startsWith('data:')) {
-          data.write(line.substring(5).trim());
-        } else if (line.trim().isEmpty && data.isNotEmpty) {
-          _events.add(data.toString());
-          data.clear();
-        }
+      await for (final chunk in response) {
+        if (_aborted || _bytes.isClosed) return;
+        _bytes.add(chunk);
       }
-      if (data.isNotEmpty && !_aborted) _events.add(data.toString());
     } on Object catch (error) {
-      if (!_aborted) {
-        _events.addError(
+      if (!_aborted && !_bytes.isClosed) {
+        _bytes.addError(
           error is TtsException
               ? error
               : const TtsException('failed', 'voice request failed'),
@@ -292,8 +382,23 @@ class _HttpCloudTtsStream implements CloudTtsStream {
       }
     } finally {
       _client.close(force: true);
-      if (!_events.isClosed) await _events.close();
+      if (!_bytes.isClosed) await _bytes.close();
     }
+  }
+
+  /// Reads a failed status body inside the error cap and deadline; a body
+  /// past either is cut, never retried.
+  Future<String> _errorBody(HttpClientResponse response) async {
+    final bytes = BytesBuilder(copy: false);
+    try {
+      await for (final chunk in response.timeout(kCloudTtsErrorReadDeadline)) {
+        if (bytes.length + chunk.length > kMaxCloudTtsErrorBytes) break;
+        bytes.add(chunk);
+      }
+    } on Object {
+      // A cut error body still maps by status alone.
+    }
+    return utf8.decode(bytes.takeBytes(), allowMalformed: true);
   }
 
   /// Maps a failed status without echoing the provider body or the key.
