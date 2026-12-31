@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/controllers/sla
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
+import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/dictation/presentation/utils/dictation_insertion.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -247,7 +248,14 @@ class _DictationMicButtonState extends State<DictationMicButton> {
 
   void _announce(DictationState state) {
     final code = state.errorCode;
-    if (code == null || code == _announcedCode) return;
+    if (code == null) return;
+    // A second source change before any take must speak again even though
+    // the code is unchanged: the latch keys on the destination it named.
+    final source = state.model.source;
+    final latchKey = code == 'source_changed'
+        ? '$code|${source?.source}|${source?.providerId}|${state.model.selectedModelId}'
+        : code;
+    if (latchKey == _announcedCode) return;
     final l10n = AppLocalizations.of(context)!;
     final message = switch (code) {
       'no_speech' => l10n.dictationNoSpeechDetected,
@@ -288,7 +296,9 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       'timeout' => l10n.dictationSourceTimeout,
       'provider_unavailable' => l10n.dictationSourceUnavailable,
       'source_not_found' => l10n.dictationSourceNotFound,
-      'source_changed' => l10n.dictationSourceChanged,
+      'source_changed' => l10n.dictationSourceChanged(
+        dictationSourceDisplayName(l10n, state.model),
+      ),
       'source_invalid' || 'source_unreadable' => l10n.dictationSourceInvalid,
       'audio_gap' => l10n.dictationFailedGeneric,
       'load_timeout' => l10n.dictationFailedGeneric,
@@ -297,7 +307,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // the raw daemon code. Lifecycle/preparing/ready states stay inline.
       _ => l10n.dictationFailedGeneric,
     };
-    _announcedCode = code;
+    _announcedCode = latchKey;
     _logger.info('dictation announce code=$code');
     // A notice, not a blocking bar: the toast surface is the app-wide feedback
     // owner, so dictation never pushes a SnackBar over the composer.

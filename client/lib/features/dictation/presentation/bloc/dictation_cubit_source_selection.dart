@@ -32,8 +32,14 @@ extension DictationSourceSelection on DictationCubit {
   /// A press learned a different cloud source while refreshing: the new
   /// source is already published in the projection, so the press ends with
   /// the same one line a refused start shows, and the next press names it.
-  void refuseUnseenSourceChange() =>
-      _emitState(state.copyWith(errorCode: 'source_changed'));
+  void refuseUnseenSourceChange() {
+    // A repeated refusal must still emit: clearing first keeps an equal
+    // state from being deduped away before the mic can announce it.
+    if (state.errorCode == 'source_changed') {
+      _emitState(state.copyWith(clearError: true));
+    }
+    _emitState(state.copyWith(errorCode: 'source_changed'));
+  }
 
   /// Handles a `dictation_error` that belongs to the source choice and
   /// returns true when it did. `source_changed` adopts the source the refusal

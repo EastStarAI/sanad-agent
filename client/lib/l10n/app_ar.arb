@@ -881,7 +881,7 @@
   "dictationSourceTimeout": "استغرق المزود وقتًا طويلًا للرد. حاول مرة أخرى.",
   "dictationSourceUnavailable": "المزود غير متاح الآن. حاول لاحقًا.",
   "dictationSourceNotFound": "المصدر المختار لم يعد متاحًا. اختر مصدرًا مرة أخرى.",
-  "dictationSourceChanged": "تغيّر مصدر التفريغ. اضغط الميكروفون مرة أخرى لاستخدام المصدر الجديد.",
+  "dictationSourceChanged": "التفريغ الآن عبر {source}. اضغط مرة أخرى للبدء.",
   "dictationSourceInvalid": "لا يمكن استخدام مصدر التفريغ المحفوظ. اختر مصدرًا مرة أخرى.",
   "voiceUpdateRequired": "حدّث الوكيل أو التطبيق لاستخدام الصوت على هذا الجهاز.",
   "voiceUnavailable": "الصوت غير متاح لهذا الجهاز الآن.",

@@ -674,7 +674,7 @@ void main() {
     await settle(tester);
 
     final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-    expect(announced.last, l10n.dictationSourceChanged);
+    expect(announced.last, l10n.dictationSourceChanged('Groq'));
     expect(cubit.state.status, DictationStatus.idle);
     expect(cubit.state.model.source?.providerId, 'groq-1');
     expect(
@@ -743,7 +743,7 @@ void main() {
     expect(cubit.state.status, DictationStatus.idle);
     expect(cubit.state.model.source?.providerId, 'groq-1');
     final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-    expect(announced, contains(l10n.dictationSourceChanged));
+    expect(announced, contains(l10n.dictationSourceChanged('Groq')));
 
     // The next press names the source the user now sees.
     await tester.tap(find.byKey(const Key('dictation_mic_btn')));
@@ -753,6 +753,58 @@ void main() {
       'source': 'cloud',
       'provider_id': 'groq-1',
     });
+
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('a second change before a take names the new source again', (tester) async {
+    final announced = <String>[];
+    ToastUtils.debugOnShowInfo = announced.add;
+    addTearDown(() => ToastUtils.debugOnShowInfo = null);
+
+    await tester.pumpWidget(build());
+    await seedReadyModel(tester);
+    await startSession(tester);
+    transport.eventsController.add({
+      'event': 'dictation_error',
+      'code': 'source_changed',
+      'source': {
+        'source': 'cloud',
+        'provider_id': 'groq-1',
+        'provider_name': 'Groq',
+        'place': 'cloud',
+        'mode': 'batch',
+        'language': 'ar',
+      },
+    });
+    await tester.pump();
+    await settle(tester);
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    expect(announced.last, l10n.dictationSourceChanged('Groq'));
+
+    // Before any take starts, the source changes again (back inside Sanad):
+    // the next press is refused again and the line names the model.
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+    // The press re-reads the status first (the refusal dropped the
+    // projection); answer it with the internal source and its catalog.
+    transport.eventsController.add(statusWithSource('internal'));
+    await tester.pump();
+    transport.eventsController.add({
+      'event': 'dictation_error',
+      'code': 'source_changed',
+      'source': {
+        'source': 'internal',
+        'provider_name': 'Sanad',
+        'place': 'inside_sanad',
+        'language': 'ar',
+      },
+    });
+    await tester.pump();
+    await settle(tester);
+    expect(announced.last, l10n.dictationSourceChanged('Whisper Base Int8'));
+    expect(cubit.state.status, DictationStatus.idle);
 
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));

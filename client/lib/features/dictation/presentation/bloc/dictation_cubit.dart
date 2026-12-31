@@ -16,6 +16,7 @@ import '../widgets/dictation_level_range.dart';
 import 'dictation_state.dart';
 
 part 'dictation_cubit_source_selection.dart';
+part 'dictation_cubit_status_projection.dart';
 part 'dictation_cubit_take_lifecycle.dart';
 part 'dictation_cubit_transcription_source.dart';
 
@@ -61,6 +62,9 @@ class DictationCubit extends Cubit<DictationState> {
   /// The daemon owns the selected model and nothing pushes a change to this
   /// Client, so an old answer is a guess: a press re-reads it instead.
   static const Duration modelProjectionMaxAge = Duration(seconds: 30);
+
+  /// How long a status/command reply may take before callers stop waiting.
+  static const Duration statusReplyTimeout = Duration(seconds: 4);
 
   static const Duration _stopTimeout = Duration(seconds: 240);
 
@@ -475,6 +479,7 @@ class DictationCubit extends Cubit<DictationState> {
     await _leaveSession(clearText: true, sendCancel: true);
   }
 
+
   /// Starts (or joins) the model download; the daemon owns its lifetime.
   ///
   /// The local state is a seed, not the truth: the daemon reports the real
@@ -511,7 +516,7 @@ class DictationCubit extends Cubit<DictationState> {
   /// than from an empty state; the wait is bounded.
   Future<void> refreshStatus(
     DeviceConfig device, {
-    Duration timeout = const Duration(seconds: 4),
+    Duration timeout = statusReplyTimeout,
     bool silent = false,
   }) async {
     final transport = await _ensureTransport(device, silent: silent);
@@ -686,7 +691,7 @@ class DictationCubit extends Cubit<DictationState> {
         // The status is the daemon's whole answer, install included: it is
         // reconstructed here rather than merged into the previous projection, so
         // a refresh can neither erase a running download nor invent one.
-        final status = _modelFromStatus(event);
+        final status = _modelStatusFromEvent(event);
         emit(
           state.copyWith(
             model: status.copyWith(
@@ -857,81 +862,6 @@ class DictationCubit extends Cubit<DictationState> {
       default:
         break;
     }
-  }
-
-  static DictationModelStatus _modelFromStatus(Map<String, dynamic> event) {
-    final selected = event['selected'] as String?;
-    final supported = event['supported'] != false;
-    final rawModels = event['models'];
-    final candidates = rawModels is List ? rawModels : const [];
-    final models = <DictationModelOption>[];
-    for (final entry in candidates) {
-      if (entry is! Map) continue;
-      final description = entry['description'];
-      models.add(
-        DictationModelOption(
-          id: (entry['id'] as String?) ?? '',
-          name: entry['name'] as String?,
-          labelCode: entry['label_code'] as String?,
-          // A locale map, so a model's own copy travels with the model and the
-          // Client never has to grow a string per catalog entry.
-          description: description is Map
-              ? {
-                  for (final item in description.entries)
-                    if (item.key is String && item.value is String)
-                      item.key as String: item.value as String,
-                }
-              : const {},
-          badge: entry['badge'] as String?,
-          speedTier: (entry['speed_tier'] as num?)?.toInt(),
-          sizeBytes: (entry['size_bytes'] as num?)?.toInt(),
-          streaming: entry['streaming'] == true,
-          location: (entry['location'] as String?) ?? 'local',
-          hosted: entry['hosted'] == true,
-          installed: entry['installed'] == true,
-        ),
-      );
-    }
-    // The daemon states the running install in its status. Absent means nothing
-    // is in flight, which is the only honest way for a reopened sheet, a device
-    // switch, or a reconnect to know that a download ended.
-    final install = event['install'];
-    final installFields = install is Map ? install : const {};
-    final installModelId = installFields['model_id'] as String?;
-    final installReceived = (installFields['received_bytes'] as num?)?.toInt();
-    final installTotal = (installFields['total_bytes'] as num?)?.toInt();
-    final installRate = (installFields['bytes_per_second'] as num?)?.toInt();
-    final installPhase = installFields['phase'] as String?;
-    final selectedEntry = models.where((m) => m.id == selected).firstOrNull;
-    // `ready` is authoritative; the installed flag is only a catalog echo and is
-    // absent for an override model that is on disk but not in the catalog.
-    final readyFlag = event['ready'];
-    final reason = event['reason'] as String?;
-    return DictationModelStatus(
-      source: DictationTranscriptionSource.fromJson(event['source']),
-      selectedModelId: selected,
-      isReady:
-          readyFlag is bool ? readyFlag : (selectedEntry?.installed ?? false),
-      installedBytes: selectedEntry?.sizeBytes,
-      // Same field, two meanings: unsupported is a platform verdict, while a
-      // supported-but-not-ready device (native runtime missing or preparing)
-      // must keep its reason so the sheet can offer the prepare action.
-      unavailableReason: supported ? null : reason,
-      readinessReason: supported ? reason : null,
-      isPlatformSupported: supported,
-      busy: event['busy'] == true,
-      models: models,
-      installingModelId: installModelId,
-      downloadProgress: installTotal != null &&
-              installTotal > 0 &&
-              installReceived != null
-          ? (installReceived / installTotal).clamp(0.0, 1.0)
-          : null,
-      installReceivedBytes: installReceived,
-      installTotalBytes: installTotal,
-      installBytesPerSecond: installRate,
-      installPhase: installPhase,
-    );
   }
 
   void _fail(String code) {

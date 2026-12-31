@@ -72,6 +72,11 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
   /// (right after a tap) must not read as a loss.
   bool _sawOwnTransportOpen = false;
 
+  /// Bounds every pending save: an answer, a lost transport, or this
+  /// timeout (the cubit's status-reply bound) ends it, so taps never stay
+  /// blocked behind a reply that will not come.
+  Timer? _pendingTimer;
+
   @override
   void initState() {
     super.initState();
@@ -81,8 +86,30 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
 
   @override
   void dispose() {
+    _pendingTimer?.cancel();
     unawaited(_events?.cancel());
     super.dispose();
+  }
+
+  void _armPendingTimeout() {
+    _pendingTimer?.cancel();
+    _pendingTimer = Timer(DictationCubit.statusReplyTimeout, _onPendingTimeout);
+  }
+
+  void _clearPendingTimer() {
+    _pendingTimer?.cancel();
+    _pendingTimer = null;
+  }
+
+  void _onPendingTimeout() {
+    if (!mounted) return;
+    if (_pendingSelectId == null && _pendingSourceId == null) return;
+    final l10n = AppLocalizations.of(context)!;
+    setState(() {
+      _pendingSelectId = null;
+      _pendingSourceId = null;
+      _error = dictationReasonLabel(l10n, 'timeout');
+    });
   }
 
   /// The projection now belongs to another inspected device: this sheet's
@@ -102,6 +129,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     }
     if (_sawOwnTransportOpen &&
         (_pendingSelectId != null || _pendingSourceId != null)) {
+      _clearPendingTimer();
       final l10n = AppLocalizations.of(context)!;
       setState(() {
         _pendingSelectId = null;
@@ -121,10 +149,13 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     if (name == 'dictation_error') {
       final code = event['code']?.toString() ?? '';
       final l10n = AppLocalizations.of(context)!;
+      _clearPendingTimer();
       setState(() {
         _pendingSelectId = null;
         _pendingSourceId = null;
-        _error = dictationChannelRefusalLabel(l10n, code) ?? dictationReasonLabel(l10n, code);
+        _error =
+            dictationChannelRefusalLabel(l10n, code) ??
+            dictationReasonLabel(l10n, code, model: widget.cubit.state.model);
       });
       return;
     }
@@ -151,6 +182,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
       _pendingSourceId = null;
       _error = null;
     });
+    _armPendingTimeout();
     unawaited(widget.cubit.selectModel(option.id, device: widget.device));
   }
 
@@ -161,6 +193,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
       _pendingSelectId = null;
       _error = null;
     });
+    _armPendingTimeout();
     unawaited(
       widget.cubit.selectTranscriptionSource(
         device: widget.device,
@@ -219,7 +252,9 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
         final Widget body;
         if (model.models.isEmpty && state.errorCode != null) {
           body = ModelsChangeRetryCard(
-            message: channelReason ?? dictationReasonLabel(l10n, state.errorCode!),
+            message:
+                channelReason ??
+                dictationReasonLabel(l10n, state.errorCode!, model: state.model),
             onRetry: () => unawaited(widget.cubit.refreshStatus(widget.device)),
           );
         } else if (model.models.isEmpty && model.fetchedAt == null) {

@@ -6,10 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
-import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
@@ -1130,6 +1128,74 @@ void main() {
       // Answer the retried choice so its bounded wait completes.
       dictation.transport.controller.add(_statusWithSource(_groqSource));
       await _frames(tester);
+    });
+
+    testWidgets('a pending save ends at the command timeout with taps free', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
+      await tester.pump();
+      final selects = dictation.transport.commands
+          .where((c) => c == 'selectTranscriptionSource')
+          .length;
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+
+      // No answer ever arrives: the usual command timeout ends the save.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      expect(find.text(_l10n(tester).dictationSourceTimeout), findsOneWidget);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
+      await _frames(tester);
+      expect(
+        dictation.transport.commands
+            .where((c) => c == 'selectTranscriptionSource')
+            .length,
+        selects + 1,
+      );
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+    });
+
+    testWidgets('a pending save ends when the stream ends without a trailing status', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
+      await tester.pump();
+
+      // EOF with nothing after it: no trailing status can end the save, so
+      // the bounded command wait must.
+      await tester.runAsync(() async {
+        await dictation.transport.controller.close();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      expect(find.byType(ModelsChangeErrorText), findsOneWidget);
+
+      // Let the cubit's own bounded select wait expire so no timer leaks.
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
     });
   });
 
