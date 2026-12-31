@@ -58,6 +58,7 @@ void persistPartialAnswer(String sessionId, ActiveRun activeRun) {
       content: content,
       metadata: {
         'interrupted': true,
+        'received_at': DateTime.now().toUtc().toIso8601String(),
         'run_id': activeRun.runId,
         if (activeRun.turnId != null) 'turn_id': activeRun.turnId,
       },
@@ -105,6 +106,7 @@ Message? persistStoppedPartialAnswer(String sessionId, ActiveRun activeRun) {
       content: content,
       metadata: {
         MessageHistoryIdentity.stoppedKey: true,
+        'received_at': DateTime.now().toUtc().toIso8601String(),
         'run_id': activeRun.runId,
         'turn_id': ?activeRun.turnId,
         'model_step_id': ?modelStepId,
