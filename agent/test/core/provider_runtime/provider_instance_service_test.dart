@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
@@ -367,6 +368,72 @@ void main() {
       );
 
       expect(() => instanceService.setDefault(inst.id), throwsStateError);
+    });
+
+    ProviderInstance readyInstance(
+      String id,
+      String name, {
+      String templateId = 'openai',
+      required String model,
+      bool isDefault = false,
+    }) => ProviderInstance(
+      id: id,
+      templateId: templateId,
+      displayName: name,
+      protocol: ProviderProtocol.openaiCompatible,
+      authMethod: ProviderAuthMethod.apiKey,
+      defaultModel: model,
+      status: InstanceStatus.ready,
+      isDefault: isDefault,
+      configRevision: 1,
+      credentialRevision: 1,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+
+    test('setDefault with defaultModel writes provider and model together', () {
+      repo.createInstance(
+        readyInstance('inst-first', 'First', model: 'gpt-4o', isDefault: true),
+      );
+      repo.createInstance(
+        readyInstance('inst-second', 'Second', model: 'gpt-4o'),
+      );
+
+      instanceService.setDefault('inst-second', defaultModel: 'gpt-4.1');
+
+      final stored = repo.findById('inst-second')!;
+      expect(stored.isDefault, isTrue);
+      expect(stored.defaultModel, contains('gpt-4.1'));
+      expect(repo.findById('inst-first')!.isDefault, isFalse);
+    });
+
+    test('setDefault with a non-chat model leaves the previous default untouched', () {
+      repo.createInstance(
+        readyInstance('inst-current', 'Current', model: 'gpt-4o', isDefault: true),
+      );
+      repo.createInstance(
+        readyInstance('inst-other', 'Other', model: 'gpt-4o'),
+      );
+      repo.upsertModelCache(
+        instanceId: 'inst-other',
+        cacheKey: 'models',
+        models: [
+          {'value': 'gpt-4o'},
+          {'value': 'glm-5', 'type': 'decision'},
+        ],
+        fetchedAt: DateTime.utc(2026, 1, 2),
+        source: 'live',
+        configRevision: 1,
+        credentialRevision: 1,
+      );
+
+      expect(
+        () => instanceService.setDefault('inst-other', defaultModel: 'glm-5'),
+        throwsA(anything),
+      );
+      expect(repo.findById('inst-current')!.isDefault, isTrue);
+      expect(repo.findById('inst-other')!.isDefault, isFalse);
+      expect(repo.findById('inst-other')!.defaultModel, 'gpt-4o');
     });
 
     /// Seeds a cache row for the instance's current revisions.

@@ -147,6 +147,18 @@ void main() {
       expect(store.statusOf(entry).bytesOnDisk, payload.length);
     });
 
+    test('removeModel deletes one model directory and keeps the shared vad', () async {
+      final entry = kSttCatalog.firstWhere((e) => e.id == 'whisper-base-int8');
+      installCatalogEntry(entry);
+      writeVadAsset();
+      expect(store.statusOf(entry).installed, isTrue);
+
+      await store.removeModel(entry.id);
+
+      expect(Directory(store.modelDir(entry.id)).existsSync(), isFalse);
+      expect(File(store.vadPath).existsSync(), isTrue);
+    });
+
     test('install downloads, verifies and atomically activates', () async {
       final payload = utf8.encode('server payload');
       final entry = entryFor(payload, url: urlFor(payload));

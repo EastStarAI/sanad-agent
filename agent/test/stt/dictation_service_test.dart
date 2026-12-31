@@ -327,5 +327,39 @@ stt:
       }
     });
   });
+  group('dictation model deletion', () {
+    test('the model in use is refused with model_in_use', () async {
+      final svc = service();
+      await expectLater(
+        () => svc.deleteModel(svc.selectedModelId),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'model_in_use'),
+        ),
+      );
+    });
+
+    test('deleting an unknown model fails with model_unknown', () async {
+      final svc = service();
+      await expectLater(
+        () => svc.deleteModel('not-a-model'),
+        throwsA(
+          isA<SttException>().having((error) => error.code, 'code', 'model_unknown'),
+        ),
+      );
+    });
+
+    test('deleting another catalog model removes only its directory', () async {
+      final svc = service();
+      final other = alternativeUsableId();
+      final directory = Directory('${home.path}/models/stt/$other')
+        ..createSync(recursive: true);
+      File('${directory.path}/artifact.bin').writeAsStringSync('bytes');
+
+      await svc.deleteModel(other);
+
+      expect(directory.existsSync(), isFalse);
+    });
+  });
+
 }
 

@@ -456,6 +456,19 @@ class SttModelStore {
     return (received: received, total: total);
   }
 
+  /// Removes one catalog model's installed files from disk.
+  ///
+  /// The shared VAD asset stays: other installed models still need it. The
+  /// caller owns the catalog and selection checks (the service refuses the
+  /// model in use before reaching here).
+  Future<void> removeModel(String modelId) async {
+    final directory = Directory(modelDir(modelId));
+    if (await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
+    _logger.info('dictation model files removed: $modelId');
+  }
+
   /// Bytes of [partial] that may be resumed from.
   ///
   /// A zero-length, oversized, or already-complete partial is not resumable and
