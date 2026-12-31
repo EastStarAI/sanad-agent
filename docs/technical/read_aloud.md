@@ -19,7 +19,9 @@ Pressing the loading mark pauses too. Nothing is read without a press.
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
 leaving the page, or losing the connection stops the sound. An error shows one
-short localized message and brings the speaker back.
+short localized message and brings the speaker back. This includes an unavailable
+native audio library and 30 seconds without audio or a terminal event for the
+current sentence.
 
 ## Wire and playback
 

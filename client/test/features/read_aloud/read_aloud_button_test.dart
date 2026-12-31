@@ -75,9 +75,11 @@ class _FakePlayer implements ReadAloudPlayer {
   /// Request numbers (from 1) in the order their sound was queued.
   final played = <int>[];
   bool silent = true;
+  bool missingNativeLibrary = false;
 
   @override
   bool push(Uint8List pcm, int sampleRate) {
+    if (missingNativeLibrary) throw ArgumentError('Failed to load dynamic library');
     played.add(pcm[0]);
     silent = false;
     return true;
@@ -318,7 +320,45 @@ void main() {
     expect([tooltip(tester), tooltip(tester, 1)], ['Read aloud', 'Preparing the voice']);
     agent.audio(1);
     await settle(tester);
-    expect((highlighted(tester), highlighted(tester, 1)), (<String>[], ['Answer b.']));
+    expect(highlighted(tester), isEmpty);
+    expect(highlighted(tester, 1), ['Answer b.']);
+  });
+
+  testWidgets('an unanswered sentence times out and late sound stays silent', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester);
+    await tap(tester);
+
+    await tester.pump(const Duration(seconds: 29));
+    expect(tooltip(tester), 'Preparing the voice');
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+    expect(shown, ['Reading aloud failed.']);
+    expect(agent.cancelled, [agent.speaks.single['request_id']]);
+
+    agent.sentence(0);
+    await settle(tester);
+    expect(player.played, isEmpty);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a missing native audio library shows the playback error', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester);
+    player.missingNativeLibrary = true;
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(tooltip(tester), 'Read aloud');
+    expect(shown, ['Reading aloud failed.']);
+    expect(agent.cancelled, [agent.speaks.single['request_id']]);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('each error code shows its message and the speaker comes back', (tester) async {

@@ -55,6 +55,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
        super(const ReadAloudState());
 
   static const _headingPause = Duration(milliseconds: 400);
+  static const _responseTimeout = Duration(seconds: 30);
 
   final ReadAloudClient _client;
   final ReadAloudPlayer _player;
@@ -69,6 +70,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   _Request? _next;
   DateTime? _soundEndsAt;
   Timer? _sentenceEnd;
+  Timer? _responseDeadline;
 
   void setDevice(DeviceConfig? device, {required bool available}) {
     if (device?.id != _device?.id || !available) stop();
@@ -112,6 +114,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   void _silence() {
     _sentenceEnd?.cancel();
+    _responseDeadline?.cancel();
     _player.stop();
     for (final request in [_current, _next]) {
       if (request != null && !request.done) _client.cancel(request.id);
@@ -154,7 +157,12 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     if (end.isBefore(now)) end = now;
     if (request.audio.isNotEmpty) {
       for (final chunk in request.audio) {
-        if (!_player.push(chunk.pcm, chunk.sampleRate)) return _fail('failed');
+        try {
+          if (!_player.push(chunk.pcm, chunk.sampleRate)) return _fail('failed');
+        } on ArgumentError {
+          // Dart FFI reports a missing native library or symbol as ArgumentError.
+          return _fail('failed');
+        }
         end = end.add(Duration(microseconds: (chunk.pcm.length ~/ 2) * 1000000 ~/ chunk.sampleRate));
       }
       request.audio.clear();
@@ -164,7 +172,11 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
       }
       _soundEndsAt = end;
     }
-    if (!request.done) return;
+    _responseDeadline?.cancel();
+    if (!request.done) {
+      _responseDeadline = Timer(_responseTimeout, () => _fail('failed'));
+      return;
+    }
     if (_sentences[_index].pauseAfter) end = end.add(_headingPause);
     _sentenceEnd = Timer(end.difference(now), () => _begin(_index + 1));
   }
