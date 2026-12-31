@@ -352,6 +352,16 @@ void main() {
       expect(second, findsOneWidget);
       expect(tester.getSize(first), const Size(72, 72));
       expect(tester.getSize(second), const Size(72, 72));
+      final clip = tester.widget<ClipRRect>(find.descendant(of: first, matching: find.byType(ClipRRect)));
+      expect(clip.borderRadius, BorderRadius.circular(12));
+      final image = tester.widget<Image>(find.descendant(of: first, matching: find.byType(Image)));
+      final pixels = (72 * tester.view.devicePixelRatio).ceil();
+      expect(
+        image.image,
+        isA<ResizeImage>()
+            .having((image) => image.width, 'decode width', pixels)
+            .having((image) => image.height, 'decode height', pixels),
+      );
       final firstOrigin = tester.getTopLeft(first);
       final secondOrigin = tester.getTopLeft(second);
       expect(secondOrigin.dy, firstOrigin.dy);
@@ -386,10 +396,13 @@ void main() {
       expect(find.descendant(of: loading, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
       final origin = tester.getTopLeft(loading);
 
-      final doneItem = projectConversationTimeline([
-        shell,
-        _viewImageEvent('img-1'),
-      ], previousItems: [runningItem]).single;
+      final doneItem = projectConversationTimeline(
+        [
+          shell,
+          _viewImageEvent('img-1'),
+        ],
+        previousItems: [runningItem],
+      ).single;
       await tester.pumpWidget(
         _appWithHarness(doneItem, width: 390, loader: loader, isExpanded: false),
       );
@@ -469,11 +482,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(loader.loads, 1);
 
-      final updated = projectConversationTimeline([
-        _viewImageEvent('img-1', mediaChar: 'a'),
-        shell,
-        _nonMediaTool('sh-2', 'shell_execute'),
-      ], previousItems: [first]).single;
+      final updated = projectConversationTimeline(
+        [
+          _viewImageEvent('img-1', mediaChar: 'a'),
+          shell,
+          _nonMediaTool('sh-2', 'shell_execute'),
+        ],
+        previousItems: [first],
+      ).single;
       await tester.pumpWidget(
         _appWithHarness(updated, width: 390, loader: loader, isExpanded: false),
       );

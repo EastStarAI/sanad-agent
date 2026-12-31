@@ -6,7 +6,6 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_attachment_rail.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/tools/responsive_media_gallery.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// 72 pt cover tiles for every viewed picture of a tool group, under its row.
@@ -42,7 +41,7 @@ class ToolGroupMediaThumbnails extends StatelessWidget {
 }
 
 bool _showsThumbnail(CanonicalEvent event) {
-  if (!ResponsiveMediaGallery.isMediaToolEvent(event) || event.isError) return false;
+  if (event.kind != EventKind.toolCall || event.toolName != 'view_image' || event.isError) return false;
   if (event.status == EventStatus.running) return true;
   final media = event.viewImageMedia;
   return media != null && media.isAvailable && (event.sessionId ?? '').isNotEmpty;
@@ -125,31 +124,35 @@ class _ToolGroupMediaThumbnailState extends State<_ToolGroupMediaThumbnail> {
     ),
   );
 
-  Widget _pictureTile(BuildContext context, Uint8List bytes) => Semantics(
-    button: true,
-    label: AppLocalizations.of(context)!.openViewImagePreview,
-    child: InkWell(
-      key: ValueKey('tool_group_thumbnail_${widget.event.id}'),
-      borderRadius: _radius,
-      onTap: () => showConversationImageLightbox(
-        context,
-        imageId: ConversationImageCatalog.mediaImageId(widget.event.id),
-        self: LightboxImage(semanticLabel: viewImageLightboxLabel, cachedBytes: bytes),
-        dialogKey: const Key('view_image_lightbox'),
-        closeKey: const Key('view_image_lightbox_close'),
-      ),
-      child: _tile(
-        context,
-        child: Image.memory(
-          bytes,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          width: ComposerAttachmentRail.tileSize,
-          height: ComposerAttachmentRail.tileSize,
+  Widget _pictureTile(BuildContext context, Uint8List bytes) {
+    const size = ComposerAttachmentRail.tileSize;
+    final pixels = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
+    return Semantics(
+      button: true,
+      label: AppLocalizations.of(context)!.openViewImagePreview,
+      child: InkWell(
+        key: ValueKey('tool_group_thumbnail_${widget.event.id}'),
+        borderRadius: _radius,
+        onTap: () => showConversationImageLightbox(
+          context,
+          imageId: ConversationImageCatalog.mediaImageId(widget.event.id),
+          self: LightboxImage(semanticLabel: viewImageLightboxLabel, cachedBytes: bytes),
+          dialogKey: const Key('view_image_lightbox'),
+          closeKey: const Key('view_image_lightbox_close'),
+        ),
+        child: _tile(
+          context,
+          child: Image(
+            image: ResizeImage(MemoryImage(bytes), width: pixels, height: pixels, policy: ResizeImagePolicy.fit),
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            width: size,
+            height: size,
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

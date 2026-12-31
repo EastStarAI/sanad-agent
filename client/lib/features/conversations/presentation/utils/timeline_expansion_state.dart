@@ -19,6 +19,8 @@ class TimelineExpansionState {
     if (_explicitlyInteractedToolGroupIds.contains(id)) {
       return _expandedIds.contains(id);
     }
+    if (item.events.any((event) => event.toolName == 'view_image')) return false;
+    if (item.events.any((event) => event.isMediaToolEvent)) return true;
     final firstEventId = item.events.firstOrNull?.id;
     if (firstEventId != null) {
       return _expandedIds.contains(firstEventId);

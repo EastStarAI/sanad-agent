@@ -505,6 +505,15 @@ void main() {
         reason: 'a group the user opened stays as the user left it',
       );
 
+      final firstToolWasOpened = TimelineExpansionState()..toggleEvent(shell.id, true);
+      expect(firstToolWasOpened.isToolGroupExpanded(arrived), isFalse);
+
+      final screenshotGroup = projectConversationTimeline([
+        shell,
+        _tool('shot-1', 'system_screenshot'),
+      ]).single;
+      expect(TimelineExpansionState().isToolGroupExpanded(screenshotGroup), isTrue);
+
       final plain = projectConversationTimeline([
         _tool('read-a', 'file_read'),
         _tool('read-b', 'file_read'),
