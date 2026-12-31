@@ -6,14 +6,22 @@ import '../provider_instance.dart';
 import '../provider_instance_repository.dart';
 import '../provider_protocol_constants.dart';
 import 'codex_image_binding.dart';
+import 'gemini_image_binding.dart';
 import 'image_generation_binding.dart';
 import 'openai_image_binding.dart';
+import 'xai_image_binding.dart';
 
 /// Template of the signed-in ChatGPT connection that can make pictures.
 const String codexImageTemplateId = 'openai-codex';
 
 /// Template of the OpenAI API-key connection that can make pictures.
 const String openAiImageTemplateId = 'openai';
+
+/// Template of the Gemini API-key connection that can make pictures.
+const String geminiImageTemplateId = 'gemini';
+
+/// Template of the xAI API-key connection that can make pictures.
+const String xaiImageTemplateId = 'xai';
 
 /// One connection that can make pictures, and whether it can run now.
 class ImageGenerationProviderChoice {
@@ -40,7 +48,11 @@ class ImageGenerationProviderChoice {
   bool get ready => reason == null;
 
   /// True when one picture spends paid credit on the user's own API key.
-  bool get isPaidApiKey => instance.templateId == openAiImageTemplateId;
+  bool get isPaidApiKey => const {
+    openAiImageTemplateId,
+    geminiImageTemplateId,
+    xaiImageTemplateId,
+  }.contains(instance.templateId);
 }
 
 /// Chooses the one connection that serves image generation.
@@ -48,7 +60,8 @@ class ImageGenerationProviderChoice {
 /// A stored choice (`IMAGE_GENERATION_PROVIDER`, the chosen connection's id)
 /// is authoritative: when it cannot run, nothing is sent and the selection
 /// never switches to the other provider. Without a stored choice the signed-in
-/// ChatGPT connection comes first, then the OpenAI API-key connection.
+/// ChatGPT connection comes first, then the OpenAI API-key connection; Gemini
+/// and xAI are never picked implicitly.
 class ImageGenerationProviderSelection {
   ImageGenerationProviderSelection({
     required Config config,
@@ -139,6 +152,28 @@ class ImageGenerationProviderSelection {
         providerName: instance.displayName,
       );
     }
+    if (instance.templateId == geminiImageTemplateId) {
+      return GeminiImageBinding(
+        instanceId: instance.id,
+        credentials: _credentials,
+        instances: _instances,
+        clientFactory: _clientFactory,
+        timeout: _timeout ?? geminiImageTimeout,
+        userAgent: _userAgent,
+        providerName: instance.displayName,
+      );
+    }
+    if (instance.templateId == xaiImageTemplateId) {
+      return XaiImageBinding(
+        instanceId: instance.id,
+        credentials: _credentials,
+        instances: _instances,
+        clientFactory: _clientFactory,
+        timeout: _timeout ?? xaiImageTimeout,
+        userAgent: _userAgent,
+        providerName: instance.displayName,
+      );
+    }
     return OpenAiImageBinding(
       instanceId: instance.id,
       credentials: _credentials,
@@ -162,7 +197,21 @@ class ImageGenerationProviderSelection {
       return ImageGenerationProviderChoice(
         instance: instance,
         model: openAiImageModel,
-        reason: _openAiNotReadyReason(instance),
+        reason: _apiKeyNotReadyReason(instance, isOpenAiImageAddress),
+      );
+    }
+    if (instance.templateId == geminiImageTemplateId) {
+      return ImageGenerationProviderChoice(
+        instance: instance,
+        model: geminiImageModel,
+        reason: _apiKeyNotReadyReason(instance, isGeminiImageAddress),
+      );
+    }
+    if (instance.templateId == xaiImageTemplateId) {
+      return ImageGenerationProviderChoice(
+        instance: instance,
+        model: xaiImageModel,
+        reason: _apiKeyNotReadyReason(instance, isXaiImageAddress),
       );
     }
     return null;
@@ -181,12 +230,17 @@ class ImageGenerationProviderSelection {
     );
   }
 
-  String? _openAiNotReadyReason(ProviderInstance instance) {
+  /// Readiness preflight shared by every API-key binding: the key must exist
+  /// and the connection must keep its provider's fixed address.
+  String? _apiKeyNotReadyReason(
+    ProviderInstance instance,
+    bool Function(String) isFixedAddress,
+  ) {
     final record = _credentials.rawForResolver(instance.id);
     if (record == null || (record.apiKey?.trim() ?? '').isEmpty) {
       return ImageGenerationNotReadyReason.keyMissing;
     }
-    if (!isOpenAiImageAddress(instance.effectiveBaseUrl ?? '')) {
+    if (!isFixedAddress(instance.effectiveBaseUrl ?? '')) {
       return ImageGenerationNotReadyReason.addressChanged;
     }
     return null;
