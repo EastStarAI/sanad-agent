@@ -1352,7 +1352,7 @@
   "dictationUpdateRequired": "Update the Agent to use dictation on this device.",
   "dictationUnavailable": "Dictation is not available on this device.",
   "dictationFailedGeneric": "Dictation could not start. Try again.",
-  "dictationAudioOverflow": "Dictation stopped: more audio was buffered while the model loaded than the buffer holds (about 2 minutes).",
+  "dictationAudioOverflow": "Some audio was lost, so the text may be incomplete.",
   "dictationPathOverrideModel": "Model file set in Agent settings",
   "dictationModelSizeMb": "{size} MB",
   "@dictationModelSizeMb": {

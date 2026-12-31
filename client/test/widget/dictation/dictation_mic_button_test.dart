@@ -327,9 +327,18 @@ void main() {
     await tester.tap(find.byKey(const Key('dictation_mic_btn')));
     await settle(tester);
 
-    expect(transport.commands, containsAllInOrder(['start', 'stop']));
+    expect(transport.commands, isNot(contains('stop')));
+    expect(transport.commands, contains('start'));
     expect(cubit.state.status, DictationStatus.finalizing);
     expect(capture.stopped, isTrue);
+
+    transport.eventsController.add({
+      'event': 'dictation_ready',
+      'model_id': 'whisper-base-int8',
+      'load_ms': 12,
+    });
+    await settle(tester);
+    expect(transport.commands, containsAllInOrder(['start', 'stop']));
 
     transport.eventsController.add({'event': 'dictation_done', 'segments': 0});
     await settle(tester);
@@ -580,7 +589,7 @@ void main() {
     final l10n = await AppLocalizations.delegate.load(const Locale('en'));
     expect(announced, isNotEmpty);
     expect(announced.last, l10n.dictationAudioOverflow);
-    expect(announced.last, contains('2 minutes'));
+    expect(announced.last, 'Some audio was lost, so the text may be incomplete.');
     expect(cubit.state.status, DictationStatus.idle);
 
     await tester.pump(const Duration(seconds: 6));
