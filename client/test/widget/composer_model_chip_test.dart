@@ -3,6 +3,7 @@
 // instead of forking the model selector.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_model_chip.dart';
@@ -11,6 +12,7 @@ import 'package:sanad_client/features/provider_setup/data/models/model_cache_sna
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 const _providerId = 'provider-instance-1';
@@ -38,10 +40,11 @@ void main() {
     String? providerId = _providerId,
     String? modelId = _modelId,
     required void Function(String providerId, String modelId) onModelSelected,
+    bool inComposerRow = true,
   }) {
     return MaterialApp(
-             localizationsDelegates: AppLocalizations.localizationsDelegates,
-             supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: Center(
           child: ComposerModelChip(
@@ -54,6 +57,7 @@ void main() {
             chipBgColor: Colors.grey.shade200,
             borderColor: Colors.grey,
             onModelSelected: onModelSelected,
+            inComposerRow: inComposerRow,
           ),
         ),
       ),
@@ -70,8 +74,59 @@ void main() {
 
     // Same key the composer's model selector carries.
     expect(find.byKey(const Key('model_selector_btn')), findsOneWidget);
-    // No session and no usage catalog: the label falls back to the provider id.
+    // No session and no usage catalog: the model stays on top and the
+    // humanized provider id sits under it.
+    expect(find.text('gpt-4o'), findsOneWidget);
+    expect(find.text('Provider Instance 1'), findsOneWidget);
+  });
+
+  testWidgets('shared chip keeps the schedule editor single-line layout on a wide screen', (tester) async {
+    await getIt.unregister<ProviderUsageCubit>();
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(chip(inComposerRow: false, onModelSelected: (_, _) {}));
     expect(find.text('Provider Instance 1 | gpt-4o'), findsOneWidget);
+  });
+
+  testWidgets('long model name keeps its characters left to right and cuts at the end', (tester) async {
+    await getIt.unregister<ProviderUsageCubit>();
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 130,
+                child: ComposerModelChip(
+                  inComposerRow: true,
+                  activeAgent: _agent,
+                  providerId: _providerId,
+                  modelId: 'deepseek-v4.1-flash',
+                  contextUsage: null,
+                  session: null,
+                  dimTextColor: Colors.black54,
+                  chipBgColor: Colors.grey.shade200,
+                  borderColor: Colors.grey,
+                  onModelSelected: (_, _) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final modelText = find.text('deepseek-v4.1-flash');
+    expect(modelText, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(modelText);
+    expect(paragraph.textDirection, TextDirection.ltr);
+    expect(paragraph.didExceedMaxLines, isTrue, reason: 'the long model name truncates inside the chip');
+    expect(tester.getSize(find.byKey(const Key('model_selector_btn'))).width, lessThanOrEqualTo(130));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('shows Select model when the caller holds no route', (tester) async {
@@ -120,7 +175,8 @@ void main() {
 
     // The daemon-owned display name replaces the humanized provider id once
     // the shared usage owner has loaded it for the caller's device.
-    expect(find.text('Provider One | gpt-4o'), findsOneWidget);
+    expect(find.text('gpt-4o'), findsOneWidget);
+    expect(find.text('Provider One'), findsOneWidget);
 
     final progress = tester.widgetList<FractionallySizedBox>(find.byType(FractionallySizedBox));
     expect(progress, isNotEmpty, reason: 'a supported provider with a visible snapshot shows its usage fill');
