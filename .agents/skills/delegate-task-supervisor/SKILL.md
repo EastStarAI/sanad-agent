@@ -59,7 +59,7 @@ Use identity deliberately:
 
 The supervisor records project/session/conversation identifiers from completed relay results in the user config directory. It does not silently resume them.
 
-A task is one conversation across its attempts: an attempt that starts unpinned has the session id it reports pinned back into the task, so a later `continue` resumes that conversation; `continue --new-session` drops the pin. The pin is Sanad-only, `status`/`inspect` name it, and another implementer's relay arguments stay opaque.
+A task is one conversation across its attempts: an attempt that starts unpinned has the session id it reports pinned back into the task, so a later `continue` resumes that conversation; `continue --new-session` drops the pin. The pin is Sanad-only and `status`/`inspect` name it. A `claude` task also takes `continue` (its last attempt's session, same worktree) and `retry` (fresh session, same brief), never `steer`; `sandboxWrite` and `sandboxLoopback` let it run tests. Details: [references/task-specs.md](references/task-specs.md#claude-specification-example). Other relays' arguments stay opaque.
 
 A `continue` on a pinned session resends no route flags (`--provider`, `--model`, `--thinking-mode`) unless they are given explicitly: the daemon keeps the session's route, and `--new-session` keeps the task's stored route for a fresh conversation. The journal and status name the flags sent, or that the route was kept.
 

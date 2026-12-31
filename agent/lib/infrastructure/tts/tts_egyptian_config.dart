@@ -1,11 +1,10 @@
 /// Configuration for the Egyptian read-aloud helper.
+///
+/// The helper folder comes from the existing config owner
+/// (`ModelAwareRuntimePolicy.ttsEgyptianHelperDir`, `tts.egyptian_helper_dir`
+/// in `config.yaml`); this file holds only the timing and boundary constants
+/// the worker uses.
 library;
-
-import 'dart:io';
-
-import 'package:yaml/yaml.dart';
-
-import 'tts_engine.dart';
 
 /// How long the helper stays warm after the last sentence before it is stopped.
 const Duration egyptianTtsIdleTimeout = Duration(minutes: 2);
@@ -16,6 +15,19 @@ const Duration egyptianTtsReadyTimeout = Duration(seconds: 60);
 /// Bound on waiting for a polite `quit` before the helper is killed.
 const Duration egyptianTtsShutdownTimeout = Duration(seconds: 3);
 
+/// No-progress limit while a sentence is being produced: a helper that stops
+/// answering stdout is torn down with `helper_stalled`.
+const Duration egyptianTtsProgressTimeout = Duration(seconds: 15);
+
+/// Longest the daemon's exit path waits for an existing worker to close.
+const Duration egyptianTtsExitCloseTimeout = Duration(milliseconds: 500);
+
+/// Byte limit for one stdout line, checked before JSON decoding.
+const int egyptianTtsMaxLineBytes = 16 * 1024;
+
+/// Largest PCM chunk one `sound` line may decode to (2048 samples).
+const int egyptianTtsMaxChunkBytes = 4096;
+
 /// The Egyptian helper settings the daemon reads once.
 class TtsEgyptianConfig {
   const TtsEgyptianConfig({
@@ -23,6 +35,7 @@ class TtsEgyptianConfig {
     this.idleTimeout = egyptianTtsIdleTimeout,
     this.readyTimeout = egyptianTtsReadyTimeout,
     this.shutdownTimeout = egyptianTtsShutdownTimeout,
+    this.progressTimeout = egyptianTtsProgressTimeout,
   });
 
   /// Folder that holds the `eghelper` executable. Null means not installed.
@@ -31,38 +44,5 @@ class TtsEgyptianConfig {
   final Duration idleTimeout;
   final Duration readyTimeout;
   final Duration shutdownTimeout;
-
-  /// Reads `tts.egyptian_helper_dir` from `<sanadHome>/config.yaml`.
-  ///
-  /// An absent key or file is the ordinary "not installed" state; a wrong
-  /// type fails loudly with the offending key.
-  static TtsEgyptianConfig load({required String sanadHome}) {
-    final file = File('$sanadHome/config.yaml');
-    if (!file.existsSync()) return const TtsEgyptianConfig();
-    final Object? root;
-    try {
-      root = loadYaml(file.readAsStringSync());
-    } on YamlException catch (error) {
-      throw TtsException(
-        'config_invalid',
-        'config.yaml is not valid YAML: $error',
-      );
-    }
-    if (root is! YamlMap) return const TtsEgyptianConfig();
-    final section = root['tts'];
-    if (section == null) return const TtsEgyptianConfig();
-    if (section is! YamlMap) {
-      throw const TtsException('config_invalid', 'tts must be a mapping');
-    }
-    final value = section['egyptian_helper_dir'];
-    if (value == null) return const TtsEgyptianConfig();
-    if (value is! String) {
-      throw const TtsException(
-        'config_invalid',
-        'tts.egyptian_helper_dir must be a string',
-      );
-    }
-    final trimmed = value.trim();
-    return TtsEgyptianConfig(helperDir: trimmed.isEmpty ? null : trimmed);
-  }
+  final Duration progressTimeout;
 }

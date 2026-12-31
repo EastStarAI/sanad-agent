@@ -177,6 +177,21 @@ LLM_MODEL=llama3
     expect(Config(environment: const {}).turnStageTrace, isTrue);
   });
 
+  test('image generation trial is off by default and opt-in from environment or .env', () {
+    File('${tempSanadHome.path}/.env').writeAsStringSync('');
+    expect(Config(environment: const {}).imageGenerationTrial, isFalse);
+    expect(
+      Config(
+        environment: const {'IMAGE_GENERATION_TRIAL': 'true'},
+      ).imageGenerationTrial,
+      isTrue,
+    );
+    File(
+      '${tempSanadHome.path}/.env',
+    ).writeAsStringSync('IMAGE_GENERATION_TRIAL=true\n');
+    expect(Config(environment: const {}).imageGenerationTrial, isTrue);
+  });
+
   test('cached turnStageTrace ignores .env edits until reload', () async {
     final envFile = File('${tempSanadHome.path}/.env');
     await envFile.writeAsString('TURN_STAGE_TRACE=false\n');
@@ -1304,6 +1319,44 @@ model_capabilities:
         'context:\n  maxLimit: true\n',
         'context:\n  maxLimit: 4096\n',
         'context:\n  maxLimit: 358000\n  bogus: 1\n',
+      ]) {
+        writeConfig(yaml);
+        expect(
+          () => Config(environment: const {}),
+          throwsA(isA<FormatException>()),
+          reason: yaml,
+        );
+      }
+    });
+  });
+
+  group('tts.egyptian_helper_dir', () {
+    void writeConfig(String yaml) =>
+        File('${tempSanadHome.path}/config.yaml').writeAsStringSync(yaml);
+
+    test('an absent tts block means no helper folder', () {
+      final config = Config(environment: const {});
+      expect(config.modelAwarePolicy.ttsEgyptianHelperDir, isNull);
+    });
+
+    test('a string folder is trimmed and exposed on the policy', () {
+      writeConfig('tts:\n  egyptian_helper_dir: "  /opt/eghelper  "\n');
+      final config = Config(environment: const {});
+      expect(config.modelAwarePolicy.ttsEgyptianHelperDir, '/opt/eghelper');
+      writeConfig('tts:\n  egyptian_helper_dir: ""\n');
+      expect(
+        Config(environment: const {}).modelAwarePolicy.ttsEgyptianHelperDir,
+        isNull,
+      );
+    });
+
+    test('rejects wrong types and unknown tts keys', () {
+      for (final yaml in [
+        'tts:\n  egyptian_helper_dir: 123\n',
+        'tts:\n  egyptian_helper_dir: true\n',
+        'tts:\n  egyptian_helper_dir:\n    - /opt/eghelper\n',
+        'tts:\n  egyptian_helper_dir: /opt/eghelper\n  bogus: 1\n',
+        'tts: /opt/eghelper\n',
       ]) {
         writeConfig(yaml);
         expect(

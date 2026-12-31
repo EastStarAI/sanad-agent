@@ -5,22 +5,28 @@ import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/media_failure_surface.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 
-/// Attachment grid of one user message. Its image attachments form one
-/// [LightboxGroup], so the lightbox navigates them in message order.
+/// Attachment grid of one user message. Its image cards open the conversation's
+/// viewer at their own picture.
 class UserAttachmentGrid extends StatefulWidget {
   const UserAttachmentGrid({
     required this.attachments,
     required this.sessionId,
+    this.messageId,
     this.loader,
   });
 
   final List<UserMessageAttachment> attachments;
   final String sessionId;
+
+  /// The user message event these attachments belong to: the conversation
+  /// image catalog keys each picture by its message and attachment id.
+  final String? messageId;
   final UserAttachmentMediaLoader? loader;
 
   @override
@@ -28,25 +34,6 @@ class UserAttachmentGrid extends StatefulWidget {
 }
 
 class _UserAttachmentGridState extends State<UserAttachmentGrid> {
-  final LightboxGroup _lightboxGroup = LightboxGroup();
-
-  void _syncOrder() => _lightboxGroup.setOrder([
-    for (final attachment in widget.attachments)
-      if (attachment.isImage) attachment.id,
-  ]);
-
-  @override
-  void initState() {
-    super.initState();
-    _syncOrder();
-  }
-
-  @override
-  void didUpdateWidget(covariant UserAttachmentGrid oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncOrder();
-  }
-
   List<UserMessageAttachment> get attachments => widget.attachments;
 
   @override
@@ -66,8 +53,8 @@ class _UserAttachmentGridState extends State<UserAttachmentGrid> {
         key: ValueKey('user_attachment_${attachments[index].id}'),
         attachment: attachments[index],
         sessionId: widget.sessionId,
+        messageId: widget.messageId,
         loader: widget.loader,
-        lightboxGroup: _lightboxGroup,
       ),
     ),
   );
@@ -78,14 +65,14 @@ class UserAttachmentCard extends StatefulWidget {
     super.key,
     required this.attachment,
     required this.sessionId,
+    this.messageId,
     this.loader,
-    this.lightboxGroup,
   });
 
   final UserMessageAttachment attachment;
   final String sessionId;
+  final String? messageId;
   final UserAttachmentMediaLoader? loader;
-  final LightboxGroup? lightboxGroup;
 
   @override
   State<UserAttachmentCard> createState() => _UserAttachmentCardState();
@@ -93,7 +80,6 @@ class UserAttachmentCard extends StatefulWidget {
 
 class _UserAttachmentCardState extends State<UserAttachmentCard> {
   ViewImageMediaLoad? _load;
-  LightboxImage? _lightboxImage;
   ViewImageMediaLoad? _fileLoad;
   bool _isOpeningFile = false;
   bool _fileUnavailable = false;
@@ -114,21 +100,16 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
     if (oldWidget.attachment.mediaId != widget.attachment.mediaId ||
         oldWidget.attachment.isAvailable != widget.attachment.isAvailable ||
         oldWidget.sessionId != widget.sessionId) {
-      _unregister(oldWidget.lightboxGroup, oldWidget.attachment.id);
       _load?.cancel();
       _fileLoad?.cancel();
       _isOpeningFile = false;
       _fileUnavailable = false;
       _startLoad();
-    } else if (oldWidget.lightboxGroup != widget.lightboxGroup || oldWidget.attachment.id != widget.attachment.id) {
-      _unregister(oldWidget.lightboxGroup, oldWidget.attachment.id);
-      _register();
     }
   }
 
   void _startLoad() {
     _load = null;
-    _lightboxImage = null;
     _blocked = null;
     if (!widget.attachment.isImage) return;
     if (!widget.attachment.isAvailable) {
@@ -140,20 +121,16 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
       return;
     }
     final loader = widget.loader ?? ViewImageMediaRepository.local();
-    final load = loader.loadAttachment(
+    _load = loader.loadAttachment(
       attachment: widget.attachment,
       sessionId: widget.sessionId,
     );
-    _load = load;
-    _lightboxImage = _lightboxImageFor(load.bytes, load.cachedBytes);
-    _register();
   }
 
   /// Re-runs hydration after a temporary failure; the retry is user-initiated
   /// and admitted like any other load.
   void _retry() {
     if (!mounted) return;
-    _unregister(widget.lightboxGroup, widget.attachment.id);
     _load?.cancel();
     setState(_startLoad);
   }
@@ -171,26 +148,8 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
     MediaLoadFailure.unavailable => _unavailableCard(context),
   };
 
-  LightboxImage _lightboxImageFor(Future<Uint8List> bytes, Uint8List? cachedBytes) => LightboxImage(
-    bytes: bytes,
-    cachedBytes: cachedBytes,
-    semanticLabel: 'Full-size attached image ${widget.attachment.safeName}',
-    preferredFileName: widget.attachment.safeName,
-  );
-
-  void _register() {
-    final image = _lightboxImage;
-    if (image != null) widget.lightboxGroup?.register(widget.attachment.id, image);
-  }
-
-  void _unregister(LightboxGroup? group, String id) {
-    final image = _lightboxImage;
-    if (image != null) group?.unregister(id, image);
-  }
-
   @override
   void dispose() {
-    _unregister(widget.lightboxGroup, widget.attachment.id);
     _load?.cancel();
     _fileLoad?.cancel();
     super.dispose();
@@ -365,15 +324,14 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
   }
 
   Future<void> _showImage(BuildContext context, Uint8List bytes) {
-    final opening = openLightboxGroup(
-      widget.lightboxGroup,
-      widget.attachment.id,
-      _lightboxImageFor(Future<Uint8List>.value(bytes), bytes),
-    );
-    return showImageLightbox(
+    return showConversationImageLightbox(
       context,
-      images: opening.images,
-      initialIndex: opening.index,
+      imageId: ConversationImageCatalog.attachmentImageId(widget.messageId ?? '', widget.attachment.id),
+      self: LightboxImage(
+        semanticLabel: attachedImageLightboxLabel(widget.attachment.safeName),
+        preferredFileName: widget.attachment.safeName,
+        cachedBytes: bytes,
+      ),
       dialogKey: const Key('user_attachment_lightbox'),
       closeKey: const Key('user_attachment_lightbox_close'),
     );

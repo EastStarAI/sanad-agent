@@ -202,7 +202,7 @@ A name matches `^[A-Za-z_][A-Za-z0-9_]{0,63}$` and must not be a protected opera
 
 ### Limits
 
-- Redaction catches verbatim echoes only. A command that encodes, splits or transforms a value, or a value cut at an output truncation boundary, is not detected. Injection therefore stays behind the shell approval (or Full Access) and the owner check.
+- Redaction matches verbatim values separately on stdout and stderr before shortening or saving progress. It catches values split across reads on the same stream and holds only a possible value prefix until it matches, stops matching, or the stream ends. If the stream ends after printing only a prefix, that prefix is released. Encoded or transformed values, or values divided between stdout and stderr, are not detected. If a replacement marker would reproduce a stored value, the stream uses a generic marker or omits it. Injection stays behind the shell approval (or Full Access) and the owner check.
 - In Full Access, a command naming secrets runs without a prompt, as any other command does.
 - Secret values travel from the Client to the Agent inside `tool_permission_response`; for a cloud client that path is the TLS Cloud Gateway relay. Neither side logs payloads.
 - If the daemon stops after a decision is claimed and before the vault write completes, the recovered decision still reports `stored`; the next use then fails as `secret_not_found` and the user can enter it again.

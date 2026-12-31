@@ -217,7 +217,7 @@ The re-attached row is the durable half of §4.4.1: the notice that reached the 
 
 ## 5. Supervisor Integration (`delegate-task-supervisor`)
 
-The `delegate-task-supervisor` skill natively supports `implementer: "sanad"` by driving the installed `sanad run` machine contract.
+The `delegate-task-supervisor` skill natively supports `implementer: "sanad"` by driving the installed `sanad run` machine contract. For `implementer: "claude"`, it uses the installed Claude relay instead. When the machine owner's coordinator requests sandbox additions, launch inputs must be outside the writable worktree and granted paths at intake and launch; a later attempt archives the previous effective settings with its artifacts. These additions govern the relay's shell sandbox, not Claude's direct file tools.
 
 ### 5.1. Task Specification Shape
 ```json

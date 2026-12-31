@@ -1,0 +1,714 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
+import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/image/image_policy.dart';
+import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
+import 'package:sanad_agent/capabilities/runtime/tool_builders/generate_image_tool.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
+import 'package:sanad_agent/core/models/persisted_tool_media.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/codex_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
+import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:test/test.dart';
+
+import '../../support/image_generation_test_support.dart';
+import '../../support/isolated_sanad_test_home.dart';
+import '../../support/memory_provider_secret_store.dart';
+import '../../support/memory_workspace_policy_store.dart';
+
+class _FakePermissionBridge extends PlatformRuntimeBridge {
+  Map<String, dynamic> nextDecision = const {
+    'allowed': true,
+    'scope': 'once',
+  };
+  int requestCount = 0;
+  Map<String, dynamic>? lastPermissionPayload;
+
+  @override
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    requestCount++;
+    lastPermissionPayload = payload;
+    return nextDecision;
+  }
+}
+
+class _FakeImageBinding implements ImageGenerationBinding {
+  _FakeImageBinding(this._generate);
+
+  final Future<ImageGenerationOutcome> Function(
+    ImageGenerationRequest request, {
+    Future<void>? cancelSignal,
+    bool Function()? isCancelled,
+    void Function()? onRequestSent,
+  })
+  _generate;
+
+  final List<ImageGenerationRequest> requests = [];
+
+  @override
+  Future<ImageGenerationOutcome> generateImage(
+    ImageGenerationRequest request, {
+    Future<void>? cancelSignal,
+    bool Function()? isCancelled,
+    void Function()? onRequestSent,
+  }) {
+    requests.add(request);
+    return _generate(
+      request,
+      cancelSignal: cancelSignal,
+      isCancelled: isCancelled,
+      onRequestSent: onRequestSent,
+    );
+  }
+}
+
+void main() {
+  useIsolatedSanadTestHome();
+
+  const sessionId = 'session-fake-image-1';
+  const toolCallId = 'call-fake-image-1';
+  const prompt = 'A red circle on a white background';
+  late Directory tempDir;
+  late Directory workspaceDir;
+  late ToolResultMediaStore mediaStore;
+  late MemoryWorkspacePolicyStore policyStore;
+  late _FakePermissionBridge bridge;
+  late PermissionManager permissionManager;
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('image-generation-test-');
+    workspaceDir = Directory('${tempDir.path}/workspace')..createSync();
+    mediaStore = ToolResultMediaStore(
+      stateHome: '${tempDir.path}/state',
+      enforcePermissions: false,
+    );
+    policyStore = MemoryWorkspacePolicyStore();
+    bridge = _FakePermissionBridge();
+    permissionManager = PermissionManager(
+      policyStore: policyStore,
+      platformRuntimeBridge: bridge,
+      checkpointStore: NoopSuspendedCheckpointStore(),
+    );
+  });
+
+  tearDown(() async {
+    policyStore.dispose();
+    if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+  });
+
+  BaseTool buildTool(ImageGenerationBinding binding) => buildGenerateImageTool(
+    binding: binding,
+    permissionManager: permissionManager,
+    mediaStore: mediaStore,
+  );
+
+  ToolContext context({
+    Map<String, dynamic> metadata = const {},
+    void Function(Map<String, dynamic>)? onProgress,
+  }) => ToolContext(
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+    metadata: metadata,
+    onExecutionProgress: onProgress,
+  );
+
+  ImageGenerationSuccess pngSuccess({
+    String reportedQuality = 'low',
+    String reportedSize = '1024x1024',
+  }) => ImageGenerationSuccess(
+    bytes: base64.decode(fakeGeneratedPngBase64),
+    statusCode: 200,
+    reportedQuality: reportedQuality,
+    reportedSize: reportedSize,
+  );
+
+  test('tool spec carries defaults, approval, and one-attempt contract', () {
+    final tool = buildTool(
+      _FakeImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async =>
+            pngSuccess(),
+      ),
+    );
+    expect(tool, isA<ToolSpecProvider>());
+    final spec = (tool as ToolSpecProvider).toolSpec;
+
+    expect(spec.name, 'generate_image');
+    expect(spec.displayName, 'Generate Image');
+    expect(spec.description, isNotEmpty);
+    expect(spec.inputSchema, {
+      'type': 'object',
+      'properties': {
+        'prompt': {'type': 'string'},
+        'quality': {
+          'type': 'string',
+          'enum': ['low', 'medium', 'high'],
+          'default': 'low',
+        },
+        'size': {
+          'type': 'string',
+          'enum': ['square', 'portrait', 'landscape'],
+          'default': 'square',
+        },
+      },
+      'required': ['prompt'],
+      'additionalProperties': false,
+    });
+    expect(spec.source, {
+      'type': 'builtin_local',
+      'id': 'sanad-agent.image_generation',
+    });
+    expect(spec.category, 'image_generation');
+    expect(spec.workspaceRequired, isFalse);
+    expect(spec.approval, {
+      'mode': 'default',
+      'sensitive': true,
+      'scope': 'once',
+      'permission_class': 'image_generation',
+    });
+    expect(spec.execution, {
+      'target': 'local_runtime',
+      'timeout_ms': 330000,
+      'restart_replay_safe': false,
+    });
+    expect(tool.restartReplaySafe, isFalse);
+  });
+
+  test('blank prompt, unknown arg, and invalid enums fail before permission', () async {
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async =>
+          pngSuccess(),
+    );
+    final tool = buildTool(binding);
+
+    for (final args in <Map<String, dynamic>>[
+      {'prompt': '   '},
+      {'prompt': 42},
+      {'prompt': prompt, 'unknown': true},
+      {'prompt': prompt, 'quality': 'max'},
+      {'prompt': prompt, 'size': 'wide'},
+    ]) {
+      final result = await tool.executeResult(args, context: context());
+      expect(result.isError, isTrue, reason: '$args');
+      expect(result.errorCode, ToolResultErrorCode.invalidInput, reason: '$args');
+      expect(result.blocks.whereType<ToolImageBlock>(), isEmpty, reason: '$args');
+    }
+    expect(bridge.requestCount, 0);
+    expect(binding.requests, isEmpty);
+  });
+
+  test('default permission asks once with display arguments and sends one request', () async {
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return pngSuccess();
+      },
+    );
+    final progress = <Map<String, dynamic>>[];
+    final tool = buildTool(binding);
+
+    final result = await tool.executeResult(
+      {'prompt': '  $prompt  '},
+      context: context(onProgress: progress.add),
+    );
+
+    expect(result.isError, isFalse, reason: result.displayText);
+    expect(result.errorCode, isNull, reason: result.displayText);
+    expect(bridge.requestCount, 1);
+    final payload = bridge.lastPermissionPayload!;
+    expect(payload['tool_name'], 'generate_image');
+    expect(payload['permission_class'], 'image_generation');
+    expect(payload['scope'], 'once');
+    final toolInput = payload['tool_input'] as Map<String, dynamic>;
+    expect(toolInput['prompt'], prompt);
+    expect(toolInput['quality'], 'low');
+    expect(toolInput['size'], 'square');
+    expect(toolInput['note'], contains('One paid image'));
+
+    expect(binding.requests, hasLength(1));
+    expect(binding.requests.single.prompt, prompt);
+    expect(binding.requests.single.quality, ImageGenerationQuality.low);
+    expect(binding.requests.single.size, ImageGenerationSize.square);
+    expect(progress, [
+      {'tool_name': 'generate_image', 'request_sent': true},
+    ]);
+
+    expect(result.blocks, hasLength(2));
+    expect(result.blocks.first, isA<ToolTextBlock>());
+    expect(result.blocks.last, isA<ToolImageBlock>());
+    final text = (result.blocks.first as ToolTextBlock).text;
+    expect(text, contains('Generated image'));
+    expect(text, contains('1×1'));
+    expect(text, contains('quality low'));
+    expect(text, contains('size square'));
+    final image = result.blocks.last as ToolImageBlock;
+    expect(image.mimeType, 'image/png');
+    expect(image.width, 1);
+    expect(image.height, 1);
+    expect(image.detail, ToolImageDetail.auto);
+    expect(image.dataBase64, fakeGeneratedPngBase64);
+
+    final metadata = ViewImageMediaMetadata.project(
+      sessionId: sessionId,
+      toolName: 'generate_image',
+      toolCallId: toolCallId,
+      result: result,
+    );
+    expect(metadata, isNotNull);
+    expect(
+      metadata!.mediaId,
+      ViewImageMediaMetadata.mediaIdFor(
+        sessionId: sessionId,
+        toolCallId: toolCallId,
+        blockIndex: 1,
+      ),
+    );
+    final bytes = base64.decode(fakeGeneratedPngBase64);
+    final stored = mediaStore.readVerifiedSync(
+      sessionId: sessionId,
+      media: PersistedToolImageMedia(
+        mediaId: metadata.mediaId,
+        mimeType: 'image/png',
+        width: 1,
+        height: 1,
+        blockIndex: 1,
+        sha256: sha256.convert(bytes).toString(),
+        sizeBytes: bytes.length,
+      ),
+    );
+    expect(stored, bytes);
+  });
+
+  test('explicit quality and size pass through to the binding', () async {
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async =>
+          pngSuccess(reportedQuality: 'high', reportedSize: '1536x1024'),
+    );
+    final tool = buildTool(binding);
+    final result = await tool.executeResult(
+      {'prompt': prompt, 'quality': 'high', 'size': 'landscape'},
+      context: context(),
+    );
+    expect(result.isError, isFalse, reason: result.displayText);
+    expect(binding.requests.single.quality, ImageGenerationQuality.high);
+    expect(binding.requests.single.size, ImageGenerationSize.landscape);
+    expect((result.blocks.first as ToolTextBlock).text, contains('quality high'));
+    expect((result.blocks.first as ToolTextBlock).text, contains('size landscape'));
+  });
+
+  test('permission denial sends nothing and records permission_denied', () async {
+    bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async =>
+          pngSuccess(),
+    );
+    final progress = <Map<String, dynamic>>[];
+    final tool = buildTool(binding);
+
+    final result = await tool.executeResult(
+      {'prompt': prompt},
+      context: context(onProgress: progress.add),
+    );
+
+    expect(result.isError, isTrue);
+    expect(result.errorCode, ToolResultErrorCode.permissionDenied);
+    expect(bridge.requestCount, 1);
+    expect(binding.requests, isEmpty);
+    expect(progress, isEmpty);
+    expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
+    expect(result.displayText, isNot(contains(prompt)));
+    expect(result.displayText, isNot(contains('may be charged')));
+  });
+
+  test('full access runs without asking and still sends one request', () async {
+    await policyStore.seed(
+      workspaceDir.path,
+      const WorkspacePolicy(
+        permissionMode: WorkspacePermissionMode.fullAccess,
+      ),
+    );
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return pngSuccess();
+      },
+    );
+    final tool = buildTool(binding);
+    final result = await tool.executeResult(
+      {'prompt': prompt},
+      context: context(
+        metadata: {
+          'workspace': {
+            'id': workspaceDir.path,
+            'name': 'workspace',
+            'path': workspaceDir.path,
+          },
+        },
+      ),
+    );
+
+    expect(result.isError, isFalse, reason: result.displayText);
+    expect(bridge.requestCount, 0);
+    expect(binding.requests, hasLength(1));
+  });
+
+  test('timeout returns timedOut with unknown outcome wording and no media', () async {
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return const ImageGenerationFailure(
+          kind: ImageGenerationFailureKind.timedOut,
+          message: imageGenerationUnknownOutcomeMessage,
+          unknownOutcome: true,
+        );
+      },
+    );
+    final tool = buildTool(binding);
+
+    final result = await tool.executeResult(
+      {'prompt': prompt},
+      context: context(),
+    );
+
+    expect(result.isError, isTrue);
+    expect(result.errorCode, ToolResultErrorCode.timedOut);
+    expect(result.displayText, contains('unknown, may have been generated'));
+    expect(result.displayText, contains('may be charged'));
+    expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
+    expect(binding.requests, hasLength(1));
+    final mediaFile = File(
+      '${tempDir.path}/state/tool-media/$sessionId/'
+      '${ViewImageMediaMetadata.mediaIdFor(sessionId: sessionId, toolCallId: toolCallId, blockIndex: 1)}',
+    );
+    expect(mediaFile.existsSync(), isFalse);
+  });
+
+  test('cancel after send reports unknown outcome and logs no secret', () async {
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return const ImageGenerationFailure(
+          kind: ImageGenerationFailureKind.cancelledAfterSend,
+          message: imageGenerationUnknownOutcomeMessage,
+          unknownOutcome: true,
+        );
+      },
+    );
+    final tool = buildTool(binding);
+
+    final result = await tool.executeResult(
+      {'prompt': prompt},
+      context: context(),
+    );
+
+    expect(result.isError, isTrue);
+    expect(result.errorCode, ToolResultErrorCode.executionFailed);
+    expect(result.displayText, contains('unknown, may have been generated'));
+    expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
+  });
+
+  test('binding exceptions distinguish failure before and after send', () async {
+    for (final sent in [false, true]) {
+      final binding = _FakeImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async {
+          if (sent) onRequestSent?.call();
+          throw StateError('private details');
+        },
+      );
+      final result = await buildTool(binding).executeResult(
+        {'prompt': prompt},
+        context: context(),
+      );
+      expect(result.isError, isTrue);
+      expect(result.displayText, isNot(contains('private details')));
+      expect(result.displayText.contains('may be charged'), sent);
+      expect(result.displayText.contains('Do not call this tool again'), sent);
+    }
+  });
+
+  test('wire failures map to final typed tool errors with no media', () async {
+    final repo = ProviderInstanceRepository.inMemory();
+    final secrets = MemoryProviderSecretStore();
+    final credentials = ProviderCredentialService(repo, secrets);
+    const instanceId = 'wire-image-instance';
+    final now = DateTime.utc(2026, 12, 31, 12);
+    repo.createInstance(
+      ProviderInstance(
+        id: instanceId,
+        templateId: 'openai-codex',
+        displayName: 'Wire Codex',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.deviceCode,
+        status: InstanceStatus.ready,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await credentials.writeOAuthBundle(
+      instanceId,
+      SecretRecord(
+        instanceId: instanceId,
+        accessToken: fakeCodexAccessToken(),
+        expiresAt: now.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        status: 'authenticated',
+        authMethod: ProviderAuthMethod.deviceCode,
+      ),
+    );
+    ImageGenerationBinding wire(
+      http.Response response, {
+      int? maxBase64Chars,
+    }) => CodexImageBinding(
+      instanceId: instanceId,
+      credentials: credentials,
+      clientFactory: () => MockClient((_) async => response),
+      timeout: const Duration(seconds: 2),
+      userAgent: 'SanadAgent/test',
+      now: () => now,
+      maxBase64Chars: maxBase64Chars ?? 65536,
+      turnIdGenerator: () => 'wire-turn-1',
+    );
+
+    final marker = '{"error":"RAW_BODY_MARKER ${fakeCodexAccessToken()}"}';
+    final cases = <(String, http.Response, ToolResultErrorCode, int?)>[
+      ('401', http.Response(marker, 401), ToolResultErrorCode.executionFailed, null),
+      ('402', http.Response(marker, 402), ToolResultErrorCode.executionFailed, null),
+      ('403', http.Response(marker, 403), ToolResultErrorCode.executionFailed, null),
+      ('429', http.Response(marker, 429), ToolResultErrorCode.executionFailed, null),
+      (
+        'empty',
+        http.Response('{"data":[]}', 200),
+        ToolResultErrorCode.executionFailed,
+        null,
+      ),
+      (
+        'malformed',
+        http.Response('{"data":[{"b64_json":"%%%RAW_BODY_MARKER%%%"}]}', 200),
+        ToolResultErrorCode.unsupportedFormat,
+        null,
+      ),
+      (
+        'oversized',
+        http.Response(
+          jsonEncode({'data': [{'b64_json': fakeGeneratedPngBase64}]}),
+          200,
+        ),
+        ToolResultErrorCode.tooLarge,
+        16,
+      ),
+      (
+        'unpreparable',
+        http.Response(
+          // A PNG signature with no image behind it fails in preparation.
+          '{"data":[{"b64_json":"iVBORw0KGgpicm9rZW4="}]}',
+          200,
+        ),
+        ToolResultErrorCode.unsupportedFormat,
+        null,
+      ),
+    ];
+    for (final (label, response, code, max) in cases) {
+      final result = await buildTool(
+        wire(response, maxBase64Chars: max),
+      ).executeResult({'prompt': prompt}, context: context());
+      expect(result.isError, isTrue, reason: label);
+      expect(result.errorCode, code, reason: label);
+      expect(result.blocks.whereType<ToolImageBlock>(), isEmpty, reason: label);
+      expect(result.displayText, isNot(contains('RAW_BODY_MARKER')), reason: label);
+      if (response.statusCode == 200) {
+        expect(
+          'Do not call this tool again'.allMatches(result.displayText),
+          hasLength(1),
+          reason: label,
+        );
+        expect(result.displayText, contains('may be charged'), reason: label);
+      } else {
+        expect(result.displayText, isNot(contains('charged')), reason: label);
+        expect(result.displayText, contains('user'), reason: label);
+      }
+      expect(
+        result.displayText,
+        isNot(contains(fakeCodexAccessToken())),
+        reason: label,
+      );
+    }
+    final mediaFile = File(
+      '${tempDir.path}/state/tool-media/$sessionId/'
+      '${ViewImageMediaMetadata.mediaIdFor(sessionId: sessionId, toolCallId: toolCallId, blockIndex: 1)}',
+    );
+    expect(mediaFile.existsSync(), isFalse);
+  });
+
+  for (final (width, height, transparent) in [
+    (1254, 1254, false),
+    (1536, 1024, true),
+  ]) {
+    final mime = transparent ? 'image/png' : 'image/jpeg';
+    test('a ${width}x$height picture above 4 MiB is kept as $mime', () async {
+      final random = Random(1350);
+      final noise = img.Image(
+        width: width,
+        height: height,
+        numChannels: transparent ? 4 : 3,
+      );
+      for (final pixel in noise) {
+        // Leave transparent rows that the worker can compress losslessly.
+        if (transparent && pixel.y >= height ~/ 3) continue;
+        pixel.setRgba(
+          random.nextInt(256),
+          random.nextInt(256),
+          random.nextInt(256),
+          255,
+        );
+      }
+      final b64 = base64.encode(
+        img.encodePng(noise, level: transparent ? 0 : 1),
+      );
+      expect(b64.length, greaterThan(ImagePolicy.maxBase64Chars));
+
+      final repo = ProviderInstanceRepository.inMemory();
+      final credentials = ProviderCredentialService(
+        repo,
+        MemoryProviderSecretStore(),
+      );
+      repo.createInstance(
+        ProviderInstance(
+          id: 'large-image-instance',
+          templateId: 'openai-codex',
+          displayName: 'Large Codex',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.deviceCode,
+          status: InstanceStatus.ready,
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      await credentials.writeOAuthBundle(
+        'large-image-instance',
+        SecretRecord(
+          instanceId: 'large-image-instance',
+          accessToken: fakeCodexAccessToken(),
+          status: 'authenticated',
+          authMethod: ProviderAuthMethod.deviceCode,
+        ),
+      );
+      // Default limits: this is the production binding.
+      final binding = CodexImageBinding(
+        instanceId: 'large-image-instance',
+        credentials: credentials,
+        clientFactory: () => MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'data': [
+                {'b64_json': b64},
+              ],
+            }),
+            200,
+          ),
+        ),
+      );
+
+      final result = await buildTool(
+        binding,
+      ).executeResult({'prompt': prompt}, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      final image = result.blocks.last as ToolImageBlock;
+      expect(image.mimeType, mime);
+      expect(image.width, width);
+      expect(image.height, height);
+      expect(
+        image.dataBase64.length,
+        lessThanOrEqualTo(ImagePolicy.maxBase64Chars),
+      );
+      final prepared = base64.decode(image.dataBase64);
+      final clientMedia = ViewImageMediaMetadata.project(
+        sessionId: sessionId,
+        toolName: 'generate_image',
+        toolCallId: toolCallId,
+        result: result,
+      )!;
+      expect(clientMedia.mimeType, mime);
+      expect(clientMedia.width, width);
+      expect(clientMedia.height, height);
+      expect(clientMedia.availability, CanonicalMediaAvailability.available);
+      if (transparent) {
+        final decoded = img.decodePng(prepared)!;
+        expect(decoded.getPixel(0, height - 1).a, 0);
+        expect(decoded.getPixel(0, 0).a, 255);
+      }
+      final stored = mediaStore.readVerifiedSync(
+        sessionId: sessionId,
+        media: PersistedToolImageMedia(
+          mediaId: clientMedia.mediaId,
+          mimeType: clientMedia.mimeType,
+          width: clientMedia.width,
+          height: clientMedia.height,
+          blockIndex: 1,
+          sha256: sha256.convert(prepared).toString(),
+          sizeBytes: prepared.length,
+        ),
+      );
+      expect(stored, prepared);
+    });
+  }
+
+  test('one clean log line carries only safe facts', () async {
+    final records = <LogRecord>[];
+    final subscription = Logger.root.onRecord.listen(records.add);
+    addTearDown(subscription.cancel);
+    final secretPrompt = 'Draw this PROMPT_SECRET_MARKER carefully';
+    final binding = _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return pngSuccess();
+      },
+    );
+    final tool = buildTool(binding);
+
+    final result = await tool.executeResult(
+      {'prompt': secretPrompt},
+      context: context(),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(result.isError, isFalse, reason: result.displayText);
+    final imageLogs = records
+        .where((record) => record.loggerName == 'ImageGenerationHandler')
+        .toList();
+    expect(imageLogs, hasLength(1));
+    expect(imageLogs.single.level, Level.INFO);
+    final message = imageLogs.single.message;
+    expect(message, contains('status=200'));
+    expect(
+      message,
+      contains('bytes=${base64.decode(fakeGeneratedPngBase64).length}'),
+    );
+    expect(message, contains('width=1'));
+    expect(message, contains('height=1'));
+    expect(message, contains('quality=low'));
+    expect(message, contains('size=square'));
+    expect(message, contains('elapsed_ms='));
+    expect(message, isNot(contains('PROMPT_SECRET_MARKER')));
+    expect(message, isNot(contains(fakeGeneratedPngBase64)));
+  });
+}

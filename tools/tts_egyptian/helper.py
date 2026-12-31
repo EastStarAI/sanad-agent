@@ -20,6 +20,11 @@ Protocol (one JSON object per line, UTF-8):
 The helper writes nothing to disk and opens no network. The prebuilt lexicon
 cache is required; when it is missing the helper answers lexicon_missing and
 never tries to build it.
+
+Lifecycle: a request is registered with its cancellation event as soon as the
+line is read, cancellation is checked before the front end and before every
+sound line, and closing stdin (or `quit`) stops all work at once. If a native
+call is stuck, a grace timer hard-exits the process shortly after the stop.
 """
 
 import base64
@@ -33,6 +38,11 @@ import time
 import types
 from pathlib import Path
 
+# ONNX Runtime's 1DS telemetry persists a device ID under HOME unless this is
+# set before the runtime loads; _Model also calls the runtime API before the
+# first session, and the helper must never write to disk.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 PROTOCOL_VERSION = 1
 SAMPLE_RATE = 24000
 VOICES = {"male": 0, "female": 1}
@@ -44,12 +54,19 @@ SPEED_MIN = 0.5
 SPEED_MAX = 2.0
 PEAK = 0.99
 MODEL_FILE = "tiny-voca-neural-egyptian-fp32.onnx"
+# A stuck native call cannot be interrupted from Python; the process ends on
+# its own shortly after stdin closes or `quit` even then.
+HARD_EXIT_GRACE_S = 1.0
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 
 
 def bundle(*parts):
     return str(BASE.joinpath(*parts))
+
+
+def valid_id(value):
+    return isinstance(value, (str, int)) and not isinstance(value, bool)
 
 
 class HelperError(Exception):
@@ -68,8 +85,11 @@ class _Writer:
     def emit(self, message):
         line = json.dumps(message, ensure_ascii=False)
         with self._lock:
-            sys.stdout.write(line + "\n")
-            sys.stdout.flush()
+            try:
+                sys.stdout.write(line + "\n")
+                sys.stdout.flush()
+            except OSError:
+                pass
 
 
 class _FrontEnd:
@@ -122,9 +142,19 @@ class _FrontEnd:
 
 
 class _Model:
+    """ONNX Runtime session with telemetry switched off before it starts."""
+
     def __init__(self):
         import numpy as np
         import onnxruntime as ort
+
+        # Without this the default runtime telemetry tries to persist a device
+        # identifier under the user's home: a disk write, which this helper
+        # forbids. Disable it before the first session initializes the runtime.
+        if hasattr(ort, "disable_telemetry_events"):
+            ort.disable_telemetry_events()
+        else:  # pragma: no cover - pinned 1.32 provides the call
+            raise HelperError("model_missing", "ONNX Runtime cannot disable telemetry")
 
         self.np = np
         model_path = BASE / MODEL_FILE
@@ -229,17 +259,21 @@ class _Helper:
     def __init__(self, writer):
         self._writer = writer
         self._queue = queue.Queue()
-        self._cancel = {}
-        self._cancel_lock = threading.Lock()
-        self._quit = threading.Event()
-        self._active_id = None
+        self._events = {}  # request id -> threading.Event, registered on read
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
         self._frontend = None
         self._model = None
 
-    # ── startup ────────────────────────────────────────────────────────────
-    def start(self):
+    # ── lifecycle ──────────────────────────────────────────────────────────
+    def run(self):
+        threading.Thread(target=self._read_stdin, daemon=True).start()
         self._frontend = _FrontEnd()
+        if self._stop.is_set():
+            return
         self._model = _Model()
+        if self._stop.is_set():
+            return
         self._writer.emit(
             {
                 "type": "ready",
@@ -250,52 +284,77 @@ class _Helper:
                 "max_phonemes": MAX_TOKENS,
             }
         )
-        reader = threading.Thread(target=self._read_stdin, daemon=True)
-        reader.start()
         self._loop()
 
-    # ── stdin reader (cancels are answered at once, everything else queues) ─
+    def _stop_work(self):
+        if self._stop.is_set():
+            return
+        self._stop.set()
+        threading.Thread(target=self._hard_exit, daemon=True).start()
+
+    def _hard_exit(self):
+        time.sleep(HARD_EXIT_GRACE_S)
+        os._exit(0)
+
+    # ── stdin reader: validates, registers requests and cancels at once ────
     def _read_stdin(self):
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                message = json.loads(line)
-            except ValueError:
-                self._writer.emit(
-                    {"type": "error", "id": None, "code": "bad_message", "message": "not JSON"}
-                )
-                continue
-            if not isinstance(message, dict):
-                self._writer.emit(
-                    {"type": "error", "id": None, "code": "bad_message", "message": "not an object"}
-                )
-                continue
-            command = message.get("cmd")
-            if command == "cancel":
-                message_id = message.get("id")
-                self._writer.emit({"type": "cancelled", "id": message_id})
-                with self._cancel_lock:
-                    event = self._cancel.get(message_id)
-                if event is not None:
-                    event.set()
-                continue
-            if command == "quit":
-                self._quit.set()
-                with self._cancel_lock:
-                    event = self._cancel.get(self._active_id)
-                if event is not None:
-                    event.set()
-                self._queue.put(("quit", message))
-                break
-            self._queue.put((command, message))
-        self._queue.put(("quit", None))
+        try:
+            for raw in sys.stdin:
+                line = raw.strip()
+                if not line:
+                    continue
+                message = self._parse(line)
+                if message is None:
+                    continue
+                command = message.get("cmd")
+                if not isinstance(command, str):
+                    self._bad("command must be a string")
+                    continue
+                if command == "quit":
+                    self._stop_work()
+                    return
+                if command == "cancel":
+                    message_id = message.get("id")
+                    if not valid_id(message_id):
+                        self._bad("cancel needs a string or integer id")
+                        continue
+                    self._writer.emit({"type": "cancelled", "id": message_id})
+                    with self._lock:
+                        event = self._events.get(message_id)
+                    if event is not None:
+                        event.set()
+                    continue
+                if command == "speak":
+                    message_id = message.get("id")
+                    if valid_id(message_id):
+                        with self._lock:
+                            self._events[message_id] = threading.Event()
+                self._queue.put(("speak", message))
+        except Exception:
+            pass
+        finally:
+            # stdin closed: stop work at once instead of draining the queue.
+            self._stop_work()
+            self._queue.put(("quit", None))
+
+    def _parse(self, line):
+        try:
+            message = json.loads(line)
+        except ValueError:
+            self._bad("not JSON")
+            return None
+        if not isinstance(message, dict):
+            self._bad("not an object")
+            return None
+        return message
+
+    def _bad(self, text):
+        self._writer.emit({"type": "error", "id": None, "code": "bad_message", "message": text})
 
     def _loop(self):
-        while True:
+        while not self._stop.is_set():
             command, message = self._queue.get()
-            if command == "quit":
+            if command == "quit" or self._stop.is_set():
                 return
             try:
                 if command == "speak":
@@ -309,67 +368,75 @@ class _Helper:
 
     # ── protocol ───────────────────────────────────────────────────────────
     def _emit_error(self, message_id, code, text):
+        if self._stop.is_set():
+            return
         self._writer.emit({"type": "error", "id": message_id, "code": code, "message": text})
 
     def _speak(self, message):
         message_id = message.get("id")
-        if isinstance(message_id, bool) or not isinstance(message_id, (str, int)):
+        if not valid_id(message_id):
             raise HelperError("bad_message", "speak needs a string or integer id")
-        text = message.get("text")
-        if not isinstance(text, str) or not text.strip():
-            raise HelperError("empty_text", "speak needs non-empty text")
-        voice = message.get("voice", VOICES["male"])
-        if isinstance(voice, str):
-            if voice not in VOICES:
-                raise HelperError("unsupported_voice", "voice must be 0 (male) or 1 (female)")
-            voice = VOICES[voice]
-        if isinstance(voice, bool) or voice not in (0, 1):
-            raise HelperError("unsupported_voice", "voice must be 0 (male) or 1 (female)")
-        speed = message.get("speed", 1.0)
-        if isinstance(speed, bool) or not isinstance(speed, (int, float)):
-            raise HelperError("invalid_speed", "speed must be a number")
-        speed = float(speed)
-        if not (SPEED_MIN <= speed <= SPEED_MAX):
-            raise HelperError("invalid_speed", "speed must be between 0.5 and 2.0")
-
-        pieces = utterances(self._frontend, text)
-        event = threading.Event()
-        with self._cancel_lock:
-            self._cancel[message_id] = event
-            self._active_id = message_id
+        with self._lock:
+            event = self._events.get(message_id)
+            if event is None:
+                event = self._events[message_id] = threading.Event()
         sequence = 0
         samples = 0
         cancelled = False
-        np = self._model.np
         try:
-            for phones in pieces:
-                if event.is_set() or self._quit.is_set():
-                    cancelled = True
-                    break
-                audio = self._model.run(phones.ids, phones.stress, int(voice), speed)
-                audio = np.clip(audio, -PEAK, PEAK)
-                pcm = (audio * 32767.0).astype("<i2")
-                samples += len(pcm)
-                for offset in range(0, len(pcm), CHUNK_SAMPLES):
-                    if event.is_set() or self._quit.is_set():
+            text = message.get("text")
+            if not isinstance(text, str) or not text.strip():
+                raise HelperError("empty_text", "speak needs non-empty text")
+            voice = message.get("voice", VOICES["male"])
+            if isinstance(voice, str):
+                if voice not in VOICES:
+                    raise HelperError("unsupported_voice", "voice must be 0 (male) or 1 (female)")
+                voice = VOICES[voice]
+            if isinstance(voice, bool) or voice not in (0, 1):
+                raise HelperError("unsupported_voice", "voice must be 0 (male) or 1 (female)")
+            speed = message.get("speed", 1.0)
+            if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+                raise HelperError("invalid_speed", "speed must be a number")
+            speed = float(speed)
+            if not (SPEED_MIN <= speed <= SPEED_MAX):
+                raise HelperError("invalid_speed", "speed must be between 0.5 and 2.0")
+
+            np = self._model.np
+            # A cancelled request never reaches the front end.
+            if event.is_set() or self._stop.is_set():
+                cancelled = True
+            else:
+                pieces = utterances(self._frontend, text)
+                for phones in pieces:
+                    if event.is_set() or self._stop.is_set():
                         cancelled = True
                         break
-                    chunk = pcm[offset : offset + CHUNK_SAMPLES]
-                    self._writer.emit(
-                        {
-                            "type": "sound",
-                            "id": message_id,
-                            "seq": sequence,
-                            "pcm": base64.b64encode(chunk.tobytes()).decode("ascii"),
-                        }
-                    )
-                    sequence += 1
-                if cancelled:
-                    break
+                    audio = self._model.run(phones.ids, phones.stress, int(voice), speed)
+                    audio = np.clip(audio, -PEAK, PEAK)
+                    pcm = (audio * 32767.0).astype("<i2")
+                    samples += len(pcm)
+                    for offset in range(0, len(pcm), CHUNK_SAMPLES):
+                        if event.is_set() or self._stop.is_set():
+                            cancelled = True
+                            break
+                        chunk = pcm[offset : offset + CHUNK_SAMPLES]
+                        self._writer.emit(
+                            {
+                                "type": "sound",
+                                "id": message_id,
+                                "seq": sequence,
+                                "pcm": base64.b64encode(chunk.tobytes()).decode("ascii"),
+                            }
+                        )
+                        sequence += 1
+                    if cancelled:
+                        break
         finally:
-            with self._cancel_lock:
-                self._cancel.pop(message_id, None)
-                self._active_id = None
+            with self._lock:
+                if self._events.get(message_id) is event:
+                    self._events.pop(message_id, None)
+        if self._stop.is_set():
+            return
         self._writer.emit(
             {
                 "type": "done",
@@ -382,12 +449,14 @@ class _Helper:
 
 def main():
     writer = _Writer()
-    global _helper
-    _helper = _Helper(writer)
+    helper = _Helper(writer)
     try:
-        _helper.start()
+        helper.run()
     except HelperError as error:
-        writer.emit({"type": "error", "id": None, "code": error.code, "message": error.message})
+        if not helper._stop.is_set():
+            writer.emit(
+                {"type": "error", "id": None, "code": error.code, "message": error.message}
+            )
         return 2
     return 0
 

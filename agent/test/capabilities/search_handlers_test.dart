@@ -279,6 +279,48 @@ void main() {
       },
     );
 
+    test('accept a file:// link as the path of one file', () async {
+      await Directory(p.join(tempDir.path, 'lib')).create(recursive: true);
+      final file = File(p.join(tempDir.path, 'lib/test.txt'))
+        ..writeAsStringSync('needle here\n');
+      final link = Uri.file(file.path).toString();
+
+      final grepRaw = await grepHandler.execute({
+        'pattern': 'needle',
+        'path': link,
+      }, tempDir.path);
+      final grepResult = jsonDecode(grepRaw) as Map<String, dynamic>;
+      expect(grepResult['filenames'], ['lib/test.txt']);
+      expect(grepResult['numLines'], 1);
+
+      // A plain project file keeps main's glob behaviour (no singleton);
+      // the single-file glob answer is only for an admitted attachment,
+      // which the builder authorizes with the exact file as its root.
+      final globRaw = await globHandler.execute({
+        'pattern': '**/*.txt',
+        'path': link,
+      }, tempDir.path);
+      final globResult = jsonDecode(globRaw) as Map<String, dynamic>;
+      expect(globResult['filenames'], isEmpty);
+
+      final admittedRaw = await globHandler.execute(
+        {'pattern': '**/*.txt', 'path': link},
+        tempDir.path,
+        authorizedExternalRoot: file.resolveSymbolicLinksSync(),
+        exactFile: true,
+      );
+      final admittedResult = jsonDecode(admittedRaw) as Map<String, dynamic>;
+      expect(admittedResult['filenames'], ['lib/test.txt']);
+
+      expect(
+        () => grepHandler.execute({
+          'pattern': 'needle',
+          'path': 'file://server${file.path}',
+        }, tempDir.path),
+        throwsFormatException,
+      );
+    });
+
     test('clamps head_limit and truncates pathological long lines', () async {
       final file = File(p.join(tempDir.path, 'large.txt'));
       await file.writeAsString(
