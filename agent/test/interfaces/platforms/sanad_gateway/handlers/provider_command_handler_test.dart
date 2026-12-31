@@ -209,7 +209,21 @@ void main() {
       () async {
         final dictation = _CountingDictation();
         GetIt.instance.registerSingleton<DictationService>(dictation);
-        h.createInstance();
+        final created = h.createInstance(
+          displayName: 'Account Row',
+          defaultModel: 'gpt-5.4',
+          makeDefault: true,
+        );
+        await h.secrets.write(
+          created.id,
+          SecretRecord(
+            instanceId: created.id,
+            accessToken: 'oauth-token',
+            authMethod: ProviderAuthMethod.deviceCode,
+            accountLabel: 'work@example.com',
+            accountName: 'Work User',
+          ),
+        );
 
         final legacy = await h.instancesList(body: {'request_id': 'legacy'});
         final legacyPayload = h.payloadOf(legacy);
@@ -231,6 +245,14 @@ void main() {
         expect(pagePayload['page'], isA<Map>());
         expect(pagePayload['instances'], legacyPayload['instances']);
         expect(dictation.snapshotReads, 1);
+
+        final page = pagePayload['page'] as Map;
+        final rows = (page['providers'] as List).cast<Map>();
+        final createdRow = rows.singleWhere((row) => row['id'] == created.id);
+        expect(createdRow['account_label'], 'work@example.com');
+        expect(createdRow['account_name'], 'Work User');
+        expect(createdRow['default_model'], 'gpt-5.4');
+        expect(createdRow['is_default'], isTrue);
       },
     );
 
