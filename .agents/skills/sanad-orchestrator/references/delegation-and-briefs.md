@@ -42,7 +42,8 @@ Every brief's first line is `TASK <id> — <role> — <short name>` (so session 
 - never start, stop, or kill runtimes, environments, supervisors, or processes the agent did not start;
 - write output files only into the given out-dir (reports only), and put source copies, sandboxes, and build caches under `$TMPDIR` deleted at turn end;
 - load every skill the brief lists before any other step, and name the loaded skills in the report.
-- in every repair order, name one neighbouring path that must stay as it is;
+
+The Coordinator names one neighbouring path that must stay as it is in every repair order.
 
 Write that skill list into the brief as the role's load-first block, taken from the agreed roles table with each skill's path; the supervisor refuses a brief without it. Where the project tracks role manifests (`agent/skill_roles.json` — one entry per `.agents/skills/<id>` folder — and `agent/external_skills.json`), they only check parity with the table; fix any difference before dispatching.
 
