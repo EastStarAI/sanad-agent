@@ -38,7 +38,7 @@
 /// report can name what happened without reading prose:
 ///
 ///   `native_stt_stage=<inspect|download|build|verify|ready>`
-///   `native_stt_result=<ready|failed|busy>`
+///   `native_stt_result=<ready|failed|busy|stale_kept>`
 ///   `native_stt_failure=<typed cause>`   (only when it failed)
 ///
 /// The causes are `unsupported_platform`, `target_mismatch`,
@@ -186,6 +186,15 @@ Linux (x64, arm64). The agent keeps running without it; dictation reports
   }
 
   final state = await _localState(directory, target, manifest);
+  final staleDigest = state.canKeepStale && !options.inspectsOnly
+      ? sha256OfFileSync(File('$directory/${target.shimFileName}'))
+      : null;
+  final staleStamp = File('${nativeRoot.path}/.stt-stale-kept');
+  if (options.background && !options.force && staleDigest != null &&
+      _recentlyKept(staleStamp, staleDigest)) {
+    report.keepStale();
+    return 0;
+  }
   if (!options.force && state.isReady) {
     report.stage = 'ready';
     if (state.checksumMismatches.isEmpty) {
@@ -206,15 +215,31 @@ Linux (x64, arm64). The agent keeps running without it; dictation reports
     stdout.writeln(
       'native stt missing for ${target.tag} in $directory: ${state.describe()}',
     );
-    final installed = await _install(
-      options: options,
-      target: target,
-      manifest: manifest,
-      nativeRoot: nativeRoot,
-      version: version,
-      report: report,
-    );
+    var installed = false;
+    try {
+      installed = await _install(
+        options: options,
+        target: target,
+        manifest: manifest,
+        nativeRoot: nativeRoot,
+        version: version,
+        report: report,
+      );
+    } on ProcessException catch (error) {
+      if (staleDigest == null) rethrow;
+      stderr.writeln('native stt acquisition could not run: ${error.executable}');
+    }
     if (!installed) {
+      if (staleDigest != null) {
+        try {
+          // The file's mtime is the attempt time; a skipped run never updates it.
+          staleStamp.writeAsStringSync(staleDigest);
+        } on FileSystemException {
+          // A missing retry hint must not prevent batch dictation.
+        }
+        report.keepStale();
+        return 0;
+      }
       report.fail('acquisition_failed');
       return 2;
     }
@@ -248,6 +273,22 @@ Linux (x64, arm64). The agent keeps running without it; dictation reports
   );
   if (staged != 0) report.fail('stage_failed');
   return staged;
+}
+
+bool _recentlyKept(File stamp, String digest) {
+  try {
+    final stat = stamp.statSync();
+    final age = DateTime.now().difference(stat.modified);
+    return stat.type == FileSystemEntityType.file &&
+        stat.size == digest.length &&
+        !age.isNegative &&
+        age < const Duration(hours: 24) &&
+        stamp.readAsStringSync() == digest;
+  } on FileSystemException {
+    return false;
+  } on FormatException {
+    return false;
+  }
 }
 
 /// Installs the runtime through the first available channel.
@@ -293,7 +334,7 @@ Future<bool> _install({
   // discovering it keeps `sanad-dev run` self-healing after a fresh clone or a
   // `git clean`, instead of leaving dictation dead until someone reads docs.
   final discovered = _discoverWhisperSource();
-  if (discovered != null) {
+  if (discovered != null && discovered != requested) {
     final built = await _build(
       discovered,
       target: target,
@@ -588,18 +629,35 @@ class _LocalState {
     required this.missing,
     required this.foreignArchitecture,
     required this.checksumMismatches,
+    required this.staleShimExports,
   });
 
   final List<String> missing;
   final List<String> foreignArchitecture;
   final List<String> checksumMismatches;
 
-  bool get isReady => missing.isEmpty && foreignArchitecture.isEmpty;
+  /// Exports the bindings need that the installed shim does not carry.
+  final List<String> staleShimExports;
+
+  bool get isReady =>
+      missing.isEmpty &&
+      foreignArchitecture.isEmpty &&
+      staleShimExports.isEmpty;
+
+  /// Keep the old runtime only when all core binding names are present.
+  bool get canKeepStale =>
+      missing.isEmpty &&
+      foreignArchitecture.isEmpty &&
+      staleShimExports.isNotEmpty &&
+      staleShimExports.every((name) => name.startsWith('sanad_whisper_vad_'));
 
   String describe() {
     if (!isReady) {
       if (missing.isNotEmpty) return missing.join(', ');
-      return 'wrong architecture: ${foreignArchitecture.join(', ')}';
+      if (foreignArchitecture.isNotEmpty) {
+        return 'wrong architecture: ${foreignArchitecture.join(', ')}';
+      }
+      return 'stale shim: missing exports ${staleShimExports.join(', ')}';
     }
     return 'checksums only';
   }
@@ -613,6 +671,7 @@ Future<_LocalState> _localState(
   final missing = <String>[];
   final foreign = <String>[];
   final mismatches = <String>[];
+  final staleShim = <String>[];
   final entry = manifest.entryFor(target);
   for (final name in target.requiredLibraries) {
     final path = '$directory/$name';
@@ -627,6 +686,11 @@ Future<_LocalState> _localState(
       foreign.add(name);
       continue;
     }
+    // A shim predating the current exports counts as missing, so the normal
+    // rebuild/fetch path (atomic rename publish) replaces it.
+    if (name == target.shimFileName) {
+      staleShim.addAll(sttMissingShimExports(file.readAsBytesSync()));
+    }
     final want = entry?[name];
     if (want is! String || want.length != 64) continue;
     if (await sha256OfFile(file) != want) mismatches.add(name);
@@ -635,6 +699,7 @@ Future<_LocalState> _localState(
     missing: missing,
     foreignArchitecture: foreign,
     checksumMismatches: mismatches,
+    staleShimExports: staleShim,
   );
 }
 
@@ -830,8 +895,13 @@ Future<bool> _build(
     stderr.writeln('whisper source not found at $whisperSrc');
     return false;
   }
-  final cmake = Process.runSync('cmake', ['--version']);
-  if (cmake.exitCode != 0) {
+  var hasCmake = false;
+  try {
+    hasCmake = Process.runSync('cmake', ['--version']).exitCode == 0;
+  } on ProcessException {
+    // A host without CMake must reach the same fallback as a failed check.
+  }
+  if (!hasCmake) {
     report.fail('prerequisite_missing');
     stderr.writeln('cmake is not installed');
     return false;
@@ -949,17 +1019,25 @@ class _PreparationReport {
   /// outcome. `sanad-dev` turns the same three values into its one diagnostic
   /// line.
   void printOutcome({required bool succeeded}) {
-    final result = succeeded ? 'ready' : 'failed';
+    final result = _staleKept ? 'stale_kept' : (succeeded ? 'ready' : 'failed');
     stdout.writeln('native_stt_stage=$stage');
     stdout.writeln('native_stt_result=$result');
     final cause = failure;
-    if (cause != null) stdout.writeln('native_stt_failure=$cause');
+    if (!_staleKept && cause != null) stdout.writeln('native_stt_failure=$cause');
+  }
+
+  bool _staleKept = false;
+
+  void keepStale() {
+    _staleKept = true;
+    stdout.writeln('Native dictation works, live text needs a rebuild.');
   }
 }
 
 class _Options {
   const _Options({
     required this.force,
+    required this.background,
     required this.verify,
     required this.baseUrl,
     required this.whisperSrc,
@@ -973,6 +1051,7 @@ class _Options {
 
   factory _Options.parse(List<String> args) {
     var force = false;
+    var background = false;
     var verify = false;
     String? baseUrl;
     String? whisperSrc;
@@ -1004,6 +1083,8 @@ class _Options {
       switch (argument) {
         case '--force':
           force = true;
+        case '--background':
+          background = true;
         case '--verify':
           verify = true;
         case '--base-url':
@@ -1045,6 +1126,7 @@ class _Options {
     }
     return _Options(
       force: force,
+      background: background,
       verify: verify,
       baseUrl: baseUrl ?? Platform.environment['SANAD_STT_BASE_URL'],
       whisperSrc: whisperSrc ?? Platform.environment['WHISPER_CPP_SRC'],
@@ -1058,6 +1140,7 @@ class _Options {
   }
 
   final bool force;
+  final bool background;
   final bool verify;
   final String? baseUrl;
   final String? whisperSrc;
@@ -1074,6 +1157,6 @@ class _Options {
 }
 
 const String _usage = 'usage: fvm dart run tool/ensure_native_stt.dart '
-    '[--force] [--verify] [--expect-target <platform-arch>] [--stage <dir>] '
+    '[--force] [--background] [--verify] [--expect-target <platform-arch>] [--stage <dir>] '
     '[--archive <dir>] [--archive-name <file.tar.gz>] [--base-url <url>] '
     '[--archive-url <url>] [--whisper-src <whisper.cpp>]';

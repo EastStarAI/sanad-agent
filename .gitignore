@@ -101,3 +101,4 @@ agent/native/*/*.dll
 # the daemon's prepare command; both live beside the natives, not in them.
 agent/native/.stt-preparing
 agent/native/.stt-prepare.log
+agent/native/.stt-stale-kept

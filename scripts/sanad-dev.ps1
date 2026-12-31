@@ -398,6 +398,10 @@ function Invoke-DictationPreparation([string] $FvmPath) {
     Write-Stage $name "ready ($($seconds)s)"
     return
   }
+  if ($result -eq 'stale_kept') {
+    Write-Stage $name "works, live text needs a rebuild ($($seconds)s)"
+    return
+  }
   if ($result -eq 'busy') {
     # Another attempt holds the claim. The tool takes over a claim whose owner is
     # gone, so reaching this means that attempt is genuinely live.
