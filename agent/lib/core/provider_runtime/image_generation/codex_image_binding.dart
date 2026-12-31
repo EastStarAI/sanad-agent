@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import '../provider_protocol_constants.dart';
+import '../secret_record.dart';
 import 'codex_image_headers.dart';
 import 'image_generation_binding.dart';
 import 'image_generation_http.dart';
@@ -23,6 +24,22 @@ const int codexImageMaxBase64Chars = imageGenerationMaxBase64Chars;
 /// Default response cap: the largest accepted base64 payload plus its JSON
 /// envelope; anything larger is rejected as too large without decoding.
 const int codexImageMaxResponseBodyBytes = imageGenerationMaxResponseBodyBytes;
+
+/// Credential preflight shared by the page and the binding before dispatch.
+String? codexImageCredentialIssue(SecretRecord? record, DateTime now) {
+  if (record == null ||
+      !record.isOAuth ||
+      (record.accessToken?.trim() ?? '').isEmpty) {
+    return ImageGenerationNotReadyReason.signInRequired;
+  }
+  final expiresAt = record.expiresAt;
+  if (expiresAt != null && now.millisecondsSinceEpoch >= expiresAt - 60000) {
+    return ImageGenerationNotReadyReason.signInExpired;
+  }
+  return record.status == 'relogin_required'
+      ? ImageGenerationNotReadyReason.signInRequired
+      : null;
+}
 
 /// One-attempt Codex image binding backed by the signed-in ChatGPT credential.
 ///
@@ -75,14 +92,21 @@ class CodexImageBinding extends HttpImageGenerationBinding
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
   }) {
-    final tokenResult = _accessTokenOrFailure();
-    if (tokenResult.failure != null) {
-      return RefusedImageRequest(tokenResult.failure!);
+    final record = _credentials.rawForResolver(instanceId);
+    if (codexImageCredentialIssue(record, _now()) != null) {
+      return const RefusedImageRequest(
+        ImageGenerationFailure(
+          kind: ImageGenerationFailureKind.authentication,
+          message:
+              'ChatGPT is not signed in for image generation. Sign in to '
+              'ChatGPT again.',
+        ),
+      );
     }
     return ReadyImageRequest(
       PreparedImageRequest(
         headers: buildCodexImageHeaders(
-          accessToken: tokenResult.token!,
+          accessToken: record!.accessToken!.trim(),
           turnId: _turnIdGenerator(),
           userAgent: userAgent,
         ),
@@ -136,29 +160,6 @@ class CodexImageBinding extends HttpImageGenerationBinding
       statusCode: statusCode,
     );
   }
-
-  _TokenResult _accessTokenOrFailure() {
-    final record = _credentials.rawForResolver(instanceId);
-    final token = record?.accessToken?.trim() ?? '';
-    final expiresAt = record?.expiresAt;
-    final expired =
-        expiresAt != null &&
-        _now().millisecondsSinceEpoch >= expiresAt - 60000;
-    if (record == null ||
-        record.status == 'relogin_required' ||
-        token.isEmpty ||
-        expired) {
-      return const _TokenResult.failure(
-        ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.authentication,
-          message:
-              'ChatGPT is not signed in for image generation. Sign in to '
-              'ChatGPT again.',
-        ),
-      );
-    }
-    return _TokenResult.token(token);
-  }
 }
 
 String _defaultTurnId() => const Uuid().v4();
@@ -193,14 +194,4 @@ ImageGenerationBinding? resolveCodexImageGenerationBinding({
     );
   }
   return null;
-}
-
-class _TokenResult {
-  const _TokenResult._(this.token, this.failure);
-  const _TokenResult.token(String token) : this._(token, null);
-  const _TokenResult.failure(ImageGenerationFailure failure)
-    : this._(null, failure);
-
-  final String? token;
-  final ImageGenerationFailure? failure;
 }

@@ -350,7 +350,7 @@ _TaskVisual? _taskVisual(
       }
       return _TaskVisual(
         title: title,
-        value: l10n.modelsNotChosenYet,
+        value: task.isNotChosen ? l10n.modelsNotChosenYet : l10n.modelsNotReady,
         actionLabel: l10n.modelsActionChoose,
         onAction: onOpenImageGeneration,
       );

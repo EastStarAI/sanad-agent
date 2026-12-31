@@ -274,6 +274,16 @@ void main() {
       expect(pick.binding(), isNull);
       expect(resolved(stored: codexId), isNull);
 
+      // A Home that has never saved a choice still must not switch to a paid key.
+      final implicit = selection();
+      expect(resolved(), isNull);
+      expect(imageRow(implicit), containsPair('state', 'not_ready'));
+      expect(imageRow(implicit), containsPair('provider_instance_id', codexId));
+      expect(
+        implicit.candidates().singleWhere((c) => c.selected).instance.id,
+        codexId,
+      );
+
       final candidates = pick.candidates();
       final codex = candidates.firstWhere((c) => c.instance.id == codexId);
       final openAi = candidates.firstWhere((c) => c.instance.id == openAiId);

@@ -2279,6 +2279,24 @@ void main() {
       );
     });
 
+    testWidgets('a removed connection stays not ready and offers Choose', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(
+          page: pageJson(imageTask: task(state: 'not_ready', candidates: [])),
+        ),
+      );
+      final l10n = _l10n(tester);
+      final value = find.byKey(ModelsPageKeys.taskValue('image_generation'));
+      expect(tester.widget<Text>(value).data, l10n.modelsNotReady);
+      final action = find.byKey(ModelsPageKeys.taskAction('image_generation'));
+      expect(find.descendant(of: action, matching: find.text(l10n.modelsActionChoose)), findsOneWidget);
+      await _openImageGeneration(tester);
+      expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
+      expect(find.byType(ModelsChangeCheckMark), findsNothing);
+    });
+
     testWidgets('trial off keeps Coming soon with no action', (tester) async {
       await pumpModelsPage(
         tester,

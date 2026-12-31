@@ -31,10 +31,10 @@ only letters, digits, hyphens and underscores are accepted; empty clears it), an
 a signed-in `openai-codex` provider instance (OAuth record that is not
 `relogin_required` and still carries an access token) comes first, then an
 `openai` connection whose API key exists and whose effective base URL is the
-fixed OpenAI address. A stored choice that cannot run resolves null: nothing
-is sent and the selection never silently switches to the other provider. Old
-Homes, instances without a usable credential, and trial-off runtimes resolve
-null and add nothing.
+fixed OpenAI address. An expired or nearly expired ChatGPT default remains
+selected but not ready; it does not switch to the paid API key. An unavailable
+stored choice likewise never switches providers. A not-ready selection or a
+disabled trial adds no image tool to the turn.
 
 ## Codex image binding
 
@@ -119,20 +119,21 @@ The models-page task row in `ProviderPageProjection` stays non-executable
 and `not_ready` while the trial is off. With the trial on, it uses the same
 selection: a ready choice is `chosen`, `executable: true` with
 `provider_instance_id`, `provider_name`, `place`, and `model`; a stored choice
-that cannot run is `not_ready` with its `reason`; no stored choice and no
-usable connection is `not_chosen`. While the trial is on the row also reports
+or expired ChatGPT default that cannot run is `not_ready` with its `reason`
+when the connection still exists; without a selection the row is `not_chosen`. While the trial is on the row also reports
 `candidates`: every connected `openai-codex`/`openai` instance with
 `provider_instance_id`, `provider_name`, `template_id`, `place`, `model`,
 `ready`, optional `reason` (`sign_in_required`, `sign_in_expired`,
 `key_missing`, `address_changed`), and `selected` for the connection the
 selection resolves. Readiness uses the same preflight as the binding: a
 ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
-and a stored stale ChatGPT choice stays visible as not ready without switching
-to the paid OpenAI connection.
+and a stale ChatGPT choice stays visible as not ready without switching to the
+paid OpenAI connection, whether the choice was stored or implicit.
 
 On the Client the `image_generation` task row offers Choose when no connection
 is chosen and Change when one is chosen or needs attention (a stored
-connection that is not ready shows as not ready). The action opens the image
+connection that is not ready shows as not ready). A removed connection stays
+not ready and offers Choose so the user can replace it. The action opens the image
 generation Change sheet (`models_image_generation_change_sheet.dart`), built
 from the same `ModelsChange*` widgets as the search sheet: the Agent's
 candidates with their readiness, the chosen one marked, and an Add a provider

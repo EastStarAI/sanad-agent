@@ -15,21 +15,6 @@ const String codexImageTemplateId = 'openai-codex';
 /// Template of the OpenAI API-key connection that can make pictures.
 const String openAiImageTemplateId = 'openai';
 
-/// Why a capable connection cannot make pictures right now.
-class ImageGenerationNotReadyReason {
-  /// No usable sign-in: missing, disconnected, or requires signing in again.
-  static const String signInRequired = 'sign_in_required';
-
-  /// The ChatGPT access token is expired; the binding's preflight refuses it.
-  static const String signInExpired = 'sign_in_expired';
-
-  /// The OpenAI connection has no API key.
-  static const String keyMissing = 'key_missing';
-
-  /// The OpenAI connection address is not the fixed OpenAI address.
-  static const String addressChanged = 'address_changed';
-}
-
 /// One connection that can make pictures, and whether it can run now.
 class ImageGenerationProviderChoice {
   const ImageGenerationProviderChoice({
@@ -103,7 +88,12 @@ class ImageGenerationProviderSelection {
     }
     for (final instance in _instances.findByTemplate(codexImageTemplateId)) {
       final choice = _choiceFor(instance);
-      if (choice != null && choice.ready) return choice;
+      // An expiring ChatGPT default is not consent to use a paid key.
+      if (choice != null &&
+          (choice.ready ||
+              choice.reason == ImageGenerationNotReadyReason.signInExpired)) {
+        return choice;
+      }
     }
     for (final instance in _instances.findByTemplate(openAiImageTemplateId)) {
       final choice = _choiceFor(instance);
@@ -185,22 +175,10 @@ class ImageGenerationProviderSelection {
     if (!ProviderAuthMethod.isAccountMethod(instance.authMethod)) {
       return ImageGenerationNotReadyReason.signInRequired;
     }
-    final record = _credentials.rawForResolver(instance.id);
-    if (record == null || !record.isOAuth) {
-      return ImageGenerationNotReadyReason.signInRequired;
-    }
-    if (record.status == 'relogin_required') {
-      return ImageGenerationNotReadyReason.signInRequired;
-    }
-    if ((record.accessToken?.trim() ?? '').isEmpty) {
-      return ImageGenerationNotReadyReason.signInRequired;
-    }
-    final expiresAt = record.expiresAt;
-    if (expiresAt != null &&
-        _nowTime().millisecondsSinceEpoch >= expiresAt - 60000) {
-      return ImageGenerationNotReadyReason.signInExpired;
-    }
-    return null;
+    return codexImageCredentialIssue(
+      _credentials.rawForResolver(instance.id),
+      _nowTime(),
+    );
   }
 
   String? _openAiNotReadyReason(ProviderInstance instance) {

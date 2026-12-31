@@ -281,7 +281,7 @@ class ProviderPageProjection {
         'candidates': candidates,
       };
     }
-    if (selection.hasStoredChoice) {
+    if (choice != null || selection.hasStoredChoice) {
       return {
         'ability': ProviderAbility.imageGeneration.wireName,
         'state': 'not_ready',

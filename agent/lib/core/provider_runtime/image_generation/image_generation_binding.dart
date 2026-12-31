@@ -115,6 +115,14 @@ const String imageGenerationUnknownOutcomeMessage =
     'The image request outcome is unknown, may have been generated. It will not '
     'be retried automatically. $imageGenerationRequestSentNotice';
 
+/// Safe readiness reasons reported on the Models and Providers page.
+abstract final class ImageGenerationNotReadyReason {
+  static const String signInRequired = 'sign_in_required';
+  static const String signInExpired = 'sign_in_expired';
+  static const String keyMissing = 'key_missing';
+  static const String addressChanged = 'address_changed';
+}
+
 /// Provider-neutral binding for one image-generation call.
 abstract interface class ImageGenerationBinding {
   Future<ImageGenerationOutcome> generateImage(
