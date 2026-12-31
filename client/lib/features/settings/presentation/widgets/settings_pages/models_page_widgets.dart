@@ -259,7 +259,6 @@ class _TaskRow extends StatelessWidget {
       fontSize: 15,
     );
     final hasAction = visual.actionLabel != null && visual.onAction != null;
-    final hasTrailing = visual.place != null || hasAction;
     return Padding(
       key: ModelsPageKeys.taskRow(ability),
       padding: const EdgeInsets.symmetric(vertical: 14),
@@ -267,37 +266,40 @@ class _TaskRow extends StatelessWidget {
         builder: (context, constraints) {
           final compact = constraints.maxWidth < _compactRowBreakpoint;
           if (compact) {
+            // Phone: the action stands at the row end beside the name and
+            // its text; a place mark goes under the text.
             return SizedBox(
               width: double.infinity,
-              child: Column(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(visual.title, style: titleStyle),
-                  const SizedBox(height: 6),
-                  Text(
-                    visual.value,
-                    key: ModelsPageKeys.taskValue(ability),
-                    style: valueStyle,
-                  ),
-                  if (hasTrailing) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (visual.place != null)
+                        Text(visual.title, style: titleStyle),
+                        const SizedBox(height: 6),
+                        Text(
+                          visual.value,
+                          key: ModelsPageKeys.taskValue(ability),
+                          style: valueStyle,
+                        ),
+                        if (visual.place != null) ...[
+                          const SizedBox(height: 10),
                           _PlaceBadge(
                             key: ModelsPageKeys.taskPlace(ability),
                             place: visual.place!,
                           ),
-                        if (hasAction)
-                          _ActionButton(
-                            key: ModelsPageKeys.taskAction(ability),
-                            label: visual.actionLabel!,
-                            onPressed: visual.onAction!,
-                          ),
+                        ],
                       ],
+                    ),
+                  ),
+                  if (hasAction) ...[
+                    const SizedBox(width: 12),
+                    _ActionButton(
+                      key: ModelsPageKeys.taskAction(ability),
+                      label: visual.actionLabel!,
+                      onPressed: visual.onAction!,
                     ),
                   ],
                 ],
@@ -401,7 +403,14 @@ class ModelsProvidersSection extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
-      child: Text(l10n.modelsAddProvider),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.add, size: 18, color: Colors.white),
+          const SizedBox(width: 6),
+          Text(l10n.modelsAddProvider),
+        ],
+      ),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -441,6 +450,13 @@ class ModelsProvidersSection extends StatelessWidget {
         else
           SettingsCard(
             key: ModelsPageKeys.providersCard,
+            // Approved list surface: a step lighter than the page, framed.
+            backgroundColor: theme.brightness == Brightness.dark
+                ? const Color(0xFF2A2A2A)
+                : null,
+            borderColor: theme.brightness == Brightness.dark
+                ? const Color(0xFF3B3B3B)
+                : null,
             child: Column(children: rows),
           ),
       ],
@@ -563,33 +579,37 @@ class _ProviderRow extends StatelessWidget {
           );
           if (compact) {
             // Phone: name line with the action at the row end beside the
-            // name, secondary under it, ability (and place) marks last.
+            // name; the secondary line and ability (and place) marks stack
+            // under the name in the same column, so the taller button never
+            // pushes the second line down.
             return SizedBox(
               width: double.infinity,
-              child: Column(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: nameLine(withPlace: false)),
-                      const SizedBox(width: 8),
-                      action,
-                    ],
-                  ),
-                  if (secondary != null) ...[
-                    const SizedBox(height: 4),
-                    secondaryText(),
-                  ],
-                  if (badge != null || chips.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [if (badge != null) badge, ...chips],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        nameLine(withPlace: false),
+                        if (secondary != null) ...[
+                          const SizedBox(height: 4),
+                          secondaryText(),
+                        ],
+                        if (badge != null || chips.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [if (badge != null) badge, ...chips],
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
+                  const SizedBox(width: 8),
+                  action,
                 ],
               ),
             );
@@ -816,9 +836,10 @@ class _ActionButton extends StatelessWidget {
     final theme = Theme.of(context);
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 88),
-      child: OutlinedButton(
+        child: OutlinedButton(
         onPressed: onPressed,
         style: OutlinedButton.styleFrom(
+          foregroundColor: theme.colorScheme.onSurface,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           side: BorderSide(
             color: theme.colorScheme.outline.withValues(alpha: 0.5),
@@ -834,7 +855,7 @@ class _ActionButton extends StatelessWidget {
 Widget _rowDivider(BuildContext context) => Divider(
   height: 1,
   thickness: 1,
-  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.12),
+  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.35),
 );
 
 /// The design gives the label/name column about a quarter of a wide page;

@@ -440,16 +440,14 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     }
   }
 
-  /// One failed-test line: a definitive cause stands alone; a non-definitive
-  /// one keeps the saved-list sentence, matching the discovery notice words.
+  /// One failed-test line: the reason alone, nothing wrapped around it.
   String _testFailureLine(
     AppLocalizations l10n,
     ProviderInstanceTestResultDto result,
   ) {
     final failure = result.failure;
     if (failure == null) return l10n.providerDiscoveryUnknown;
-    final cause = ProviderDiscoveryNotice.messageForFailure(l10n, failure);
-    return failure.definitive ? cause : l10n.providerLastCheckFailed(cause);
+    return ProviderDiscoveryNotice.messageForFailure(l10n, failure);
   }
 
   Future<void> _delete() async {

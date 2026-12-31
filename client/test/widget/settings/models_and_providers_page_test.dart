@@ -614,6 +614,36 @@ void main() {
               2,
             ),
           );
+          // The Add button carries its plus icon before the label.
+          expect(
+            find.descendant(
+              of: find.byKey(ModelsPageKeys.addProvider),
+              matching: find.byIcon(Icons.add),
+            ),
+            findsOneWidget,
+          );
+
+          // Phone task rows: Change stands at the row end beside the name
+          // and text, and the place mark sits under the text.
+          final taskRowRect = tester.getRect(
+            find.byKey(ModelsPageKeys.taskRow('transcription')),
+          );
+          final taskActionRect = tester.getRect(
+            find.byKey(ModelsPageKeys.taskAction('transcription')),
+          );
+          expect(taskActionRect.top - taskRowRect.top, lessThan(24));
+          expect(
+            tester
+                .getTopLeft(find.byKey(ModelsPageKeys.taskPlace('transcription')))
+                .dy,
+            greaterThan(
+              tester
+                  .getTopLeft(
+                    find.byKey(ModelsPageKeys.taskValue('transcription')),
+                  )
+                  .dy,
+            ),
+          );
 
           expect(
             tester.getTopLeft(find.byKey(ModelsPageKeys.filter('all'))).dy,
@@ -646,6 +676,19 @@ void main() {
             actionRect.overlaps(nameRect),
             isFalse,
             reason: 'the button must not cover the name',
+          );
+          // Row actions are white text on a thin frame, never accent text.
+          final actionButton = tester.widget<OutlinedButton>(
+            find.descendant(
+              of: find.byKey(ModelsPageKeys.providerAction('go')),
+              matching: find.byType(OutlinedButton),
+            ),
+          );
+          expect(
+            actionButton.style?.foregroundColor?.resolve(const {}),
+            Theme.of(
+              tester.element(find.byKey(ModelsPageKeys.providerAction('go'))),
+            ).colorScheme.onSurface,
           );
           expect(tester.takeException(), isNull);
         },

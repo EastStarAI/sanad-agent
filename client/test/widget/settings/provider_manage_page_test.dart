@@ -1057,7 +1057,7 @@ void main() {
     );
     expect(
       tester.widget<Text>(find.byKey(ProviderManageKeys.testFailure)).data,
-      l10n.providerLastCheckFailed(l10n.providerDiscoveryNetwork),
+      l10n.providerDiscoveryNetwork,
     );
     expect(
       tester
