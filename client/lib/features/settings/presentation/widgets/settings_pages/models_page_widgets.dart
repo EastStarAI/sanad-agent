@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_color_scheme.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
+import 'models_provider_usage_widgets.dart';
 
 /// Stable widget keys owned by the Models and Providers page and its tests.
 class ModelsPageKeys {
@@ -26,9 +31,13 @@ class ModelsPageKeys {
   static Key providerRow(String id) => Key('models_provider_row_$id');
   static Key providerAction(String id) => Key('models_provider_action_$id');
 
-  /// The fixed free middle column of a wide provider row; card 796 renders
-  /// the usage lines into this slot.
+  static const Key usageNote = Key('models_usage_remaining_note');
+
+  /// The fixed middle column of a wide provider row holding the usage
+  /// window lines; on a compact row the same lines sit under the marks.
   static Key providerUsage(String id) => Key('models_provider_usage_$id');
+  static Key providerAttention(String id) => Key('models_provider_attention_$id');
+  static Key providerUsageRetry(String id) => Key('models_provider_usage_retry_$id');
   static Key providerPlace(String id) => Key('models_provider_place_$id');
   static Key providerState(String id) => Key('models_provider_state_$id');
 }
@@ -353,6 +362,8 @@ class ModelsProvidersSection extends StatelessWidget {
     required this.onAddProvider,
     required this.onModels,
     required this.onManage,
+    this.device,
+    this.usageCubit,
   });
 
   final List<ProviderPageProviderDto> providers;
@@ -362,6 +373,11 @@ class ModelsProvidersSection extends StatelessWidget {
   final VoidCallback onAddProvider;
   final VoidCallback onModels;
   final ValueChanged<ProviderPageProviderDto> onManage;
+
+  /// Inspection device and usage owner for the per-row usage lines. When
+  /// either is absent the rows render exactly as before, with no usage.
+  final DeviceConfig? device;
+  final ProviderUsageCubit? usageCubit;
 
   @override
   Widget build(BuildContext context) {
@@ -386,6 +402,8 @@ class ModelsProvidersSection extends StatelessWidget {
       rows.add(
         _ProviderRow(
           provider: provider,
+          device: device,
+          usageCubit: usageCubit,
           onAction: provider.isBuiltIn ? onModels : () => onManage(provider),
         ),
       );
@@ -416,7 +434,10 @@ class ModelsProvidersSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
-          children: [Expanded(child: sectionTitle), addButton],
+          children: [
+            Expanded(child: sectionTitle),
+            addButton,
+          ],
         ),
         const SizedBox(height: 12),
         SingleChildScrollView(
@@ -436,6 +457,15 @@ class ModelsProvidersSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        if (usageCubit != null && device != null)
+          ProviderUsageRemainingNote(
+            cubit: usageCubit!,
+            deviceId: device!.id,
+            instanceIds: [
+              for (final provider in visible)
+                if (provider.isInstance) provider.id,
+            ],
+          ),
         if (visible.isEmpty)
           SettingsCard.modelsPage(
             child: Padding(
@@ -470,10 +500,17 @@ String _filterLabel(AppLocalizations l10n, String filter) {
 }
 
 class _ProviderRow extends StatelessWidget {
-  const _ProviderRow({required this.provider, required this.onAction});
+  const _ProviderRow({
+    required this.provider,
+    required this.onAction,
+    this.device,
+    this.usageCubit,
+  });
 
   final ProviderPageProviderDto provider;
   final VoidCallback onAction;
+  final DeviceConfig? device;
+  final ProviderUsageCubit? usageCubit;
 
   @override
   Widget build(BuildContext context) {
@@ -489,10 +526,10 @@ class _ProviderRow extends StatelessWidget {
     final secondary = isBuiltIn
         ? l10n.modelsInstalledCount(provider.installedModels)
         : account.isNotEmpty
-            ? account
-            : model.isNotEmpty
-                ? model
-                : null;
+        ? account
+        : model.isNotEmpty
+        ? model
+        : null;
     final place = _knownPlace(provider.place);
     final abilities = <String>[];
     for (final ability in provider.abilities) {
@@ -523,11 +560,25 @@ class _ProviderRow extends StatelessWidget {
       label: actionLabel,
       onPressed: onAction,
     );
-    return Padding(
+    Widget buildRow(ProviderUsageEntry? entry) => Padding(
       key: ModelsPageKeys.providerRow(provider.id),
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final windows = ProviderRowUsageWindows(
+            providerId: provider.id,
+            entry: entry,
+          );
+          final attention = ProviderRowAttentionLine(
+            provider: provider,
+            entry: entry,
+            onRetry: usageCubit == null
+                ? null
+                : () => usageCubit!.refresh(
+                    instanceId: provider.id,
+                    agent: device,
+                  ),
+          );
           final compact = constraints.maxWidth < _compactRowBreakpoint;
           final chips = [
             for (final ability in abilities)
@@ -574,43 +625,52 @@ class _ProviderRow extends StatelessWidget {
             // Phone: name line with the action at the row end beside the
             // name; the secondary line and ability (and place) marks stack
             // under the name in the same column, so the taller button never
-            // pushes the second line down.
+            // pushes the second line down. The usage lines and the attention
+            // line then span the full row width under that header, as in
+            // the approved phone layout, so every bar aligns across rows.
             return SizedBox(
               width: double.infinity,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        nameLine(withPlace: false),
-                        if (secondary != null) ...[
-                          const SizedBox(height: 4),
-                          secondaryText(),
-                        ],
-                        if (badge != null || chips.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [if (badge != null) badge, ...chips],
-                          ),
-                        ],
-                      ],
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            nameLine(withPlace: false),
+                            if (secondary != null) ...[
+                              const SizedBox(height: 4),
+                              secondaryText(),
+                            ],
+                            if (badge != null || chips.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [if (badge != null) badge, ...chips],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      action,
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  action,
+                  windows,
+                  attention,
                 ],
               ),
             );
           }
           // Wide: fixed columns every row — name and marks at the start, a
-          // free middle column reserved for the usage lines (card 796), the
-          // action at the end. The place badge joins the name line here, and
-          // the ability marks sit beside the secondary line.
+          // fixed middle column for the usage lines, the action at the end.
+          // The place badge joins the name line here, and the ability marks
+          // sit beside the secondary line.
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -628,30 +688,26 @@ class _ProviderRow extends StatelessWidget {
                               fit: FlexFit.loose,
                               child: secondaryText(),
                             ),
-                          if (secondary != null && chips.isNotEmpty)
-                            const SizedBox(width: 8),
+                          if (secondary != null && chips.isNotEmpty) const SizedBox(width: 8),
                           if (chips.isNotEmpty)
                             Flexible(
                               child: Wrap(
                                 spacing: 8,
                                 runSpacing: 6,
-                                crossAxisAlignment:
-                                    WrapCrossAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: chips,
                               ),
                             ),
                         ],
                       ),
                     ],
+                    attention,
                   ],
                 ),
               ),
               SizedBox(
                 width: _usageColumnWidth(constraints.maxWidth),
-                child: SizedBox(
-                  key: ModelsPageKeys.providerUsage(provider.id),
-                  height: 1,
-                ),
+                child: windows,
               ),
               const SizedBox(width: 12),
               SizedBox(
@@ -665,6 +721,15 @@ class _ProviderRow extends StatelessWidget {
           );
         },
       ),
+    );
+
+    final cubit = usageCubit;
+    if (cubit == null || !provider.isInstance) return buildRow(null);
+    final deviceId = device?.id ?? cubit.localDeviceId;
+    return BlocSelector<ProviderUsageCubit, ProviderUsageState, ProviderUsageEntry?>(
+      bloc: cubit,
+      selector: (state) => state.entry(deviceId, provider.id),
+      builder: (_, entry) => buildRow(entry),
     );
   }
 }
@@ -693,9 +758,7 @@ class _DefaultBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: dark
-            ? const Color(0xFF1E3A6E)
-            : const Color(0xFF1E3A6E).withValues(alpha: 0.16),
+        color: dark ? const Color(0xFF1E3A6E) : const Color(0xFF1E3A6E).withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
@@ -723,9 +786,7 @@ class _AbilityChip extends StatelessWidget {
       key: Key('models_provider_ability_$ability'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: dark
-            ? const Color(0xFF3A3A3A)
-            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        color: dark ? const Color(0xFF3A3A3A) : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
@@ -832,7 +893,7 @@ class _ActionButton extends StatelessWidget {
     final theme = Theme.of(context);
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 88),
-        child: OutlinedButton(
+      child: OutlinedButton(
         onPressed: onPressed,
         style: OutlinedButton.styleFrom(
           foregroundColor: theme.colorScheme.onSurface,
@@ -858,13 +919,11 @@ Widget _rowDivider(BuildContext context) => Divider(
 /// narrower content areas stack the row so every action stays reachable.
 const double _compactRowBreakpoint = 600;
 
-double _labelColumnWidth(double availableWidth) =>
-    availableWidth >= 1450 ? 380 : 190;
+double _labelColumnWidth(double availableWidth) => availableWidth >= 1450 ? 380 : 190;
 
 /// Fixed middle column of a wide provider row, reserved for the usage
 /// lines; every row shares the same width at a given page width.
-double _usageColumnWidth(double availableWidth) =>
-    (availableWidth * 0.36).clamp(180.0, 390.0);
+double _usageColumnWidth(double availableWidth) => (availableWidth * 0.36).clamp(180.0, 390.0);
 
 /// Fixed end column of a wide provider row: the action button sits at its
 /// end edge, so every row's columns align whatever the label width is.

@@ -182,7 +182,7 @@ class ProviderUsagePanel extends StatelessWidget {
     if (snapshot != null) {
       for (final window in snapshot.windows) {
         rows.add(
-          _UsageWindowRow(
+          ProviderUsageWindowRow(
             instanceId: instanceId,
             window: window,
           ),
@@ -279,9 +279,11 @@ class ProviderUsagePanel extends StatelessWidget {
 /// One window row: name, bar, percent and reset time.
 ///
 /// Name, percent and reset columns have fixed widths so every bar starts and
-/// ends at the same x for one to four windows.
-class _UsageWindowRow extends StatelessWidget {
-  const _UsageWindowRow({required this.instanceId, required this.window});
+/// ends at the same x for one to four windows. Shared by the Manage page
+/// panel and the Models and Providers list (card 796), so the bar colours
+/// and reset labels have one owner.
+class ProviderUsageWindowRow extends StatelessWidget {
+  const ProviderUsageWindowRow({required this.instanceId, required this.window});
 
   final String instanceId;
   final ProviderUsageWindowDto window;
@@ -352,7 +354,10 @@ class _UsageWindowRow extends StatelessWidget {
                     ),
                     child: Text(
                       _resetLabel(context, l10n, window.resetAt!),
-                      maxLines: 1,
+                      // Long localized spans (days + hours) wrap to a second
+                      // line instead of ellipsizing mid-phrase; the fixed
+                      // column keeps every bar aligned.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.left,
                       style: TextStyle(

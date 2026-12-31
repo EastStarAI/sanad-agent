@@ -45,6 +45,8 @@ class ProvidersPage extends StatefulWidget {
 class _ProvidersPageState extends State<ProvidersPage> {
   late final ProviderPageClient _pageClient;
   late final DeviceSettingsClient _settingsClient;
+  late final ProviderUsageCubit? _usageCubit;
+  late final bool _ownsUsageCubit;
   ProviderPageDto? _page;
   DeviceSettingsSnapshot? _settings;
   bool _loading = true;
@@ -61,7 +63,32 @@ class _ProvidersPageState extends State<ProvidersPage> {
     super.initState();
     _pageClient = widget.pageClient ?? getIt<ProviderPageClient>();
     _settingsClient = widget.settingsClient ?? getIt<DeviceSettingsClient>();
+    // One usage owner for this page and the Manage pages it opens, so a
+    // cached snapshot shows at once and a relink/delete is seen on return.
+    final supplied = widget.usageCubit;
+    if (supplied != null) {
+      _usageCubit = supplied;
+      _ownsUsageCubit = false;
+    } else if (getIt.isRegistered<ProviderUsageCubit>()) {
+      _usageCubit = getIt<ProviderUsageCubit>();
+      _ownsUsageCubit = false;
+    } else if (widget.providerSetupClient != null || getIt.isRegistered<ProviderSetupClient>()) {
+      _usageCubit = ProviderUsageCubit(
+        client: widget.providerSetupClient ?? getIt<ProviderSetupClient>(),
+        localDeviceId: widget.device.id,
+      );
+      _ownsUsageCubit = true;
+    } else {
+      _usageCubit = null;
+      _ownsUsageCubit = false;
+    }
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    if (_ownsUsageCubit) unawaited(_usageCubit!.close());
+    super.dispose();
   }
 
   @override
@@ -94,12 +121,23 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _loading = false;
       _offline = snapshot == null;
       _isOlderAgent = snapshot != null && snapshot.page == null;
-      _page = snapshot == null
-          ? null
-          : (snapshot.page ??
-                ProviderPageDto.chatOnlyFromInstances(snapshot.instances));
+      _page = snapshot == null ? null : (snapshot.page ?? ProviderPageDto.chatOnlyFromInstances(snapshot.instances));
       _activeFilter = 'all';
     });
+    // Usage loads after the page itself, through the cubit owner only:
+    // one request per supported provider for this opening, none while the
+    // page is hidden (returning from a pushed page re-runs this load).
+    if (snapshot != null) {
+      unawaited(
+        _usageCubit?.onInstancesLoaded(
+          agent: device,
+          instanceIds: [
+            for (final provider in _page!.providers)
+              if (provider.isInstance) provider.id,
+          ],
+        ),
+      );
+    }
     final settings = await settingsFuture;
     if (!_isCurrentLoad(generation, device)) return;
     setState(() {
@@ -155,7 +193,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           providerId: provider.id,
           initialName: provider.name,
           setupClient: widget.providerSetupClient,
-          usageCubit: widget.usageCubit,
+          usageCubit: _usageCubit ?? widget.usageCubit,
         ),
       ),
     );
@@ -199,10 +237,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       if (!provider.isInstance) continue;
       if (provider.state != 'ready' || !provider.chatEnabled) continue;
       final chatReady = provider.abilities.any(
-        (ability) =>
-            ability.ability == 'chat' &&
-            ability.enabled &&
-            ability.executable,
+        (ability) => ability.ability == 'chat' && ability.enabled && ability.executable,
       );
       if (!chatReady) continue;
       usable.add(
@@ -297,29 +332,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
       );
     }
     final page = _page!;
-    final filters = _isOlderAgent
-        ? const ['all', 'chat']
-        : const ['all', ...modelsPageFilterAbilities];
+    final filters = _isOlderAgent ? const ['all', 'chat'] : const ['all', ...modelsPageFilterAbilities];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ModelsTasksSection(
           tasks: page.tasks,
           onOpenChat: () => unawaited(_openChatChangeSheet()),
-          onOpenTranscription: () =>
-              unawaited(_openTranscriptionChangeSheet()),
+          onOpenTranscription: () => unawaited(_openTranscriptionChangeSheet()),
           onOpenSearch: () => unawaited(_openSearchChangeSheet()),
         ),
         const SizedBox(height: 24),
         ModelsProvidersSection(
+          device: widget.device,
+          usageCubit: _usageCubit,
           providers: page.providers,
           activeFilter: _activeFilter,
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
           onAddProvider: () => unawaited(_openAddProviderSheet()),
           onModels: () => unawaited(_openSanadModelsPage()),
-          onManage: (provider) =>
-              unawaited(_openProviderManage(provider)),
+          onManage: (provider) => unawaited(_openProviderManage(provider)),
         ),
         const SizedBox(height: 20),
         _buildFailoverCard(context, l10n),

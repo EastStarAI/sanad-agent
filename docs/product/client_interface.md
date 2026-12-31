@@ -483,7 +483,25 @@ or **Inside Sanad** place badge beside the name; cloud entries show no place
 label), then the account sign-in or the default model under the name (the
 built-in row shows its installed-model count there; a row with neither shows
 no second line, and no row carries a connection-state word), then the ability
-chips beside that line on wide layouts and under it on phone width. **Manage**
+chips beside that line on wide layouts and under it on phone width. A provider
+that supports usage then shows one line per usage window — window name
+(session, week, or month), bar, percent left, and time until the reset — using
+the same window row as the manage page, so every bar in the list starts and
+ends at the same place whether a provider reports two windows or three; on
+wide layouts the lines sit in the fixed middle column, and on phone width
+they span the row under the ability marks. The percent is what is left: at
+20 percent or less the bar and percent turn amber, and at the manage page's
+lowest band they turn red. Above the list, only while at least one row shows
+usage, one sentence says the percent is what is left with the reset time
+beside it. Under the marks, a row that needs attention shows one line:
+sign-in ended in red (the row action is **Relink**), setup not complete in
+amber (the row action is **Complete**), or usage could not be loaded with a
+blue **Try again** that retries only that provider. A provider without usage
+support shows no usage lines and no empty space, and no row says connected,
+ready, or cloud. Usage loads after the list itself through the shared usage
+owner — one request per supported provider per page opening, a cached
+snapshot shown at once, and no request while the page is hidden — so returning
+from Manage after a relink or a delete shows the new state. **Manage**
 opens the provider manage page for that instance, **Models** the built-in
 Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an
 unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here); the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
@@ -510,8 +528,8 @@ provisional instance, default, or secret. On phone width each provider row puts 
 name, with long names and account addresses ellipsized so the button stays
 whole; task rows put **Change** at the row end beside the name and its text,
 with any place mark under the text, so the six rows stay short. On wide layouts every provider row uses the same
-fixed columns — name and marks at the start, a free middle column reserved
-for usage, and the action in a fixed end column — inside one framed list with
+fixed columns — name and marks at the start, a fixed middle column holding
+the usage lines, and the action in a fixed end column — inside one framed list with
 thin dividers between rows. The **Providers** heading and **Add provider**
 share one line at every width. Filter chips (All, Chat, Transcription,
 Speech, Search, Images) narrow the
