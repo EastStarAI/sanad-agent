@@ -2716,6 +2716,7 @@
   "imageInspectionFailed": "Image Inspection Failed",
   "openViewImagePreview": "Open View Image preview",
   "viewImageUnavailable": "View Image unavailable",
+  "toolTitleGenerateImage": "Generate image",
   "imageUnavailable": "Image unavailable",
   "turnReplayUnsafeUnknown": "Sanad cannot verify whether this turn’s tools are safe to repeat. Continuing may repeat changes to files or external systems.",
   "turnReplayUnsafeKnown": "This turn used tools that may change files or external systems. Continuing can repeat those side effects.",

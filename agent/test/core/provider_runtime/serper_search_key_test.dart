@@ -57,6 +57,7 @@ void main() {
     final serper = resolver().resolve();
     expect(serper.key, isEmpty);
     expect(serper.connection, isNull);
+    expect(serper.origin, SerperKeyOrigin.settings);
   });
 
   test('an old key alone is used and copied nowhere', () async {
@@ -66,6 +67,7 @@ void main() {
 
     expect(serper.key, oldKey);
     expect(serper.connection, isNull);
+    expect(serper.origin, SerperKeyOrigin.settings);
     expect(repo.findAll(), isEmpty);
   });
 
@@ -78,10 +80,12 @@ void main() {
     await edit(connection, CredentialAction.replace);
     expect(key.resolve().key, connectionKey);
     expect(key.resolve().connection?.id, connection.id);
+    expect(key.resolve().origin, SerperKeyOrigin.connection);
 
     await edit(connection, CredentialAction.remove);
     expect(key.resolve().key, oldKey);
     expect(key.resolve().connection, isNull);
+    expect(key.resolve().origin, SerperKeyOrigin.settings);
 
     await edit(connection, CredentialAction.replace);
     await credentials.deleteSecret(connection.id);
@@ -113,5 +117,6 @@ void main() {
 
     expect(serper.key, 'word-like-override-key');
     expect(serper.connection, isNull);
+    expect(serper.origin, SerperKeyOrigin.environment);
   });
 }

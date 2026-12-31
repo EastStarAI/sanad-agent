@@ -20,6 +20,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
+import 'package:sanad_agent/engine/adapters/tool_result_wire_codec.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/history_healer.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
@@ -59,6 +60,7 @@ class _ScriptedAdapter implements LLMAdapter {
 
   final List<Future<AgentResponse> Function()> _steps;
   int calls = 0;
+  final List<List<Message>> histories = [];
 
   @override
   Future<AgentResponse> generateResponse(
@@ -69,6 +71,7 @@ class _ScriptedAdapter implements LLMAdapter {
   }) {
     final step = _steps[calls < _steps.length ? calls : _steps.length - 1];
     calls++;
+    histories.add(history.cast<Message>().toList());
     return step();
   }
 
@@ -441,9 +444,143 @@ void main() {
     expect(callbacks.results[toolCallId], contains('Generated image'));
   });
 
+  AgentResponse imageCalls(int copies, {String prompt = 'A red circle'}) =>
+      AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          toolCalls: List.filled(
+            copies,
+            ToolCall(
+              id: toolCallId,
+              name: 'generate_image',
+              arguments: {'prompt': prompt},
+            ),
+          ),
+        ),
+      );
+
+  AgentResponse reply(String content) => AgentResponse(
+    message: Message(role: MessageRole.assistant, content: content),
+  );
+
+  /// Every assistant call is answered by exactly its own tool result.
+  void expectPairedHistory(List<Message> history, {required int rounds}) {
+    var seen = 0;
+    for (var i = 0; i < history.length; i++) {
+      final calls = history[i].toolCalls;
+      if (calls == null || calls.isEmpty) continue;
+      seen++;
+      final results = history
+          .skip(i + 1)
+          .takeWhile((m) => m.role == MessageRole.tool)
+          .toList();
+      expect(calls, hasLength(1));
+      expect(results.map((m) => m.toolCallId), [toolCallId]);
+      expect(results.single.content, contains('Generated image'));
+    }
+    expect(seen, rounds);
+    // Throws on duplicate or unpaired ids in an image result batch.
+    ToolResultWireCodec.ollamaMessages(
+      history,
+      messageToWire: (m) => {'role': m.role.name},
+      supportsImageInput: true,
+    );
+  }
+
+  for (final streaming in [false, true]) {
+    final path = streaming ? 'stream' : 'non-stream';
+    test(
+      'same id with different image arguments is not a repeat ($path)',
+      () async {
+        final temp = Directory.systemTemp.createTempSync(
+          'image-distinct-media-',
+        );
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final binding = _FakeImageBinding(pngSuccess);
+        final policyStore = MemoryWorkspacePolicyStore();
+        addTearDown(policyStore.dispose);
+        final red = imageCalls(1).message;
+        final blue = imageCalls(1, prompt: 'A blue square').message;
+        final adapter = _ScriptedAdapter([
+          () async => AgentResponse(
+            message: red.copyWith(
+              toolCalls: [
+                ...red.toolCalls!,
+                ...blue.toolCalls!,
+                ...imageCalls(1, prompt: 'A blue square').message.toolCalls!,
+              ],
+            ),
+          ),
+          () async => reply('done'),
+        ]);
+        final manager = SessionManager();
+        final runner = AgentRunner(
+          adapter,
+          registryFor(binding, policyStore, mediaHome: temp.path),
+          manager,
+          existingSessionId: manager.createSession('model-a').sessionId,
+        );
+        if (streaming) {
+          await runner.streamMessage('Draw both').drain<void>();
+        } else {
+          await runner.sendMessage('Draw both');
+        }
+
+        expect(binding.requests.map((request) => request.prompt), [
+          'A red circle',
+          'A blue square',
+        ]);
+        expect(
+          runner.history
+              .expand((message) => message.toolCalls ?? const <ToolCall>[])
+              .map((call) => call.arguments['prompt']),
+          ['A red circle', 'A blue square'],
+        );
+      },
+    );
+
+    test('a repeated call in one batch stays projectable ($path)', () async {
+      final temp = Directory.systemTemp.createTempSync('image-batch-media-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final binding = _FakeImageBinding(pngSuccess);
+      final policyStore = MemoryWorkspacePolicyStore();
+      addTearDown(policyStore.dispose);
+      final adapter = _ScriptedAdapter([
+        () async => imageCalls(2),
+        () async => reply('done'),
+        () async => imageCalls(1),
+        () async => reply('done again'),
+      ]);
+      final sessionManager = SessionManager();
+      final runner = AgentRunner(
+        adapter,
+        registryFor(binding, policyStore, mediaHome: temp.path),
+        sessionManager,
+        existingSessionId: sessionManager.createSession('model-a').sessionId,
+      );
+      Future<void> turn(String text) async => streaming
+          ? await runner.streamMessage(text).drain<void>()
+          : await runner.sendMessage(text);
+
+      await turn('Draw a red circle');
+
+      expect(binding.requests, hasLength(1));
+      expect(adapter.calls, 2);
+      expectPairedHistory(adapter.histories.last, rounds: 1);
+
+      // A new user turn is a fresh call, even with the same id and arguments.
+      await turn('Draw it again');
+
+      expect(binding.requests, hasLength(2));
+    });
+  }
+
   test('real provider failover resumes after image result with one send', () async {
     final state = AgentStateDatabase.inMemory();
     addTearDown(state.dispose);
+    final persisted = PersistedRuntimeStateRepository.fromState(state);
+    getIt.registerSingleton<AgentStateDatabase>(state);
+    getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
     final repo = ProviderInstanceRepository.fromDatabase(state.db);
     final now = DateTime.utc(2026, 12, 31, 12);
     for (final id in ['provider-old', 'provider-new']) {
@@ -487,13 +624,10 @@ void main() {
         operation: 'chat.completions',
       ),
     ]);
+    // The fallback provider repeats the paid call before it answers.
     final newAdapter = _ScriptedAdapter([
-      () async => AgentResponse(
-        message: Message(
-          role: MessageRole.assistant,
-          content: 'Recovered on new provider',
-        ),
-      ),
+      () async => imageCalls(1),
+      () async => reply('Recovered on new provider'),
     ]);
     getIt.registerSingleton<AgentRuntimeService>(
       AgentRuntimeService(
@@ -516,6 +650,15 @@ void main() {
     final sessionManager = SessionManager();
     final session = sessionManager.createSession('model-a');
     sessionManager.updateSessionProviderId(session.sessionId, 'provider-old');
+    persisted.executionState.enqueueWorkItem(
+      workItemId: workItemId,
+      sessionId: session.sessionId,
+      state: SessionWorkState.running,
+      continuationMetadata: const {
+        'owner_run_id': 'run-failover',
+        'owner_generation': 1,
+      },
+    );
     final runner = AgentRunner(
       oldAdapter,
       registry,
@@ -527,7 +670,12 @@ void main() {
 
     expect(binding.requests, hasLength(1));
     expect(oldAdapter.calls, 2);
-    expect(newAdapter.calls, 1);
+    expect(newAdapter.calls, 2);
+    expectPairedHistory(newAdapter.histories.last, rounds: 2);
+    expectPairedHistory(
+      sessionManager.getSession(session.sessionId)!.messages,
+      rounds: 2,
+    );
     expect(response.content, 'Recovered on new provider');
     expect(
       sessionManager.getSession(session.sessionId)?.providerId,
