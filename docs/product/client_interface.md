@@ -463,9 +463,23 @@ first (installed-model count, transcription chip, not removable) then stored
 instances in repository order with a **Local server** place badge when local
 (cloud entries show no place label), connection state, ability chips, and
 **Manage** opening the existing provider editor; **Add provider**
-opens the existing provider picker even when instances exist. On phone width
-each task and provider row stacks its content above wrapped badges and actions
-by its own available width, and the Providers header stacks its Add action.
+opens the three-step Add provider surface even when instances exist: a bottom
+sheet on phone and a small centered window on desktop. Step 1 searches and
+filters templates by ability, grouped into account/key, local server, and
+another OpenAI- or Anthropic-compatible address; rows mark accounts already
+added and allow another account for the same provider. Step 2 shows only what
+the provider needs — API key with show/hide and a where-to-find link only for a
+provider with a documented key page, sign-in code with copy and waiting state,
+local server address with optional key, or address, connection method, and
+optional key. Step 3 shows the chat model and one Use row per executable task
+it serves (today chat only; a declared but unexecutable ability has no row).
+Done changes no task; Use changes only that task, while an empty chat task
+takes the new provider and its row says in use. Refused keys, expired codes,
+and a missing model list keep what was typed and offer recovery (retry, New
+code, reload, or type the model name), and closing before Done leaves no
+provisional instance, default, or secret. On phone width each task and
+provider row stacks its content above wrapped badges and actions by its own
+available width, and the Providers header stacks its Add action.
 Filter chips (All, Chat, Transcription, Speech, Search, Images) narrow the
 list by enabled declared ability without writing anything. The provider
 auto-failover switch stays below the list. Opening the page only reads, and
