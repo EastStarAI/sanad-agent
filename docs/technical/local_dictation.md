@@ -14,7 +14,7 @@ captures PCM and displays the transcript.
 | Concern | Owner |
 |---|---|
 | Microphone capture, insertion at the caret, draft preservation | `client/lib/features/dictation/` |
-| Transport (WebSocket), command handling, session lifecycle | `agent/lib/infrastructure/stt/dictation_service.dart` |
+| Transport (WebSocket), command handling, channel lifecycle, session lifecycle | `agent/lib/infrastructure/stt/dictation_service.dart`, `dictation_connection.dart` |
 | Pre-session microphone buffer (frames captured while the model loads) | `agent/lib/infrastructure/stt/dictation_audio_buffer.dart` |
 | Recognition runtime (native, in-process) | `agent/lib/infrastructure/stt/stt_engine.dart` + worker isolate |
 | Model catalog, download, checksum, activation | `agent/lib/infrastructure/stt/stt_catalog.dart`, `stt_model_store.dart` |
@@ -44,7 +44,7 @@ Events (daemon → client):
 | `dictation_ready` | `model_id`, `load_ms` | Recognizer loaded, audio accepted |
 | `dictation_partial` | `seq`, `text` | Streaming only: open segment, replaced in place |
 | `dictation_final` | `seq`, `text`, `audio_ms`, `decode_ms` | Terminal text of segment `seq` |
-| `dictation_done` | `segments`, `dropped_chunks` | Session drained; nothing follows |
+| `dictation_done` | `segments`, `dropped_chunks`, `lost_chunks` | Session drained; nothing follows. `dropped_chunks` is the legacy dropped/duplicate total; `lost_chunks` is real lost audio |
 | `stt_download_progress` | `model_id`, `received_bytes`, `total_bytes`, `phase`, `bytes_per_second` | Coalesced install progress; `phase` is `downloading`, `verifying`, or `activating` |
 | `dictation_error` | `code`, `reason`, `message` | Typed failure; no text is fabricated |
 
@@ -56,6 +56,56 @@ range is rewritten.
 
 Nothing logs audio or transcript text. The daemon logs metadata only: session
 start, drain, and `audio_ms`/`decode_ms` per final.
+
+### Press-time capture, buffering, and overflow
+
+Capture opens at the press, before the transport and recognizer exist:
+`dictation_ready` no longer gates recording. While `preparing`, the composer
+shows the recording surface (live meter plus a small loading mark,
+`dictation_loading_mark`) and the mic control is already Stop; `dictation_ready`
+only clears the loading mark and moves the session to `listening`.
+
+Every queue on the path is bounded, and an overflow names its cause instead of
+dropping silently:
+
+- **Client capture queue:** frames captured before `start` leaves the transport
+  wait in a FIFO bounded at 4 MiB (about two minutes of 16 kHz mono PCM16LE).
+  Overflow stops capture, resets the session with `audio_overflow`, and shows
+  the localized loss notice. A stop arriving before the transport or `start`
+  exists is latched and sent after `dictation_ready` with the queued frames, so
+  buffered speech is delivered before the stop; this Client-side hold works with
+  every Agent version, including one that ignores `stop` before the session.
+  The held wait is bounded by `DictationCubit.preReadyStopTimeout` (75 s, just
+  past the Agent's 60 s load limit): when it expires before ready, the Client
+  sends `cancel`, closes the session on both sides, returns to idle, and shows a
+  load-timeout cause; a ready arriving in time replaces that timer with the
+  ordinary stop timeout.
+- **Agent pre-session buffer:** `dictation_connection.dart` buffers incoming
+  frames before `session.start()` in the same 4 MiB bound. A full buffer keeps
+  the buffered take and transcribes it; frames that do not fit are counted as
+  lost chunks (logging only byte counts and the limit) and never throw the
+  session away. Before handing the take to the engine, the connection joins it
+  into bounded 64 KiB frames, so even a 4 MiB take (at most 64 frames) cannot
+  overflow the engine's 200-chunk queue; order is kept and live audio follows
+  the flushed take. A stop that arrives before the recognizer is ready is
+  latched; once ready, the buffered take flushes into the session and the stop
+  is delivered once, so the session drains once and releases the microphone and
+  lease. Missing/busy model, load failure and cancel clear the latch and buffer,
+  publish their typed cause, release the lease, and close the transport so the
+  hosted relay's next press is never answered `dictation_busy`.
+- **Engine queue:** the engine queue holds 200 chunks; drops are counted as real
+  loss and reach the client in `dictation_done.lost_chunks`. The Client surfaces
+  the localized loss notice (`Some audio was lost, so the text may be
+  incomplete.`) while keeping the transcript instead of `no_speech`. Hosted
+  relay duplicate frames also count in the legacy `dropped_chunks` metric, but
+  they are no loss and never surface a notice. A transport refusal at its own
+  bound keeps `session_limit` as its typed cause. While `finish` waits on a
+  busy worker, every admitted frame crosses the worker protocol and is
+  acknowledged `idle` in queue order before `finish` is posted; an empty queue
+  on an idle worker posts at once. Cancel clears the queue and settles the wait
+  without posting `finish`; worker error, exit, or dispose ends the wait with
+  that error; a worker that never becomes idle is bounded by
+  `SherpaSttEngine.defaultFinishTimeout` (300 s, the existing timeout path).
 
 ### Session lifetime
 
@@ -96,6 +146,30 @@ route is already gone, and a Client sends it at most once per session.
 |---|---|---|
 | `batchVad` (default, Arabic) | whisper.cpp through `dart:ffi` | Audio is buffered and decoded once at stop: exactly one `final`, no partials |
 | `streaming` | sherpa-onnx `OnlineRecognizer` | Text grows while the user speaks; a segment closes on real silence and its `final` replaces the partial |
+
+### Streaming take isolation
+
+A warm streaming worker keeps one `OnlineRecognizer`, but every take gets a
+fresh native `OnlineStream` after `finish`, `cancel`, and warm `reset`; the
+previous stream is freed. Sherpa's `OnlineRecognizer.reset(stream)` exists for
+closing a segment **inside** one take: it keeps the feature extractor's audio
+buffer and encoder context, so reusing that stream across takes prefixes the
+next transcript with the previous take's tail and can drop the first take's
+last phoneme. An endpoint inside one take still calls `reset(stream)` and keeps
+the existing segment behaviour.
+
+At `finish`, the worker appends 1.5 s of trailing silence and calls
+`inputFinished()` before decoding every ready chunk. The Kroko streaming model
+declares a 141-frame encoder window (1.41 s at 10 ms per feature frame) stepped
+by 128 frames, so the final speech chunk can need up to 1.4 s of trailing audio;
+the older 0.5 s tail left the final "g" of "dog" undecoded. Upstream's streaming
+examples show the same `inputFinished()` pattern (their 0.66 s tail is shorter
+than this model's window). The real-model regression
+`agent/test/stt/streaming_warm_take_test.dart` runs three full takes plus a
+cut-in-the-middle take and a cancelled take on one warm worker using Test Home
+3's installed Kroko model and the committed
+`client/test/fixtures/dictation/en_streaming_quick_brown_fox.pcm`; it skips when
+that model is not present.
 
 Batch decoding uses a silence-aligned VAD: silence is trimmed, groups stay under
 the decoder's 30 s ceiling, and the groups are joined into one transcript. A
@@ -618,8 +692,8 @@ inside the session's `start`, and a `SttException` there is caught at the
 dictation connection boundary: the lease is released, the failed engine is
 disposed, `stt_status` is published with `ready: false` and
 `reason: engine_load_failed`, and `dictation_error` carries the same code. The
-daemon keeps running and the connection keeps answering — a `status` command
-right after the failure is served normally.
+daemon keeps running, and the failed start closes its transport so the next
+press opens a fresh channel instead of leaving a hosted relay session wedged.
 
 This is the same contract a missing runtime already had (`native_runtime_missing`,
 `native_runtime_install_failed`, `native_runtime_prepare_failed`): a device that

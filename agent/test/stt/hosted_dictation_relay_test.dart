@@ -263,6 +263,54 @@ stt:
       expect(relay.hasSession, isFalse);
     });
 
+    test('a cancel during model load lets the next hosted press start', () async {
+      final gate = Completer<void>();
+      engine.startGate = gate;
+      await relay.handleCommand(command(op: 'start'));
+      await until(() => engine.started, reason: 'load started');
+
+      relay.onOrderedControl({
+        'dictation_id': 'dict-1',
+        'request_id': 'dict-1',
+        'reason': 'cancelled',
+      });
+      gate.complete();
+      await until(() => !service.isBusy, reason: 'abandoned load released');
+      expect(relay.hasSession, isFalse, reason: 'abandoned channel closed');
+
+      engine = FakeSttEngine();
+      await relay.handleCommand(command(op: 'start', dictationId: 'dict-2'));
+      await until(() => relay.hasSession, reason: 'second hosted session');
+      await until(() => service.isBusy, reason: 'second session lease');
+      expect(payloadsOf('dictation_error'), isEmpty);
+    });
+
+    test('a failed model load lets the next hosted press start', () async {
+      engine = FakeSttEngine(
+        startFailure: const SttException('engine_load_failed', 'boom'),
+      );
+      await relay.handleCommand(command(op: 'start'));
+      await until(
+        () => payloadsOf('dictation_error').any(
+          (error) => error['code'] == 'engine_load_failed',
+        ),
+        reason: 'failed load reported',
+      );
+      await until(() => !service.isBusy, reason: 'failed load released');
+      expect(relay.hasSession, isFalse, reason: 'failed channel closed');
+
+      engine = FakeSttEngine();
+      await relay.handleCommand(command(op: 'start', dictationId: 'dict-2'));
+      await until(() => relay.hasSession, reason: 'second hosted session');
+      await until(() => service.isBusy, reason: 'second session lease');
+      expect(
+        payloadsOf('dictation_error').where(
+          (error) => error['code'] == 'dictation_busy',
+        ),
+        isEmpty,
+      );
+    });
+
     test('the canonical vocabulary is identical to the local channel', () async {
       await relay.handleCommand(command(op: 'start'));
       await until(() => relay.hasSession, reason: 'hosted session');

@@ -59,12 +59,17 @@ abstract class DictationChannel {
   void send(String event, [Map<String, dynamic> payload = const {}]);
   Future<void> close();
 
-  /// Frames this channel dropped before they reached the engine.
+  /// Frames this channel dropped as duplicates before they reached the engine.
   ///
-  /// The local channel forwards what the socket delivered, so it drops nothing;
-  /// the hosted channel drops duplicates and reports them in `dictation_done`
-  /// exactly like the engine's own counted drops.
+  /// Duplicates are not real loss; they stay in the legacy `dropped_chunks`
+  /// count for parity but never in `lost_chunks`.
   int get droppedFrames => 0;
+
+  /// Real audio chunks this channel lost before the engine received them.
+  ///
+  /// Unlike duplicate relay frames, lost chunks mean the transcript may be
+  /// incomplete and are reported in `dictation_done.lost_chunks`.
+  int get lostChunks => 0;
 }
 
 /// Binary frames are microphone audio; text frames are JSON commands.
@@ -117,6 +122,9 @@ class WebSocketDictationChannel implements DictationChannel {
 
   @override
   int get droppedFrames => 0;
+
+  @override
+  int get lostChunks => 0;
 
   @override
   Stream<Uint8List> get audio => _audio.stream;
@@ -244,14 +252,16 @@ class DictationSession {
             'decode_ms': event.decodeMs,
           });
         case SttDoneEvent():
+          final lost = event.droppedChunks + transport.lostChunks;
           final dropped = event.droppedChunks + transport.droppedFrames;
           _logger.info(
             'dictation drained: segments=$_segments '
-            'dropped=$dropped model=$modelId',
+            'dropped=$dropped lost=$lost model=$modelId',
           );
           transport.send('dictation_done', {
             'segments': _segments,
             'dropped_chunks': dropped,
+            'lost_chunks': lost,
           });
         case SttErrorEvent():
           // Codes and counts only: never transcript text or audio.
@@ -341,7 +351,12 @@ class DictationSession {
     _firstAudioTimer = null;
     _sessionClock.stop();
     if (drain) {
-      await engine.finish();
+      try {
+        await engine.finish();
+      } on SttException {
+        // The engine already published the typed failure; cleanup below still
+        // releases the lease, microphone and transport.
+      }
     } else {
       await engine.cancel();
     }

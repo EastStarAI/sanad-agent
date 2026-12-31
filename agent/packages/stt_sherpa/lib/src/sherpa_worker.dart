@@ -136,10 +136,13 @@ class _SttWorker {
       case 'cancel':
         _speech.clear();
         _bufferedSamples = 0;
+        // A cancelled take released its stream too; sherpa's `reset(stream)`
+        // keeps the feature buffer and encoder state for the next segment.
+        if (_streaming) _replaceStreamingTake();
         _out.send({'evt': 'idle'});
       case 'reset':
         // A warm engine starts the next session from a clean slate: the model
-        // and the online stream stay allocated, only the session counters go.
+        // stays allocated, while the online stream and session counters go.
         _speech.clear();
         _bufferedSamples = 0;
         _lastPartial = '';
@@ -148,7 +151,7 @@ class _SttWorker {
         _partialCount = 0;
         _endpoints = 0;
         _streamPeak = 0;
-        _streamGain = 0;
+        if (_streaming) _replaceStreamingTake();
         _out.send({'evt': 'idle'});
       case 'dispose':
         _dispose();
@@ -267,7 +270,26 @@ class _SttWorker {
       ),
     );
     _online = recognizer;
-    _onlineStream = recognizer.createStream();
+    _replaceStreamingTake();
+  }
+
+  /// Starts a new take on a fresh native stream.
+  ///
+  /// Sherpa's `OnlineRecognizer.reset(stream)` keeps the stream's feature
+  /// buffer and encoder context for the next segment inside the same take.
+  /// Keeping one stream across takes therefore prefixes the next transcript
+  /// with the previous take's tail (and can drop that tail from the first).
+  /// A warm worker frees the finished stream and creates another, resetting the
+  /// take-scoped input gain with it.
+  void _replaceStreamingTake() {
+    final previous = _onlineStream;
+    _onlineStream = null;
+    previous?.free();
+    _onlineStream = _online?.createStream();
+    _lastPartial = '';
+    _streamPeak = 0;
+    _streamGain = 1;
+    _gainSeeded = false;
   }
 
   void _audio(Uint8List pcm16) {
@@ -498,9 +520,14 @@ class _SttWorker {
 
   /// Flushes the open streaming segment at stop.
   ///
-  /// The last words live in the decoder's tail, so a short silence is pushed
-  /// through before reading the result; without it the final word of the
-  /// utterance is lost.
+  /// The last words live in the decoder's trailing context, so enough silence
+  /// for the model's chunk is pushed through, the input is marked finished,
+  /// and every ready chunk is decoded before reading the result. Kroko's
+  /// zipformer2 metadata declares a 141-frame encoder window (1.41 s at 10 ms
+  /// per feature frame) stepped by 128 frames, so the final speech chunk can
+  /// require up to 1.4 s of trailing audio; upstream's shorter 0.66 s example
+  /// tail leaves the final phoneme (the "g" of "dog") undecoded. The
+  /// `inputFinished()` call flushes the feature extractor's last frame.
   void _finishStreaming() {
     final recognizer = _online;
     final stream = _onlineStream;
@@ -508,10 +535,12 @@ class _SttWorker {
       _out.send({'evt': 'done', 'segments': 0});
       return;
     }
+    const tailSamples = 16000 * 3 ~/ 2; // 1.5 s at 16 kHz
     stream.acceptWaveform(
-      samples: Float32List(16000 ~/ 2),
+      samples: Float32List(tailSamples),
       sampleRate: 16000,
     );
+    stream.inputFinished();
     while (recognizer.isReady(stream)) {
       recognizer.decode(stream);
     }
@@ -533,8 +562,7 @@ class _SttWorker {
       });
       _partialSeq++;
     }
-    _lastPartial = '';
-    recognizer.reset(stream);
+    _replaceStreamingTake();
     _out.send({'evt': 'done', 'segments': text.isEmpty ? 0 : 1});
     _out.send({'evt': 'idle'});
   }

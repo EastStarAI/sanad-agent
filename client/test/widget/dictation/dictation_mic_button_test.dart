@@ -45,6 +45,7 @@ class _Capture implements DictationCapture {
   final StreamController<List<int>> controller =
       StreamController<List<int>>.broadcast();
   bool started = false;
+  bool stopped = false;
 
   @override
   Future<bool> hasPermission() async => true;
@@ -57,6 +58,7 @@ class _Capture implements DictationCapture {
 
   @override
   Future<void> stop() async {
+    stopped = true;
     started = false;
     // The real recorder closes its stream on stop, which is how the cubit knows
     // the last frames were handed over before it tells the daemon to decode.
@@ -274,15 +276,19 @@ void main() {
     expect(chatController.selection.baseOffset, lessThanOrEqualTo(7));
   });
 
-  testWidgets('the button becomes a Stop control while listening', (
+  testWidgets('the button becomes a Stop control at the press with a loading mark', (
     tester,
   ) async {
     await tester.pumpWidget(build());
     await seedReadyModel(tester);
 
-    // Before the daemon reports the model ready, the mic only shows loading.
+    // Capture opens at the press: the session control is already a Stop while
+    // the recognizer loads, and the recording surface carries the loading mark.
     await tester.tap(find.byKey(const Key('dictation_mic_btn')));
     await tester.pump();
+    expect(cubit.state.status, DictationStatus.preparing);
+    expect(find.byType(StopActionButton), findsOneWidget);
+    expect(find.byIcon(Icons.stop_circle_outlined), findsOneWidget);
     expect(find.byKey(const Key('dictation_level')), findsNothing);
     expect(find.byKey(const Key('dictation_elapsed')), findsNothing);
 
@@ -305,6 +311,39 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const Key('dictation_elapsed')), findsNothing);
+  });
+
+  testWidgets('pressing the stop control before ready stops the session', (
+    tester,
+  ) async {
+    await tester.pumpWidget(build());
+    await seedReadyModel(tester);
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+    expect(cubit.state.status, DictationStatus.preparing);
+    expect(capture.started, isTrue);
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await settle(tester);
+
+    expect(transport.commands, isNot(contains('stop')));
+    expect(transport.commands, contains('start'));
+    expect(cubit.state.status, DictationStatus.finalizing);
+    expect(capture.stopped, isTrue);
+
+    transport.eventsController.add({
+      'event': 'dictation_ready',
+      'model_id': 'whisper-base-int8',
+      'load_ms': 12,
+    });
+    await settle(tester);
+    expect(transport.commands, containsAllInOrder(['start', 'stop']));
+
+    transport.eventsController.add({'event': 'dictation_done', 'segments': 0});
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
   });
 
   testWidgets('while listening, the stop control is the shared stop design', (
@@ -524,6 +563,35 @@ void main() {
 
     // The notice owns a real auto-close timer; let it fire so none outlives the
     // test.
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('an audio buffer overflow is announced with its bound', (
+    tester,
+  ) async {
+    final announced = <String>[];
+    ToastUtils.debugOnShowInfo = announced.add;
+    addTearDown(() => ToastUtils.debugOnShowInfo = null);
+
+    await tester.pumpWidget(build());
+    await seedReadyModel(tester);
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+
+    transport.eventsController.add({
+      'event': 'dictation_error',
+      'code': 'audio_overflow',
+    });
+    await tester.pump();
+    await settle(tester);
+
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    expect(announced, isNotEmpty);
+    expect(announced.last, l10n.dictationAudioOverflow);
+    expect(announced.last, 'Some audio was lost, so the text may be incomplete.');
+    expect(cubit.state.status, DictationStatus.idle);
+
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
   });

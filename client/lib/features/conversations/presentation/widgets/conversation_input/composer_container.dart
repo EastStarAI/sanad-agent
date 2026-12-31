@@ -363,7 +363,7 @@ class ComposerContainer extends StatelessWidget {
       buildWhen: (previous, current) => previous.status != current.status || previous.isActive != current.isActive,
       builder: (context, state) => _buildBottomRowContent(
         context,
-        dictationActive: state.status == DictationStatus.listening,
+        dictationActive: state.isRecording,
       ),
     );
   }

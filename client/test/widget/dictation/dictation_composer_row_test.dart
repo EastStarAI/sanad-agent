@@ -303,6 +303,38 @@ void main() {
     expect(find.byIcon(Symbols.mic), findsOneWidget);
   });
 
+  testWidgets('the meter and loading mark appear at the press before ready', (
+    tester,
+  ) async {
+    await pumpComposer(
+      tester,
+      inputSlice: idleSlice(
+        selectedWorkspace: const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
+      ),
+    );
+    await seedReadyModel(tester);
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+
+    expect(cubit.state.status, DictationStatus.preparing);
+    expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
+    expect(find.byKey(const Key('dictation_loading_mark')), findsOneWidget);
+    expect(find.byKey(const Key('model_selector_btn')), findsNothing);
+
+    transport.eventsController.add({
+      'event': 'dictation_ready',
+      'model_id': 'whisper-base-int8',
+      'load_ms': 12,
+    });
+    await tester.pump();
+    await tester.pump();
+
+    expect(cubit.state.status, DictationStatus.listening);
+    expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
+    expect(find.byKey(const Key('dictation_loading_mark')), findsNothing);
+  });
+
   testWidgets('listening hides the row selectors and shows the meter', (
     tester,
   ) async {

@@ -60,14 +60,26 @@ abstract class SttEngine {
 }
 
 class SherpaSttEngine implements SttEngine {
+  /// Bound on waiting for admitted audio to drain and for the worker's final
+  /// result. A batch model decodes the whole utterance here, which is many
+  /// times real time on long recordings, so the wait is generous rather than a
+  /// timeout in disguise: closing early would throw the transcript away.
+  static const Duration defaultFinishTimeout = Duration(seconds: 300);
+
   SherpaSttEngine({
     this.maxQueuedChunks = 200,
     this.entryPoint = sherpaWorkerEntry,
+    this.finishTimeout = defaultFinishTimeout,
   });
 
   /// The isolate body: `sherpaWorkerEntry` for sherpa, `whisperCppWorkerEntry` for
   /// the whisper.cpp engine. Everything above this line is engine-agnostic.
   final void Function(SendPort) entryPoint;
+
+  /// Maximum wait for `finish`, covering both queued audio draining and the
+  /// worker's own decode. Overridable so the drain bound is testable without a
+  /// five-minute wait.
+  final Duration finishTimeout;
 
   /// High-water mark of queued audio chunks (~100 ms each, so 20 s). Audio
   /// beyond it is dropped and counted instead of growing without bound. The
@@ -91,6 +103,7 @@ class SherpaSttEngine implements SttEngine {
   bool _cancelled = false;
   int _droppedChunks = 0;
   Completer<void>? _finished;
+  bool _finishRequested = false;
 
   /// Completes when the worker reports it freed its native handles.
   ///
@@ -182,30 +195,38 @@ class SherpaSttEngine implements SttEngine {
           );
         case 'idle':
           _busy = false;
-          _flushQueue();
-        case 'done':
           if (_cancelled || _closed) return;
-          _emit(SttDoneEvent(droppedChunks: _droppedChunks));
-          if (!(_finished?.isCompleted ?? true)) _finished?.complete();
-        case 'error':
-          _emit(
-            SttErrorEvent(
-              SttException(
-                message['code'] as String? ?? 'engine_error',
-                message['message'] as String? ?? 'unknown dictation error',
-              ),
-            ),
-          );
-          if (!(_ready?.isCompleted ?? true)) {
-            _ready?.completeError(
-              SttException(
-                message['code'] as String? ?? 'engine_error',
-                message['message'] as String? ?? 'unknown dictation error',
-              ),
-            );
+          if (_queue.isNotEmpty) {
+            _flushQueue();
+          } else if (_finishRequested) {
+            _finishRequested = false;
+            _sendFinish();
           }
+        case 'done':
+          if (_cancelled || _closed) {
+            _completeFinish();
+            return;
+          }
+          _emit(SttDoneEvent(droppedChunks: _droppedChunks));
+          _completeFinish();
+        case 'error':
+          final error = SttException(
+            message['code'] as String? ?? 'engine_error',
+            message['message'] as String? ?? 'unknown dictation error',
+          );
+          _emit(SttErrorEvent(error));
+          if (!(_ready?.isCompleted ?? true)) {
+            _ready?.completeError(error);
+          }
+          // A failed audio command reports error instead of idle.
+          _busy = false;
+          if (_finished?.isCompleted ?? true) _flushQueue();
+          _failFinish(error);
         case 'closed':
           if (!_workerClosed.isCompleted) _workerClosed.complete();
+          _failFinish(
+            const SttException('worker_exited', 'the dictation worker exited'),
+          );
           _closeEvents();
         case 'log':
           // The worker forwards its metadata lines here so the daemon's own
@@ -217,19 +238,14 @@ class SherpaSttEngine implements SttEngine {
 
     final controlPort = ReceivePort();
     controlPort.listen((message) {
-      if (message is List) {
-        _emit(
-          SttErrorEvent(
-            SttException('worker_crashed', '${message.first}'),
-          ),
-        );
-      } else {
-        _emit(
-          const SttErrorEvent(
-            SttException('worker_exited', 'the dictation worker exited'),
-          ),
-        );
-      }
+      final error = message is List
+          ? SttException('worker_crashed', '${message.first}')
+          : const SttException(
+              'worker_exited',
+              'the dictation worker exited',
+            );
+      _emit(SttErrorEvent(error));
+      _failFinish(error);
       _closeEvents();
     });
 
@@ -290,30 +306,65 @@ class SherpaSttEngine implements SttEngine {
     _inbox!.send({'cmd': 'audio', 'pcm': _queue.removeFirst()});
   }
 
+  void _sendFinish() {
+    if (_closed || _cancelled || _inbox == null) return;
+    _inbox!.send({'cmd': 'finish', 'threads': _threads});
+  }
+
+  void _completeFinish() {
+    _finishRequested = false;
+    final finished = _finished;
+    if (finished != null && !finished.isCompleted) finished.complete();
+  }
+
+  void _failFinish(SttException error) {
+    _finishRequested = false;
+    final finished = _finished;
+    if (finished != null && !finished.isCompleted) {
+      finished.completeError(error);
+    }
+  }
+
   /// Flushes the tail of the audio and resolves once the worker reports that
   /// draining finished, so the caller can wait for the last segment before
   /// tearing the worker down.
   ///
-  /// A batch model decodes the whole utterance here, which is many times real
-  /// time on long recordings, so the wait is generous rather than a timeout in
-  /// disguise: closing early would throw the transcript away.
+  /// When a frame is still queued behind a busy worker, the finish command is
+  /// held until every admitted frame has crossed the protocol and the worker is
+  /// idle again; posting it earlier lets the worker decode a prefix and leaves
+  /// the queued tail after `done`. The whole wait is bounded by [finishTimeout]
+  /// and ends on worker error, cancellation, reset, or dispose.
   @override
   Future<void> finish() async {
-    if (_closed || _inbox == null) return;
+    if (_closed || _inbox == null || _cancelled) return;
+    final pending = _finished;
+    if (pending != null && !pending.isCompleted) {
+      await pending.future.timeout(finishTimeout, onTimeout: () {});
+      return;
+    }
     final finished = Completer<void>();
     _finished = finished;
-    _inbox!.send({'cmd': 'finish', 'threads': _threads});
+    if (_busy || _queue.isNotEmpty) {
+      _finishRequested = true;
+    } else {
+      _sendFinish();
+    }
     await finished.future.timeout(
-      const Duration(seconds: 300),
-      onTimeout: () {},
+      finishTimeout,
+      onTimeout: () {
+        _finishRequested = false;
+        if (!finished.isCompleted) finished.complete();
+      },
     );
   }
 
   @override
   Future<void> reset() async {
     if (_closed) return;
+    _completeFinish();
     _queue.clear();
     _cancelled = false;
+    _finishRequested = false;
     _finished = null;
     _busy = false;
     _inbox?.send({'cmd': 'reset'});
@@ -323,6 +374,8 @@ class SherpaSttEngine implements SttEngine {
   Future<void> cancel() async {
     _cancelled = true;
     _queue.clear();
+    _finishRequested = false;
+    _completeFinish();
     _inbox?.send({'cmd': 'cancel'});
   }
 
@@ -331,6 +384,10 @@ class SherpaSttEngine implements SttEngine {
     if (_closed) return;
     _closed = true;
     _queue.clear();
+    _finishRequested = false;
+    _failFinish(
+      const SttException('worker_exited', 'the dictation worker exited'),
+    );
     final inbox = _inbox;
     inbox?.send({'cmd': 'dispose'});
     // Give the worker the chance to free the model. The isolate kill is only a

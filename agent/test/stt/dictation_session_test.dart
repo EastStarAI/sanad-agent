@@ -16,6 +16,7 @@ class _FakeEngine implements SttEngine {
   bool disposed = false;
   bool started = false;
   Completer<void>? finishGate;
+  Object? finishError;
 
   @override
   Stream<SttEvent> get events => _events.stream;
@@ -44,6 +45,8 @@ class _FakeEngine implements SttEngine {
     finishCalled = true;
     final gate = finishGate;
     if (gate != null) await gate.future;
+    final error = finishError;
+    if (error != null) throw error;
     emit(const SttDoneEvent(droppedChunks: 0));
   }
 
@@ -67,12 +70,17 @@ class _FakeChannel implements DictationChannel {
   final _commands = StreamController<DictationMessage>.broadcast();
   final sent = <(String, Map<String, dynamic>)>[];
   bool closed = false;
+  int dropped = 0;
+  int lost = 0;
 
   @override
   Stream<Uint8List> get audio => _audio.stream;
 
   @override
-  int get droppedFrames => 0;
+  int get droppedFrames => dropped;
+
+  @override
+  int get lostChunks => lost;
 
   @override
   Stream<DictationMessage> get commands => _commands.stream;
@@ -184,6 +192,23 @@ void main() {
   });
 
   group('dictation session', () {
+    test('a finish failure still releases the engine and closes the transport',
+        () async {
+      engine.finishError = const SttException('decode_failed', 'worker failed');
+      final session = sessionWith();
+      await session.start();
+      channel.addAudio([1, 2, 3, 4]);
+      await Future<void>.delayed(Duration.zero);
+      channel.sendCommand(DictationCommand.stop);
+      for (var i = 0; i < 50 && !engine.finishCalled; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      expect(engine.finishCalled, isTrue);
+      await session.close();
+      expect(engine.disposed, isTrue);
+      expect(channel.closed, isTrue);
+    });
+
     test('republishes ready and final events with client-safe payloads', () async {
       final session = sessionWith();
       await session.start();
@@ -331,6 +356,33 @@ void main() {
       final error = channel.eventsOf('dictation_error').single;
       expect(error['code'], 'decode_failed');
       expect(error['message'], 'boom');
+      await session.close();
+    });
+
+    test('duplicate relay frames are counted but not reported as lost audio', () async {
+      channel.dropped = 3;
+      final session = sessionWith();
+      await session.start();
+      engine.emit(const SttDoneEvent(droppedChunks: 0));
+      await Future<void>.delayed(Duration.zero);
+
+      final done = channel.eventsOf('dictation_done').single;
+      expect(done['dropped_chunks'], 3);
+      expect(done['lost_chunks'], 0);
+      await session.close();
+    });
+
+    test('engine queue drops and pre-session loss both reach done as lost chunks', () async {
+      channel.dropped = 3;
+      channel.lost = 4;
+      final session = sessionWith();
+      await session.start();
+      engine.emit(const SttDoneEvent(droppedChunks: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      final done = channel.eventsOf('dictation_done').single;
+      expect(done['dropped_chunks'], 5);
+      expect(done['lost_chunks'], 6);
       await session.close();
     });
   });

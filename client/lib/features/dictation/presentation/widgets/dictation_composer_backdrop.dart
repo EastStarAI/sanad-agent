@@ -23,6 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 
@@ -151,18 +152,16 @@ class _DictationComposerBackdropState extends State<DictationComposerBackdrop> {
           previous.isActive != current.isActive ||
           previous.level != current.level,
       listener: (context, state) {
-        final listening = state.status == DictationStatus.listening;
-        if (listening) {
+        if (state.isRecording) {
           _pushLevel(state.level);
         } else if (_lastShiftAt != null) {
           _resetSamples();
         }
       },
       buildWhen: (previous, current) =>
-          previous.status != current.status ||
-          previous.isActive != current.isActive,
+          previous.status != current.status || previous.isActive != current.isActive,
       builder: (context, state) {
-        final visible = state.status == DictationStatus.listening;
+        final visible = state.isRecording;
         if (visible != _lastVisible) {
           _lastVisible = visible;
           // A disabled TickerMode silences the ticker without any error, so it
@@ -173,25 +172,45 @@ class _DictationComposerBackdropState extends State<DictationComposerBackdrop> {
           );
         }
         if (!visible) return const SizedBox.shrink();
+        final loading = state.status == DictationStatus.preparing;
         // The newest sample enters on the leading edge: left in LTR, right in
         // RTL. Mirroring the strip keeps the direction of travel correct without
-        // a second painter.
+        // a second painter. The loading mark sits in the recording surface
+        // until the recognizer reports ready.
         return IgnorePointer(
           child: SizedBox(
             height: DictationComposerBackdrop.height,
-            child: Transform.flip(
-              flipX: Directionality.of(context) == TextDirection.rtl,
-              child: ValueListenableBuilder<List<double>>(
-                valueListenable: _samples,
-                builder: (context, samples, _) => CustomPaint(
-                  key: const Key('dictation_row_meter'),
-                  painter: DictationMeterPainter(
-                    samples: samples,
-                    color: colors.primary,
+            child: Row(
+              children: [
+                if (loading) ...[
+                  SizedBox(
+                    key: const Key('dictation_loading_mark'),
+                    width: 12,
+                    height: 12,
+                    child: AppProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.primary,
+                    ),
                   ),
-                  size: Size.infinite,
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                  child: Transform.flip(
+                    flipX: Directionality.of(context) == TextDirection.rtl,
+                    child: ValueListenableBuilder<List<double>>(
+                      valueListenable: _samples,
+                      builder: (context, samples, _) => CustomPaint(
+                        key: const Key('dictation_row_meter'),
+                        painter: DictationMeterPainter(
+                          samples: samples,
+                          color: colors.primary,
+                        ),
+                        size: Size.infinite,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         );
