@@ -181,6 +181,76 @@ ANTHROPIC_API_KEY=sk-anthropic-test
       expect(fake.closed, isTrue);
     },
   );
+
+  group('OpenCode Zen beside the legacy options', () {
+    late List<http.BaseRequest> captured;
+
+    ModelOptionsService serviceFor(EnvFileService env, List<Object?> data) {
+      captured = [];
+      return ModelOptionsService(
+        env,
+        ProviderCredentialResolver(
+          env,
+          ProviderCredentialStore(
+            storePath: '${tempSanadHome.path}/provider_auth.json',
+          ),
+        ),
+        clientFactory: () => _MockClient((request) async {
+          captured.add(request);
+          return http.Response(jsonEncode({'data': data}), 200);
+        }),
+      );
+    }
+
+    test('Zen has no legacy options and sends no request', () async {
+      final service = serviceFor(
+        envWith('''
+ACTIVE_PROVIDER=opencode-zen
+LLM_API_KEY=go-secret
+OPENCODE_API_KEY=zen-secret
+OPENCODE_ZEN_MODEL=gpt-6-luna
+'''),
+        const [],
+      );
+      final result = await service.optionsFor('opencode-zen');
+      expect(result.models, isEmpty);
+      expect(result.selectedModel, isNull);
+      expect(result.authenticated, isFalse);
+      expect(
+        (await service.allOptions(
+          fetchLive: false,
+        )).map((row) => row['provider_id']),
+        isNot(contains('opencode-zen')),
+      );
+      expect(captured, isEmpty);
+    });
+
+    test('a Zen environment key never reaches a Go request', () async {
+      const goBase = 'https://opencode.ai/inference/go/openai/v1';
+      final service = serviceFor(
+        envWith('OPENCODE_API_KEY=zen-secret\nLLM_BASE_URL=$goBase\n'),
+        const [
+          {'id': 'kimi-k3'},
+        ],
+      );
+      await service.optionsFor('opencode-go');
+      expect(captured.single.url.toString(), '$goBase/models');
+      expect(captured.single.headers, isNot(contains('Authorization')));
+    });
+
+    test('a malformed list of another provider still falls back', () async {
+      final service = serviceFor(
+        envWith('ANTHROPIC_API_KEY=sk-anthropic-test\n'),
+        const [
+          null,
+          {'id': 'valid'},
+        ],
+      );
+      final result = await service.optionsFor('anthropic');
+      expect(result.source, 'fallback');
+      expect(result.models, isNot(contains('valid')));
+    });
+  });
 }
 
 class _MockClient extends http.BaseClient {

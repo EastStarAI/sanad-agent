@@ -486,9 +486,3 @@ class RouteCapabilityResolver {
     return null;
   }
 }
-
-/// The badge and send path share this predicate (Plan 746 D12).
-/// shortcut: no adapter sends PDF today; 746f must check known-true model PDF
-/// support and match the adapted wire and proven normalized destination here.
-bool canSendPdf(ModelInputKinds model, String wire, String destination) =>
-    false;

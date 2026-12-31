@@ -26,6 +26,8 @@ description: "Regression matrix for typed results, user attachments, View Image 
 | External path/default mode | Suspends before stat/read and requires canonical `view_image` approval. |
 | External path/full access | Executes without prompt while preserving canonical classification. |
 | Traversal or symlink escape | Classified by final canonical target and cannot bypass approval. |
+| Local `file://` link (encoded, `localhost`, Windows drive) | Same result, question, or refusal as its plain path, `..` segments included. |
+| `file://` link with another host, `http(s)`, `data:` | Refused as invalid input before any file access. |
 | PNG/JPEG/WebP with misleading extension | Magic MIME controls behavior. |
 | Empty/corrupt/text/animated/multi-frame | Typed terminal failure with no image block. |
 

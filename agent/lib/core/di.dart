@@ -106,6 +106,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/codex_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
@@ -404,9 +405,20 @@ void setupDI() {
       getIt<SecretStore>(),
     ),
   );
+  // Plan 746d: which Serper key a web search uses.
+  getIt.registerLazySingleton<SerperSearchKey>(
+    () => SerperSearchKey(
+      getIt<Config>(),
+      getIt<ProviderInstanceRepository>(),
+      getIt<ProviderCredentialService>(),
+    ),
+  );
   // Plan 29: instance CRUD + name suggestion + draft/ready lifecycle.
   getIt.registerLazySingleton<ProviderInstanceService>(
-    () => ProviderInstanceService(getIt<ProviderInstanceRepository>()),
+    () => ProviderInstanceService(
+      getIt<ProviderInstanceRepository>(),
+      modelsDevLookup: getIt<ModelsDevService>().modelEntrySync,
+    ),
   );
   getIt.registerLazySingleton<ProviderCredentialStore>(
     () => ProviderCredentialStore(),
@@ -567,6 +579,7 @@ void setupDI() {
       getIt<ProviderInstanceRepository>(),
       getIt<ProviderRateLimiter>(),
       autoFailoverEnabled: getIt<Config>().providerAutoFailover,
+      modelsDevLookup: getIt<ModelsDevService>().modelEntrySync,
     )..attachPersistedState(getIt<PersistedRuntimeStateRepository>()),
   );
   getIt.registerLazySingleton<DaemonRestartCoordinator>(
@@ -590,6 +603,7 @@ void setupDI() {
       config: getIt<Config>(),
       envFileService: getIt<EnvFileService>(),
       runtimeRecovery: getIt<RuntimeRecoveryService>(),
+      serperKey: getIt<SerperSearchKey>(),
       dictation: getIt<DictationService>(),
     ),
   );
@@ -899,7 +913,7 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebSearchService>(
     () => WebSearchService(
-      serperApiKeyResolver: () => getIt<Config>().serperApiKey,
+      serperApiKeyResolver: () => getIt<SerperSearchKey>().resolve().key,
       preferredProviderResolver: () => getIt<Config>().webSearchProvider,
     ),
   );

@@ -23,8 +23,10 @@ enum ProviderAbility {
   final String wireName;
 
   /// Whether Sanad ships an execution path for this ability on the provider
-  /// wire today. Only chat executes in phase 1; a later task flips its own.
-  bool get executable => this == ProviderAbility.chat;
+  /// wire today. Chat executes in phase 1 and web search in 746d; every other
+  /// ability flips with its own task.
+  bool get executable =>
+      this == ProviderAbility.chat || this == ProviderAbility.search;
 
   /// Whether the ability is listed apart from chat and never offered as chat.
   bool get listedApartFromChat =>

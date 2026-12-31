@@ -13,6 +13,10 @@ estimate_rationale: "M by one resolver owner that also exports the send predicat
 
 # 746e — Model input kinds resolver and supported-here badge
 
+> Card 822: a PDF never leaves as a file and 746f is not planned. Every mention
+> below of a send predicate or a 746f send path is superseded; the kinds and
+> their badge remain.
+
 ## Goal
 
 One resolver owns what a model accepts — images, PDF, audio, video — from
@@ -70,7 +74,8 @@ badge uses the same model, wire and destination predicate 746f sends with.
       video each as known-true, known-false or unknown, from explicit override,
       curated declaration, endpoint metadata, then models.dev / account catalog
       `modalities.input`.
-- [x] One exported `canSendPdf(model, wire, destination)` predicate powers the
+- [x] (Superseded, predicate removed.) One exported
+      `canSendPdf(model, wire, destination)` predicate powers the
       badge and the 746f send path; nothing else may decide it. No route is
       adapted today, so it answers false for every wire; 746f turns a route on
       after its adapter sends the PDF file part, by checking model PDF support

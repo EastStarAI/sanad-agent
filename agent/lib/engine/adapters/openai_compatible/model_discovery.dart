@@ -3,6 +3,7 @@ import '../../../../core/models/model_metadata.dart';
 import '../../../../core/provider_runtime/local_provider_routes.dart';
 import '../../../../core/provider_runtime/provider_endpoint_resolver.dart';
 import '../../../../core/provider_runtime/provider_model_id.dart';
+import '../../../../core/provider_runtime/provider_zen_policy.dart';
 import '../../../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import '../models_dev_service.dart';
 import '../provider_profile.dart';
@@ -132,6 +133,9 @@ class OpenAiCompatibleModelDiscovery {
     if (profile.isCustom || profile.effectiveAuthFlow == 'custom_endpoint') {
       return true;
     }
+    // Zen keeps every listed row, a conflicting one included: its policy
+    // decides from the cached rows what is offered and what is refused.
+    if (ProviderZenPolicy.isZen(profile)) return true;
 
     final lowercaseId = modelId.toLowerCase();
 
