@@ -15,6 +15,9 @@ class FakeDictationTransport implements DictationTransport {
   final List<List<int>> audio = <List<int>>[];
   bool closed = false;
 
+  /// Holds close open so a test can prove cleanup never blocks the session.
+  Completer<void>? closeGate;
+
   @override
   Stream<Map<String, dynamic>> get events => controller.stream;
 
@@ -32,14 +35,17 @@ class FakeDictationTransport implements DictationTransport {
   @override
   Future<void> close() async {
     closed = true;
+    final gate = closeGate;
+    if (gate != null) await gate.future;
     if (!controller.isClosed) await controller.close();
   }
 }
 
 class FakeResolver implements DictationResolver {
-  FakeResolver({this.transport, this.failure, this.gate});
+  FakeResolver({this.transport, this.failure, this.gate, this.sequence});
 
   final FakeDictationTransport? transport;
+  final List<DictationTransport>? sequence;
   final Object? failure;
 
   /// Holds the connection open so a test can capture audio before the transport
@@ -57,12 +63,14 @@ class FakeResolver implements DictationResolver {
     if (error != null) throw error;
     final waiting = gate;
     if (waiting != null) await waiting.future;
+    final list = sequence;
+    if (list != null) return list[(calls - 1).clamp(0, list.length - 1)];
     return transport!;
   }
 }
 
 class FakeCapture implements DictationCapture {
-  final StreamController<List<int>> controller =
+  StreamController<List<int>> controller =
       StreamController<List<int>>.broadcast();
   bool started = false;
   bool stopped = false;
@@ -73,6 +81,9 @@ class FakeCapture implements DictationCapture {
 
   /// Holds initialization open, like an OS permission prompt.
   Completer<void>? startGate;
+
+  /// Holds stop open so a test can prove the state never waits on a recorder.
+  Completer<void>? stopGate;
 
   /// Mirrors a recorder whose stop is a no-op before start has resolved.
   bool stopBeforeStartIsNoop = false;
@@ -90,7 +101,10 @@ class FakeCapture implements DictationCapture {
     if (gate != null) await gate.future;
     final failure = startFailure;
     if (failure != null) throw failure;
+    // Each recorder stream belongs to one take.
+    controller = StreamController<List<int>>.broadcast();
     started = true;
+    stopped = false;
     return controller.stream;
   }
 
@@ -98,11 +112,14 @@ class FakeCapture implements DictationCapture {
   Future<void> stop() async {
     stopCalls++;
     if (stopBeforeStartIsNoop && !started) return;
+    final current = controller;
     stopped = true;
+    final gate = stopGate;
+    if (gate != null) await gate.future;
     // Mirrors the recorder: stopping closes the audio stream, which signals that
     // the final frames were delivered.
-    if (flushOnStop && !controller.isClosed) controller.add([9, 9]);
-    if (!controller.isClosed) await controller.close();
+    if (flushOnStop && !current.isClosed) current.add([9, 9]);
+    if (!current.isClosed) await current.close();
   }
 
   @override
@@ -127,15 +144,21 @@ void main() {
     DictationPreviewPolicy policy = DictationPreviewPolicy.live,
     DateTime Function()? clock,
     Completer<void>? gate,
+    DictationResolver? resolver,
     Duration preReadyStopTimeout = DictationCubit.preReadyStopTimeout,
+    Duration cleanupTimeout = const Duration(seconds: 2),
+    Duration drainTimeout = const Duration(milliseconds: 800),
   }) {
     return DictationCubit(
-      resolver: FakeResolver(transport: transport, failure: failure, gate: gate),
+      resolver:
+          resolver ?? FakeResolver(transport: transport, failure: failure, gate: gate),
       capture: capture,
       previewPolicy: policy,
       sessionIdFactory: () => 'session-1',
       now: clock ?? () => now,
       preReadyStopTimeout: preReadyStopTimeout,
+      cleanupTimeout: cleanupTimeout,
+      drainTimeout: drainTimeout,
     );
   }
 
@@ -1065,6 +1088,279 @@ void main() {
 
       expect(cubit.state.model.selectedModelId, 'whisper-base-int8');
       expect(cubit.state.model.isReady, isTrue);
+    });
+  });
+
+  group('exit and stale take isolation', () {
+    Future<void> begin(FakeDictationTransport transport) async {
+      await cubit.start(device);
+      transport.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-base-int8',
+        'load_ms': 12,
+      });
+      await pump();
+      await pump();
+    }
+
+    test('abort keeps text, returns idle at once, and ignores a hung close and late events', () async {
+      final closeGate = Completer<void>();
+      transport.closeGate = closeGate;
+      cubit = build(cleanupTimeout: const Duration(milliseconds: 30));
+      await begin(transport);
+      transport.controller.add({'event': 'dictation_final', 'seq': 0, 'text': 'kept'});
+      await pump();
+
+      final exiting = cubit.abort();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.discardText, isFalse);
+      expect(cubit.state.committedText, isEmpty);
+      expect(cubit.state.level, 0);
+      expect(cubit.state.awaitingSend, isFalse);
+      expect(cubit.state.errorCode, isNull);
+      expect(transport.commands, contains('cancel'));
+
+      transport.controller.add({'event': 'dictation_final', 'seq': 1, 'text': 'late'});
+      transport.controller.add({'event': 'dictation_done', 'segments': 1});
+      await pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.committedText, isEmpty);
+      expect(cubit.state.errorCode, isNull);
+
+      await exiting.timeout(const Duration(milliseconds: 300));
+      expect(capture.stopped, isTrue);
+      expect(transport.closed, isTrue);
+      closeGate.complete();
+      await pump();
+    });
+
+    test('abort in preparing ignores a late transport and never sends start', () async {
+      final gate = Completer<void>();
+      cubit = build(gate: gate, cleanupTimeout: const Duration(milliseconds: 30));
+      final starting = cubit.start(device);
+      await pump();
+      expect(cubit.state.status, DictationStatus.preparing);
+
+      final exiting = cubit.abort();
+      expect(cubit.state.status, DictationStatus.idle);
+      gate.complete();
+      await starting;
+      await exiting.timeout(const Duration(milliseconds: 300));
+
+      expect(transport.commands, isEmpty);
+      expect(transport.closed, isTrue);
+      expect(capture.stopped, isTrue);
+    });
+
+    test('abort while awaiting send resolves the waiter false and keeps text', () async {
+      cubit = build();
+      await begin(transport);
+      transport.controller.add({'event': 'dictation_final', 'seq': 0, 'text': 'kept'});
+      await pump();
+
+      final pending = cubit.sendWhenSettled();
+      await pump();
+      expect(cubit.state.status, DictationStatus.finalizing);
+      expect(cubit.state.awaitingSend, isTrue);
+
+      final exiting = cubit.abort();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.awaitingSend, isFalse);
+      expect(cubit.state.discardText, isFalse);
+      expect(await pending.timeout(const Duration(milliseconds: 300)), isFalse);
+      await exiting;
+    });
+
+    test('abort in finalizing resolves stopAndWait', () async {
+      cubit = build();
+      await begin(transport);
+      var settled = false;
+      final waiting = cubit.stopAndWait().then((_) => settled = true);
+      await pump();
+      expect(cubit.state.status, DictationStatus.finalizing);
+
+      unawaited(cubit.abort());
+      await waiting.timeout(const Duration(milliseconds: 300));
+      expect(settled, isTrue);
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(transport.commands, contains('cancel'));
+    });
+
+    test('abort cancels a pending pre-ready stop timer', () async {
+      cubit = build(preReadyStopTimeout: const Duration(milliseconds: 30));
+      await cubit.start(device);
+      await cubit.stop();
+      expect(cubit.state.status, DictationStatus.finalizing);
+
+      final exiting = cubit.abort();
+      expect(cubit.state.status, DictationStatus.idle);
+      await pump();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await pump();
+
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.errorCode, isNull);
+      await exiting;
+    });
+
+    test('stop does not hang when the recorder stop never answers', () async {
+      final stopGate = Completer<void>();
+      capture.stopGate = stopGate;
+      cubit = build(
+        cleanupTimeout: const Duration(milliseconds: 30),
+        drainTimeout: const Duration(milliseconds: 20),
+      );
+      await begin(transport);
+
+      final watch = Stopwatch()..start();
+      await cubit.stop().timeout(const Duration(milliseconds: 400));
+      watch.stop();
+
+      expect(watch.elapsedMilliseconds, lessThan(350));
+      expect(cubit.state.status, DictationStatus.finalizing);
+      expect(transport.commands, contains('stop'));
+
+      transport.controller.add({'event': 'dictation_done', 'segments': 0});
+      await pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      stopGate.complete();
+      await pump();
+    });
+
+    test('a hung socket close never holds reset idle', () async {
+      final closeGate = Completer<void>();
+      transport.closeGate = closeGate;
+      cubit = build(cleanupTimeout: const Duration(milliseconds: 30));
+      await begin(transport);
+
+      transport.controller.add({'event': 'dictation_done', 'segments': 0});
+      await pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      closeGate.complete();
+      await pump();
+    });
+
+    test('cancel returns idle with a hung recorder stop and socket close', () async {
+      final stopGate = Completer<void>();
+      final closeGate = Completer<void>();
+      capture.stopGate = stopGate;
+      transport.closeGate = closeGate;
+      cubit = build(cleanupTimeout: const Duration(milliseconds: 30));
+      await begin(transport);
+
+      final closing = cubit.cancel();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.discardText, isTrue);
+      await closing.timeout(const Duration(milliseconds: 400));
+      stopGate.complete();
+      closeGate.complete();
+      await pump();
+    });
+
+    test('abort while capture opens then a new press gives the new take the microphone', () async {
+      final gate = Completer<void>();
+      capture.startGate = gate;
+      cubit = build(cleanupTimeout: const Duration(milliseconds: 200));
+      final first = cubit.start(device);
+      await pump();
+      expect(capture.started, isFalse);
+
+      final exiting = cubit.abort();
+      expect(cubit.state.status, DictationStatus.idle);
+      final second = cubit.start(device);
+      await pump();
+      expect(cubit.state.status, DictationStatus.preparing);
+
+      gate.complete();
+      await first;
+      await second.timeout(const Duration(milliseconds: 400));
+      await pump();
+
+      expect(transport.commands, ['start']);
+      expect(capture.started, isTrue);
+      expect(capture.stopCalls, 0, reason: 'old cleanup must not stop the new take');
+      transport.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-base-int8',
+        'load_ms': 12,
+      });
+      await pump();
+      expect(cubit.state.status, DictationStatus.listening);
+      expect(capture.stopped, isFalse);
+
+      capture.controller.add([1, 2, 3, 4]);
+      await pump();
+      expect(transport.audio.single, [1, 2, 3, 4]);
+      await exiting;
+    });
+
+    test('abort while capture closes then a new press keeps the new take recording', () async {
+      final next = FakeDictationTransport();
+      addTearDown(() async {
+        if (!next.controller.isClosed) await next.controller.close();
+      });
+      final stopGate = Completer<void>();
+      cubit = build(
+        resolver: FakeResolver(sequence: [transport, next]),
+        cleanupTimeout: const Duration(milliseconds: 30),
+        drainTimeout: const Duration(milliseconds: 20),
+      );
+      await begin(transport);
+      capture.stopGate = stopGate;
+
+      final stopping = cubit.stop();
+      await pump();
+      expect(cubit.state.status, DictationStatus.finalizing);
+      final exiting = cubit.abort();
+      expect(cubit.state.status, DictationStatus.idle);
+
+      final starting = cubit.start(device);
+      await starting.timeout(const Duration(milliseconds: 400));
+      await pump();
+
+      expect(next.commands, ['start']);
+      expect(capture.started, isTrue);
+      expect(capture.stopped, isFalse);
+      expect(capture.stopCalls, 1, reason: 'only the old take stop was requested');
+      next.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-base-int8',
+        'load_ms': 12,
+      });
+      await pump();
+      expect(cubit.state.status, DictationStatus.listening);
+
+      capture.controller.add([5, 6, 7, 8]);
+      await pump();
+      expect(next.audio.single, [5, 6, 7, 8]);
+
+      stopGate.complete();
+      await stopping;
+      await exiting.timeout(const Duration(milliseconds: 400));
+      await pump();
+      expect(cubit.state.status, DictationStatus.listening);
+      expect(capture.stopped, isFalse);
+      expect(next.audio.single, [5, 6, 7, 8]);
+    });
+
+    test('a late recorder opening after abort is released and ignored', () async {
+      final gate = Completer<void>();
+      capture.startGate = gate;
+      cubit = build(cleanupTimeout: const Duration(milliseconds: 200));
+      final first = cubit.start(device);
+      await pump();
+
+      final exiting = cubit.abort();
+      expect(cubit.state.status, DictationStatus.idle);
+      gate.complete();
+      await first;
+      await exiting.timeout(const Duration(milliseconds: 400));
+      await pump();
+
+      expect(transport.commands, isEmpty);
+      expect(capture.startCalls, 1);
+      expect(capture.stopped, isTrue);
+      expect(cubit.state.status, DictationStatus.idle);
     });
   });
 }

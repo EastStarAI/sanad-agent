@@ -140,6 +140,26 @@ end after a local refusal therefore left every press on every client answered
 `busy` for a minute after a single failed one. The packet costs nothing when the
 route is already gone, and a Client sends it at most once per session.
 
+### Leaving a session
+
+Every session exit settles the state before cleanup. `DictationCubit.abort()` is
+synchronous and keeps the composer text: it bumps the take token, cancels the
+stop timer, clears session flags, emits idle (`discardText: false`, `level: 0`,
+`awaitingSend: false`, no error), resolves `stopAndWait`/`sendWhenSettled` as
+not-sent, and runs bounded cleanup behind the call (cancel/close transport,
+cancel audio subscription, stop the recorder). `cancel()` is the same exit with
+`discardText: true`; red Stop keeps its wait for the last words and its 75 s
+pre-ready / 240 s stop bounds, with each recorder/socket step bounded by
+`cleanupTimeout` (2 s) and the recorder drain by `drainTimeout` (800 ms).
+
+The take token invalidates late answers of an old take: daemon events, stop
+timers, resolver/transport replies, and recorder callbacks check the token (or
+transport/event generation) and never emit, reset, or close a newer take. One
+recorder is shared across takes: a new press waits for the previous take's
+release (bounded) before opening capture, and old cleanup skips stopping the
+recorder while a newer take is active, so an abort while the recorder is still
+opening or closing does not stop the next take.
+
 ## Batch and streaming
 
 | Mode | Runtime | Behaviour |
