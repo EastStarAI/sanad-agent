@@ -1,0 +1,69 @@
+name: Egyptian voice helper manual build
+
+# Hand-started only. Builds the GPL-3.0-only Egyptian voice helper archives
+# (`eghelper-1.0.0-<target>.tar.gz`) and their check reports for one target or
+# the whole matrix. The workflow is never called by ci.yml or release.yml: it
+# keeps a read-only token, publishes no release, uses no secret, and uploads the
+# archives as workflow artifacts only. See tools/tts_egyptian/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Helper target to build (all builds every target)
+        type: choice
+        default: macos-arm64
+        options:
+          - macos-arm64
+          - macos-x64
+          - linux-x64
+          - linux-arm64
+          - windows-x64
+          - all
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  helper:
+    name: Helper ${{ matrix.target }}
+    if: ${{ inputs.target == 'all' || inputs.target == matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos-arm64, macos-x64, linux-x64, linux-arm64, windows-x64]
+        include:
+          - target: macos-arm64
+            runner: macos-26
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: windows-x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and check (macOS and Linux)
+        if: ${{ matrix.target != 'windows-x64' }}
+        shell: bash
+        run: tools/tts_egyptian/build_helper.sh --target "${{ matrix.target }}"
+      - name: Build and check (Windows)
+        if: ${{ matrix.target == 'windows-x64' }}
+        shell: pwsh
+        run: tools/tts_egyptian/build_helper.ps1 -Target '${{ matrix.target }}'
+      - name: Upload the helper archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: eghelper-1.0.0-${{ matrix.target }}
+          path: |
+            tools/tts_egyptian/dist/eghelper-1.0.0-${{ matrix.target }}.tar.gz
+            tools/tts_egyptian/dist/eghelper-1.0.0-${{ matrix.target }}.check.json
+          if-no-files-found: error
+          retention-days: 14
