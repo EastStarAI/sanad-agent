@@ -28,39 +28,63 @@ existing provider paths (Add provider, credential edit, delete). Its credential
 lives in the secret owner keyed by the instance id, is never written to logs,
 snapshots, events or test names, and is never copied into `.env`.
 
-`resolveSerperSearchApiKey` is the one place the runtime reads the key:
+`SerperCredentialOwner` is the single owner that answers which Serper key is in
+use. Dispatch, the device settings snapshot, the provider page `has_key` and the
+legacy `serper_api_key` settings call all ask it. Its resolution table, in order:
 
-- A Home with one or more Serper connections reads the stored credential of the
-  first connection that has a nonempty key. A Home whose Serper connections are
-  all keyless answers an empty key, so the Google option stays unavailable and
-  the legacy `.env` value is not resurrected after a connection was deleted.
-- A Home with no Serper connection keeps the legacy `.env` `SERPER_API_KEY`
-  path (deprecated after carry), so a failed carry, a removed connection or a
-  downgrade never breaks search.
+1. A nonempty process environment override `SERPER_API_KEY` is used and never
+   copied anywhere; settings report it as managed outside.
+2. The stored credential of the user's single Serper connection (a hidden
+   pending carry connection is excluded). A keyless user connection is not a
+   key and stops here; no `.env` value revives beneath it.
+3. Only while the durable carry state is unfinished (`none` or `pending`): the
+   legacy `.env` `SERPER_API_KEY` value, as before.
+4. After a finished carry (`done`) or any removal by the user (`removed`): no
+   key. The configured provider falls back to its keyless DuckDuckGo path.
 
-### One-time key carry
+A user connection with a stored key wins over a pending carry, and a user
+credential edit or removal wins over an in-flight carry. One Serper connection
+at most is enforced when an instance is created: the Agent refuses a second
+Serper instance, and the Client Add provider path surfaces the existing save
+refusal without adding a second connection or a new screen.
+
+### Durable key carry
 
 On daemon start, after the workspace settings migration and after the secret
 vault is ready (bounded 10 s wait), `SerperKeyCarryService` runs:
 
-- A Home without `.env` `SERPER_API_KEY` carries nothing and stays on
-  DuckDuckGo.
-- A nonempty process environment override of `SERPER_API_KEY` is not copied.
-- An existing Serper connection with a stored credential marks the carry
-  complete; an existing keyless connection leaves the legacy path in use and
-  is never duplicated or overwritten.
-- Otherwise it creates one `serper` instance (search ability only), stores the
-  key through the credential owner, reads it back from the secret owner and
-  compares before writing the completion marker `serper_key_carry.json` in
-  Sanad Home (no secret in the marker), and marks the instance `ready`.
-- A failed carry removes the partial connection and leaves today's `.env`
-  search path working; the next start retries. A completed carry never runs
-  again, so a second start creates no duplicate connection.
+- Carry state lives in `serper_key_carry.json` in Sanad Home (owner-only, no
+  secret): `none` when untouched, `pending` with the connection id and the
+  credential revision baseline, `done`, or `removed`. A round-1 completion
+  marker `{completed: true}` is read as `done`.
+- A Home without `.env` `SERPER_API_KEY` stays `none` on DuckDuckGo. A nonempty
+  process override is not copied. A user Serper connection with a stored key
+  finishes the carry without creating anything; a keyless user connection
+  leaves `none` and the legacy `.env` path active without being overwritten.
+- Otherwise the service records `pending` with a fresh connection id before
+  writing, creates that one `serper` connection (search ability only) when the
+  row is missing, stores the key through the credential owner, reads it back,
+  and only then writes `done`. A restart at any boundary resumes the same id
+  and never creates a second connection; a locked vault leaves `pending` and
+  retries on a later start. If the user edits or removes the credential while
+  pending, the user wins and the hidden draft is abandoned or adopted.
+- A pending carry connection is hidden from `provider.instances.list`, the
+  provider page and `provider_instances_changed`, and is not treated as the
+  user's connection. Startup failures are logged with only the error type,
+  never the error object's content or key.
 
 The original `.env` value is left untouched for an older Agent and a
-downgrade. Search-only connection verification (`provider.instance.test`)
-sends no HTTP request: a stored key marks the connection `ready`, a missing key
-reports `invalidCredential` / `needs_auth`.
+downgrade, and this Agent never reads it again after `done` or `removed`. The
+old settings call that sets or clears `serper_api_key` acts on the single
+connection (a fresh connection is reported configured) and never writes or
+clears `.env`. The Search Change sheet offers a Serper connection as selectable
+only while `serper_configured` reports a usable key; a keyless connection's
+Add key row opens its editor instead of claiming a saved key, and the legacy
+raw-key row appears only for a Home with no connection.
+
+Search-only connection verification (`provider.instance.test`) sends no HTTP
+request: a stored key marks the connection `ready`, a missing key reports
+`invalidCredential` / `needs_auth`.
 
 ## DuckDuckGo redirects
 
