@@ -15,6 +15,7 @@ import '../widgets/dictation_level_range.dart';
 import 'dictation_state.dart';
 
 part 'dictation_cubit_take_lifecycle.dart';
+part 'dictation_cubit_transcription_source.dart';
 
 /// Drives one dictation session against the daemon.
 ///

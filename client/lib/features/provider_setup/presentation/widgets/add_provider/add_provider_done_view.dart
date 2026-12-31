@@ -26,6 +26,9 @@ class AddProviderDoneView extends StatefulWidget {
     required this.onReloadModels,
     this.modelFailed = false,
     this.loadingModels = false,
+    this.supportsDictationSourceSelection = false,
+    this.transcriptionInUse = false,
+    this.onUseTranscription,
   });
 
   final ProviderSetupCubit cubit;
@@ -39,6 +42,19 @@ class AddProviderDoneView extends StatefulWidget {
   final Future<void> Function() onReloadModels;
   final bool modelFailed;
   final bool loadingModels;
+
+  /// Task 1277: whether the answering Agent accepts
+  /// `selectTranscriptionSource`. Without it (an older Agent) no
+  /// transcription row is shown.
+  final bool supportsDictationSourceSelection;
+
+  /// Whether this connection is already the transcription source in use.
+  final bool transcriptionInUse;
+
+  /// Sends `selectTranscriptionSource` for this connection; null hides the
+  /// transcription row.
+  final Future<bool> Function(String providerInstanceId, String mode)?
+  onUseTranscription;
 
   @override
   State<AddProviderDoneView> createState() => _AddProviderDoneViewState();
@@ -87,6 +103,62 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
         if (ability.executable && ability.ability == 'chat') ability.ability,
     ];
   }
+
+  /// Task 1277: an older Agent declares no abilities and reads as chat; a
+  /// declared list without chat (Deepgram) has no chat model step.
+  bool get _declaresChat =>
+      widget.template.abilities.isEmpty ||
+      widget.template.abilities.any((a) => a.ability == 'chat');
+
+  /// The transcription wire this template is bound to (`batch`/`streaming`),
+  /// as declared by the Agent; null when none is bound.
+  String? get _transcriptionWire {
+    for (final ability in widget.template.abilities) {
+      if (ability.ability == 'transcription') return ability.wire;
+    }
+    return null;
+  }
+
+  bool get _showTranscription =>
+      widget.supportsDictationSourceSelection &&
+      _transcriptionWire != null &&
+      widget.onUseTranscription != null;
+
+  Future<void> _useTranscription() async {
+    final send = widget.onUseTranscription;
+    final wire = _transcriptionWire;
+    if (send == null || wire == null) return;
+    if (mounted) setState(() => _useError = null);
+    final ok = await send(widget.instance.id, wire);
+    if (!mounted) return;
+    if (!ok) {
+      setState(
+        () => _useError = AppLocalizations.of(context)!.addProviderSaveFailed,
+      );
+    }
+  }
+
+  Widget _useButton(String keyName, VoidCallback? onPressed) =>
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 160),
+        child: OutlinedButton(
+          key: Key(keyName),
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            foregroundColor: context.ap.text,
+            side: BorderSide(color: context.ap.fieldBorder),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          child: Text(
+            AppLocalizations.of(context)!.addProviderUseNamed(_providerLabel),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      );
 
   Future<void> _pickModel() async {
     final l10n = AppLocalizations.of(context)!;
@@ -216,37 +288,54 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
             ? state.selectedModel!.trim()
             : (widget.instance.defaultModel ?? '');
         final chatTask = widget.tasks.where((task) => task.ability == 'chat').firstOrNull;
+        final transcriptionTask = widget.tasks.where((task) => task.ability == 'transcription').firstOrNull;
         final rows = <Widget>[];
         final abilities = _executableAbilities();
-        for (var i = 0; i < abilities.length; i++) {
-          final ability = abilities[i];
-          final inUse = widget.chatInUse && ability == 'chat';
+        if (_declaresChat) {
+          for (var i = 0; i < abilities.length; i++) {
+            final ability = abilities[i];
+            final inUse = widget.chatInUse && ability == 'chat';
+            rows.add(
+              AddProviderRow(
+                key: const Key('add_provider_done_chat_row'),
+                title: l10n.modelsTaskChat,
+                subtitle: inUse
+                    ? l10n.addProviderInUse
+                    : l10n.addProviderNow(
+                        _currentValueFor(l10n, chatTask),
+                      ),
+                divider: i > 0,
+                trailing: inUse
+                    ? null
+                    : _useButton(
+                        'add_provider_use_chat',
+                        saving ? null : () => unawaited(_useChat()),
+                      ),
+              ),
+            );
+          }
+        }
+        // Task 1277 (card 801 contract, sheet itself is not here): beside
+        // the chat row — or alone for a transcription-only provider — one
+        // row naming the source in use, with a Use button that sends
+        // selectTranscriptionSource. An Agent without the capability
+        // (_showTranscription false) shows no such row.
+        if (_showTranscription) {
           rows.add(
             AddProviderRow(
-              key: const Key('add_provider_done_chat_row'),
-              title: l10n.modelsTaskChat,
-              subtitle: inUse
+              key: const Key('add_provider_done_transcription_row'),
+              title: l10n.modelsTaskTranscription,
+              subtitle: widget.transcriptionInUse
                   ? l10n.addProviderInUse
                   : l10n.addProviderNow(
-                      _currentValueFor(l10n, chatTask),
+                      _currentValueFor(l10n, transcriptionTask),
                     ),
-              divider: i > 0,
-              trailing: inUse
+              divider: rows.isNotEmpty,
+              trailing: widget.transcriptionInUse
                   ? null
-                  : ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 160),
-                      child: OutlinedButton(
-                        key: const Key('add_provider_use_chat'),
-                        onPressed: saving ? null : () => unawaited(_useChat()),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 36),
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          foregroundColor: context.ap.text,
-                          side: BorderSide(color: context.ap.fieldBorder),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: Text(l10n.addProviderUseNamed(_providerLabel), overflow: TextOverflow.ellipsis),
-                      ),
+                  : _useButton(
+                      'add_provider_use_transcription',
+                      saving ? null : () => unawaited(_useTranscription()),
                     ),
             ),
           );
@@ -254,6 +343,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_declaresChat) ...[
             AddProviderGroupLabel(l10n.addProviderChatModelAt(_providerLabel)),
             AddProviderCard(
               children: [
@@ -265,12 +355,13 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
                 ),
               ],
             ),
+            ],
             if (rows.isNotEmpty) ...[
               AddProviderGroupLabel(l10n.addProviderUseNowQuestion),
               AddProviderCard(children: rows),
             ],
             AddProviderNote(
-              abilities.contains('transcription')
+              _showTranscription
                   ? l10n.addProviderDoneNoteTranscription(_providerLabel)
                   : l10n.addProviderDoneNote,
               top: 8,

@@ -450,7 +450,26 @@ List<ProviderTemplateDto> _templates({bool older = false}) => [
               wire: 'chat_completions',
               executable: true,
             ),
-            ProviderAbilityDeclarationDto(ability: 'transcription'),
+            ProviderAbilityDeclarationDto(
+              ability: 'transcription',
+              wire: 'batch',
+            ),
+          ],
+  ),
+  _template(
+    name: 'deepgram',
+    displayName: 'Deepgram',
+    docsUrl: 'https://console.deepgram.com/api-keys',
+    place: older ? null : 'cloud',
+    older: older,
+    fallbackModels: const [],
+    abilities: older
+        ? const []
+        : const [
+            ProviderAbilityDeclarationDto(
+              ability: 'transcription',
+              wire: 'streaming',
+            ),
           ],
   ),
   _template(
@@ -532,6 +551,9 @@ Future<void> _openSheet(
   double height = 874,
   ThemeData? theme,
   bool closeCubitOnDismiss = false,
+  bool supportsDictationSourceSelection = false,
+  Future<bool> Function(String providerInstanceId, String mode)?
+  onUseTranscriptionSource,
 }) async {
   tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
@@ -564,6 +586,9 @@ Future<void> _openSheet(
                     cubit: cubit,
                     deviceName: 'Mac',
                     tasks: tasks,
+                    supportsDictationSourceSelection:
+                        supportsDictationSourceSelection,
+                    onUseTranscriptionSource: onUseTranscriptionSource,
                   );
                 } finally {
                   if (closeCubitOnDismiss) await cubit.close();
@@ -1354,5 +1379,188 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     }
+  });
+
+  // Task 1277 (card 807): Deepgram joins the pick list as a
+  // transcription-only row; its last step has no chat model, only the
+  // transcription row. Groq gains the same row beside its chat row.
+  group('Deepgram in the Add list (1277)', () {
+    List<ProviderPageTaskDto> tasks() => [
+      _task(
+        'chat',
+        providerId: 'default',
+        providerName: 'OpenRouter',
+        model: 'deepseek-v4-flash',
+      ),
+      _task(
+        'transcription',
+        providerId: 'sanad',
+        providerName: 'Sanad',
+        model: 'Whisper internal',
+      ),
+    ];
+
+    testWidgets('pick list shows Deepgram with its text and filters it', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient();
+      await _openSheet(tester, fake: fake);
+      expect(find.byKey(const Key('add_provider_pick_row_deepgram')), findsOneWidget);
+      expect(find.text('Transcription while you speak'), findsOneWidget);
+      expect(find.text('Chat · Transcription'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('add_provider_filter_transcription')));
+      await _wait(tester);
+      expect(find.byKey(const Key('add_provider_pick_row_deepgram')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_openrouter')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('add_provider_filter_chat')));
+      await _wait(tester);
+      expect(find.byKey(const Key('add_provider_pick_row_deepgram')), findsNothing);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+    });
+
+    testWidgets('Arabic pick list shows the approved Deepgram text', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient();
+      await _openSheet(tester, fake: fake, locale: 'ar');
+      final l10n = AppLocalizations.of(
+        tester.element(find.byKey(const Key('add_provider_sheet'))),
+      )!;
+      expect(find.text(l10n.addProviderStreamingTranscriptionSubtitle), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+    });
+
+    testWidgets(
+      'Deepgram last step: no chat model, Use sends streaming, Done is inert',
+      (tester) async {
+        final fake = _AddFakeClient(
+          instances: [
+            _instance(
+              id: 'default',
+              templateId: 'openrouter',
+              displayName: 'OpenRouter',
+              isDefault: true,
+            ),
+          ],
+        );
+        final sent = <String>[];
+        await _openSheet(
+          tester,
+          fake: fake,
+          tasks: tasks(),
+          supportsDictationSourceSelection: true,
+          onUseTranscriptionSource: (id, mode) async {
+            sent.add('$id:$mode');
+            return true;
+          },
+        );
+        await _openPick(tester, 'deepgram');
+        expect(find.byKey(const Key('add_provider_where_key')), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const Key('add_provider_api_key_field')),
+          'plain words key',
+        );
+        await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+
+        // No chat model step at all: no model row, no chat row.
+        expect(find.byKey(const Key('add_provider_done_model_row')), findsNothing);
+        expect(find.byKey(const Key('add_provider_done_chat_row')), findsNothing);
+        expect(find.byKey(const Key('add_provider_use_chat')), findsNothing);
+        expect(find.byKey(const Key('add_provider_manual_model_field')), findsNothing);
+        // Only the transcription row, with the source in use.
+        expect(find.byKey(const Key('add_provider_done_transcription_row')), findsOneWidget);
+        expect(find.text('Transcription'), findsOneWidget);
+        expect(find.text('Now: Whisper internal'), findsOneWidget);
+        expect(fake.modelRefreshCalls, isEmpty);
+
+        await _tap(tester, find.byKey(const Key('add_provider_use_transcription')));
+        expect(sent, ['inst-1:streaming']);
+        expect(find.byKey(const Key('add_provider_use_transcription')), findsNothing);
+
+        await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+        // Done changed nothing about chat, and the connection survived.
+        expect(fake.setDefaultIds, isEmpty);
+        expect(fake.removedIds, isEmpty);
+        expect(fake.instances.any((i) => i.templateId == 'deepgram'), isTrue);
+      },
+    );
+
+    testWidgets('Groq last step gains the transcription row beside chat', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [
+          _instance(
+            id: 'default',
+            templateId: 'openrouter',
+            displayName: 'OpenRouter',
+            isDefault: true,
+          ),
+        ],
+      );
+      final sent = <String>[];
+      await _openSheet(
+        tester,
+        fake: fake,
+        tasks: tasks(),
+        supportsDictationSourceSelection: true,
+        onUseTranscriptionSource: (id, mode) async {
+          sent.add('$id:$mode');
+          return true;
+        },
+      );
+      await _openPick(tester, 'groq');
+      await tester.enterText(
+        find.byKey(const Key('add_provider_api_key_field')),
+        'plain words key',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+
+      expect(find.byKey(const Key('add_provider_done_model_row')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_done_chat_row')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_done_transcription_row')), findsOneWidget);
+      expect(find.text('Now: Whisper internal'), findsOneWidget);
+      expect(
+        find.textContaining('sends your voice to Groq'),
+        findsOneWidget,
+      );
+
+      await _tap(tester, find.byKey(const Key('add_provider_use_transcription')));
+      expect(sent, ['inst-1:batch']);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fake.removedIds, isEmpty);
+    });
+
+    testWidgets('without the Agent capability there is no transcription row', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient();
+      await _openSheet(
+        tester,
+        fake: fake,
+        tasks: tasks(),
+        supportsDictationSourceSelection: false,
+        onUseTranscriptionSource: (id, mode) async => true,
+      );
+      await _openPick(tester, 'deepgram');
+      await tester.enterText(
+        find.byKey(const Key('add_provider_api_key_field')),
+        'plain words key',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+      expect(find.byKey(const Key('add_provider_done_transcription_row')), findsNothing);
+      expect(find.byKey(const Key('add_provider_done_model_row')), findsNothing);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fake.setDefaultIds, isEmpty);
+      expect(fake.removedIds, isEmpty);
+    });
   });
 }

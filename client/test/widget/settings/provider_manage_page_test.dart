@@ -630,6 +630,41 @@ void main() {
     expect(result.client.abilityCalls, isEmpty);
   });
 
+  // Task 1277: a transcription-only connection (Deepgram) shows no Chat
+  // switch, no default model and no failover switch; the key, the test and
+  // delete stay.
+  testWidgets('transcription-only Manage hides every chat control', (
+    tester,
+  ) async {
+    final instance = _instanceJson(
+      id: 'dg',
+      name: 'Deepgram',
+      templateId: 'deepgram',
+      defaultModel: null,
+      isDefault: false,
+    )..['abilities'] = [
+      {
+        'ability': 'transcription',
+        'enabled': true,
+        'executable': false,
+        'wire': 'streaming',
+      },
+    ];
+    await pumpManagePage(
+      tester,
+      providerId: 'dg',
+      instances: [instance],
+      size: const Size(402, 1400),
+    );
+
+    expect(find.byKey(ProviderManageKeys.chatSwitch), findsNothing);
+    expect(find.byKey(ProviderManageKeys.defaultModel), findsNothing);
+    expect(find.byKey(ProviderManageKeys.failoverSwitch), findsNothing);
+    expect(find.byKey(ProviderManageKeys.keyButton), findsOneWidget);
+    expect(find.byKey(ProviderManageKeys.testButton), findsOneWidget);
+    expect(find.byKey(ProviderManageKeys.deleteButton), findsOneWidget);
+  });
+
   testWidgets(
       'usage bars start and end at the same place for one to four windows',
       (tester) async {

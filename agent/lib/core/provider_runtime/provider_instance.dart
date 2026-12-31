@@ -104,6 +104,11 @@ class ProviderInstance {
   /// Whether this instance was created from the reserved Custom template.
   bool get isCustom => templateId == kCustomProviderTemplateId;
 
+  /// Whether its template declares chat. An unknown template keeps the
+  /// legacy chat assumption; a known transcription-only template (task
+  /// 1277) is never a chat route.
+  bool get declaresChat => template?.declaresChat ?? true;
+
   /// Effective base URL, falling back to the template default.
   String? get effectiveBaseUrl => baseUrl ?? template?.defaultBaseUrl;
 

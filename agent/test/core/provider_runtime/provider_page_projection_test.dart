@@ -487,4 +487,32 @@ void main() {
       0,
     );
   });
+
+  // Task 1277: a transcription-only instance projects as its own row with
+  // chat disabled; it never becomes the chat task's provider.
+  test('a Deepgram row is transcription-only and never the chat task', () {
+    _create(repo, instances, templateId: 'deepgram', name: 'Deepgram');
+
+    final page = projection(dictation: _dictation()).build();
+
+    final row = (page['providers'] as List).singleWhere(
+      (entry) => entry['template_id'] == 'deepgram',
+    );
+    expect(row['chat_enabled'], isFalse);
+    expect(row['abilities'], [
+      {
+        'ability': 'transcription',
+        'enabled': true,
+        'default_model': null,
+        'is_default': false,
+        'executable': false,
+        'wire': 'streaming',
+      },
+    ]);
+    final chatTask = (page['tasks'] as List).singleWhere(
+      (task) => task['ability'] == 'chat',
+    );
+    expect(chatTask['state'], 'not_chosen');
+    expect(chatTask['provider_instance_id'], isNull);
+  });
 }

@@ -36,6 +36,35 @@ class ProviderModelSelection {
 
   Future<void> enter(ProviderInstanceDto instance, {int? token}) async {
     final generation = ++_generation;
+    // Task 1277: a template that declares no chat has no model list to load
+    // and no model to select; the setup lands on its last step directly.
+    final template = _readState().selectedTemplate;
+    if (template != null &&
+        template.abilities.isNotEmpty &&
+        !template.abilities.any((a) => a.ability == 'chat')) {
+      _emit(
+        _readState().copyWith(
+          status: ProviderSetupStatus.modelSelection,
+          selectedInstance: instance,
+          modelOptions: ModelOptionsDto(
+            providerId: instance.templateId,
+            models: const [],
+            selectedModel: null,
+            authenticated: true,
+            authType: instance.authMethod,
+            keyEnv: null,
+            source: 'live',
+          ),
+          selectedModel: null,
+          modelDiscoveryStatus: ModelDiscoveryStatus.loaded,
+          modelDiscoveryError: null,
+          operation: null,
+          loadingMessage: null,
+          error: null,
+        ),
+      );
+      return;
+    }
     _emit(
       _readState().copyWith(
         status: ProviderSetupStatus.modelSelection,

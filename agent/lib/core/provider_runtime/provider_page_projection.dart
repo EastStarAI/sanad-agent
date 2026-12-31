@@ -47,7 +47,9 @@ class ProviderPageProjection {
       for (final state in states) {
         if (state.ability == ProviderAbility.chat) return state.enabled;
       }
-      return true;
+      // Task 1277: declared abilities without chat (transcription-only)
+      // are not chat-enabled; only an absent declaration assumes chat.
+      return states.isEmpty;
     }
 
     ProviderInstance? chatDefault;
@@ -253,7 +255,10 @@ class ProviderPageProjection {
     ProviderInstance instance,
     List<ProviderAbilityState> states,
   ) {
-    var chatEnabled = true;
+    // Task 1277: a declared ability list without chat means this instance
+    // is not a chat provider (transcription-only); an absent list keeps the
+    // legacy chat assumption.
+    var chatEnabled = states.isEmpty;
     for (final state in states) {
       if (state.ability == ProviderAbility.chat) {
         chatEnabled = state.enabled;

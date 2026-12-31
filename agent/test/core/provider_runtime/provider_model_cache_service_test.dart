@@ -372,6 +372,36 @@ void main() {
       );
     });
 
+    // Task 1277: a transcription-only template (Deepgram) declares no chat
+    // at all, so discovery is a no-op — no chat adapter call, no cache row,
+    // no status outcome.
+    test('refresh on a transcription-only instance discovers nothing', () async {
+      repo.createInstance(
+        ProviderInstance(
+          id: 'inst-dg',
+          templateId: 'deepgram',
+          displayName: 'Deepgram',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          status: InstanceStatus.ready,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+      var adapterCalls = 0;
+      runtime.adapterOverride = MockLLMAdapter(() async {
+        adapterCalls++;
+        return [ModelOption(value: 'nova-3', label: 'nova-3')];
+      });
+
+      final refreshed = await cacheService.refresh('inst-dg', manual: true);
+
+      expect(refreshed, isEmpty);
+      expect(adapterCalls, 0);
+      expect(repo.readModelCache('inst-dg', 'models'), isNull);
+      expect(repo.findById('inst-dg')!.status, InstanceStatus.ready);
+    });
+
     test(
       'refresh enriches cached models with thinking_control metadata',
       () async {

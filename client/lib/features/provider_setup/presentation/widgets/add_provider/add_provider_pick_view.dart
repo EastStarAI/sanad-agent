@@ -92,6 +92,14 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
 
   String _rowSubtitle(AppLocalizations l10n, ProviderTemplateDto template) {
     if (_isCustom(template) || _isLocal(template)) return '';
+    // Task 1277: a streaming-transcription-only template (Deepgram) reads
+    // as transcription while you speak, not as a bare ability list.
+    final declared = template.abilities;
+    if (declared.length == 1 &&
+        declared.single.ability == 'transcription' &&
+        declared.single.wire == 'streaming') {
+      return l10n.addProviderStreamingTranscriptionSubtitle;
+    }
     final parts = <String>[
       for (final ability in _abilitiesOf(template))
         if (_abilityLabel(l10n, ability).isNotEmpty) _abilityLabel(l10n, ability),
