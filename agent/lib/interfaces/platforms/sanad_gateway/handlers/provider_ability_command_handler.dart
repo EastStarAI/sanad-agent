@@ -30,9 +30,19 @@ class ProviderAbilityCommandHandler {
   List<Map<String, dynamic>> statesOf(ProviderInstance instance) =>
       abilities.statesFor(instance).map((state) => state.toMap()).toList();
 
+  /// Whether an already-built `provider.ability.result` envelope is a refusal.
+  ///
+  /// A refusal changes nothing, so the caller never follows it with the
+  /// instances-changed broadcast.
+  static bool wasRefused(Map<String, dynamic> envelope) {
+    final payload = envelope['payload'];
+    return payload is Map && payload['error_code'] != null;
+  }
+
   /// `provider.ability.set`: the one ability write. A command without an
-  /// ability is served as chat; an unknown ability is a typed refusal with no
-  /// partial write.
+  /// ability is served as chat; `enabled` is required and must be a boolean;
+  /// an unknown ability or invalid payload is a typed refusal with no partial
+  /// write.
   Future<Map<String, dynamic>> buildSetEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
     final instanceId = event.payload['provider_instance_id'] as String? ?? '';
@@ -45,11 +55,20 @@ class ProviderAbilityCommandHandler {
         'Provider instance not found: $instanceId',
       );
     }
+    final enabled = event.payload['enabled'];
+    if (enabled is! bool) {
+      return _refusal(
+        requestId,
+        instanceId,
+        'invalid_enabled',
+        'The "enabled" field is required and must be true or false.',
+      );
+    }
     try {
       final result = abilities.setAbilityEnabled(
         instance: instance,
         ability: resolveRequestedAbility(event.payload['ability']),
-        enabled: (event.payload['enabled'] as bool?) ?? true,
+        enabled: enabled,
         replacementInstanceId:
             event.payload['replacement_instance_id'] as String?,
       );

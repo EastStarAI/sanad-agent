@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_capability_settings_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
@@ -223,6 +224,9 @@ void main() {
     expect(surviving[ProviderAbility.transcription]?.isDefault, isTrue);
     expect(repo.findById(a.id)!.displayName, 'Go A (old)');
     expect(repo.findDefault()?.id, a.id);
+    // An older Agent re-marking a chat-off instance default does not make it
+    // the chat default.
+    expect(ProviderAbilityService(repo).chatDefault(), isNull);
     upgraded.dispose();
   });
 }

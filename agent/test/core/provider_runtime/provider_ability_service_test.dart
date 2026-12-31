@@ -204,8 +204,38 @@ void main() {
     });
   });
 
+  group('chat off is one atomic write', () {
+    test('a failed default clear leaves no chat-off capability row', () {
+      final instance = _createOpencodeGo(repo, instances, 'Go', makeDefault: true);
+      repo.db.execute('''
+        CREATE TRIGGER block_default_clear
+        BEFORE UPDATE OF is_default ON provider_instances
+        WHEN NEW.is_default = 0
+        BEGIN
+          SELECT RAISE(ABORT, 'default clear blocked');
+        END;
+      ''');
+
+      expect(
+        () => abilities.setAbilityEnabled(
+          instance: repo.findById(instance.id)!,
+          ability: ProviderAbility.chat,
+          enabled: false,
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+
+      expect(abilities.chatEnabled(instance.id), isTrue);
+      expect(abilities.chatDefault()?.id, instance.id);
+      expect(
+        ProviderCapabilitySettingsRepository(repo.db).readFor(instance.id),
+        isEmpty,
+      );
+    });
+  });
+
   group('refusals and defaults', () {
-    test('an unknown ability is a typed refusal with no partial write', () {
+    test('an invalid replacement is a typed refusal with no partial write', () {
       final instance = _createOpencodeGo(repo, instances, 'Go', makeDefault: true);
       expect(
         () => abilities.setAbilityEnabled(
@@ -214,7 +244,13 @@ void main() {
           enabled: false,
           replacementInstanceId: instance.id,
         ),
-        throwsA(isA<ProviderAbilityException>()),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_replacement',
+          ),
+        ),
       );
       final before = ProviderCapabilitySettingsRepository(repo.db).readAll();
       expect(() => resolveRequestedAbility('telepathy'), throwsA(isA<ProviderAbilityException>()));

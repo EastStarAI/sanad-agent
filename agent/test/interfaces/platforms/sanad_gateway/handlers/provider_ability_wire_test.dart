@@ -2,6 +2,7 @@
 
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_capability_settings_repository.dart';
+import 'package:sanad_agent/engine/adapters/missing_provider_adapter.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:test/test.dart';
 
@@ -133,6 +134,68 @@ void main() {
     expect(harness.repo.findDefault(), isNull);
   });
 
+  test('a refusal carries a readable sentence without the internal id', () async {
+    final id = await createGo(name: 'Go', isDefault: true);
+    await harness.abilitySet({
+      'provider_instance_id': id,
+      'ability': 'chat',
+      'enabled': false,
+    });
+    Object? thrown;
+    try {
+      harness.runtime.resolveSignature(providerId: id);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown, isA<ProviderAbilityException>());
+    final adapter =
+        harness.runtime.missingProviderAdapter(thrown) as MissingProviderAdapter;
+    final message = adapter.message;
+    expect(message, contains('Chat is turned off for provider instance "Go"'));
+    expect(message, isNot(contains('ProviderAbilityException')));
+    expect(message, isNot(contains(id)));
+  });
+
+  test('a missing or non-boolean enabled is a typed refusal with no write', () async {
+    final id = await createGo(isDefault: true);
+    for (final body in [
+      {'request_id': 'req-missing', 'provider_instance_id': id, 'ability': 'chat'},
+      {'request_id': 'req-string', 'provider_instance_id': id, 'ability': 'chat', 'enabled': 'false'},
+    ]) {
+      final payload = harness.payloadOf(await harness.abilitySet(body));
+      expect(payload['error_code'], 'invalid_enabled', reason: '$body');
+      expect(payload['enabled'], isNull);
+      expect(payload['error'], isA<String>());
+    }
+    expect(harness.repo.findDefault()?.id, id);
+    expect(
+      ProviderCapabilitySettingsRepository(harness.repo.db).readAll(),
+      isEmpty,
+    );
+  });
+
+  test('a refused ability write broadcasts no instance change', () async {
+    final id = await createGo(isDefault: true);
+    final refused = await harness.abilitySetSequence({
+      'request_id': 'req-bad',
+      'provider_instance_id': id,
+      'ability': 'chat',
+      'enabled': 'nope',
+    });
+    expect(refused, hasLength(1));
+    expect(harness.payloadOf(refused.single)['error_code'], 'invalid_enabled');
+
+    final accepted = await harness.abilitySetSequence({
+      'request_id': 'req-ok',
+      'provider_instance_id': id,
+      'ability': 'chat',
+      'enabled': false,
+    });
+    expect(accepted, hasLength(2));
+    expect(accepted.last['event'], 'provider_instances_changed');
+    expect(harness.payloadOf(accepted.first)['enabled'], isFalse);
+  });
+
   test('an older Client chat-only update leaves newer ability state intact', () async {
     final id = await createGo(isDefault: true);
     await harness.abilitySet({
@@ -172,5 +235,89 @@ void main() {
     expect(payload['error_code'], 'chat_disabled');
     expect(payload['is_default'], isFalse);
     expect(harness.repo.findDefault()?.id, first);
+  });
+
+  test('model snapshot keeps decision and embedding entries out of the chat list', () async {
+    final id = await createGo(isDefault: true);
+    harness.repo.upsertModelCache(
+      instanceId: id,
+      cacheKey: 'models',
+      models: const [
+        {'value': 'kimi-k2.7-code'},
+        {'value': 'zen-decision', 'type': 'decision'},
+        {'value': 'embed-1', 'type': 'embedding'},
+        {'value': 'plain-model'},
+      ],
+      fetchedAt: DateTime.utc(2026, 12, 1),
+      source: 'live',
+      configRevision: 1,
+      credentialRevision: 1,
+    );
+
+    final payload = harness.payloadOf(await harness.snapshot());
+    final row = (payload['instances'] as List).cast<Map>().single;
+    final ids = (row['models'] as List)
+        .map((m) => (m as Map)['value'] ?? m['id'])
+        .toList();
+    expect(ids, ['kimi-k2.7-code', 'plain-model']);
+
+    // A default already using a non-chat-typed model keeps working: it stays
+    // in the list and routes as before.
+    final legacy = await createGo(name: 'Legacy', isDefault: false);
+    harness.instances.updateMetadata(legacy, defaultModel: 'zen-decision');
+    harness.repo.upsertModelCache(
+      instanceId: legacy,
+      cacheKey: 'models',
+      models: const [
+        {'value': 'zen-decision', 'type': 'decision'},
+        {'value': 'other-chat'},
+      ],
+      fetchedAt: DateTime.utc(2026, 12, 1),
+      source: 'live',
+      configRevision: 1,
+      credentialRevision: 1,
+    );
+    final second = harness.payloadOf(await harness.snapshot());
+    final legacyRow = (second['instances'] as List)
+        .cast<Map>()
+        .firstWhere((r) => r['id'] == legacy);
+    expect(
+      (legacyRow['models'] as List).map((m) => (m as Map)['value'] ?? m['id']),
+      containsAll(['zen-decision', 'other-chat']),
+    );
+    final signature = harness.runtime.resolveSignature(
+      providerId: legacy,
+      modelId: 'zen-decision',
+    );
+    expect(signature.modelId, 'zen-decision');
+  });
+
+  test('setting a decision model as a new default is refused', () async {
+    final id = await createGo(name: 'Guard');
+    harness.repo.upsertModelCache(
+      instanceId: id,
+      cacheKey: 'models',
+      models: const [
+        {'value': 'zen-decision', 'type': 'decision'},
+        {'value': 'kimi-k2.7-code'},
+      ],
+      fetchedAt: DateTime.utc(2026, 12, 1),
+      source: 'live',
+      configRevision: 1,
+      credentialRevision: 1,
+    );
+    expect(
+      () => harness.instances.updateMetadata(id, defaultModel: 'zen-decision'),
+      throwsA(
+        isA<ProviderAbilityException>().having(
+          (e) => e.code,
+          'code',
+          'model_not_chat',
+        ),
+      ),
+    );
+    expect(harness.repo.findById(id)!.defaultModel, 'kimi-k2.7-code');
+    final updated = harness.instances.updateMetadata(id, defaultModel: 'other-chat');
+    expect(updated.defaultModel, 'other-chat');
   });
 }

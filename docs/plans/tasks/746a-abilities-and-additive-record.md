@@ -120,6 +120,11 @@ upgrade and the downgrade.
       `docs/technical/agent_database_schema.md` updated.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
+- Deferred to a later task: CLI setup readiness and `model_provider_resolver`
+  still report a chat-off default as ready / "No default provider instance is
+  set." instead of routing through `chatDefault()`; the CLI chat list itself
+  now excludes non-chat (decision/embedding) entries.
+
 ## Success test scenario
 
 1. Start from an old database holding an OpenCode Go instance with UUID, key,

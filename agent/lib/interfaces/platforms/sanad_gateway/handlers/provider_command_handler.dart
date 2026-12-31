@@ -93,6 +93,17 @@ class ProviderCommandHandler {
   Future<Map<String, dynamic>> buildAbilitySetEnvelope(CanonicalEvent event) =>
       _abilityCommands.buildSetEnvelope(event);
 
+  /// The envelopes one `provider.ability.set` request produces: its result,
+  /// plus the instances-changed broadcast only when the write was accepted.
+  /// A refusal changes nothing, so it never broadcasts (Plan 746a).
+  Future<List<Map<String, dynamic>>> buildAbilitySetEnvelopes(
+    CanonicalEvent event,
+  ) async {
+    final result = await buildAbilitySetEnvelope(event);
+    if (ProviderAbilityCommandHandler.wasRefused(result)) return [result];
+    return [result, await buildInstancesChangedBroadcastEnvelope()];
+  }
+
   ProviderCommandHandler({
     required ProviderCatalogService catalog,
     required ProviderInstanceService instanceService,

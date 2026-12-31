@@ -1,3 +1,4 @@
+import '../../evolution/db/sqlite_transaction.dart';
 import 'provider_abilities.dart';
 import 'provider_capability_settings_repository.dart';
 import 'provider_instance.dart';
@@ -103,7 +104,7 @@ class ProviderAbilityService {
       code: 'chat_disabled',
       message:
           'Chat is turned off for provider instance '
-          '"${instance.displayName}" (${instance.id}).',
+          '"${instance.displayName}". Turn chat back on to chat through it.',
     );
   }
 
@@ -144,32 +145,36 @@ class ProviderAbilityService {
       );
     }
 
-    _settings.upsert(
-      instanceId: instanceId,
-      ability: ProviderAbility.chat,
-      enabled: false,
-    );
-    if (!wasChatDefault) {
+    // The opt-out row and the chat default change are one atomic unit: a
+    // failed default write leaves no chat-off row behind.
+    return SqliteTransaction.joinOrRun(_repo.db, () {
+      _settings.upsert(
+        instanceId: instanceId,
+        ability: ProviderAbility.chat,
+        enabled: false,
+      );
+      if (!wasChatDefault) {
+        return const ProviderAbilityUpdateResult(
+          ability: ProviderAbility.chat,
+          enabled: false,
+          chatUnassigned: false,
+        );
+      }
+      if (replacement != null) {
+        _repo.setDefault(replacement.id);
+        return const ProviderAbilityUpdateResult(
+          ability: ProviderAbility.chat,
+          enabled: false,
+          chatUnassigned: false,
+        );
+      }
+      _repo.clearDefault();
       return const ProviderAbilityUpdateResult(
         ability: ProviderAbility.chat,
         enabled: false,
-        chatUnassigned: false,
+        chatUnassigned: true,
       );
-    }
-    if (replacement != null) {
-      _repo.setDefault(replacement.id);
-      return const ProviderAbilityUpdateResult(
-        ability: ProviderAbility.chat,
-        enabled: false,
-        chatUnassigned: false,
-      );
-    }
-    _repo.clearDefault();
-    return const ProviderAbilityUpdateResult(
-      ability: ProviderAbility.chat,
-      enabled: false,
-      chatUnassigned: true,
-    );
+    });
   }
 
   /// Sets the one default model of a non-chat ability on [instanceId].
