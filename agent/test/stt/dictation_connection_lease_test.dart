@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sanad_agent/infrastructure/stt/dictation_audio_buffer.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_session.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
@@ -288,6 +289,131 @@ stt:
       expect(engine.audioLengths.single, 4);
       await channel.close();
       await until(() => !service.isBusy, reason: 'teardown');
+    });
+
+    test('a stop before the recognizer is ready drains the buffered audio once', () async {
+      final engine = FakeSttEngine();
+      final gate = Completer<void>();
+      engine.startGate = gate;
+      final service = serviceWithEngine(engine);
+      final channel = FakeDictationChannel();
+      final run = service.handleChannel(channel);
+
+      channel.addAudio(const [1, 2, 3, 4]);
+      channel.sendCommand(DictationCommand.start);
+      await until(() => engine.started, reason: 'load started');
+      expect(service.isBusy, isTrue);
+
+      channel.addAudio(const [5, 6]);
+      channel.sendCommand(DictationCommand.stop);
+      channel.sendCommand(DictationCommand.stop);
+      expect(engine.finishCalls, 0, reason: 'the latch waits for the load');
+
+      gate.complete();
+      await until(
+        () => channel.eventsOf('dictation_done').isNotEmpty,
+        reason: 'latched stop drained the buffered speech',
+      );
+      await until(() => !service.isBusy, reason: 'lease released after drain');
+
+      expect(engine.callOrder, ['audio:4', 'audio:2', 'finish']);
+      expect(engine.finishCalls, 1, reason: 'duplicate stops drain once');
+      expect(engine.cancelCalls, 0);
+      expect(engine.disposeCalls, 1);
+      expect(channel.eventsOf('dictation_error'), isEmpty);
+      expect(channel.eventsOf('dictation_done'), hasLength(1));
+      await channel.close();
+      await run;
+    });
+
+    test('a stop before start is latched and drains the buffered audio once', () async {
+      final engine = FakeSttEngine();
+      final service = serviceWithEngine(engine);
+      final channel = FakeDictationChannel();
+      final run = service.handleChannel(channel);
+
+      channel.addAudio(const [1, 2, 3, 4]);
+      channel.sendCommand(DictationCommand.stop);
+      await until(
+        () => channel.eventsOf('stt_status').length >= 2,
+        reason: 'pre-start stop answered honestly',
+      );
+      expect(engine.finishCalls, 0);
+
+      channel.sendCommand(DictationCommand.start);
+      await until(
+        () => channel.eventsOf('dictation_done').isNotEmpty,
+        reason: 'latched stop drained after start',
+      );
+      await until(() => !service.isBusy, reason: 'lease released after drain');
+
+      expect(engine.callOrder, ['audio:4', 'finish']);
+      expect(engine.finishCalls, 1);
+
+      await channel.close();
+      await run;
+    });
+
+    test('pre-session overflow reports its bound and releases the lease', () async {
+      final engine = FakeSttEngine();
+      final gate = Completer<void>();
+      engine.startGate = gate;
+      final service = serviceWithEngine(engine);
+      final channel = FakeDictationChannel();
+      final run = service.handleChannel(channel);
+
+      channel.sendCommand(DictationCommand.start);
+      await until(() => engine.started, reason: 'load started');
+
+      final limit = DictationAudioBuffer().maxBytes;
+      channel.addAudio(List<int>.filled(limit, 7));
+      channel.addAudio(const [9]);
+      final error = await channel.awaitEvent('dictation_error');
+      expect(error['code'], 'audio_overflow');
+      expect('${error['message']}', contains('$limit'));
+      expect(service.isBusy, isTrue, reason: 'the engine load is still in flight');
+
+      gate.complete();
+      await until(
+        () => engine.disposed && !service.isBusy,
+        reason: 'overflow abandoned the load and released the lease',
+      );
+      expect(engine.finishCalls, 0);
+      expect(engine.disposeCalls, 1);
+      expect(channel.eventsOf('dictation_ready'), isEmpty);
+
+      await channel.close();
+      await run;
+    });
+
+    test('a missing model surfaces its cause and takes no lease', () async {
+      final emptyHome = Directory.systemTemp.createTempSync('dictation-empty-');
+      addTearDown(() => emptyHome.deleteSync(recursive: true));
+      File('${emptyHome.path}/config.yaml').writeAsStringSync('''
+stt:
+  model_id: egy-whisper-turbo-ggml-q8
+  model_idle_minutes: 0
+''');
+      final engine = FakeSttEngine();
+      final service = DictationService(
+        sanadHome: emptyHome.path,
+        platformSupported: true,
+        engineFor: (_) => engine,
+        whisperRuntimeAvailable: () => true,
+      );
+      final channel = FakeDictationChannel();
+      final run = service.handleChannel(channel);
+
+      channel.sendCommand(DictationCommand.start);
+      final error = await channel.awaitEvent('dictation_error');
+      expect(error['code'], 'unavailable');
+      expect(error['reason'], 'model_not_installed');
+      expect(service.isBusy, isFalse);
+      expect(engine.started, isFalse);
+      expect(channel.eventsOf('dictation_ready'), isEmpty);
+
+      await channel.close();
+      await run;
     });
   });
 }

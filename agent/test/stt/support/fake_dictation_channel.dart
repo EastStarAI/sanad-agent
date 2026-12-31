@@ -82,6 +82,10 @@ class FakeSttEngine implements SttEngine {
   bool disposed = false;
   bool disposedAfterSessionEnd = false;
   bool started = false;
+  int finishCalls = 0;
+  int cancelCalls = 0;
+  int disposeCalls = 0;
+  final List<String> callOrder = <String>[];
 
   /// Held by a test to delay `start()` past a channel close.
   Completer<void>? startGate;
@@ -117,25 +121,38 @@ class FakeSttEngine implements SttEngine {
   }
 
   @override
-  void acceptAudio(Uint8List pcm16) => audioLengths.add(pcm16.length);
+  void acceptAudio(Uint8List pcm16) {
+    audioLengths.add(pcm16.length);
+    callOrder.add('audio:${pcm16.length}');
+  }
 
   @override
   Future<void> finish() async {
     finishCalled = true;
+    finishCalls++;
+    callOrder.add('finish');
     final gate = finishGate;
     if (gate != null) await gate.future;
     emit(const SttDoneEvent(droppedChunks: 0));
   }
 
   @override
-  Future<void> cancel() async => cancelCalled = true;
+  Future<void> cancel() async {
+    cancelCalled = true;
+    cancelCalls++;
+    callOrder.add('cancel');
+  }
 
   @override
-  Future<void> reset() async => resetCalled = true;
+  Future<void> reset() async {
+    resetCalled = true;
+    callOrder.add('reset');
+  }
 
   @override
   Future<void> dispose() async {
     disposed = true;
+    disposeCalls++;
     if (!_events.isClosed) await _events.close();
   }
 

@@ -67,12 +67,13 @@ class _FakeChannel implements DictationChannel {
   final _commands = StreamController<DictationMessage>.broadcast();
   final sent = <(String, Map<String, dynamic>)>[];
   bool closed = false;
+  int dropped = 0;
 
   @override
   Stream<Uint8List> get audio => _audio.stream;
 
   @override
-  int get droppedFrames => 0;
+  int get droppedFrames => dropped;
 
   @override
   Stream<DictationMessage> get commands => _commands.stream;
@@ -331,6 +332,18 @@ void main() {
       final error = channel.eventsOf('dictation_error').single;
       expect(error['code'], 'decode_failed');
       expect(error['message'], 'boom');
+      await session.close();
+    });
+
+    test('dropped audio from the engine queue and the channel reaches done', () async {
+      channel.dropped = 3;
+      final session = sessionWith();
+      await session.start();
+      engine.emit(const SttDoneEvent(droppedChunks: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      final done = channel.eventsOf('dictation_done').single;
+      expect(done['dropped_chunks'], 5);
       await session.close();
     });
   });
