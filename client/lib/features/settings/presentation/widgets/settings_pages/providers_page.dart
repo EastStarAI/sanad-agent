@@ -179,9 +179,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
       // advertises selectTranscriptionSource; the send rides the existing
       // dictation cubit for this device.
       final dictation = context.read<DictationCubit>();
-      final supportsSelection = getIt<DeviceCapabilitiesStore>()
-          .getForAgent(device.id)
-          .supportsDictationSourceSelection;
+      // Unregistered only in bare test harnesses; the app registers the
+      // store at startup. Absent advertisement reads as unsupported.
+      final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
+          ? getIt<DeviceCapabilitiesStore>().getForAgent(device.id).supportsDictationSourceSelection
+          : false;
       await showAddProviderSheet(
         context: context,
         cubit: cubit,

@@ -530,7 +530,12 @@ void main() {
   // Task 1277: a transcription-only instance projects as its own row with
   // chat disabled; it never becomes the chat task's provider.
   test('a Deepgram row is transcription-only and never the chat task', () {
-    _create(repo, instances, templateId: 'deepgram', name: 'Deepgram');
+    final deepgram = _create(repo, instances, templateId: 'deepgram', name: 'Deepgram');
+    // Even a stored default model / default flag never reaches its row.
+    repo.db.execute(
+      'UPDATE provider_instances SET default_model = ?, is_default = 1 WHERE id = ?',
+      ['nova-3', deepgram.id],
+    );
 
     final page = projection(dictation: _dictation()).build();
 
@@ -538,6 +543,8 @@ void main() {
       (entry) => entry['template_id'] == 'deepgram',
     );
     expect(row['chat_enabled'], isFalse);
+    expect(row['is_default'], isFalse);
+    expect(row['default_model'], isNull);
     expect(row['abilities'], [
       {
         'ability': 'transcription',

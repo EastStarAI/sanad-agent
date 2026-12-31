@@ -487,7 +487,9 @@ void main() {
         'recent': [],
       }),
     );
-    await pumpModelsPage(tester, setup: setup);
+    // Task 1277: opening Add reads the DictationCubit for the transcription
+    // source choice, so this pump provides one.
+    await pumpModelsPage(tester, setup: setup, dictation: modelsDictation().cubit);
     await tester.tap(find.byKey(ModelsPageKeys.taskAction('chat')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -834,4 +836,39 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  // Task 1277: a transcription-only row (Deepgram) shows no model line and
+  // no Default mark, even if the payload still carries a default model.
+  testWidgets('transcription-only provider row shows no model or Default', (tester) async {
+    final page = pageJson();
+    final providers = (page['providers'] as List).cast<Map<String, dynamic>>();
+    providers.add(
+      providerJson(
+        id: 'dg',
+        name: 'Deepgram',
+        templateId: 'deepgram',
+        place: 'cloud',
+        state: 'ready',
+        chatEnabled: false,
+        defaultModel: 'nova-3',
+        isDefault: true,
+        abilities: [
+          {'ability': 'transcription', 'enabled': true, 'executable': false, 'wire': 'streaming'},
+        ],
+      ),
+    );
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: page),
+      size: const Size(402, 1800),
+    );
+    final l10n = l10nOf(tester);
+
+    await tester.ensureVisible(find.byKey(ModelsPageKeys.providerRow('dg')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerState('dg')), findsNothing);
+    expect(find.text('nova-3'), findsNothing);
+    expect(find.text(l10n.modelsProviderDefault), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -787,16 +787,19 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
           onReconnect: account ? _reconnect : null,
           onUpdateCredential: account ? null : _openKeyDialog,
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
-          child: Text(
-            l10n.providerManageSettings,
-            style: TextStyle(
-              fontSize: 12.5,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+        // Task 1277: a transcription-only connection has an empty settings
+        // section; its heading goes with it.
+        if (!instance.isTranscriptionOnly)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
+            child: Text(
+              l10n.providerManageSettings,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
-        ),
         ManageSettingsCard(
           instance: instance,
           chatUnassigned: _chatUnassigned,

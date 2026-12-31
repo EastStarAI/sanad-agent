@@ -522,6 +522,7 @@ Future<({_FakeManageClient client, ProviderUsageCubit usage})> pumpManagePage(
   String usageStatus = 'available',
   bool usageFailed = false,
   Locale locale = const Locale('en'),
+  ThemeData? theme,
   Size size = const Size(420, 1600),
 }) async {
   tester.view.physicalSize = size;
@@ -540,6 +541,7 @@ Future<({_FakeManageClient client, ProviderUsageCubit usage})> pumpManagePage(
   await pumpTestApp(
     tester,
     locale: locale,
+    theme: theme,
     child: ProviderManagePage(
       key: UniqueKey(),
       device: _device,
@@ -661,6 +663,8 @@ void main() {
     expect(find.byKey(ProviderManageKeys.chatSwitch), findsNothing);
     expect(find.byKey(ProviderManageKeys.defaultModel), findsNothing);
     expect(find.byKey(ProviderManageKeys.failoverSwitch), findsNothing);
+    // The empty settings section leaves its heading out too.
+    expect(find.text(l10nOf(tester).providerManageSettings), findsNothing);
     expect(find.byKey(ProviderManageKeys.keyButton), findsOneWidget);
     expect(find.byKey(ProviderManageKeys.testButton), findsOneWidget);
     expect(find.byKey(ProviderManageKeys.deleteButton), findsOneWidget);

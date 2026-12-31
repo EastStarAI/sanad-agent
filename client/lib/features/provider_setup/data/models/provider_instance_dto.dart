@@ -74,6 +74,10 @@ class ProviderInstanceDto {
   bool get declaresChat =>
       abilities.isEmpty || abilities.any((a) => a.ability == 'chat');
 
+  /// Transcription-only (1277): abilities declared, no chat declared, so
+  /// the Manage page has no settings section to show under its heading.
+  bool get isTranscriptionOnly => supportsAbilities && !declaresChat;
+
   factory ProviderInstanceDto.fromJson(Map<String, dynamic> json) {
     return ProviderInstanceDto(
       id: (json['id'] ?? '').toString(),

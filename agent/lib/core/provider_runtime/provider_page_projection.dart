@@ -266,11 +266,14 @@ class ProviderPageProjection {
   ) {
     // Task 1277: a declared ability list without chat means this instance
     // is not a chat provider (transcription-only); an absent list keeps the
-    // legacy chat assumption.
+    // legacy chat assumption. Its row carries no default model and no
+    // Default mark either.
     var chatEnabled = states.isEmpty;
+    var declaresChat = states.isEmpty;
     for (final state in states) {
       if (state.ability == ProviderAbility.chat) {
         chatEnabled = state.enabled;
+        declaresChat = true;
         break;
       }
     }
@@ -284,8 +287,8 @@ class ProviderPageProjection {
       'place': placeOf(instance),
       'state': instance.status,
       'chat_enabled': chatEnabled,
-      'is_default': instance.isDefault,
-      if (defaultModel != null && defaultModel.isNotEmpty)
+      'is_default': declaresChat && instance.isDefault,
+      if (declaresChat && defaultModel != null && defaultModel.isNotEmpty)
         'default_model': defaultModel,
       if (account?.accountLabel != null)
         'account_label': account!.accountLabel,

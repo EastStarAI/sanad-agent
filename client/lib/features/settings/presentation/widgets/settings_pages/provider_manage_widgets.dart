@@ -382,7 +382,7 @@ class ManageSettingsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Task 1277: a transcription-only connection has no chat switch, no
     // default model and no failover switch to show.
-    if (instance.supportsAbilities && !instance.declaresChat) {
+    if (instance.isTranscriptionOnly) {
       return const SizedBox.shrink();
     }
     final theme = Theme.of(context);
