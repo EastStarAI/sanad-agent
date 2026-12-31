@@ -48,6 +48,31 @@ output is opened without the package's recovery threshold (100 ms by default),
 which would keep a shorter tail silent after an underrun. Pause silences the output
 at once and cancels both requests; resume asks for the same sentence again.
 
+On phones only (`PhoneReadAloudSession`, `audio_session`), the reading holds
+the spoken-audio session: iOS `Playback` category (required for the
+`spokenAudio` mode; Apple's category table lists neither `Playback` nor
+`PlayAndRecord` as silenced by Ring/Silent) with `spokenAudio` mode, Android
+speech attributes with transient audio focus. `mp_audio_stream` uses
+miniaudio with its default context configuration, which sets iOS
+`PlayAndRecord` + `DefaultToSpeaker` and activates the session every time it
+opens, so that category would win over any configuration made beforehand,
+and `spokenAudio` cannot be used with it. One player-owned, generation-
+stamped session lifetime therefore opens the stream empty, awaits the
+post-open configuration and focus before the first PCM is queued (denied
+focus is the normal playback failure), and does not reacquire for a second
+sentence on the already-open stream. Pause, stop, or an interruption during
+that setup cancels the generation and silences the output immediately.
+A phone voice call or dictation waits for any in-flight session work and
+release before starting its own audio, so no stale read-aloud write can
+reach it; dictation also blocks a new read-aloud output while recording.
+Closing the output (pause, stop, end, failure, leaving) relinquishes the
+session/focus. Android clears even a denied focus request because the
+plugin retains it. An interruption (a call, another app taking focus) pauses the
+reading at the present sentence exactly like the user's pause and never
+resumes it by itself when the interruption ends. Desktop and web never touch
+the session. Only a real iPhone/Android can prove the category/focus
+behavior, interruption delivery, and the speaker route.
+
 ## Highlight
 
 `ReadAloudHighlight` paints the present sentence behind the finished layout,
