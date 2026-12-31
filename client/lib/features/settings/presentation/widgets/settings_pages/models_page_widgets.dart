@@ -86,7 +86,7 @@ class ModelsTasksSection extends StatelessWidget {
           ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 12),
-        SettingsCard(child: Column(children: rows)),
+        SettingsCard.modelsPage(child: Column(children: rows)),
       ],
     );
   }
@@ -437,7 +437,7 @@ class ModelsProvidersSection extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (visible.isEmpty)
-          SettingsCard(
+          SettingsCard.modelsPage(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
@@ -448,15 +448,8 @@ class ModelsProvidersSection extends StatelessWidget {
             ),
           )
         else
-          SettingsCard(
+          SettingsCard.modelsPage(
             key: ModelsPageKeys.providersCard,
-            // Approved list surface: a step lighter than the page, framed.
-            backgroundColor: theme.brightness == Brightness.dark
-                ? const Color(0xFF2A2A2A)
-                : null,
-            borderColor: theme.brightness == Brightness.dark
-                ? const Color(0xFF3B3B3B)
-                : null,
             child: Column(children: rows),
           ),
       ],
@@ -725,17 +718,20 @@ class _AbilityChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
     return Container(
       key: Key('models_provider_ability_$ability'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        color: dark
+            ? const Color(0xFF3A3A3A)
+            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         label,
         style: theme.textTheme.labelMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+          color: dark ? const Color(0xFFCFCFCF) : theme.colorScheme.onSurfaceVariant,
         ),
       ),
     );

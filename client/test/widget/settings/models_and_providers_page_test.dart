@@ -10,6 +10,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../helpers/pump_app.dart';
@@ -83,6 +84,44 @@ void main() {
       {ProviderPageClient.includePageField: true},
     ]);
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('cards share chrome and abilities are legible in $brightness', (
+      tester,
+    ) async {
+      final theme = ThemeData(brightness: brightness);
+      await pumpModelsPage(tester, theme: theme);
+      final dark = brightness == Brightness.dark;
+      final surface = dark
+          ? const Color(0xFF2A2A2A)
+          : theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow;
+      for (final anchor in [
+        find.byKey(ModelsPageKeys.taskRow('chat')),
+        find.byKey(ModelsPageKeys.providerRow('go')),
+        find.byKey(const Key('models_auto_failover_switch')),
+      ]) {
+        final card = find.ancestor(of: anchor, matching: find.byType(SettingsCard));
+        final material = tester.widget<Material>(find.descendant(
+          of: card, matching: find.byType(Material),
+        ).first);
+        expect(material.color, surface);
+        final frame = material.child! as Container;
+        expect(((frame.decoration! as BoxDecoration).border! as Border).top.color,
+            dark ? const Color(0xFF3B3B3B) : theme.colorScheme.outline.withValues(alpha: 0.15));
+      }
+      final chip = tester.widget<Container>(find.byKey(const Key('models_provider_ability_chat')).first);
+      final fill = (chip.decoration! as BoxDecoration).color!;
+      final ink = (chip.child! as Text).style!.color!;
+      if (dark) {
+        expect(fill, const Color(0xFF3A3A3A));
+        expect(ink, const Color(0xFFCFCFCF));
+      }
+      final bg = Color.alphaBlend(fill, surface).computeLuminance();
+      final fg = ink.computeLuminance();
+      expect(fg > bg ? (fg + .05) / (bg + .05) : (bg + .05) / (fg + .05),
+          greaterThanOrEqualTo(4.5));
+    });
+  }
 
   testWidgets('task rows follow Agent order and unexecutable rows say coming soon', (
     tester,
@@ -745,9 +784,8 @@ void main() {
     });
   }
 
-  testWidgets(
-    'long name and long account ellipsize at 360 with the button whole',
-    (tester) async {
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets('long provider row fits at 360 in $locale', (tester) async {
       const longName = 'A very long provider name that keeps going and going';
       const longAccount =
           'a.very.long.account.name@some-long-domain.example.com';
@@ -766,7 +804,7 @@ void main() {
         tester,
         payload: modelsPayload(page: page),
         size: const Size(360, 1800),
-        locale: const Locale('ar'),
+        locale: locale,
       );
       final l10n = l10nOf(tester);
 
@@ -794,6 +832,6 @@ void main() {
       expect(actionRect.left, greaterThanOrEqualTo(rowRect.left));
       expect(actionRect.right, lessThanOrEqualTo(rowRect.right));
       expect(tester.takeException(), isNull);
-    },
-  );
+    });
+  }
 }
