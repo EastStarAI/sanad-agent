@@ -253,6 +253,46 @@ void main() {
       expect(finished.single.samples.length, 10 * _hop);
     });
 
+    test('the 24 s cut lands on the quietest VAD frame of the last 3 s', () {
+      final segmenter = SilenceSegmenter();
+      final emitted = <SpeechSegment>[];
+      // 760 frames of distinct sample markers (stand-ins for distinct words).
+      // Frame 700 (22.4 s) is a quiet VAD frame in the last 3 s of the group.
+      for (var i = 0; i < 760; i++) {
+        final probability = i == 700 ? 0.05 : 0.9;
+        final value = i == 700 ? 0.0 : i.toDouble();
+        emitted.addAll(
+          segmenter.addFrame(
+            SpeechFrame(
+              samples: _samples(_hop, value: value),
+              speechProbability: probability,
+            ),
+          ),
+        );
+      }
+      expect(emitted, hasLength(1));
+      // The cut moved back from the exact 24 s sample to the end of frame 700,
+      // so frames are not split and both sides keep distinct words once.
+      expect(emitted.single.samples.length, 701 * _hop);
+      expect(emitted.single.speechSamples, 700 * _hop);
+      final tail = segmenter.finish();
+      expect(tail, hasLength(1));
+      expect(tail.single.samples.length, 59 * _hop);
+      final all = <SpeechSegment>[...emitted, ...tail];
+      expect(all.fold<int>(0, (sum, s) => sum + s.samples.length), 760 * _hop);
+      var nextFrame = 0;
+      for (final segment in all) {
+        for (var offset = 0; offset < segment.samples.length; offset += _hop) {
+          expect(
+            segment.samples[offset],
+            nextFrame == 700 ? 0.0 : nextFrame.toDouble(),
+          );
+          nextFrame++;
+        }
+      }
+      expect(nextFrame, 760);
+    });
+
     test('cancel reset drops the open segment and VAD-like state', () {
       final segmenter = SilenceSegmenter();
       _feed(segmenter, 10, 0.9, value: 2);

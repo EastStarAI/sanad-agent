@@ -37,10 +37,11 @@ class SpeechSegment {
 }
 
 class _Piece {
-  const _Piece(this.samples, this.isSpeech);
+  const _Piece(this.samples, this.isSpeech, this.probability);
 
   final Float32List samples;
   final bool isSpeech;
+  final double probability;
 }
 
 /// Silence policy D4, flush rule D5, and cost guard D6 over a frame stream.
@@ -52,12 +53,14 @@ class SilenceSegmenter {
     this.keptBreak = const Duration(seconds: 1),
     this.maxGroup = const Duration(seconds: 24),
     this.encoderFloor = const Duration(milliseconds: 8960),
+    this.quietWindow = const Duration(seconds: 3),
     this.speechThreshold = 0.5,
   }) : _pauseSamples = _samplesOf(pause, sampleRate),
        _minSpeechSamples = _samplesOf(minSpeech, sampleRate),
        _keptBreakSamples = _samplesOf(keptBreak, sampleRate),
        _maxGroupSamples = _samplesOf(maxGroup, sampleRate),
-       _encoderFloorSamples = _samplesOf(encoderFloor, sampleRate);
+       _encoderFloorSamples = _samplesOf(encoderFloor, sampleRate),
+       _quietWindowSamples = _samplesOf(quietWindow, sampleRate);
 
   final int sampleRate;
 
@@ -76,6 +79,9 @@ class SilenceSegmenter {
   /// `F`: encoder floor (448 mel frames = 8.96 s) the cost guard measures.
   final Duration encoderFloor;
 
+  /// Look-back from the [maxGroup] ceiling for the quietest VAD frame to cut.
+  final Duration quietWindow;
+
   /// Minimum VAD probability that counts a frame as speech.
   final double speechThreshold;
 
@@ -84,11 +90,12 @@ class SilenceSegmenter {
   final int _keptBreakSamples;
   final int _maxGroupSamples;
   final int _encoderFloorSamples;
+  final int _quietWindowSamples;
 
   List<_Piece> _open = <_Piece>[];
   int _openSamples = 0;
   int _openSpeechSamples = 0;
-  final List<Float32List> _pendingPause = <Float32List>[];
+  final List<_Piece> _pendingPause = <_Piece>[];
   int _pendingPauseSamples = 0;
   bool _active = false;
   bool _pausedLong = false;
@@ -101,9 +108,9 @@ class SilenceSegmenter {
     if (frame.samples.isEmpty) return const <SpeechSegment>[];
     final out = <SpeechSegment>[];
     if (frame.speechProbability >= speechThreshold) {
-      _onSpeech(frame.samples, out);
+      _onSpeech(frame.samples, frame.speechProbability, out);
     } else {
-      _onSilence(frame.samples, out);
+      _onSilence(frame.samples, frame.speechProbability, out);
     }
     return out;
   }
@@ -126,29 +133,29 @@ class SilenceSegmenter {
   /// Drops an open take (cancel / warm reset).
   void reset() => _clearTake();
 
-  void _onSpeech(Float32List samples, List<SpeechSegment> out) {
+  void _onSpeech(Float32List samples, double probability, List<SpeechSegment> out) {
     if (!_active) {
       _active = true;
       _pausedLong = false;
-      _appendPiece(samples, isSpeech: true);
+      _appendPiece(samples, isSpeech: true, probability: probability);
     } else if (_pausedLong) {
       _pausedLong = false;
-      _appendPiece(samples, isSpeech: true);
+      _appendPiece(samples, isSpeech: true, probability: probability);
     } else if (_pendingPauseSamples > 0) {
       // The pause ended before it could flush: keep at most the break and
       // continue the same segment.
       _appendPendingBreak();
       _clearPendingPause();
-      _appendPiece(samples, isSpeech: true);
+      _appendPiece(samples, isSpeech: true, probability: probability);
     } else {
-      _appendPiece(samples, isSpeech: true);
+      _appendPiece(samples, isSpeech: true, probability: probability);
     }
     _maybeEmitMaxGroup(out);
   }
 
-  void _onSilence(Float32List samples, List<SpeechSegment> out) {
+  void _onSilence(Float32List samples, double probability, List<SpeechSegment> out) {
     if (!_active || _pausedLong) return;
-    _addPendingPause(samples);
+    _addPendingPause(samples, probability);
     final pending = _pendingPauseSamples;
 
     if (_openSamples == 0) {
@@ -204,58 +211,102 @@ class SilenceSegmenter {
 
   void _maybeEmitMaxGroup(List<SpeechSegment> out) {
     while (_openSamples >= _maxGroupSamples) {
-      final taken = Float32List(_maxGroupSamples);
-      var filled = 0;
-      var takenSpeech = 0;
-      final remaining = <_Piece>[];
-      for (final piece in _open) {
-        if (filled >= _maxGroupSamples) {
-          remaining.add(piece);
-          continue;
-        }
-        final need = _maxGroupSamples - filled;
-        if (piece.samples.length <= need) {
-          taken.setRange(filled, filled + piece.samples.length, piece.samples);
-          filled += piece.samples.length;
-          if (piece.isSpeech) takenSpeech += piece.samples.length;
-        } else {
-          taken.setRange(filled, filled + need, piece.samples);
-          filled += need;
-          if (piece.isSpeech) takenSpeech += need;
-          remaining.add(_Piece(piece.samples.sublist(need), piece.isSpeech));
-        }
+      final cutCount = _quietestCutCount();
+      if (cutCount == 0) {
+        _emitPieceSlice(out, _maxGroupSamples);
+        continue;
       }
-      _open = remaining;
-      _openSamples -= _maxGroupSamples;
+      var takenSamples = 0;
+      var takenSpeech = 0;
+      for (var i = 0; i < cutCount; i++) {
+        final piece = _open[i];
+        takenSamples += piece.samples.length;
+        if (piece.isSpeech) takenSpeech += piece.samples.length;
+      }
+      final taken = Float32List(takenSamples);
+      var offset = 0;
+      for (var i = 0; i < cutCount; i++) {
+        final samples = _open[i].samples;
+        taken.setRange(offset, offset + samples.length, samples);
+        offset += samples.length;
+      }
+      _open = _open.sublist(cutCount);
+      _openSamples -= takenSamples;
       _openSpeechSamples -= takenSpeech;
       out.add(SpeechSegment(samples: taken, speechSamples: takenSpeech));
     }
   }
 
-  void _appendPiece(Float32List samples, {required bool isSpeech}) {
-    _open.add(_Piece(samples, isSpeech));
+  /// Number of leading pieces to include in the next group: the cut lands
+  /// after the quietest VAD frame ending in the last [quietWindow] before the
+  /// [maxGroup] ceiling. Ties prefer the latest boundary so uniform speech still
+  /// fills exactly [maxGroup].
+  int _quietestCutCount() {
+    final windowStart = _maxGroupSamples - _quietWindowSamples;
+    var offset = 0;
+    var cutCount = 0;
+    var cutProbability = double.infinity;
+    var fallbackCount = 0;
+    for (var i = 0; i < _open.length; i++) {
+      final piece = _open[i];
+      final end = offset + piece.samples.length;
+      if (end > _maxGroupSamples) break;
+      fallbackCount = i + 1;
+      if (end >= windowStart && piece.probability <= cutProbability) {
+        cutProbability = piece.probability;
+        cutCount = i + 1;
+      }
+      offset = end;
+    }
+    if (cutCount > 0) return cutCount;
+    return fallbackCount;
+  }
+
+  /// Last resort for a single frame larger than [maxGroup]: split it exactly.
+  void _emitPieceSlice(List<SpeechSegment> out, int count) {
+    final piece = _open.first;
+    final samples = Float32List(count);
+    samples.setRange(0, count, piece.samples);
+    var speech = 0;
+    if (piece.isSpeech) speech = count;
+    final restLength = piece.samples.length - count;
+    _open = <_Piece>[
+      if (restLength > 0)
+        _Piece(piece.samples.sublist(count), piece.isSpeech, piece.probability),
+      ..._open.skip(1),
+    ];
+    _openSamples -= count;
+    _openSpeechSamples -= speech;
+    out.add(SpeechSegment(samples: samples, speechSamples: speech));
+  }
+
+  void _appendPiece(
+    Float32List samples, {
+    required bool isSpeech,
+    required double probability,
+  }) {
+    _open.add(_Piece(samples, isSpeech, probability));
     _openSamples += samples.length;
     if (isSpeech) _openSpeechSamples += samples.length;
   }
 
-  void _addPendingPause(Float32List samples) {
-    _pendingPause.add(samples);
+  void _addPendingPause(Float32List samples, double probability) {
+    _pendingPause.add(_Piece(samples, false, probability));
     _pendingPauseSamples += samples.length;
   }
 
   void _appendPendingBreak() {
     if (_pendingPauseSamples <= 0) return;
-    final keep = math.min(_pendingPauseSamples, _keptBreakSamples);
-    if (keep <= 0) return;
-    final breakSamples = Float32List(keep);
-    var filled = 0;
+    var remaining = math.min(_pendingPauseSamples, _keptBreakSamples);
     for (final piece in _pendingPause) {
-      if (filled >= keep) break;
-      final take = math.min(piece.length, keep - filled);
-      breakSamples.setRange(filled, filled + take, piece);
-      filled += take;
+      if (remaining <= 0) break;
+      final take = math.min(piece.samples.length, remaining);
+      final samples = take == piece.samples.length
+          ? piece.samples
+          : piece.samples.sublist(0, take);
+      _appendPiece(samples, isSpeech: false, probability: piece.probability);
+      remaining -= take;
     }
-    _appendPiece(breakSamples, isSpeech: false);
   }
 
   Float32List _concatOpen() {

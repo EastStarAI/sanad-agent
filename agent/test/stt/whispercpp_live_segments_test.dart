@@ -57,7 +57,11 @@ class _TakeSession {
   final StreamSubscription<SttEvent> _subscription;
   final StreamSubscription<LogRecord> _logSub;
 
+  bool _disposed = false;
+
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
     await _subscription.cancel();
     await _logSub.cancel();
     await engine.dispose();
@@ -125,6 +129,30 @@ Future<void> _waitForLog(List<String> logs, String prefix) async {
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
 }
+
+Future<String> _takeText({
+  required String model,
+  required String vad,
+  required Uint8List audio,
+}) async {
+  final session = await _openTake(model: model, vad: vad);
+  await _feedAudio(session.engine, audio, chunkDelayMs: 4);
+  await _finishTake(session);
+  final text = session.events
+      .whereType<SttFinalEvent>()
+      .map((event) => event.text)
+      .join(' ');
+  await session.dispose();
+  return text;
+}
+
+String _wordsOnly(String text) => text
+    .replaceAll(RegExp(r'[.!?؟,،;؛]'), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+int _sentenceEnds(String text) =>
+    RegExp(r'[.!?؟]').allMatches(text).length;
 
 Future<_TakeResult> _runTake({
   required String model,
@@ -352,6 +380,135 @@ void main() {
       expect(session.events.whereType<SttErrorEvent>(), isEmpty);
     },
     timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'a 24.1 s Stop keeps the short voiced tail while its 24 s group decodes',
+    () async {
+      if (!canRun) {
+        markTestSkipped(
+          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
+        );
+        return;
+      }
+      final fixture = fixtureFile.readAsBytesSync();
+      final unique = File(
+        'test/fixtures/stt/ar_cut_tail_distinct_words.pcm',
+      ).readAsBytesSync();
+      // 24.1 s: four repeats of the checked-in phrase, then a distinct phrase
+      // spanning the 24 s boundary so words on both sides are different.
+      const totalBytes = 771200; // 24.1 s at 16 kHz mono PCM16LE
+      final prefixBytes = fixture.length * 4;
+      expect(unique.length, greaterThanOrEqualTo(totalBytes - prefixBytes));
+      final audio = Uint8List(totalBytes);
+      for (var i = 0; i < 4; i++) {
+        audio.setRange(i * fixture.length, (i + 1) * fixture.length, fixture);
+      }
+      audio.setRange(
+        prefixBytes,
+        totalBytes,
+        Uint8List.sublistView(unique, 0, totalBytes - prefixBytes),
+      );
+      final session = await _openTake(model: model, vad: vad);
+      // Exactly 24.0 s starts the live 24 s cut while 0.1 s is still to come.
+      await _feedAudio(
+        session.engine,
+        Uint8List.sublistView(audio, 0, 768000),
+        chunkDelayMs: 4,
+      );
+      await _waitForLog(session.logs, 'dictation decode: ');
+      expect(
+        session.logs.any((line) => line.startsWith('dictation decode: ')),
+        isTrue,
+        reason: 'the 24 s group must be decoding while the tail arrives',
+      );
+      // The remaining voiced 100 ms arrives during that decode, then Stop.
+      await _feedAudio(
+        session.engine,
+        Uint8List.sublistView(audio, 768000),
+        chunkDelayMs: 0,
+      );
+      await _finishTake(session);
+
+      final finals = session.events.whereType<SttFinalEvent>().toList();
+      expect(
+        finals.length,
+        greaterThanOrEqualTo(2),
+        reason: 'the short voiced Stop tail must not be dropped by a crest veto',
+      );
+      // Distinct words before the cut stay in the first final and the words
+      // after it stay in the tail final; nothing is lost to the handoff.
+      expect(
+        finals.first.text,
+        anyOf(contains('الطيور'), contains('السماء')),
+        reason: 'words before the cut must survive in the first final',
+      );
+      expect(
+        finals.last.text,
+        anyOf(contains('الدرس'), contains('الجديد')),
+        reason: 'words after the cut must survive in the tail final',
+      );
+      expect(
+        finals.last.text,
+        isNot(contains('الطيور')),
+        reason: 'the tail carries the distinct words after the cut',
+      );
+      final done = session.events.whereType<SttDoneEvent>().single;
+      expect(done.droppedChunks, 0);
+      expect(session.events.whereType<SttErrorEvent>(), isEmpty);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'hesitations keep the batch words without extra sentence ends',
+    () async {
+      if (!canRun) {
+        markTestSkipped(
+          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
+        );
+        return;
+      }
+      final fixture = fixtureFile.readAsBytesSync();
+      final unique = File(
+        'test/fixtures/stt/ar_cut_tail_distinct_words.pcm',
+      ).readAsBytesSync();
+      final cases = <(String, Uint8List)>[
+        (
+          'short hesitation',
+          Uint8List.fromList([
+            ...fixture,
+            ..._silence(const Duration(milliseconds: 500)),
+            ...unique,
+          ]),
+        ),
+        (
+          'long hesitation',
+          Uint8List.fromList([
+            ...fixture,
+            ...unique,
+            ..._silence(const Duration(milliseconds: 1500)),
+            ...fixture,
+          ]),
+        ),
+      ];
+      for (final (name, audio) in cases) {
+        // One recognizer at a time: the batch run disposes before live starts.
+        final batch = await _takeText(model: model, vad: '', audio: audio);
+        final live = await _takeText(model: model, vad: vad, audio: audio);
+        expect(
+          _wordsOnly(live),
+          _wordsOnly(batch),
+          reason: '$name must preserve every word the batch path heard',
+        );
+        expect(
+          _sentenceEnds(live),
+          lessThanOrEqualTo(_sentenceEnds(batch)),
+          reason: '$name must not invent a sentence end the batch path lacks',
+        );
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
   );
 
   test(

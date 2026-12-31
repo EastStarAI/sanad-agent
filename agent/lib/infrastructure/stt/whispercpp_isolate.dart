@@ -277,18 +277,8 @@ class _WhisperCppWorker {
     final audioSamples = segment.samples.length;
     if (audioSamples <= 0) return;
     final stats = _statsOf(<Float32List>[segment.samples]);
-    final gate = evaluateSpeechGate(peak: stats.peak, rms: stats.rms);
-    if (!gate.decode) {
-      _log(
-        'dictation gate blocked: reason=${gate.reason} '
-        'samples=$audioSamples ms=${audioSamples * 1000 ~/ 16000} '
-        'peak=${gate.peak.toStringAsFixed(4)} '
-        'rms=${gate.rms.toStringAsFixed(4)} '
-        'crest=${gate.crest.toStringAsFixed(2)} minCrest=$kSpeechMinCrest '
-        'minPeak=$kSpeechMinPeak',
-      );
-      return;
-    }
+    // VAD already admitted this audio: a separate crest veto would drop short
+    // voiced tails. Only the fallback whole-take path keeps the silence gate.
     final gain = stats.peak <= 0 ? 1.0 : decodeGain(stats.peak);
     if ((gain - 1).abs() >= 0.01) {
       for (var i = 0; i < segment.samples.length; i++) {
