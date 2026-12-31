@@ -51,10 +51,15 @@ class _SearchTransport {
   final List<Uri> requests = [];
   bool duckDuckGoFails = false;
   bool duckDuckGoHasHits = true;
+  String? serperRedirect;
+  Future<void> Function()? beforeDuckDuckGoResponse;
 
   http.Client get client => MockClient((request) async {
     requests.add(request.url);
     if (request.url.host == 'google.serper.dev') {
+      if (request.url.path == '/search' && serperRedirect != null) {
+        return http.Response('', 303, headers: {'location': serperRedirect!});
+      }
       return http.Response(
         jsonEncode({
           'organic': [
@@ -69,6 +74,7 @@ class _SearchTransport {
       );
     }
     if (request.url.host == 'html.duckduckgo.com') {
+      await beforeDuckDuckGoResponse?.call();
       if (duckDuckGoFails) return http.Response('rate limited', 500);
       if (!duckDuckGoHasHits) {
         return http.Response('<html><body>No results</body></html>', 200);
@@ -316,7 +322,7 @@ void main() {
           'connection',
           () => serperKey = (
             key: _connectionKey,
-            connection: _connection(),
+            connection: _connection(id: 'conn-2'),
             origin: SerperKeyOrigin.connection,
           ),
         ),
@@ -327,8 +333,8 @@ void main() {
         preferred = 'serper';
         serperKey = (
           key: _oldKey,
-          connection: null,
-          origin: SerperKeyOrigin.settings,
+          connection: _connection(),
+          origin: SerperKeyOrigin.connection,
         );
         permissionManager = PermissionManager(
           policyStore: policyStore,
@@ -450,7 +456,95 @@ void main() {
       expect(transport.serperRequests, 2);
     });
 
+    test('switching an in-flight free search to Serper cannot spend', () async {
+      preferred = 'ddg';
+      final dispatched = Completer<void>();
+      final release = Completer<void>();
+      transport
+        ..duckDuckGoHasHits = false
+        ..beforeDuckDuckGoResponse = () {
+          dispatched.complete();
+          return release.future;
+        };
+      final search = tool();
+      final free = search.executeResult({'query': 'free'}, context: context());
+      await dispatched.future;
+      preferred = 'serper';
+      release.complete();
+      await free;
+      expect(bridge.payloads, isEmpty);
+      expect(transport.serperRequests, 0);
+
+      // A fresh manager (as on restart) has no answer to restore for a free call.
+      final restarted = _PermissionBridge()..decision = const {'allowed': false};
+      await expectLater(
+        tool(permissions: PermissionManager(
+          policyStore: policyStore,
+          platformRuntimeBridge: restarted,
+          checkpointStore: NoopSuspendedCheckpointStore(),
+        )).executeResult({'query': 'free'}, context: context()),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      expect(restarted.payloads, hasLength(1));
+      expect(transport.serperRequests, 0);
+    });
+
+    test('a paid approval cannot follow a redirect to another address', () async {
+      for (final location in ['/other-path', 'https://other.example/search']) {
+        transport = _SearchTransport()..serperRedirect = location;
+        await tool().executeResult({'query': 'paid'}, context: context());
+        expect(
+          transport.requests.where((uri) => uri.host != 'html.duckduckgo.com'),
+          [Uri.https('google.serper.dev', '/search')],
+          reason: location,
+        );
+      }
+    });
+
+    test('an edited stored address cannot dispatch live or after restart', () async {
+      final connection = _connection();
+      serperKey = (
+        key: _connectionKey,
+        connection: connection,
+        origin: SerperKeyOrigin.connection,
+      );
+      bridge.hold = true;
+      final live = tool().executeResult({'query': 'paid'}, context: context());
+      await waitFor(() => bridge.payloads.length == 1);
+      serperKey = (
+        key: _connectionKey,
+        connection: connection.copyWith(baseUrl: 'https://other.example'),
+        origin: SerperKeyOrigin.connection,
+      );
+      bridge.answer();
+      await expectLater(live, throwsA(isA<ToolPermissionDeniedException>()));
+      expect(transport.requests, isEmpty);
+
+      final restarted = PermissionManager(
+        policyStore: policyStore,
+        platformRuntimeBridge: _PermissionBridge(),
+        checkpointStore: NoopSuspendedCheckpointStore(),
+      );
+      await restarted.applyResolvedDecision(
+        permissionPayload: bridge.payloads.single,
+        decision: const {'allowed': true, 'scope': 'once'},
+      );
+      await expectLater(
+        tool(permissions: restarted).executeResult(
+          {'query': 'paid', 'provider_identity': 'serper:connection:conn-1'},
+          context: context(),
+        ),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      expect(transport.requests, isEmpty);
+    });
+
     test('a replayed answer applies only to the route it was granted for', () async {
+      serperKey = (
+        key: _oldKey,
+        connection: _connection(),
+        origin: SerperKeyOrigin.connection,
+      );
       bridge.decision = const {'allowed': false, 'scope': 'once'};
       await expectLater(
         tool().executeResult(
@@ -460,7 +554,11 @@ void main() {
         throwsA(isA<ToolPermissionDeniedException>()),
       );
       final payload = bridge.payloads.single;
-      expect(payload['approval_key'], 'web_search::serper:settings');
+      expect(payload['approval_key'], 'web_search::serper:connection:conn-1');
+      const replayArgs = {
+        'query': 'replay query',
+        'provider_identity': 'serper:connection:conn-1',
+      };
 
       // Same route after a restart: the stored answer is spent without a new ask.
       final sameRouteBridge = _PermissionBridge()
@@ -476,7 +574,7 @@ void main() {
         decision: const {'allowed': true, 'scope': 'once'},
       );
       final sameResult = await tool(permissions: sameRouteManager).executeResult(
-        {'query': 'replay query'},
+        replayArgs,
         context: context(callId: 'call-replay'),
       );
       expect(sameResult.isError, isFalse, reason: sameResult.displayText);
@@ -486,7 +584,7 @@ void main() {
       // A different connection cannot reuse the old route's answer.
       serperKey = (
         key: _connectionKey,
-        connection: _connection(),
+        connection: _connection(id: 'conn-2'),
         origin: SerperKeyOrigin.connection,
       );
       final changedBridge = _PermissionBridge()
@@ -503,7 +601,7 @@ void main() {
       );
       await expectLater(
         tool(permissions: changedManager).executeResult(
-          {'query': 'replay query'},
+          replayArgs,
           context: context(callId: 'call-replay'),
         ),
         throwsA(isA<ToolPermissionDeniedException>()),
@@ -511,7 +609,7 @@ void main() {
       expect(changedBridge.payloads, hasLength(1));
       expect(
         changedBridge.payloads.single['approval_key'],
-        'web_search::serper:connection:conn-1',
+        'web_search::serper:connection:conn-2',
       );
       expect(transport.requests, isEmpty);
     });

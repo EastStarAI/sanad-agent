@@ -1,5 +1,6 @@
 import 'package:http/http.dart' as http;
 
+import '../../permissions/permission_manager.dart';
 import '../../../core/provider_runtime/provider_abilities.dart';
 import '../../../core/provider_runtime/serper_search_key.dart';
 import 'duckduckgo_provider.dart';
@@ -80,6 +81,12 @@ class WebSearchService {
       final key = serper.key.trim();
       if (key.isNotEmpty) {
         final connection = serper.connection;
+        final address = connection?.baseUrl;
+        if (address != null && address != SerperProvider.baseUrl) {
+          throw const ToolPermissionDeniedException(
+            'The saved Serper address is not supported; no search request was sent.',
+          );
+        }
         return WebSearchRoute(
           provider: serperProvider,
           identity: connection != null

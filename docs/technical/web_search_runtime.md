@@ -48,9 +48,11 @@ The shared permission order applies: a workspace deny entry for
 `web_search::<route identity>` wins, then a full-access workspace or an allow
 entry, then an owner-stamped turn with `allow_all_tools`; session and replayed
 decisions apply to a matching route. A denial, a cancel, a timeout or a hook
-refusal sends no request. After the answer the tool resolves the route again;
-when the provider or connection is no longer the same it refuses with one
-clear sentence and sends nothing, and dispatch uses only the resolved route.
+refusal sends no request. Live or after restart, an approval never carries over
+to another paid provider, connection, or address, and a free search cannot
+authorize a paid one: refuse or ask again before spending. Replacing the key in
+the same slot for the same provider and address keeps the approval valid; a
+restored paid call may resolve to keyless DuckDuckGo.
 Headless and scheduled turns keep the gated-tool behavior: a one-shot records
 `needs_permission`, a scheduled turn gets no owner bypass, `PreToolUse` hooks
 can only refuse, and `PermissionRequest` and `Notification` hooks stay
@@ -70,8 +72,10 @@ so the Agent refuses a second Serper connection and the template declares
 
 The connection's address is fixed at `https://google.serper.dev`. A blank
 address uses the default on create and leaves the address unchanged on edit;
-a trailing slash is normalized away. An edit to a different origin is refused
-before a key is written. An Agent older than this template treats the stored row
+a trailing slash is normalized away. An edit to another address is refused
+before a key is written. Search also refuses an unsupported stored address and
+never follows a redirect from the fixed `/search` endpoint. An Agent older
+than this template treats the stored row
 as a chat connection, so on downgrade the address saved by this build still
 points to Serper. The older Agent does not enforce the fixed-address rule on
 subsequent edits.
