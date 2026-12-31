@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/execution/direct_execution_backend.dart';
+import 'package:sanad_agent/capabilities/execution/execution_backend_resolver.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
@@ -59,12 +61,19 @@ void main() {
     metadata: {CommandAuthority.payloadKey: CommandAuthority.owner.value},
   );
 
-  ShellExecuteTool shell({PermissionManager? permissionManager}) =>
-      ShellExecuteTool(
-        workspacePath: workspace.path,
-        permissionManager: permissionManager,
-        userSecrets: UserSecretVault(vaults: () => vaults),
-      );
+  ShellExecuteTool shell({
+    PermissionManager? permissionManager,
+    Map<String, String> inherited = const {},
+  }) => ShellExecuteTool(
+    workspacePath: workspace.path,
+    permissionManager: permissionManager,
+    userSecrets: UserSecretVault(vaults: () => vaults),
+    backendResolver: ExecutionBackendResolver(
+      directBackend: DirectExecutionBackend(
+        inheritedEnvironment: () => {...Platform.environment, ...inherited},
+      ),
+    ),
+  );
 
   Map<String, dynamic> decode(ToolExecutionResult result) =>
       jsonDecode(result.displayText) as Map<String, dynamic>;
@@ -147,33 +156,32 @@ void main() {
   });
 
   test(
-    'a stored provider-named secret reaches the child and its echo is redacted',
+    'a stored provider-named secret beats the inherited value and is redacted',
     () async {
-      final envFile = File('${workspace.path}/env.txt');
-      final result = await shell().executeResult({
-        'command': r'env > env.txt; echo "key=$GROQ_API_KEY"',
+      const inheritedValue = 'dummy-inherited-groq-value';
+      final tool = shell(inherited: {'GROQ_API_KEY': inheritedValue});
+      final result = await tool.executeResult({
+        'command': Platform.isWindows
+            ? 'echo key=%GROQ_API_KEY%'
+            : r'echo "key=$GROQ_API_KEY"',
         'description': 'use groq key',
         'secrets': ['GROQ_API_KEY'],
       }, context: ownerContext());
 
       expect(result.isError, isFalse, reason: result.displayText);
-      final env = envFile.readAsStringSync();
-      expect(env, contains('GROQ_API_KEY=$groqValue'));
+      expect(result.displayText, isNot(contains(inheritedValue)));
       expect(result.displayText, isNot(contains(groqValue)));
       expect(decode(result)['output'], contains('key=[REDACTED:GROQ_API_KEY]'));
     },
-    skip: Platform.isWindows ? 'uses the POSIX env command' : false,
   );
 
   test(
-    'a provider-named secret absent from the vault is not found, even when '
-    'Sanad inherited the name: the command never runs and nothing leaks',
+    'an inherited provider name absent from the vault still fails before spawn',
     () async {
-      // OPENAI_API_KEY is a Sanad credential name and may sit in this
-      // process's inherited environment, but it is not stored here; only a
-      // stored `custom:` value may ever be injected.
+      const inheritedValue = 'dummy-inherited-openai-value';
+      final tool = shell(inherited: {'OPENAI_API_KEY': inheritedValue});
       final marker = File('${workspace.path}/ran.txt');
-      final result = await shell().executeResult({
+      final result = await tool.executeResult({
         'command': 'echo ran > ran.txt',
         'description': 'marker',
         'secrets': ['OPENAI_API_KEY'],
@@ -181,7 +189,9 @@ void main() {
 
       expect(result.isError, isTrue);
       expect(result.errorCode, ToolResultErrorCode.notFound);
+      expect(decode(result)['terminal_reason'], 'secret_not_found');
       expect(result.displayText, contains('OPENAI_API_KEY'));
+      expect(result.displayText, isNot(contains(inheritedValue)));
       expect(marker.existsSync(), isFalse);
     },
   );

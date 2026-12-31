@@ -540,7 +540,7 @@ void main() {
     });
 
     test('rejects reserved secret names with reserved_secret_name', () async {
-      for (final reserved in ['PATH', 'SANAD_X', 'SANAD_HOME']) {
+      for (final reserved in ['PATH', 'SANAD_X', 'SANAD_HOME', 'index']) {
         final setRes = await handler.buildSetEnvelope(
           setEvent(name: reserved, value: canary),
         );

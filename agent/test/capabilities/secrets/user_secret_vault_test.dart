@@ -83,6 +83,31 @@ void main() {
   );
 
   test(
+    'rejecting the vault index name leaves earlier secrets intact',
+    () async {
+      final vaults = await SecretVaults.open(store: store);
+      final secrets = UserSecretVault(vaults: () => vaults);
+      await secrets.store({'DEMO_A': 'dummy-a', 'DEMO_B': 'dummy-b'});
+      final before = Map<String, String>.of(store.values);
+
+      await expectLater(
+        secrets.store({'index': 'dummy-index'}),
+        throwsArgumentError,
+      );
+      expect(UserSecretVault.nameRejection('index'), 'reserved_name');
+      expect(store.values, before);
+
+      final reopened = await SecretVaults.openDetached(store: store);
+      final reopenedSecrets = UserSecretVault(vaults: () => reopened);
+      expect(reopenedSecrets.names(), ['DEMO_A', 'DEMO_B']);
+      expect(reopenedSecrets.resolve(['DEMO_A', 'DEMO_B']).values, {
+        'DEMO_A': 'dummy-a',
+        'DEMO_B': 'dummy-b',
+      });
+    },
+  );
+
+  test(
     'names must be environment names that are not protected operator keys',
     () {
       expect(UserSecretVault.nameRejection('DEMO_TOKEN'), isNull);
