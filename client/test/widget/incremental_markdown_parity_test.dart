@@ -9,7 +9,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:sanad_client/driver/ui_inspection_text.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/markdown_block_splitter.dart';
+import 'package:sanad_client/features/conversations/domain/markdown_block_splitter.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';

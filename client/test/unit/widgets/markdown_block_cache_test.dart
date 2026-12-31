@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/markdown_block_splitter.dart';
+import 'package:sanad_client/features/conversations/domain/markdown_block_splitter.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/incremental_markdown_body.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_block_cache.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';

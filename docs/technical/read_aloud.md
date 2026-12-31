@@ -1,0 +1,85 @@
+---
+title: "Read Aloud Spoken Text"
+description: "Pure-Dart conversion of a reply's drawn Markdown blocks into spoken sentences addressed by character offsets into one visible-text string per block: what is read or skipped, sentence boundaries, and the linear cost."
+---
+
+# Read Aloud Spoken Text
+
+`spokenSentencesFromBlocks` (`client/lib/features/read_aloud/domain/spoken_text.dart`)
+turns a reply into the sentences to read aloud, in order. Nothing calls it
+yet; a later task wires it to the voice engine and to sentence highlighting
+in the rendered message.
+
+## Input: the blocks really drawn
+
+The caller passes the parsed blocks the renderer actually drew — the
+renderer exposes them as clones in draw order through
+`MarkdownBlockBodyState.drawnBlockAsts`, the sticky whole-document fallback
+included as a single block. This layer neither splits nor parses, so
+sentences always address drawn content even when the drawn partition
+differs from a fresh split of the final text.
+
+## One string per block, with skipped ranges
+
+`spokenTextOfBlock(ast)` builds, for one drawn block, a single plain string
+of its visible text plus the ranges that are not spoken (code, addresses,
+paths, emoji, and the like) and the unit ranges (paragraphs, headings, and
+table header rows). A `SpokenSentence` is then `(blockIndex, start, end)`
+with character offsets into that string, and its `text` is the slice with
+the skipped ranges removed — one space where a removal fell between two
+words, so words are never glued across a removal. There are no text-node
+indexes anywhere: an empty text node adds no characters and moves nothing,
+and inline formatting inside a word (bold across part of a word) has no
+border in the string, so nothing splits there.
+
+The later highlighting task must count painted characters the same way:
+it reuses this one helper (`spokenTextOfBlock`) so the offsets it paints
+are the offsets produced here, never a second counting of its own.
+
+Block traversal is iterative. Trailing punctuation and tag-like runs are
+scanned without backtracking; the cutter sorts and merges the skip ranges
+and walks them forward. Pathological trees — a
+text node of repeated `()` pairs, one 200k-character token, 200k spaces, a
+199999-period run, or `<b ` repeats with or without a closer — finish in
+well under a second and never throw.
+
+## What is spoken
+
+Read: text, headings, list items, quotes, link labels (below), and the
+header row of a table (cells joined by `،` for Arabic headers, `,` otherwise).
+Not read: code blocks and inline code, addresses and file paths, emoji and
+other pictographs (a whole keycap sequence goes; ordinary digits stay),
+formatting marks, table body rows, images, raw HTML, and horizontal rules.
+Punctuation inside a skipped range does not end a sentence. A sentence left
+without a letter or a digit is dropped, and removals leave no double spaces. Underscores inside a word stay (`snake_case_names` is
+read as written); a bracket pair is skipped only when a skipped range lies
+inside it and at most five letters remain, so `(not)` and other short
+qualifiers stay while `(with \`x\`)` or `(https://example.com)` disappear
+with their closer.
+
+A link is judged by its visible label alone: an address-like label (URL,
+bare domain, e-mail, or path) is not read, while any ordinary label is read
+whatever the destination. The same address/path rules apply to plain text,
+except that numeric slash text (`24/7`, `3/4`, dates) and `and/or` are read.
+A hostname-shaped label ending in a two-letter country suffix (`Example.de`,
+`example.co`) counts as an address, except for known file endings (`md`,
+`py`, `js`, `ts`, `sh`, `go`, `rs`, and the like) — `notes.txt`, `file.py`,
+and `notes.md` stay readable as file names.
+
+Sentences end at `. ! ? ؟`, the ellipsis, or the end of a paragraph,
+heading, list item, or table header row. Dots inside numbers, versions,
+one-letter abbreviations, file names, and times do not end sentences.
+Sentences longer than about 250 characters are cut at `، ؛ , ; :` or, failing
+that, at a space — never between two digits and never at a space between
+two digits, so times and space-grouped numbers are not split; a single
+token longer than the limit is cut at the limit. Numbers, percent signs,
+and currency stay as written; the voice engine speaks them.
+
+## Ownership and limits
+
+`spoken_text.dart` builds one block's string and its skipped and unit
+ranges; `sentence_cutter.dart` cuts that string into sentences and derives
+each sentence's spoken text. Parsing already happened in the renderer, so
+parser failures and deep nesting are not this layer's concern. Sentences
+are handed to the voice one by one by the future caller; this layer only
+produces them.
