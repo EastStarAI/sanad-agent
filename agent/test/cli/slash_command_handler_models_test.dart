@@ -65,4 +65,27 @@ void main() {
     expect(text, isNot(contains('zen-decision')));
     expect(text, isNot(contains('embed-1')));
   });
+
+  for (final fallback in [false, true]) {
+    test('/model list without an instance offers no instance-only template '
+        '(allowModelFallback: $fallback)', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      expect(ProviderInstanceRepository(db).findAll(), isEmpty);
+      db.dispose();
+
+      final out = StringBuffer();
+      final handler = CliSlashCommandHandler.create(
+        sessionId: 'sess-models',
+        currentModel: 'none',
+        stdoutSink: out,
+        stderrSink: StringBuffer(),
+        enableAnsi: false,
+        allowModelFallback: fallback,
+      );
+      await handler.handle('/model list');
+
+      expect(out.toString(), contains('OpenCode Go'));
+      expect(out.toString(), isNot(contains('OpenCode Zen')));
+    });
+  }
 }

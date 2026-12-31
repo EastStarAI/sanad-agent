@@ -30,16 +30,17 @@ class ProviderSetupManager {
   }
 
   bool isActiveProvider(String? profileName, String? defaultBaseUrl) {
+    final profile = profileName != null
+        ? ProviderRegistry.findByNameOrAlias(profileName)
+        : null;
+    if (profile != null && !profile.genericEnvFallback) return false;
     final active = existingEnv['ACTIVE_PROVIDER']?.trim().toLowerCase() ?? '';
     if (active.isNotEmpty && profileName != null) {
       return active == profileName.toLowerCase();
     }
     // Legacy pre-correction addresses still count as this template (1209).
-    if (profileName != null) {
-      final profile = ProviderRegistry.findByNameOrAlias(profileName);
-      if (profile != null) {
-        return profile.baseUrlMatches(existingEnv['LLM_BASE_URL'] ?? '');
-      }
+    if (profile != null) {
+      return profile.baseUrlMatches(existingEnv['LLM_BASE_URL'] ?? '');
     }
     if (defaultBaseUrl != null) {
       final currentBaseUrl = existingEnv['LLM_BASE_URL'] ?? '';
@@ -91,6 +92,7 @@ class ProviderSetupManager {
   String? activeModelForProvider(String? providerName, String defaultModel) {
     if (providerName != null) {
       final profile = ProviderRegistry.findByNameOrAlias(providerName);
+      if (profile != null && !profile.genericEnvFallback) return null;
       if (profile != null && profile.envModelName != null) {
         final specModel = existingEnv[profile.envModelName!];
         if (specModel != null && specModel.isNotEmpty) {
@@ -106,6 +108,16 @@ class ProviderSetupManager {
     String? profileName,
     ProviderProfile? profile,
   ) async {
+    final target =
+        profile ??
+        (profileName != null
+            ? ProviderRegistry.findByNameOrAlias(profileName)
+            : null);
+    if (target != null && !target.genericEnvFallback) {
+      throw StateError(
+        '${target.displayName} is configured only as a provider instance.',
+      );
+    }
     String llmBaseUrl =
         ProviderRegistry.findByNameOrAlias('openai')?.defaultBaseUrl ??
         'https://api.openai.com/v1';
