@@ -3320,6 +3320,7 @@
   "modelsChangeSearchAddKey": "Add key",
   "modelsChangeWithYourKey": "With your key",
   "modelsChangeTranscriptionBatch": "The text arrives after each segment",
+  "modelsChangeTranscriptionStreaming": "The text arrives while you speak",
   "modelsChangeTranscriptionConnected": "Connected",
   "modelsChangeTranscriptionCloudNote": "The sound is sent to the company you choose, and the cost is charged to your account there.",
   "modelsTranscriptionChooseSource": "Choose a transcription source",

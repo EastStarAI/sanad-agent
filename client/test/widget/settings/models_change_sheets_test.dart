@@ -808,11 +808,10 @@ void main() {
       dictation.transport.controller.add(_statusWithSource(_internalSource));
       await _frames(tester);
 
-      final l10n = _l10n(tester);
       expect(
         find.descendant(
           of: find.byKey(ModelsChangeKeys.transcriptionSource('deepgram-1')),
-          matching: find.text(l10n.addProviderStreamingTranscriptionSubtitle),
+          matching: find.text('The text arrives while you speak'),
         ),
         findsOneWidget,
       );
@@ -853,6 +852,7 @@ void main() {
         tester,
         size: const Size(402, 900),
         setup: setup,
+        locale: const Locale('ar'),
         payload: modelsPayload(page: _pageWithGroq()),
         dictation: dictation.cubit,
       );
@@ -871,7 +871,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(ModelsChangeKeys.transcriptionSource('deepgram-add-key')),
-          matching: find.text(l10n.addProviderStreamingTranscriptionSubtitle),
+          matching: find.text('النص يصل أثناء الكلام'),
         ),
         findsOneWidget,
       );

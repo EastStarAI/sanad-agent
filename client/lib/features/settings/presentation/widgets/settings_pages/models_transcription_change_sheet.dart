@@ -231,7 +231,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     final source = widget.cubit.state.model.source;
     final used = source != null && source.isCloud && source.providerId == provider.id;
     final modeText = provider.templateId == 'deepgram'
-        ? l10n.addProviderStreamingTranscriptionSubtitle
+        ? l10n.modelsChangeTranscriptionStreaming
         : l10n.modelsChangeTranscriptionBatch;
     final subtitle = used ? [l10n.modelsChangeUsedNow, modeText].join(' · ') : modeText;
     return ModelsChangeRow(
@@ -376,7 +376,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
                       ModelsChangeRow(
                         key: ModelsChangeKeys.transcriptionSource('deepgram-add-key'),
                         title: 'Deepgram',
-                        subtitle: l10n.addProviderStreamingTranscriptionSubtitle,
+                        subtitle: l10n.modelsChangeTranscriptionStreaming,
                         trailing: ModelsChangeActionButton(
                           key: ModelsChangeKeys.transcriptionDeepgramAddKey,
                           label: l10n.modelsChangeSearchAddKey,

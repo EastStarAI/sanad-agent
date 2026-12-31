@@ -1819,6 +1819,7 @@
   "modelsChangeSearchAddKey": "إضافة مفتاح",
   "modelsChangeWithYourKey": "بمفتاح منك",
   "modelsChangeTranscriptionBatch": "النص يصل بعد كل مقطع",
+  "modelsChangeTranscriptionStreaming": "النص يصل أثناء الكلام",
   "modelsChangeTranscriptionConnected": "متصل",
   "modelsChangeTranscriptionCloudNote": "الصوت يُرسل إلى الشركة التي تختارها، وتُحسب التكلفة على حسابك عندها.",
   "modelsTranscriptionChooseSource": "اختر مصدر التفريغ",
