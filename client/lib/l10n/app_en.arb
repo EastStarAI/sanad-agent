@@ -2738,9 +2738,6 @@
   "attachedFileUnavailable": "Attached file unavailable",
   "unavailable": "Unavailable",
   "attachmentUnavailable": "Attachment unavailable",
-  "activityThinking": "Thinking: ",
-  "activityRunning": "Running: ",
-  "activityWorking": "Working…",
   "selectDevice": "Select Device",
   "manageAgents": "Manage Agents",
   "runtimeContinuingIn": "Continuing automatically in {duration}.",
@@ -2976,8 +2973,6 @@
   },
   "permissionValueLabel": "Value",
   "permissionNoneValue": "None",
-  "continueWithProvider": "Continue With Provider",
-  "noDefaultModel": "No default model",
   "queuedMessagesHeader": "Queued Messages ({count})",
   "@queuedMessagesHeader": {
     "placeholders": {
@@ -2988,9 +2983,6 @@
   },
   "steer": "Steer",
   "deleteQueuedMessage": "Delete queued message",
-  "noAgentsAvailable": "No agents available",
-  "noSessions": "No sessions",
-  "messageInputHint": "Message...",
   "conversationSidebarSemantics": "Conversation sidebar",
   "newConversationWithoutWorkspace": "New conversation without a workspace",
   "conversationTitle": "Conversation",
