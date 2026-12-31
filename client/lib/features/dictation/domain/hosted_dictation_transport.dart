@@ -247,6 +247,10 @@ class HostedDictationTransport implements DictationTransport {
       return;
     }
     final modelId = payload['model_id'];
+    // The named transcription source (`start`, `selectTranscriptionSource`)
+    // rides the same claim path, so hosted and local behave identically.
+    final source = payload['source'];
+    final providerId = payload['provider_id'];
     _socket.sendDeviceCommand(
       deviceId: deviceId,
       command: 'dictation',
@@ -258,6 +262,8 @@ class HostedDictationTransport implements DictationTransport {
         'request_id': dictationId,
         'op': event,
         if (modelId is String && modelId.isNotEmpty) 'model_id': modelId,
+        if (source is String && source.isNotEmpty) 'source': source,
+        if (providerId is String && providerId.isNotEmpty) 'provider_id': providerId,
       },
     );
     if (event == 'start') {

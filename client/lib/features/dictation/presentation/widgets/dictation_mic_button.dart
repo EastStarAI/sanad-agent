@@ -266,6 +266,17 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // same refusal.
       'engine_load_failed' => l10n.dictationEngineLoadFailed,
       'storage_full' => l10n.dictationStorageFull,
+      // Cloud-source causes (card 801): one sentence per cause; the rest
+      // keep the general failure text below.
+      'auth_refused' => l10n.dictationSourceAuthRefused,
+      'missing_key' => l10n.dictationSourceMissingKey,
+      'quota_exceeded' => l10n.dictationSourceQuotaExceeded,
+      'offline' => l10n.dictationSourceOffline,
+      'timeout' => l10n.dictationSourceTimeout,
+      'provider_unavailable' => l10n.dictationSourceUnavailable,
+      'source_not_found' => l10n.dictationSourceNotFound,
+      'source_changed' => l10n.dictationSourceChanged,
+      'source_invalid' || 'source_unreadable' => l10n.dictationSourceInvalid,
       'audio_gap' => l10n.dictationFailedGeneric,
       'load_timeout' => l10n.dictationFailedGeneric,
       'prepare_unavailable' => l10n.dictationFailedGeneric,

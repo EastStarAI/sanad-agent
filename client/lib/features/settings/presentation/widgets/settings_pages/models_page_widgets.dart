@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_color_scheme.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -45,12 +46,16 @@ class ModelsTasksSection extends StatelessWidget {
     required this.onOpenChat,
     required this.onOpenTranscription,
     required this.onOpenSearch,
+    this.transcriptionSource,
   });
 
   final List<ProviderPageTaskDto> tasks;
   final VoidCallback onOpenChat;
   final VoidCallback onOpenTranscription;
   final VoidCallback onOpenSearch;
+
+  /// Where dictation sends audio (`dictation.source`); null on an older Agent.
+  final DictationTranscriptionSource? transcriptionSource;
 
   @override
   Widget build(BuildContext context) {
@@ -66,6 +71,7 @@ class ModelsTasksSection extends StatelessWidget {
         onOpenChat: onOpenChat,
         onOpenTranscription: onOpenTranscription,
         onOpenSearch: onOpenSearch,
+        transcriptionSource: transcriptionSource,
       );
       if (visual == null) continue;
       if (rows.isNotEmpty) rows.add(_rowDivider(context));
@@ -131,6 +137,7 @@ _TaskVisual? _taskVisual(
   required VoidCallback onOpenChat,
   required VoidCallback onOpenTranscription,
   required VoidCallback onOpenSearch,
+  DictationTranscriptionSource? transcriptionSource,
 }) {
   final title = _taskTitle(l10n, task.ability);
   if (title == null) return null;
@@ -157,6 +164,36 @@ _TaskVisual? _taskVisual(
       }
       return _TaskVisual(title: title, value: l10n.modelsNotReady);
     case 'transcription':
+      // The source projection owns this row (card 801): a cloud source names
+      // its provider, and an invalid or vanished one asks for a choice.
+      final source = transcriptionSource;
+      if (source != null && source.needsChoice) {
+        return _TaskVisual(
+          title: title,
+          value: l10n.modelsTranscriptionChooseSource,
+          actionLabel: l10n.modelsActionChange,
+          onAction: onOpenTranscription,
+        );
+      }
+      if (source != null && source.isCloud) {
+        return _TaskVisual(
+          title: title,
+          value: source.providerName!,
+          actionLabel: task.executable ? l10n.modelsActionChange : null,
+          onAction: task.executable ? onOpenTranscription : null,
+        );
+      }
+      if (task.isChosen && task.place == 'cloud') {
+        final providerName = task.providerName?.trim() ?? '';
+        if (providerName.isNotEmpty) {
+          return _TaskVisual(
+            title: title,
+            value: providerName,
+            actionLabel: task.executable ? l10n.modelsActionChange : null,
+            onAction: task.executable ? onOpenTranscription : null,
+          );
+        }
+      }
       if (task.isChosen) {
         final modelTitle = dictationModelTitle(
           l10n,

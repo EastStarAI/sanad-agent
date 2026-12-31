@@ -891,6 +891,24 @@ unaware. There is no fallback to another source, ever. The Client page
 `source.language` in the transcription task row before the press and sends
 those two fields on `start`.
 
+The Client side of that contract: `stt_status.source` is parsed into
+`DictationTranscriptionSource` on the dictation model projection, and a
+`start` names `source` (+ `provider_id` for cloud) from the last projection
+the Client saw — never a language, which the Agent takes from its dictation
+settings. On `source_changed` the Client adopts the projection the refusal
+carries, ends the press with one localized line, and starts nothing until
+the next press. Without `supports_dictation_source_selection` (or, before
+the capability is fetched, without a source projection) `start` carries no
+new field and the Change sheet shows no source section. The transcription
+Change sheet's **With your key** section lists the connected providers the
+page projection marks usable for transcription (nothing assumes Groq is
+the only one) and chooses one with `selectTranscriptionSource`; choosing a
+Sanad model (`select`) returns to the internal source. Cloud take failures
+map one cause per sentence (`auth_refused`, `missing_key`,
+`quota_exceeded`, `offline`, `timeout`, `provider_unavailable`,
+`source_not_found`) with the general failure text for the rest, exactly as
+a local failure reads today.
+
 ### Session use and no fallback
 
 `DictationService.resolveDictationTarget()` yields either the resolved local

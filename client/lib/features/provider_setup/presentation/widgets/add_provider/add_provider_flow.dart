@@ -27,6 +27,7 @@ class AddProviderFlow extends StatefulWidget {
     this.verificationLauncher,
     this.onCompleted,
     this.onClose,
+    this.initialTemplateId,
   });
 
   final ProviderSetupCubit cubit;
@@ -37,6 +38,10 @@ class AddProviderFlow extends StatefulWidget {
   final VerificationPageLauncher? verificationLauncher;
   final VoidCallback? onCompleted;
   final VoidCallback? onClose;
+
+  /// Template to open the flow on once the catalog loads (for example Groq
+  /// from the transcription sheet's Add key row); null opens the picker.
+  final String? initialTemplateId;
 
   @override
   State<AddProviderFlow> createState() => _AddProviderFlowState();
@@ -49,6 +54,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _usedChat = false;
   bool _completed = false;
   bool _closing = false;
+  bool _initialTemplatePicked = false;
   bool _allowPop = false;
   bool _deleteFailed = false;
   Future<void>? _commitInFlight;
@@ -64,6 +70,16 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   void _onStateChanged(BuildContext context, ProviderSetupState next) {
+    final initialId = widget.initialTemplateId;
+    if (!_initialTemplatePicked && initialId != null && _template == null) {
+      for (final template in next.templates) {
+        if (template.name == initialId) {
+          _initialTemplatePicked = true;
+          _pickTemplate(template);
+          break;
+        }
+      }
+    }
     if (next.provisionalDeleteFailed && !_deleteFailed && mounted) {
       setState(() => _deleteFailed = true);
     }
@@ -435,6 +451,7 @@ Future<void> showAddProviderSheet({
   required List<ProviderPageTaskDto> tasks,
   VerificationPageLauncher? verificationLauncher,
   VoidCallback? onCompleted,
+  String? initialTemplateId,
 }) async {
   final screenWidth = MediaQuery.sizeOf(context).width;
   final isPhone = screenWidth < 600;
@@ -474,6 +491,7 @@ Future<void> showAddProviderSheet({
                       showGrab: true,
                       verificationLauncher: verificationLauncher,
                       onCompleted: onCompleted,
+                      initialTemplateId: initialTemplateId,
                     ),
                   ),
                 ),
@@ -517,6 +535,7 @@ Future<void> showAddProviderSheet({
                   tasks: tasks,
                   verificationLauncher: verificationLauncher,
                   onCompleted: onCompleted,
+                  initialTemplateId: initialTemplateId,
                 ),
               ),
             );

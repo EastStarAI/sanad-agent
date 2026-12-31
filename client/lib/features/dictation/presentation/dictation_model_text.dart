@@ -66,6 +66,17 @@ String dictationReasonLabel(AppLocalizations l10n, String reason) {
     // The daemon refuses to delete the selected model; the Sanad models page
     // names that refusal instead of a generic failure.
     'model_in_use' => l10n.modelsSanadDeleteInUse,
+    // Cloud-source causes (card 801): each gets its own sentence because the
+    // remedy differs; every other cloud cause keeps the general text.
+    'auth_refused' => l10n.dictationSourceAuthRefused,
+    'missing_key' => l10n.dictationSourceMissingKey,
+    'quota_exceeded' => l10n.dictationSourceQuotaExceeded,
+    'offline' => l10n.dictationSourceOffline,
+    'timeout' => l10n.dictationSourceTimeout,
+    'provider_unavailable' => l10n.dictationSourceUnavailable,
+    'source_not_found' => l10n.dictationSourceNotFound,
+    'source_changed' => l10n.dictationSourceChanged,
+    'source_invalid' || 'source_unreadable' => l10n.dictationSourceInvalid,
     _ => l10n.dictationUnavailable,
   };
 }

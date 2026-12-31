@@ -12,6 +12,7 @@ import 'package:sanad_client/features/dictation/domain/dictation_transport.dart'
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
+import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_mic_button.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
@@ -634,6 +635,77 @@ void main() {
     // test.
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('source_changed adopts the new source and asks for another press', (
+    tester,
+  ) async {
+    final announced = <String>[];
+    ToastUtils.debugOnShowInfo = announced.add;
+    addTearDown(() => ToastUtils.debugOnShowInfo = null);
+
+    await tester.pumpWidget(build());
+    await seedReadyModel(tester);
+    await startSession(tester);
+
+    transport.eventsController.add({
+      'event': 'dictation_error',
+      'code': 'source_changed',
+      'source': {
+        'source': 'cloud',
+        'provider_id': 'groq-1',
+        'provider_name': 'Groq',
+        'place': 'cloud',
+        'mode': 'batch',
+        'language': 'ar',
+      },
+    });
+    await tester.pump();
+    await settle(tester);
+
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    expect(announced.last, l10n.dictationSourceChanged);
+    expect(cubit.state.status, DictationStatus.idle);
+    expect(cubit.state.model.source?.providerId, 'groq-1');
+    expect(
+      transport.commands.where((command) => command == 'start'),
+      hasLength(1),
+      reason: 'never starts by itself after a source change',
+    );
+
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  test('every cloud source cause has its own sentence in both locales', () async {
+    final en = await AppLocalizations.delegate.load(const Locale('en'));
+    final ar = await AppLocalizations.delegate.load(const Locale('ar'));
+    final expectedEn = {
+      'auth_refused': en.dictationSourceAuthRefused,
+      'missing_key': en.dictationSourceMissingKey,
+      'quota_exceeded': en.dictationSourceQuotaExceeded,
+      'offline': en.dictationSourceOffline,
+      'timeout': en.dictationSourceTimeout,
+      'provider_unavailable': en.dictationSourceUnavailable,
+      'source_not_found': en.dictationSourceNotFound,
+    };
+    final expectedAr = {
+      'auth_refused': ar.dictationSourceAuthRefused,
+      'missing_key': ar.dictationSourceMissingKey,
+      'quota_exceeded': ar.dictationSourceQuotaExceeded,
+      'offline': ar.dictationSourceOffline,
+      'timeout': ar.dictationSourceTimeout,
+      'provider_unavailable': ar.dictationSourceUnavailable,
+      'source_not_found': ar.dictationSourceNotFound,
+    };
+    for (final entry in expectedEn.entries) {
+      expect(dictationReasonLabel(en, entry.key), entry.value, reason: entry.key);
+      expect(dictationReasonLabel(ar, entry.key), expectedAr[entry.key]);
+      expect(entry.value, isNot(en.dictationUnavailable));
+    }
+    // The rest keep the general text.
+    expect(dictationReasonLabel(en, 'request_refused'), en.dictationUnavailable);
+    expect(dictationReasonLabel(en, 'unreadable_response'), en.dictationUnavailable);
   });
 }
 

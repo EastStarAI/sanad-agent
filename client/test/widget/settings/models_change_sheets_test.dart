@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
@@ -59,6 +62,51 @@ Map<String, dynamic> _sttStatus({
   'selected': selected,
   'models': models,
   if (install != null) 'install': install,
+};
+
+Map<String, dynamic> _pageWithGroq() {
+  final page = pageJson();
+  page['providers'] = [
+    ...(page['providers'] as List),
+    providerJson(
+      id: 'groq-1',
+      name: 'Groq',
+      templateId: 'groq',
+      place: 'cloud',
+      state: 'ready',
+      abilities: const [
+        {'ability': 'transcription', 'enabled': true, 'executable': true},
+      ],
+    ),
+  ];
+  return page;
+}
+
+Map<String, dynamic> _statusWithSource(Map<String, dynamic> source) => {
+  'event': 'stt_status',
+  'selected': 'whisper-ar',
+  'models': [
+    _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+  ],
+  'source': source,
+};
+
+const _internalSource = {
+  'source': 'internal',
+  'provider_id': null,
+  'provider_name': 'Sanad',
+  'place': 'inside_sanad',
+  'mode': 'batch',
+  'language': 'ar',
+};
+
+const _groqSource = {
+  'source': 'cloud',
+  'provider_id': 'groq-1',
+  'provider_name': 'Groq',
+  'place': 'cloud',
+  'mode': 'batch',
+  'language': 'ar',
 };
 
 Map<String, dynamic> _model({
@@ -557,6 +605,244 @@ void main() {
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-ar')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+    });
+
+    testWidgets('with-your-key section at 402 in Arabic: local in use, Groq connected', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        locale: const Locale('ar'),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+
+      final l10n = _l10n(tester);
+      expect(find.byKey(const Key('models_change_transcription_with_your_key')), findsOneWidget);
+      expect(find.text(l10n.modelsChangeWithYourKey), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSheet),
+          matching: find.text('Groq'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')),
+          matching: find.text(l10n.modelsChangeTranscriptionBatch),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')),
+          matching: find.text(l10n.modelsChangeTranscriptionConnected),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.modelsChangeTranscriptionCloudNote), findsOneWidget);
+      // The local model is the one in use: exactly one check mark.
+      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+    });
+
+    testWidgets('with-your-key section at 402 in Arabic: Groq in use', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        locale: const Locale('ar'),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+
+      final l10n = _l10n(tester);
+      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(find.textContaining(l10n.modelsChangeUsedNow), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')),
+          matching: find.text(l10n.modelsChangeTranscriptionConnected),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('pressing the Groq row sends selectTranscriptionSource and closes on the answer', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 402);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
+      await tester.pump();
+      final index = dictation.transport.commands.indexOf('selectTranscriptionSource');
+      expect(index, isNonNegative);
+      expect(dictation.transport.commandPayloads[index], {
+        'source': 'cloud',
+        'provider_id': 'groq-1',
+      });
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+
+      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+    });
+
+    testWidgets('Groq without a connection at 360 in Arabic: Add key opens the flow at Groq', (
+      tester,
+    ) async {
+      final dictation = modelsDictation();
+      final setup = FakeProviderSetup(
+        instances: instanceJsons(),
+        templates: [
+          ...providerTemplates(),
+          const ProviderTemplateDto(
+            name: 'groq',
+            displayName: 'Groq',
+            description: 'Cloud models',
+            authType: 'api_key',
+            authFlow: 'api_key',
+            apiMode: 'chat_completions',
+            supportsModelFetch: true,
+            disconnectable: true,
+            fallbackModels: [],
+            aliases: [],
+          ),
+        ],
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(360, 900),
+        locale: const Locale('ar'),
+        setup: setup,
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 360);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+
+      expect(find.byKey(ModelsChangeKeys.transcriptionGroqAddKey), findsOneWidget);
+      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionGroqAddKey));
+      await _frames(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+    });
+
+    testWidgets('with-your-key section at 360 in English', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(360, 900),
+        payload: modelsPayload(page: _pageWithGroq()),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester, width: 360);
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
+      await _frames(tester);
+
+      final l10n = _l10n(tester);
+      expect(find.text(l10n.modelsChangeWithYourKey), findsOneWidget);
+      expect(find.text('With your key'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSheet),
+          matching: find.text('Groq'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('page row names the cloud provider, and an invalid source asks for a choice', (
+      tester,
+    ) async {
+      Future<FakeModelsSettings> settingsWith(
+        DictationTranscriptionSource source,
+      ) async {
+        final settings = FakeModelsSettings();
+        final base = settings.snapshot;
+        settings.snapshot = DeviceSettingsSnapshot(
+          cloudConnection: base.cloudConnection,
+          computerUse: base.computerUse,
+          computerUsePermissionsGranted: base.computerUsePermissionsGranted,
+          webSearchProvider: base.webSearchProvider,
+          serperConfigured: base.serperConfigured,
+          webSearchProviderManagedExternally: base.webSearchProviderManagedExternally,
+          serperKeyManagedExternally: base.serperKeyManagedExternally,
+          providerAutoFailover: base.providerAutoFailover,
+          dictation: DictationSettingsSetting(
+            enabled: true,
+            managedExternally: false,
+            supported: true,
+            ready: true,
+            busy: false,
+            source: source,
+          ),
+        );
+        return settings;
+      }
+
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        locale: const Locale('ar'),
+        settings: await settingsWith(
+          const DictationTranscriptionSource(
+            source: 'cloud',
+            providerId: 'groq-1',
+            providerName: 'Groq',
+            place: 'cloud',
+            mode: 'batch',
+            language: 'ar',
+          ),
+        ),
+      );
+      expect(
+        find.byKey(ModelsPageKeys.taskValue('transcription')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(ModelsPageKeys.taskRow('transcription')), matching: find.text('Groq')),
+        findsOneWidget,
+      );
+
+      await pumpModelsPage(
+        tester,
+        size: const Size(402, 900),
+        locale: const Locale('ar'),
+        settings: await settingsWith(
+          const DictationTranscriptionSource(
+            source: 'invalid',
+            language: 'ar',
+            errorCode: 'source_invalid',
+          ),
+        ),
+      );
+      final l10n = _l10n(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsPageKeys.taskRow('transcription')),
+          matching: find.text(l10n.modelsTranscriptionChooseSource),
+        ),
+        findsOneWidget,
+      );
     });
   });
 

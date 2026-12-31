@@ -6,6 +6,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
+import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'models_change_shell.dart';
@@ -16,6 +17,9 @@ Future<bool> showTranscriptionChangeSheet(
   BuildContext context, {
   required DeviceConfig device,
   required DictationCubit cubit,
+  List<ProviderPageProviderDto> providers = const [],
+  bool showGroqAddKey = false,
+  VoidCallback? onAddGroqKey,
 }) async {
   final changed = await showModelsChangeSurface<bool>(
     context,
@@ -24,6 +28,9 @@ Future<bool> showTranscriptionChangeSheet(
       device: device,
       cubit: cubit,
       isSheet: isSheet,
+      providers: providers,
+      showGroqAddKey: showGroqAddKey,
+      onAddGroqKey: onAddGroqKey,
     ),
   );
   return changed ?? false;
@@ -34,11 +41,21 @@ class _TranscriptionChangeSheet extends StatefulWidget {
     required this.device,
     required this.cubit,
     required this.isSheet,
+    required this.providers,
+    required this.showGroqAddKey,
+    required this.onAddGroqKey,
   });
 
   final DeviceConfig device;
   final DictationCubit cubit;
   final bool isSheet;
+
+  /// Connected providers the Agent can use for transcription.
+  final List<ProviderPageProviderDto> providers;
+
+  /// No Groq connection yet: offer adding one instead of a choice.
+  final bool showGroqAddKey;
+  final VoidCallback? onAddGroqKey;
 
   @override
   State<_TranscriptionChangeSheet> createState() => _TranscriptionChangeSheetState();
@@ -47,6 +64,7 @@ class _TranscriptionChangeSheet extends StatefulWidget {
 class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
   StreamSubscription<Map<String, dynamic>>? _events;
   String? _pendingSelectId;
+  String? _pendingSourceId;
   String? _error;
 
   @override
@@ -63,30 +81,89 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
   }
 
   void _onEvent(Map<String, dynamic> event) {
-    final pending = _pendingSelectId;
-    if (pending == null || !mounted) return;
+    if (_pendingSelectId == null && _pendingSourceId == null) return;
+    if (!mounted) return;
     final name = event['event'];
     if (name == 'dictation_error') {
       final code = event['code']?.toString() ?? '';
       final l10n = AppLocalizations.of(context)!;
       setState(() {
         _pendingSelectId = null;
+        _pendingSourceId = null;
         _error = dictationChannelRefusalLabel(l10n, code) ?? dictationReasonLabel(l10n, code);
       });
       return;
     }
-    if (name == 'stt_status' && event['selected']?.toString() == pending) {
+    if (name != 'stt_status') return;
+    final pendingSource = _pendingSourceId;
+    if (pendingSource != null) {
+      final source = event['source'];
+      if (source is Map &&
+          source['source']?.toString() == 'cloud' &&
+          source['provider_id']?.toString() == pendingSource) {
+        Navigator.of(context).pop(true);
+      }
+      return;
+    }
+    if (event['selected']?.toString() == _pendingSelectId) {
       Navigator.of(context).pop(true);
     }
   }
 
   void _select(DictationModelOption option) {
-    if (_pendingSelectId != null) return;
+    if (_pendingSelectId != null || _pendingSourceId != null) return;
     setState(() {
       _pendingSelectId = option.id;
+      _pendingSourceId = null;
       _error = null;
     });
     unawaited(widget.cubit.selectModel(option.id, device: widget.device));
+  }
+
+  void _selectSource(String providerId) {
+    if (_pendingSelectId != null || _pendingSourceId != null) return;
+    setState(() {
+      _pendingSourceId = providerId;
+      _pendingSelectId = null;
+      _error = null;
+    });
+    unawaited(
+      widget.cubit.selectTranscriptionSource(
+        providerId,
+        device: widget.device,
+      ),
+    );
+  }
+
+  void _addGroqKey() {
+    final callback = widget.onAddGroqKey;
+    Navigator.of(context).pop(false);
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+  }
+
+  Widget _providerRow(
+    BuildContext context,
+    ProviderPageProviderDto provider,
+  ) {
+    final l10n = AppLocalizations.of(context)!;
+    final source = widget.cubit.state.model.source;
+    final used = source != null && source.isCloud && source.providerId == provider.id;
+    final batch = l10n.modelsChangeTranscriptionBatch;
+    final subtitle = used ? [l10n.modelsChangeUsedNow, batch].join(' · ') : batch;
+    return ModelsChangeRow(
+      key: ModelsChangeKeys.transcriptionSource(provider.id),
+      title: provider.name,
+      subtitle: subtitle,
+      selected: used,
+      trailing: used
+          ? const ModelsChangeCheckMark()
+          : ModelsChangeChip(
+              label: l10n.modelsChangeTranscriptionConnected,
+              kind: ModelsChangeChipKind.neutral,
+            ),
+      onTap: used ? null : () => _selectSource(provider.id),
+    );
   }
 
   @override
@@ -139,7 +216,8 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
                     DictationModelRow(
                       key: ModelsChangeKeys.transcriptionOption(option.id),
                       option: option,
-                      used: model.selectedModelId == option.id,
+                      // A cloud or invalid source uses no local model.
+                      used: (model.source == null || model.source!.isInternal) && model.selectedModelId == option.id,
                       installing: model.installingModelId == option.id,
                       installBusy: model.installingModelId != null && model.installingModelId != option.id,
                       progress: model.installingModelId == option.id ? model.downloadProgress : null,
@@ -172,8 +250,50 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
                   ),
                 ),
               ),
-              // Reserved: providers used with the user's own key ("with your
-              // key") belong to their own command; nothing renders here yet.
+              if (widget.cubit.sourceSelectionSupportedFor(widget.device.id)) ...[
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    l10n.modelsChangeWithYourKey,
+                    key: const Key('models_change_transcription_with_your_key'),
+                    style: TextStyle(
+                      color: colors.muted,
+                      fontSize: 12.5,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ModelsChangeBox(
+                  children: [
+                    for (final provider in widget.providers) _providerRow(context, provider),
+                    if (widget.showGroqAddKey)
+                      ModelsChangeRow(
+                        key: ModelsChangeKeys.transcriptionSource('groq-add-key'),
+                        title: 'Groq',
+                        subtitle: l10n.modelsChangeTranscriptionBatch,
+                        trailing: ModelsChangeActionButton(
+                          key: ModelsChangeKeys.transcriptionGroqAddKey,
+                          label: l10n.modelsChangeSearchAddKey,
+                          onPressed: _addGroqKey,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    l10n.modelsChangeTranscriptionCloudNote,
+                    style: TextStyle(
+                      color: colors.muted,
+                      fontSize: 12.5,
+                      height: 1.7,
+                    ),
+                  ),
+                ),
+              ],
             ],
           );
         }

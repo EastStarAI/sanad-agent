@@ -162,7 +162,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (mounted) await _load();
   }
 
-  Future<void> _openAddProviderSheet() async {
+  Future<void> _openAddProviderSheet({String? initialTemplateId}) async {
     final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
     final device = widget.device;
     final tasks = _page?.tasks ?? const <ProviderPageTaskDto>[];
@@ -179,6 +179,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         cubit: cubit,
         deviceName: device.name,
         tasks: tasks,
+        initialTemplateId: initialTemplateId,
       );
     } finally {
       await cubit.close();
@@ -232,12 +233,36 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
+  /// Providers the Agent can use for transcription through the user's key.
+  List<ProviderPageProviderDto> _transcriptionProviders(ProviderPageDto page) {
+    final usable = <ProviderPageProviderDto>[];
+    for (final provider in page.providers) {
+      if (!provider.isInstance) continue;
+      final transcription = provider.abilities.any(
+        (ability) =>
+            ability.ability == 'transcription' &&
+            ability.enabled &&
+            ability.executable,
+      );
+      if (transcription) usable.add(provider);
+    }
+    return usable;
+  }
+
   Future<void> _openTranscriptionChangeSheet() async {
     final cubit = context.read<DictationCubit>();
+    final page = _page;
     final changed = await showTranscriptionChangeSheet(
       context,
       device: widget.device,
       cubit: cubit,
+      providers: page == null ? const [] : _transcriptionProviders(page),
+      showGroqAddKey:
+          page != null &&
+          !page.providers.any((provider) => provider.templateId == 'groq'),
+      onAddGroqKey: () => unawaited(
+        _openAddProviderSheet(initialTemplateId: 'groq'),
+      ),
     );
     if (changed && mounted) await _load();
   }
@@ -305,6 +330,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       children: [
         ModelsTasksSection(
           tasks: page.tasks,
+          transcriptionSource: _settings?.dictation?.source,
           onOpenChat: () => unawaited(_openChatChangeSheet()),
           onOpenTranscription: () =>
               unawaited(_openTranscriptionChangeSheet()),

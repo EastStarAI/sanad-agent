@@ -7,6 +7,7 @@ import 'package:logging/logging.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_audio_capture.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_identity.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_recorder_gate.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -14,6 +15,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import '../widgets/dictation_level_range.dart';
 import 'dictation_state.dart';
 
+part 'dictation_cubit_source_selection.dart';
 part 'dictation_cubit_take_lifecycle.dart';
 
 /// Drives one dictation session against the daemon.
@@ -33,7 +35,9 @@ class DictationCubit extends Cubit<DictationState> {
     Duration openingTimeout = DictationCubit.openingTimeout,
     Duration cleanupTimeout = DictationCubit.cleanupTimeout,
     Duration drainTimeout = DictationCubit.drainTimeout,
-  })  : _resolver = resolver,
+    bool? Function(String deviceId)? sourceSelectionSupported,
+  })  : _sourceSelectionSupported = sourceSelectionSupported,
+        _resolver = resolver,
         _recorder = DictationRecorderGate(capture),
         _sessionIdFactory = sessionIdFactory ?? DictationIdentity.next,
         _now = now ?? DateTime.now,
@@ -82,6 +86,11 @@ class DictationCubit extends Cubit<DictationState> {
   final Duration _drainTimeout;
 
   final DictationResolver _resolver;
+
+  /// The Agent's `supports_dictation_source_selection` answer when known
+  /// (null = not fetched yet, so the source projection decides).
+  final bool? Function(String deviceId)? _sourceSelectionSupported;
+
   final DictationRecorderGate _recorder;
   final String Function() _sessionIdFactory;
 
@@ -256,7 +265,16 @@ class DictationCubit extends Cubit<DictationState> {
         await _reset(clearText: true, errorCode: state.errorCode ?? 'connect_failed');
         return;
       }
-      transport.sendCommand('start');
+      // Name the source this Client last saw, so a source another device
+      // changed since is refused (`source_changed`) instead of recording to
+      // a provider the user never chose. An older Agent gets no new field.
+      final seenSource = state.model.source;
+      transport.sendCommand(
+        'start',
+        seenSource != null && sourceSelectionSupportedFor(device.id)
+            ? seenSource.startFields
+            : const {},
+      );
       _sessionCommandSent = true;
       final pending = List<List<int>>.of(_pendingAudio);
       _pendingAudio.clear();
@@ -802,6 +820,7 @@ class DictationCubit extends Cubit<DictationState> {
           if (device != null) unawaited(refreshStatus(device));
           return;
         }
+        if (handleSourceRefusal(event, effective)) return;
         if (effective == 'model_in_use') {
           // Deleting the used model is a command refusal, not a session
           // failure: keeping the transport and the projection lets the Sanad
@@ -875,6 +894,7 @@ class DictationCubit extends Cubit<DictationState> {
     final readyFlag = event['ready'];
     final reason = event['reason'] as String?;
     return DictationModelStatus(
+      source: DictationTranscriptionSource.fromJson(event['source']),
       selectedModelId: selected,
       isReady:
           readyFlag is bool ? readyFlag : (selectedEntry?.installed ?? false),
