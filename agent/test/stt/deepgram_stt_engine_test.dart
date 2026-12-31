@@ -118,6 +118,7 @@ void main() {
       },
     );
     expect(peer.isCompleted, isFalse);
+    expect(engine.warmReusable, isFalse);
     addTearDown(engine.dispose);
     await engine.start(
       const SttModelFiles(
@@ -136,6 +137,7 @@ void main() {
       transport: channel,
       modelId: 'cloud',
       firstAudioTimeout: first,
+      reportFirstAudioTimeout: true,
     );
     await session.start();
     unawaited(channel.closed.future.then((_) => service.releaseSession(owner)));
@@ -238,16 +240,34 @@ void main() {
     channel.command(DictationCommand.stop);
     await ended('finish_timeout');
   });
+  test(
+    'provider error during Stop closes once without echoing details',
+    () async {
+      await press();
+      channel.command(DictationCommand.stop);
+      await stopping.future;
+      final socket = await peer.future;
+      socket.add('{"type":"Error","description":"fixture"}');
+      await ended('provider_error');
+      expect(channel.events.map((e) => e['event']), [
+        'dictation_ready',
+        'dictation_error',
+      ]);
+      expect(channel.events.toString(), isNot(contains('fixture')));
+    },
+  );
   test('auth refusal is typed', () async {
     refuse = true;
     await expectLater(
       press(),
       throwsA(
-        isA<SttException>().having(
-          (e) => e.code,
-          'code',
-          'authentication_failed',
-        ),
+        isA<SttException>()
+            .having((e) => e.code, 'code', 'authentication_failed')
+            .having(
+              (e) => e.toString(),
+              'error text',
+              isNot(contains('fixture')),
+            ),
       ),
     );
   });

@@ -19,6 +19,19 @@ import 'dart:isolate';
 /// Whether this build can run sherpa-onnx at all. Always false here.
 const bool sherpaEngineAvailable = false;
 
+/// The batch VAD surface a take boundary needs: discarding detector state.
+///
+/// Mirrors the real package's public surface; this build has no detector, so
+/// [resetVad] has nothing to discard.
+abstract interface class BatchVad {
+  /// Drops the open segment and every queued segment, so the next take
+  /// starts from an empty detector.
+  void resetVad();
+}
+
+/// Discards the batch VAD's open segment at a take boundary (cancel/reset).
+void resetBatchVad(BatchVad? vad) => vad?.resetVad();
+
 /// Typed refusal this build answers with.
 ///
 /// It is stable and machine-readable, and it can only be observed if something
@@ -48,6 +61,7 @@ void sherpaWorkerEntry(SendPort out) {
     if (message is! Map) return;
     out.send({
       'evt': 'error',
+      'take': message['take'],
       'code': sherpaUnavailableCode,
       'message':
           'this build has no sherpa-onnx engine; local dictation uses the '

@@ -11,7 +11,10 @@ typedef DeepgramConnect =
     Future<WebSocket> Function(Uri, Map<String, String>, HttpClient);
 
 /// One Listen v1 connection per press. Never put this engine in the warm pool.
-class DeepgramSttEngine implements SttEngine {
+class DeepgramSttEngine extends SttEngine {
+  @override
+  bool get warmReusable => false;
+
   DeepgramSttEngine({
     required String credential,
     required this.model,
@@ -185,7 +188,7 @@ class DeepgramSttEngine implements SttEngine {
 
   void _lost() => _fail('stream_closed', 'Deepgram disconnected');
   void _fail(String code, String message) =>
-      _end(SttErrorEvent(SttException(code, message)));
+      _end(SttErrorEvent(SttException(code, message), terminal: true));
 
   void _end([SttEvent? terminal]) {
     if (_ended.isCompleted) return;

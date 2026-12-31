@@ -161,6 +161,7 @@ class DictationSession {
     required this.modelId,
     this.maxSessionDuration = const Duration(minutes: 5),
     Duration firstAudioTimeout = DictationSession.firstAudioTimeout,
+    this.reportFirstAudioTimeout = false,
     this.onRelease,
   }) : _firstAudioTimeout = firstAudioTimeout;
 
@@ -180,6 +181,9 @@ class DictationSession {
 
   /// How long this session may wait for its first frame before it closes.
   final Duration _firstAudioTimeout;
+
+  /// Cloud sessions report the cause; existing local sessions close silently.
+  final bool reportFirstAudioTimeout;
 
   /// Called instead of disposing the engine when the session ends.
   ///
@@ -201,7 +205,6 @@ class DictationSession {
 
   bool _started = false;
   bool _closing = false;
-  bool _draining = false;
   int _segments = 0;
 
   /// The in-flight termination.
@@ -210,6 +213,24 @@ class DictationSession {
   /// the same termination instead of returning early, so a caller that awaits it
   /// releases the lease only after the engine really finished draining.
   Future<void>? _termination;
+
+  /// Set once the user abandons the take (cancel command or channel close)
+  /// while a Stop drain is in flight: late engine output is suppressed.
+  bool _interrupted = false;
+  bool _interruptStarted = false;
+
+  /// True once a Stop drain's `engine.finish()` has settled (successfully or
+  /// by failure); a late close then needs no interrupt cancel.
+  bool _drainSettled = false;
+
+  /// Fires once, when the take is abandoned during a drain. The session
+  /// races its finish wait against this signal, so it never waits for a
+  /// finish the engine cannot settle after a cancel.
+  final Completer<void> _interruptSignal = Completer<void>();
+
+  void _signalInterrupt() {
+    if (!_interruptSignal.isCompleted) _interruptSignal.complete();
+  }
 
   /// Starts forwarding audio and publishing transcript events.
   Future<void> start() async {
@@ -229,6 +250,7 @@ class DictationSession {
     }
 
     _eventSubscription = engine.events.listen((event) {
+      if (_interrupted) return;
       switch (event) {
         case SttReadyEvent():
           transport.send('dictation_ready', {
@@ -273,7 +295,7 @@ class DictationSession {
             'code': event.error.code,
             'message': event.error.message,
           });
-          if (!_closing) unawaited(_stop(drain: false));
+          if (event.terminal && !_closing) unawaited(_stop(drain: false));
       }
     });
 
@@ -299,12 +321,7 @@ class DictationSession {
         case DictationCommand.stop:
           unawaited(_stop(drain: true));
         case DictationCommand.cancel:
-          if (_draining) {
-            _draining = false;
-            unawaited(engine.cancel());
-          } else {
-            unawaited(_stop(drain: false));
-          }
+          unawaited(_stop(drain: false));
         default:
           // start/install/select are owned by the caller's service layer.
           break;
@@ -333,10 +350,12 @@ class DictationSession {
       _firstAudioTimer = null;
       if (_closing || _firstAudioSeen) return;
       _logger.warning('dictation start timed out: audio_ms=0 model=$modelId');
-      transport.send('dictation_error', {
-        'code': 'first_audio_timeout',
-        'message': 'No dictation audio received',
-      });
+      if (reportFirstAudioTimeout) {
+        transport.send('dictation_error', {
+          'code': 'first_audio_timeout',
+          'message': 'No dictation audio received',
+        });
+      }
       unawaited(_stop(drain: false));
     });
   }
@@ -350,38 +369,99 @@ class DictationSession {
 
   Future<void> _stop({required bool drain}) {
     final existing = _termination;
-    if (existing != null) return existing;
+    if (existing != null) {
+      // A cancel (or the channel closing) during a pending Stop drain
+      // interrupts that drain once; the original termination still owns
+      // teardown exactly once.
+      if (!drain) unawaited(_interrupt());
+      return existing;
+    }
     final termination = _stopOnce(drain: drain);
     _termination = termination;
     return termination;
   }
 
+  /// Interrupts an in-flight drain: signals the session's finish race and
+  /// cancels the engine once, best effort. The session does not rely on the
+  /// cancel settling `finish` (a generic engine may not), and a throwing
+  /// cancel never blocks teardown. Never starts a second teardown.
+  Future<void> _interrupt() async {
+    if (_interruptStarted) return;
+    _interruptStarted = true;
+    _interrupted = true;
+    if (_drainSettled) return;
+    _signalInterrupt();
+    try {
+      await engine.cancel();
+    } on Object catch (error) {
+      _logger.warning('dictation interrupt cancel failed: $error');
+    }
+  }
+
   Future<void> _stopOnce({required bool drain}) async {
     _closing = true;
+    if (!drain) {
+      _interrupted = true;
+      _interruptStarted = true;
+      _signalInterrupt();
+    }
     _firstAudioTimer?.cancel();
     _firstAudioTimer = null;
     _sessionClock.stop();
     if (drain) {
-      _draining = true;
-      try {
-        await engine.finish();
-      } on SttException {
-        // The engine already published the typed failure; cleanup below still
-        // releases the lease, microphone and transport.
+      // The session owns the interruption: race the finish against the
+      // interrupt signal. The raced future catches everything, so a finish
+      // abandoned mid-flight can neither hang teardown nor surface as an
+      // unhandled error afterwards.
+      var finishSettled = false;
+      Object? finishError;
+      // Recorded when the signal fires while the finish is still unsettled,
+      // independent of microtask ordering between the two raced futures.
+      var interruptedUnsettled = false;
+      _interruptSignal.future.then((_) {
+        if (!_drainSettled) interruptedUnsettled = true;
+      });
+      final finishFuture = () async {
+        try {
+          await engine.finish();
+        } on Object catch (error) {
+          finishError = error;
+        } finally {
+          finishSettled = true;
+          _drainSettled = true;
+        }
+      }();
+      await Future.any<void>([finishFuture, _interruptSignal.future]);
+      if (!finishSettled || interruptedUnsettled) {
+        // Interrupted before the finish settled: this engine is not reused.
+        engine.invalidateWarmReuse();
+      } else if (finishError != null) {
+        engine.invalidateWarmReuse();
+        _logger.warning('dictation finish failed: $finishError');
+        // The engine already published any typed failure; cleanup below
+        // still releases the lease, microphone and transport.
       }
-      _draining = false;
     } else {
-      await engine.cancel();
+      try {
+        await engine.cancel();
+      } on Object catch (error) {
+        _logger.warning('dictation cancel failed: $error');
+        engine.invalidateWarmReuse();
+      }
     }
     await _audioSubscription?.cancel();
     _audioSubscription = null;
     await _commandSubscription?.cancel();
     _commandSubscription = null;
-    final release = onRelease;
-    if (release != null) {
-      await release(engine);
-    } else {
-      await engine.dispose();
+    try {
+      final release = onRelease;
+      if (release != null) {
+        await release(engine);
+      } else {
+        await engine.dispose();
+      }
+    } on Object catch (error) {
+      _logger.warning('dictation engine release failed: $error');
     }
     await _eventSubscription?.cancel();
     _eventSubscription = null;
