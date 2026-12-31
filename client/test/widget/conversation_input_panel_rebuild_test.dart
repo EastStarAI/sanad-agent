@@ -210,6 +210,42 @@ void main() {
     );
   });
 
+  testWidgets('word-fade repaints do not re-query slash commands', (tester) async {
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
+    );
+
+    await tester.enterText(find.byKey(const Key('chat_input')), '/ab');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    final searchesAfterTyping = conversationRepository.slashCommandSearchRequests.length;
+    expect(searchesAfterTyping, greaterThan(0), reason: 'typing a slash query searches once');
+
+    // The dictation word fade repaints by notifying the same controller with
+    // an unchanged value; the panel must ignore those notifications instead
+    // of re-running the slash query (and rescheduling the draft save).
+    final controller =
+        tester.widget<TextField>(find.byKey(const Key('chat_input'))).controller as SlashCommandTextController;
+    controller.noteDictationWordFade(start: 0, end: 3, bornAt: DateTime.now());
+    for (var i = 0; i < 5; i++) {
+      controller.refreshDictationWordFade();
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(
+      conversationRepository.slashCommandSearchRequests.length,
+      searchesAfterTyping,
+      reason: 'an unchanged value is a repaint, not a composer change',
+    );
+  });
+
   testWidgets('unrelated cache snapshots do not erase text before debounce', (tester) async {
     await pumpTestApp(
       tester,

@@ -776,6 +776,33 @@ always dispatched as `MessageDeliveryIntent.auto`; the daemon alone decides
 whether that becomes a steer or a queued turn, so dictation adds no client-side
 delivery logic.
 
+### Dictated words rise one by one
+
+Words a dictation write adds appear one by one with rising opacity instead of
+suddenly. The fade is visual only: `DictationInsertion` records the changed
+range of the write (one timestamp for the whole write; the suffix after the
+common prefix with what the session already showed, backed off to a word
+boundary so a corrected word fades whole and unchanged words stay solid), the
+mic button's write hook hands it to `SlashCommandTextController`, and the
+controller splits only that range into per-word spans in `buildTextSpan`.
+
+| Rule | Value |
+|---|---|
+| One word's rise | 200 ms, smoothstep |
+| Delay per word | 35 ms |
+| Whole fade ceiling | 600 ms — the stagger compresses for a long final result |
+| Reduced motion | words appear at once, no ticker |
+
+Only the colour's alpha changes. The editing value, selection, IME composition
+and undo history are never rewritten for the fade: the mic button's ticker
+repaints by notifying the controller with an unchanged value, and
+`ConversationInputPanel` ignores notifications whose value did not change, so a
+repaint never reschedules the draft save or re-opens the slash menu. Splitting
+happens only between words — never inside one — so Arabic shaping, combining
+marks and bidi order are untouched, and a live IME composition is never split.
+File and slash tokens in the same field keep their `WidgetSpan`s, and an edit
+inside the fading range (typing while dictating, undo) clears the fade.
+
 ## The first-use sheet states the channel reason
 
 An empty model list has two causes that look identical and mean opposite things:

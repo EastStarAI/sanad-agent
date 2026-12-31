@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -53,13 +54,17 @@ class DictationMicButton extends StatefulWidget {
   State<DictationMicButton> createState() => _DictationMicButtonState();
 }
 
-class _DictationMicButtonState extends State<DictationMicButton> {
+class _DictationMicButtonState extends State<DictationMicButton> with TickerProviderStateMixin {
   static final _logger = Logger('DictationMicButton');
 
   /// The composer range this session writes into, shared with whichever button
   /// `State` replaces this one when the row swaps the meter in or out.
   late DictationInsertion _insertion;
   String? _announcedCode;
+
+  /// Drives the dictated-word fade repaints while a fade is running; the
+  /// controller stops it by reporting the fade finished.
+  Ticker? _fadeTicker;
 
   @override
   void initState() {
@@ -89,6 +94,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
 
   @override
   void dispose() {
+    _fadeTicker?.dispose();
     widget.chatController.removeListener(_onControllerChanged);
     super.dispose();
   }
@@ -102,8 +108,33 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   /// Replays a write that was deferred while the IME composition was live.
   void _onControllerChanged() {
     if (_insertion.hasPending && !widget.chatController.value.composing.isValid) {
-      _insertion.flushPending(widget.chatController);
+      _insertion.flushPending(widget.chatController, reduceMotion: _reduceMotion());
+      _transferWordFade();
     }
+  }
+
+  bool _reduceMotion() =>
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+      WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+
+  /// Hands the fade recorded by the last dictation write to the composer
+  /// controller and starts the ticker that repaints it while it runs.
+  void _transferWordFade() {
+    final fade = _insertion.takePendingWordFade();
+    if (fade == null) return;
+    widget.chatController.noteDictationWordFade(
+      start: fade.start,
+      end: fade.end,
+      bornAt: fade.bornAt,
+      reduceMotion: fade.reduceMotion,
+    );
+    if (fade.reduceMotion || !widget.chatController.isDictationWordFadeActive) return;
+    _fadeTicker ??= createTicker((_) {
+      if (!mounted || !widget.chatController.refreshDictationWordFade()) {
+        _fadeTicker?.stop();
+      }
+    });
+    if (!_fadeTicker!.isActive) _fadeTicker!.start();
   }
 
   /// One first-use sheet per session-ending refusal, not one per rebuild.
@@ -120,6 +151,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // Cancel/discard is one step: the whole session range leaves the
       // composer, and user edits outside it are untouched.
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     } else {
       // `previous` is what this session already wrote: if the range was lost,
       // the new text replaces it instead of being appended to it.
@@ -127,7 +159,9 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         widget.chatController,
         text,
         previous: previous,
+        reduceMotion: _reduceMotion(),
       );
+      _transferWordFade();
     }
   }
 
@@ -143,6 +177,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   void _settle(DictationState state) {
     if (state.discardText) {
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     }
   }
 
