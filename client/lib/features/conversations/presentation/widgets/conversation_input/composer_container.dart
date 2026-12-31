@@ -426,10 +426,11 @@ class ComposerContainer extends StatelessWidget {
           capabilities: capabilities,
           inputSlice: inputSlice,
           activeAgent: agentSlice.activeAgent,
-          chipBuilder: (context, label, {required enabled}) => _buildThinkingModeChipShell(
+          chipBuilder: (context, label, {required enabled, levelColor}) => _buildThinkingModeChipShell(
             context,
             label: label,
             enabled: enabled,
+            levelColor: levelColor,
             compact: rowCompact,
           ),
         );
@@ -516,12 +517,16 @@ class ComposerContainer extends StatelessWidget {
     BuildContext context, {
     required String label,
     required bool enabled,
+    required Color? levelColor,
     required bool compact,
   }) {
+    final color = levelColor ?? dimTextColor;
+    // Without the word, the icon-only chip also carries its level as a tint.
+    final tint = compact ? levelColor : null;
     final decoration = BoxDecoration(
-      color: chipBgColor.withValues(alpha: 0.50),
+      color: tint?.withValues(alpha: 0.12) ?? chipBgColor.withValues(alpha: 0.50),
       borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: borderColor),
+      border: Border.all(color: tint?.withValues(alpha: 0.25) ?? borderColor),
     );
     if (compact) {
       final iconOnly = Container(
@@ -529,7 +534,7 @@ class ComposerContainer extends StatelessWidget {
         height: 36,
         decoration: decoration,
         alignment: Alignment.center,
-        child: Icon(Symbols.neurology, size: 20, color: dimTextColor),
+        child: Icon(Symbols.neurology, size: 20, color: color),
       );
       return Opacity(
         opacity: enabled ? 1 : 0.55,
@@ -545,7 +550,7 @@ class ComposerContainer extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Symbols.neurology, size: 16, color: dimTextColor),
+            Icon(Symbols.neurology, size: 16, color: color),
             const SizedBox(width: 5),
             // The always-visible control must stay horizontally bounded in a
             // narrow composer: the label shrinks instead of overflowing the row.
@@ -554,12 +559,12 @@ class ComposerContainer extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppTypography.text(context, color: dimTextColor, fontSize: 12),
+                style: AppTypography.text(context, color: color, fontSize: 12),
               ),
             ),
             if (enabled) ...[
               const SizedBox(width: 5),
-              Icon(Icons.keyboard_arrow_down, size: 13, color: dimTextColor),
+              Icon(Icons.keyboard_arrow_down, size: 13, color: color),
             ],
           ],
         ),

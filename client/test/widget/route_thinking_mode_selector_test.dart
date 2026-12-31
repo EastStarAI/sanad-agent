@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
@@ -67,6 +68,10 @@ String? thinkingMenuSecondaryLabel(WidgetTester tester, String optionId) {
       if (data != null) {
         texts.add(data);
       }
+      return;
+    }
+    if (widget is Container) {
+      collect(widget.child);
       return;
     }
     if (widget is Row) {
@@ -190,6 +195,7 @@ class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
       startSequence: _snapshotStartSequence,
     );
   }
+
   final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
 
   @override
@@ -383,14 +389,19 @@ void main() {
     ConversationInputCubit? inputCubit,
     SessionCubit? sessionCubit,
     Locale? locale,
+    ValueNotifier<ThemeMode>? themeMode,
   }) {
     Widget child = Scaffold(
       body: RouteThinkingModeSelector(
         capabilities: capabilities,
         inputSlice: inputSlice,
         activeAgent: activeAgent,
-        chipBuilder: (context, label, {required enabled}) {
-          return Text(label, key: Key('chip_$label'));
+        chipBuilder: (context, label, {required enabled, levelColor}) {
+          return Text(
+            label,
+            key: Key('chip_$label'),
+            style: TextStyle(color: levelColor),
+          );
         },
       ),
     );
@@ -406,13 +417,216 @@ void main() {
         child: child,
       );
     }
-    return MaterialApp(
+    Widget app(ThemeMode mode) => MaterialApp(
       home: child,
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      themeMode: mode,
+      darkTheme: ThemeData.dark(),
     );
+    return themeMode == null
+        ? app(ThemeMode.system)
+        : ValueListenableBuilder<ThemeMode>(
+            valueListenable: themeMode,
+            builder: (_, mode, _) => app(mode),
+          );
   }
+
+  group('level colour', () {
+    const purple = Color(0xFF6D28D9);
+    const grey = Color(0xFF4B5563);
+
+    Future<void> pumpLevel(
+      WidgetTester tester, {
+      required ThinkingControlKind kind,
+      required String? selected,
+      required List<ThinkingControlOptionDto> options,
+      String? defaultOptionId,
+      ValueNotifier<ThemeMode>? themeMode,
+      ConversationInputCubit? inputCubit,
+    }) async {
+      fakeClient.snapshotResult = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'Provider 1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  kind: kind,
+                  defaultOptionId: defaultOptionId,
+                  options: options,
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: const [],
+      );
+      await tester.pumpWidget(
+        createWidget(
+          inputSlice: createInputSlice(
+            nextMessageProviderId: 'provider-1',
+            nextMessageModel: 'model-a',
+            nextMessageThinkingMode: selected,
+          ),
+          themeMode: themeMode,
+          inputCubit: inputCubit,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    Color? chipColor(WidgetTester tester, String label) =>
+        tester.widget<Text>(find.byKey(Key('chip_$label'))).style?.color;
+
+    Color? menuIconColor(WidgetTester tester, String id) => tester
+        .widget<Icon>(
+          find.descendant(
+            of: find.byKey(Key('thinking_mode_option_$id')),
+            matching: find.byIcon(Symbols.neurology),
+          ),
+        )
+        .color;
+
+    Color neutral(WidgetTester tester) => Theme.of(
+      tester.element(find.byKey(const Key('thinking_mode_option_high'))),
+    ).colorScheme.onSurfaceVariant;
+
+    testWidgets('chip and menu show each level in its colour and the tooltip names it', (tester) async {
+      await pumpLevel(
+        tester,
+        kind: ThinkingControlKind.effort,
+        selected: 'high',
+        options: const [
+          ThinkingControlOptionDto(id: 'disabled', label: 'Off', isOff: true),
+          ThinkingControlOptionDto(id: 'vendor-special', label: 'Special'),
+          ThinkingControlOptionDto(id: 'high', label: 'High'),
+        ],
+      );
+      expect(chipColor(tester, 'High'), purple);
+      expect(find.byTooltip('High — Select Thinking Mode'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
+      await tester.pumpAndSettle();
+      expect(menuIconColor(tester, 'high'), purple);
+      expect(menuIconColor(tester, 'disabled'), grey);
+      expect(menuIconColor(tester, 'vendor-special'), neutral(tester));
+    });
+
+    testWidgets('a budget preset named like a level stays neutral, its Off is grey', (tester) async {
+      await pumpLevel(
+        tester,
+        kind: ThinkingControlKind.tokenBudget,
+        selected: 'high',
+        options: const [
+          ThinkingControlOptionDto(id: 'off', label: 'Off', isOff: true),
+          ThinkingControlOptionDto(id: 'high', label: 'High', budgetTokens: 8192),
+        ],
+      );
+      expect(chipColor(tester, 'High'), isNull);
+
+      await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
+      await tester.pumpAndSettle();
+      expect(menuIconColor(tester, 'high'), neutral(tester));
+      expect(menuIconColor(tester, 'off'), grey);
+    });
+
+    testWidgets('theme switch only recolours; a large-font annotated row sends its exact id', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      tester.binding.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.binding.platformDispatcher.clearTextScaleFactorTestValue);
+      final mode = ValueNotifier(ThemeMode.light);
+      addTearDown(mode.dispose);
+      final input = _TestConversationInputCubit();
+      addTearDown(input.close);
+      await pumpLevel(
+        tester,
+        kind: ThinkingControlKind.effort,
+        selected: 'high',
+        defaultOptionId: 'Vendor-Default',
+        options: const [
+          ThinkingControlOptionDto(id: 'Vendor-Default', label: 'Vendor default'),
+          ThinkingControlOptionDto(id: 'high', label: 'High'),
+        ],
+        themeMode: mode,
+        inputCubit: input,
+      );
+      expect(chipColor(tester, 'High'), purple);
+      final reads = fakeClient.callCount;
+      mode.value = ThemeMode.dark;
+      await tester.pumpAndSettle();
+      expect(chipColor(tester, 'High'), const Color(0xFFA78BFA));
+      expect(fakeClient.callCount, reads);
+      expect(input.selectCount, 0);
+
+      await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
+      await tester.pumpAndSettle();
+      final row = find.byKey(const Key('thinking_mode_option_Vendor-Default'));
+      final hint = find.byKey(const Key('thinking_mode_default_hint_Vendor-Default'));
+      expect(tester.getRect(row).contains(tester.getRect(hint).center), isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(input.selectCount, 1);
+      expect(input.selectedThinkingMode, 'Vendor-Default');
+    });
+
+    testWidgets('no selection shows Provider default without a level colour', (tester) async {
+      await pumpLevel(
+        tester,
+        kind: ThinkingControlKind.effort,
+        selected: null,
+        options: const [ThinkingControlOptionDto(id: 'high', label: 'High')],
+      );
+      expect(chipColor(tester, 'Provider default'), isNull);
+    });
+
+    testWidgets('a legacy device list colours only the ids it knows', (tester) async {
+      for (final (mode, color) in [('high', purple), ('balanced', null)]) {
+        await tester.pumpWidget(
+          createWidget(
+            capabilities: const Capability(
+              supportsThinkingModeChange: true,
+              thinkingModesList: ['balanced', 'high'],
+            ),
+            inputSlice: createInputSlice(nextMessageThinkingMode: mode),
+          ),
+        );
+        await tester.pump();
+        expect(chipColor(tester, mode), color, reason: mode);
+      }
+    });
+
+    testWidgets('loading, failure and unavailable show no level colour and explain themselves', (tester) async {
+      final slice = createInputSlice(nextMessageProviderId: 'provider-1', nextMessageModel: 'model-a');
+      fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
+      await tester.pumpWidget(createWidget(inputSlice: slice));
+      await tester.pump();
+      expectLoadingPlaceholder(tester, label: 'Loading...');
+      expect(chipColor(tester, ''), isNull);
+
+      fakeClient.pendingSnapshotCompleter!.completeError(Exception('Network error'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+      expect(chipColor(tester, 'Retry'), isNull);
+
+      await tester.pumpWidget(createWidget(capabilities: const Capability(), inputSlice: slice));
+      await tester.pump();
+      expect(find.byKey(const Key('route_thinking_mode_unavailable')), findsOneWidget);
+      expect(chipColor(tester, 'Unavailable'), isNull);
+    });
+  });
 
   testWidgets('renders a fixed loading placeholder without a known snapshot', (
     tester,
@@ -4679,7 +4893,7 @@ void main() {
               find.byKey(const Key('route_thinking_mode_selector_button')),
             )
             .tooltip,
-        'اختر نمط التفكير',
+        'الافتراضي لدى المزوّد — اختر نمط التفكير',
       );
     });
   });
@@ -5471,7 +5685,7 @@ void main() {
           thinkingModeSource: ThinkingModeSource.model,
         );
 
-        Widget chip(context, label, {required enabled}) => Text(label, key: Key('chip_$label'));
+        Widget chip(context, label, {required enabled, levelColor}) => Text(label, key: Key('chip_$label'));
 
         await tester.pumpWidget(
           MaterialApp(

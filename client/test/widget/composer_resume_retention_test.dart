@@ -391,10 +391,11 @@ void main() {
                     dimTextColor: scheme.onSurfaceVariant,
                     chipBgColor: scheme.surfaceContainerHighest,
                     onSelectSlashSuggestion: (_) {},
-                    onSendAttempt: ({
-                      MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
-                      SendLatencyStamp? sendStamp,
-                    }) {},
+                    onSendAttempt:
+                        ({
+                          MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+                          SendLatencyStamp? sendStamp,
+                        }) {},
                     onStop: () {},
                     sessionId: 'session-1',
                     onConfirmFullAccess: () async => true,
@@ -465,6 +466,42 @@ void main() {
 
   double heightOf(WidgetTester tester, String key) => tester.getRect(find.byKey(Key(key))).height;
 
+  // The phone row is icon-only: the thinking level and the permission mode
+  // are named by each chip's tooltip (or Semantics), not by visible words.
+  String? chipName(WidgetTester tester, String key) {
+    final chip = find.byKey(Key(key));
+    if (chip.evaluate().isEmpty) return null;
+    final names = <String>[];
+    try {
+      final value = (tester.widget(chip) as dynamic).tooltip;
+      if (value is String && value.isNotEmpty) names.add(value);
+    } catch (_) {
+      // Not every chip key sits on a PopupMenuButton; the names below still do.
+    }
+    names.addAll(
+      tester
+          .widgetList<Semantics>(
+            find.descendant(
+              of: chip,
+              matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.label != null),
+            ),
+          )
+          .map((s) => s.properties.label!),
+    );
+    names.addAll(
+      tester.widgetList<Text>(find.descendant(of: chip, matching: find.byType(Text))).map((t) => t.data ?? ''),
+    );
+    return names.where((n) => n.isNotEmpty).join(' | ');
+  }
+
+  void expectChipNamed(WidgetTester tester, String key, String name) {
+    expect(chipName(tester, key) ?? '', contains(name), reason: '$key names $name');
+  }
+
+  void expectChipNotNamed(WidgetTester tester, String key, String name) {
+    expect(chipName(tester, key) ?? '', isNot(contains(name)), reason: '$key does not name $name');
+  }
+
   testWidgets('resume keeps level, provider name, permission and usage fill; replacement is one step', (
     tester,
   ) async {
@@ -476,10 +513,10 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('OpenCode Go'), findsOneWidget);
     expect(find.text(_modelId), findsOneWidget);
-    expect(find.text('Full Access'), findsOneWidget);
+    expectChipNamed(tester, 'permission_mode_selector_button', 'Full Access');
     expect(find.byType(FractionallySizedBox), findsOneWidget);
     final fill = tester.widget<FractionallySizedBox>(find.byType(FractionallySizedBox));
     expect(fill.widthFactor, 0.5);
@@ -502,10 +539,10 @@ void main() {
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
     expect(find.text('Loading...'), findsNothing);
     expect(find.text('Loading…'), findsNothing);
-    expect(find.text('High'), findsOneWidget, reason: 'last accepted level stays');
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High'); // last accepted level stays
     expect(find.text('OpenCode Go'), findsOneWidget, reason: 'provider name stays');
     expect(find.text(_modelId), findsOneWidget);
-    expect(find.text('Full Access'), findsOneWidget, reason: 'permission stays known');
+    expectChipNamed(tester, 'permission_mode_selector_button', 'Full Access'); // permission stays known
     expect(find.byType(FractionallySizedBox), findsOneWidget, reason: 'usage fill stays');
     expect(
       tester.widget<FractionallySizedBox>(find.byType(FractionallySizedBox)).widthFactor,
@@ -535,11 +572,11 @@ void main() {
     client.pendingSnapshot!.complete(_maxSnapshot());
     await pumpFixed(tester);
 
-    expect(find.text('Max'), findsOneWidget);
-    expect(find.text('High'), findsNothing);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'Max');
+    expectChipNotNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('Provider Two'), findsOneWidget);
     expect(find.text('OpenCode Go'), findsNothing);
-    expect(find.text('Full Access'), findsOneWidget);
+    expectChipNamed(tester, 'permission_mode_selector_button', 'Full Access');
     expect(heightOf(tester, 'composer_focus_surface'), cardBefore);
     final replaced = usageCubit.state.modelSnapshotStateFor(agent.id);
     expect(replaced?.retainedDisplay, isNull);
@@ -561,12 +598,14 @@ void main() {
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
     expect(find.text('Loading...'), findsNothing);
     expect(
-      tester.widget<Tooltip>(
-        find.descendant(
-          of: find.byKey(const Key('route_thinking_mode_loading')),
-          matching: find.byType(Tooltip),
-        ),
-      ).message,
+      tester
+          .widget<Tooltip>(
+            find.descendant(
+              of: find.byKey(const Key('route_thinking_mode_loading')),
+              matching: find.byType(Tooltip),
+            ),
+          )
+          .message,
       'Loading...',
     );
     final placeholder = tester.getRect(find.byKey(const Key('route_thinking_mode_loading')));
@@ -582,7 +621,7 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(
       heightOf(tester, 'composer_focus_surface'),
       cardWhileLoading,
@@ -599,7 +638,7 @@ void main() {
 
     await pumpComposer(tester, slice: sliceFor());
     await pumpFixed(tester);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
 
     client.bindingKey = 'binding-2';
     client.currentBindingKey = 'binding-2';
@@ -607,7 +646,7 @@ void main() {
     client.snapshotResult = _maxSnapshot();
     sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
     await pumpFixed(tester);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
 
     await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
     await tester.pump();
@@ -618,13 +657,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(inputCubit.selectedThinkingModes, ['low']);
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('route_thinking_mode_selector_button')),
-        matching: find.text('Low'),
-      ),
-      findsOneWidget,
-    );
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'Low');
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
 
     client.pendingSnapshot!.complete(_maxSnapshot());
@@ -641,7 +674,7 @@ void main() {
 
     await pumpComposer(tester, slice: sliceFor());
     await pumpFixed(tester);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('OpenCode Go'), findsOneWidget);
     final baselineReads = client.readCalls;
 
@@ -651,7 +684,7 @@ void main() {
     client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
     sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
     await pumpFixed(tester);
-    expect(find.text('High'), findsOneWidget, reason: 'A keeps its own retained level');
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High'); // A keeps its own retained level
     expect(find.text('OpenCode Go'), findsOneWidget, reason: 'A keeps its own retained provider');
     expect(client.readCalls, baselineReads + 1, reason: 'A refresh issued one read');
     final readsAfterA = client.readCalls;
@@ -661,8 +694,8 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
-    expect(find.text('High'), findsNothing, reason: 'A retained level never shows in B');
-    expect(find.text('Max'), findsNothing);
+    expectChipNotNamed(tester, 'route_thinking_mode_selector_button', 'High'); // A retained level never shows in B
+    expectChipNotNamed(tester, 'route_thinking_mode_selector_button', 'Max');
     expect(find.text('OpenCode Go'), findsNothing, reason: 'A retained provider name never shows in B');
     expect(find.text('Provider 1'), findsOneWidget);
     expect(client.readCalls, readsAfterA, reason: 'same-route B shares the pending read');
@@ -672,7 +705,7 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
-    expect(find.text('Max'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'Max');
     expect(find.text('Provider Two'), findsOneWidget);
     expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.retainedDisplay, isNull);
   });
@@ -686,7 +719,7 @@ void main() {
 
     await pumpComposer(tester, slice: sliceFor());
     await pumpFixed(tester);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('OpenCode Go'), findsOneWidget);
     final baselineReads = client.readCalls;
 
@@ -699,8 +732,12 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
-    expect(find.text('High'), findsNothing, reason: 'B never shows the accepted level A displayed');
-    expect(find.text('Max'), findsNothing);
+    expectChipNotNamed(
+      tester,
+      'route_thinking_mode_selector_button',
+      'High',
+    ); // B never shows the accepted level A displayed
+    expectChipNotNamed(tester, 'route_thinking_mode_selector_button', 'Max');
     expect(find.text('OpenCode Go'), findsNothing, reason: 'B never shows the provider name A displayed');
     expect(find.text('Provider 1'), findsOneWidget);
     expect(client.readCalls, baselineReads + 1, reason: 'B opens one held replacement read');
@@ -710,7 +747,7 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
-    expect(find.text('Max'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'Max');
     expect(find.text('Provider Two'), findsOneWidget);
     expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.retainedDisplay, isNull);
   });
@@ -725,7 +762,7 @@ void main() {
 
     await pumpComposer(tester, slice: sliceFor());
     await pumpFixed(tester);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('OpenCode Go'), findsOneWidget);
     final loadedHeight = heightOf(tester, 'route_thinking_mode_selector_button');
     final cardHeight = heightOf(tester, 'composer_focus_surface');
@@ -738,11 +775,15 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
-    expect(find.text(l10n.thinkingModeRetryLabel), findsOneWidget);
-    expect(find.text('High'), findsNothing, reason: 'the retained level goes on failure');
+    expectChipNamed(tester, 'route_thinking_mode_fetch_failure', l10n.thinkingModeRetryLabel);
+    expectChipNotNamed(tester, 'route_thinking_mode_selector_button', 'High'); // the retained level goes on failure
     expect(find.text('OpenCode Go'), findsNothing, reason: 'the retained provider name goes on failure');
     expect(find.text('Provider 1'), findsOneWidget);
-    expect(heightOf(tester, 'route_thinking_mode_fetch_failure'), loadedHeight, reason: 'failure keeps the chip height');
+    expect(
+      heightOf(tester, 'route_thinking_mode_fetch_failure'),
+      loadedHeight,
+      reason: 'failure keeps the chip height',
+    );
     expect(heightOf(tester, 'composer_focus_surface'), cardHeight);
     final failed = usageCubit.state.modelSnapshotStateFor(agent.id);
     expect(failed?.retainedDisplay, isNull);
@@ -755,7 +796,7 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('OpenCode Go'), findsOneWidget);
     expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.isAuthoritative, isTrue);
   });
@@ -770,7 +811,7 @@ void main() {
 
     await pumpComposer(tester, slice: sliceFor());
     await pumpFixed(tester);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('OpenCode Go'), findsOneWidget);
     final loadedHeight = heightOf(tester, 'route_thinking_mode_selector_button');
     final cardHeight = heightOf(tester, 'composer_focus_surface');
@@ -783,8 +824,12 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
-    expect(find.text(l10n.thinkingModeRetryLabel), findsOneWidget);
-    expect(find.text('High'), findsNothing, reason: 'the retained level goes on lookup failure');
+    expectChipNamed(tester, 'route_thinking_mode_fetch_failure', l10n.thinkingModeRetryLabel);
+    expectChipNotNamed(
+      tester,
+      'route_thinking_mode_selector_button',
+      'High',
+    ); // the retained level goes on lookup failure
     expect(find.text('OpenCode Go'), findsNothing);
     expect(heightOf(tester, 'route_thinking_mode_fetch_failure'), loadedHeight);
     expect(heightOf(tester, 'composer_focus_surface'), cardHeight);
@@ -798,7 +843,7 @@ void main() {
     await pumpFixed(tester);
 
     expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
-    expect(find.text('High'), findsOneWidget);
+    expectChipNamed(tester, 'route_thinking_mode_selector_button', 'High');
     expect(find.text('OpenCode Go'), findsOneWidget);
     expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.isAuthoritative, isTrue);
   });
