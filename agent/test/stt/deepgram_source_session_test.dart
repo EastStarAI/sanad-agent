@@ -60,8 +60,6 @@ class _Server {
   final requestSeen = Completer<void>();
   final closeStreamSeen = Completer<void>();
 
-  /// When set, the upgrade is held until the gate opens (cancel-during-open).
-  Completer<void>? upgradeGate;
   bool refuse = false;
 
   int get port => _server!.port;
@@ -78,8 +76,6 @@ class _Server {
         await request.response.close();
         return;
       }
-      final gate = upgradeGate;
-      if (gate != null) await gate.future;
       final socket = await WebSocketTransformer.upgrade(request);
       peer = socket;
       socket.listen(
@@ -99,9 +95,6 @@ class _Server {
   }
 
   Future<void> stop() async {
-    if (upgradeGate != null && !upgradeGate!.isCompleted) {
-      upgradeGate!.complete();
-    }
     await peer?.close();
     await _server?.close(force: true);
   }
@@ -145,18 +138,17 @@ void main() {
     if (home.existsSync()) home.deleteSync(recursive: true);
   });
 
-  DictationService service({int? deadPort}) => DictationService(
+  DictationService service() => DictationService(
     sanadHome: home.path,
     platformSupported: true,
     whisperRuntimeAvailable: () => true,
     engineFor: (_) => local,
     cloudProviders: directory,
-    deepgramConnect: (uri, headers, client) {
-      final target = deadPort != null
-          ? uri.replace(scheme: 'ws', host: '127.0.0.1', port: deadPort)
-          : uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port);
-      return DeepgramSttEngine.openSocket(target, headers, client);
-    },
+    deepgramConnect: (uri, headers, client) => DeepgramSttEngine.openSocket(
+      uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+      headers,
+      client,
+    ),
   );
 
   Future<DictationService> chosen(FakeDictationChannel channel) async {
@@ -344,9 +336,12 @@ void main() {
   );
 
   test('no network shows offline and keeps the choice', () async {
-    final probe = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final deadPort = probe.port;
-    await probe.close(force: true);
+    // An owned ephemeral listener that drops every handshake: the port is
+    // never released for another process to claim mid-test.
+    final dropper = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => dropper.close());
+    final dropSub = dropper.listen((socket) => socket.destroy());
+    addTearDown(dropSub.cancel);
     final dictation = DictationService(
       sanadHome: home.path,
       platformSupported: true,
@@ -354,7 +349,7 @@ void main() {
       engineFor: (_) => local,
       cloudProviders: directory,
       deepgramConnect: (uri, headers, client) => DeepgramSttEngine.openSocket(
-        uri.replace(scheme: 'ws', host: '127.0.0.1', port: deadPort),
+        uri.replace(scheme: 'ws', host: '127.0.0.1', port: dropper.port),
         headers,
         client,
       ),
@@ -426,26 +421,118 @@ void main() {
     },
   );
 
+  test('cancel while the connection is still opening aborts it at once, '
+      'frees the lease, and the next press works', () async {
+    await server.start();
+    // A raw peer that reads the upgrade request and never answers: the
+    // connect deadline (10 s) cannot be what ends this take.
+    final raw = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => raw.close());
+    final sawRequest = Completer<void>();
+    final peerEof = Completer<void>();
+    final rawSub = raw.listen((socket) {
+      socket.listen(
+        (_) {
+          if (!sawRequest.isCompleted) sawRequest.complete();
+        },
+        onDone: () {
+          if (!peerEof.isCompleted) peerEof.complete();
+        },
+        onError: (_) {
+          if (!peerEof.isCompleted) peerEof.complete();
+        },
+      );
+    });
+    addTearDown(rawSub.cancel);
+    var connects = 0;
+    final dictation = DictationService(
+      sanadHome: home.path,
+      platformSupported: true,
+      whisperRuntimeAvailable: () => true,
+      engineFor: (_) => local,
+      cloudProviders: directory,
+      deepgramConnect: (uri, headers, client) {
+        connects++;
+        return DeepgramSttEngine.openSocket(
+          uri.replace(
+            scheme: 'ws',
+            host: '127.0.0.1',
+            port: connects == 1 ? raw.port : server.port,
+          ),
+          headers,
+          client,
+        );
+      },
+    );
+    await dictation.selectCloudTranscriptionSource(
+      providerId: 'd1',
+      mode: CloudDictationMode.streaming,
+      language: 'ar-EG',
+    );
+    final channel = FakeDictationChannel();
+    final run = dictation.handleChannel(channel);
+    press(channel);
+    await sawRequest.future;
+    channel.sendCommand(DictationCommand.cancel);
+    // Well under the 10 s connect deadline: only an abort ends it here.
+    await run.timeout(const Duration(seconds: 5));
+    await peerEof.future.timeout(const Duration(seconds: 5));
+    await pumpEventQueue();
+    expect(
+      channel.eventsOf('dictation_error'),
+      isEmpty,
+      reason: 'no late error for the abandoned take',
+    );
+    expect(channel.eventsOf('dictation_ready'), isEmpty);
+    expect(channel.eventsOf('dictation_done'), isEmpty);
+    expect(server.frames, isEmpty, reason: 'no audio ever sent');
+    expect(dictation.isBusy, isFalse, reason: 'the lease came back');
+    expect(local.started, isFalse);
+
+    final second = FakeDictationChannel();
+    final secondRun = dictation.handleChannel(second);
+    press(second);
+    await second.awaitEvent('dictation_ready');
+    second.sendCommand(DictationCommand.cancel);
+    await secondRun;
+    expect(dictation.isBusy, isFalse);
+  });
+
   test(
-    'cancel while the socket is still opening leaves no socket and no take',
+    'a deepgram take that gets no first frame shows first_audio_timeout',
     () async {
-      server.upgradeGate = Completer<void>();
       await server.start();
+      final dictation = DictationService(
+        sanadHome: home.path,
+        platformSupported: true,
+        whisperRuntimeAvailable: () => true,
+        engineFor: (_) => local,
+        cloudProviders: directory,
+        firstAudioTimeout: const Duration(milliseconds: 120),
+        deepgramConnect: (uri, headers, client) => DeepgramSttEngine.openSocket(
+          uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+          headers,
+          client,
+        ),
+      );
+      await dictation.selectCloudTranscriptionSource(
+        providerId: 'd1',
+        mode: CloudDictationMode.streaming,
+        language: 'ar-EG',
+      );
       final channel = FakeDictationChannel();
-      final dictation = await chosen(channel);
       final run = dictation.handleChannel(channel);
       press(channel);
-      await server.requestSeen.future;
-      channel.sendCommand(DictationCommand.cancel);
-      await _until(() => channel.closed, reason: 'channel abandoned');
-      server.upgradeGate!.complete();
-      await run.timeout(const Duration(seconds: 5));
-      await server.disconnected.future.timeout(const Duration(seconds: 5));
+      await channel.awaitEvent('dictation_ready');
+      // The capture producer vanishes after the press: zero frames ever.
+      final error = await channel.awaitEvent('dictation_error');
+      await run;
 
-      expect(server.frames, isEmpty, reason: 'no audio ever sent');
-      expect(channel.eventsOf('dictation_ready'), isEmpty);
-      expect(channel.eventsOf('dictation_done'), isEmpty);
+      expect(error['code'], 'first_audio_timeout');
+      await server.disconnected.future.timeout(const Duration(seconds: 5));
       expect(dictation.isBusy, isFalse);
+      expect(dictation.hasWarmEngine, isFalse);
+      expect(dictation.transcriptionSourceChoice?.providerId, 'd1');
       expect(local.started, isFalse);
     },
   );

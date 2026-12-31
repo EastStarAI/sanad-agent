@@ -8,6 +8,8 @@
 /// here; nothing connects before it.
 library;
 
+import 'dart:async';
+
 import 'cloud_batch_transport.dart';
 import 'cloud_provider_directory.dart';
 import 'cloud_transcription_bindings.dart';
@@ -27,10 +29,15 @@ Future<SttEngine> acquireCloudEngine({
   required CloudProviderDirectory? directory,
   required CloudBatchTransport Function() transport,
   DeepgramConnect? deepgramConnect,
+  DictationTakeCancel? takeCancel,
 }) async {
   final instance = directory?.find(source.providerId);
   if (directory == null || instance == null) {
-    return _startUnavailable(CloudDictationFailure.sourceNotFound(), source);
+    return _startUnavailable(
+      CloudDictationFailure.sourceNotFound(),
+      source,
+      takeCancel,
+    );
   }
   final effective = source.copyWith(
     templateId: instance.templateId,
@@ -44,6 +51,7 @@ Future<SttEngine> acquireCloudEngine({
     return _startUnavailable(
       CloudDictationFailure.unsupportedSource(source.mode),
       effective,
+      takeCancel,
     );
   }
   if (binding == kGroqBatchTranscription) {
@@ -54,6 +62,7 @@ Future<SttEngine> acquireCloudEngine({
         transport: transport(),
         binding: binding,
       ),
+      takeCancel,
     );
   }
   if (binding == kDeepgramStreamingTranscription) {
@@ -61,7 +70,11 @@ Future<SttEngine> acquireCloudEngine({
     // time; without one nothing connects and the cause is typed.
     final apiKey = directory.apiKey(source.providerId);
     if (apiKey == null) {
-      return _startUnavailable(CloudDictationFailure.missingKey(), effective);
+      return _startUnavailable(
+        CloudDictationFailure.missingKey(),
+        effective,
+        takeCancel,
+      );
     }
     final engine = DeepgramSttEngine(
       credential: apiKey,
@@ -70,6 +83,9 @@ Future<SttEngine> acquireCloudEngine({
       connect: deepgramConnect ?? DeepgramSttEngine.openSocket,
     );
     final modelId = cloudModelId(effective, binding: binding);
+    // A cancel while the socket is still opening aborts the transport at
+    // once; a socket that wins the race is closed by the engine's cancel.
+    takeCancel?.arm(() => unawaited(engine.cancel()));
     try {
       await engine.start(
         cloudModelFiles(modelId: modelId, language: source.language),
@@ -77,6 +93,9 @@ Future<SttEngine> acquireCloudEngine({
       );
     } on SttException catch (error) {
       await engine.dispose();
+      if (takeCancel?.isCancelled ?? false) {
+        throw const SttException('cancelled', 'Dictation cancelled');
+      }
       // The streaming engine's connect causes map onto the shared cloud
       // vocabulary; a cancel stays a cancel.
       throw switch (error.code) {
@@ -90,10 +109,15 @@ Future<SttEngine> acquireCloudEngine({
   return _startUnavailable(
     CloudDictationFailure.unsupportedSource(source.mode),
     effective,
+    takeCancel,
   );
 }
 
-Future<SttEngine> _startCloud(CloudTranscriptionEngine engine) async {
+Future<SttEngine> _startCloud(
+  CloudTranscriptionEngine engine,
+  DictationTakeCancel? takeCancel,
+) async {
+  takeCancel?.arm(() => unawaited(engine.cancel()));
   await engine.start(
     cloudModelFiles(modelId: engine.modelId, language: engine.language),
     modelId: engine.modelId,
@@ -104,10 +128,12 @@ Future<SttEngine> _startCloud(CloudTranscriptionEngine engine) async {
 Future<SttEngine> _startUnavailable(
   SttException failure,
   CloudTranscriptionSource source,
+  DictationTakeCancel? takeCancel,
 ) => _startCloud(
   UnavailableCloudEngine(
     failure: failure,
     modelId: cloudModelId(source),
     language: source.language,
   ),
+  takeCancel,
 );

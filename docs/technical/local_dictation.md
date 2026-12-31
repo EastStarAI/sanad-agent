@@ -157,7 +157,11 @@ A session is bounded from both ends, and each bound answers a different question
 - **No audio ever arrived:** `start()` arms `firstAudioTimeout` (15 seconds, a
   named constant beside `maxSessionDuration`) and the first frame disarms it.
   On expiry the daemon logs `audio_ms=0` and the model it was loading, then calls
-  `_stop(drain: false)`.
+  `_stop(drain: false)`. A streaming cloud take additionally reports the typed
+  `first_audio_timeout` cause to the user (the connection opts in from the
+  snapshotted streaming target); local and batch takes keep the silent
+  closure. The bound is injectable through the service/connection so the
+  real channel path can prove it without waiting out 15 seconds.
 
 The second bound exists because the dictation lease is daemon-wide: a producer
 that vanished between the claim command and its first packet held the only engine
@@ -225,8 +229,14 @@ duration supplies `audio_ms`; `decode_ms` is zero because the provider
 reports no decode time. Stop sends `CloseStream` and waits up to ten seconds
 for remaining results, Metadata and normal close. Cancel interrupts even
 that wait without flushing. A terminal Deepgram error closes the session.
-The caller opts in to `reportFirstAudioTimeout` for Deepgram; local sessions
-still close silently when no audio arrives. The socket opens only on the
+The connection enables `reportFirstAudioTimeout` for a streaming cloud take;
+local and batch sessions still close silently when no audio arrives. A
+cancel (×) before Ready aborts the still-opening connection at once through
+the take's `DictationTakeCancel`: the HTTP transport is torn down, a socket
+that wins the race is closed by the engine's cancel, the lease returns only
+after that cleanup, and no late startup error is published for the
+abandoned take — Stop's flush-on-ready latch and the connect timeout for a
+take nobody cancelled are unchanged. The socket opens only on the
 press, through `DeepgramSttEngine.openSocket`, which refuses redirects
 instead of following them, so a 3xx can never open a second connection. A
 refused credential or an unreachable endpoint answers `auth_refused` /

@@ -50,7 +50,9 @@ class DictationService implements DictationControlHost {
     CloudProviderDirectory? cloudProviders,
     CloudBatchTransport Function()? cloudTransport,
     DeepgramConnect? deepgramConnect,
-  }) : _deepgramConnect = deepgramConnect,
+    Duration? firstAudioTimeout,
+  }) : _firstAudioTimeout = firstAudioTimeout,
+       _deepgramConnect = deepgramConnect,
        _engineFactory = engineFactory ?? SherpaSttEngine.new,
        _cloudProviders = cloudProviders,
        _cloudTransport = cloudTransport ?? HttpCloudBatchTransport.new,
@@ -106,6 +108,11 @@ class DictationService implements DictationControlHost {
   /// Socket opener for the Deepgram wire; null uses the production opener.
   /// Injected so a channel test can aim the press at a loopback peer.
   final DeepgramConnect? _deepgramConnect;
+
+  /// First-audio watchdog bound for sessions; null uses the session default.
+  /// Injected so a channel test can prove the timeout through the real
+  /// channel path without waiting out the production bound.
+  final Duration? _firstAudioTimeout;
 
   /// Whether the whisper.cpp shim is on disk for this CPU.
   ///
@@ -593,22 +600,31 @@ class DictationService implements DictationControlHost {
   }
 
   /// Starts the engine for one resolved target: the cloud recognizer for a
-  /// cloud target, the local model otherwise.
-  Future<SttEngine> acquireDictationTarget(DictationTarget target) async {
+  /// cloud target, the local model otherwise. [takeCancel] lets the caller
+  /// abort a cloud acquisition still in flight (× before Ready); a local
+  /// load keeps its existing generation guard.
+  Future<SttEngine> acquireDictationTarget(
+    DictationTarget target, {
+    DictationTakeCancel? takeCancel,
+  }) async {
     final cloud = target.cloud;
-    if (cloud != null) return _acquireCloudEngine(cloud);
+    if (cloud != null) return _acquireCloudEngine(cloud, takeCancel);
     return acquireEngine(target.files!);
   }
 
   /// The engine choice for a cloud target lives with its owner,
   /// `cloud_dictation_engines.dart`; this only lends it the directories,
   /// transports and test seams this service was composed with.
-  Future<SttEngine> _acquireCloudEngine(CloudTranscriptionSource source) =>
+  Future<SttEngine> _acquireCloudEngine(
+    CloudTranscriptionSource source,
+    DictationTakeCancel? takeCancel,
+  ) =>
       acquireCloudEngine(
         source: source,
         directory: _cloudProviders,
         transport: _cloudTransport,
         deepgramConnect: _deepgramConnect,
+        takeCancel: takeCancel,
       );
 
   /// Persists the Device settings dictation toggle.
@@ -952,7 +968,12 @@ class DictationService implements DictationControlHost {
   /// The local socket and the hosted relay differ only in framing; the session,
   /// lease, engine, and event vocabulary are this one implementation.
   Future<void> handleChannel(DictationChannel channel) {
-    final connection = DictationConnection(service: this, transport: channel);
+    final connection = DictationConnection(
+      service: this,
+      transport: channel,
+      firstAudioTimeout:
+          _firstAudioTimeout ?? DictationSession.firstAudioTimeout,
+    );
     return connection.run();
   }
 
