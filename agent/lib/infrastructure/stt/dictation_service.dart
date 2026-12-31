@@ -473,25 +473,10 @@ class DictationService implements DictationControlHost {
     await _store.writeSelectionId(modelId);
   }
 
-  /// Deletes one installed catalog model that this device is not using.
-  ///
-  /// The model in use is refused (`model_in_use`) because deleting it would
-  /// leave the next take without a recognizer; the user chooses another model
-  /// first. The shared VAD asset stays on disk.
+  /// Deletes one installed catalog model; the store owns the refusal rule.
   @override
-  Future<void> deleteModel(String modelId) async {
-    final entry = sttEntryById(modelId);
-    if (entry == null) {
-      throw SttException('model_unknown', 'model "$modelId" is not in the catalog');
-    }
-    if (modelId == selectedModelId) {
-      throw SttException(
-        'model_in_use',
-        'choose another model before deleting "$modelId"',
-      );
-    }
-    await _store.removeModel(modelId);
-  }
+  Future<void> deleteModel(String modelId) =>
+      _store.removeModel(modelId, inUseModelId: selectedModelId);
 
   /// Persists the selected model — the same owner the `select` command uses, so
   /// the model sheet and the Device settings page can never disagree.

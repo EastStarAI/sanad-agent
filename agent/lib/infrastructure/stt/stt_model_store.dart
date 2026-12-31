@@ -514,10 +514,25 @@ class SttModelStore {
 
   /// Removes one catalog model's installed files from disk.
   ///
-  /// The shared VAD asset stays: other installed models still need it. The
-  /// caller owns the catalog and selection checks (the service refuses the
-  /// model in use before reaching here).
-  Future<void> removeModel(String modelId) async {
+  /// The deletion rule lives here with the catalog and the files: an unknown
+  /// id is refused (`model_unknown`), and the model in use — whose id the
+  /// caller passes as [inUseModelId] — is refused (`model_in_use`) because
+  /// deleting it would leave the next take without a recognizer; the user
+  /// chooses another model first. The shared VAD asset stays: other
+  /// installed models still need it.
+  Future<void> removeModel(
+    String modelId, {
+    required String? inUseModelId,
+  }) async {
+    if (sttEntryById(modelId) == null) {
+      throw SttException('model_unknown', 'model "$modelId" is not in the catalog');
+    }
+    if (modelId == inUseModelId) {
+      throw SttException(
+        'model_in_use',
+        'choose another model before deleting "$modelId"',
+      );
+    }
     final directory = Directory(modelDir(modelId));
     if (await directory.exists()) {
       await directory.delete(recursive: true);

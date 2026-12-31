@@ -328,26 +328,8 @@ stt:
     });
   });
   group('dictation model deletion', () {
-    test('the model in use is refused with model_in_use', () async {
-      final svc = service();
-      await expectLater(
-        () => svc.deleteModel(svc.selectedModelId),
-        throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'model_in_use'),
-        ),
-      );
-    });
-
-    test('deleting an unknown model fails with model_unknown', () async {
-      final svc = service();
-      await expectLater(
-        () => svc.deleteModel('not-a-model'),
-        throwsA(
-          isA<SttException>().having((error) => error.code, 'code', 'model_unknown'),
-        ),
-      );
-    });
-
+    // The two refusals (model_in_use, model_unknown) are owned and tested by
+    // SttModelStore.removeModel in stt_model_store_test.dart.
     test('deleting another catalog model removes only its directory', () async {
       final svc = service();
       final other = alternativeUsableId();
