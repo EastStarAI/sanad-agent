@@ -13,6 +13,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
@@ -70,6 +71,7 @@ class _FakeProviderClient extends Fake implements ProviderSetupClient {
                 kind: ThinkingControlKind.effort,
                 defaultOptionId: 'max',
                 options: [
+                  ThinkingControlOptionDto(id: 'off', label: 'Off', isOff: true),
                   ThinkingControlOptionDto(id: 'low', label: 'Low'),
                   ThinkingControlOptionDto(id: 'medium', label: 'Medium'),
                   ThinkingControlOptionDto(id: 'high', label: 'High'),
@@ -446,6 +448,12 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
           expect(find.byKey(const Key('thinking_mode_option_max')), findsOneWidget);
         }
+
+        final chipIcon = find.descendant(
+          of: find.byKey(const Key('route_thinking_mode_selector_button')),
+          matching: find.byIcon(Symbols.neurology),
+        );
+        expect(tester.widget<Icon>(chipIcon).color, const Color(0xFFFB7185), reason: 'Max in the dark theme');
 
         final surface = find.byKey(const Key('composer_surface'));
         final surfaceRect = tester.getRect(surface);

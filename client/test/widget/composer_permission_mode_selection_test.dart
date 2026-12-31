@@ -105,8 +105,10 @@ void main() {
 
   Future<void> pumpChip(
     WidgetTester tester,
-    WorkspacePermissionMode mode,
-  ) async {
+    WorkspacePermissionMode mode, {
+    String? workspacePath = '/work/root',
+    bool iconOnly = false,
+  }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
         value: inputCubit,
@@ -120,7 +122,8 @@ void main() {
               dimTextColor: Colors.black54,
               chipBgColor: Colors.grey.shade200,
               borderColor: Colors.grey,
-              workspacePath: '/work/root',
+              workspacePath: workspacePath,
+              iconOnly: iconOnly,
               onConfirmFullAccess: () async => true,
             ),
           ),
@@ -226,6 +229,13 @@ void main() {
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true);
     expect(shieldColor(), dim);
     expect(arrowColor(), dim);
+  });
+
+  testWidgets('the icon-only chip names its mode even without a path', (tester) async {
+    await pumpChip(tester, WorkspacePermissionMode.fullAccess, workspacePath: null, iconOnly: true);
+
+    expect(find.byTooltip('Full Access — Select Permission Mode'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Full Access')), findsOneWidget);
   });
 
   testWidgets('a downgrade selection is sent as well', (tester) async {

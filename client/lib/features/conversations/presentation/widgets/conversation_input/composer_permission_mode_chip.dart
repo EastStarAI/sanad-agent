@@ -47,7 +47,9 @@ class ComposerPermissionModeChip extends StatelessWidget {
                   path,
                 )
               : 'Permission: ${permissionMode.value}\nExecution Root: $path')
-        : (l10n?.workspacePermissionModeTooltip ?? 'Select Permission Mode');
+        : (l10n != null
+              ? [_modeLabel(permissionMode, l10n), l10n.workspacePermissionModeTooltip].join(' — ')
+              : 'Select Permission Mode');
 
     return PopupMenuButton<WorkspacePermissionMode>(
       key: const Key('permission_mode_selector_button'),
