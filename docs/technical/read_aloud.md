@@ -173,7 +173,22 @@ them and the Client voice list are later cards.
 - `tools/tts_egyptian/` — the helper source (`helper.py`), its PyInstaller spec
   (`eghelper.spec`, GPL-3.0-only SPDX), `NOTICE`, `LICENSE` (GPL-3.0) and
   `README.md` with the exact upstream revisions/checksums and the build
-  command. No binary, model, dictionary or lexicon data is tracked.
+  commands. `pins.txt` pins every fetched file (Python archive, wheels, model
+  repository files at Hugging Face commit `608ae276…`) by SHA-256;
+  `build_helper.sh` (macos-arm64, macos-x64, linux-x64, linux-arm64) and
+  `build_helper.ps1` (windows-x64) build one target each and write
+  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json` inside. Both apply
+  `windows_frontend.patch` to the verified frontend to select `espeak-ng.exe`
+  on Windows and use UTF-8 for espeak; the helper's JSON pipes also use UTF-8.
+  `check_helper.py` writes that manifest and compares the archived copy with
+  the verified folder (digests, sizes, executable bits, the lowest macOS
+  version of each target Mach-O slice — 14.0 for arm64 from onnxruntime
+  1.32.0, 13.4 for x64 from
+  onnxruntime 1.23.2, the rest built for 12.0 — and one spoken Egyptian sentence
+  that must not be silent). `.github/workflows/tts-helper-manual.yml` builds
+  one target or all by hand only: read-only token, no secret, no release,
+  artifacts only, never referenced by `ci.yml` or `release.yml`. No binary,
+  model, dictionary or lexicon data is tracked.
 - `agent/lib/infrastructure/tts/tts_engine.dart` — the small engine boundary:
   `voices`, `speak(text, id, voice, speed) -> Stream<Uint8List>` of 24 kHz
   mono 16-bit little-endian PCM, `cancel(id)`, `close()`, and the typed

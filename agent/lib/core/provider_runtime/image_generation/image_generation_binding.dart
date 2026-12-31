@@ -115,6 +115,14 @@ const String imageGenerationUnknownOutcomeMessage =
     'The image request outcome is unknown, may have been generated. It will not '
     'be retried automatically. $imageGenerationRequestSentNotice';
 
+/// Safe readiness reasons reported on the Models and Providers page.
+abstract final class ImageGenerationNotReadyReason {
+  static const String signInRequired = 'sign_in_required';
+  static const String signInExpired = 'sign_in_expired';
+  static const String keyMissing = 'key_missing';
+  static const String addressChanged = 'address_changed';
+}
+
 /// Provider-neutral binding for one image-generation call.
 abstract interface class ImageGenerationBinding {
   Future<ImageGenerationOutcome> generateImage(
@@ -123,6 +131,26 @@ abstract interface class ImageGenerationBinding {
     bool Function()? isCancelled,
     void Function()? onRequestSent,
   });
+}
+
+/// Non-secret provider facts a real binding adds to the permission card and
+/// binds into the approval key, so an approval for one provider never covers
+/// another. A binding without this interface keeps the provider-neutral ask.
+abstract interface class ImageGenerationProviderInfo {
+  /// Nonsecret provider identity bound into the approval key.
+  String get providerIdentity;
+
+  /// Provider display name shown in the permission card.
+  String get providerName;
+
+  /// Wire model shown in the permission card.
+  String get model;
+
+  /// Place shown in the permission card.
+  String get providerPlace;
+
+  /// True when one call spends paid credit on the user's own API key.
+  bool get isPaid;
 }
 
 /// Resolves the active image binding for the current turn, or null when the

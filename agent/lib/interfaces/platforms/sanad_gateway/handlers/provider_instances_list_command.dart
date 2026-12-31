@@ -1,4 +1,5 @@
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_provider.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
@@ -31,13 +32,15 @@ class ProviderInstancesListCommandHandler {
     projectInstance,
     Config? config,
     SerperSearchKey? serperKey,
+    ImageGenerationProviderSelection? imageGeneration,
   }) : _instances = instances,
        _repository = repository,
        _abilities = abilities,
        _bridge = bridge,
        _projectInstance = projectInstance,
        _config = config,
-       _serperKey = serperKey;
+       _serperKey = serperKey,
+       _imageGeneration = imageGeneration;
 
   final ProviderInstanceService _instances;
   final ProviderInstanceRepository _repository;
@@ -50,6 +53,7 @@ class ProviderInstancesListCommandHandler {
   _projectInstance;
   final Config? _config;
   final SerperSearchKey? _serperKey;
+  final ImageGenerationProviderSelection? _imageGeneration;
 
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
@@ -91,6 +95,7 @@ class ProviderInstancesListCommandHandler {
       abilityStates: statesById,
       accountIdentities: accountIdentities,
       serperKey: _serperKey,
+      imageGeneration: _imageGeneration,
     ).build();
     return _envelope({
       'request_id': requestId,

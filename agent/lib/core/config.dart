@@ -367,6 +367,14 @@ class Config {
     return _readBool('IMAGE_GENERATION_TRIAL', defaultValue: false);
   }
 
+  /// Stored choice of the connection that serves image generation; empty
+  /// leaves the signed-in ChatGPT connection first, then the OpenAI API-key
+  /// connection.
+  String get imageGenerationProvider {
+    _ensureFreshEnv();
+    return _readString('IMAGE_GENERATION_PROVIDER', defaultValue: '').trim();
+  }
+
   /// Plan 30 §8.1: when true, the runtime may automatically switch a session
   /// to a qualified provider instance when the current one fails
   /// (rate limit / billing / quota). Defaults to true; individual instances
