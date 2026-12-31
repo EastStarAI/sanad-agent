@@ -41,6 +41,25 @@ String _signature(WidgetTester tester, double progress) {
       .join(',');
 }
 
+Widget _controlsApp(_TestCubit cubit, Widget Function() build) {
+  return BlocProvider<DictationCubit>.value(
+    value: cubit,
+    child: MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 250,
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: build(),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 Widget _app(
   _TestCubit cubit, {
   bool reduceMotion = false,
@@ -117,6 +136,134 @@ void main() {
       EnginePhase.sendSemanticsUpdate,
       const Duration(seconds: 2),
     );
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('progress 0 stops the meter ticker, keeps the loading mark, and restarts above 0', (
+    tester,
+  ) async {
+    var progress = 1.0;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      _controlsApp(
+        cubit,
+        () => StatefulBuilder(
+          builder: (context, setState) {
+            rebuild = setState;
+            return DictationComposerBackdrop(progress: progress);
+          },
+        ),
+      ),
+    );
+    cubit.enter(DictationStatus.preparing);
+    await tester.pump();
+    expect(find.byKey(const Key('dictation_loading_mark')), findsOneWidget);
+    expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_painter(tester).model.time, greaterThan(0), reason: 'meter ticker runs at progress 1');
+
+    rebuild(() => progress = 0);
+    await tester.pump();
+    expect(find.byKey(const Key('dictation_loading_mark')), findsOneWidget);
+    final frozenAt = _painter(tester).model.time;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_painter(tester).model.time, frozenAt, reason: 'progress 0 stops the meter ticker');
+
+    // Listening drops the loading mark, so no other animation can schedule frames.
+    cubit.enter(DictationStatus.listening);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_painter(tester).model.time, frozenAt);
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: 'no scheduled meter frame at progress 0');
+
+    rebuild(() => progress = 0.5);
+    await tester.pump();
+    expect(_painter(tester).progress, 0.5);
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'progress above 0 restarts the ticker');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(_painter(tester).model.time, greaterThan(frozenAt));
+
+    cubit.leave();
+    await tester.pump();
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 2),
+    );
+  });
+
+  testWidgets('TickerMode disable stops the ticker and re-enable resumes it', (tester) async {
+    final enabled = ValueNotifier<bool>(true);
+    addTearDown(enabled.dispose);
+    await tester.pumpWidget(
+      _controlsApp(
+        cubit,
+        () => ValueListenableBuilder<bool>(
+          valueListenable: enabled,
+          builder: (context, on, _) => TickerMode(
+            enabled: on,
+            child: const DictationComposerBackdrop(),
+          ),
+        ),
+      ),
+    );
+    cubit.enter(DictationStatus.listening);
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    final before = _painter(tester).model.time;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_painter(tester).model.time, greaterThan(before));
+
+    enabled.value = false;
+    await tester.pump();
+    final mutedAt = _painter(tester).model.time;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_painter(tester).model.time, mutedAt, reason: 'no ticks while TickerMode is disabled');
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    enabled.value = true;
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_painter(tester).model.time, greaterThan(mutedAt), reason: 'ticker resumes after re-enable');
+
+    cubit.leave();
+    await tester.pump();
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 2),
+    );
+  });
+
+  testWidgets('two consecutive takes restart clean and disposal stops the ticker', (tester) async {
+    await tester.pumpWidget(_app(cubit));
+    cubit.enter(DictationStatus.listening);
+    await tester.pump();
+    cubit.levelNotifier.value = 0.8;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(_painter(tester).model.time, greaterThan(0));
+
+    cubit.leave();
+    await tester.pump();
+    expect(find.byKey(const Key('dictation_row_meter')), findsNothing);
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 2),
+    );
+
+    // Second take: the meter starts its own clock and history again.
+    cubit.enter(DictationStatus.listening);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('dictation_row_meter')), findsOneWidget);
+    expect(_painter(tester).model.time, lessThan(0.05));
+    expect(tester.binding.hasScheduledFrame, isTrue);
+
+    // Disposing the meter (e.g. a scope switch) stops its ticker.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 

@@ -89,6 +89,12 @@ class _DictationComposerBackdropState extends State<DictationComposerBackdrop>
   }
 
   @override
+  void didUpdateWidget(covariant DictationComposerBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.progress != widget.progress) _syncTicker();
+  }
+
+  @override
   void didChangeAccessibilityFeatures() {
     super.didChangeAccessibilityFeatures();
     if (!mounted) return;
@@ -134,7 +140,11 @@ class _DictationComposerBackdropState extends State<DictationComposerBackdrop>
 
   void _syncTicker() {
     final shouldRun =
-        mounted && _visible && _tickerModeEnabled && !_model.reducedMotion;
+        mounted &&
+        _visible &&
+        _tickerModeEnabled &&
+        !_model.reducedMotion &&
+        widget.progress > 0;
     if (shouldRun) {
       if (!_ticker.isActive) {
         _tickBase = _model.time;

@@ -93,7 +93,6 @@ class DictationCubit extends Cubit<DictationState> {
   bool _limitReached = false;
   bool _capturing = false;
   int _lastLevelMs = 0;
-  double _lastLevel = 0;
   final DictationLevelRange _levelRange = DictationLevelRange();
 
   /// Latest microphone loudness (0..1) for the composer meter.
@@ -190,7 +189,7 @@ class DictationCubit extends Cubit<DictationState> {
     _sessionReady = false;
     _pendingAudio.clear();
     _pendingAudioBytes = 0;
-    _lastLevel = 0;
+    _lastLevelMs = 0;
     _levelRange.reset();
     _setLevelNotifier(0);
     final attempt = ++_attempt;
@@ -342,19 +341,11 @@ class DictationCubit extends Cubit<DictationState> {
     }
     final meanSquare = count == 0 ? 0.0 : (sum / count).abs();
     final rms = math.sqrt(meanSquare);
-    // A fixed -50..-25 dBFS range was calibrated on a weak desktop microphone,
-    // so a phone microphone pinned every bar at full height and a quiet room
-    // still moved. The range follows the recent noise floor and speech peak
-    // with fixed limits instead.
+    // The range separates the background noise from speech and keeps a loud
+    // knock or shout from flattening the following words; the range owns the
+    // present attack/release smoothing too.
     final db = 20 * (math.log(rms <= 1e-8 ? 1e-8 : rms) / math.ln10);
-    final instant = _levelRange.update(db);
-    // Fast attack, slow release: the bars jump with a syllable and settle
-    // instead of flickering on every noise sample.
-    final level = instant >= _lastLevel
-        ? instant
-        : (_lastLevel * 0.55) + (instant * 0.45);
-    _lastLevel = level;
-    _setLevelNotifier(level);
+    _setLevelNotifier(_levelRange.update(db));
   }
 
   /// Stops capture, asks the daemon to drain, and keeps the finalized text.
@@ -364,7 +355,6 @@ class DictationCubit extends Cubit<DictationState> {
   /// the stop command tells it to decode.
   Future<void> stop() async {
     if (!state.isActive) return;
-    _lastLevel = 0;
     _setLevelNotifier(0);
     emit(state.copyWith(status: DictationStatus.finalizing));
     _capturing = false;
@@ -907,7 +897,7 @@ class DictationCubit extends Cubit<DictationState> {
     _closing = true;
     _attempt++;
     _clock.stop();
-    _lastLevel = 0;
+    _lastLevelMs = 0;
     _levelRange.reset();
     _setLevelNotifier(0);
     _capturing = false;

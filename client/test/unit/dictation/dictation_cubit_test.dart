@@ -62,6 +62,20 @@ class FakeResolver implements DictationResolver {
   }
 }
 
+class _FreshTransportResolver implements DictationResolver {
+  final List<FakeDictationTransport> transports = <FakeDictationTransport>[];
+
+  @override
+  Future<DictationTransport> resolve({
+    required DeviceConfig device,
+    required String sessionId,
+  }) async {
+    final transport = FakeDictationTransport();
+    transports.add(transport);
+    return transport;
+  }
+}
+
 class FakeCapture implements DictationCapture {
   final StreamController<List<int>> controller =
       StreamController<List<int>>.broadcast();
@@ -80,6 +94,10 @@ class FakeCapture implements DictationCapture {
 
   /// Emits one final chunk while stopping, like a recorder flushing its buffer.
   bool flushOnStop = false;
+
+  /// Keeps the audio stream open across stops so a test can record a second
+  /// take on the same cubit with the same capture instance.
+  bool keepOpenOnStop = false;
 
   @override
   Future<bool> hasPermission() async => true;
@@ -103,7 +121,7 @@ class FakeCapture implements DictationCapture {
     // Mirrors the recorder: stopping closes the audio stream, which signals that
     // the final frames were delivered.
     if (flushOnStop && !controller.isClosed) controller.add([9, 9]);
-    if (!controller.isClosed) await controller.close();
+    if (!keepOpenOnStop && !controller.isClosed) await controller.close();
   }
 
   @override
@@ -897,13 +915,15 @@ void main() {
       expect(levels.last, lessThan(1.0));
     });
 
-    test('a quiet microphone still moves the meter above silence', () async {
+    test('a quiet microphone still moves the meter above silence after a dip', () async {
       cubit = build();
       await startSession();
 
       // Capture is attached asynchronously after the ready handshake.
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      // Amplitude ~400 of 32768 (-38 dBFS): typical speech on a low-gain mic.
+      // Speech has a syllable dip (pause) before the quiet syllable.
+      capture.controller.add(pcmAtDb(-52));
+      await Future<void>.delayed(const Duration(milliseconds: 70));
       capture.controller.add(pcmAtDb(-38));
       await Future<void>.delayed(const Duration(milliseconds: 5));
 
@@ -911,6 +931,47 @@ void main() {
       expect(transport.audio, isNotEmpty);
       expect(cubit.levelNotifier.value, greaterThan(0.2));
       expect(cubit.levelNotifier.value, lessThan(1.0));
+    });
+
+    test('the publish throttle resets with a new take', () async {
+      final reopenCapture = FakeCapture()..keepOpenOnStop = true;
+      final resolver = _FreshTransportResolver();
+      final fresh = DictationCubit(
+        resolver: resolver,
+        capture: reopenCapture,
+        sessionIdFactory: () => 'session-1',
+        now: () => now,
+      );
+      cubit = fresh;
+      await fresh.start(device);
+      resolver.transports.last.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-base-int8',
+        'load_ms': 12,
+      });
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      reopenCapture.controller.add(pcmAtDb(-6));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(fresh.levelNotifier.value, greaterThan(0.2));
+
+      await fresh.cancel();
+      expect(fresh.state.status, DictationStatus.idle);
+      expect(fresh.levelNotifier.value, 0);
+
+      // A new take starts immediately (within the old 60 ms window); its first
+      // chunk must publish instead of being skipped by the stale throttle.
+      await fresh.start(device);
+      resolver.transports.last.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-base-int8',
+        'load_ms': 12,
+      });
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      reopenCapture.controller.add(pcmAtDb(-6));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(fresh.levelNotifier.value, greaterThan(0.2));
     });
 
     test('the level leaves state equality so repeated loud chunks cannot freeze the meter', () async {
