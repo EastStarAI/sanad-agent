@@ -757,8 +757,9 @@ void main() {
       reason: 'row action follows the same auth state as its line',
     );
 
-    // Relink through the real Manage dialog: poll approved flips the
-    // account usable, then the model confirmation finishes the flow.
+    // Relink through the real Manage dialog (1282): poll approved flips
+    // the account usable and closes the dialog on the same connection —
+    // no model step, no new instance, no default change.
     setup.onAuthPoll = () {
       setup.results['work'] = _avail('work', [_win('session', 66, const Duration(hours: 2))]);
       result.commands.response = _payload([_sanadRow(), readyRow]);
@@ -769,16 +770,11 @@ void main() {
     expect(find.byKey(const Key('provider_manage_setup_dialog')), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await _settle(tester);
-    final confirm = find.byKey(const Key('confirm_model_button'));
-    expect(confirm, findsOneWidget);
-    await tester.ensureVisible(confirm);
-    await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('provider_manage_setup_dialog')), findsNothing);
-    // The setup dialog's usage-section header rows overflow at phone
-    // width under the square test font (pre-existing section layout, not
-    // this path); drain those rendering exceptions now the dialog is gone.
-    while (tester.takeException() != null) {}
+    // 1283: zero unexpected errors — the relink dialog renders clean at
+    // phone width; nothing may be drained silently here.
+    expect(tester.takeException(), isNull);
     expect(
       find.descendant(
         of: find.byType(ProviderManagePage),

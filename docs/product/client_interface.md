@@ -457,7 +457,17 @@ that no providers are configured and keeps its Settings action, which opens
 provider settings for the selected device. When the selected device is online
 without any provider, Home opens the provider setup window first, and the
 conversation behind it becomes usable once setup completes or the window is
-dismissed.
+dismissed. The gate differs by surface: on desktop the first-start card shows
+the three-step Add provider flow inline with no close button on its list step
+(closing a later step either verifies a ready chat provider and continues to
+Home or restarts the steps, so there is no way into the app without a
+provider); on a remote device the overlay keeps its own title and a single
+Skip close on the list step, later steps show only the step header whose
+close settles any pending save first and then routes committed chat through
+readiness (`onReady`) or falls back to the same Skip. A readiness check that
+gets no answer (a brief disconnect after saving) never restarts the steps:
+the finished step stays and asks again after the reconnect or when its Done
+button is pressed.
 
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
