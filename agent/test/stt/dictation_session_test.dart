@@ -16,6 +16,7 @@ class _FakeEngine implements SttEngine {
   bool disposed = false;
   bool started = false;
   Completer<void>? finishGate;
+  Object? finishError;
 
   @override
   Stream<SttEvent> get events => _events.stream;
@@ -44,6 +45,8 @@ class _FakeEngine implements SttEngine {
     finishCalled = true;
     final gate = finishGate;
     if (gate != null) await gate.future;
+    final error = finishError;
+    if (error != null) throw error;
     emit(const SttDoneEvent(droppedChunks: 0));
   }
 
@@ -189,6 +192,23 @@ void main() {
   });
 
   group('dictation session', () {
+    test('a finish failure still releases the engine and closes the transport',
+        () async {
+      engine.finishError = const SttException('decode_failed', 'worker failed');
+      final session = sessionWith();
+      await session.start();
+      channel.addAudio([1, 2, 3, 4]);
+      await Future<void>.delayed(Duration.zero);
+      channel.sendCommand(DictationCommand.stop);
+      for (var i = 0; i < 50 && !engine.finishCalled; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      expect(engine.finishCalled, isTrue);
+      await session.close();
+      expect(engine.disposed, isTrue);
+      expect(channel.closed, isTrue);
+    });
+
     test('republishes ready and final events with client-safe payloads', () async {
       final session = sessionWith();
       await session.start();

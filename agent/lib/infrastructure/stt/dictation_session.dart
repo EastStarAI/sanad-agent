@@ -351,7 +351,12 @@ class DictationSession {
     _firstAudioTimer = null;
     _sessionClock.stop();
     if (drain) {
-      await engine.finish();
+      try {
+        await engine.finish();
+      } on SttException {
+        // The engine already published the typed failure; cleanup below still
+        // releases the lease, microphone and transport.
+      }
     } else {
       await engine.cancel();
     }

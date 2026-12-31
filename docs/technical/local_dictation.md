@@ -99,7 +99,13 @@ dropping silently:
   incomplete.`) while keeping the transcript instead of `no_speech`. Hosted
   relay duplicate frames also count in the legacy `dropped_chunks` metric, but
   they are no loss and never surface a notice. A transport refusal at its own
-  bound keeps `session_limit` as its typed cause.
+  bound keeps `session_limit` as its typed cause. While `finish` waits on a
+  busy worker, every admitted frame crosses the worker protocol and is
+  acknowledged `idle` in queue order before `finish` is posted; an empty queue
+  on an idle worker posts at once. Cancel clears the queue and settles the wait
+  without posting `finish`; worker error, exit, or dispose ends the wait with
+  that error; a worker that never becomes idle is bounded by
+  `SherpaSttEngine.defaultFinishTimeout` (300 s, the existing timeout path).
 
 ### Session lifetime
 
