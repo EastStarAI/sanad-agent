@@ -1,0 +1,203 @@
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_state_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+
+/// One task row answered by the Agent page projection.
+class ProviderPageTaskDto {
+  final String ability;
+  final String state;
+  final bool executable;
+  final String? providerInstanceId;
+  final String? providerName;
+  final String? place;
+  final String? model;
+  final String? modelId;
+  final String? modelName;
+  final String? modelLabelCode;
+  final String? searchProvider;
+  final bool searchHasKey;
+
+  const ProviderPageTaskDto({
+    required this.ability,
+    required this.state,
+    required this.executable,
+    this.providerInstanceId,
+    this.providerName,
+    this.place,
+    this.model,
+    this.modelId,
+    this.modelName,
+    this.modelLabelCode,
+    this.searchProvider,
+    this.searchHasKey = false,
+  });
+
+  bool get isChosen => state == 'chosen';
+  bool get isNotChosen => state == 'not_chosen';
+  bool get isNotReady => state == 'not_ready';
+
+  factory ProviderPageTaskDto.fromJson(Map<String, dynamic> json) =>
+      ProviderPageTaskDto(
+        ability: (json['ability'] ?? '').toString(),
+        state: (json['state'] ?? '').toString(),
+        executable: (json['executable'] as bool?) ?? false,
+        providerInstanceId: json['provider_instance_id']?.toString(),
+        providerName: json['provider_name']?.toString(),
+        place: json['place']?.toString(),
+        model: json['model']?.toString(),
+        modelId: json['model_id']?.toString(),
+        modelName: json['model_name']?.toString(),
+        modelLabelCode: json['model_label_code']?.toString(),
+        searchProvider: json['search_provider']?.toString(),
+        searchHasKey: (json['has_key'] as bool?) ?? false,
+      );
+}
+
+/// One provider row answered by the Agent page projection.
+class ProviderPageProviderDto {
+  final String id;
+  final String kind;
+  final String name;
+  final String? templateId;
+  final String? place;
+  final String state;
+  final int installedModels;
+  final bool chatEnabled;
+  final List<ProviderAbilityStateDto> abilities;
+
+  const ProviderPageProviderDto({
+    required this.id,
+    required this.kind,
+    required this.name,
+    this.templateId,
+    this.place,
+    required this.state,
+    this.installedModels = 0,
+    this.chatEnabled = true,
+    this.abilities = const [],
+  });
+
+  bool get isBuiltIn => kind == 'built_in';
+  bool get isInstance => kind == 'instance';
+
+  factory ProviderPageProviderDto.fromJson(Map<String, dynamic> json) =>
+      ProviderPageProviderDto(
+        id: (json['id'] ?? '').toString(),
+        kind: (json['kind'] ?? '').toString(),
+        name: (json['name'] ?? '').toString(),
+        templateId: json['template_id']?.toString(),
+        place: json['place']?.toString(),
+        state: (json['state'] ?? '').toString(),
+        installedModels: (json['installed_models'] as num?)?.toInt() ?? 0,
+        chatEnabled: (json['chat_enabled'] as bool?) ?? true,
+        abilities: parseProviderAbilities(
+          json['abilities'],
+          ProviderAbilityStateDto.fromJson,
+        ),
+      );
+}
+
+/// The Agent's one-read Models and Providers answer.
+class ProviderPageDto {
+  final bool chatOff;
+  final List<ProviderPageTaskDto> tasks;
+  final List<ProviderPageProviderDto> providers;
+  final String? searchProvider;
+  final String? searchProviderName;
+  final bool searchHasKey;
+
+  const ProviderPageDto({
+    required this.chatOff,
+    required this.tasks,
+    required this.providers,
+    this.searchProvider,
+    this.searchProviderName,
+    this.searchHasKey = false,
+  });
+
+  factory ProviderPageDto.fromJson(Map<String, dynamic> json) {
+    final rawSearch = json['search'];
+    final search = rawSearch is Map
+        ? Map<String, dynamic>.from(rawSearch)
+        : const <String, dynamic>{};
+    return ProviderPageDto(
+      chatOff: (json['chat_off'] as bool?) ?? false,
+      tasks: _parseList(json['tasks'], ProviderPageTaskDto.fromJson),
+      providers: _parseList(
+        json['providers'],
+        ProviderPageProviderDto.fromJson,
+      ),
+      searchProvider: search['provider']?.toString(),
+      searchProviderName: search['provider_name']?.toString(),
+      searchHasKey: (search['has_key'] as bool?) ?? false,
+    );
+  }
+
+  /// Builds the older-Agent chat-only surface from the old instance list.
+  ///
+  /// The old answer carries no page projection, so only chat can be claimed.
+  /// Instances keep their state, name and manage action; place and the other
+  /// abilities stay unrendered rather than guessed.
+  factory ProviderPageDto.chatOnlyFromInstances(
+    List<ProviderInstanceDto> instances,
+  ) {
+    ProviderInstanceDto? defaultInstance;
+    for (final instance in instances) {
+      if (instance.isDefault) {
+        defaultInstance = instance;
+        break;
+      }
+    }
+    final chatEnabled =
+        defaultInstance != null && defaultInstance.chatEnabled;
+    final model = defaultInstance?.defaultModel?.trim();
+    final chatTask = defaultInstance != null && chatEnabled
+        ? ProviderPageTaskDto(
+            ability: 'chat',
+            state: 'chosen',
+            executable: true,
+            providerInstanceId: defaultInstance.id,
+            providerName: defaultInstance.displayName,
+            model: (model == null || model.isEmpty) ? null : model,
+          )
+        : ProviderPageTaskDto(
+            ability: 'chat',
+            state: 'not_chosen',
+            executable: true,
+          );
+    return ProviderPageDto(
+      chatOff: defaultInstance != null && !defaultInstance.chatEnabled,
+      tasks: [chatTask],
+      providers: [
+        for (final instance in instances)
+          if (instance.id.trim().isNotEmpty &&
+              instance.displayName.trim().isNotEmpty)
+            ProviderPageProviderDto(
+              id: instance.id,
+              kind: 'instance',
+              name: instance.displayName,
+              templateId: instance.templateId,
+              state: instance.status,
+              chatEnabled: instance.chatEnabled,
+              abilities: [
+                ProviderAbilityStateDto(
+                  ability: 'chat',
+                  enabled: instance.chatEnabled,
+                  executable: true,
+                ),
+              ],
+            ),
+      ],
+    );
+  }
+
+  static List<T> _parseList<T>(
+    Object? raw,
+    T Function(Map<String, dynamic>) decode,
+  ) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((entry) => decode(Map<String, dynamic>.from(entry)))
+        .toList(growable: false);
+  }
+}

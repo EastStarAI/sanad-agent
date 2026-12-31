@@ -431,6 +431,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       SettingsDestination.providers => ProvidersPage(
         key: ValueKey('providers-${selected.id}'),
         device: selected,
+        onOpenWebSearch: () => _selectPersonal(SettingsDestination.overview),
       ),
       SettingsDestination.capabilities => CapabilitiesPage(
         key: ValueKey('capabilities-${selected.id}'),

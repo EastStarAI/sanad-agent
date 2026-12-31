@@ -128,7 +128,7 @@
   "disconnected": "Disconnected",
   "connecting": "Connecting…",
   "connectionError": "Connection error",
-  "providers": "Providers",
+  "providers": "Models and Providers",
   "providerSetup": "Provider setup",
   "apiKey": "API key",
   "model": "Model",
@@ -3066,7 +3066,7 @@
   },
   "splashCompletingSignIn": "Completing sign-in...",
   "generalSettingsTooltip": "General settings",
-  "providersTitle": "Providers",
+  "providersTitle": "Models and Providers",
   "providersSubtitle": "Models, credentials, and recovery policy for {name}.",
   "@providersSubtitle": {
     "placeholders": {
@@ -3077,6 +3077,89 @@
   },
   "providersAutoFailover": "Provider Auto Failover",
   "providersAutoFailoverBody": "Allow eligible provider instances to replace a failed provider. Per-provider preferences are preserved while this is off.",
+  "modelsAndProvidersCaption": "On device: {name}",
+  "@modelsAndProvidersCaption": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSectionTasks": "What Sanad uses for each task",
+  "modelsSectionProviders": "Providers",
+  "modelsAddProvider": "Add provider",
+  "modelsTaskChat": "Chat",
+  "modelsTaskTranscription": "Transcription",
+  "modelsTaskReadAloud": "Read aloud",
+  "modelsTaskSearch": "Web search",
+  "modelsTaskImageGeneration": "Image generation",
+  "modelsTaskRealtime": "Realtime",
+  "modelsTaskDecisions": "Decisions",
+  "modelsNotChosenYet": "Not chosen yet",
+  "modelsNotReady": "Not ready",
+  "modelsFromProvider": "{model} from {provider}",
+  "@modelsFromProvider": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSearchReadyNoKey": "{provider} ready without a key",
+  "@modelsSearchReadyNoKey": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSearchReadyWithKey": "{provider} ready with a key",
+  "@modelsSearchReadyWithKey": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSearchNeedsKey": "{provider} needs a key",
+  "@modelsSearchNeedsKey": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsPlaceCloud": "Cloud",
+  "modelsPlaceLocal": "Local server",
+  "modelsPlaceInsideSanad": "Inside Sanad",
+  "modelsProviderSanad": "Sanad",
+  "modelsActionChange": "Change",
+  "modelsActionChoose": "Choose",
+  "modelsActionManage": "Manage",
+  "modelsActionModels": "Models",
+  "modelsStateConnected": "Connected",
+  "modelsStateOnDevice": "On this device",
+  "modelsStateSignIn": "Sign in required",
+  "modelsStateNotConnected": "Not connected",
+  "modelsAbilityChat": "Chat",
+  "modelsAbilityTranscription": "Transcription",
+  "modelsAbilitySpeech": "Speech",
+  "modelsAbilitySearch": "Search",
+  "modelsAbilityImages": "Images",
+  "modelsFilterAll": "All",
+  "modelsInstalledCount": "{count, plural, =0{No models installed} =1{One model installed} =2{Two models installed} other{{count} models installed}}",
+  "@modelsInstalledCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelsLoadError": "Could not load models and providers.",
+  "modelsFailoverLoadError": "Could not load provider settings.",
   "skillsNoneFound": "No skills found.",
   "skillsNoDescription": "No description",
   "skillsShadowedBy": "Shadowed by {name}",

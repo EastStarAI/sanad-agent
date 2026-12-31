@@ -440,6 +440,28 @@ Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.
 
+**Settings → Models and Providers** (formerly Providers) opens with the
+selected-device caption (`On device: {name}`) and two sections. **What Sanad
+uses for each task** lists chat, transcription, read-aloud, web search, image
+generation, realtime (apart from chat), and decisions only when Sanad actually
+uses a decisions model. Unexecutable rows say **Not ready** with no control;
+chosen rows show their model and place badge, and a task with no assignment
+says **Not chosen yet**. Change/Choose opens today's provider surface for chat
+and today's dictation model sheet for transcription (and for the built-in Sanad
+row's **Models** action). The web search row states today's DuckDuckGo or
+Serper readiness without exposing a key, and Change opens today's Web Search
+controls on Device Overview where they sit. **Providers** lists the built-in
+Sanad row first (installed-model count, transcription chip, not removable)
+then stored instances in repository order with place badge, connection state,
+ability chips, and **Manage** opening the existing provider editor; **Add
+provider** opens the existing provider picker even when instances exist. Filter
+chips (All, Chat, Transcription, Speech, Search, Images) narrow the list by
+enabled declared ability without writing anything. The provider auto-failover
+switch stays below the list. Opening the page only reads, and against an older
+Agent answer it renders the chat-only fallback from the old instance list
+instead of an empty catalog. All copy is localized in English and Arabic with
+RTL checked.
+
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do
 not silently substitute a different model. The message the Agent sent is the
