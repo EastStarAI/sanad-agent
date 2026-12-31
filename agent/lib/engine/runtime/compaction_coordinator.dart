@@ -589,8 +589,7 @@ class CompactionCoordinator {
     final runtime = _runtime;
     if (runtime != null) {
       try {
-        final current = runtime.resolveHeld(
-          request.routeSignature,
+        final current = runtime.resolveSignature(
           providerId: request.routeSignature.providerInstanceId,
           modelId: request.routeSignature.modelId,
         );

@@ -171,8 +171,7 @@ class ProviderBackedCompactionSummarizer
   }
 
   void _assertRoute(CompactionProviderRequest request) {
-    final current = _runtime.resolveHeld(
-      request.routeSignature,
+    final current = _runtime.resolveSignature(
       providerId: request.routeSignature.providerInstanceId,
       modelId: request.routeSignature.modelId,
     );

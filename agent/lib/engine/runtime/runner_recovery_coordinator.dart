@@ -596,9 +596,9 @@ class RunnerRecoveryCoordinator {
                 windowTokens: contextWindow,
                 ratio: policy.targetRatio,
               );
-          final routeSignature = host.turnRoute.signatureFor(
-            providerInstanceId,
-            modelId,
+          final routeSignature = getIt<AgentRuntimeService>().resolveSignature(
+            providerId: providerInstanceId,
+            modelId: modelId,
           );
           try {
             final request = CompactionEngineRequest(

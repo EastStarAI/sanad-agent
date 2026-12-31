@@ -877,8 +877,6 @@ gives it a key, address or model.
   a `-free` id or no evidence at all. A refused choice or turn fails before
   transport with `model_not_chat`. Reading the catalog needs no model.
 - Models on any other wire (for example Google) are not offered.
-- A running turn keeps the wire it was admitted on for thinking, adapter and
-  request. A list refresh that moves the model applies from the next turn.
 
 Sources (read 2026-12-31):
 [Console models](https://opencode.ai/docs/console/models/),

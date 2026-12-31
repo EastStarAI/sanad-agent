@@ -150,37 +150,6 @@ class AgentRuntimeService {
   RouteSignature resolveSignature({String? providerId, String? modelId}) =>
       _resolveSignature(providerId: providerId, modelId: modelId, chatOn: true);
 
-  /// [held], the route a running turn was admitted on, while the request still
-  /// names its instance, model and revisions; otherwise a fresh resolution. A
-  /// model list refresh alone never moves an admitted turn to another wire.
-  RouteSignature resolveHeld(
-    RouteSignature? held, {
-    String? providerId,
-    String? modelId,
-  }) {
-    if (held != null) {
-      final instance = providerId == null || providerId.isEmpty
-          ? _instanceRepo.findDefault()
-          : _instanceRepo.findById(providerId);
-      if (instance != null &&
-          instance.id == held.providerInstanceId &&
-          instance.configRevision == held.configRevision &&
-          instance.credentialRevision == held.credentialRevision &&
-          ProviderModelId.normalize(
-                templateId: instance.templateId,
-                protocol: instance.protocol,
-                rawModelId: modelId == null || modelId.isEmpty
-                    ? instance.defaultModel ?? ''
-                    : modelId,
-              ) ==
-              held.modelId) {
-        _abilities.assertChatEnabled(instance);
-        return held;
-      }
-    }
-    return resolveSignature(providerId: providerId, modelId: modelId);
-  }
-
   /// Resolves the route signature for a catalog/connection read.
   ///
   /// Loading the model list or verifying the connection is not a chat route, so

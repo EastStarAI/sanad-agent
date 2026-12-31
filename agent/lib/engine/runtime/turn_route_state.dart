@@ -42,10 +42,6 @@ class TurnRouteState {
   String? _activeProviderInstanceId;
   ({LLMAdapter adapter, String? modelOverride})? _resolvedTurnRoute;
 
-  /// The route the turn was admitted on. Thinking, adapter and request share
-  /// it until the route changes or the next turn starts.
-  RouteSignature? _turnSignature;
-
   /// Provider instance ids that already failed during this turn.
   ///
   /// Shared by every model step and stream resume of one turn so a provider
@@ -92,7 +88,6 @@ class TurnRouteState {
     _turnWorkItemId = workItemId;
     _turnGeneration = generation;
     _resolvedTurnRoute = null;
-    _turnSignature = null;
     if (runId == null) {
       _activeProviderInstanceId = null;
     }
@@ -249,7 +244,6 @@ class TurnRouteState {
     }
     _turnModel = model;
     _turnThinkingMode = thinkingMode;
-    _turnSignature = null;
     if (requestId != null) {
       _turnRequestId = requestId;
     }
@@ -292,14 +286,6 @@ class TurnRouteState {
     _resolvedTurnRoute = (adapter: adapter, modelOverride: modelOverride);
   }
 
-  /// The turn's signature for [providerId]/[modelId], kept across calls.
-  RouteSignature signatureFor(String? providerId, String? modelId) =>
-      _turnSignature = getIt<AgentRuntimeService>().resolveHeld(
-        _turnSignature,
-        providerId: providerId,
-        modelId: modelId,
-      );
-
   /// Resolves the adapter for the current turn from the composite cache in
   /// [AgentRuntimeService], using the per-message routing intent when present,
   /// or the session/config fallback otherwise. Falls back to the injected
@@ -322,7 +308,10 @@ class TurnRouteState {
     try {
       final providerId = _turnProviderId ?? sessionProviderId();
       final model = _turnModel ?? effectiveModel;
-      final signature = signatureFor(providerId, model);
+      final signature = runtime.resolveSignature(
+        providerId: providerId,
+        modelId: model,
+      );
       runtime.rememberSessionSignature(sessionId, signature);
       return runtime.adapterForTurn(
         signature,
@@ -374,7 +363,10 @@ class TurnRouteState {
     final providerId = _turnProviderId ?? sessionProviderId();
     final model = _turnModel ?? effectiveModel;
     try {
-      final signature = signatureFor(providerId, model);
+      final signature = runtime.resolveSignature(
+        providerId: providerId,
+        modelId: model,
+      );
       _activeProviderInstanceId = signature.providerInstanceId;
       String? resolvedApiKey;
       if (runtime.credentialService != null &&

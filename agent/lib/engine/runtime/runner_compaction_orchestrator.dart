@@ -221,7 +221,10 @@ class RunnerCompactionOrchestrator {
           )
         : null;
     pendingInputUsageBaseline = ConfirmedInputUsageBaseline(
-      routeSignature: host.turnRoute.signatureFor(providerId, modelId),
+      routeSignature: getIt<AgentRuntimeService>().resolveSignature(
+        providerId: providerId,
+        modelId: modelId,
+      ),
       inputTokens: 0,
       conversationMessages: requestMessages,
       systemPrompt: '',
@@ -576,9 +579,9 @@ class RunnerCompactionOrchestrator {
             modelOverride: routing.model,
             options: host.requestOptionsForTurn(routing.providerId),
           );
-    final routeSignature = host.turnRoute.signatureFor(
-      routing.providerId,
-      routing.model,
+    final routeSignature = getIt<AgentRuntimeService>().resolveSignature(
+      providerId: routing.providerId,
+      modelId: routing.model,
     );
     if (turnAdapter is WireInputUsageMeasurer && wireMeasurement != null) {
       await restoreConfirmedInputUsageBaseline(
