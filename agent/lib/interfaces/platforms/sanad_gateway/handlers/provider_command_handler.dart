@@ -66,9 +66,13 @@ class ProviderCommandHandler {
       );
   final ProviderInstanceVerifier? _verifierOverride;
 
-  /// Plan 746a: per-ability state and the chat off switch.
+  /// Plan 746a: per-ability state and the chat off switch. Chat replacement
+  /// admission uses the shared per-instance runtime readiness decision, so a
+  /// stored `ready` row that cannot run today is refused.
   late final ProviderAbilityService _abilities = ProviderAbilityService(
     _repository,
+    chatRunnable: (instance) =>
+        _readiness.runtimeReadinessOf(instance).runtimeReady,
   );
 
   /// Plan 746a: the ability wire command and the model-snapshot projection,
@@ -923,6 +927,7 @@ class ProviderCommandHandler {
     if (withCredential)
       'credential': _credentialService.summary(instance.id).toMap(),
     ...ProviderDiscoveryProjection.of(_repository, instance).toMap(instance),
+    'runtime_ready': _readiness.runtimeReadinessOf(instance).runtimeReady,
     'abilities':
         states?.map((state) => state.toMap()).toList() ??
         _abilityCommands.statesOf(instance),

@@ -134,6 +134,38 @@ void main() {
     );
 
     test(
+      'provider.instances.list projects runtime readiness per instance',
+      () async {
+        final runnable = h.createInstance(displayName: 'Runnable');
+        h.instances.markReady(runnable.id);
+        await h.secrets.write(
+          runnable.id,
+          SecretRecord(
+            instanceId: runnable.id,
+            accessToken: 'sk-test',
+            authMethod: ProviderAuthMethod.apiKey,
+          ),
+        );
+        final stale = h.createInstance(displayName: 'Stale Key');
+        h.instances.markReady(stale.id);
+
+        final envelope = await h.instancesList(
+          body: {'request_id': 'req-rr'},
+        );
+        final list = h.payloadOf(envelope)['instances'] as List;
+        final byName = {
+          for (final row in list)
+            (row as Map)['display_name'] as String: row,
+        };
+
+        expect(byName['Runnable']?['status'], 'ready');
+        expect(byName['Runnable']?['runtime_ready'], isTrue);
+        expect(byName['Stale Key']?['status'], 'ready');
+        expect(byName['Stale Key']?['runtime_ready'], isFalse);
+      },
+    );
+
+    test(
       'provider.instances.list adds page only on opt-in and legacy reads no dictation',
       () async {
         final dictation = _CountingDictation();

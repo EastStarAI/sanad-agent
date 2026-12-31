@@ -7,9 +7,12 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+
+import '../../support/memory_provider_secret_store.dart';
 
 ProviderInstanceService _instances(ProviderInstanceRepository repo) =>
     ProviderInstanceService(repo);
@@ -173,6 +176,52 @@ void main() {
         ),
       );
       expect(abilities.chatEnabled(primary.id), isTrue);
+      expect(repo.findDefault()?.id, primary.id);
+      expect(repo.findById(replacement.id)!.isDefault, isFalse);
+    });
+
+    test('a ready-row replacement the runtime cannot run is refused', () {
+      // Row says ready, runtime says no: no credential is stored for the
+      // replacement, so the shared readiness decision rejects it even
+      // though its stored status is ready.
+      final readiness = ProviderReadinessService(
+        repo,
+        MemoryProviderSecretStore(),
+      );
+      final abilitiesWithReadiness = ProviderAbilityService(
+        repo,
+        chatRunnable: (instance) =>
+            readiness.runtimeReadinessOf(instance).runtimeReady,
+      );
+      final primary = _createOpencodeGo(
+        repo,
+        instances,
+        'Primary',
+        makeDefault: true,
+      );
+      final replacement = _createOpencodeGo(repo, instances, 'Replacement');
+      expect(replacement.status, InstanceStatus.ready);
+      expect(
+        readiness.runtimeReadinessOf(replacement).runtimeReady,
+        isFalse,
+      );
+
+      expect(
+        () => abilitiesWithReadiness.setAbilityEnabled(
+          instance: repo.findById(primary.id)!,
+          ability: ProviderAbility.chat,
+          enabled: false,
+          replacementInstanceId: replacement.id,
+        ),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'replacement_not_ready',
+          ),
+        ),
+      );
+      expect(abilitiesWithReadiness.chatEnabled(primary.id), isTrue);
       expect(repo.findDefault()?.id, primary.id);
       expect(repo.findById(replacement.id)!.isDefault, isFalse);
     });
