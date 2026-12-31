@@ -571,7 +571,7 @@ class DictationService implements DictationControlHost {
 
   void _queueRetiredDispose(SttEngine engine, String modelId) {
     _logger.warning(
-      'dictation retiring engine after failed finish model=$modelId',
+      'dictation disposing released engine model=$modelId',
     );
     _pendingRetiredDisposals++;
     _retiredDisposals = _retiredDisposals.then((_) async {
@@ -599,14 +599,8 @@ class DictationService implements DictationControlHost {
       return;
     }
     if (!_settings.keepsModelWarm) {
-      // Free the lease without waiting for the dispose to finish.
-      unawaited(() async {
-        try {
-          await engine.dispose();
-        } on Object catch (error) {
-          _logger.warning('dictation engine dispose failed: $error');
-        }
-      }());
+      // Free the lease without bypassing the replacement admission limit.
+      _queueRetiredDispose(engine, modelId);
       return;
     }
     await _dropWarmEngine();

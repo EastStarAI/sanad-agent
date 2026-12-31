@@ -34,15 +34,16 @@ abstract class SttEngine {
   /// hosted/cloud adapter) is reusable until it proves otherwise. An engine
   /// sets it false — directly, or through [invalidateWarmReuse] — once its
   /// last finish failed or its state can no longer be trusted warm.
-  bool get warmReusable => true;
+  bool get warmReusable => _invalidated[this] != true;
+
+  static final _invalidated = Expando<bool>();
 
   /// Marks this engine ineligible for warm reuse after the current session.
   ///
   /// The session calls this when a finish fails or has not settled by the
   /// time an interruption lands, so reuse never depends on the concrete
-  /// engine type. The default is a no-op for engines that track this
-  /// themselves.
-  void invalidateWarmReuse() {}
+  /// engine type.
+  void invalidateWarmReuse() => _invalidated[this] = true;
 
   /// Spawns the worker and loads the recognizer.
   ///
@@ -133,7 +134,7 @@ class SherpaSttEngine implements SttEngine {
   /// or lift suppression for the wrong take.
   int _take = 0;
 
-  /// Take of the latest cancel/reset still awaiting its answer. An error
+  /// Take of the latest init/cancel/reset still awaiting its answer. An error
   /// answering that control retires the engine instead of leaving a mute
   /// warm worker behind.
   int? _pendingControlTake;
@@ -177,11 +178,10 @@ class SherpaSttEngine implements SttEngine {
   /// accumulate for the lifetime of the daemon.
   static final int Function(Pointer<Void>, int) _pressureRelief = () {
     try {
-      return DynamicLibrary.process()
-          .lookupFunction<
-            IntPtr Function(Pointer<Void>, IntPtr),
-            int Function(Pointer<Void>, int)
-          >('malloc_zone_pressure_relief');
+      return DynamicLibrary.process().lookupFunction<
+        IntPtr Function(Pointer<Void>, IntPtr),
+        int Function(Pointer<Void>, int)
+      >('malloc_zone_pressure_relief');
     } on Object {
       return (_, _) => 0;
     }
@@ -223,7 +223,7 @@ class SherpaSttEngine implements SttEngine {
       // Every command answer is tagged with its take; an answer for any
       // other take is ignored whole, idle included. The handshake and log
       // lines carry no take.
-      if (evt != 'port' && evt != 'log' && take != null && take != _take) {
+      if (evt != 'port' && evt != 'log' && take != _take) {
         return;
       }
       switch (evt) {
@@ -257,8 +257,10 @@ class SherpaSttEngine implements SttEngine {
             ),
           );
         case 'idle':
-          if (take != null && take == _pendingControlTake) {
+          if (take == _pendingControlTake) {
             _pendingControlTake = null;
+            // FIFO puts this control ack before any same-take audio ack.
+            return;
           }
           _busy = false;
           if (_closed) return;
@@ -316,10 +318,7 @@ class SherpaSttEngine implements SttEngine {
     controlPort.listen((message) {
       final error = message is List
           ? SttException('worker_crashed', '${message.first}')
-          : const SttException(
-              'worker_exited',
-              'the dictation worker exited',
-            );
+          : const SttException('worker_exited', 'the dictation worker exited');
       _emit(SttErrorEvent(error));
       _warmReusable = false;
       _finishPosted = false;
@@ -338,6 +337,7 @@ class SherpaSttEngine implements SttEngine {
 
     _threads = threads;
     _inbox = await portCompleter.future;
+    _pendingControlTake = _take;
     _inbox!.send({
       'cmd': 'init',
       'take': _take,

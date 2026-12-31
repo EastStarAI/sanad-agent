@@ -39,7 +39,7 @@ Future<void> _protocolWorkerLoop(SendPort out) async {
           'modelId': message['modelId'] as String? ?? 'fake',
           'loadMs': 1,
         });
-        if (scenario != 'error_while_busy') send({'evt': 'idle'});
+        send({'evt': 'idle'});
       case 'audio':
         final pcm = message['pcm'] as Uint8List;
         if (scenario == 'never_idle') {
@@ -107,6 +107,8 @@ Future<void> _protocolWorkerLoop(SendPort out) async {
       case 'reset':
         received.clear();
         send({'evt': 'idle'});
+        // Test-only marker delivered after the actual reset ack.
+        if (scenario == 'reset_slot') send({'evt': 'ready'});
       case 'dispose':
         send({'evt': 'closed'});
         inbox.close();
@@ -422,6 +424,31 @@ void main() {
     );
     expect(events.whereType<SttErrorEvent>(), isEmpty);
   });
+
+  test(
+    'reset idle does not grant a second audio slot before first audio idle',
+    () async {
+      final engine = await startEngine(
+        scenario: 'reset_slot',
+        maxQueuedChunks: 1,
+      );
+      final events = <SttEvent>[];
+      final sub = engine.events.listen(events.add);
+      addTearDown(sub.cancel);
+      final resetArrived = engine.events.firstWhere(
+        (event) => event is SttReadyEvent,
+      );
+      await engine.reset();
+      engine.acceptAudio(_frame(1));
+      engine.acceptAudio(_frame(2));
+      await resetArrived.timeout(const Duration(seconds: 1));
+      engine.acceptAudio(_frame(3));
+      await engine.finish();
+
+      expect(events.whereType<SttFinalEvent>().single.text, '1,2');
+      expect(events.whereType<SttDoneEvent>().single.droppedChunks, 1);
+    },
+  );
 
   test('cancel B with frames open then take C publishes no word of B',
       () async {

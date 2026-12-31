@@ -7,7 +7,7 @@ import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:test/test.dart';
 
-class _FakeEngine implements SttEngine {
+class _FakeEngine extends SttEngine {
   final _events = StreamController<SttEvent>.broadcast();
   final audio = <int>[];
   bool finishCalled = false;
@@ -16,17 +16,11 @@ class _FakeEngine implements SttEngine {
   bool resetCalled = false;
   bool disposed = false;
   bool started = false;
-  bool invalidated = false;
+  bool get invalidated => !warmReusable;
   bool cancelSettlesFinish = true;
   bool cancelThrows = false;
   Completer<void>? finishGate;
   Object? finishError;
-
-  @override
-  bool get warmReusable => !invalidated;
-
-  @override
-  void invalidateWarmReuse() => invalidated = true;
 
   @override
   Stream<SttEvent> get events => _events.stream;

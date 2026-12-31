@@ -64,7 +64,7 @@ void _unusedWorker(dynamic port) {}
 /// A real engine handle whose last finish ended unsuccessfully, so the
 /// service must retire it instead of parking it warm.
 class _RetiredEngine extends SherpaSttEngine {
-  _RetiredEngine() : super(entryPoint: _unusedWorker);
+  _RetiredEngine({this.warmReusable = false}) : super(entryPoint: _unusedWorker);
 
   bool started = false;
   bool disposed = false;
@@ -74,7 +74,7 @@ class _RetiredEngine extends SherpaSttEngine {
   Completer<void>? disposeGate;
 
   @override
-  bool get warmReusable => false;
+  final bool warmReusable;
 
   @override
   Future<void> start(
@@ -204,10 +204,11 @@ void main() {
       expect(second.started, isTrue);
     });
 
-    test('two retired engines in a row serialise disposal before a third load',
+    test('retired and no-warm releases share admission before a third load',
         () async {
       final retired1 = _RetiredEngine()..disposeGate = Completer<void>();
-      final retired2 = _RetiredEngine();
+      final retired2 = _RetiredEngine(warmReusable: true);
+      writeConfig('stt:\n  model_idle_minutes: 0\n');
       final engines = <SttEngine>[retired1, retired2];
       var builds = 0;
       final stt = DictationService(
