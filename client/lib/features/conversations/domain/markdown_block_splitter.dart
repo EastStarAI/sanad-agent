@@ -4,7 +4,7 @@ import 'dart:convert';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
 
-import '../../domain/models/stream_text_accumulator.dart';
+import 'models/stream_text_accumulator.dart';
 import 'markdown_line_safety.dart';
 
 /// Read-only text range consumed by the splitter.

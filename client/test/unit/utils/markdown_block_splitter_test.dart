@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/markdown_block_splitter.dart';
+import 'package:sanad_client/features/conversations/domain/markdown_block_splitter.dart';
 
 import '../../../integration_test/perf/markdown_parity_oracle.dart';
 import '../../support/synthetic_arabic_markdown.dart';
