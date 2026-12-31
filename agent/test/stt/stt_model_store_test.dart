@@ -414,6 +414,53 @@ void main() {
       expect(vadStore.statusOf(entry).installed, isTrue);
     });
 
+    test('optional VAD bytes are budgeted separately from the checkpoint', () async {
+      final payload = utf8.encode('ggml model bytes');
+      final vadPayload = utf8.encode('silero ggml bytes');
+      final checkpointUrl = urlFor(payload);
+      final vadUrlPath = Uri.parse(urlFor(vadPayload)).path;
+      var probes = 0;
+      final vadStore = SttModelStore(
+        sanadHome: home.path,
+        sharedWhisperVadAsset: SttModelFile(
+          name: kSileroWhisperVadFile.name,
+          url: urlFor(vadPayload),
+          sizeBytes: vadPayload.length,
+          sha256: sha256.convert(vadPayload).toString(),
+        ),
+        freeSpaceProbe: (_) async => ++probes == 1
+            ? payload.length + 256 * 1024 * 1024
+            : vadPayload.length - 1,
+      );
+      final entry = SttCatalogEntry(
+        id: 'whisper-tight-space',
+        name: 'Whisper tight space',
+        description: const {'en': 'Probe.'},
+        mode: SttModelMode.batchVad,
+        engine: SttEngineKind.whisperCpp,
+        files: [
+          SttModelFile(
+            name: 'ggml-probe.bin',
+            url: checkpointUrl,
+            sizeBytes: payload.length,
+            sha256: sha256.convert(payload).toString(),
+          ),
+        ],
+      );
+      requests.clear();
+
+      await vadStore.install(entry);
+
+      expect(
+        File('${vadStore.modelDir(entry.id)}/ggml-probe.bin').readAsBytesSync(),
+        payload,
+        reason: 'room for the checkpoint plus the margin installs it',
+      );
+      expect(File(vadStore.whisperVadPath).existsSync(), isFalse);
+      expect(requests, isNot(contains(vadUrlPath)));
+      expect(vadStore.statusOf(entry).installed, isTrue);
+    });
+
     test('an English entry decodes English while stt.language defaults to Arabic', () {
       final entry = sttEntryById('whisper-small-en-ggml-q8')!;
       installCatalogEntry(entry);

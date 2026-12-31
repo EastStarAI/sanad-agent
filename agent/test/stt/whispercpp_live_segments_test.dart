@@ -151,8 +151,36 @@ String _wordsOnly(String text) => text
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
+List<String> _canonicalWords(String text) => _wordsOnly(text)
+    .replaceAll(RegExp(r'[إأآ]'), 'ا')
+    .replaceAll('ـ', '')
+    .split(' ')
+    .where((word) => word.isNotEmpty)
+    .toList();
+
 int _sentenceEnds(String text) =>
     RegExp(r'[.!?؟]').allMatches(text).length;
+
+Uint8List _eightySecondAudio(Uint8List fixture, Uint8List unique) {
+  const totalBytes = 80 * 32000; // 80 s at 16 kHz mono PCM16LE
+  final audio = Uint8List(totalBytes);
+  var offset = 0;
+  var useFixture = true;
+  while (offset < totalBytes) {
+    final source = useFixture ? fixture : unique;
+    useFixture = !useFixture;
+    final end = offset + source.length > totalBytes
+        ? totalBytes
+        : offset + source.length;
+    audio.setRange(
+      offset,
+      end,
+      Uint8List.sublistView(source, 0, end - offset),
+    );
+    offset = end;
+  }
+  return audio;
+}
 
 Future<_TakeResult> _runTake({
   required String model,
@@ -216,11 +244,11 @@ void main() {
       );
       expect(
         finalsBeforeFinish,
-        greaterThanOrEqualTo(1),
-        reason: 'a pause flush must publish a final while the user speaks',
+        1,
+        reason: 'the real pause must publish exactly the first part while speaking',
       );
       final finals = result.finals;
-      expect(finals.length, greaterThanOrEqualTo(2));
+      expect(finals.length, 2);
       for (var i = 0; i < finals.length; i++) {
         expect(finals[i].seq, i, reason: 'seq must increase by one per final');
         expect(finals[i].text.trim(), isNotEmpty);
@@ -262,48 +290,6 @@ void main() {
         result.logs,
         contains('dictation vad unavailable: model_missing'),
       );
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
-
-  test(
-    'a 24 s live group decodes while later audio keeps arriving, no frame lost',
-    () async {
-      if (!canRun) {
-        markTestSkipped(
-          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
-        );
-        return;
-      }
-      final fixture = fixtureFile.readAsBytesSync();
-      final audio = Uint8List(fixture.length * 6);
-      for (var i = 0; i < 6; i++) {
-        audio.setRange(i * fixture.length, (i + 1) * fixture.length, fixture);
-      }
-      var finalsBeforeFinish = 0;
-      final result = await _runTake(
-        model: model,
-        vad: vad,
-        audio: audio,
-        whileFeeding: (events) async {
-          await _waitForFinal(events);
-          finalsBeforeFinish = events.whereType<SttFinalEvent>().length;
-        },
-      );
-      expect(
-        finalsBeforeFinish,
-        greaterThanOrEqualTo(1),
-        reason: 'the 24 s group must decode while the remaining audio waits',
-      );
-      final finals = result.finals;
-      expect(finals.length, greaterThanOrEqualTo(2));
-      for (var i = 0; i < finals.length; i++) {
-        expect(finals[i].seq, i);
-        expect(finals[i].text.trim(), isNotEmpty);
-      }
-      final done = result.events.whereType<SttDoneEvent>().single;
-      expect(done.droppedChunks, 0);
-      expect(result.events.whereType<SttErrorEvent>(), isEmpty);
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );
@@ -351,16 +337,22 @@ void main() {
       }
       final session = await _openTake(model: model, vad: vad);
       final fixture = fixtureFile.readAsBytesSync();
-      final audio = Uint8List(fixture.length * 6);
-      for (var i = 0; i < 6; i++) {
-        audio.setRange(i * fixture.length, (i + 1) * fixture.length, fixture);
-      }
+      // Four phrases before the pause make the decode long enough that the
+      // cancel reliably lands while it runs, not after its final.
+      final audio = Uint8List.fromList([
+        ...fixture,
+        ...fixture,
+        ...fixture,
+        ...fixture,
+        ..._silence(const Duration(seconds: 3)),
+        ...fixture,
+      ]);
       await _feedAudio(session.engine, audio, chunkDelayMs: 4);
       await _waitForLog(session.logs, 'dictation decode: ');
       expect(
         session.logs.any((line) => line.startsWith('dictation decode: ')),
         isTrue,
-        reason: 'the 24 s live group must have started decoding',
+        reason: 'the pause-closed segment must have started decoding',
       );
       expect(session.events.whereType<SttFinalEvent>(), isEmpty);
 
@@ -383,7 +375,7 @@ void main() {
   );
 
   test(
-    'a 24.1 s Stop keeps the short voiced tail while its 24 s group decodes',
+    '24.100 s distinct-words take gives every spoken word exactly once',
     () async {
       if (!canRun) {
         markTestSkipped(
@@ -395,69 +387,136 @@ void main() {
       final unique = File(
         'test/fixtures/stt/ar_cut_tail_distinct_words.pcm',
       ).readAsBytesSync();
-      // 24.1 s: four repeats of the checked-in phrase, then a distinct phrase
-      // spanning the 24 s boundary so words on both sides are different.
+      // 24.1 s with alternating distinct phrases. There is no duration cut:
+      // the whole take is one open segment.
       const totalBytes = 771200; // 24.1 s at 16 kHz mono PCM16LE
-      final prefixBytes = fixture.length * 4;
-      expect(unique.length, greaterThanOrEqualTo(totalBytes - prefixBytes));
       final audio = Uint8List(totalBytes);
-      for (var i = 0; i < 4; i++) {
-        audio.setRange(i * fixture.length, (i + 1) * fixture.length, fixture);
+      var offset = 0;
+      var useFixture = true;
+      while (offset < totalBytes) {
+        final source = useFixture ? fixture : unique;
+        useFixture = !useFixture;
+        final end = offset + source.length > totalBytes
+            ? totalBytes
+            : offset + source.length;
+        audio.setRange(
+          offset,
+          end,
+          Uint8List.sublistView(source, 0, end - offset),
+        );
+        offset = end;
       }
-      audio.setRange(
-        prefixBytes,
-        totalBytes,
-        Uint8List.sublistView(unique, 0, totalBytes - prefixBytes),
-      );
       final session = await _openTake(model: model, vad: vad);
-      // Exactly 24.0 s starts the live 24 s cut while 0.1 s is still to come.
-      await _feedAudio(
-        session.engine,
-        Uint8List.sublistView(audio, 0, 768000),
-        chunkDelayMs: 4,
-      );
-      await _waitForLog(session.logs, 'dictation decode: ');
+      await _feedAudio(session.engine, audio, chunkDelayMs: 4);
       expect(
         session.logs.any((line) => line.startsWith('dictation decode: ')),
-        isTrue,
-        reason: 'the 24 s group must be decoding while the tail arrives',
-      );
-      // The remaining voiced 100 ms arrives during that decode, then Stop.
-      await _feedAudio(
-        session.engine,
-        Uint8List.sublistView(audio, 768000),
-        chunkDelayMs: 0,
+        isFalse,
+        reason: 'continuous speech must stay open until Stop',
       );
       await _finishTake(session);
 
       final finals = session.events.whereType<SttFinalEvent>().toList();
-      expect(
-        finals.length,
-        greaterThanOrEqualTo(2),
-        reason: 'the short voiced Stop tail must not be dropped by a crest veto',
-      );
-      // Distinct words before the cut stay in the first final and the words
-      // after it stay in the tail final; nothing is lost to the handoff.
-      expect(
-        finals.first.text,
-        anyOf(contains('الطيور'), contains('السماء')),
-        reason: 'words before the cut must survive in the first final',
-      );
-      expect(
-        finals.last.text,
-        anyOf(contains('الدرس'), contains('الجديد')),
-        reason: 'words after the cut must survive in the tail final',
-      );
-      expect(
-        finals.last.text,
-        isNot(contains('الطيور')),
-        reason: 'the tail carries the distinct words after the cut',
-      );
+      expect(finals, hasLength(1));
+      // Oracle is the known speech, not the batch transcript (whose trailing
+      // attribution is unrelated extra text): every word, in order, once.
+      const checkedPhrase = 'اختبار الاملاء المحلي على هذا الجهاز';
+      const distinctPhrase =
+          'الطيور المهاجرة تعبر السماء الزرقاء بينما الطالب يكتب الدرس الجديد';
+      final expected = <String>[
+        ...checkedPhrase.split(' '),
+        ...distinctPhrase.split(' '),
+        ...checkedPhrase.split(' '),
+        ...distinctPhrase.split(' '),
+        ...checkedPhrase.split(' '),
+      ];
+      expect(_canonicalWords(finals.single.text), expected);
       final done = session.events.whereType<SttDoneEvent>().single;
       expect(done.droppedChunks, 0);
       expect(session.events.whereType<SttErrorEvent>(), isEmpty);
     },
     timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'an 80 s take without a pause ends complete at Stop with nothing dropped',
+    () async {
+      if (!canRun) {
+        markTestSkipped(
+          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
+        );
+        return;
+      }
+      final fixture = fixtureFile.readAsBytesSync();
+      final unique = File(
+        'test/fixtures/stt/ar_cut_tail_distinct_words.pcm',
+      ).readAsBytesSync();
+      final session = await _openTake(model: model, vad: vad);
+      await _feedAudio(
+        session.engine,
+        _eightySecondAudio(fixture, unique),
+        chunkDelayMs: 2,
+      );
+      expect(
+        session.logs.any((line) => line.startsWith('dictation decode: ')),
+        isFalse,
+        reason: 'no pause and no Stop means no decode yet',
+      );
+      await _finishTake(session);
+      final finals = session.events.whereType<SttFinalEvent>().toList();
+      expect(finals, hasLength(1));
+      final words = _canonicalWords(finals.single.text);
+      // The whole 80 s reached the decoder as one segment at Stop.
+      expect(finals.single.audioMs, 80000);
+      const checkedPhrase = 'اختبار الاملاء المحلي على هذا الجهاز';
+      const distinctPhrase =
+          'الطيور المهاجرة تعبر السماء الزرقاء بينما الطالب يكتب الدرس الجديد';
+      final expectedPrefix = <String>[
+        for (var i = 0; i < 7; i++) ...<String>[
+          ...checkedPhrase.split(' '),
+          ...distinctPhrase.split(' '),
+        ],
+      ];
+      expect(words.sublist(0, expectedPrefix.length), expectedPrefix);
+      expect(words.length, greaterThan(expectedPrefix.length));
+      final done = session.events.whereType<SttDoneEvent>().single;
+      expect(done.droppedChunks, 0);
+      expect(session.events.whereType<SttErrorEvent>(), isEmpty);
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
+    'cancel frees an 80 s open group with nothing decoded or dropped',
+    () async {
+      if (!canRun) {
+        markTestSkipped(
+          'needs Test Home 3 q8 model, pinned Silero VAD and a built runtime',
+        );
+        return;
+      }
+      final fixture = fixtureFile.readAsBytesSync();
+      final unique = File(
+        'test/fixtures/stt/ar_cut_tail_distinct_words.pcm',
+      ).readAsBytesSync();
+      final session = await _openTake(model: model, vad: vad);
+      await _feedAudio(
+        session.engine,
+        _eightySecondAudio(fixture, unique),
+        chunkDelayMs: 2,
+      );
+      await session.engine.cancel();
+      await _feedAudio(
+        session.engine,
+        _silence(const Duration(milliseconds: 500)),
+        chunkDelayMs: 5,
+      );
+      await _finishTake(session);
+      expect(session.events.whereType<SttFinalEvent>(), isEmpty);
+      expect(session.events.whereType<SttErrorEvent>(), isEmpty);
+      final done = session.events.whereType<SttDoneEvent>().single;
+      expect(done.droppedChunks, 0);
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
   );
 
   test(

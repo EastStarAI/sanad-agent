@@ -257,14 +257,18 @@ class SttModelStore {
       0,
       (sum, file) => sum + file.sizeBytes,
     );
-    var fetchBytes = needsVad
+    final requiredBytes = needsVad
         ? pendingBytes + _sharedVadAsset.sizeBytes
         : pendingBytes;
-    if (needsWhisperVad) fetchBytes += _sharedWhisperVadAsset.sizeBytes;
-    final total = plan.completeBytes + fetchBytes;
+    final total =
+        plan.completeBytes +
+        requiredBytes +
+        (needsWhisperVad ? _sharedWhisperVadAsset.sizeBytes : 0);
     // Only what this run writes is charged against the volume: the artifacts it
-    // already holds are not requested again.
-    await _guardFreeSpace(fetchBytes, modelId: entry.id);
+    // already holds are not requested again. The optional whisper VAD is not
+    // part of the required charge; it is budgeted separately below so its
+    // 885098 bytes can never refuse a checkpoint the volume can hold.
+    await _guardFreeSpace(requiredBytes, modelId: entry.id);
     var offset = plan.completeBytes;
     // The recognizer comes first so an optional VAD host failure can never
     // leave a fresh install without the checkpoint the user actually needs.
@@ -296,6 +300,14 @@ class SttModelStore {
     }
     if (needsWhisperVad) {
       try {
+        final free = await _freeSpaceProbe(modelsRoot);
+        if (free != null && free < _sharedWhisperVadAsset.sizeBytes) {
+          throw SttException(
+            'storage_full',
+            '${_sharedWhisperVadAsset.name} needs '
+                '${_sharedWhisperVadAsset.sizeBytes} bytes, $free are free',
+          );
+        }
         await _downloadFile(
           _sharedWhisperVadAsset,
           whisperVadPath,

@@ -285,35 +285,23 @@ class _WhisperCppWorker {
         segment.samples[i] = segment.samples[i] * gain;
       }
     }
-    final total = audioSamples + kWhisperTailPadSamples;
-    final decodeBuffer = paddedForDecode(segment.samples);
-    final audioCtx = audioCtxForSamples(
-      total,
-      modelAudioCtx: _modelAudioCtx > 0
-          ? _modelAudioCtx
-          : kWhisperAudioCtxCeiling,
-    );
     final decode = Stopwatch()..start();
-    final text = decodeGroupGuarded(
-      audioCtx: audioCtx,
-      audioSeconds: audioSamples / 16000,
-      decode: (window) {
-        _log(
-          'dictation decode: samples=$total audio_ctx=$window '
-          'threads=$threads',
-        );
-        return library
-            .run(
-              _context,
-              decodeBuffer,
-              language: _language,
-              threads: threads,
-              audioCtx: window,
-            )
-            .text;
-      },
-      log: _log,
-    );
+    // Reuse the buffered long-take path exactly: slice the pause-closed
+    // segment into the same 100 ms chunks the fallback buffers, then let
+    // `_transcribeChunks` group and join them into one final.
+    const chunkSamples = 1600; // 100 ms at 16 kHz, as buffered by `_audio`.
+    final chunks = <Float32List>[
+      for (
+        var offset = 0;
+        offset < segment.samples.length;
+        offset += chunkSamples
+      )
+        segment.samples.sublist(
+          offset,
+          math.min(offset + chunkSamples, segment.samples.length),
+        ),
+    ];
+    final text = _transcribeChunks(library, threads, chunks);
     decode.stop();
     if (text.isNotEmpty) {
       _liveFinals++;
@@ -396,7 +384,7 @@ class _WhisperCppWorker {
       'crest=${gate.crest.toStringAsFixed(2)} gain=${gain.toStringAsFixed(2)}x',
     );
     final decode = Stopwatch()..start();
-    final text = _transcribeAll(library, threads);
+    final text = _transcribeChunks(library, threads, _speech);
     decode.stop();
     _speech.clear();
     _bufferedSamples = 0;
@@ -458,10 +446,15 @@ class _WhisperCppWorker {
     return gain;
   }
 
-  /// Decodes the buffered utterance in groups and joins the results into the
-  /// single transcript the user sees.
-  String _transcribeAll(WhisperCppLibrary library, int threads) {
-    if (_speech.isEmpty) return '';
+  /// Decodes buffered chunks in groups and joins the results into one
+  /// transcript. Both the no-VAD fallback and live pause-closed segments pass
+  /// 100 ms chunks, so long takes use this one grouping path.
+  String _transcribeChunks(
+    WhisperCppLibrary library,
+    int threads,
+    List<Float32List> chunks,
+  ) {
+    if (chunks.isEmpty) return '';
     final parts = <String>[];
     var group = <Float32List>[];
     var groupSamples = 0;
@@ -511,7 +504,7 @@ class _WhisperCppWorker {
       if (text.isNotEmpty) parts.add(text);
     }
 
-    for (final segment in _speech) {
+    for (final segment in chunks) {
       if (groupSamples > 0 && groupSamples + segment.length > _maxGroupSamples) {
         decodeGroup();
       }

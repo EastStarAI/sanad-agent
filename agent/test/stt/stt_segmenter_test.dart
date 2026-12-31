@@ -179,9 +179,9 @@ void main() {
       );
     });
 
-    test('continuous 24 s groups are emitted live with every frame kept once', () {
+    test('continuous speech beyond 24 s stays one open segment until finish', () {
       final segmenter = SilenceSegmenter();
-      // 1600 frames = 51.2 s: two 24 s groups while speaking, remainder at stop.
+      // 1600 frames = 51.2 s of continuous speech: no duration cut is made.
       final emitted = <SpeechSegment>[];
       for (var i = 0; i < 1600; i++) {
         final frameSamples = _samples(_hop, value: i.toDouble());
@@ -191,15 +191,11 @@ void main() {
           emitted.add(segment);
         }
       }
-      expect(emitted, hasLength(2));
-      expect(emitted[0].samples.length, 24 * _rate);
-      expect(emitted[1].samples.length, 24 * _rate);
+      expect(emitted, isEmpty);
       final tail = segmenter.finish();
       expect(tail, hasLength(1));
-      expect(tail.single.samples.length, 1600 * _hop - 48 * _rate);
-      // Every input sample appears exactly once, in order: no frame at a cut
-      // was dropped or repeated.
-      final all = <SpeechSegment>[...emitted, ...tail];
+      expect(tail.single.samples.length, 1600 * _hop);
+      final all = tail;
       expect(all.fold<int>(0, (sum, s) => sum + s.samples.length), 1600 * _hop);
       var nextFrame = 0;
       for (final segment in all) {
@@ -211,37 +207,22 @@ void main() {
       expect(nextFrame, 1600);
     });
 
-    test('five minutes of continuous speech emits only 24 s groups', () {
+    test('five minutes of continuous speech emits nothing until finish', () {
       final segmenter = SilenceSegmenter();
       final block = _samples(_hop, value: 1);
-      final emitted = <SpeechSegment>[];
       const totalFrames = 5 * 60 * _rate ~/ _hop; // 9375 frames
       for (var i = 0; i < totalFrames; i++) {
-        final before = emitted.length;
-        emitted.addAll(
+        expect(
           segmenter.addFrame(
             SpeechFrame(samples: block, speechProbability: 0.9),
           ),
+          isEmpty,
+          reason: 'only a real pause or finish may close continuous speech',
         );
-        final expectedGroups = (i + 1) ~/ 750;
-        expect(
-          emitted.length,
-          expectedGroups,
-          reason: 'only the 24 s ceiling may close a group while speaking',
-        );
-        expect(emitted.length - before, lessThanOrEqualTo(1));
-      }
-      expect(emitted, hasLength(12));
-      for (final segment in emitted) {
-        expect(segment.samples.length, 24 * _rate);
       }
       final tail = segmenter.finish();
       expect(tail, hasLength(1));
-      expect(tail.single.samples.length, totalFrames * _hop - 12 * 24 * _rate);
-      // The tails of two consecutive groups are contiguous in the input.
-      final total = emitted.fold<int>(0, (sum, s) => sum + s.samples.length) +
-          tail.single.samples.length;
-      expect(total, totalFrames * _hop);
+      expect(tail.single.samples.length, totalFrames * _hop);
     });
 
     test('finish during silence after speech emits only the speech', () {
@@ -251,46 +232,6 @@ void main() {
       final finished = segmenter.finish();
       expect(finished, hasLength(1));
       expect(finished.single.samples.length, 10 * _hop);
-    });
-
-    test('the 24 s cut lands on the quietest VAD frame of the last 3 s', () {
-      final segmenter = SilenceSegmenter();
-      final emitted = <SpeechSegment>[];
-      // 760 frames of distinct sample markers (stand-ins for distinct words).
-      // Frame 700 (22.4 s) is a quiet VAD frame in the last 3 s of the group.
-      for (var i = 0; i < 760; i++) {
-        final probability = i == 700 ? 0.05 : 0.9;
-        final value = i == 700 ? 0.0 : i.toDouble();
-        emitted.addAll(
-          segmenter.addFrame(
-            SpeechFrame(
-              samples: _samples(_hop, value: value),
-              speechProbability: probability,
-            ),
-          ),
-        );
-      }
-      expect(emitted, hasLength(1));
-      // The cut moved back from the exact 24 s sample to the end of frame 700,
-      // so frames are not split and both sides keep distinct words once.
-      expect(emitted.single.samples.length, 701 * _hop);
-      expect(emitted.single.speechSamples, 700 * _hop);
-      final tail = segmenter.finish();
-      expect(tail, hasLength(1));
-      expect(tail.single.samples.length, 59 * _hop);
-      final all = <SpeechSegment>[...emitted, ...tail];
-      expect(all.fold<int>(0, (sum, s) => sum + s.samples.length), 760 * _hop);
-      var nextFrame = 0;
-      for (final segment in all) {
-        for (var offset = 0; offset < segment.samples.length; offset += _hop) {
-          expect(
-            segment.samples[offset],
-            nextFrame == 700 ? 0.0 : nextFrame.toDouble(),
-          );
-          nextFrame++;
-        }
-      }
-      expect(nextFrame, 760);
     });
 
     test('cancel reset drops the open segment and VAD-like state', () {
