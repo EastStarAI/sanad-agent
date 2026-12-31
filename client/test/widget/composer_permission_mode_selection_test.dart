@@ -18,7 +18,8 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
-import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart' show WorkspacePolicyChangeFailure;
+import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart'
+    show WorkspacePolicyChangeFailure;
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_permission_mode_chip.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -108,6 +109,7 @@ void main() {
     WorkspacePermissionMode mode, {
     String? workspacePath = '/work/root',
     bool iconOnly = false,
+    bool isLoading = false,
   }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
@@ -118,7 +120,7 @@ void main() {
           home: Scaffold(
             body: ComposerPermissionModeChip(
               permissionMode: mode,
-              isLoadingPermissionMode: false,
+              isLoadingPermissionMode: isLoading,
               dimTextColor: Colors.black54,
               chipBgColor: Colors.grey.shade200,
               borderColor: Colors.grey,
@@ -205,19 +207,18 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Color shieldColor() =>
-        tester.widget<Icon>(find.byIcon(Icons.shield_outlined).first).color!;
-    Color arrowColor() =>
-        tester.widget<Icon>(find.byIcon(Icons.keyboard_arrow_down)).color!;
-    Color labelColor(String label) =>
-        tester.widget<Text>(find.text(label)).style!.color!;
+    Color shieldColor() => tester.widget<Icon>(find.byIcon(Icons.shield_outlined).first).color!;
+    Color arrowColor() => tester.widget<Icon>(find.byIcon(Icons.keyboard_arrow_down)).color!;
+    Color labelColor(String label) => tester.widget<Text>(find.text(label)).style!.color!;
 
-    BoxDecoration shieldDecoration() => tester
-        .widgetList<DecoratedBox>(
-          find.ancestor(of: find.byIcon(Icons.shield_outlined), matching: find.byType(DecoratedBox)),
-        )
-        .first
-        .decoration as BoxDecoration;
+    BoxDecoration shieldDecoration() =>
+        tester
+                .widgetList<DecoratedBox>(
+                  find.ancestor(of: find.byIcon(Icons.shield_outlined), matching: find.byType(DecoratedBox)),
+                )
+                .first
+                .decoration
+            as BoxDecoration;
 
     void expectNeutralDecoration() {
       expect(shieldDecoration().color, Colors.grey.shade200.withValues(alpha: 0.50));
@@ -250,13 +251,17 @@ void main() {
       expect(labelColor('Default'), dim, reason: '${entry.key} default label');
     }
 
+    // A pending reload keeps the previous mode styled while its menu is
+    // disabled; the loading word never replaces the known mode.
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true);
-    expect(shieldColor(), dim);
-    expect(arrowColor(), dim);
+    expect(shieldColor(), scheme.tertiary);
+    expect(arrowColor(), scheme.tertiary);
+    expect(labelColor('Full Access'), scheme.tertiary);
 
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true, iconOnly: true);
-    expect(shieldColor(), dim);
-    expectNeutralDecoration();
+    expect(shieldColor(), scheme.tertiary);
+    expect(shieldDecoration().color, scheme.tertiary.withValues(alpha: 0.10));
+    expect(shieldDecoration().border, Border.all(color: scheme.tertiary.withValues(alpha: 0.20)));
   });
 
   testWidgets('the icon-only chip names its mode even without a path', (tester) async {
@@ -264,6 +269,71 @@ void main() {
 
     expect(find.byTooltip('Full Access — Select Permission Mode'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('Full Access')), findsOneWidget);
+  });
+
+  testWidgets('a pending permission reload keeps the previous mode styled and disabled', (
+    tester,
+  ) async {
+    final theme = AppThemes.themeForStyle(AppThemeStyle.dark, fontFamily: AppFontFamily.cairo);
+    final scheme = theme.colorScheme;
+    Future<void> pump(
+      WorkspacePermissionMode mode, {
+      required bool isLoading,
+    }) async {
+      await tester.pumpWidget(
+        BlocProvider<ConversationInputCubit>.value(
+          value: inputCubit,
+          child: MaterialApp(
+            theme: theme,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: kSupportedLocales,
+            home: Scaffold(
+              body: ComposerPermissionModeChip(
+                permissionMode: mode,
+                isLoadingPermissionMode: isLoading,
+                dimTextColor: Colors.black54,
+                chipBgColor: Colors.grey.shade200,
+                borderColor: Colors.grey,
+                workspacePath: '/work/root',
+                onConfirmFullAccess: () async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await pump(WorkspacePermissionMode.fullAccess, isLoading: true);
+    expect(find.text('Full Access'), findsOneWidget, reason: 'the previous mode stays on screen');
+    expect(find.text('Loading…'), findsNothing);
+    expect(find.text('Loading...'), findsNothing);
+    expect(tester.widget<Text>(find.text('Full Access')).style!.color, scheme.tertiary);
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.shield_outlined).first).color,
+      scheme.tertiary,
+    );
+    expect(
+      tester
+          .widget<PopupMenuButton<WorkspacePermissionMode>>(
+            find.byKey(const Key('permission_mode_selector_button')),
+          )
+          .enabled,
+      isFalse,
+      reason: 'the pending reload disables the menu',
+    );
+
+    await pump(WorkspacePermissionMode.defaultMode, isLoading: false);
+    expect(find.text('Default'), findsOneWidget);
+    expect(find.text('Full Access'), findsNothing);
+    expect(
+      tester
+          .widget<PopupMenuButton<WorkspacePermissionMode>>(
+            find.byKey(const Key('permission_mode_selector_button')),
+          )
+          .enabled,
+      isTrue,
+    );
   });
 
   testWidgets('a downgrade selection is sent as well', (tester) async {

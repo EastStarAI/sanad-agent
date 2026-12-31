@@ -30,6 +30,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/multili
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_mic_button.dart';
@@ -669,18 +670,29 @@ class _ComposerBoundModelChip extends StatelessWidget {
       (cubit) => latestContextUsage(cubit.state.messages),
     );
 
+    final providerId = ComposerModelChip.resolveProviderId(
+      nextMessageProviderId: inputSlice.nextMessageProviderId,
+      session: selectedSession,
+    );
+    final modelId = ComposerModelChip.resolveModelId(
+      nextMessageModel: inputSlice.nextMessageModel,
+      session: selectedSession,
+    );
+    final usageCubit = getIt.isRegistered<ProviderUsageCubit>() ? getIt<ProviderUsageCubit>() : null;
+    final displayOwnerKey = ProviderModelSnapshotDisplay.ownerKeyFor(
+      conversationId: selectedSession?.id,
+      logicalDeviceKey: agentSlice.activeAgent?.canonicalDeviceKey ?? usageCubit?.localDeviceId,
+      providerId: providerId,
+      modelId: modelId,
+    );
+
     return ComposerModelChip(
       activeAgent: agentSlice.activeAgent,
-      providerId: ComposerModelChip.resolveProviderId(
-        nextMessageProviderId: inputSlice.nextMessageProviderId,
-        session: selectedSession,
-      ),
-      modelId: ComposerModelChip.resolveModelId(
-        nextMessageModel: inputSlice.nextMessageModel,
-        session: selectedSession,
-      ),
+      providerId: providerId,
+      modelId: modelId,
       contextUsage: contextUsage,
       session: selectedSession,
+      displayOwnerKey: displayOwnerKey,
       dimTextColor: dimTextColor,
       chipBgColor: chipBgColor,
       borderColor: borderColor,

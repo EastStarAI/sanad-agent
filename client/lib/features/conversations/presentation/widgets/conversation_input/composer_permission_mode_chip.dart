@@ -36,9 +36,9 @@ class ComposerPermissionModeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final label = isLoadingPermissionMode
-        ? (l10n?.loading ?? 'Loading…')
-        : (l10n != null ? _modeLabel(permissionMode, l10n) : permissionMode.value);
+    // A pending reload keeps the previous mode visible; the menu is disabled
+    // until the new mode arrives.
+    final label = l10n != null ? _modeLabel(permissionMode, l10n) : permissionMode.value;
     final path = workspacePath?.trim();
     final tooltipText = path != null && path.isNotEmpty
         ? (l10n != null
@@ -120,7 +120,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
 
   Widget _buildChip(BuildContext context, String text, String tooltipText) {
     final theme = Theme.of(context);
-    final isFullAccess = !isLoadingPermissionMode && permissionMode == WorkspacePermissionMode.fullAccess;
+    final isFullAccess = permissionMode == WorkspacePermissionMode.fullAccess;
     final color = isFullAccess ? theme.colorScheme.tertiary : dimTextColor;
     final tint = iconOnly && isFullAccess ? color : null;
     final decoration = BoxDecoration(

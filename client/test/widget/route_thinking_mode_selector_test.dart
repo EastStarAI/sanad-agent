@@ -21,6 +21,7 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -102,6 +103,25 @@ String? thinkingMenuSecondaryLabel(WidgetTester tester, String optionId) {
   return texts.length > 1 ? texts[1] : null;
 }
 
+/// Asserts the loading state is a fixed placeholder: the loading key exists,
+/// no loading word is rendered, and its copy lives in tooltip and semantic
+/// label only.
+void expectLoadingPlaceholder(WidgetTester tester, {required String label}) {
+  final container = find.byKey(const Key('route_thinking_mode_loading'));
+  expect(container, findsOneWidget);
+  expect(find.text(label), findsNothing, reason: 'the loading word is never rendered as chip text');
+  expect(thinkingStateTooltip(tester, 'route_thinking_mode_loading'), label);
+  expect(
+    find.descendant(
+      of: container,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == label,
+      ),
+    ),
+    findsOneWidget,
+  );
+}
+
 /// Reads the tooltip explanation attached to one selector state container.
 String thinkingStateTooltip(WidgetTester tester, String containerKey) {
   final tooltip = tester.widget<Tooltip>(
@@ -147,10 +167,35 @@ class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
   );
   bool shouldThrow = false;
 
+  /// Current transport binding and the side-effect-free identity the owner
+  /// compares against it; tests move both to model a reconnect/resume.
+  String bindingKey = 'binding-1';
+  String currentBindingKey = 'binding-1';
+
   int callCount = 0;
   int _snapshotStartSequence = 0;
   @override
   int get modelSnapshotStartSequence => _snapshotStartSequence;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _snapshotStartSequence;
+
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => bindingKey;
+
+  @override
+  String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) => currentBindingKey;
+
+  @override
+  Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
+    final snapshot = await modelSnapshot(agent: agent);
+    return ModelSnapshotReadResult(
+      snapshot: snapshot,
+      transportKey: bindingKey,
+      startSequence: _snapshotStartSequence,
+    );
+  }
+
   final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
 
   @override
@@ -352,7 +397,11 @@ void main() {
         inputSlice: inputSlice,
         activeAgent: activeAgent,
         chipBuilder: (context, label, {required enabled, levelColor}) {
-          return Text(label, key: Key('chip_$label'), style: TextStyle(color: levelColor));
+          return Text(
+            label,
+            key: Key('chip_$label'),
+            style: TextStyle(color: levelColor),
+          );
         },
       ),
     );
@@ -563,8 +612,8 @@ void main() {
       fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
       await tester.pumpWidget(createWidget(inputSlice: slice));
       await tester.pump();
-      expect(chipColor(tester, 'Loading...'), isNull);
-      expect(thinkingStateTooltip(tester, 'route_thinking_mode_loading'), 'Loading... — Select Thinking Mode');
+      expectLoadingPlaceholder(tester, label: 'Loading...');
+      expect(chipColor(tester, ''), isNull);
 
       fakeClient.pendingSnapshotCompleter!.completeError(Exception('Network error'));
       await tester.pump();
@@ -579,7 +628,7 @@ void main() {
     });
   });
 
-  testWidgets('renders Loading... chip without cache while awaiting snapshot', (
+  testWidgets('renders a fixed loading placeholder without a known snapshot', (
     tester,
   ) async {
     fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
@@ -616,7 +665,8 @@ void main() {
       find.byKey(const Key('route_thinking_mode_loading')),
       findsOneWidget,
     );
-    expect(find.text('Loading...'), findsOneWidget);
+    expect(find.byKey(const Key('chip_')), findsOneWidget, reason: 'the placeholder carries no loading word');
+    expectLoadingPlaceholder(tester, label: 'Loading...');
     expect(
       find.byKey(const Key('route_thinking_mode_unavailable')),
       findsNothing,
@@ -680,6 +730,377 @@ void main() {
       reason: 'no provider-default annotation is rendered on any other option',
     );
   });
+
+  testWidgets(
+    'a binding change keeps the last accepted level visible and replaces it in one step',
+    (tester) async {
+      const oldSnapshot = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'high',
+                  options: [
+                    ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                    ThinkingControlOptionDto(id: 'high', label: 'High'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      );
+      const newSnapshot = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'max',
+                  options: [
+                    ThinkingControlOptionDto(id: 'max', label: 'Max'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      );
+      fakeClient.snapshotResult = oldSnapshot;
+
+      Session sessionFor(String id, {DateTime? updatedAt}) => Session(
+        id: id,
+        title: id,
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: updatedAt ?? DateTime.utc(2026, 1, 1),
+        modelProvider: 'provider-1',
+        model: 'model-a',
+      );
+      final sessionCubit = _TestSessionCubit(sessionFor('session-1'));
+      final inputCubit = _TestConversationInputCubit(mirrorSessionCubit: sessionCubit);
+      addTearDown(inputCubit.close);
+
+      await tester.pumpWidget(
+        createWidget(
+          inputSlice: createInputSlice(
+            nextMessageProviderId: 'provider-1',
+            nextMessageModel: 'model-a',
+          ),
+          inputCubit: inputCubit,
+          sessionCubit: sessionCubit,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chip_High')), findsOneWidget);
+      expect(thinkingMenuOptionIds(tester), <String>['high', 'low']);
+      final before = tester.getRect(find.byKey(const Key('route_thinking_mode_selector_button')));
+      final admissionsBefore = inputCubit.admitCount;
+
+      // A resume/reconnect moves the transport binding while the same route and
+      // target stay on screen; the refresh read is still in flight.
+      fakeClient.bindingKey = 'binding-2';
+      fakeClient.currentBindingKey = 'binding-2';
+      fakeClient.snapshotResult = newSnapshot;
+      fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
+      sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+      expect(find.byKey(const Key('chip_High')), findsOneWidget, reason: 'the last accepted level stays');
+      expect(find.byKey(const Key('chip_Max')), findsNothing);
+      expect(find.byKey(const Key('chip_Default')), findsNothing);
+      expect(
+        tester.getRect(find.byKey(const Key('route_thinking_mode_selector_button'))),
+        before,
+        reason: 'the chip size does not move while the new snapshot loads',
+      );
+      expect(thinkingMenuOptionIds(tester), <String>['high', 'low']);
+      expect(inputCubit.admitCount, admissionsBefore, reason: 'the retained snapshot decides nothing');
+      final retained = usageCubit!.state.modelSnapshotStateFor('hardware-1');
+      expect(retained?.snapshot, isNull, reason: 'retired authority is not accepted snapshot');
+      expect(retained?.isAuthoritative, isFalse);
+      expect(retained?.isLoading, isTrue);
+      expect(retained?.retainedDisplay, isNotNull);
+
+      fakeClient.pendingSnapshotCompleter!.complete(newSnapshot);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+      expect(find.byKey(const Key('chip_High')), findsNothing);
+      expect(find.byKey(const Key('chip_Max')), findsOneWidget);
+      expect(thinkingMenuOptionIds(tester), <String>['max']);
+      final replaced = usageCubit!.state.modelSnapshotStateFor('hardware-1');
+      expect(replaced?.retainedDisplay, isNull);
+      expect(replaced?.snapshot, isNotNull);
+      expect(replaced?.isAuthoritative, isTrue);
+      expect(inputCubit.admittedThinkingMode, 'max');
+    },
+  );
+
+  testWidgets(
+    'opening another conversation on the same route starts without the retained display',
+    (tester) async {
+      const oldSnapshot = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'high',
+                  options: [
+                    ThinkingControlOptionDto(id: 'high', label: 'High'),
+                    ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      );
+      const newSnapshot = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P2',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'max',
+                  options: [
+                    ThinkingControlOptionDto(id: 'max', label: 'Max'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      );
+      fakeClient.snapshotResult = oldSnapshot;
+
+      Session sessionFor(String id, {DateTime? updatedAt}) => Session(
+        id: id,
+        title: id,
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: updatedAt ?? DateTime.utc(2026, 1, 1),
+        modelProvider: 'provider-1',
+        model: 'model-a',
+      );
+      final sessionCubit = _TestSessionCubit(sessionFor('session-1'));
+      final inputCubit = _TestConversationInputCubit(mirrorSessionCubit: sessionCubit);
+      addTearDown(inputCubit.close);
+
+      await tester.pumpWidget(
+        createWidget(
+          inputSlice: createInputSlice(
+            nextMessageProviderId: 'provider-1',
+            nextMessageModel: 'model-a',
+          ),
+          inputCubit: inputCubit,
+          sessionCubit: sessionCubit,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chip_High')), findsOneWidget);
+      final baselineCalls = fakeClient.callCount;
+
+      fakeClient.bindingKey = 'binding-2';
+      fakeClient.currentBindingKey = 'binding-2';
+      fakeClient.snapshotResult = newSnapshot;
+      fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
+      sessionCubit.setSession(sessionFor('session-1', updatedAt: DateTime.utc(2026, 1, 2)));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('chip_High')), findsOneWidget, reason: 'A keeps its retained level');
+      expect(fakeClient.callCount, baselineCalls + 1, reason: 'A refresh issued one read');
+      final callsAfterA = fakeClient.callCount;
+
+      sessionCubit.setSession(sessionFor('session-2', updatedAt: DateTime.utc(2026, 1, 2)));
+      await tester.pump();
+      await tester.pump();
+
+      expectLoadingPlaceholder(tester, label: 'Loading...');
+      expect(find.byKey(const Key('chip_High')), findsNothing, reason: 'A retained level never shows in B');
+      expect(find.byKey(const Key('chip_Max')), findsNothing);
+      expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsNothing);
+      expect(fakeClient.callCount, callsAfterA, reason: 'same-route B shares the pending read');
+
+      fakeClient.pendingSnapshotCompleter!.complete(newSnapshot);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('chip_Max')), findsOneWidget);
+      expect(find.byKey(const Key('chip_High')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a route change while the binding refresh loads drops the retained display',
+    (tester) async {
+      fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'high',
+                  options: [
+                    ThinkingControlOptionDto(id: 'high', label: 'High'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      );
+      final sessionCubit = _TestSessionCubit(
+        Session(
+          id: 'session-1',
+          title: 'Session 1',
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+          modelProvider: 'provider-1',
+          model: 'model-a',
+        ),
+      );
+      final inputCubit = _TestConversationInputCubit(mirrorSessionCubit: sessionCubit);
+      addTearDown(inputCubit.close);
+      await tester.pumpWidget(
+        createWidget(
+          inputSlice: createInputSlice(
+            nextMessageProviderId: 'provider-1',
+            nextMessageModel: 'model-a',
+          ),
+          inputCubit: inputCubit,
+          sessionCubit: sessionCubit,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chip_High')), findsOneWidget);
+
+      fakeClient.bindingKey = 'binding-2';
+      fakeClient.currentBindingKey = 'binding-2';
+      fakeClient.pendingSnapshotCompleter = Completer<ModelCacheSnapshotDto>();
+      sessionCubit.setSession(
+        Session(
+          id: 'session-1',
+          title: 'Session 1',
+          createdAt: DateTime.utc(2026, 1, 1),
+          updatedAt: DateTime.utc(2026, 1, 2),
+          modelProvider: 'provider-1',
+          model: 'model-a',
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(usageCubit!.state.modelSnapshotStateFor('hardware-1')?.retainedDisplay, isNotNull);
+      final admissionsBefore = inputCubit.admitCount;
+
+      // The user moves to another model while the old display state is retained.
+      await tester.pumpWidget(
+        createWidget(
+          inputSlice: createInputSlice(
+            nextMessageProviderId: 'provider-1',
+            nextMessageModel: 'model-b',
+          ),
+          inputCubit: inputCubit,
+          sessionCubit: sessionCubit,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        usageCubit!.state.modelSnapshotStateFor('hardware-1')?.retainedDisplay,
+        isNull,
+        reason: 'a route change drops the display-only old snapshot',
+      );
+      final ownerKey = ProviderModelSnapshotDisplay.ownerKeyFor(
+        conversationId: 'session-1',
+        logicalDeviceKey: 'hardware-1',
+        providerId: 'provider-1',
+        modelId: 'model-a',
+      );
+      expect(usageCubit!.state.modelSnapshotStateFor('hardware-1')?.displaySnapshotFor(ownerKey), isNull);
+      expect(find.byKey(const Key('chip_High')), findsNothing);
+      expect(
+        find.byKey(const Key('route_thinking_mode_selector_button')),
+        findsNothing,
+        reason: 'the old menu options must not survive the route change',
+      );
+      expectLoadingPlaceholder(tester, label: 'Loading...');
+      expect(inputCubit.admitCount, admissionsBefore, reason: 'the retained snapshot decides nothing');
+
+      fakeClient.pendingSnapshotCompleter!.complete(
+        const ModelCacheSnapshotDto(
+          instances: [
+            ModelCacheInstanceDto(
+              id: 'provider-1',
+              displayName: 'P1',
+              status: 'ready',
+              isDefault: true,
+              cacheStatus: 'fetched',
+              models: [
+                ModelCacheModelDto(
+                  id: 'model-b',
+                  thinkingControl: ThinkingControlDescriptorDto(
+                    status: ThinkingCapabilityStatus.supported,
+                    defaultOptionId: 'low',
+                    options: [
+                      ThinkingControlOptionDto(id: 'low', label: 'B Low'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          recent: [],
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('chip_B Low')), findsOneWidget);
+    },
+  );
 
   testWidgets('renders Retry chip on fetch failure and retries on tap', (
     tester,
@@ -1235,7 +1656,7 @@ void main() {
         createWidget(inputSlice: inputSliceA, inputCubit: inputCubit),
       );
       await tester.pump();
-      expect(find.text('Loading...'), findsOneWidget);
+      expectLoadingPlaceholder(tester, label: 'Loading...');
 
       fakeClient.pendingSnapshotCompleter = completer2;
       final inputSliceB = createInputSlice(
@@ -1626,12 +2047,8 @@ void main() {
       await tester.pumpWidget(createWidget(inputSlice: inputSlice));
       await tester.pump();
 
-      // Initial load: shows Loading...
-      expect(
-        find.byKey(const Key('route_thinking_mode_loading')),
-        findsOneWidget,
-      );
-      expect(find.text('Loading...'), findsOneWidget);
+      // Initial load: fixed placeholder with the loading copy in its tooltip.
+      expectLoadingPlaceholder(tester, label: 'Loading...');
 
       // Resolve snapshot with unknown status
       completer.complete(
@@ -4382,11 +4799,8 @@ void main() {
       );
       await tester.pump();
 
-      expect(
-        find.byKey(const Key('route_thinking_mode_loading')),
-        findsOneWidget,
-      );
-      expect(find.text('جارٍ التحميل...'), findsOneWidget);
+      final arabicLoadingLabel = (await AppLocalizations.delegate.load(arabic)).thinkingModeLoadingLabel;
+      expectLoadingPlaceholder(tester, label: arabicLoadingLabel);
       expect(
         find.text('Loading...'),
         findsNothing,
@@ -4776,7 +5190,7 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.text('Loading...'), findsOneWidget);
+        expectLoadingPlaceholder(tester, label: 'Loading...');
 
         // The conversation changes while the snapshot is still in flight, but
         // the composer has not adopted the new owner yet.

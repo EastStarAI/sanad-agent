@@ -75,6 +75,16 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     return owner.state.isModelSnapshotAuthoritative(_logicalDeviceKey(owner));
   }
 
+  String _displayOwnerKey({
+    required ProviderUsageCubit? owner,
+    required Session? session,
+  }) => ProviderModelSnapshotDisplay.ownerKeyFor(
+    conversationId: session?.id,
+    logicalDeviceKey: _logicalDeviceKey(owner),
+    providerId: RouteThinkingControl.activeProviderId(session: session, inputSlice: widget.inputSlice),
+    modelId: RouteThinkingControl.activeModelId(session: session, inputSlice: widget.inputSlice),
+  );
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -161,11 +171,12 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       providerId: providerId,
       modelId: modelId,
       force: force,
+      displayOwnerKey: _displayOwnerKey(owner: owner, session: activeSession),
     );
     if (!mounted || owner.isClosed || _applyToken != token || snapshot == null) return;
     final entry = owner.state.modelSnapshots[key];
     final current = entry?.snapshot;
-    if (current == null || entry!.hasError) return;
+    if (current == null || entry!.hasError || !entry.isAuthoritative) return;
     if (entry.snapshotRevision != beforeRevision) {
       // A newly accepted snapshot is applied exactly once by the owner state
       // listener; completion only applies a cached snapshot whose revision did
@@ -182,10 +193,10 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
   Future<void> _admitForComposerOwnershipChange(ConversationInputState composerState) {
     final owner = _usageCubit();
     if (owner == null || owner.isClosed) return Future.value();
-    return _applyEffectiveSelection(
-      owner.state.modelSnapshotFor(_logicalDeviceKey(owner)),
-      composerState: composerState,
-    );
+    final key = _logicalDeviceKey(owner);
+    // A retired display-only snapshot never decides what the next send carries.
+    final snapshot = owner.state.isModelSnapshotAuthoritative(key) ? owner.state.modelSnapshotFor(key) : null;
+    return _applyEffectiveSelection(snapshot, composerState: composerState);
   }
 
   /// Admits the exact selection this route must carry for the conversation the
@@ -447,6 +458,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       listener: (context, state) {
         if (!mounted || !widget.capabilities.usesModelThinkingControls) return;
         if (state.hasModelSnapshotError(key)) return;
+        if (!state.isModelSnapshotAuthoritative(key)) return;
         final snapshot = state.modelSnapshotFor(key);
         if (snapshot != null) {
           unawaited(_applyEffectiveSelection(snapshot));
@@ -476,7 +488,11 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
         session = null;
       }
     }
-    final snapshot = entry.snapshot;
+    // Display projects the accepted snapshot, or the display-only retained copy
+    // only while a reload for this same conversation route runs.
+    final snapshot = entry.displaySnapshotFor(
+      _displayOwnerKey(owner: _usageCubit(), session: session),
+    );
     final descriptor = usesModelControls
         ? _descriptorForSession(
             session,
@@ -507,14 +523,20 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
         ),
       );
     } else if (selectorState == RouteThinkingSelectorState.loading) {
+      // Nothing was ever known for this route: a fixed-size placeholder carries
+      // no loading word, with its copy in the tooltip and semantic label only.
+      final loadingLabel = l10n.thinkingModeLoadingLabel;
       content = KeyedSubtree(
         key: const Key('route_thinking_mode_loading'),
         child: Tooltip(
-          message: [l10n.thinkingModeLoadingLabel, l10n.thinkingModeSelectTooltip].join(' — '),
-          child: widget.chipBuilder(
-            context,
-            l10n.thinkingModeLoadingLabel,
-            enabled: false,
+          message: loadingLabel,
+          child: Semantics(
+            label: loadingLabel,
+            child: widget.chipBuilder(
+              context,
+              '',
+              enabled: false,
+            ),
           ),
         ),
       );
