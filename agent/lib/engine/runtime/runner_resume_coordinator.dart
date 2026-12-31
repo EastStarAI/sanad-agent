@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
+import '../../core/provider_runtime/image_generation/image_generation_binding.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
 import 'continuation_checkpoint_coordinator.dart';
 import 'run_cancellation_scope.dart';
@@ -160,10 +161,6 @@ class RunnerResumeCoordinator {
     List<String> toolCallIds,
     List<ToolCall> durableBatch,
   ) {
-    const interruptionResult =
-        'Error: Tool execution was interrupted before completion could be '
-        'confirmed. The outcome is unknown, and the tool was not executed '
-        'again to avoid duplicating side effects.';
     final completedResults = <String, String>{};
     final completedOutputs = <String, Map<String, dynamic>>{};
     final callsById = {for (final call in durableBatch) call.id: call};
@@ -176,6 +173,11 @@ class RunnerResumeCoordinator {
           'is missing from its durable assistant tool-call batch.',
         );
       }
+      final interruptionResult = matchedCall.name == 'generate_image'
+          ? imageGenerationUnknownOutcomeMessage
+          : 'Error: Tool execution was interrupted before completion could be '
+                'confirmed. The outcome is unknown, and the tool was not executed '
+                'again to avoid duplicating side effects.';
       completedResults[toolCallId] = interruptionResult;
       completedOutputs[toolCallId] = host.checkpointCoordinator
           .toolOutputRecord(

@@ -1,5 +1,6 @@
 import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 
@@ -142,6 +143,9 @@ class InterruptedToolResolver {
           shellOnly ||
           progress['tool_name'] == 'shell_execute' ||
           toolCall?.name == 'shell_execute';
+      final isGenerateImage =
+          progress['tool_name'] == 'generate_image' ||
+          toolCall?.name == 'generate_image';
       String message;
       String? cleanupOutcome;
       if (isShell) {
@@ -159,6 +163,8 @@ class InterruptedToolResolver {
             ? null
             : await ProcessTreeController.terminatePersisted(fingerprint);
         cleanupOutcome = cleanup?.outcome.name ?? 'unknown_after_crash';
+      } else if (isGenerateImage) {
+        message = imageGenerationUnknownOutcomeMessage;
       } else {
         message = unknownOutcomeMessage;
       }

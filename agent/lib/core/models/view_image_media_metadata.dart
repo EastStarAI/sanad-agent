@@ -83,9 +83,14 @@ class ViewImageMediaMetadata {
   };
 
   /// Tools whose successful result may carry one projected image block and
-  /// therefore publish canonical media metadata (`view_image` and the
-  /// screenshot tool, which share the same media card and relay path).
-  static const Set<String> mediaToolNames = {'view_image', 'system_screenshot'};
+  /// therefore publish canonical media metadata (`view_image`, the screenshot
+  /// tool, and the trial `generate_image` tool, which share the same media card
+  /// and relay path).
+  static const Set<String> mediaToolNames = {
+    'view_image',
+    'system_screenshot',
+    'generate_image',
+  };
 
   /// Whether [toolName] is a media-bearing tool owned by this projection.
   static bool isMediaTool(String? toolName) =>
