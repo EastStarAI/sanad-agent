@@ -105,8 +105,9 @@ void main() {
 
   Future<void> pumpChip(
     WidgetTester tester,
-    WorkspacePermissionMode mode,
-  ) async {
+    WorkspacePermissionMode mode, {
+    bool isLoading = false,
+  }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
         value: inputCubit,
@@ -116,7 +117,7 @@ void main() {
           home: Scaffold(
             body: ComposerPermissionModeChip(
               permissionMode: mode,
-              isLoadingPermissionMode: false,
+              isLoadingPermissionMode: isLoading,
               dimTextColor: Colors.black54,
               chipBgColor: Colors.grey.shade200,
               borderColor: Colors.grey,
@@ -223,9 +224,77 @@ void main() {
       expect(labelColor('Default'), dim, reason: '${entry.key} default label');
     }
 
+    // A pending reload keeps the previous mode styled while its menu is
+    // disabled; the loading word never replaces the known mode.
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true);
-    expect(shieldColor(), dim);
-    expect(arrowColor(), dim);
+    expect(shieldColor(), scheme.tertiary);
+    expect(arrowColor(), scheme.tertiary);
+    expect(labelColor('Full Access'), scheme.tertiary);
+  });
+
+  testWidgets('a pending permission reload keeps the previous mode styled and disabled', (
+    tester,
+  ) async {
+    final theme = AppThemes.themeForStyle(AppThemeStyle.dark, fontFamily: AppFontFamily.cairo);
+    final scheme = theme.colorScheme;
+    Future<void> pump(
+      WorkspacePermissionMode mode, {
+      required bool isLoading,
+    }) async {
+      await tester.pumpWidget(
+        BlocProvider<ConversationInputCubit>.value(
+          value: inputCubit,
+          child: MaterialApp(
+            theme: theme,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: kSupportedLocales,
+            home: Scaffold(
+              body: ComposerPermissionModeChip(
+                permissionMode: mode,
+                isLoadingPermissionMode: isLoading,
+                dimTextColor: Colors.black54,
+                chipBgColor: Colors.grey.shade200,
+                borderColor: Colors.grey,
+                workspacePath: '/work/root',
+                onConfirmFullAccess: () async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await pump(WorkspacePermissionMode.fullAccess, isLoading: true);
+    expect(find.text('Full Access'), findsOneWidget, reason: 'the previous mode stays on screen');
+    expect(find.text('Loading…'), findsNothing);
+    expect(find.text('Loading...'), findsNothing);
+    expect(tester.widget<Text>(find.text('Full Access')).style!.color, scheme.tertiary);
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.shield_outlined).first).color,
+      scheme.tertiary,
+    );
+    expect(
+      tester
+          .widget<PopupMenuButton<WorkspacePermissionMode>>(
+            find.byKey(const Key('permission_mode_selector_button')),
+          )
+          .enabled,
+      isFalse,
+      reason: 'the pending reload disables the menu',
+    );
+
+    await pump(WorkspacePermissionMode.defaultMode, isLoading: false);
+    expect(find.text('Default'), findsOneWidget);
+    expect(find.text('Full Access'), findsNothing);
+    expect(
+      tester
+          .widget<PopupMenuButton<WorkspacePermissionMode>>(
+            find.byKey(const Key('permission_mode_selector_button')),
+          )
+          .enabled,
+      isTrue,
+    );
   });
 
   testWidgets('a downgrade selection is sent as well', (tester) async {
