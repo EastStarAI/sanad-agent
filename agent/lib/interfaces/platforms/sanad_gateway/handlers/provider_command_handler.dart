@@ -25,6 +25,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 
 import '../sanad_protocol_bridge.dart';
 import 'provider_ability_command_handler.dart';
+import 'provider_instance_mutation_command_handler.dart';
 import 'provider_instances_list_command.dart';
 import 'provider_model_projection.dart';
 import 'provider_model_snapshot_command_handler.dart';
@@ -76,6 +77,21 @@ class ProviderCommandHandler {
       ProviderAbilityCommandHandler(
         abilities: _abilities,
         instances: _instanceService,
+        bridge: _bridge,
+        projectInstanceWithoutCredential: (instance) =>
+            _projectInstance(instance, withCredential: false),
+        invalidateRuntimeCache: _invalidateRuntimeCache,
+      );
+
+  /// Plan 746c: create/update commands and their optional declared-ability
+  /// payload, kept as their own owner so this handler stays inside its size
+  /// ratchet.
+  late final ProviderInstanceMutationCommandHandler _instanceMutations =
+      ProviderInstanceMutationCommandHandler(
+        instances: _instanceService,
+        repository: _repository,
+        credentials: _credentialService,
+        abilities: _abilities,
         bridge: _bridge,
         projectInstanceWithoutCredential: (instance) =>
             _projectInstance(instance, withCredential: false),
@@ -185,108 +201,11 @@ class ProviderCommandHandler {
 
   Future<Map<String, dynamic>> buildInstanceCreateEnvelope(
     CanonicalEvent event,
-  ) async {
-    final requestId = event.payload['request_id'] as String?;
-    final templateId = event.payload['template_id'] as String? ?? '';
-    final displayName = event.payload['display_name'] as String? ?? '';
-    final authMethod = event.payload['auth_method'] as String? ?? '';
-    final isDefault = event.payload['is_default'] as bool? ?? false;
-    final defaultModel = event.payload['default_model'] as String?;
-    final baseUrl = event.payload['base_url'] as String?;
-    final protocol = event.payload['protocol'] as String?;
-    final requestsPerMinute = event.payload['requests_per_minute'] as int?;
-    final allowAutoFailover = event.payload['allow_auto_failover'] as bool?;
-
-    try {
-      final created = _instanceService.create(
-        templateId: templateId,
-        displayName: displayName,
-        authMethod: authMethod,
-        protocol: protocol,
-        baseUrl: baseUrl,
-        defaultModel: defaultModel,
-        requestsPerMinute: requestsPerMinute,
-        allowAutoFailover: allowAutoFailover ?? true,
-        makeDefault: isDefault,
-      );
-
-      _invalidateRuntimeCache();
-
-      return _bridge.buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: CanonicalEventTypes.providerInstanceCreated,
-          payload: {
-            'request_id': requestId,
-            'instance': _projectInstance(created, withCredential: false),
-          },
-        ),
-      );
-    } catch (e) {
-      return _bridge.buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: CanonicalEventTypes.providerInstanceCreated,
-          payload: {'request_id': requestId, 'error': e.toString()},
-        ),
-      );
-    }
-  }
+  ) => _instanceMutations.buildCreateEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceUpdateEnvelope(
     CanonicalEvent event,
-  ) async {
-    final requestId = event.payload['request_id'] as String?;
-    final instanceId = event.payload['provider_instance_id'] as String? ?? '';
-    final displayName = event.payload['display_name'] as String?;
-    final defaultModel = event.payload['default_model'] as String?;
-    final baseUrl = event.payload['base_url'] as String?;
-    final protocol = event.payload['protocol'] as String?;
-
-    var current = _instanceService.findById(instanceId);
-    if (current == null) {
-      throw StateError('Instance not found: $instanceId');
-    }
-
-    if (displayName != null &&
-        displayName.trim().isNotEmpty &&
-        displayName != current.displayName) {
-      current = _instanceService.rename(instanceId, displayName);
-    }
-    if (baseUrl != null || defaultModel != null || protocol != null) {
-      current = _instanceService.updateMetadata(
-        instanceId,
-        baseUrl: baseUrl,
-        defaultModel: defaultModel,
-        protocol: protocol,
-      );
-      final cred = _credentialService.summary(instanceId);
-      _instanceService.reconcileStatus(
-        instanceId,
-        credentialConfigured: cred.configured,
-      );
-      current = _instanceService.findById(instanceId);
-    }
-    final requestsPerMinute = event.payload['requests_per_minute'] as int?;
-    final allowAutoFailover = event.payload['allow_auto_failover'] as bool?;
-    if (requestsPerMinute != null || allowAutoFailover != null) {
-      current = _instanceService.updateMetadata(
-        instanceId,
-        requestsPerMinute: requestsPerMinute,
-        allowAutoFailover: allowAutoFailover,
-      );
-    }
-
-    _invalidateRuntimeCache();
-
-    return _bridge.buildAgentEventEnvelope(
-      CanonicalEvent(
-        type: CanonicalEventTypes.providerInstanceUpdated,
-        payload: {
-          'request_id': requestId,
-          'instance': _projectInstance(current!, withCredential: false),
-        },
-      ),
-    );
-  }
+  ) => _instanceMutations.buildUpdateEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceRenameEnvelope(
     CanonicalEvent event,
