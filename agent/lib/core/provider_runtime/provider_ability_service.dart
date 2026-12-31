@@ -1,3 +1,4 @@
+import '../../engine/adapters/provider_registry.dart';
 import '../../evolution/db/sqlite_transaction.dart';
 import 'provider_abilities.dart';
 import 'provider_capability_settings_repository.dart';
@@ -134,6 +135,83 @@ class ProviderAbilityService {
           'Chat is turned off for provider instance '
           '"${instance.displayName}". Turn chat back on to chat through it.',
     );
+  }
+
+  /// Plan 746c: validates an optional `abilities` list on instance create or
+  /// update before any row is written. Every entry needs a known, declared,
+  /// executable ability and a boolean `enabled`; one refusal leaves every row,
+  /// default and secret untouched.
+  List<MapEntry<ProviderAbility, bool>> validateDeclaredAbilityStates({
+    required String templateId,
+    required Object? raw,
+  }) {
+    if (raw == null) return const [];
+    if (raw is! List) {
+      throw const ProviderAbilityException(
+        code: 'invalid_abilities',
+        message: 'The "abilities" field must be a list.',
+      );
+    }
+    final profile = ProviderRegistry.findByNameOrAlias(templateId);
+    final declarations =
+        profile?.abilityDeclarations ??
+        const [ProviderAbilityDeclaration(ProviderAbility.chat)];
+    final result = <MapEntry<ProviderAbility, bool>>[];
+    for (final entry in raw) {
+      if (entry is! Map) {
+        throw const ProviderAbilityException(
+          code: 'invalid_abilities',
+          message: 'Each ability entry must be an object.',
+        );
+      }
+      final rawAbility = entry['ability'];
+      final ability = rawAbility == null
+          ? null
+          : ProviderAbility.tryParse(rawAbility.toString());
+      if (ability == null) {
+        throw ProviderAbilityException(
+          code: 'unknown_ability',
+          message: 'Unknown provider ability: $rawAbility',
+        );
+      }
+      if (!declarations.any((d) => d.ability == ability)) {
+        throw ProviderAbilityException(
+          code: 'ability_not_declared',
+          message:
+              'Template $templateId does not declare ${ability.wireName}.',
+        );
+      }
+      if (!ability.executable) {
+        throw ProviderAbilityException(
+          code: 'ability_not_executable',
+          message: '${ability.wireName} has no execution path in Sanad yet.',
+        );
+      }
+      final enabled = entry['enabled'];
+      if (enabled is! bool) {
+        throw const ProviderAbilityException(
+          code: 'invalid_enabled',
+          message: 'Each ability entry requires a boolean "enabled".',
+        );
+      }
+      result.add(MapEntry(ability, enabled));
+    }
+    return result;
+  }
+
+  /// Applies already-validated ability states; callers own the transaction (or
+  /// call [setAbilityEnabled] after validation).
+  void applyDeclaredAbilityStates({
+    required ProviderInstance instance,
+    required List<MapEntry<ProviderAbility, bool>> states,
+  }) {
+    for (final entry in states) {
+      setAbilityEnabled(
+        instance: instance,
+        ability: entry.key,
+        enabled: entry.value,
+      );
+    }
   }
 
   /// Writes one ability's enabled state.

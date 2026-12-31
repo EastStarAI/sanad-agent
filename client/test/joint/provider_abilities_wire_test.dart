@@ -96,6 +96,27 @@ void main() {
       ),
     );
     expect(custom.abilities.map((a) => a.ability).toList(), ['chat']);
+    expect(go.place, 'cloud');
+    expect(custom.place, isNull);
+
+    // Plan 746c: create/update abilities accepted by the real Agent and
+    // decoded by the Client DTO; one unexecutable declaration is refused.
+    final createdAbilities = ProviderInstanceDto.fromJson(
+      Map<String, dynamic>.from(wire['create_with_abilities'] as Map),
+    );
+    expect(createdAbilities.abilities.first.ability, 'chat');
+    expect(createdAbilities.abilities.first.enabled, isTrue);
+    final updatedAbilities = ProviderInstanceDto.fromJson(
+      Map<String, dynamic>.from(wire['update_with_abilities'] as Map),
+    );
+    expect(updatedAbilities.abilities.first.enabled, isFalse);
+    expect(wire['create_unexecutable_error_code'], 'ability_not_executable');
+    final olderClientCreated = ProviderInstanceDto.fromJson(
+      Map<String, dynamic>.from(wire['older_client_create'] as Map),
+    );
+    expect(olderClientCreated.templateId, 'openai');
+    expect(olderClientCreated.abilities.single.ability, 'chat');
+    expect(olderClientCreated.chatEnabled, isTrue);
 
     // Instance with chat on, then the same instance after chat is off.
     final on = ProviderInstanceDto.fromJson(

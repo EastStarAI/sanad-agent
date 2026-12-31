@@ -109,6 +109,7 @@ class _FakeManageClient extends Fake implements ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async {
     updateCalls.add({

@@ -99,6 +99,7 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
     int? requestsPerMinute,
     bool? allowAutoFailover,
     bool isDefault = false,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async => throw UnimplementedError();
   @override
@@ -110,6 +111,7 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async => throw UnimplementedError();
   @override

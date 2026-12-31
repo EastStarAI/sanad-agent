@@ -75,6 +75,7 @@ class _LegacySetupClient extends ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async {
     calls.add('update:$providerInstanceId:$defaultModel');

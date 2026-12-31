@@ -189,6 +189,7 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     int? requestsPerMinute,
     bool? allowAutoFailover,
     bool isDefault = false,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async {
     final payload = await _request(
@@ -203,6 +204,11 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
         if (requestsPerMinute != null) 'requests_per_minute': requestsPerMinute,
         if (allowAutoFailover != null) 'allow_auto_failover': allowAutoFailover,
         'is_default': isDefault,
+        if (abilities != null)
+          'abilities': [
+            for (final entry in abilities.entries)
+              {'ability': entry.key, 'enabled': entry.value},
+          ],
       },
       expectedEvent: 'provider.instance.created',
       agent: agent,
@@ -223,6 +229,7 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     String? protocol,
     int? requestsPerMinute,
     bool? allowAutoFailover,
+    Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async {
     final payload = await _request(
@@ -235,6 +242,11 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
         if (protocol != null) 'protocol': protocol,
         if (requestsPerMinute != null) 'requests_per_minute': requestsPerMinute,
         if (allowAutoFailover != null) 'allow_auto_failover': allowAutoFailover,
+        if (abilities != null)
+          'abilities': [
+            for (final entry in abilities.entries)
+              {'ability': entry.key, 'enabled': entry.value},
+          ],
       },
       expectedEvent: 'provider.instance.updated',
       agent: agent,

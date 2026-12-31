@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_picker_view.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 
@@ -69,11 +68,16 @@ void main() {
         await reveal(ModelsPageKeys.addProvider);
         await tester.tap(find.byKey(ModelsPageKeys.addProvider));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+        expect(
+          find.byKey(const Key('add_provider_pick_row_opencode-go')),
+          findsOneWidget,
+        );
+        await reveal(const Key('add_provider_close'));
+        await tester.tap(find.byKey(const Key('add_provider_close')));
         await tester.pump();
-        expect(find.byType(ProviderPickerView), findsOneWidget);
-        await reveal(const Key('models_provider_flow_close'));
-        await tester.tap(find.byKey(const Key('models_provider_flow_close')));
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
 
         await reveal(ModelsPageKeys.taskAction('chat'));

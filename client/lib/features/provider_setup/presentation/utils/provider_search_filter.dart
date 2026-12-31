@@ -1,4 +1,5 @@
 import 'package:sanad_client/features/provider_setup/data/models/provider_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 
 /// Presentation-only search filtering for the provider picker.
 ///
@@ -33,6 +34,19 @@ class ProviderSearchFilter {
     if (_containsNeedle(provider.displayName, needle)) return true;
     if (_containsNeedle(provider.id, needle)) return true;
     for (final alias in provider.aliases) {
+      if (_containsNeedle(alias, needle)) return true;
+    }
+    return false;
+  }
+
+  /// Same match rules for the three-step Add provider picker, which reads the
+  /// templates and their configured instance count directly.
+  static bool matchesTemplate(ProviderTemplateDto template, String query) {
+    final needle = normalize(query);
+    if (needle.isEmpty) return true;
+    if (_containsNeedle(template.displayName, needle)) return true;
+    if (_containsNeedle(template.name, needle)) return true;
+    for (final alias in template.aliases) {
       if (_containsNeedle(alias, needle)) return true;
     }
     return false;
