@@ -1255,6 +1255,19 @@
   "@attachmentUploadFailed": {
     "description": "Composer attachment rail status when an image upload failed; the item keeps its Retry action."
   },
+  "attachmentUploadFailedRetry": "Upload failed — tap to retry",
+  "@attachmentUploadFailedRetry": {
+    "description": "Attachment tile status while an image upload failed; tapping the tile retries it."
+  },
+  "attachmentCount": "{count, plural, one{1 attachment} other{{count} attachments}}",
+  "@attachmentCount": {
+    "description": "Status bar count of drafted attachments, shown only when more than one is attached.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceBrowserTitle": "Choose Workspace",
   "workspaceBrowserNewFolder": "New Folder",
   "workspaceBrowserFolderNameLabel": "Folder Name",
