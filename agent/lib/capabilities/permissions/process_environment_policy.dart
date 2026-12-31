@@ -21,7 +21,11 @@ class RejectedEnvironmentOverride {
 /// caches, helpers, proxies and `PATH` keep working, then removes credentials
 /// Sanad reads for itself. Request overrides are applied after that and can
 /// never replace a protected operator variable or reintroduce a Sanad
-/// credential. Diagnostics name the key and reason, never the value.
+/// credential. User secrets from the vault are applied before overrides and
+/// may carry a provider or config credential name (their value comes only
+/// from the vault, after the inherited copy was removed); they may never
+/// replace a protected operator variable. Diagnostics name the key and
+/// reason, never the value.
 class ProcessEnvironmentPolicy {
   const ProcessEnvironmentPolicy({Logger? logger}) : _logger = logger;
 
@@ -34,13 +38,16 @@ class ProcessEnvironmentPolicy {
   static const _overrideRejectedReason =
       'protected operator variable or Sanad credential';
 
+  static const _secretRejectedReason = 'protected operator variable';
+
   /// Builds the child environment for [purpose].
   ///
   /// [inheritedEnvironment] defaults to the daemon's own environment.
   /// [requestOverrides] are typed per-request values (never a raw dump).
   /// [secretEnvironment] holds the user secrets explicitly requested for this
-  /// call (Plan 84); it follows the same protected-key rule as overrides and
-  /// is empty unless a caller names a secret.
+  /// call (Plan 84); it is rejected only for protected operator keys, so a
+  /// stored provider-named secret is injected while a model override of the
+  /// same name stays rejected. It is empty unless a caller names a secret.
   Map<String, String> buildChildEnvironment({
     required ChildProcessPurpose purpose,
     Map<String, String>? inheritedEnvironment,
@@ -58,11 +65,14 @@ class ProcessEnvironmentPolicy {
       }
     }
 
-    void apply(String key, String value) {
-      if (ChildProcessSecurityContract.isDangerousRequestOverride(key)) {
+    void apply(String key, String value, {required bool isSecret}) {
+      final dangerous = isSecret
+          ? ChildProcessSecurityContract.isProtectedOperatorKey(key)
+          : ChildProcessSecurityContract.isDangerousRequestOverride(key);
+      if (dangerous) {
         final rejected = RejectedEnvironmentOverride(
           key,
-          _overrideRejectedReason,
+          isSecret ? _secretRejectedReason : _overrideRejectedReason,
         );
         _log.warning(
           'Rejected child environment override: key=$key, '
@@ -80,8 +90,12 @@ class ProcessEnvironmentPolicy {
       child[key] = value;
     }
 
-    secretEnvironment.forEach(apply);
-    requestOverrides?.forEach(apply);
+    secretEnvironment.forEach(
+      (key, value) => apply(key, value, isSecret: true),
+    );
+    requestOverrides?.forEach(
+      (key, value) => apply(key, value, isSecret: false),
+    );
 
     return child;
   }

@@ -152,12 +152,47 @@ void main() {
         secretEnvironment: const {
           'DEMO_TOKEN': 'dummy-token',
           'PATH': 'dummy-path',
+          'SANAD_X': 'dummy-sanad',
           'OPENAI_API_KEY': 'dummy-key',
         },
         onRejectedOverride: rejected.add,
       );
-      expect(env, {'PATH': '/usr/bin', 'DEMO_TOKEN': 'dummy-token'});
-      expect(rejected.map((r) => r.key), ['PATH', 'OPENAI_API_KEY']);
+      expect(env, {
+        'PATH': '/usr/bin',
+        'DEMO_TOKEN': 'dummy-token',
+        'OPENAI_API_KEY': 'dummy-key',
+      });
+      expect(rejected.map((r) => r.key), ['PATH', 'SANAD_X']);
+    });
+
+    test('a stored provider-named secret wins over the inherited name, and a '
+        'model override of that name is still rejected', () {
+      final rejected = <RejectedEnvironmentOverride>[];
+      final env = policy.buildChildEnvironment(
+        purpose: ChildProcessPurpose.directDeveloper,
+        inheritedEnvironment: const {
+          'PATH': '/usr/bin',
+          'GROQ_API_KEY': 'inherited-word-value',
+        },
+        secretEnvironment: const {'GROQ_API_KEY': 'stored-word-value'},
+        requestOverrides: const {'GROQ_API_KEY': 'override-word-value'},
+        onRejectedOverride: rejected.add,
+      );
+      expect(env, {'PATH': '/usr/bin', 'GROQ_API_KEY': 'stored-word-value'});
+      expect(rejected.map((r) => r.key), ['GROQ_API_KEY']);
+    });
+
+    test('an inherited Sanad credential never reaches a child by itself', () {
+      final env = policy.buildChildEnvironment(
+        purpose: ChildProcessPurpose.directDeveloper,
+        inheritedEnvironment: const {
+          'PATH': '/usr/bin',
+          'GROQ_API_KEY': 'inherited-word-value',
+          'groq_api_key': 'inherited-lower-value',
+        },
+      );
+      expect(env, {'PATH': '/usr/bin'});
+      expect(env.values, isNot(contains(startsWith('inherited-'))));
     });
 
     test('the protected purpose never inherits the host environment', () {
@@ -295,8 +330,7 @@ void main() {
           }),
           throwsA(isA<FileSystemException>()),
         );
-        final inside = Directory(p.join(workspace.path, 'pkg'))
-          ..createSync();
+        final inside = Directory(p.join(workspace.path, 'pkg'))..createSync();
         final ok = await shell().executeResult({
           'command': Platform.isWindows ? 'cd' : 'pwd',
           'cwd': 'pkg',
