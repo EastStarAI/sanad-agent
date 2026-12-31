@@ -63,6 +63,8 @@ For OAuth/device-code approval, the daemon derives display identity locally from
 
 Replacing or adding an API key on an existing instance increments `credential_revision`, invalidating model verification tied to the previous credential. Flutter therefore follows a successful `provider.credential.update(action=replace)` with `provider.instance.test` and reports the edit as complete only after the canonical `success: true` result. A failed test leaves the daemon-owned instance non-ready and keeps the edit surface open with safe feedback that distinguishes “key saved” from “connection verified.” `keep` remains non-mutating, and `remove` intentionally leaves required-key instances in `needs_auth`.
 
+`provider.instance.update` also accepts additive `api_key` and `credential_action` (`replace` \| `remove`) so the address editor can save a new base URL with its credential answer in one command. When the base URL changes scheme, host, or port and the instance has a stored credential, the command is refused before any write — including a same-command rename — with event `provider.instance.updated` carrying `error_code: credential_required` and `error`; it succeeds only when the same command supplies a replacement `api_key` or `credential_action=remove`. Credential changes apply before metadata updates, and a path-only same-origin base URL change keeps the stored key.
+
 ## Services (`sanad-agent/agent/lib/core/provider_runtime/`)
 
 | Service | Responsibility |
@@ -262,7 +264,7 @@ All responses carry `request_id`. Instance mutations broadcast
 | `provider.templates.list` | `provider.templates.result` | Returns all templates with `protocol`, `api_key_requirement`, `auth_methods[]`. |
 | `provider.instances.list` | `provider.instances.result` | Returns all instances with credential summaries (no secrets). Plan 746b: the result also carries the additive read-only `page` projection described below; an older Agent omits `page`. |
 | `provider.instance.create` | `provider.instance.created` | Creates a draft instance (UUID, displayName, templateId, authMethod, protocol, baseUrl). |
-| `provider.instance.update` | `provider.instance.updated` | Updates metadata (displayName, baseUrl, defaultModel, protocol). |
+| `provider.instance.update` | `provider.instance.updated` | Updates metadata (displayName, baseUrl, defaultModel, protocol). Additive `api_key` / `credential_action` (`replace` \| `remove`) apply a credential edit in the same command; an origin-changing `base_url` with a stored credential and no answer is refused with `error_code: credential_required` and no write. |
 | `provider.instance.rename` | `provider.instance.renamed` | Renames an instance (UUID stable). |
 | `provider.instance.remove` | `provider.instance.removed` | Deletes an instance + cascades cache/recent/secret. |
 | `provider.instance.set_default` | `provider.instance.default_changed` | Promotes one instance to default. Refuses a chat-off instance (`error_code: chat_disabled`) with no write. |

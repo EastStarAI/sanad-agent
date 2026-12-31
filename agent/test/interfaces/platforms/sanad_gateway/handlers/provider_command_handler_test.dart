@@ -360,6 +360,9 @@ void main() {
         'provider_instance_id': instance.id,
         'display_name': 'Renamed',
         'base_url': 'https://gateway.example.invalid/v1/',
+        // A new origin cannot carry the stored key silently; the editor saves
+        // the address and the replacement key together.
+        'api_key': 'sk-replacement-key-0002',
       });
       final updated = Map<String, dynamic>.from(
         h.payloadOf(changed)['instance'] as Map,
@@ -372,6 +375,114 @@ void main() {
       // The verified cache belongs to the previous revision, so the instance
       // leaves `ready` until discovery runs again.
       expect(updated['status'], InstanceStatus.draft);
+    });
+
+    test('an origin change with a stored key is refused without a key answer',
+        () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+
+      for (final newUrl in [
+        'https://evil.example.invalid/v1',
+        'http://127.0.0.1:11434/v1',
+        'http://127.0.0.1:8080/v1',
+      ]) {
+        final refused = await h.instanceUpdate({
+          'request_id': 'req-origin',
+          'provider_instance_id': instance.id,
+          'display_name': 'Should Not Rename',
+          'base_url': newUrl,
+        });
+        final payload = h.payloadOf(refused);
+        expect(refused['event'], CanonicalEventTypes.providerInstanceUpdated);
+        expect(payload['error_code'], 'credential_required');
+        expect(h.repo.findById(instance.id)!.baseUrl, instance.baseUrl);
+        expect(h.repo.findById(instance.id)!.displayName, 'Address');
+        expect(
+          h.repo.findById(instance.id)!.configRevision,
+          instance.configRevision,
+        );
+        expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
+      }
+    });
+
+    test('an origin change saves the address and the new key together',
+        () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+
+      final saved = await h.instanceUpdate({
+        'request_id': 'req-origin-key',
+        'provider_instance_id': instance.id,
+        'base_url': 'https://gateway.example.invalid/v1/',
+        'api_key': 'sk-new-origin-key-0003',
+      });
+      final updated = Map<String, dynamic>.from(
+        h.payloadOf(saved)['instance'] as Map,
+      );
+      expect(saved['event'], CanonicalEventTypes.providerInstanceUpdated);
+      expect(updated['base_url'], 'https://gateway.example.invalid/v1');
+      expect(h.secrets.read(instance.id)!.apiKey, 'sk-new-origin-key-0003');
+    });
+
+    test('an origin change can save the address without a key', () async {
+      final custom = h.instances.create(
+        templateId: 'custom',
+        displayName: 'Company Server',
+        authMethod: 'api_key',
+        protocol: 'openai_compatible',
+        baseUrl: 'https://old.example.invalid/v1',
+        defaultModel: 'company-llm-70b',
+      );
+      await h.credentials.applyApiKeyEdit(
+        custom.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+
+      final saved = await h.instanceUpdate({
+        'request_id': 'req-origin-remove',
+        'provider_instance_id': custom.id,
+        'base_url': 'https://new.example.invalid/v1',
+        'credential_action': CredentialAction.remove,
+      });
+      final updated = Map<String, dynamic>.from(
+        h.payloadOf(saved)['instance'] as Map,
+      );
+      expect(saved['event'], CanonicalEventTypes.providerInstanceUpdated);
+      expect(updated['base_url'], 'https://new.example.invalid/v1');
+      expect(h.secrets.summary(custom.id).configured, isFalse);
+    });
+
+    test('a same-origin path change keeps the stored key', () async {
+      final instance = h.createInstance(displayName: 'Same Origin');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final oldBase = h.repo.findById(instance.id)!.baseUrl!;
+      final sameOrigin = Uri.parse(oldBase).replace(path: '/v2').toString();
+
+      final saved = await h.instanceUpdate({
+        'request_id': 'req-path',
+        'provider_instance_id': instance.id,
+        'base_url': sameOrigin,
+      });
+      final updated = Map<String, dynamic>.from(
+        h.payloadOf(saved)['instance'] as Map,
+      );
+      expect(saved['event'], CanonicalEventTypes.providerInstanceUpdated);
+      expect(updated['base_url'], sameOrigin);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
     });
 
     test('rename rejects blank and duplicate names', () async {
