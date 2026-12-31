@@ -86,6 +86,21 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
     required ImageGenerationSize size,
   });
 
+  /// Extracts the base64 picture from a decoded 200 body, or null when the
+  /// reply carries no image. The default reads `data[0].b64_json`; a binding
+  /// whose reply shape differs overrides this.
+  String? imageBase64From(Map<String, dynamic> payload) {
+    final data = payload['data'];
+    if (data is! List || data.isEmpty) return null;
+    final first = data.first;
+    final raw = first is Map ? first['b64_json'] : null;
+    return raw is String && raw.trim().isNotEmpty ? raw : null;
+  }
+
+  /// Provider-worded failure for a 200 reply that carries no image, such as a
+  /// provider refusal of the subject.
+  String get noImageMessage => 'The image service returned no image data.';
+
   @override
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {
@@ -260,20 +275,11 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
       );
     }
     final payload = Map<String, dynamic>.from(decoded);
-    final data = payload['data'];
-    if (data is! List || data.isEmpty) {
-      return const ImageGenerationFailure(
+    final rawBase64 = imageBase64From(payload);
+    if (rawBase64 == null) {
+      return ImageGenerationFailure(
         kind: ImageGenerationFailureKind.emptyData,
-        message: 'The image service returned no image data.',
-        statusCode: 200,
-      );
-    }
-    final first = data.first;
-    final rawBase64 = first is Map ? first['b64_json'] : null;
-    if (rawBase64 is! String || rawBase64.trim().isEmpty) {
-      return const ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.emptyData,
-        message: 'The image service returned no image data.',
+        message: noImageMessage,
         statusCode: 200,
       );
     }
