@@ -688,6 +688,13 @@ void main() {
 
           await _openChat(tester, width: width);
           expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+          final field = find.byKey(ModelsChangeKeys.searchField);
+          final hint = find.descendant(
+            of: field,
+            matching: find.text(tester.widget<TextField>(field).decoration!.hintText!),
+          );
+          final magnifier = find.descendant(of: field, matching: find.byType(Icon));
+          expect(tester.getCenter(hint).dy, closeTo(tester.getCenter(magnifier).dy, 1));
           expect(tester.takeException(), isNull);
           await tester.tap(find.byKey(const Key('models_change_close')));
           await _frames(tester);

@@ -245,6 +245,7 @@ class ModelsChangeSearchField extends StatelessWidget {
         key: ModelsChangeKeys.searchField,
         controller: controller,
         onChanged: onChanged,
+        textAlignVertical: TextAlignVertical.center,
         cursorOpacityAnimates:
             ActivityAnimationPolicy.allowCaretOpacityAnimation,
         style: DefaultTextStyle.of(context).style.copyWith(
@@ -253,7 +254,7 @@ class ModelsChangeSearchField extends StatelessWidget {
           height: 1.4,
         ),
         decoration: InputDecoration(
-          isCollapsed: true,
+          isDense: true,
           border: InputBorder.none,
           hintText: hint,
           hintStyle: const TextStyle(

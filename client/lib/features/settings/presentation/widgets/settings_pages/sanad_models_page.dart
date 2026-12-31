@@ -162,7 +162,6 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
     return BlocBuilder<DictationCubit, DictationState>(
       bloc: widget.cubit,
       builder: (context, state) {
@@ -332,8 +331,8 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                     height: widget.isPage ? 46 : 36,
                   ),
                   onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(
-                    rtl ? Symbols.arrow_forward : Symbols.arrow_back,
+                  icon: const Icon(
+                    Symbols.arrow_back,
                     size: 22,
                     color: ModelsChangeColors.muted,
                   ),

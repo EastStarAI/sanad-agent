@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -76,6 +77,26 @@ AppLocalizations _l10n(WidgetTester tester) =>
     AppLocalizations.of(tester.element(find.byType(Scaffold).first))!;
 
 void main() {
+  testWidgets('Arabic Sanad models back arrow mirrors the back glyph', (tester) async {
+    final dictation = modelsDictation();
+    await pumpModelsPage(
+      tester,
+      size: const Size(402, 844),
+      locale: const Locale('ar'),
+      dictation: dictation.cubit,
+    );
+    await _openSanadModels(tester);
+    dictation.transport.controller.add(_status());
+    await _frames(tester);
+    final back = find.byKey(ModelsChangeKeys.sanadBack);
+    final icon = tester.widget<Icon>(
+      find.descendant(of: back, matching: find.byType(Icon)),
+    );
+    expect(icon.icon, Symbols.arrow_back);
+    expect(icon.icon!.matchTextDirection, isTrue);
+    expect(Directionality.of(tester.element(back)), TextDirection.rtl);
+  });
+
   testWidgets('phone Sanad models page marks used, deletes hosted others, and offers downloads', (tester) async {
     final dictation = modelsDictation();
     await pumpModelsPage(
