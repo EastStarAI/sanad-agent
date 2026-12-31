@@ -101,7 +101,7 @@ if command -v sha256sum >/dev/null 2>&1; then
 else
   sha256_file() { shasum -a 256 "$1" | cut -d' ' -f1; }
 fi
-for tool in curl tar cmake cc; do
+for tool in curl tar cmake cc git; do
   command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
 done
 jobs_count() { nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4; }
@@ -166,6 +166,13 @@ done
 while IFS=$'\t' read -r key sha url; do
   case "$key" in hf/*) fetch "$key" "$WORK/src/app/${key#hf/}" ;; esac
 done < <(grep -v '^#' "$PINS")
+
+# 3b. The pinned frontend needs espeak-ng.exe on Windows and UTF-8 espeak
+# pipes (windows_frontend.patch). The upstream bytes are checked first.
+PHONEMIZE="$WORK/src/app/code/arz_frontend/phonemize.py"
+[ "$(sha256_file "$PHONEMIZE")" = "$(pin_sha hf/code/arz_frontend/phonemize.py)" ] \
+  || die "frontend bytes differ from the pinned hash"
+( cd "$WORK/src/app" && git apply "$HERE/windows_frontend.patch" ) || die "cannot apply windows_frontend.patch"
 
 # 4. espeak-ng fork source, built for the 12.0 floor.
 mkdir -p "$WORK/src/espeak-src"

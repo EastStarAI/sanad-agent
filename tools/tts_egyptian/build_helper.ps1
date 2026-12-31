@@ -92,7 +92,7 @@ function Get-PinnedFile([string]$Key, [string]$Dest) {
   }
 }
 
-foreach ($tool in @('tar', 'cmake')) {
+foreach ($tool in @('tar', 'cmake', 'git')) {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "missing required tool: $tool" }
 }
 
@@ -135,6 +135,19 @@ Invoke-Exe $Vp (@('-m', 'pip', 'install', '--quiet', '--disable-pip-version-chec
 foreach ($key in ($Pins.Keys | Where-Object { $_ -like 'hf/*' } | Sort-Object)) {
   $dest = Join-Path (Join-Path $Work 'src\app') ($key.Substring(3) -replace '/', '\')
   Get-PinnedFile $key $dest
+}
+
+# 3b. The pinned frontend needs espeak-ng.exe on Windows and UTF-8 espeak
+# pipes (windows_frontend.patch). The upstream bytes are checked first.
+$phonemize = Join-Path $Work 'src\app\code\arz_frontend\phonemize.py'
+if ((Get-FileSha256 $phonemize) -ne $Pins['hf/code/arz_frontend/phonemize.py'].Sha256) {
+  throw 'frontend bytes differ from the pinned hash'
+}
+Push-Location (Join-Path $Work 'src\app')
+try {
+  Invoke-Exe 'git' @('apply', (Join-Path $Here 'windows_frontend.patch'))
+} finally {
+  Pop-Location
 }
 
 # 4. espeak-ng fork source, built for the Windows toolchain.

@@ -124,8 +124,19 @@ Every fetched file is pinned in `pins.txt` (`<key> <sha256> <url>`): the model
 repository files and `espeak-ng-arz.tar.gz` at Hugging Face commit
 `608ae27657690b44f18559a44f68b743e7c5604e`, the Python archive per target from
 `python-build-standalone` release `20251014`, and every wheel by exact file.
+For prebuilt artifacts — the standalone Python archive and the wheels — the
+exact release file plus its SHA-256 is the accepted provenance; no upstream
+commit is claimed for their bytes.
 The build fails on any digest mismatch and on a built `arz_dict` whose sha256
 is not the recorded `eb56dfe1…9eb8`.
+
+`windows_frontend.patch` (GPL-3.0-only, under this folder like the rest of the
+helper source) is applied to the pinned `code/arz_frontend/phonemize.py` after
+its upstream bytes are checked against the pin: it selects `src/espeak-ng.exe`
+when `os.name == "nt"` and forces UTF-8 on both espeak text pipes, because the
+upstream frontend looks only for `src/espeak-ng` and relies on the host text
+encoding. `helper.py` likewise reconfigures its own stdin/stdout pipes to UTF-8
+so Arabic JSON survives a non-UTF-8 host code page.
 
 `check_helper.py` writes the manifest and verifies one built folder and its
 archive: per-file digests and sizes against `manifest.json`, the executable

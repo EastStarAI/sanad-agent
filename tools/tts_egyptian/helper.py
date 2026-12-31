@@ -448,6 +448,10 @@ class _Helper:
 
 
 def main():
+    # A text pipe uses the ANSI code page on Windows; the protocol is UTF-8.
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     writer = _Writer()
     helper = _Helper(writer)
     try:

@@ -149,6 +149,9 @@ model catalog row exists yet — those are later cards.
   repository files at Hugging Face commit `608ae276…`) by SHA-256;
   `build_helper.sh` (macos-arm64, macos-x64, linux-x64, linux-arm64) and
   `build_helper.ps1` (windows-x64) build one target each and write
+  (both apply `windows_frontend.patch`, a GPL-3.0-only patch to the pinned
+  frontend that selects `espeak-ng.exe` on Windows and forces UTF-8 on the
+  espeak and protocol pipes)
   `eghelper-1.0.0-<target>.tar.gz` with `manifest.json` inside.
   `check_helper.py` writes that manifest and compares the archived copy with
   the verified folder (digests, sizes, executable bits, the lowest macOS
