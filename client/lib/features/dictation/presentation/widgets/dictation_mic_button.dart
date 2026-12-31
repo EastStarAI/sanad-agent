@@ -241,6 +241,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       'engine_load_failed' => l10n.dictationEngineLoadFailed,
       'storage_full' => l10n.dictationStorageFull,
       'audio_gap' => l10n.dictationFailedGeneric,
+      'load_timeout' => l10n.dictationFailedGeneric,
       'prepare_unavailable' => l10n.dictationFailedGeneric,
       // Unknown refusals are still a refusal: one localized generic notice, never
       // the raw daemon code. Lifecycle/preparing/ready states stay inline.

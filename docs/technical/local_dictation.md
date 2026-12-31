@@ -75,6 +75,11 @@ dropping silently:
   exists is latched and sent after `dictation_ready` with the queued frames, so
   buffered speech is delivered before the stop; this Client-side hold works with
   every Agent version, including one that ignores `stop` before the session.
+  The held wait is bounded by `DictationCubit.preReadyStopTimeout` (75 s, just
+  past the Agent's 60 s load limit): when it expires before ready, the Client
+  sends `cancel`, closes the session on both sides, returns to idle, and shows a
+  load-timeout cause; a ready arriving in time replaces that timer with the
+  ordinary stop timeout.
 - **Agent pre-session buffer:** `dictation_connection.dart` buffers incoming
   frames before `session.start()` in the same 4 MiB bound. A full buffer keeps
   the buffered take and transcribes it; frames that do not fit are counted as

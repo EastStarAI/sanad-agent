@@ -24,11 +24,13 @@ class DictationCubit extends Cubit<DictationState> {
     String Function()? sessionIdFactory,
     DateTime Function()? now,
     Future<void> Function(Duration)? delay,
+    Duration preReadyStopTimeout = DictationCubit.preReadyStopTimeout,
   })  : _resolver = resolver,
         _capture = capture,
         _sessionIdFactory = sessionIdFactory ?? DictationIdentity.next,
         _now = now ?? DateTime.now,
         _delay = delay ?? _defaultDelay,
+        _preReadyStopTimeout = preReadyStopTimeout,
         super(DictationState(previewPolicy: previewPolicy));
 
   static Future<void> _defaultDelay(Duration duration) =>
@@ -43,6 +45,13 @@ class DictationCubit extends Cubit<DictationState> {
   static const Duration modelProjectionMaxAge = Duration(seconds: 30);
 
   static const Duration _stopTimeout = Duration(seconds: 240);
+
+  /// Bound for a stop held before `dictation_ready`. The Agent's model load
+  /// timeout is 60 s, so 75 s gives it room to answer with its own cause before
+  /// the Client ends the wait.
+  static const Duration preReadyStopTimeout = Duration(seconds: 75);
+
+  final Duration _preReadyStopTimeout;
 
   final DictationResolver _resolver;
   final DictationCapture _capture;
@@ -355,7 +364,20 @@ class DictationCubit extends Cubit<DictationState> {
       // session exists, while the captured audio is already on its way. A
       // failed load ends the wait through its own `dictation_error`.
       _stopLatched = true;
+      _armPreReadyStopTimer();
     }
+  }
+
+  void _armPreReadyStopTimer() {
+    _stopTimer?.cancel();
+    _stopTimer = Timer(_preReadyStopTimeout, () {
+      _logger.warning('dictation stop held before ready timed out');
+      // Close both sides: cancel tells the Agent to abandon the load, and the
+      // reset closes the transport and returns the control to idle with a
+      // visible cause.
+      _transport?.sendCommand('cancel');
+      unawaited(_reset(clearText: false, errorCode: 'load_timeout'));
+    });
   }
 
   void _armStopTimer() {
@@ -644,6 +666,7 @@ class DictationCubit extends Cubit<DictationState> {
             _armStopTimer();
           } else {
             _stopLatched = true;
+            _armPreReadyStopTimer();
           }
         }
       case 'dictation_partial':

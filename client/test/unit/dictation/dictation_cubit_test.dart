@@ -127,6 +127,7 @@ void main() {
     DictationPreviewPolicy policy = DictationPreviewPolicy.live,
     DateTime Function()? clock,
     Completer<void>? gate,
+    Duration preReadyStopTimeout = DictationCubit.preReadyStopTimeout,
   }) {
     return DictationCubit(
       resolver: FakeResolver(transport: transport, failure: failure, gate: gate),
@@ -134,6 +135,7 @@ void main() {
       previewPolicy: policy,
       sessionIdFactory: () => 'session-1',
       now: clock ?? () => now,
+      preReadyStopTimeout: preReadyStopTimeout,
     );
   }
 
@@ -355,6 +357,81 @@ void main() {
       expect(cubit.state.errorCode, 'engine_load_failed');
       expect(capture.stopped, isTrue);
       expect(transport.commands, ['start']);
+    });
+
+    test('a stop held before ready times out when ready never comes', () async {
+      cubit = build(preReadyStopTimeout: const Duration(milliseconds: 40));
+      await cubit.start(device);
+      expect(capture.started, isTrue);
+      capture.controller.add([1, 2, 3, 4]);
+      await pump();
+
+      await cubit.stop();
+      expect(cubit.state.status, DictationStatus.finalizing);
+      expect(transport.commands, contains('start'));
+      expect(transport.commands, isNot(contains('cancel')));
+
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await pump();
+
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.errorCode, 'load_timeout');
+      expect(transport.commands, contains('cancel'));
+      expect(transport.closed, isTrue);
+      expect(capture.stopped, isTrue);
+      expect(DictationCubit.preReadyStopTimeout, const Duration(seconds: 75));
+    });
+
+    test('ready arriving late but in time ends the pre-ready wait and starts the stop timer', () async {
+      cubit = build(preReadyStopTimeout: const Duration(milliseconds: 100));
+      await cubit.start(device);
+      capture.controller.add([1, 2, 3, 4]);
+      await pump();
+
+      await cubit.stop();
+      expect(cubit.state.status, DictationStatus.finalizing);
+
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await pump();
+      expect(cubit.state.status, DictationStatus.finalizing);
+      expect(cubit.state.errorCode, isNull);
+
+      transport.controller.add({
+        'event': 'dictation_ready',
+        'model_id': 'whisper-base-int8',
+        'load_ms': 12,
+      });
+      await pump();
+      expect(transport.commands, contains('stop'));
+      expect(cubit.state.status, DictationStatus.finalizing);
+
+      // The original 100 ms deadline passes; the pre-ready timer must be gone.
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      await pump();
+      expect(cubit.state.status, DictationStatus.finalizing);
+      expect(cubit.state.errorCode, isNull);
+    });
+
+    test('a socket drop while a stop waits for ready ends idle and cancels the pre-ready timer', () async {
+      cubit = build(preReadyStopTimeout: const Duration(milliseconds: 80));
+      await cubit.start(device);
+      capture.controller.add([1, 2, 3, 4]);
+      await pump();
+
+      await cubit.stop();
+      expect(cubit.state.status, DictationStatus.finalizing);
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await transport.controller.close();
+      await pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.errorCode, isNull);
+      expect(transport.closed, isTrue);
+
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await pump();
+      expect(cubit.state.status, DictationStatus.idle);
+      expect(cubit.state.errorCode, isNull);
     });
 
     test('cancel while connecting ends capture and never sends start', () async {
