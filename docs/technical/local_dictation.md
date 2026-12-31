@@ -19,6 +19,12 @@ captures PCM and displays the transcript.
 | Recognition runtime (native, in-process) | `agent/lib/infrastructure/stt/stt_engine.dart` + worker isolate |
 | Model catalog, download, checksum, activation | `agent/lib/infrastructure/stt/stt_catalog.dart`, `stt_model_store.dart` |
 
+The resumable transfer (`Range` resume, retry budget, hash while writing) and the
+free-space guard live in `agent/lib/infrastructure/stt/artifact_transfer.dart`
+and serve dictation and the Egyptian voice package alike; the model store owns
+only what is a dictation model (several artifacts, the shared VAD assets, the
+selection, the resolution).
+
 Two rules hold the boundary:
 
 - The client never imports a recognizer and never depends on a model format. A
