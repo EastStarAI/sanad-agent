@@ -122,7 +122,8 @@ Automated model/policy ownership: `agent/test/core/models/user_attachment_test.d
 | Scenario | Required result |
 |---|---|
 | Live completion timing | Durable final guarded result exists before the byte-free descriptor is published; no first-fetch 404 race. |
-| Default expansion | Standalone image and containing tool group open by default; manual collapse survives rebuilds, ordinary tools remain unchanged. |
+| Default expansion | Standalone image opens by default; manual collapse survives rebuilds, ordinary tools remain unchanged, and a containing tool group with viewed pictures never opens by itself and stays as the user left it. |
+| Group thumbnails | Under every media-bearing group row, closed or open, each viewed picture shows one 72 pt cover thumbnail in order, wrapping to fill the line; a tap opens the viewer at that picture; a running view shows an empty 72 tile with the loading ring replaced by the picture; a failed or unavailable view has no tile and keeps its error inside the group; a single viewed picture without a group is unchanged. |
 | Concurrent hosted frames | In-order wire frames stay ordered through asynchronous processing; delayed start cannot be overtaken by chunk/complete. |
 | Live/history tool result | Title is `View Image`; thumbnail appears directly below it. |
 | Near/far viewport | Hydration starts only near viewport and cancels on disposal/switch. |

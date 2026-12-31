@@ -4,6 +4,9 @@ import '../../../core/provider_runtime/credential_redirect_client.dart';
 import 'web_search_provider.dart';
 
 class SerperProvider implements WebSearchProvider {
+  static const _host = 'google.serper.dev';
+  static const baseUrl = 'https://$_host';
+
   final http.Client _client;
   final String? _apiKey;
 
@@ -14,8 +17,8 @@ class SerperProvider implements WebSearchProvider {
   bool get isConfigured => _apiKey != null && _apiKey.isNotEmpty;
 
   SerperProvider({required http.Client client, String? apiKey})
-    // The X-API-KEY header must never follow a redirect off serper.dev.
-    : _client = CredentialRedirectClient.wrap(client),
+    // Approval covers the fixed search address, not a redirected address.
+    : _client = CredentialRedirectClient.wrap(client, followRedirects: false),
       _apiKey = apiKey;
 
   @override
@@ -38,7 +41,7 @@ class SerperProvider implements WebSearchProvider {
     }
 
     final response = await _client.post(
-      Uri.https('google.serper.dev', '/search'),
+      Uri.https(_host, '/search'),
       headers: {'X-API-KEY': _apiKey!, 'Content-Type': 'application/json'},
       body: jsonEncode({'q': finalQuery, 'num': maxResults}),
     );

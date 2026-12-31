@@ -893,7 +893,7 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebSearchService>(
     () => WebSearchService(
-      serperApiKeyResolver: () => getIt<SerperSearchKey>().resolve().key,
+      serperKeyResolver: () => getIt<SerperSearchKey>().resolve(),
       preferredProviderResolver: () => getIt<Config>().webSearchProvider,
     ),
   );

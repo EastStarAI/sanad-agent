@@ -1,17 +1,43 @@
 import 'dart:convert';
 
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 
 import '../web_search/web_fetch_service.dart';
 import '../web_search/web_search_service.dart';
 
+/// The sensitive approval spec used only for a paid search route.
+///
+/// The advertised `web_search` spec keeps its existing `web` class; this copy
+/// exists so the shared permission path asks before a paid request is sent.
+const LocalToolSpec _webSearchApprovalSpec = LocalToolSpec(
+  name: 'web_search',
+  displayName: 'Web Search',
+  description: 'Search the web through a paid provider.',
+  inputSchema: {'type': 'object', 'additionalProperties': true},
+  source: {'type': 'builtin_local', 'id': 'sanad-agent.web'},
+  category: 'web',
+  workspaceRequired: false,
+  approval: {
+    'mode': 'ask',
+    'sensitive': true,
+    'scope': 'once',
+    'permission_class': 'web',
+  },
+  execution: {'target': 'local_runtime', 'timeout_ms': 30000},
+  serverName: 'web',
+);
+
 /// Web tool builders for `LocalRuntimeCatalog`: `web_search` and `web_fetch`.
 ///
 /// Each builder receives the live service for the turn; the catalog still owns
 /// per-turn assembly and never lets these functions become a second registry.
-BaseTool buildWebSearchTool({required WebSearchService webSearchService}) {
+BaseTool buildWebSearchTool({
+  required WebSearchService webSearchService,
+  required PermissionManager permissionManager,
+}) {
   return CallbackTool(
     toolSpec: const LocalToolSpec(
       name: 'web_search',
@@ -56,10 +82,43 @@ BaseTool buildWebSearchTool({required WebSearchService webSearchService}) {
         allowedDomains = domainsRaw.map((d) => d.toString()).toList();
       }
 
+      final route = webSearchService.resolveRoute();
+      if (route.isPaid) {
+        // The nonsecret route identity binds the answer to this provider and
+        // key source in both the grant key and the replay arguments.
+        await permissionManager.ensureAuthorized(
+          tool: _webSearchApprovalSpec,
+          arguments: {...args, 'provider_identity': route.identity},
+          context: context ?? ToolContext(sessionId: 'web-search-session'),
+          approvalKeyOverride: 'web_search::${route.identity}',
+          permissionDisplayArguments: {
+            'query': query,
+            'allowed_domains': ?allowedDomains,
+            'limit': ?limit,
+            'provider': route.providerName,
+            'place': route.place,
+          },
+        );
+        final current = webSearchService.resolveRoute();
+        if (!current.sameRoute(route)) {
+          throw const ToolPermissionDeniedException(
+            'The search provider changed after approval; no search request '
+            'was sent.',
+          );
+        }
+        return webSearchService.search(
+          query,
+          allowedDomains: allowedDomains,
+          limit: limit,
+          route: current,
+        );
+      }
+
       return webSearchService.search(
         query,
         allowedDomains: allowedDomains,
         limit: limit,
+        route: route,
       );
     },
   );
