@@ -10,9 +10,13 @@
 // `provider_command_handler_projection_test.dart`.
 
 import 'package:get_it/get_it.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/provider_instance_update_command.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:test/test.dart';
 
@@ -35,6 +39,21 @@ class _CountingDictation implements DictationService {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FailingMetadataService extends ProviderInstanceService {
+  _FailingMetadataService(super.repo);
+
+  @override
+  ProviderInstance updateMetadata(
+    String id, {
+    String? baseUrl,
+    String? defaultModel,
+    String? protocol,
+    int? requestsPerMinute,
+    bool? allowAutoFailover,
+    DateTime? now,
+  }) => throw StateError('metadata storage failed');
 }
 
 void main() {
@@ -460,6 +479,162 @@ void main() {
       expect(saved['event'], CanonicalEventTypes.providerInstanceUpdated);
       expect(updated['base_url'], 'https://new.example.invalid/v1');
       expect(h.secrets.summary(custom.id).configured, isFalse);
+    });
+
+    test('templates announce combined address and credential updates', () async {
+      final envelope = await h.templates(body: {'request_id': 'req-cap'});
+      final templates = h.payloadOf(envelope)['templates'] as List;
+
+      expect(templates, isNotEmpty);
+      for (final template in templates) {
+        expect(
+          (template as Map)['supports_combined_address_credential_update'],
+          isTrue,
+        );
+      }
+    });
+
+    test('an invalid base URL refuses address and credential writes', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final before = h.repo.findById(instance.id)!;
+
+      for (final body in [
+        {
+          'base_url': 'not a url',
+          'api_key': 'sk-must-not-stick-0004',
+        },
+        {
+          'base_url': 'ftp://gateway.example.invalid/v1',
+          'credential_action': CredentialAction.remove,
+        },
+      ]) {
+        await expectLater(
+          h.instanceUpdate({
+            'request_id': 'req-invalid-url',
+            'provider_instance_id': instance.id,
+            ...body,
+          }),
+          throwsA(anything),
+        );
+        final after = h.repo.findById(instance.id)!;
+        expect(after.baseUrl, before.baseUrl, reason: '$body');
+        expect(after.configRevision, before.configRevision, reason: '$body');
+        expect(
+          after.credentialRevision,
+          before.credentialRevision,
+          reason: '$body',
+        );
+        expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey, reason: '$body');
+      }
+    });
+
+    test('a duplicate rename refuses address and credential writes', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      h.createInstance(displayName: 'Taken');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final before = h.repo.findById(instance.id)!;
+
+      await expectLater(
+        h.instanceUpdate({
+          'request_id': 'req-duplicate',
+          'provider_instance_id': instance.id,
+          'display_name': 'Taken',
+          'base_url': 'https://gateway.example.invalid/v1',
+          'api_key': 'sk-must-not-stick-0005',
+        }),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      final after = h.repo.findById(instance.id)!;
+      expect(after.displayName, before.displayName);
+      expect(after.baseUrl, before.baseUrl);
+      expect(after.configRevision, before.configRevision);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
+    });
+
+    test('a non-chat default model refuses address and credential writes', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      h.repo.upsertModelCache(
+        instanceId: instance.id,
+        cacheKey: 'models',
+        models: const [
+          {'value': 'embed-model', 'type': 'embedding'},
+        ],
+        fetchedAt: DateTime.utc(2026, 1, 2, 3, 4, 5),
+        source: 'live',
+        configRevision: instance.configRevision,
+        credentialRevision: instance.credentialRevision,
+      );
+      final before = h.repo.findById(instance.id)!;
+
+      await expectLater(
+        h.instanceUpdate({
+          'request_id': 'req-nonchat',
+          'provider_instance_id': instance.id,
+          'base_url': 'https://gateway.example.invalid/v1',
+          'default_model': 'embed-model',
+          'api_key': 'sk-must-not-stick-0006',
+        }),
+        throwsA(anything),
+      );
+
+      final after = h.repo.findById(instance.id)!;
+      expect(after.baseUrl, before.baseUrl);
+      expect(after.defaultModel, before.defaultModel);
+      expect(after.configRevision, before.configRevision);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
+    });
+
+    test('a metadata storage failure rolls back the credential write', () async {
+      final instance = h.createInstance(displayName: 'Address');
+      await h.credentials.applyApiKeyEdit(
+        instance.id,
+        action: CredentialAction.replace,
+        newApiKey: harnessApiKey,
+      );
+      final before = h.repo.findById(instance.id)!;
+      final command = ProviderInstanceUpdateCommand(
+        instanceService: _FailingMetadataService(h.repo),
+        credentialService: h.credentials,
+        bridge: SanadProtocolBridge(),
+        projectInstance: (instance, {withCredential = false}) => {},
+        invalidateRuntimeCache: () {},
+      );
+
+      await expectLater(
+        command.buildEnvelope(
+          h.event(CanonicalEventTypes.providerInstanceUpdate, {
+            'request_id': 'req-rollback',
+            'provider_instance_id': instance.id,
+            'base_url': 'https://gateway.example.invalid/v1',
+            'api_key': 'sk-must-not-stick-0007',
+          }),
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      final after = h.repo.findById(instance.id)!;
+      expect(after.baseUrl, before.baseUrl);
+      expect(after.configRevision, before.configRevision);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(after.status, before.status);
+      expect(h.secrets.read(instance.id)!.apiKey, harnessApiKey);
     });
 
     test('a same-origin path change keeps the stored key', () async {

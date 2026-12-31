@@ -3,6 +3,7 @@ import 'provider_abilities.dart';
 import 'provider_capability_settings_repository.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
+import 'provider_protocol_constants.dart';
 
 /// The effective per-ability state of one instance: the template's declaration
 /// with the persisted user choice overlaid. An absent row means enabled.
@@ -282,6 +283,14 @@ class ProviderAbilityService {
       throw const ProviderAbilityException(
         code: 'invalid_replacement',
         message: 'The replacement must be an existing chat-enabled instance.',
+      );
+    }
+    if (replacement.status != InstanceStatus.ready) {
+      throw const ProviderAbilityException(
+        code: 'replacement_not_ready',
+        message:
+            'The replacement provider is not connected. Connect it before '
+            'making it the chat provider.',
       );
     }
     return replacement;

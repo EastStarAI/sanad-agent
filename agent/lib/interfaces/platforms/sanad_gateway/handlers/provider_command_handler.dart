@@ -171,7 +171,17 @@ class ProviderCommandHandler {
     CanonicalEvent event,
   ) async {
     final requestId = event.payload['request_id'] as String?;
-    final templates = _catalog.catalogMaps();
+    // Positive capability announcement: this build can change an address and
+    // its credential together in one `provider.instance.update`. An older
+    // Agent never sends the flag, so the Client fails closed and offers no
+    // origin-mutating edit against it.
+    final templates = [
+      for (final template in _catalog.catalogMaps())
+        {
+          ...template,
+          'supports_combined_address_credential_update': true,
+        },
+    ];
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
         type: CanonicalEventTypes.providerTemplatesResult,

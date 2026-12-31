@@ -152,6 +152,31 @@ void main() {
       }
     });
 
+    test('a disconnected replacement is refused and keeps the old default', () {
+      final primary = _createOpencodeGo(repo, instances, 'Primary', makeDefault: true);
+      final replacement = _createOpencodeGo(repo, instances, 'Replacement', ready: false);
+      expect(replacement.status, InstanceStatus.draft);
+
+      expect(
+        () => abilities.setAbilityEnabled(
+          instance: repo.findById(primary.id)!,
+          ability: ProviderAbility.chat,
+          enabled: false,
+          replacementInstanceId: replacement.id,
+        ),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'replacement_not_ready',
+          ),
+        ),
+      );
+      expect(abilities.chatEnabled(primary.id), isTrue);
+      expect(repo.findDefault()?.id, primary.id);
+      expect(repo.findById(replacement.id)!.isDefault, isFalse);
+    });
+
     test('turning chat back on removes the opt-out row', () {
       final instance = _createOpencodeGo(repo, instances, 'Go', makeDefault: true);
       abilities.setAbilityEnabled(

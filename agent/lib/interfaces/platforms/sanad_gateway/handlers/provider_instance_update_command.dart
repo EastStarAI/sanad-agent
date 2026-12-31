@@ -49,14 +49,50 @@ class ProviderInstanceUpdateCommand {
       throw StateError('Instance not found: $instanceId');
     }
 
-    if (baseUrl != null) {
-      final originChanged = _originChanged(current.baseUrl, baseUrl);
+    // Validate the whole command before anything is written: credential
+    // action shape, base URL parse, rename uniqueness, and metadata rules.
+    // A failure here leaves address, key, and revisions exactly as they were.
+    if (credentialAction != null &&
+        credentialAction != CredentialAction.keep &&
+        credentialAction != CredentialAction.replace &&
+        credentialAction != CredentialAction.remove) {
+      throw ArgumentError('Unknown credential action: $credentialAction');
+    }
+    final replacesKey =
+        credentialAction == CredentialAction.replace ||
+        (apiKey != null && apiKey.isNotEmpty);
+    if (credentialAction == CredentialAction.replace &&
+        (apiKey == null || apiKey.isEmpty)) {
+      throw ArgumentError('replace requires a non-empty API key.');
+    }
+    final removesKey = credentialAction == CredentialAction.remove;
+    final newBaseUri = baseUrl == null
+        ? null
+        : ProviderEndpointResolver.parseHttpBaseUrl(baseUrl);
+    final trimmedName = displayName?.trim();
+    final renames =
+        trimmedName != null &&
+        trimmedName.isNotEmpty &&
+        trimmedName != current.displayName;
+    if (renames &&
+        instanceService.isDisplayNameTaken(
+          trimmedName,
+          excludeId: instanceId,
+        )) {
+      throw ArgumentError('Display name "$trimmedName" is already in use.');
+    }
+    instanceService.validateMetadataEdit(
+      instanceId,
+      baseUrl: baseUrl,
+      defaultModel: defaultModel,
+      protocol: protocol,
+    );
+
+    if (newBaseUri != null) {
+      final originChanged =
+          _originOfUri(newBaseUri) != _originOf(current.baseUrl);
       final hasStoredCredential =
           credentialService.summary(instanceId).configured;
-      final replacesKey =
-          credentialAction == CredentialAction.replace ||
-          (apiKey != null && apiKey.isNotEmpty);
-      final removesKey = credentialAction == CredentialAction.remove;
       if (originChanged && hasStoredCredential && !replacesKey && !removesKey) {
         return bridge.buildAgentEventEnvelope(
           CanonicalEvent(
@@ -71,6 +107,16 @@ class ProviderInstanceUpdateCommand {
           ),
         );
       }
+    }
+
+    // Write address and credential as one step: snapshot first, and any
+    // storage failure below restores the exact pre-command instance row and
+    // secret before the error propagates.
+    final instanceSnapshot = current;
+    final secretSnapshot = credentialService.secretSnapshot(instanceId);
+    final requestsPerMinute = event.payload['requests_per_minute'] as int?;
+    final allowAutoFailover = event.payload['allow_auto_failover'] as bool?;
+    try {
       if (replacesKey) {
         await credentialService.applyApiKeyEdit(
           instanceId,
@@ -83,48 +129,40 @@ class ProviderInstanceUpdateCommand {
           action: CredentialAction.remove,
         );
       }
-    } else if (credentialAction == CredentialAction.replace ||
-        (apiKey != null && apiKey.isNotEmpty)) {
-      await credentialService.applyApiKeyEdit(
-        instanceId,
-        action: CredentialAction.replace,
-        newApiKey: apiKey,
-      );
-    } else if (credentialAction == CredentialAction.remove) {
-      await credentialService.applyApiKeyEdit(
-        instanceId,
-        action: CredentialAction.remove,
-      );
-    }
 
-    if (displayName != null &&
-        displayName.trim().isNotEmpty &&
-        displayName != current.displayName) {
-      current = instanceService.rename(instanceId, displayName);
-    }
+      if (renames) {
+        current = instanceService.rename(instanceId, trimmedName);
+      }
 
-    if (baseUrl != null || defaultModel != null || protocol != null) {
-      current = instanceService.updateMetadata(
-        instanceId,
-        baseUrl: baseUrl,
-        defaultModel: defaultModel,
-        protocol: protocol,
-      );
-      final cred = credentialService.summary(instanceId);
-      instanceService.reconcileStatus(
-        instanceId,
-        credentialConfigured: cred.configured,
-      );
-      current = instanceService.findById(instanceId)!;
-    }
-    final requestsPerMinute = event.payload['requests_per_minute'] as int?;
-    final allowAutoFailover = event.payload['allow_auto_failover'] as bool?;
-    if (requestsPerMinute != null || allowAutoFailover != null) {
-      current = instanceService.updateMetadata(
-        instanceId,
-        requestsPerMinute: requestsPerMinute,
-        allowAutoFailover: allowAutoFailover,
-      );
+      if (baseUrl != null || defaultModel != null || protocol != null) {
+        current = instanceService.updateMetadata(
+          instanceId,
+          baseUrl: baseUrl,
+          defaultModel: defaultModel,
+          protocol: protocol,
+        );
+        final cred = credentialService.summary(instanceId);
+        instanceService.reconcileStatus(
+          instanceId,
+          credentialConfigured: cred.configured,
+        );
+        current = instanceService.findById(instanceId)!;
+      }
+      if (requestsPerMinute != null || allowAutoFailover != null) {
+        current = instanceService.updateMetadata(
+          instanceId,
+          requestsPerMinute: requestsPerMinute,
+          allowAutoFailover: allowAutoFailover,
+        );
+      }
+    } catch (_) {
+      try {
+        await credentialService.restoreSecret(instanceId, secretSnapshot);
+      } catch (_) {}
+      try {
+        instanceService.restoreInstance(instanceSnapshot);
+      } catch (_) {}
+      rethrow;
     }
 
     invalidateRuntimeCache();
@@ -140,20 +178,15 @@ class ProviderInstanceUpdateCommand {
     );
   }
 
-  bool _originChanged(String? oldBaseUrl, String? newBaseUrl) {
-    final newOrigin = _originOf(newBaseUrl);
-    // An unparsable URL is rejected by updateMetadata before any write.
-    if (newOrigin == null) return false;
-    return newOrigin != _originOf(oldBaseUrl);
-  }
+  String _originOfUri(Uri uri) =>
+      '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}:${uri.port}';
 
   String? _originOf(String? baseUrl) {
     if (baseUrl == null) return null;
     final trimmed = baseUrl.trim();
     if (trimmed.isEmpty) return null;
     try {
-      final uri = ProviderEndpointResolver.parseHttpBaseUrl(trimmed);
-      return '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}:${uri.port}';
+      return _originOfUri(ProviderEndpointResolver.parseHttpBaseUrl(trimmed));
     } catch (_) {
       return null;
     }
