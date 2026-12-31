@@ -29,6 +29,42 @@ void main() {
       expectUtcWireInstant(canonical.payload['timestamp']);
     });
 
+    test('final_answer prefers the stored completed_at over ingress received_at', () {
+      final canonical = AgentToCanonical.translate(
+        GatewayResponse(
+          sessionId: 'session-1',
+          message: Message(
+            role: MessageRole.assistant,
+            content: 'Done',
+            metadata: const {
+              'received_at': '2026-12-31T16:23:59.000Z',
+              'completed_at': '2026-12-31T16:24:00.000Z',
+            },
+          ),
+          isComplete: true,
+        ),
+      );
+
+      expect(canonical.payload['timestamp'], '2026-12-31T16:24:00.000Z');
+    });
+
+    test('final_answer never publishes an ingress received_at as its time', () {
+      final canonical = AgentToCanonical.translate(
+        GatewayResponse(
+          sessionId: 'session-1',
+          message: Message(
+            role: MessageRole.assistant,
+            content: 'Done',
+            metadata: const {'received_at': '2026-12-31T16:23:59.000Z'},
+          ),
+          isComplete: true,
+        ),
+      );
+
+      expect(canonical.payload['timestamp'], isNot('2026-12-31T16:23:59.000Z'));
+      expectUtcWireInstant(canonical.payload['timestamp']);
+    });
+
     test('session_created fallback timestamps are UTC with Z', () {
       final canonical = AgentToCanonical.translate(
         GatewayResponse(

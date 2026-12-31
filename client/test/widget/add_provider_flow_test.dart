@@ -16,6 +16,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -1443,7 +1444,7 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('light theme search field uses the scheme surface role', (tester) async {
+  testWidgets('light theme search field uses the faint inner layer', (tester) async {
     final fake = _AddFakeClient();
     await _openSheet(tester, fake: fake, theme: AppThemes.light);
     final container = tester.widget<Container>(
@@ -1455,7 +1456,15 @@ void main() {
           .first,
     );
     final decoration = container.decoration! as BoxDecoration;
-    expect(decoration.color, AppThemes.light.colorScheme.surfaceContainer);
+    // Inside the glass sheet the field carries only the inner wash.
+    expect(
+      decoration.color,
+      AppThemes.light.colorScheme.surfaceContainerLowest.withValues(alpha: AppGlass.innerAlpha),
+    );
+    expect(
+      (decoration.border! as Border).top.color,
+      AppThemes.light.colorScheme.onSurface.withValues(alpha: AppGlass.innerBorderAlpha),
+    );
     await _tap(tester, find.byKey(const Key('add_provider_close')));
   });
 
@@ -2156,6 +2165,12 @@ void main() {
       final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
       await pumpGate(tester, fake, onReady: (_) {}, onSkip: () {});
       expect(find.byType(AddProviderFlow), findsOneWidget);
+      final search = find.byKey(const Key('add_provider_search_field'));
+      final hostTheme = Theme.of(tester.element(search));
+      final container = tester.widget<Container>(find.ancestor(of: search, matching: find.byType(Container)).first);
+      final decoration = container.decoration! as BoxDecoration;
+      expect(decoration.color, hostTheme.colorScheme.surfaceContainer);
+      expect((decoration.border! as Border).top.color, hostTheme.colorScheme.outline);
       expect(find.text('Provider setup required'), findsOneWidget);
       expect(find.text('Add provider'), findsNothing);
       expect(find.byKey(const Key('provider_setup_gate_close')), findsOneWidget);

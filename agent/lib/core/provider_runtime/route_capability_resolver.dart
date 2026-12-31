@@ -5,10 +5,45 @@ import '../models/modality_declaration.dart';
 import '../provider_thinking/native_thinking_directive.dart';
 import '../provider_thinking/thinking_control_models.dart';
 import '../provider_thinking/thinking_selection_resolver.dart';
+import 'provider_abilities.dart';
 import 'provider_instance_repository.dart';
 import 'provider_model_id.dart';
 
 enum RouteImageSupport { supported, unsupported, unknown }
+
+/// One input kind's answer for one route and model (Plan 746e). Only
+/// [knownTrue] may authorize sending that kind; [unknown] is never support.
+enum InputKindSupport { knownTrue, knownFalse, unknown }
+
+/// What one route's model accepts as input (Plan 746e), each kind known-true,
+/// known-false or unknown. Owned only by [RouteCapabilityResolver].
+class ModelInputKinds {
+  final InputKindSupport image;
+  final InputKindSupport pdf;
+  final InputKindSupport audio;
+  final InputKindSupport video;
+
+  const ModelInputKinds({
+    this.image = InputKindSupport.unknown,
+    this.pdf = InputKindSupport.unknown,
+    this.audio = InputKindSupport.unknown,
+    this.video = InputKindSupport.unknown,
+  });
+
+  /// Every kind unestablished.
+  static const unknown = ModelInputKinds();
+
+  InputKindSupport of(ProviderInputKind kind) => switch (kind) {
+    ProviderInputKind.image => image,
+    ProviderInputKind.pdf => pdf,
+    ProviderInputKind.audio => audio,
+    ProviderInputKind.video => video,
+  };
+
+  /// Whether the model's own declaration may authorize sending [kind].
+  bool authorizes(ProviderInputKind kind) =>
+      of(kind) == InputKindSupport.knownTrue;
+}
 
 /// Identifiable local image capability rejection thrown before lossy dispatch
 /// when image input is unsupported or unknown for the active model route.
@@ -62,26 +97,36 @@ final class RouteCapabilityProfile {
       this.modelId.trim() == modelId.trim();
 }
 
-/// Resolves exact-route capabilities following the 4-tier product precedence:
-/// 1. Explicit config override (highest precedence)
-/// 2. Recognized endpoint per-model modality metadata
-/// 3. Trusted exact intrinsic model catalog evidence, independent of the route
-/// 4. Fail-closed unknown when no model evidence is established
+/// Resolves exact-route capabilities.
+///
+/// Input kinds (image, pdf, audio, video) resolve per kind in tiers:
+/// 1. Explicit config override (`model_capabilities`, exact model id)
+/// 2. Curated declaration (exact model id; Sanad ships none yet)
+/// 3. Recognized endpoint per-model modality metadata for this route
+/// 4. Intrinsic model catalog evidence (models.dev / account catalog
+///    `modalities.input`), by model identity only
+/// 5. Fail-closed unknown when no evidence is established
+///
+/// Never a model name, never the template or instance UUID. Image keeps the
+/// pre-746e answers exactly. Thinking resolution is unchanged.
 class RouteCapabilityResolver {
   final ProviderInstanceRepository? _instances;
   final Config? _config;
   final ModelsDevService? _modelsDevService;
   final ThinkingSelectionResolver? _thinkingResolver;
+  final Map<String, ModelInputKinds> _curatedDeclarations;
 
   const RouteCapabilityResolver({
     ProviderInstanceRepository? instances,
     Config? config,
     ModelsDevService? modelsDevService,
     ThinkingSelectionResolver? thinkingResolver,
+    Map<String, ModelInputKinds> curatedDeclarations = const {},
   }) : _instances = instances,
        _config = config,
        _modelsDevService = modelsDevService,
-       _thinkingResolver = thinkingResolver;
+       _thinkingResolver = thinkingResolver,
+       _curatedDeclarations = curatedDeclarations;
 
   /// Parses recognized image support declarations from raw endpoint model metadata.
   /// Returns `true` if declared supported, `false` if declared unsupported/text-only,
@@ -171,6 +216,149 @@ class RouteCapabilityResolver {
     return null;
   }
 
+  /// Image keeps its legacy grammar. Other kinds require explicit input
+  /// modalities, not generic capabilities or an undirected descriptor.
+  static InputKindSupport _parseDeclaredInputKindSupport(
+    Map<String, Object?> metadata,
+    ProviderInputKind kind,
+  ) {
+    if (kind == ProviderInputKind.image) {
+      return _kindSupportOf(parseDeclaredImageSupport(metadata));
+    }
+    final input = declaredInputKindSupport(metadata['input_modalities'], kind);
+    if (input != null) return _kindSupportOf(input);
+
+    final modalities = metadata['modalities'];
+    final declared = declaredInputKindSupport(
+      modalities is Map ? modalities['input'] : modalities,
+      kind,
+    );
+    if (declared != null) return _kindSupportOf(declared);
+
+    final architecture = metadata['architecture'];
+    final modality = architecture is Map ? architecture['modality'] : null;
+    if (modality is String) {
+      final arrow = modality.indexOf('->');
+      if (arrow >= 0) {
+        return _kindSupportOf(
+          declaredInputKindSupport(
+            modality.substring(0, arrow).split('+'),
+            kind,
+          ),
+        );
+      }
+    }
+
+    return InputKindSupport.unknown;
+  }
+
+  /// Resolves the input kinds of one route and model (Plan 746e).
+  ///
+  /// Per kind the first tier with evidence answers: explicit override, curated
+  /// declaration, endpoint metadata, then models.dev / account catalog
+  /// `modalities.input`; otherwise unknown. Nothing is read from the model
+  /// name, the template or the instance UUID.
+  ModelInputKinds resolveInputKindsSync({
+    required String providerInstanceId,
+    required String modelId,
+  }) {
+    final override = _config?.modelAwarePolicy.capabilityOverrideFor(modelId);
+    final curated = _curatedDeclarations[modelId];
+    Map<String, Object?>? loadedMetadata;
+    var metadataLoaded = false;
+    Map<String, Object?>? metadata() {
+      if (!metadataLoaded) {
+        metadataLoaded = true;
+        loadedMetadata = _lookupCachedModelOption(
+          providerInstanceId,
+          modelId,
+        )?.modelMetadata;
+      }
+      return loadedMetadata;
+    }
+
+    InputKindSupport resolve(ProviderInputKind kind) => _resolveKind(
+      kind,
+      modelId: modelId,
+      override: override,
+      curated: curated,
+      metadata: metadata,
+    ).support;
+
+    return ModelInputKinds(
+      image: resolve(ProviderInputKind.image),
+      pdf: resolve(ProviderInputKind.pdf),
+      audio: resolve(ProviderInputKind.audio),
+      video: resolve(ProviderInputKind.video),
+    );
+  }
+
+  ({InputKindSupport support, String source}) _resolveKind(
+    ProviderInputKind kind, {
+    required String modelId,
+    required ModelCapabilityOverride? override,
+    required ModelInputKinds? curated,
+    required Map<String, Object?>? Function() metadata,
+  }) {
+    final overridden = _overrideKindSupport(override, kind);
+    if (overridden != null) return (support: overridden, source: 'override');
+
+    final curatedState = curated?.of(kind);
+    if (curatedState != null && curatedState != InputKindSupport.unknown) {
+      return (support: curatedState, source: 'curated');
+    }
+
+    final rawMetadata = metadata();
+    if (rawMetadata != null) {
+      final declared = _parseDeclaredInputKindSupport(rawMetadata, kind);
+      if (declared != InputKindSupport.unknown) {
+        return (support: declared, source: 'endpoint_metadata');
+      }
+    }
+
+    // Intrinsic model knowledge resolved purely by model identity across catalog
+    // namespaces. Provider instance UUID, template and endpoint never select or
+    // hint intrinsic metadata.
+    final catalog = _modelsDevService?.supportsInputKindSync(modelId, kind);
+    if (catalog != null) {
+      return (
+        support: catalog
+            ? InputKindSupport.knownTrue
+            : InputKindSupport.knownFalse,
+        source: 'catalog',
+      );
+    }
+    return (support: InputKindSupport.unknown, source: 'unknown');
+  }
+
+  static InputKindSupport? _overrideKindSupport(
+    ModelCapabilityOverride? override,
+    ProviderInputKind kind,
+  ) {
+    if (override == null) return null;
+    final declared = switch (kind) {
+      ProviderInputKind.image => override.supportsImageInput,
+      ProviderInputKind.pdf => override.supportsPdfInput,
+      ProviderInputKind.audio => override.supportsAudioInput,
+      ProviderInputKind.video => override.supportsVideoInput,
+    };
+    if (declared == null) return null;
+    return declared ? InputKindSupport.knownTrue : InputKindSupport.knownFalse;
+  }
+
+  static InputKindSupport _kindSupportOf(bool? value) => switch (value) {
+    true => InputKindSupport.knownTrue,
+    false => InputKindSupport.knownFalse,
+    null => InputKindSupport.unknown,
+  };
+
+  static RouteImageSupport _routeImageSupportOf(InputKindSupport support) =>
+      switch (support) {
+        InputKindSupport.knownTrue => RouteImageSupport.supported,
+        InputKindSupport.knownFalse => RouteImageSupport.unsupported,
+        InputKindSupport.unknown => RouteImageSupport.unknown,
+      };
+
   /// Authoritatively and synchronously resolves capabilities from memory cache and overrides.
   RouteCapabilityProfile resolveSync({
     required String providerInstanceId,
@@ -178,47 +366,17 @@ class RouteCapabilityResolver {
     String? thinkingMode,
     String? baseUrl,
   }) {
-    // 1. Explicit override
     final override = _config?.modelAwarePolicy.capabilityOverrideFor(modelId);
-    RouteImageSupport imageSupport = RouteImageSupport.unknown;
-    String evidenceSource = 'unknown';
-
-    if (override?.supportsImageInput != null) {
-      imageSupport = override!.supportsImageInput!
-          ? RouteImageSupport.supported
-          : RouteImageSupport.unsupported;
-      evidenceSource = 'override';
-    } else {
-      // 2. Recognized actual-endpoint per-model metadata
-      final cachedOption = _lookupCachedModelOption(
-        providerInstanceId,
-        modelId,
-      );
-      final declared = cachedOption != null
-          ? parseDeclaredImageSupport(cachedOption.modelMetadata)
-          : null;
-
-      if (declared != null) {
-        imageSupport = declared
-            ? RouteImageSupport.supported
-            : RouteImageSupport.unsupported;
-        evidenceSource = 'endpoint_metadata';
-      } else {
-        // 3. Trusted catalog mapping (models.dev)
-        // Intrinsic model knowledge resolved purely by model identity across catalog namespaces.
-        // Provider instance UUID, template, and endpoint must not select or hint intrinsic metadata.
-        final syncSupported = _modelsDevService?.supportsImageInputSync(
-          modelId,
-        );
-        if (syncSupported != null) {
-          imageSupport = syncSupported
-              ? RouteImageSupport.supported
-              : RouteImageSupport.unsupported;
-          evidenceSource = 'catalog';
-        }
-      }
-      // 4. Custom routes without declared metadata or catalog match remain unknown (no name guessing)
-    }
+    final image = _resolveKind(
+      ProviderInputKind.image,
+      modelId: modelId,
+      override: override,
+      curated: _curatedDeclarations[modelId],
+      metadata: () =>
+          _lookupCachedModelOption(providerInstanceId, modelId)?.modelMetadata,
+    );
+    final imageSupport = _routeImageSupportOf(image.support);
+    final evidenceSource = image.source;
 
     // Thinking capability resolution
     ThinkingControlDescriptor? thinkingDescriptor;
@@ -328,3 +486,9 @@ class RouteCapabilityResolver {
     return null;
   }
 }
+
+/// The badge and send path share this predicate (Plan 746 D12).
+/// shortcut: no adapter sends PDF today; 746f must check known-true model PDF
+/// support and match the adapted wire and proven normalized destination here.
+bool canSendPdf(ModelInputKinds model, String wire, String destination) =>
+    false;

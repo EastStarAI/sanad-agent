@@ -2,13 +2,16 @@
 /// `models.dev` catalog.
 ///
 /// A declaration is evidence only in its own modality form: a modality list
-/// establishes image input when it contains `image` or a MIME subtype such as
-/// `image/jpeg` (case-insensitively), and establishes a positive text-only
-/// declaration when every entry is a non-image modality. A malformed list, or
-/// one carrying a wildcard that names no modality (`*`, `*/*`), establishes
-/// neither state. Nothing here is inferred from a model name, and no coercion
-/// can establish support.
+/// establishes a kind when it contains that modality or one of its MIME
+/// subtypes (case-insensitively) — `image`/`image/<subtype>`, `pdf` or
+/// `application/pdf`, `audio`/`audio/<subtype>`, `video`/`video/<subtype>` —
+/// and establishes a positive text-only declaration when every entry names a
+/// non-matching modality. A malformed list, or one carrying a wildcard that
+/// names no modality (`*`, `*/*`), establishes neither state. Nothing here is
+/// inferred from a model name, and no coercion can establish support.
 library;
+
+import '../provider_runtime/provider_abilities.dart';
 
 /// Wildcards that claim "any modality" without naming one. They stay
 /// unestablished rather than becoming a positive text-only declaration.
@@ -42,18 +45,35 @@ bool declaresImageModality(String token) {
 bool declaresVisionOrImageModality(String token) =>
     token.trim().toLowerCase() == 'vision' || declaresImageModality(token);
 
+/// Whether [token] declares input of [kind]: the bare modality or a MIME type
+/// that names exactly that kind.
+bool declaresModality(String token, ProviderInputKind kind) {
+  final normalized = token.trim().toLowerCase();
+  switch (kind) {
+    case ProviderInputKind.image:
+      return declaresImageModality(normalized);
+    case ProviderInputKind.pdf:
+      return normalized == 'pdf' || normalized == 'application/pdf';
+    case ProviderInputKind.audio:
+      return normalized == 'audio' || normalized.startsWith('audio/');
+    case ProviderInputKind.video:
+      return normalized == 'video' || normalized.startsWith('video/');
+  }
+}
+
+/// True for a match; false for a complete list without one; null for missing,
+/// malformed or wildcard evidence with no match.
+bool? declaredInputKindSupport(Object? raw, ProviderInputKind kind) {
+  final tokens = declaredModalityTokens(raw);
+  if (tokens == null) return null;
+  if (tokens.any((token) => declaresModality(token, kind))) return true;
+  return tokens.any(_wildcardModalities.contains) ? null : false;
+}
+
 /// Tri-state image-input evidence from a raw declared modality list.
 ///
 /// `true` when an entry declares image input, `false` when the list positively
 /// declares modalities without one, and `null` when the declaration is
 /// malformed or wildcard-only.
-bool? declaredImageModalitySupport(Object? raw) {
-  final tokens = declaredModalityTokens(raw);
-  if (tokens == null) return null;
-  var wildcard = false;
-  for (final token in tokens) {
-    if (declaresImageModality(token)) return true;
-    if (_wildcardModalities.contains(token)) wildcard = true;
-  }
-  return wildcard ? null : false;
-}
+bool? declaredImageModalitySupport(Object? raw) =>
+    declaredInputKindSupport(raw, ProviderInputKind.image);

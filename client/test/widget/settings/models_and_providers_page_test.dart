@@ -85,6 +85,22 @@ void main() {
     ]);
   });
 
+  testWidgets('place badges remain readable on the light models page', (tester) async {
+    final theme = ThemeData.light();
+    await pumpModelsPage(tester, theme: theme);
+    final l10n = l10nOf(tester);
+    for (final label in [l10n.modelsPlaceInsideSanad, l10n.modelsPlaceLocal]) {
+      final badge = find.text(label).first;
+      final ink = tester.widget<Text>(badge).style!.color!;
+      final box = tester.widget<Container>(find.ancestor(of: badge, matching: find.byType(Container)).first);
+      final fill = (box.decoration! as BoxDecoration).color!;
+      final bg = Color.alphaBlend(fill, theme.colorScheme.surfaceContainerLow);
+      final a = Color.alphaBlend(ink, bg).computeLuminance();
+      final b = bg.computeLuminance();
+      expect(a > b ? (a + .05) / (b + .05) : (b + .05) / (a + .05), greaterThanOrEqualTo(4.5));
+    }
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('cards share chrome and abilities are legible in $brightness', (
       tester,
@@ -92,22 +108,29 @@ void main() {
       final theme = ThemeData(brightness: brightness);
       await pumpModelsPage(tester, theme: theme);
       final dark = brightness == Brightness.dark;
-      final surface = dark
-          ? const Color(0xFF2A2A2A)
-          : theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow;
+      // No models-page palette any more: every card is the plain
+      // SettingsCard (opaque here, no custom background in this harness).
+      final surface = theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow;
       for (final anchor in [
         find.byKey(ModelsPageKeys.taskRow('chat')),
         find.byKey(ModelsPageKeys.providerRow('go')),
         find.byKey(const Key('models_auto_failover_switch')),
       ]) {
         final card = find.ancestor(of: anchor, matching: find.byType(SettingsCard));
-        final material = tester.widget<Material>(find.descendant(
-          of: card, matching: find.byType(Material),
-        ).first);
+        final material = tester.widget<Material>(
+          find
+              .descendant(
+                of: card,
+                matching: find.byType(Material),
+              )
+              .first,
+        );
         expect(material.color, surface);
         final frame = material.child! as Container;
-        expect(((frame.decoration! as BoxDecoration).border! as Border).top.color,
-            dark ? const Color(0xFF3B3B3B) : theme.colorScheme.outline.withValues(alpha: 0.15));
+        expect(
+          ((frame.decoration! as BoxDecoration).border! as Border).top.color,
+          theme.colorScheme.outline.withValues(alpha: 0.15),
+        );
       }
       final chip = tester.widget<Container>(find.byKey(const Key('models_provider_ability_chat')).first);
       final fill = (chip.decoration! as BoxDecoration).color!;
@@ -118,8 +141,7 @@ void main() {
       }
       final bg = Color.alphaBlend(fill, surface).computeLuminance();
       final fg = ink.computeLuminance();
-      expect(fg > bg ? (fg + .05) / (bg + .05) : (bg + .05) / (fg + .05),
-          greaterThanOrEqualTo(4.5));
+      expect(fg > bg ? (fg + .05) / (bg + .05) : (bg + .05) / (fg + .05), greaterThanOrEqualTo(4.5));
     });
   }
 
@@ -674,9 +696,7 @@ void main() {
           );
           expect(taskActionRect.top - taskRowRect.top, lessThan(24));
           expect(
-            tester
-                .getTopLeft(find.byKey(ModelsPageKeys.taskPlace('transcription')))
-                .dy,
+            tester.getTopLeft(find.byKey(ModelsPageKeys.taskPlace('transcription'))).dy,
             greaterThan(
               tester
                   .getTopLeft(
@@ -789,11 +809,9 @@ void main() {
   for (final locale in [const Locale('en'), const Locale('ar')]) {
     testWidgets('long provider row fits at 360 in $locale', (tester) async {
       const longName = 'A very long provider name that keeps going and going';
-      const longAccount =
-          'a.very.long.account.name@some-long-domain.example.com';
+      const longAccount = 'a.very.long.account.name@some-long-domain.example.com';
       final page = pageJson();
-      final providers = (page['providers'] as List)
-          .cast<Map<String, dynamic>>();
+      final providers = (page['providers'] as List).cast<Map<String, dynamic>>();
       providers[2] = providerJson(
         id: 'go',
         name: longName,

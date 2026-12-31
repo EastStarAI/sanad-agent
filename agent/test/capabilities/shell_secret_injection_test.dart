@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/execution/direct_execution_backend.dart';
+import 'package:sanad_agent/capabilities/execution/execution_backend_resolver.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
@@ -24,6 +26,7 @@ import '../support/memory_workspace_policy_store.dart';
 void main() {
   const requestedValue = 'dummy-requested-value-84';
   const unrequestedValue = 'dummy-unrequested-value-84';
+  const groqValue = 'dummy-groq-word-value';
 
   late Directory root;
   late Directory workspace;
@@ -43,6 +46,7 @@ void main() {
     await vaults.put(vaults.custom, {
       'DEMO_REQUESTED': requestedValue,
       'DEMO_UNREQUESTED': unrequestedValue,
+      'GROQ_API_KEY': groqValue,
     });
   });
 
@@ -57,12 +61,19 @@ void main() {
     metadata: {CommandAuthority.payloadKey: CommandAuthority.owner.value},
   );
 
-  ShellExecuteTool shell({PermissionManager? permissionManager}) =>
-      ShellExecuteTool(
-        workspacePath: workspace.path,
-        permissionManager: permissionManager,
-        userSecrets: UserSecretVault(vaults: () => vaults),
-      );
+  ShellExecuteTool shell({
+    PermissionManager? permissionManager,
+    Map<String, String> inherited = const {},
+  }) => ShellExecuteTool(
+    workspacePath: workspace.path,
+    permissionManager: permissionManager,
+    userSecrets: UserSecretVault(vaults: () => vaults),
+    backendResolver: ExecutionBackendResolver(
+      directBackend: DirectExecutionBackend(
+        inheritedEnvironment: () => {...Platform.environment, ...inherited},
+      ),
+    ),
+  );
 
   Map<String, dynamic> decode(ToolExecutionResult result) =>
       jsonDecode(result.displayText) as Map<String, dynamic>;
@@ -144,10 +155,51 @@ void main() {
     expect(marker.existsSync(), isFalse);
   });
 
+  test(
+    'a stored provider-named secret beats the inherited value and is redacted',
+    () async {
+      const inheritedValue = 'dummy-inherited-groq-value';
+      final tool = shell(inherited: {'GROQ_API_KEY': inheritedValue});
+      final result = await tool.executeResult({
+        'command': Platform.isWindows
+            ? 'echo key=%GROQ_API_KEY%'
+            : r'echo "key=$GROQ_API_KEY"',
+        'description': 'use groq key',
+        'secrets': ['GROQ_API_KEY'],
+      }, context: ownerContext());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      expect(result.displayText, isNot(contains(inheritedValue)));
+      expect(result.displayText, isNot(contains(groqValue)));
+      expect(decode(result)['output'], contains('key=[REDACTED:GROQ_API_KEY]'));
+    },
+  );
+
+  test(
+    'an inherited provider name absent from the vault still fails before spawn',
+    () async {
+      const inheritedValue = 'dummy-inherited-openai-value';
+      final tool = shell(inherited: {'OPENAI_API_KEY': inheritedValue});
+      final marker = File('${workspace.path}/ran.txt');
+      final result = await tool.executeResult({
+        'command': 'echo ran > ran.txt',
+        'description': 'marker',
+        'secrets': ['OPENAI_API_KEY'],
+      }, context: ownerContext());
+
+      expect(result.isError, isTrue);
+      expect(result.errorCode, ToolResultErrorCode.notFound);
+      expect(decode(result)['terminal_reason'], 'secret_not_found');
+      expect(result.displayText, contains('OPENAI_API_KEY'));
+      expect(result.displayText, isNot(contains(inheritedValue)));
+      expect(marker.existsSync(), isFalse);
+    },
+  );
+
   test('a reserved or malformed secret name is rejected', () async {
     for (final secrets in [
       ['PATH'],
-      ['OPENAI_API_KEY'],
+      ['SANAD_X'],
       ['not-a-name'],
       'DEMO_REQUESTED',
       [42],

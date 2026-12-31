@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+
+import 'models_change_shell.dart';
 
 /// Small row primitives of the Models and Providers page: the place badge,
 /// the provider-filter chip, the row action button, and the row divider.
@@ -14,15 +17,16 @@ class ModelsPlaceBadge extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
+    final colors = ModelsChangeColors.of(context);
     final (Color background, Color foreground, String label) = switch (place) {
       'local' => (
         const Color(0xFF45350F),
-        const Color(0xFFE5B04F),
+        dark ? const Color(0xFFE5B04F) : colors.localForeground,
         l10n.modelsPlaceLocal,
       ),
       'inside_sanad' => (
         const Color(0xFF103B2D),
-        const Color(0xFF4FD1A5),
+        dark ? const Color(0xFF4FD1A5) : colors.insideForeground,
         l10n.modelsPlaceInsideSanad,
       ),
       _ => (
@@ -40,7 +44,7 @@ class ModelsPlaceBadge extends StatelessWidget {
       child: Text(
         label,
         style: theme.textTheme.labelMedium?.copyWith(
-          color: dark ? foreground : foreground.withValues(alpha: 0.95),
+          color: foreground,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -69,7 +73,7 @@ class ModelsFilterChip extends StatelessWidget {
       onSelected: (_) => onSelected(),
       showCheckmark: false,
       selectedColor: theme.colorScheme.onSurface,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppGlass.innerSurface(context),
       labelStyle: theme.textTheme.labelMedium?.copyWith(
         color: selected ? theme.colorScheme.surface : theme.colorScheme.onSurfaceVariant,
         fontWeight: selected ? FontWeight.w600 : FontWeight.w500,

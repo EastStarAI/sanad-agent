@@ -561,10 +561,20 @@ class SuspendedResumeService {
         terminalCommitted = true;
       }
       if (!canPublish()) return true;
+      // Publish the committed durable row (like the turn executor), so the
+      // live event carries its stored completed_at exactly instead of a
+      // pre-commit copy sampled separately (card 773).
+      final durableTerminal = terminalCommitted
+          ? _sessionManager.latestActiveDurableMessage(
+              sessionId: checkpoint.sessionId,
+              role: MessageRole.assistant,
+              runId: resumeOwner?.runId,
+            )
+          : null;
       await emitResponse(
         GatewayResponse(
           sessionId: checkpoint.sessionId,
-          message: terminalMessage,
+          message: durableTerminal ?? terminalMessage,
           isComplete: true,
           runId: resumeOwner?.runId ?? ownerRunId,
           turnId: activeRun?.turnId,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_color_scheme.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Plan 746c: shared visual pieces of the three-step Add provider surface.
 /// Theme roles carry the approved values in dark mode and keep light mode
@@ -30,6 +31,19 @@ class AddProviderPalette {
 
 extension AddProviderPaletteContext on BuildContext {
   AddProviderPalette get ap => AddProviderPalette(Theme.of(this).colorScheme);
+
+  bool get hasAddProviderGlass => findAncestorWidgetOfExactType<GlassDialogSurface>() != null;
+  Color addProviderFill(Color fallback) => hasAddProviderGlass ? AppGlass.innerSurface(this) : fallback;
+  Color addProviderEdge(Color fallback) => hasAddProviderGlass ? AppGlass.innerBorder(this) : fallback;
+
+  /// Muted text on the glass sheet: the glass-owned darker ink in
+  /// light themes, the palette role everywhere else (first-start and
+  /// onboarding keep their opaque styling untouched).
+  Color get glassMuted =>
+      hasAddProviderGlass && Theme.of(this).brightness == Brightness.light ? AppGlass.mutedInk(this) : ap.muted;
+  Color get glassPlaceholder => hasAddProviderGlass && Theme.of(this).brightness == Brightness.light
+      ? AppGlass.placeholderInk(this)
+      : ap.muted.withValues(alpha: 0.7);
 }
 
 // Material mirrors open_in_new by default; the approved glyph points up-right
@@ -79,7 +93,7 @@ class AddProviderHeader extends StatelessWidget {
             onPressed: onBack,
             tooltip: AppLocalizations.of(context)!.back,
             icon: const Icon(Icons.arrow_back),
-            color: context.ap.muted,
+            color: context.glassMuted,
           ),
           const SizedBox(width: 2),
         ],
@@ -100,7 +114,7 @@ class AddProviderHeader extends StatelessWidget {
             onPressed: onClose,
             tooltip: AppLocalizations.of(context)!.close,
             icon: const Icon(Icons.close),
-            color: context.ap.muted,
+            color: context.glassMuted,
           ),
       ],
     );
@@ -121,7 +135,7 @@ class AddProviderGroupLabel extends StatelessWidget {
         text,
         style: theme.textTheme.bodySmall?.copyWith(
           fontSize: 12.5,
-          color: context.ap.muted,
+          color: context.glassMuted,
         ),
       ),
     );
@@ -150,7 +164,7 @@ class AddProviderNote extends StatelessWidget {
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
           fontSize: 12.5,
           height: 1.6,
-          color: context.ap.muted,
+          color: context.glassMuted,
         ),
       ),
     );
@@ -166,9 +180,9 @@ class AddProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: context.ap.card,
+        color: context.addProviderFill(context.ap.card),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.ap.cardBorder),
+        border: Border.all(color: context.addProviderEdge(context.ap.cardBorder)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),
@@ -224,7 +238,7 @@ class AddProviderRow extends StatelessWidget {
                     subtitle!,
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontSize: 12,
-                      color: context.ap.muted,
+                      color: context.glassMuted,
                     ),
                   ),
                 ],
@@ -251,7 +265,7 @@ class AddProviderChevron extends StatelessWidget {
     Icons.chevron_right,
     key: const Key('add_provider_chevron'),
     size: 20,
-    color: context.ap.muted,
+    color: context.glassMuted,
   );
 }
 
@@ -341,7 +355,7 @@ class AddProviderLabeledField extends StatelessWidget {
               label,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 12.5,
-                color: context.ap.muted,
+                color: context.glassMuted,
               ),
             ),
           ),
@@ -403,10 +417,10 @@ class AddProviderInput extends StatelessWidget {
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: context.ap.field,
+        color: context.addProviderFill(context.ap.field),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: error ? context.ap.error : context.ap.fieldBorder,
+          color: error ? context.ap.error : context.addProviderEdge(context.ap.fieldBorder),
         ),
       ),
       child: Row(
@@ -435,7 +449,7 @@ class AddProviderInput extends StatelessWidget {
                   hintText: hint,
                   hintStyle: theme.textTheme.bodyMedium?.copyWith(
                     fontSize: 14,
-                    color: context.ap.muted.withValues(alpha: 0.7),
+                    color: context.glassPlaceholder,
                   ),
                 ),
               ),
@@ -551,11 +565,11 @@ class AddProviderChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Material(
-      color: selected ? context.ap.chipSelected : context.ap.chipBackground,
+      color: selected ? context.ap.chipSelected : context.addProviderFill(context.ap.chipBackground),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(9),
         side: BorderSide(
-          color: selected ? context.ap.chipSelected : theme.colorScheme.outline,
+          color: selected ? context.ap.chipSelected : context.addProviderEdge(context.ap.scheme.outline),
         ),
       ),
       child: InkWell(
