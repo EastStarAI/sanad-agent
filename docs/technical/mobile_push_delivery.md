@@ -243,11 +243,12 @@ rather than answered from the payload alone.
 
 ### Silent withdrawal
 
-An ask answered elsewhere is withdrawn with a `notification.withdraw` that the
-relay sends as a silent provider message: APNs uses `apns-push-type: background`,
-`apns-priority: 5`, and an `aps` object with `content-available` only; FCM uses a
-data-only message. It carries only matching identity (`sanad_instruction`,
-`session_id`, `kind`, `event_id`), never copy.
+An answered ask, or a result that was seen (or explicitly withdrawn), is
+withdrawn with a `notification.withdraw` that the relay sends as a silent
+provider message: APNs uses `apns-push-type: background`, `apns-priority: 5`,
+and an `aps` object with `content-available` only; FCM uses a data-only message.
+It carries only matching identity (`sanad_instruction`, `session_id`, `kind`,
+`event_id`), never copy.
 
 - iOS handles it in
   `AppDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`
@@ -277,23 +278,28 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   withdrawal also retires a leftover copy from an older app version. A
   force-stopped app receives nothing until its next open, when authoritative
   replay removes proven-resolved asks.
-- Matching is by ask identity: a delivered copy of another ask (another
+- Matching is by item identity: a delivered copy of another item (another
   `event_id`/`request_id`, or another `device_id`) for the same session and kind
   survives, and a withdrawal that arrives first or twice removes nothing. A
   withdrawal or `tool_permission_resolved` that names neither event id nor
   request id cancels nothing; only a terminal session event (`stopped`) without
   kept requests passes `allow_whole_session: true` to remove that
   device/session's delivered ask copies immediately (on iOS through
-  `SanadAskCopyLane`, on Android through `removeMatchingDeliveredAsks`). A
-  `stopped` event naming non-empty `kept_request_ids` keeps those asks: it
-  withdraws only a non-kept ask by its request id and never marks the session
-  terminal.
+  `SanadAskCopyLane`, on Android through `removeMatchingDeliveredAsks`). That
+  terminal whole-session sweep still removes asks only; an explicit result
+  withdrawal removes the matching result copy too. Android tray entries carry
+  no event id, so matching falls back to the request id. A `stopped` event
+  naming non-empty `kept_request_ids` keeps those asks: it withdraws only a
+  non-kept ask by its request id and never marks the session terminal.
 - Every step of one ask shares the tag (and on iOS, the relay's `collapse_key`
   identifier via `postAskCopy`), so a replacement step overwrites its previous
-  banner. Two different asks of the same session and kind are separate tray
-  entries on Android; each is removed only by its own withdrawal or
-  authoritative reconciliation (replay proof or the device's own loaded
-  open-ask snapshot), never simply by opening the conversation.
+  banner. A tagged result shares the same identity on both routes too: the
+  Android tag `session:kind@request_id` and the iOS relay `collapse_key`
+  identifier, so the local copy replaces the relay copy instead of stacking.
+  Two different asks of the same session and kind are separate tray entries on
+  Android; each is removed only by its own withdrawal or authoritative
+  reconciliation (replay proof or the device's own loaded open-ask snapshot),
+  never simply by opening the conversation.
 - The FCM withdrawal stays at normal priority. It only retires a notification
   the user already received, so it never takes a high-priority wake-up; Doze may
   delay it, and authoritative reconciliation on open/resume is the fallback.
@@ -457,7 +463,15 @@ command; no new authorization path exists for mobile.
   The Client posts its own copy of the same ask under exactly that identity
   (`SanadAskCopyCore` / `SanadPushBridge.postAskCopy`), so the later copy
   replaces the earlier one instead of stacking, and one withdrawal by tag
-  retires both. The copy is `onlyAlertOnce`, so the Client copy never raises a
+  retires both.   The finished-work kinds the relay tags (`completed`,
+  `failed`, `scheduled_result`) share the same identity on the Client: a
+  tagged result posts through the same native copy path (no action buttons),
+  using the Android tag `session:kind@request_id` and the relay `collapse_key`
+  identifier on iOS, replacing the relay's entry instead of stacking a second
+  copy beside it, and a withdrawal naming that result retires both copies on
+  both phones — including a numeric-id copy an older app version left.
+  `background_task_done` is never tagged by the relay and keeps the
+  plugin identity. The copy is `onlyAlertOnce`, so the Client copy never raises a
   second alert when it updates an existing entry; the relay's copy is
   provider-owned. Tap and Allow/Deny intents are the bridge's own, keyed by a
   stable request code per ask and action, and re-enter the bounded tap FIFO as
@@ -561,10 +575,13 @@ reason it was not executed, and the platform owner.
   system painted while the app was not running is removed by the silent
   withdrawal push above, and authoritative reconciliation removes resolved asks
   on open/resume (its own replay proof or the device's own loaded open-ask
-  snapshot). Opening a conversation never removes an unanswered ask; explicit
-  navigation marks its history request with `conversation_opened`
-  (communication_protocols.md §7.1) so the Agent withdraws completed, failed,
-  scheduled-result, and background-task-done notifications.
+  snapshot). A result ends when it is seen on any device; the Client reports
+  that state through the policy report commands (communication_protocols.md
+  §7.14). Opening a conversation never removes an unanswered ask. Compatibility
+  remains for known older Agents: explicit navigation marks its history request
+  with `conversation_opened` (communication_protocols.md §7.1) only after the
+  Client has learned the Agent is older, so that Agent withdraws completed,
+  failed, scheduled-result, and background-task-done notifications.
   Apple does not guarantee silent-push delivery (throttling, Low Power Mode, or
   a force-quit app), so authoritative reconciliation on open/resume is the
   fallback, not the push alone.

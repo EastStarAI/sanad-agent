@@ -27,6 +27,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/inline_turn_edit_controller.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/notifications/presentation/notification_interaction_reporter.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/l10n/app_localizations_en.dart';
@@ -864,6 +865,8 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
   }
 
   bool _handleScrollNotification(Notification notification) {
+    final atEnd = _tailFollow.measuredAtBottomFromNotification(notification);
+    if (atEnd != null) NotificationPresenceProjection.reportTailFrom(context, atEnd: atEnd);
     if (notification is ScrollMetricsNotification) {
       if (!AppPlatform.isMobile) return false;
       final shouldPin = notification.depth == 0 && _scrollMetrics.record(notification.metrics);

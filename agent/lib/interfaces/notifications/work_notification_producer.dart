@@ -15,6 +15,7 @@ import '../models/delivery/models.dart';
 import 'notification_ask.dart';
 import 'notification_dispatcher.dart';
 import 'notification_kind.dart';
+import 'notification_reply_excerpt.dart';
 
 /// How one normal turn ended.
 enum WorkNotificationOutcome {
@@ -219,6 +220,7 @@ class WorkNotificationProducer {
     required WorkNotificationOutcome outcome,
     WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
     OriginContext? origin,
+    String? replyText,
   }) {
     // Run-scoped clear: a newer turn that already started in this session
     // keeps its tracked run when this turn's end lands late.
@@ -231,6 +233,9 @@ class WorkNotificationProducer {
         scheduleId: attribution.scheduleId ?? '',
         runId: attribution.scheduleRunId ?? '',
         reason: outcome.closeReason,
+        replyText: outcome == WorkNotificationOutcome.completed
+            ? replyText
+            : null,
       );
       return;
     }
@@ -248,6 +253,9 @@ class WorkNotificationProducer {
       requestId: requestId,
       kind: kind,
       origin: origin ?? _sessionOrigin(sessionId),
+      replyText: outcome == WorkNotificationOutcome.completed
+          ? replyText
+          : null,
     );
   }
 
@@ -259,6 +267,7 @@ class WorkNotificationProducer {
     required String runId,
     required ScheduledRunCloseReason reason,
     String? activeTurnRunId,
+    String? replyText,
   }) {
     final kind = decideScheduledRunClose(
       sessionId: sessionId,
@@ -271,7 +280,13 @@ class WorkNotificationProducer {
       decidedRuns: _decidedScheduleRuns,
     );
     if (kind != null) {
-      _emit(sessionId: sessionId, requestId: runId, kind: kind, origin: null);
+      _emit(
+        sessionId: sessionId,
+        requestId: runId,
+        kind: kind,
+        origin: null,
+        replyText: replyText,
+      );
     }
   }
 
@@ -337,6 +352,7 @@ class WorkNotificationProducer {
     required String requestId,
     required NotificationKind kind,
     required OriginContext? origin,
+    String? replyText,
   }) {
     _dispatcher.onResultCreated(
       result: NotificationAsk(
@@ -344,7 +360,7 @@ class WorkNotificationProducer {
         requestId: requestId,
         eventId: NotificationAsk.eventIdFor(sessionId, requestId),
         kind: kind,
-        excerpt: '',
+        excerpt: NotificationReplyExcerpt.firstSentence(replyText),
       ),
       origin: origin,
     );

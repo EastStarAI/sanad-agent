@@ -91,6 +91,7 @@ class NotificationDisplayPolicy {
     required NotificationPresence presence,
     required DateTime now,
     bool platformSupported = true,
+    bool? seenByUser,
   }) {
     NotificationDisplayDecision outcome(NotificationDisplayOutcome value) =>
         NotificationDisplayDecision(
@@ -117,9 +118,13 @@ class NotificationDisplayPolicy {
     if (!permission.canDisplay) {
       return outcome(NotificationDisplayOutcome.suppressedPermission);
     }
-    final visibleOnScreen = payload.kind.isAsk
-        ? presence.showsAsk(sessionId: payload.sessionId, requestId: payload.requestId)
-        : presence.showsConversation(payload.sessionId);
+    final visibleOnScreen = seenByUser ??
+        (payload.kind.isAsk
+            ? presence.showsAsk(
+                sessionId: payload.sessionId,
+                requestId: payload.requestId,
+              )
+            : presence.showsConversation(payload.sessionId));
     if (visibleOnScreen) {
       return outcome(NotificationDisplayOutcome.suppressedOnScreen);
     }

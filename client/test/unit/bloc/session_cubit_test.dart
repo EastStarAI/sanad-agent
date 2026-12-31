@@ -16,6 +16,12 @@ import 'package:sanad_client/features/conversations/data/repositories/socket_con
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_resource_state.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/notifications/application/notification_policy_reporter.dart';
+import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
+import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
+import '../../helpers/fake_conversation_repository.dart';
 import '../../helpers/fake_device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
@@ -547,6 +553,116 @@ void main() {
     expect(client.activatedSessionId, isNull);
     expect(client.loadedHistorySessionIds, isEmpty);
 
+    await cubit.close();
+  });
+
+  test('selectSession reports explicit device use without a throttle', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    var used = 0;
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      onDeviceUsed: (_) => used += 1,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await cubit.selectSession(session);
+    await cubit.selectSession(session);
+
+    expect(used, 2);
+    await cubit.close();
+  });
+
+  test('opening a conversation on another Agent reports used here to that Agent', () async {
+    socket.setConnected(true);
+    final other = DeviceConfig(id: 'agent-2', name: 'Other Agent', isOnline: true);
+    final otherSession = Session(
+      id: 'session-2',
+      title: 'Other session',
+      deviceId: other.id,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    final otherClient = _FakeDeviceClient(
+      config: other,
+      controller: socket,
+      initialSessions: [otherSession],
+    );
+    agentCubit.registerClient(other.id, otherClient);
+    repository.seedAgents([agent, other], activeAgentId: agent.id);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent, other]));
+
+    final store = NotificationPresenceStore()
+      ..setWindowVisible(true)
+      ..reportConversationSurface(deviceId: agent.id, sessionId: session.id)
+      ..reportConversationTail(true);
+    final reported = FakeConversationRepository();
+    final coordinator = _OwnerFlowCoordinator();
+    final capabilities = _OwnerFlowCapabilities();
+    final reporter = NotificationPolicyReporter(
+      conversations: reported,
+      readDevices: () => [agent, other],
+      activeDeviceId: () => agent.id,
+      sessionIdsForDevice: (deviceId) =>
+          deviceId == agent.id ? {session.id} : {otherSession.id},
+      coordinator: coordinator,
+      readPresence: () => store.presence,
+      isMounted: () => true,
+      capabilities: capabilities,
+    );
+    final owner = NotificationSeenOwner(
+      presence: store,
+      onDeviceUsed: (deviceId) =>
+          unawaited(reporter.reportDeviceUsed(deviceId: deviceId)),
+    );
+    addTearDown(() {
+      owner.dispose();
+      reporter.dispose();
+      unawaited(store.dispose());
+      unawaited(coordinator.changesController.close());
+      unawaited(capabilities.controller.close());
+    });
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      onDeviceUsed: (deviceId) =>
+          store.requestDeviceUsed(deviceId: deviceId),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await cubit.selectSession(otherSession);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(reported.reportedDeviceUsedAgentIds, [other.id]);
+    await cubit.close();
+  });
+
+  test('sending a message reports explicit device use without a throttle', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    var used = 0;
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      onDeviceUsed: (_) => used += 1,
+    );
+    final messagesCubit = SessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: cubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await messagesCubit.sendMessage('first');
+    await messagesCubit.sendMessage('second');
+
+    expect(used, 2);
+    await messagesCubit.close();
     await cubit.close();
   });
 
@@ -3802,6 +3918,28 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Future<void> reportConversationOpened(String sessionId) async {}
 
   @override
+  void reportNotificationDeviceUsed({bool announceOnly = false}) {}
+
+  @override
+  void reportNotificationVisibilityAnswer({
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) {}
+
+  @override
+  void reportNotificationItemSeen({
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) {}
+
+  @override
   Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) async {
     return _currentMessages;
   }
@@ -4049,6 +4187,34 @@ class _FakeDelayedClient extends _FakeDeviceClient {
     await _historyCompleter.future;
     return const [];
   }
+}
+
+class _OwnerFlowCoordinator extends Fake implements DeviceConnectionCoordinator {
+  final changesController = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get changes => changesController.stream;
+
+  @override
+  bool isTransportReadyForAgent(DeviceConfig agent) => true;
+}
+
+class _OwnerFlowCapabilities extends Fake implements DeviceCapabilitiesStore {
+  final controller = StreamController<Map<String, Capability>>.broadcast();
+
+  @override
+  Map<String, Capability> get capabilitiesByAgentId => const {};
+
+  @override
+  Capability getForAgent(String deviceId) =>
+      const Capability(supportsNotificationPolicy: true);
+
+  @override
+  Future<Capability> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async =>
+      const Capability(supportsNotificationPolicy: true);
+
+  @override
+  Stream<Map<String, Capability>> get onUpdate => controller.stream;
 }
 
 class _FakeControlledClient extends _FakeDeviceClient {

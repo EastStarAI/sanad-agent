@@ -88,6 +88,8 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.providerUsageReset,
     CanonicalEventTypes.providerUsageSupport,
     CanonicalEventTypes.providerUsageRead,
+    // Notification policy report with no session scope.
+    CanonicalEventTypes.notificationDeviceUsed,
     // Task 140: user secrets protocol.
     CanonicalEventTypes.secretsList,
     CanonicalEventTypes.secretSet,
@@ -131,6 +133,9 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.sessionRuntimeRetry,
     CanonicalEventTypes.sessionRuntimeStop,
     CanonicalEventTypes.sessionRuntimeContinueWithProvider,
+    // Notification policy per-item reports and silent visibility answers.
+    CanonicalEventTypes.notificationItemSeen,
+    CanonicalEventTypes.notificationVisibilityAnswer,
   };
 
   /// Device-directed commands whose event payload also carries the envelope's

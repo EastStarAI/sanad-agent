@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:logging/logging.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/conversations/data/clients/socket_conversation_client.dart';
@@ -21,7 +22,7 @@ void main() {
     client = SocketConversationClient(
       config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
       socketService: socket,
-      capabilitiesStore: DeviceCapabilitiesStore(resolver),
+      capabilitiesStore: _LegacyCapabilities(resolver),
     );
     client.activateSession('session-1');
   });
@@ -969,6 +970,77 @@ void main() {
     );
   });
 
+  test('a connection announcement marks the device-used report announce only', () async {
+    client.reportNotificationDeviceUsed(announceOnly: true);
+    await Future<void>.delayed(Duration.zero);
+    final announced = commandsNamed('notification.device_used').single;
+    expect((announced['payload'] as Map)['announce_only'], isTrue);
+
+    socket.clearCaptured();
+    client.reportNotificationDeviceUsed();
+    await Future<void>.delayed(Duration.zero);
+    final used = commandsNamed('notification.device_used').single;
+    expect((used['payload'] as Map)['announce_only'], isNull);
+  });
+
+  test('a cold capability cache treats an unknown Agent as modern and omits the legacy marker', () async {
+    socket.autoCapabilitiesPayload = null;
+    final coldClient = SocketConversationClient(
+      config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
+      socketService: socket,
+      capabilitiesStore: DeviceCapabilitiesStore(
+        createTestResolver(cloudSocket: socket, localSocket: socket),
+      ),
+    );
+    addTearDown(coldClient.dispose);
+    socket.clearCaptured();
+
+    final open = coldClient.openAnchoredSessionHistory('session-a', 'evt-1');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await open;
+
+    final report = coldClient.reportConversationOpened('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await report;
+
+    expect(commandsNamed('get_session_history'), hasLength(2));
+    for (final command in commandsNamed('get_session_history')) {
+      expect((command['payload'] as Map)['conversation_opened'], isNull);
+    }
+  });
+
+  test('a policy-capable Agent open omits the legacy conversation_opened marker', () async {
+    final policyClient = SocketConversationClient(
+      config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
+      socketService: socket,
+      capabilitiesStore: _PolicyCapabilities(createTestResolver(cloudSocket: socket, localSocket: socket)),
+    );
+    addTearDown(policyClient.dispose);
+    socket.clearCaptured();
+
+    final open = policyClient.openSessionHistory('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await open;
+
+    final anchored = policyClient.openAnchoredSessionHistory('session-a', 'evt-1');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await anchored;
+
+    final report = policyClient.reportConversationOpened('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await report;
+
+    expect(commandsNamed('get_session_history'), hasLength(3));
+    for (final command in commandsNamed('get_session_history')) {
+      expect((command['payload'] as Map)['conversation_opened'], isNull);
+    }
+  });
+
   test('open conversation history is issued before any session-list reply', () async {
     socket.clearCaptured();
     final sync = client.synchronizeAfterReconnect();
@@ -1817,4 +1889,33 @@ void main() {
     expect(commandsNamed('get_session_history'), hasLength(2));
     expect(client.currentPendingSuspendedRequest?.requestId, 'req-open');
   });
+}
+
+class _LegacyCapabilities extends DeviceCapabilitiesStore {
+  _LegacyCapabilities(super.coordinator);
+
+  static const _capability = Capability(supportsNotificationPolicy: false);
+  static const _cache = {'agent-1': _capability};
+
+  @override
+  Map<String, Capability> get capabilitiesByAgentId =>
+      Map.unmodifiable(_cache);
+
+  @override
+  Capability getForAgent(String deviceId) => _capability;
+
+  @override
+  Future<Capability> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async => _capability;
+}
+
+class _PolicyCapabilities extends DeviceCapabilitiesStore {
+  _PolicyCapabilities(super.coordinator);
+
+  static const _capability = Capability(supportsNotificationPolicy: true);
+
+  @override
+  Capability getForAgent(String deviceId) => _capability;
+
+  @override
+  Future<Capability> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async => _capability;
 }

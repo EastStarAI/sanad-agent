@@ -81,6 +81,20 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   Future<void> dispose() async {}
 }
 
+/// Records native ask-copy posts the way the Android bridge receives them.
+class _NativeCopyAdapter extends _FakeAdapter implements NativeAskCopyPresenter {
+  final List<NotificationPresentationRequest> nativeShown = <NotificationPresentationRequest>[];
+
+  @override
+  Future<NotificationAskCopyOutcome?> presentAskCopy(NotificationPresentationRequest request) async {
+    nativeShown.add(request);
+    return NotificationAskCopyOutcome.posted;
+  }
+
+  @override
+  Future<void> removeAskCopies(NotificationAskCopyIdentity identity) async {}
+}
+
 /// The pipeline under test never routes an interaction; the action tests own
 /// that path with their own recorder.
 NotificationActionRouter _idleActionRouter(DateTime Function() clock) {
@@ -135,8 +149,7 @@ Map<String, dynamic> _ask({
 /// Two Client instance identities and the Agent's two target shapes.
 const String _mine = '11111111-1111-4111-8111-111111111111';
 const String _other = '22222222-2222-4222-8222-222222222222';
-Map<String, dynamic> _toInstance(String id) =>
-    <String, dynamic>{'scope': 'client_instance', 'client_instance_id': id};
+Map<String, dynamic> _toInstance(String id) => <String, dynamic>{'scope': 'client_instance', 'client_instance_id': id};
 const Map<String, dynamic> _toAccount = <String, dynamic>{'scope': 'account'};
 
 /// The Agent's withdrawal of one ask, carrying its exact identity.
@@ -145,6 +158,7 @@ Map<String, dynamic> _withdraw({
   String sessionId = 's1',
   String requestId = 'r1',
   String kind = 'permission_request',
+  String reason = 'resolved',
 }) {
   return <String, dynamic>{
     'type': 'device_event',
@@ -157,7 +171,7 @@ Map<String, dynamic> _withdraw({
         'event_id': eventId,
         'request_id': requestId,
         'kind': kind,
-        'reason': 'resolved',
+        'reason': reason,
       },
     },
   };
@@ -229,12 +243,14 @@ void main() {
     String? clientInstanceId,
     Duration quietWindowDuration = Duration.zero,
     Set<String> seenEventIds = const <String>{},
+    bool nativeCopy = false,
+    List<Map<String, Object?>>? withdrawals,
   }) async {
     now = DateTime.utc(2026, 1, 1, 12);
     presence = NotificationPresence.none;
     preferences = const NotificationPreferences();
     permission = NotificationPermissionStatus.granted;
-    adapter = _FakeAdapter();
+    adapter = nativeCopy ? _NativeCopyAdapter() : _FakeAdapter();
     final events = StreamController<Map<String, dynamic>>.broadcast();
     addTearDown(events.close);
 
@@ -256,6 +272,18 @@ void main() {
             duration: quietWindowDuration,
             clock: () => now,
           ),
+          onWithdrawAsk: withdrawals == null
+              ? null
+              : (sessionId, {kind, eventId, requestId, deviceId, allowWholeSession = false}) async {
+                  withdrawals.add(<String, Object?>{
+                    'session_id': sessionId,
+                    'kind': kind,
+                    'event_id': eventId,
+                    'request_id': requestId,
+                    'device_id': deviceId,
+                    'allow_whole_session': allowWholeSession,
+                  });
+                },
           initialSeenEventIds: seenEventIds,
           clock: () => now,
         ),
@@ -285,12 +313,26 @@ void main() {
         deviceId: 'd1',
         sessionId: 's1',
         requestId: 'r1',
+        atEnd: true,
       );
 
       final decision = await service.handleEvent(_ask());
 
       expect(decision!.outcome.name, 'suppressedOnScreen');
       expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('an unreported timeline position does not suppress the alert', (tester) async {
+      await mount(tester);
+      presence = const NotificationPresence(
+        windowVisible: true,
+        deviceId: 'd1',
+        sessionId: 's1',
+      );
+
+      final decision = await service.handleEvent(_ask());
+
+      expect(decision!.outcome.name, 'display');
     });
 
     testWidgets('raises when the focused window shows a different session', (tester) async {
@@ -472,6 +514,68 @@ void main() {
 
       expect(adapter.cancelled, <int>[presentedId]);
       expect(adapter.cancelledTags, <String?>['s1:permission_request@r1']);
+    });
+
+    testWidgets('a seen withdrawal keeps the ask identity reusable when the Agent resumes it', (tester) async {
+      await mount(tester);
+      await service.handleEvent(_permissionRequest());
+      await service.handleEvent(_ask(eventId: 'ask-1'));
+      expect(adapter.shown, hasLength(1));
+      final firstId = adapter.shown.single.id;
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'notification.withdraw',
+        'event_id': 'evt-withdraw-seen',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'notification': <String, dynamic>{
+            'instruction': 'withdraw',
+            'event_id': 'ask-1',
+            'request_id': 'r1',
+            'kind': 'permission_request',
+            'reason': 'seen',
+          },
+        },
+      });
+      expect(adapter.cancelled, <int>[firstId]);
+
+      final resumed = await service.handleEvent(_ask(eventId: 'ask-1'));
+      expect(
+        resumed!.outcome.name,
+        'display',
+        reason: 'a temporary seen withdrawal must not retire the ask identity',
+      );
+      expect(adapter.shown, hasLength(2));
+    });
+
+    testWidgets('a seen withdrawal retires a result so a late copy cannot ring', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      final shown = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toAccount),
+      );
+      expect(shown!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+
+      await service.handleEvent(
+        _withdraw(
+          eventId: 'result-1',
+          requestId: 'r1',
+          kind: 'completed',
+          reason: 'seen',
+        ),
+      );
+      final lateCopy = await service.handleEvent(
+        _ask(
+          eventId: 'result-1',
+          kind: 'completed',
+          target: _toAccount,
+          step: 'escalation',
+        ),
+      );
+
+      expect(lateCopy!.outcome, NotificationDisplayOutcome.dropDuplicate);
+      expect(adapter.shown, hasLength(1), reason: 'the result is finished once seen');
     });
 
     testWidgets('a withdrawal for another ask never cancels the newer ask of the session', (tester) async {
@@ -844,6 +948,7 @@ void main() {
         deviceId: 'd1',
         sessionId: 's1',
         requestId: 'r1',
+        atEnd: true,
       );
 
       final origin = await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_mine)));
@@ -929,13 +1034,80 @@ void main() {
         _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
       );
       expect(origin!.outcome, NotificationDisplayOutcome.display);
-      expect(service.hasPendingResult('s1'), isTrue);
 
       final escalation = await service.handleEvent(
         _ask(eventId: 'result-1', kind: 'completed', target: _toAccount, step: 'escalation'),
       );
 
       expect(escalation!.outcome, NotificationDisplayOutcome.dropDuplicate);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('a tagged finished-work result posts one native tray copy', (tester) async {
+      final withdrawals = <Map<String, Object?>>[];
+      await mount(tester, clientInstanceId: _mine, nativeCopy: true, withdrawals: withdrawals);
+      final native = adapter as _NativeCopyAdapter;
+
+      final decision = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, isEmpty, reason: 'no second plugin copy may stack beside the relay tray entry');
+      expect(native.nativeShown, hasLength(1));
+      final request = native.nativeShown.single;
+      expect(request.tag, 's1:completed@r1');
+      expect(request.actions, isEmpty, reason: 'results carry no action buttons');
+      expect(request.nativeEnvelope, isNotNull);
+      expect(
+        request.iosIdentifier,
+        's1:completed',
+        reason: 'iOS local copy shares the relay collapse key so no second entry stacks',
+      );
+
+      // The withdrawal retires the tagged copy (and any numeric-id copy a
+      // fallback or older version left) by the same tag, and asks the mobile
+      // transport to remove push copies of the result too.
+      await service.handleEvent(_withdraw(eventId: 'result-1', requestId: 'r1', kind: 'completed'));
+      expect(adapter.cancelledTags, contains('s1:completed@r1'));
+      expect(withdrawals, hasLength(1));
+      expect(withdrawals.single['kind'], 'completed');
+      expect(withdrawals.single['event_id'], 'result-1');
+      expect(withdrawals.single['request_id'], 'r1');
+      expect(withdrawals.single['allow_whole_session'], isFalse);
+    });
+
+    testWidgets('an untagged result kind keeps the plugin copy', (tester) async {
+      await mount(tester, clientInstanceId: _mine, nativeCopy: true);
+      preferences = const NotificationPreferences(
+        kindOverrides: <NotificationKind, bool>{NotificationKind.backgroundTaskDone: true},
+      );
+      final native = adapter as _NativeCopyAdapter;
+
+      final decision = await service.handleEvent(
+        _ask(eventId: 'bg-1', kind: 'background_task_done', target: _toInstance(_mine)),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(native.nativeShown, isEmpty);
+      expect(adapter.shown, hasLength(1));
+      expect(adapter.shown.single.tag, isNull);
+    });
+
+    testWidgets('a result scrolled out of view is not on screen', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      presence = const NotificationPresence(
+        windowVisible: true,
+        deviceId: 'd1',
+        sessionId: 's1',
+        atEnd: false,
+      );
+
+      final decision = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toInstance(_mine)),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
       expect(adapter.shown, hasLength(1));
     });
 

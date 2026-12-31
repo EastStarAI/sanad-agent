@@ -23,4 +23,5 @@ This directory owns the functional specifications of "WHAT" we are building and 
 - [Conversation Fork UX](conversation_fork_ux.md) — Fork from any durable final answer into an independent child session.
 - [Conversation Navigation UX Spec](conversation_navigation_ux_spec.md) — Typed conversation destinations, Back/Forward behavior, atomic transitions, deletion fallback, and restart recovery.
 - [Settings Hub](settings_hub.md) — Device-scoped settings, provider management, and runtime configuration experience.
+- [Notification Policy](notification_policy.md) — When Sanad notifies, on which device first, what counts as seen, and the reason for each decision.
 - [Sanad Client Interface](client_interface.md) — Current devices, workspaces, conversations, user attachments, View Image media, providers, permissions, and responsive interaction behavior.

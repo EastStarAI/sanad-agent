@@ -39,7 +39,13 @@ The primary color defaults to **Blue**, the Sanad accent: `0xFF2563EB` on the li
 Settings → Notifications states the platform's notification permission and owns
 the global plus per-kind switches. Every Agent-owned kind is on by default; a
 kind the user turns off is silenced on this Client but never cancels the Agent's
-escalation to their other devices.
+escalation to their other devices. Seeing a reply is decided by the notification
+policy (`docs/product/notification_policy.md`): the conversation must be in front,
+its end (or an ask card) on screen, and on desktop or web the user must have
+interacted with Sanad within the last minute. The Client reports only that seen
+change and the last-used device to the Agent; leaving a conversation by itself no
+longer counts as seen, and merely backgrounding the app still lets a notification
+arrive.
 
 Desktop shows a native OS notification for an ask that is still news. The browser
 Client follows the same rules with one extra condition: **on iPhone and iPad, web

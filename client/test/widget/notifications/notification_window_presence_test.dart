@@ -107,6 +107,7 @@ void main() {
       ),
     );
     await tester.pump();
+    presence.reportConversationTail(true);
   }
 
   testWidgets('the window record, not an OS transition, flips the display decision',
@@ -176,6 +177,7 @@ void main() {
       ),
     );
     await tester.pump();
+    presence.reportConversationTail(true);
     expect(_decide(presence), NotificationDisplayOutcome.suppressedOnScreen);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);

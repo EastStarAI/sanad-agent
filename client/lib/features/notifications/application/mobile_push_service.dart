@@ -5,6 +5,7 @@ import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
@@ -55,6 +56,7 @@ class MobilePushService {
     required NotificationService notifications,
     required NotificationActionRouter actionRouter,
     required NotificationPresence Function() readPresence,
+    NotificationSeenOwner? seenOwner,
     required bool Function() isAppInForeground,
     bool Function()? isAuthenticated,
     bool Function()? isAuthPending,
@@ -70,6 +72,7 @@ class MobilePushService {
        _notifications = notifications,
        _actionRouter = actionRouter,
        _readPresence = readPresence,
+       _seenOwner = seenOwner,
        _isAppInForeground = isAppInForeground,
        _isAuthenticated = isAuthenticated ?? _notAuthenticated,
        _isAuthPending = isAuthPending ?? _notPending,
@@ -173,6 +176,7 @@ class MobilePushService {
   final NotificationService _notifications;
   final NotificationActionRouter _actionRouter;
   final NotificationPresence Function() _readPresence;
+  final NotificationSeenOwner? _seenOwner;
   final bool Function() _isAppInForeground;
   final bool Function() _isAuthenticated;
   final bool Function() _isAuthPending;
@@ -301,10 +305,12 @@ class MobilePushService {
       return null;
     }
 
+    _seenOwner?.registerItem(payload);
     final decision = MobileForegroundPolicy.decide(
       payload: payload,
       presence: _readPresence(),
       appInForeground: _isAppInForeground(),
+      seenByUser: _seenOwner?.sees(payload),
     );
     lastDecision = decision;
     if (decision.isInAppOnly) {
@@ -478,8 +484,13 @@ class MobilePushService {
     await _transport.removeDeliveredAsks(matching);
   }
 
-  /// Removes delivered ask copies matching an explicit withdrawal or resolved
+  /// Removes delivered copies matching an explicit withdrawal or resolved
   /// event, including copies painted while the app was closed.
+  ///
+  /// A withdrawal naming a finished-work result removes that result's copy
+  /// too; a terminal whole-session sweep still removes asks only. Identity
+  /// falls back to the request id when the delivered entry carries no event
+  /// id, as Android tray entries do.
   Future<void> removeMatchingDeliveredAsks({
     required String sessionId,
     String? kind,
@@ -497,19 +508,56 @@ class MobilePushService {
       return;
     }
     if (_disposed) return;
+    final requestedKind = kind?.trim() ?? '';
+    final hasExplicitIdentity =
+        (eventId?.trim().isNotEmpty ?? false) || (requestId?.trim().isNotEmpty ?? false);
     final matching = <DeliveredPushAsk>[
-      for (final ask in delivered)
-        if (ask.sessionId == sessionId &&
-            (NotificationKind.fromWire(ask.kind)?.isAsk ?? false) &&
-            (kind == null || kind.isEmpty || ask.kind == kind) &&
-            (deviceId == null || deviceId.isEmpty || ask.deviceId.isEmpty || ask.deviceId == deviceId) &&
-            ((eventId != null && eventId.isNotEmpty)
-                ? ask.eventId == eventId
-                : (requestId != null && requestId.isNotEmpty ? ask.requestId == requestId : allowWholeSession)))
-          ask,
+      for (final entry in delivered)
+        if (_matchesWithdrawalEntry(
+          entry,
+          sessionId: sessionId,
+          requestedKind: requestedKind,
+          eventId: eventId ?? '',
+          requestId: requestId ?? '',
+          deviceId: deviceId ?? '',
+          hasExplicitIdentity: hasExplicitIdentity,
+          allowWholeSession: allowWholeSession,
+        ))
+          entry,
     ];
     if (matching.isEmpty) return;
     await _transport.removeDeliveredAsks(matching);
+  }
+
+  bool _matchesWithdrawalEntry(
+    DeliveredPushAsk entry, {
+    required String sessionId,
+    required String requestedKind,
+    required String eventId,
+    required String requestId,
+    required String deviceId,
+    required bool hasExplicitIdentity,
+    required bool allowWholeSession,
+  }) {
+    final entryKind = NotificationKind.fromWire(entry.kind);
+    if (entryKind == null || entry.sessionId != sessionId) return false;
+    if (requestedKind.isNotEmpty) {
+      if (entry.kind != requestedKind) return false;
+    } else if (allowWholeSession && !entryKind.isAsk) {
+      // A terminal session ends its pending asks; results end by being seen.
+      return false;
+    }
+    if (hasExplicitIdentity) {
+      return entry.matches(
+        sessionId: sessionId,
+        kind: entry.kind,
+        eventId: eventId,
+        requestId: requestId,
+        deviceId: deviceId,
+      );
+    }
+    if (!allowWholeSession) return false;
+    return deviceId.isEmpty || entry.deviceId.isEmpty || entry.deviceId == deviceId;
   }
 
   Future<void> _ackIfActive(String? tapId) async {

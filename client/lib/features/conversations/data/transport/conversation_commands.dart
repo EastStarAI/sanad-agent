@@ -228,16 +228,14 @@ class ConversationCommands {
     String? recoveryOwnerToken,
   }) async {
     if (!_gateway.isConnected) return null;
-    final effectiveCommandRequestId =
-        commandRequestId ?? generateConversationRequestId();
+    final effectiveCommandRequestId = commandRequestId ?? generateConversationRequestId();
     _gateway.sendCommand(
       command: 'session.queued_message_delete',
       payload: {
         'session_id': sessionId,
         'request_id': requestId,
         'command_request_id': effectiveCommandRequestId,
-        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty)
-          'recovery_owner_token': recoveryOwnerToken,
+        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
     return effectiveCommandRequestId;
@@ -955,14 +953,11 @@ class ConversationCommands {
         // A skip is an explicit refusal: the Agent words it differently from a
         // plain deny while never running the tool.
         if (response.decision != null) 'decision': response.decision,
-        if (response.comment != null && response.comment!.trim().isNotEmpty)
-          'comment': response.comment!.trim(),
-        if (response.answer != null && response.answer!.trim().isNotEmpty)
-          'answer': response.answer!.trim(),
+        if (response.comment != null && response.comment!.trim().isNotEmpty) 'comment': response.comment!.trim(),
+        if (response.answer != null && response.answer!.trim().isNotEmpty) 'answer': response.answer!.trim(),
         // Secret values are sent exactly as typed and only in this field;
         // they are never logged, cached or projected into the timeline.
-        if (response.secretValues != null && response.secretValues!.isNotEmpty)
-          'secret_values': response.secretValues,
+        if (response.secretValues != null && response.secretValues!.isNotEmpty) 'secret_values': response.secretValues,
         // Elicitation answers travel only with this response command. Submitted
         // values are included only for an explicit accept, never on dismiss.
         if (response.elicitationAction != null && response.elicitationAction!.isNotEmpty)
