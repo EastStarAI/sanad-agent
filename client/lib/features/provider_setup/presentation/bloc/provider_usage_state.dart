@@ -83,6 +83,25 @@ class ProviderUsageEntry extends Equatable {
 
 const _unset = Object();
 
+/// Display-only copy of the last accepted catalog state kept in the entry while
+/// a same-target binding refresh retired its authority.
+///
+/// Presentation may render it until the replacement snapshot is accepted;
+/// authority, freshness, admission and catalog-ensure reuse never read it, and a
+/// device, provider or route change clears it.
+class ProviderModelSnapshotDisplay extends Equatable {
+  final ModelCacheSnapshotDto? snapshot;
+  final Map<String, String> displayNames;
+
+  const ProviderModelSnapshotDisplay({
+    required this.snapshot,
+    required this.displayNames,
+  });
+
+  @override
+  List<Object?> get props => [snapshot, displayNames];
+}
+
 /// Owner-cached `model.snapshot` state for one logical device.
 ///
 /// Retains the full daemon snapshot alongside its derived display names so
@@ -112,6 +131,11 @@ class ProviderModelSnapshotState extends Equatable {
   /// separately admitted snapshot replaces the entry.
   final bool hasAuthoritativeDisplayNames;
 
+  /// Last accepted catalog state retained for display only while a binding
+  /// refresh runs. Never authority: [snapshot], [displayNames], freshness and
+  /// clicks/selection keep reading the accepted fields only.
+  final ProviderModelSnapshotDisplay? retainedDisplay;
+
   const ProviderModelSnapshotState({
     this.snapshot,
     this.fetchedAt,
@@ -121,7 +145,17 @@ class ProviderModelSnapshotState extends Equatable {
     this.snapshotRevision = 0,
     this.displayNames = const {},
     this.hasAuthoritativeDisplayNames = false,
+    this.retainedDisplay,
   });
+
+  /// Snapshot to project for display: the accepted snapshot, or the
+  /// display-only retained copy while its authority refreshes.
+  ModelCacheSnapshotDto? get displaySnapshot => snapshot ?? retainedDisplay?.snapshot;
+
+  /// Provider names to render: accepted names, or the retained names while the
+  /// accepted projection is empty.
+  Map<String, String> get visibleDisplayNames =>
+      displayNames.isNotEmpty ? displayNames : retainedDisplay?.displayNames ?? const <String, String>{};
 
   /// True when this entry carries a snapshot, display-name projection
   /// (including an authoritative empty map), or an in-flight/failed read that
@@ -147,6 +181,7 @@ class ProviderModelSnapshotState extends Equatable {
     int? snapshotRevision,
     Map<String, String>? displayNames,
     bool? hasAuthoritativeDisplayNames,
+    Object? retainedDisplay = _unset,
   }) {
     return ProviderModelSnapshotState(
       snapshot: snapshot == _unset
@@ -162,6 +197,9 @@ class ProviderModelSnapshotState extends Equatable {
       displayNames: displayNames ?? this.displayNames,
       hasAuthoritativeDisplayNames:
           hasAuthoritativeDisplayNames ?? this.hasAuthoritativeDisplayNames,
+      retainedDisplay: retainedDisplay == _unset
+          ? this.retainedDisplay
+          : retainedDisplay as ProviderModelSnapshotDisplay?,
     );
   }
 
@@ -175,6 +213,7 @@ class ProviderModelSnapshotState extends Equatable {
     snapshotRevision,
     displayNames,
     hasAuthoritativeDisplayNames,
+    retainedDisplay,
   ];
 }
 
@@ -245,9 +284,10 @@ class ProviderUsageState extends Equatable {
     this.modelSnapshots = const {},
   });
 
-  /// Provider display names for canonical logical device [logicalDeviceKey].
+  /// Provider display names for canonical logical device [logicalDeviceKey],
+  /// including the display-only retained names while a binding refresh runs.
   Map<String, String> displayNamesFor(String logicalDeviceKey) =>
-      modelSnapshots[logicalDeviceKey]?.displayNames ?? const <String, String>{};
+      modelSnapshots[logicalDeviceKey]?.visibleDisplayNames ?? const <String, String>{};
 
   /// Whether [instanceId] has a resolved support answer (either direction) on
   /// [deviceId], i.e. the daemon has answered for it at least once.

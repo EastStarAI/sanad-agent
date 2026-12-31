@@ -1,0 +1,723 @@
+// Card 775 task 4: composer resume keeps the last accepted snapshot visible
+// (display only) while the new one loads and replaces it in one step; a fixed
+// placeholder appears only when nothing was ever known.
+//
+// The evidence tests render the approved b1 board states in Arabic at 402 pt
+// and 360 pt and on a wide desktop layout, and write PNGs only when
+// SANAD_COMPOSER_EVIDENCE_DIR is set. Every test uses fixed pumps (never
+// pumpAndSettle) and real fonts.
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
+import 'package:sanad_client/core/theme/app_themes.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/composer_slash_commands_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
+import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
+
+import '../helpers/pump_app.dart' show FakeVoiceStreamCubit;
+
+const _providerId = 'provider-1';
+const _modelId = 'model-a';
+
+/// Reads the option ids of the built thinking menu without opening it.
+List<String> thinkingMenuOptionIds(WidgetTester tester) {
+  final finder = find.byKey(const Key('route_thinking_mode_selector_button'));
+  expect(finder, findsOneWidget);
+  final button = tester.widget<PopupMenuButton<String>>(finder);
+  return button
+      .itemBuilder(tester.element(finder))
+      .map((item) => (item as PopupMenuItem<String>).value!)
+      .toList(growable: false);
+}
+
+ModelCacheSnapshotDto _snapshotFor({
+  required String providerName,
+  required String defaultOptionId,
+  required List<ThinkingControlOptionDto> options,
+}) => ModelCacheSnapshotDto(
+  instances: [
+    ModelCacheInstanceDto(
+      id: _providerId,
+      displayName: providerName,
+      status: 'ready',
+      isDefault: true,
+      cacheStatus: 'fetched',
+      models: [
+        ModelCacheModelDto(
+          id: _modelId,
+          thinkingControl: ThinkingControlDescriptorDto(
+            status: ThinkingCapabilityStatus.supported,
+            defaultOptionId: defaultOptionId,
+            options: options,
+          ),
+        ),
+      ],
+    ),
+  ],
+  recent: const [],
+);
+
+ModelCacheSnapshotDto _highSnapshot({String providerName = 'OpenCode Go'}) => _snapshotFor(
+  providerName: providerName,
+  defaultOptionId: 'high',
+  options: const [
+    ThinkingControlOptionDto(id: 'low', label: 'Low'),
+    ThinkingControlOptionDto(id: 'high', label: 'High'),
+  ],
+);
+
+ModelCacheSnapshotDto _maxSnapshot({String providerName = 'Provider Two'}) => _snapshotFor(
+  providerName: providerName,
+  defaultOptionId: 'max',
+  options: const [
+    ThinkingControlOptionDto(id: 'max', label: 'Max'),
+  ],
+);
+
+class _ResumeClient implements ProviderSetupClient {
+  String bindingKey = 'binding-1';
+  String currentBindingKey = 'binding-1';
+  Completer<ModelCacheSnapshotDto>? pendingSnapshot;
+  ModelCacheSnapshotDto snapshotResult = _highSnapshot();
+  ProviderUsageSupportDto support = const ProviderUsageSupportDto(support: {_providerId: true});
+  ProviderUsageResultDto usage = ProviderUsageResultDto(
+    status: 'available',
+    providerInstanceId: _providerId,
+    snapshot: ProviderUsageSnapshotDto(
+      providerInstanceId: _providerId,
+      providerTemplateId: 'opencode-go',
+      source: 'test',
+      fetchedAt: DateTime.utc(2026, 1, 1),
+      windows: const [
+        ProviderUsageWindowDto(type: 'five_hour', label: '5h', usedPercent: 50),
+      ],
+    ),
+  );
+  int _sequence = 0;
+  final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
+  final modelSnapshotsController = StreamController<ModelSnapshotPublication>.broadcast();
+
+  @override
+  int get modelSnapshotStartSequence => _sequence;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _sequence;
+
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => bindingKey;
+
+  @override
+  String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) => currentBindingKey;
+
+  @override
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    return (await readModelSnapshot(agent: agent)).snapshot;
+  }
+
+  @override
+  Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
+    _sequence += 1;
+    final start = _sequence;
+    final pending = pendingSnapshot;
+    final snapshot = pending != null ? await pending.future : snapshotResult;
+    return ModelSnapshotReadResult(
+      snapshot: snapshot,
+      transportKey: bindingKey,
+      startSequence: start,
+    );
+  }
+
+  @override
+  Stream<ModelCacheUpdateEvent> get modelUpdates => modelUpdatesController.stream;
+
+  @override
+  Stream<ModelSnapshotPublication> get modelSnapshots => modelSnapshotsController.stream;
+
+  @override
+  Future<ProviderUsageSupportDto> usageSupport({
+    required List<String> providerInstanceIds,
+    DeviceConfig? agent,
+  }) async => support;
+
+  @override
+  Future<ProviderUsageResultDto> usageGet({
+    required String providerInstanceId,
+    DeviceConfig? agent,
+  }) async => usage;
+
+  @override
+  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async => const [];
+
+  @override
+  Future<void> modelRecentRecord({
+    required String providerInstanceId,
+    required String modelId,
+    DeviceConfig? agent,
+  }) async {}
+
+  @override
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _ResumeSessionCubit extends Cubit<SessionState> implements SessionCubit {
+  _ResumeSessionCubit(Session? session) : super(SessionState(selectedSession: session));
+
+  void setThinkingMode(String? thinkingMode) {
+    final session = state.selectedSession;
+    if (session == null) return;
+    final trimmed = thinkingMode?.trim();
+    emit(
+      state.copyWith(
+        selectedSession: trimmed == null || trimmed.isEmpty
+            ? session.copyWith(clearThinkingMode: true)
+            : session.copyWith(thinkingMode: trimmed),
+      ),
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ResumeSessionMessagesCubit extends Cubit<SessionMessagesState> implements SessionMessagesCubit {
+  _ResumeSessionMessagesCubit() : super(const SessionMessagesState());
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _RecordingInputCubit extends Cubit<ConversationInputState> implements ConversationInputCubit {
+  _RecordingInputCubit(this.sessionCubit) : super(const ConversationInputState());
+
+  final _ResumeSessionCubit sessionCubit;
+  final List<String?> selectedThinkingModes = [];
+  final List<String?> admissions = [];
+
+  @override
+  void setDraftScope({required String? deviceId, required String? sessionId}) {}
+
+  @override
+  String? get explicitNextMessageThinkingMode => null;
+
+  @override
+  void admitRouteThinkingMode(String? thinkingMode) => admissions.add(thinkingMode);
+
+  @override
+  void reportRouteThinkingAdmission({
+    required String? providerId,
+    required String? modelId,
+    required bool admitsSelection,
+  }) {}
+
+  @override
+  Future<void> selectThinkingMode({
+    required CapabilityValueScope scope,
+    String? thinkingMode,
+  }) async {
+    selectedThinkingModes.add(thinkingMode);
+    sessionCubit.setThinkingMode(thinkingMode);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  late _ResumeClient client;
+  late ProviderUsageCubit usageCubit;
+  late SlashCommandTextController chatController;
+  late FocusNode focusNode;
+  late ComposerSlashCommandsCubit slashCubit;
+  late FakeVoiceStreamCubit voiceCubit;
+  late _ResumeSessionCubit sessionCubit;
+  late _ResumeSessionMessagesCubit messagesCubit;
+  late _RecordingInputCubit inputCubit;
+  late GlobalKey boundaryKey;
+
+  final agent = DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true);
+  final agentSlice = ConversationInputAgentSlice(activeAgent: agent, agents: [agent]);
+  const workspace = DeviceWorkspace(id: 'workspace-1', name: 'Project', path: '/project');
+  const capabilities = Capability(
+    supportsModelChange: true,
+    supportsToolPermissions: true,
+    supportsThinkingModeChange: true,
+    thinkingModeSource: ThinkingModeSource.model,
+  );
+
+  Future<void> loadFonts() async {
+    final cairo = FontLoader('Cairo');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      cairo.addFont(rootBundle.load('assets/fonts/Cairo-$weight.ttf'));
+    }
+    await cairo.load();
+    final materialIcons = FontLoader('MaterialIcons');
+    materialIcons.addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await materialIcons.load();
+    for (final family in [
+      'MaterialSymbolsOutlined',
+      'MaterialSymbolsRounded',
+      'MaterialSymbolsSharp',
+    ]) {
+      final font = rootBundle.load('packages/material_symbols_icons/lib/fonts/$family.ttf');
+      for (final registered in [family, 'packages/material_symbols_icons/$family']) {
+        final loader = FontLoader(registered);
+        loader.addFont(font);
+        await loader.load();
+      }
+    }
+  }
+
+  ConversationInputSlice sliceFor({
+    String? nextMessageThinkingMode,
+    WorkspacePermissionMode permissionMode = WorkspacePermissionMode.fullAccess,
+    bool isLoadingPermissionMode = false,
+  }) => ConversationInputSlice(
+    isProcessing: false,
+    nextMessageProviderId: _providerId,
+    nextMessageModel: _modelId,
+    nextMessageThinkingMode: nextMessageThinkingMode,
+    availableWorkspaces: const [workspace],
+    selectedWorkspace: workspace,
+    isLoadingWorkspaces: false,
+    requiresWorkspace: false,
+    permissionMode: permissionMode,
+    isLoadingPermissionMode: isLoadingPermissionMode,
+    pendingSuspendedRequest: null,
+    runtimeNotice: null,
+    queuedMessages: const [],
+  );
+
+  Future<void> pumpComposer(
+    WidgetTester tester, {
+    required ConversationInputSlice slice,
+    Locale locale = const Locale('en'),
+    AppThemeStyle style = AppThemeStyle.dark,
+    double width = 402,
+    bool mobile = true,
+  }) async {
+    AppPlatform.overrideIsMobile = mobile;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final theme = AppThemes.themeForStyle(style, fontFamily: AppFontFamily.cairo);
+    final scheme = theme.colorScheme;
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider<ComposerSlashCommandsCubit>.value(value: slashCubit),
+          BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
+          BlocProvider<SessionCubit>.value(value: sessionCubit),
+          BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+          BlocProvider<ConversationInputCubit>.value(value: inputCubit),
+        ],
+        child: MaterialApp(
+          locale: locale,
+          theme: theme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: kSupportedLocales,
+          home: Scaffold(
+            backgroundColor: scheme.surface,
+            body: Center(
+              child: RepaintBoundary(
+                key: boundaryKey,
+                child: Container(
+                  width: width,
+                  padding: const EdgeInsets.all(8),
+                  color: scheme.surface,
+                  child: ConversationInputComposer(
+                    chatController: chatController,
+                    chatFocusNode: focusNode,
+                    agentSlice: agentSlice,
+                    inputSlice: slice,
+                    capabilities: capabilities,
+                    inputBgColor: scheme.surface,
+                    borderColor: scheme.outline.withValues(alpha: 0.20),
+                    dimTextColor: scheme.onSurfaceVariant,
+                    chipBgColor: scheme.surfaceContainerHighest,
+                    onSelectSlashSuggestion: (_) {},
+                    onSendAttempt: ({
+                      MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+                      SendLatencyStamp? sendStamp,
+                    }) {},
+                    onStop: () {},
+                    sessionId: 'session-1',
+                    onConfirmFullAccess: () async => true,
+                    agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
+                    onPickAndCreateWorkspace: (_) async {},
+                    pickAttachmentFiles: () async => const [],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  Future<void> pumpFixed(WidgetTester tester, {int frames = 6}) async {
+    for (var i = 0; i < frames; i += 1) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+  }
+
+  Future<void> captureEvidence(WidgetTester tester, String fileName) async {
+    final dirPath = Platform.environment['SANAD_COMPOSER_EVIDENCE_DIR']?.trim();
+    if (dirPath == null || dirPath.isEmpty) return;
+    final boundary = boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 2.0);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      final dir = Directory(dirPath);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      File('${dir.path}/$fileName').writeAsBytesSync(data!.buffer.asUint8List());
+    });
+  }
+
+  setUpAll(loadFonts);
+
+  setUp(() async {
+    await getIt.reset();
+    client = _ResumeClient();
+    usageCubit = ProviderUsageCubit(localDeviceId: 'hardware-1', client: client);
+    getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
+    chatController = SlashCommandTextController();
+    focusNode = FocusNode();
+    slashCubit = ComposerSlashCommandsCubit(searcher: ({query, workspaceId}) async => const []);
+    voiceCubit = FakeVoiceStreamCubit();
+    sessionCubit = _ResumeSessionCubit(
+      Session(
+        id: 'session-1',
+        title: 'Session 1',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+        modelProvider: _providerId,
+        model: _modelId,
+      ),
+    );
+    messagesCubit = _ResumeSessionMessagesCubit();
+    inputCubit = _RecordingInputCubit(sessionCubit);
+    boundaryKey = GlobalKey();
+  });
+
+  tearDown(() async {
+    chatController.dispose();
+    focusNode.dispose();
+    await slashCubit.close();
+    await voiceCubit.close();
+    await inputCubit.close();
+    await messagesCubit.close();
+    await sessionCubit.close();
+    await usageCubit.close();
+    await client.modelUpdatesController.close();
+    await client.modelSnapshotsController.close();
+    await getIt.reset();
+  });
+
+  double heightOf(WidgetTester tester, String key) => tester.getRect(find.byKey(Key(key))).height;
+
+  testWidgets('resume keeps level, provider name, permission and usage fill; replacement is one step', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
+
+    await pumpComposer(tester, slice: sliceFor());
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsOneWidget);
+    expect(find.text(_modelId), findsOneWidget);
+    expect(find.text('Full Access'), findsOneWidget);
+    expect(find.byType(FractionallySizedBox), findsOneWidget);
+    final fill = tester.widget<FractionallySizedBox>(find.byType(FractionallySizedBox));
+    expect(fill.widthFactor, 0.5);
+
+    final thinkingBefore = tester.getRect(find.byKey(const Key('route_thinking_mode_selector_button')));
+    final modelBefore = tester.getRect(find.byKey(const Key('model_selector_btn')));
+    final permissionBefore = tester.getRect(find.byKey(const Key('permission_mode_selector_button')));
+    final cardBefore = heightOf(tester, 'composer_focus_surface');
+    final admissionsBefore = inputCubit.admissions.length;
+
+    // Resume: the transport binding moved; the same route target reloads.
+    client.bindingKey = 'binding-2';
+    client.currentBindingKey = 'binding-2';
+    client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+    client.snapshotResult = _maxSnapshot();
+    unawaited(
+      usageCubit.ensureModelSnapshot(
+        agent: agent,
+        providerId: _providerId,
+        modelId: _modelId,
+      ),
+    );
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+    expect(find.text('Loading...'), findsNothing);
+    expect(find.text('Loading…'), findsNothing);
+    expect(find.text('High'), findsOneWidget, reason: 'last accepted level stays');
+    expect(find.text('OpenCode Go'), findsOneWidget, reason: 'provider name stays');
+    expect(find.text(_modelId), findsOneWidget);
+    expect(find.text('Full Access'), findsOneWidget, reason: 'permission stays known');
+    expect(find.byType(FractionallySizedBox), findsOneWidget, reason: 'usage fill stays');
+    expect(
+      tester.widget<FractionallySizedBox>(find.byType(FractionallySizedBox)).widthFactor,
+      0.5,
+    );
+    expect(
+      tester.getRect(find.byKey(const Key('route_thinking_mode_selector_button'))),
+      thinkingBefore,
+      reason: 'thinking chip does not move',
+    );
+    expect(
+      tester.getRect(find.byKey(const Key('model_selector_btn'))),
+      modelBefore,
+      reason: 'model chip does not move',
+    );
+    expect(
+      tester.getRect(find.byKey(const Key('permission_mode_selector_button'))),
+      permissionBefore,
+    );
+    expect(heightOf(tester, 'composer_focus_surface'), cardBefore, reason: 'height does not move');
+    expect(inputCubit.admissions.length, admissionsBefore, reason: 'the old snapshot decides nothing');
+    final retained = usageCubit.state.modelSnapshotStateFor(agent.id);
+    expect(retained?.snapshot, isNull);
+    expect(retained?.retainedDisplay, isNotNull);
+    expect(retained?.isAuthoritative, isFalse);
+
+    client.pendingSnapshot!.complete(_maxSnapshot());
+    await pumpFixed(tester);
+
+    expect(find.text('Max'), findsOneWidget);
+    expect(find.text('High'), findsNothing);
+    expect(find.text('Provider Two'), findsOneWidget);
+    expect(find.text('OpenCode Go'), findsNothing);
+    expect(find.text('Full Access'), findsOneWidget);
+    expect(heightOf(tester, 'composer_focus_surface'), cardBefore);
+    final replaced = usageCubit.state.modelSnapshotStateFor(agent.id);
+    expect(replaced?.retainedDisplay, isNull);
+    expect(replaced?.snapshot, isNotNull);
+    expect(replaced?.isAuthoritative, isTrue);
+  });
+
+  testWidgets('a never-known snapshot shows a fixed placeholder, then swaps without moving height', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
+    client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+
+    await pumpComposer(tester, slice: sliceFor());
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
+    expect(find.text('Loading...'), findsNothing);
+    expect(
+      tester.widget<Tooltip>(
+        find.descendant(
+          of: find.byKey(const Key('route_thinking_mode_loading')),
+          matching: find.byType(Tooltip),
+        ),
+      ).message,
+      'Loading...',
+    );
+    final placeholder = tester.getRect(find.byKey(const Key('route_thinking_mode_loading')));
+    await pumpFixed(tester, frames: 2);
+    expect(
+      tester.getRect(find.byKey(const Key('route_thinking_mode_loading'))),
+      placeholder,
+      reason: 'the placeholder is fixed while loading',
+    );
+    final cardWhileLoading = heightOf(tester, 'composer_focus_surface');
+
+    client.pendingSnapshot!.complete(_highSnapshot());
+    await pumpFixed(tester);
+
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+    expect(find.text('High'), findsOneWidget);
+    expect(
+      heightOf(tester, 'composer_focus_surface'),
+      cardWhileLoading,
+      reason: 'resolving the level does not move the composer row height',
+    );
+  });
+
+  testWidgets('choosing another thinking level works while the retained snapshot is shown', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
+
+    await pumpComposer(tester, slice: sliceFor());
+    await pumpFixed(tester);
+    expect(find.text('High'), findsOneWidget);
+
+    client.bindingKey = 'binding-2';
+    client.currentBindingKey = 'binding-2';
+    client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+    client.snapshotResult = _maxSnapshot();
+    unawaited(
+      usageCubit.ensureModelSnapshot(
+        agent: agent,
+        providerId: _providerId,
+        modelId: _modelId,
+      ),
+    );
+    await pumpFixed(tester);
+    expect(find.text('High'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('thinking_mode_option_low')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('thinking_mode_option_low')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(inputCubit.selectedThinkingModes, ['low']);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('route_thinking_mode_selector_button')),
+        matching: find.text('Low'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+
+    client.pendingSnapshot!.complete(_maxSnapshot());
+    await pumpFixed(tester);
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+  });
+
+  for (final entry in <({String name, double width, bool mobile, String file, bool placeholder})>[
+    (
+      name: 'b1 resume 402',
+      width: 402,
+      mobile: true,
+      file: 'b1_ar402_resume.png',
+      placeholder: false,
+    ),
+    (
+      name: 'b1 resume 360',
+      width: 360,
+      mobile: true,
+      file: 'b1_ar360_resume.png',
+      placeholder: false,
+    ),
+    (
+      name: 'b1 resume wide desktop',
+      width: 820,
+      mobile: false,
+      file: 'b1_ar_wide_desktop_resume.png',
+      placeholder: false,
+    ),
+    (
+      name: 'b1 placeholder 402',
+      width: 402,
+      mobile: true,
+      file: 'b1_ar402_placeholder.png',
+      placeholder: true,
+    ),
+    (
+      name: 'b1 placeholder 360',
+      width: 360,
+      mobile: true,
+      file: 'b1_ar360_placeholder.png',
+      placeholder: true,
+    ),
+  ]) {
+    testWidgets('evidence ${entry.name}', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = Size(entry.width, 900);
+      addTearDown(tester.view.reset);
+      final arabic = const Locale('ar');
+      final l10n = await AppLocalizations.delegate.load(arabic);
+
+      if (entry.placeholder) {
+        client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+      }
+      await pumpComposer(
+        tester,
+        slice: sliceFor(),
+        locale: arabic,
+        width: entry.width,
+        mobile: entry.mobile,
+      );
+      await pumpFixed(tester);
+
+      if (entry.placeholder) {
+        expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
+        expect(find.text(l10n.thinkingModeLoadingLabel), findsNothing);
+      } else {
+        // Resume state: the accepted snapshot is retained while its reload is
+        // still in flight, so the level, model, provider and permission stay.
+        client.bindingKey = 'binding-2';
+        client.currentBindingKey = 'binding-2';
+        client.pendingSnapshot = Completer<ModelCacheSnapshotDto>();
+        client.snapshotResult = _maxSnapshot();
+        unawaited(
+          usageCubit.ensureModelSnapshot(
+            agent: agent,
+            providerId: _providerId,
+            modelId: _modelId,
+          ),
+        );
+        await pumpFixed(tester);
+        expect(find.byKey(const Key('route_thinking_mode_loading')), findsNothing);
+        expect(find.text(l10n.thinkingModeLoadingLabel), findsNothing);
+        expect(
+          usageCubit.state.modelSnapshotStateFor(agent.id)?.retainedDisplay,
+          isNotNull,
+          reason: 'the accepted snapshot is retained for display while reloading',
+        );
+        expect(usageCubit.state.modelSnapshotStateFor(agent.id)?.snapshot, isNull);
+        expect(find.textContaining('OpenCode Go'), findsOneWidget);
+        expect(find.byKey(const Key('permission_mode_selector_button')), findsOneWidget);
+        expect(thinkingMenuOptionIds(tester), containsAll(<String>['low', 'high']));
+      }
+      expect(tester.takeException(), isNull);
+      await captureEvidence(tester, entry.file);
+    });
+  }
+}

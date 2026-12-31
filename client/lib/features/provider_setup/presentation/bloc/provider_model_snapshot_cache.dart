@@ -171,11 +171,17 @@ class ProviderModelSnapshotCache {
     slot.targetKey = null;
     slot.providerId = null;
     slot.modelId = null;
+    // A real route/provider change must never keep the display-only old snapshot.
+    if (slot.snapshotState.retainedDisplay != null) {
+      slot.snapshotState = slot.snapshotState.copyWith(retainedDisplay: null);
+      if (!closed) _onEntryChanged(slot.logicalKey, slot.snapshotState);
+    }
   }
 
   /// Retires accepted snapshot authority produced on a transport binding that
   /// no longer matches the caller, while keeping the logical route target so
-  /// the current binding refetches once through the ordered path.
+  /// the current binding refetches once through the ordered path. The last
+  /// accepted snapshot and display names stay only as display-retained copies.
   void retireForBindingChange(ProviderModelSnapshotSlot slot, int cutoff) {
     slot.provenance.invalidationEpoch += 1;
     slot.provenance.invalidationCutoff = cutoff;
@@ -185,8 +191,18 @@ class ProviderModelSnapshotCache {
     slot.acceptedTransportKey = null;
     slot.needsCapabilityRefresh = false;
     slot.recoveryIntent = null;
-    slot.snapshotState = const ProviderModelSnapshotState();
-    if (!closed) _onEntryChanged(slot.logicalKey, null);
+    final current = slot.snapshotState;
+    final retained = current.snapshot != null || current.displayNames.isNotEmpty
+        ? ProviderModelSnapshotDisplay(
+            snapshot: current.snapshot,
+            displayNames: current.displayNames,
+          )
+        : current.retainedDisplay;
+    slot.snapshotState = ProviderModelSnapshotState(
+      snapshotRevision: current.snapshotRevision,
+      retainedDisplay: retained,
+    );
+    if (!closed) _onEntryChanged(slot.logicalKey, slot.snapshotState);
   }
 
   bool invalidateDevice({
@@ -237,7 +253,7 @@ class ProviderModelSnapshotCache {
       return;
     }
     final state = slot.snapshotState;
-    if (state.hasCatalogState) {
+    if (state.hasCatalogState || state.retainedDisplay != null) {
       slot.acceptedTransportKey = null;
       slot.snapshotState = const ProviderModelSnapshotState();
       _emit(slot);

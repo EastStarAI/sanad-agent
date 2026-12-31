@@ -383,6 +383,98 @@ void main() {
     expect(entries['device-1']?.displayNames, {'provider': 'Provider A'});
   });
 
+  test('binding mismatch keeps the last accepted snapshot and names as display only until replacement', () async {
+    final client = _ProvenanceClient()
+      ..snapshotResult = _snapshot('model-a', displayName: 'Provider A')
+      ..bindingKey = 'binding-a'
+      ..currentBindingKey = 'binding-a';
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
+    addTearDown(owner.dispose);
+
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+    );
+    expect(client.readSnapshotCalls, 1);
+    final accepted = entries['device-1']?.snapshot;
+
+    client
+      ..bindingKey = 'binding-b'
+      ..currentBindingKey = 'binding-b'
+      ..snapshotResult = _snapshot('model-b', displayName: 'Provider B');
+    final gate = Completer<void>();
+    client.readGate = () => gate.future;
+    final pending = owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+    );
+    await pumpEventQueue();
+    final retained = entries['device-1'];
+    expect(retained?.snapshot, isNull, reason: 'retired authority is not the accepted snapshot');
+    expect(retained?.displayNames, isEmpty, reason: 'retained names are display-only');
+    expect(retained?.isAuthoritative, isFalse);
+    expect(retained?.isLoading, isTrue);
+    expect(identical(retained?.retainedDisplay?.snapshot, accepted), isTrue);
+    expect(retained?.displaySnapshot?.instances.single.models.single.id, 'model-a');
+    expect(retained?.visibleDisplayNames, {'provider': 'Provider A'});
+
+    gate.complete();
+    client.readGate = null;
+    await pending;
+    expect(entries['device-1']?.retainedDisplay, isNull);
+    expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-b');
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider B'});
+    expect(entries['device-1']?.visibleDisplayNames, {'provider': 'Provider B'});
+  });
+
+  test('a route target change drops the display-only retained snapshot', () async {
+    final client = _ProvenanceClient()
+      ..snapshotResult = _snapshot('model-a', displayName: 'Provider A')
+      ..bindingKey = 'binding-a'
+      ..currentBindingKey = 'binding-a';
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
+    addTearDown(owner.dispose);
+
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+    );
+    client
+      ..bindingKey = 'binding-b'
+      ..currentBindingKey = 'binding-b';
+    final refreshGate = Completer<void>();
+    client.readGate = () => refreshGate.future;
+    final refresh = owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+    );
+    await pumpEventQueue();
+    expect(entries['device-1']?.retainedDisplay, isNotNull);
+
+    final newTarget = owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider-2',
+      modelId: 'model-c',
+    );
+    await pumpEventQueue();
+    expect(
+      entries['device-1']?.retainedDisplay,
+      isNull,
+      reason: 'a real route/provider change must not keep the old display snapshot',
+    );
+    expect(entries['device-1']?.displaySnapshot, isNull);
+
+    refreshGate.complete();
+    client.readGate = null;
+    await Future.wait([refresh, newTarget]);
+  });
+
   test('pending binding lookup projects loading on cold and post-retire catalog state', () async {
     final client = _ProvenanceClient()
       ..snapshotResult = _snapshot('model-a')

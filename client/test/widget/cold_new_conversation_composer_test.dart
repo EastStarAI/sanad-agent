@@ -514,7 +514,8 @@ void main() {
       answerPending(local, socketName: 'local', snapshotPayload: _snapshotA);
     }
     expect(commandsOn(cloud, 'model.snapshot'), hasLength(1), reason: 'one B request is in flight');
-    expect(find.text('Loading...'), findsOneWidget, reason: 'pending header keeps its truthful state');
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget, reason: 'pending header keeps its truthful state');
+    expect(find.byTooltip('Loading...'), findsOneWidget);
     expect(find.text(seededProviderId), findsNothing, reason: 'provider UUID is never rendered');
     expect(find.textContaining('Not reported'), findsNothing);
 
@@ -524,7 +525,8 @@ void main() {
     expect(created.containsKey('thinking_mode'), isFalse, reason: 'no send gate; pending send omits the key');
     final sentPending = conversationRepository.sentMessageRequests.last;
     expect(sentPending['thinking_mode'], isNull);
-    expect(find.text('Loading...'), findsOneWidget, reason: 'header stays truthful while unresolved');
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget, reason: 'header stays truthful while unresolved');
+    expect(find.byTooltip('Loading...'), findsOneWidget);
 
     // Resolution: admitted mode resolves in memory and is sent afterwards.
     // Send the remaining snapshot over the cloud transport.

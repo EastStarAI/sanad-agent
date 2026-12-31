@@ -235,6 +235,90 @@ void main() {
     expect(slot.snapshotState.snapshotRevision, revision);
   });
 
+  test('binding retirement keeps the last accepted snapshot as display-only and replacement clears it', () {
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final cache = _cache(entries: entries);
+    addTearDown(cache.dispose);
+
+    final slot = cache.obtainSlot('local');
+    cache.applyBinding(slot, 'binding-a', 1);
+    final accepted = _snapshot('one', displayName: 'Provider One');
+    expect(
+      cache
+          .acceptWithProvenance(
+            slot: slot,
+            snapshot: accepted,
+            provenance: const SnapshotTransportProvenance(
+              transportKey: 'binding-a',
+              startSequence: 1,
+            ),
+            order: cache.allocateOrder(),
+          )
+          .accepted,
+      isTrue,
+    );
+    final revision = slot.snapshotState.snapshotRevision;
+
+    cache.retireForBindingChange(slot, 2);
+    final retired = entries['local']!;
+    expect(retired.snapshot, isNull, reason: 'retired authority is not an accepted snapshot');
+    expect(retired.displayNames, isEmpty, reason: 'retired names are not accepted names');
+    expect(retired.isAuthoritative, isFalse);
+    expect(retired.hasCatalogState, isFalse);
+    expect(identical(retired.retainedDisplay?.snapshot, accepted), isTrue);
+    expect(retired.retainedDisplay?.displayNames, {'provider': 'Provider One'});
+    expect(retired.displaySnapshot, same(accepted));
+    expect(retired.visibleDisplayNames, {'provider': 'Provider One'});
+    expect(retired.snapshotRevision, revision, reason: 'retiring is not a new acceptance');
+    expect(cache.isFresh(slot), isFalse);
+
+    expect(cache.applyBinding(slot, 'binding-b', 2), isTrue);
+    final replacement = _snapshot('two', displayName: 'Provider Two');
+    expect(
+      cache
+          .acceptWithProvenance(
+            slot: slot,
+            snapshot: replacement,
+            provenance: const SnapshotTransportProvenance(
+              transportKey: 'binding-b',
+              startSequence: 3,
+            ),
+            order: cache.allocateOrder(),
+          )
+          .accepted,
+      isTrue,
+    );
+    expect(slot.snapshotState.retainedDisplay, isNull);
+    expect(identical(slot.snapshotState.snapshot, replacement), isTrue);
+    expect(slot.snapshotState.displayNames, {'provider': 'Provider Two'});
+    expect(slot.snapshotState.snapshotRevision, revision + 1);
+  });
+
+  test('target retirement clears the display-only retained snapshot', () {
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final cache = _cache(entries: entries);
+    addTearDown(cache.dispose);
+
+    final slot = cache.obtainSlot('local');
+    cache.applyBinding(slot, 'binding-a', 1);
+    cache.acceptWithProvenance(
+      slot: slot,
+      snapshot: _snapshot('one'),
+      provenance: const SnapshotTransportProvenance(
+        transportKey: 'binding-a',
+        startSequence: 1,
+      ),
+      order: cache.allocateOrder(),
+    );
+    cache.retireForBindingChange(slot, 2);
+    expect(slot.snapshotState.retainedDisplay, isNotNull);
+
+    cache.retireForTargetChange(slot, 3);
+    expect(slot.snapshotState.retainedDisplay, isNull);
+    expect(slot.snapshotState.displaySnapshot, isNull);
+    expect(entries['local']?.displaySnapshot, isNull);
+  });
+
   test('recovery intent migrates to the new binding epoch', () {
     final entries = <String, ProviderModelSnapshotState?>{};
     final cache = _cache(entries: entries);
