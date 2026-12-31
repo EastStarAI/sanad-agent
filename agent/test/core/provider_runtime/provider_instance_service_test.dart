@@ -12,6 +12,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
@@ -1022,6 +1023,88 @@ void main() {
     });
   });
 
+  group('stored connections keep their old addresses (card 1209)', () {
+    // A stored connection's address, model, key and id never change when a
+    // template address is corrected: template edits apply to new instances
+    // only. This group fails if anything rewrites a stored address to the
+    // new template default.
+    test('stored opencode-go, kimi (.cn/.ai) and xai rows stay unchanged', () {
+      const cases = [
+        (
+          templateId: 'opencode-go',
+          name: 'Go stored',
+          baseUrl: 'https://opencode.ai/zen/go/v1',
+          model: 'kimi-k2.7-code',
+        ),
+        (
+          templateId: 'kimi',
+          name: 'Kimi CN stored',
+          baseUrl: 'https://api.moonshot.cn/v1',
+          model: 'moonshot-v1-8k',
+        ),
+        (
+          templateId: 'kimi',
+          name: 'Kimi AI stored',
+          baseUrl: 'https://api.moonshot.ai/v1',
+          model: 'moonshot-v1-32k',
+        ),
+        (
+          templateId: 'xai',
+          name: 'XAI stored',
+          baseUrl: 'https://api.x.ai/v1',
+          model: 'grok-2-1212',
+        ),
+      ];
+
+      for (final c in cases) {
+        final created = instanceService.create(
+          templateId: c.templateId,
+          displayName: c.name,
+          authMethod: ProviderAuthMethod.apiKey,
+          baseUrl: c.baseUrl,
+          defaultModel: c.model,
+        );
+
+        final stored = repo.findById(created.id)!;
+        expect(stored.id, created.id, reason: c.name);
+        expect(stored.baseUrl, c.baseUrl, reason: c.name);
+        expect(
+          stored.defaultModel,
+          ProviderModelId.normalize(
+            templateId: c.templateId,
+            protocol: stored.protocol,
+            rawModelId: c.model,
+          ),
+          reason: c.name,
+        );
+        // The corrected template still recognizes the stored address.
+        expect(
+          stored.template!.baseUrlMatches(stored.baseUrl),
+          isTrue,
+          reason: c.name,
+        );
+        expect(stored.effectiveBaseUrl, c.baseUrl, reason: c.name);
+      }
+    });
+
+    test('new instances receive the corrected template address', () {
+      final go = instanceService.create(
+        templateId: 'opencode-go',
+        displayName: 'Go new',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      expect(go.baseUrl, 'https://opencode.ai/inference/go/openai/v1');
+
+      final llama = instanceService.create(
+        templateId: 'llama-cpp',
+        displayName: 'Llama new',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      expect(llama.baseUrl, 'http://localhost:9931/v1');
+      // No fixed model: creation works with an empty default.
+      expect(llama.defaultModel, isNull);
+    });
+  });
 }
 
 // ── Test helpers ─────────────────────────────────────────────────────────

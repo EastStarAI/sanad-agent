@@ -112,7 +112,9 @@ class ProviderCredentialResolver {
       if (baseUrl.isEmpty && genericKey.isEmpty) {
         return CredentialResolutionResult(
           status: CredentialResolutionStatus.missing,
-          profile: ProviderRegistry.profiles.first,
+          // By id, never by list position: the first template is `custom`
+          // since card 1209, and no default may depend on declaration order.
+          profile: ProviderRegistry.findByNameOrAlias('openai')!,
           reason: 'No provider configured.',
         );
       }

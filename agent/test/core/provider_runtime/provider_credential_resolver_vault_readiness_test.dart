@@ -38,6 +38,18 @@ void main() {
         vaultReadiness: () => readiness,
       );
 
+  test('with nothing configured the fallback profile is openai by id, '
+      'not by list position', () async {
+    final envFile = File('${root.path}/.env')..writeAsStringSync('');
+    final emptyEnv = EnvFileService(envPath: envFile.path);
+    final resolver = ProviderCredentialResolver(emptyEnv, credStore);
+
+    final result = resolver.resolveActive();
+
+    expect(result.status, CredentialResolutionStatus.missing);
+    expect(result.profile.name, 'openai');
+  });
+
   test('an opening vault reports vault_not_ready, not a missing key', () {
     final resolver = resolverWith(_FakeVaultReadiness(ready: false));
 
@@ -52,7 +64,10 @@ void main() {
   test('a settled vault reports the real missing-key answer', () {
     final resolver = resolverWith(_FakeVaultReadiness(ready: true));
 
-    expect(resolver.resolve('openai').reason, contains('No API key configured'));
+    expect(
+      resolver.resolve('openai').reason,
+      contains('No API key configured'),
+    );
   });
 
   test('a provider that needs no credential never waits on the vault', () {
@@ -66,7 +81,9 @@ void main() {
 
   test('a configured key is ready even while the vault is opening', () {
     final envFile = File('${root.path}/.env')
-      ..writeAsStringSync('ACTIVE_PROVIDER=openai\nOPENAI_API_KEY=sk-configured\n');
+      ..writeAsStringSync(
+        'ACTIVE_PROVIDER=openai\nOPENAI_API_KEY=sk-configured\n',
+      );
     final resolver = ProviderCredentialResolver(
       EnvFileService(envPath: envFile.path),
       credStore,
@@ -112,7 +129,10 @@ void main() {
   test('a resolver with no vault keeps its previous answers', () {
     final resolver = ProviderCredentialResolver(env, credStore);
 
-    expect(resolver.resolve('openai').reason, contains('No API key configured'));
+    expect(
+      resolver.resolve('openai').reason,
+      contains('No API key configured'),
+    );
   });
 }
 

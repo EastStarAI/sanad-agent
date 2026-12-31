@@ -134,6 +134,70 @@ CHATGPT_SESSION_TOKEN=legacy-token
     expect(codex.warning, isNotNull);
   });
 
+  // Repair round 1: env inference must resolve exactly as on the plan
+  // branch. This table fails if any card-1209 inference branch returns.
+  // Values are the plan-branch results (no ACTIVE_PROVIDER, neutral model);
+  // the only allowed difference is the removed dead xai-oauth branch.
+  test('env inference matches the plan branch address for address', () {
+    const planValues = <String, String>{
+      'https://api.z.ai/api/anthropic': 'anthropic',
+      'https://api.z.ai/api/paas/v4': 'custom',
+      'https://opencode.ai/inference/go/anthropic': 'anthropic',
+      'https://api.moonshot.ai/anthropic': 'anthropic',
+      'https://api.z.ai/api/coding/paas/v4': 'custom',
+      'http://localhost:8080/v1': 'custom',
+      'http://localhost:9931/v1': 'custom',
+      'https://gateway.example/v1/team1234': 'custom',
+      'https://nvidia.example/v1/1234': 'nvidia',
+      'https://api.x.ai/v1': 'xai',
+      'https://api.grok.com/v1': 'xai',
+      'https://api.moonshot.cn/v1': 'custom',
+      'https://api.moonshot.ai/v1': 'custom',
+      'https://opencode.ai/zen/go/v1': 'custom',
+      'https://opencode.ai/inference/go/openai/v1': 'custom',
+      'https://x.com/i/api/v1/grok': 'xai',
+    };
+
+    for (final entry in planValues.entries) {
+      // A competing provider-specific key is present on purpose: inference
+      // must ignore it, exactly as on the plan branch.
+      final env = envWith('''
+LLM_BASE_URL=${entry.key}
+LLM_MODEL=neutral-model
+ZAI_API_KEY=sk-zai-test
+ZAI_CODING_API_KEY=sk-zai-coding-test
+KIMI_API_KEY=sk-kimi-test
+OPENCODE_GO_API_KEY=sk-go-test
+''');
+      final credStore = ProviderCredentialStore(
+        storePath: '${tempSanadHome.path}/provider_auth.json',
+      );
+      final service = ProviderStateService(env, credStore);
+      expect(
+        service.resolveActiveProviderId(),
+        entry.value,
+        reason: entry.key,
+      );
+    }
+  });
+
+  test('stored old opencode-go address counts as current (1209)', () {
+    final env = envWith('''
+LLM_BASE_URL=https://opencode.ai/zen/go/v1
+LLM_MODEL=kimi-k2.7-code
+OPENCODE_GO_API_KEY=sk-go-test
+''');
+    final credStore = ProviderCredentialStore(
+      storePath: '${tempSanadHome.path}/provider_auth.json',
+    );
+    final service = ProviderStateService(env, credStore);
+
+    final go = service.allStates().firstWhere((s) => s.id == 'opencode-go');
+    expect(go.isCurrent, isTrue);
+    expect(go.configured, isTrue);
+    expect(go.selectedModel, equals('kimi-k2.7-code'));
+  });
+
   test('providersPayload returns unified contract shape', () {
     final env = envWith('''
 ACTIVE_PROVIDER=openrouter

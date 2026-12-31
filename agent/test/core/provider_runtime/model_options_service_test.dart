@@ -57,7 +57,7 @@ OPENAI_API_KEY=sk-openai-test
                 'data': [
                   {'id': 'gpt-4-custom'},
                   {'id': 'o1-mini'},
-                  {'id': 'gpt-4o-mini'},
+                  {'id': 'gpt-6-luna'},
                   {'id': 'gpt-4o'},
                   {'id': 'some-other-model'},
                 ],
@@ -76,20 +76,20 @@ OPENAI_API_KEY=sk-openai-test
         clientFactory: mockClientFactory,
       );
 
-      // OpenAI fallback models in registry are: ['gpt-4o', 'gpt-4o-mini', 'o1-mini']
-      // So the expected sorted models list should be:
-      // 1. fallback models first in order: 'gpt-4o', 'gpt-4o-mini', 'o1-mini'
-      // 2. remaining live models in their default/alphabetical order: 'gpt-4-custom', 'some-other-model'
+      // The registry OpenAI fallback list is ['gpt-6-luna'] (card 1209), so
+      // the expected sorted models list is:
+      // 1. fallback models first in registry order: 'gpt-6-luna'
+      // 2. remaining live models in their default/alphabetical order
       final result = await service.optionsFor('openai', fetchLive: true);
 
       expect(result.source, equals('live'));
       expect(
         result.models,
         equals([
-          'gpt-4o',
-          'gpt-4o-mini',
-          'o1-mini',
+          'gpt-6-luna',
           'gpt-4-custom',
+          'gpt-4o',
+          'o1-mini',
           'some-other-model',
         ]),
       );

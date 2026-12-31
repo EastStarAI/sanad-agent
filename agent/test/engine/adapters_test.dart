@@ -2992,7 +2992,11 @@ void main() {
       expect(profile, isNotNull);
       expect(profile.name, equals('opencode-go'));
       expect(profile.displayName, equals('OpenCode Go'));
-      expect(profile.defaultBaseUrl, equals('https://opencode.ai/zen/go/v1'));
+      expect(
+        profile.defaultBaseUrl,
+        equals('https://opencode.ai/inference/go/openai/v1'),
+      );
+      expect(profile.fallbackModels.first, equals('kimi-k3'));
       expect(profile.envApiKeyName, equals('OPENCODE_GO_API_KEY'));
       expect(profile.envModelName, equals('OPENCODE_GO_MODEL'));
       expect(profile.envBaseUrlName, equals('OPENCODE_GO_BASE_URL'));
@@ -3003,6 +3007,7 @@ void main() {
       expect(profile.aliases, contains('go'));
       expect(profile.aliases, contains('opencode-go-sub'));
       expect(profile.fallbackModels, contains('kimi-k2.7-code'));
+      expect(profile.legacyBaseUrls, contains('https://opencode.ai/zen/go/v1'));
       expect(profile.fallbackModels, contains('glm-5.2'));
     });
   });
