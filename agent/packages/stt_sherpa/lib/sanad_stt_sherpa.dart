@@ -15,7 +15,7 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 import 'src/sherpa_bindings.dart';
 
 export 'src/sherpa_bindings.dart' show loadSherpaBindings;
-export 'src/sherpa_worker.dart' show sherpaWorkerEntry;
+export 'src/sherpa_worker.dart' show sherpaWorkerEntry, BatchVad, resetBatchVad;
 
 /// Whether this build can run sherpa-onnx at all.
 ///

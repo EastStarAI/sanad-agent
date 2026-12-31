@@ -61,6 +61,9 @@ class ComposerModelChip extends StatefulWidget {
   /// keyboard and rely on the dialog's own focus handling.
   final bool dismissComposerKeyboardOnOpen;
 
+  /// Use the fixed-height conversation row styling, not the schedule form's.
+  final bool inComposerRow;
+
   /// Receives the provider instance id and model id the user picked.
   final void Function(String providerId, String modelId) onModelSelected;
 
@@ -77,6 +80,7 @@ class ComposerModelChip extends StatefulWidget {
     required this.borderColor,
     required this.onModelSelected,
     this.dismissComposerKeyboardOnOpen = false,
+    this.inComposerRow = false,
   });
 
   /// The effective provider instance id: the caller's pending selection wins,
@@ -178,12 +182,13 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
     ) {
       final currentModel = _currentModelLabel(providerDisplayNames);
 
-      return InkWell(
+      final chip = InkWell(
         key: const Key('model_selector_btn'),
         onTap: () => _openModelPicker(context),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(widget.inComposerRow ? 12 : 8),
         child: _buildModelChip(context, currentModel, widget.contextUsage, progress, progressColor),
       );
+      return widget.inComposerRow ? Tooltip(message: currentModel, child: chip) : chip;
     }
 
     return showProgress
@@ -284,16 +289,28 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
     final provider = parts.length > 1 ? parts[0] : null;
     final model = parts.length > 1 ? parts[1] : text;
 
-    final useTwoLineLayout = provider != null && SidebarBreakpoints.isCompact(context);
+    final inRow = widget.inComposerRow;
+    final radius = BorderRadius.circular(inRow ? 12 : 8);
+    final scaler = inRow ? MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.5) : null;
+    final twoLines =
+        provider != null &&
+        (scaler == null ? SidebarBreakpoints.isCompact(context) : (scaler.scale(11) + scaler.scale(9.5)) * 1.25 <= 34);
+    final modelStyle = AppTypography.text(
+      context,
+      color: widget.dimTextColor,
+      fontSize: 11,
+      fontWeight: inRow || twoLines ? FontWeight.w500 : null,
+    );
 
     return Container(
+      constraints: inRow ? const BoxConstraints.tightFor(height: 36) : null,
       decoration: BoxDecoration(
         color: widget.chipBgColor.withValues(alpha: 0.50),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: radius,
         border: Border.all(color: widget.borderColor),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: inRow ? BorderRadius.circular(11) : radius,
         child: Stack(
           alignment: Alignment.centerLeft,
           children: [
@@ -303,64 +320,68 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
                     widthFactor: progress,
-                    child: Container(
-                      color: progressColor.withValues(alpha: 0.20),
+                    heightFactor: 1,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: progressColor.withValues(alpha: 0.20),
+                        borderRadius: inRow ? const BorderRadius.horizontal(left: Radius.circular(11)) : null,
+                      ),
                     ),
                   ),
                 ),
               ),
             Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: useTwoLineLayout ? 2 : 4),
+              padding: EdgeInsets.symmetric(horizontal: inRow ? 7 : 8, vertical: inRow ? 0 : (twoLines ? 2 : 4)),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   if (contextUsage?.usageFraction != null) ...[
                     ContextUsageIndicator(usage: contextUsage!),
-                    const SizedBox(width: 6),
+                    SizedBox(width: inRow ? 5 : 6),
                   ],
-                  if (useTwoLineLayout)
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            model,
-                            style: AppTypography.text(context,
-                              color: widget.dimTextColor,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
+                  Flexible(
+                    child: Directionality(
+                      textDirection: inRow ? TextDirection.ltr : Directionality.of(context),
+                      child: twoLines
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Text(
+                                  model,
+                                  textAlign: inRow ? TextAlign.center : null,
+                                  textScaler: scaler,
+                                  style: inRow ? modelStyle.copyWith(height: 1.25) : modelStyle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  provider,
+                                  textAlign: inRow ? TextAlign.center : null,
+                                  textScaler: scaler,
+                                  style: AppTypography.text(
+                                    context,
+                                    color: widget.dimTextColor.withValues(alpha: 0.7),
+                                    fontSize: inRow ? 9.5 : 9,
+                                  ).copyWith(height: inRow ? 1.25 : null),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            )
+                          : Text(
+                              inRow ? model : text,
+                              textAlign: inRow ? TextAlign.center : null,
+                              textScaler: scaler,
+                              style: inRow ? modelStyle.copyWith(height: 1.2) : modelStyle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            provider,
-                            style: AppTypography.text(context,
-                              color: widget.dimTextColor.withValues(alpha: 0.7),
-                              fontSize: 9,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    // The always-available picker must stay horizontally bounded
-                    // in a narrow composer: the label shrinks instead of
-                    // overflowing the row.
-                    Flexible(
-                      child: Text(
-                        text,
-                        style: AppTypography.text(context, color: widget.dimTextColor, fontSize: 11),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
                     ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.keyboard_arrow_down, size: 12, color: widget.dimTextColor),
+                  ),
+                  SizedBox(width: inRow ? 5 : 4),
+                  Icon(Icons.keyboard_arrow_down, size: inRow ? 14 : 12, color: widget.dimTextColor),
                 ],
               ),
             ),
