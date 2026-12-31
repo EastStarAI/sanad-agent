@@ -12,6 +12,7 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -1507,10 +1508,10 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
     });
 
-    testWidgets('a Serper connection is offered as the connection and saves Serper', (
+    testWidgets('a usable Serper connection is offered as the connection and saves Serper', (
       tester,
     ) async {
-      final settings = FakeModelsSettings();
+      final settings = FakeModelsSettings(serperConfigured: true);
       final page = pageJson(searchProvider: 'ddg');
       page['providers'] = [
         ...(page['providers'] as List),
@@ -1550,6 +1551,70 @@ void main() {
         {'web_search_provider': 'serper'},
       ]);
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+    });
+
+    testWidgets('a keyless Serper connection is not selectable and its add key row opens its editor', (
+      tester,
+    ) async {
+      final settings = FakeModelsSettings();
+      final page = pageJson(searchProvider: 'ddg');
+      page['providers'] = [
+        ...(page['providers'] as List),
+        providerJson(
+          id: 'serper-1',
+          name: 'Serper',
+          templateId: 'serper',
+          place: 'cloud',
+          state: 'needs_auth',
+          abilities: const [
+            {
+              'ability': 'search',
+              'enabled': true,
+              'executable': true,
+              'wire': 'serper_search',
+            },
+          ],
+        ),
+      ];
+      final setup = FakeProviderSetup(
+        instances: [
+          {
+            'id': 'serper-1',
+            'template_id': 'serper',
+            'display_name': 'Serper',
+            'protocol': 'openai_compatible',
+            'auth_method': 'api_key',
+            'status': 'needs_auth',
+            'abilities': [
+              {'ability': 'search', 'enabled': true, 'executable': true, 'wire': 'serper_search'},
+            ],
+          },
+        ],
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: page),
+        settings: settings,
+        setup: setup,
+      );
+      await _openSearch(tester);
+
+      expect(find.byKey(ModelsChangeKeys.searchSerperConnection('serper-1')), findsNothing);
+      final row = find.byKey(ModelsChangeKeys.searchOptionSerper);
+      expect(row, findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsOneWidget);
+
+      await tester.tap(row);
+      await _frames(tester);
+      expect(settings.updates, isEmpty);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.serperAddKey));
+      await _frames(tester);
+      await tester.pump();
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+      expect(find.byType(ProviderManagePage), findsOneWidget);
     });
 
     testWidgets('Serper key entry is hidden, eye toggles it, saved key is not read back', (tester) async {

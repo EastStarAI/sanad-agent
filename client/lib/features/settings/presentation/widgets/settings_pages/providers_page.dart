@@ -333,27 +333,30 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
-  /// Plan 746d: the Serper connections the search row offers beside the free
-  /// DuckDuckGo choice.
-  List<ProviderPageProviderDto> _searchProviders(ProviderPageDto page) {
-    final usable = <ProviderPageProviderDto>[];
+  /// Plan 746d: the single Serper connection the search row offers beside the
+  /// free DuckDuckGo choice.
+  ProviderPageProviderDto? _searchConnection(ProviderPageDto page) {
     for (final provider in page.providers) {
-      if (!provider.isInstance) continue;
+      if (!provider.isInstance || provider.templateId != 'serper') continue;
       final search = provider.abilities.any(
         (ability) => ability.ability == 'search' && ability.enabled && ability.executable,
       );
-      if (search) usable.add(provider);
+      if (search) return provider;
     }
-    return usable;
+    return null;
   }
 
   Future<void> _openSearchChangeSheet() async {
     final page = _page;
+    final connection = page == null ? null : _searchConnection(page);
     final changed = await showSearchChangeSheet(
       context,
       device: widget.device,
       client: _settingsClient,
-      providers: page == null ? const [] : _searchProviders(page),
+      serperConnection: connection,
+      onOpenSerperConnection: connection == null
+          ? null
+          : () => unawaited(_openProviderManage(connection)),
     );
     if (changed && mounted) await _load();
   }
