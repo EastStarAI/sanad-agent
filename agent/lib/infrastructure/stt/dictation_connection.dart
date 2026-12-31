@@ -240,11 +240,8 @@ class DictationConnection {
       await _abandonStart();
       return;
     }
-    final files = service.store.resolve(
-      service.settings,
-      selectedModelId: service.selectedModelId,
-    );
-    if (files == null) {
+    final target = service.resolveDictationTarget();
+    if (target == null) {
       transport.send('dictation_error', {
         'code': 'model_not_installed',
         'message': 'install a dictation model first',
@@ -263,7 +260,7 @@ class DictationConnection {
     }
     final SttEngine engine;
     try {
-      engine = await service.acquireEngine(files);
+      engine = await service.acquireDictationTarget(target);
     } on SttException catch (error) {
       // An engine that exists but cannot load is the same class of fact as a
       // missing one, and it is never a daemon failure: rethrowing here reached
@@ -285,7 +282,7 @@ class DictationConnection {
       // The channel closed (or cancelled, or overflowed) while the model was
       // loading. Free the recognizer instead of publishing an orphan session,
       // and keep the lease until it is gone.
-      _logger.info('dictation start abandoned during load: model=${files.modelId}');
+      _logger.info('dictation start abandoned during load: model=${target.modelId}');
       _stopLatched = false;
       _preSession.drain();
       await engine.dispose();
@@ -306,10 +303,10 @@ class DictationConnection {
         preSessionLostChunks: () => _preSessionLostChunks,
       ),
       engine: engine,
-      modelId: files.modelId,
+      modelId: target.modelId,
       // The service owns the recogniser's lifetime now: it parks it warm or
       // frees it according to `stt.model_idle_minutes`.
-      onRelease: (finished) => service.releaseEngine(finished, files.modelId),
+      onRelease: (finished) => service.releaseEngine(finished, target.modelId),
     );
     _session = session;
     await session.start();
@@ -332,7 +329,7 @@ class DictationConnection {
         'lost_chunks=$_preSessionLostChunks',
       );
     }
-    _logger.info('dictation session started: model=${files.modelId}');
+    _logger.info('dictation session started: model=${target.modelId}');
     if (_stopLatched) {
       _stopLatched = false;
       _forwardToSession(const DictationMessage(DictationCommand.stop, {}));
