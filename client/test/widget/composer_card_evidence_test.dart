@@ -13,10 +13,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
@@ -38,6 +40,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_usage_
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
+import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
@@ -70,6 +73,7 @@ class _FakeProviderClient extends Fake implements ProviderSetupClient {
                 kind: ThinkingControlKind.effort,
                 defaultOptionId: 'max',
                 options: [
+                  ThinkingControlOptionDto(id: 'off', label: 'Off', isOff: true),
                   ThinkingControlOptionDto(id: 'low', label: 'Low'),
                   ThinkingControlOptionDto(id: 'medium', label: 'Medium'),
                   ThinkingControlOptionDto(id: 'high', label: 'High'),
@@ -320,6 +324,7 @@ void main() {
           bool mobile,
           double safeBottom,
           bool openThinkingMenu,
+          bool fullAccess,
         })
       >[
         (
@@ -328,6 +333,15 @@ void main() {
           mobile: true,
           safeBottom: 34,
           openThinkingMenu: false,
+          fullAccess: false,
+        ),
+        (
+          name: 'composer-b1-402-ar-full.png',
+          size: const Size(402, 874),
+          mobile: true,
+          safeBottom: 34,
+          openThinkingMenu: false,
+          fullAccess: true,
         ),
         (
           name: 'composer-b1-360-ar.png',
@@ -335,6 +349,7 @@ void main() {
           mobile: true,
           safeBottom: 34,
           openThinkingMenu: false,
+          fullAccess: false,
         ),
         (
           name: 'composer-b1-360-en.png',
@@ -342,6 +357,7 @@ void main() {
           mobile: true,
           safeBottom: 34,
           openThinkingMenu: false,
+          fullAccess: false,
         ),
         (
           name: 'composer-b2-menu-ar.png',
@@ -349,6 +365,7 @@ void main() {
           mobile: true,
           safeBottom: 34,
           openThinkingMenu: true,
+          fullAccess: false,
         ),
         (
           name: 'composer-b4-desktop-ar.png',
@@ -356,6 +373,7 @@ void main() {
           mobile: false,
           safeBottom: 0,
           openThinkingMenu: false,
+          fullAccess: false,
         ),
       ];
 
@@ -439,6 +457,23 @@ void main() {
         await harness.pumpFrames(tester, 12);
         expect(tester.takeException(), isNull);
 
+        if (testCase.fullAccess) {
+          harness.conversationRepository.seededWorkspacePolicies['/work/root'] = const WorkspacePolicy(
+            permissionMode: WorkspacePermissionMode.fullAccess,
+          );
+          harness.messagesCubit.selectWorkspace(DeviceWorkspace(
+            id: 'exec_root:/work/root',
+            path: '/work/root',
+            name: 'root',
+          ));
+          await harness.pumpFrames(tester, 12);
+          final shield = find.descendant(
+            of: find.byKey(const Key('permission_mode_selector_button')),
+            matching: find.byIcon(Icons.shield_outlined),
+          );
+          expect(tester.widget<Icon>(shield).color, const Color(0xFF03DAC6));
+        }
+
         if (testCase.openThinkingMenu) {
           await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
           await tester.pump();
@@ -446,6 +481,12 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
           expect(find.byKey(const Key('thinking_mode_option_max')), findsOneWidget);
         }
+
+        final chipIcon = find.descendant(
+          of: find.byKey(const Key('route_thinking_mode_selector_button')),
+          matching: find.byIcon(Symbols.neurology),
+        );
+        expect(tester.widget<Icon>(chipIcon).color, const Color(0xFFFB7185), reason: 'Max in the dark theme');
 
         final surface = find.byKey(const Key('composer_surface'));
         final surfaceRect = tester.getRect(surface);

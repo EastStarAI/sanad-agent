@@ -192,6 +192,24 @@ inventing one. A budget is never presented as a vendor effort level, and boolean
 native controls keep their `On`/`Off` labels. The menu, not the Client, owns the
 level set: the Client adds no Tier, alias, or inferred budget.
 
+When a return or reconnect moves the transport binding, the composer keeps the
+last accepted thinking level, provider display name, model, permission mode and
+usage fill visible only for the same conversation on screen and only while the
+replacement snapshot reload is running. That kept display is display-only: it
+never admits a route default and never changes what a send carries. Opening
+another conversation, changing device, provider or model, or the reload failing
+ends it: another conversation starts from its own values or the loading
+placeholder, even when it is the one that starts the reload first, and a failed
+reload shows the existing failure state with Retry at the same height. The kept
+display belongs to the conversation that showed the accepted contents, not to
+the conversation that requested the reload. The composer retries automatically
+on the Agent's next Online
+transition; Retry is also available. An accepted replacement snapshot applies in
+one step. A never-known loading route shows a
+fixed-size placeholder whose loading copy lives only in the tooltip and semantic
+label, never as visible chip text. A pending permission reload keeps the
+previous mode visible, styled and disabled until the new mode arrives.
+
 Composer suggestions have distinct interaction types. A no-argument runtime
 action is available only from a leading slash and executes as soon as the user
 chooses it with Enter or the pointer. A skill can be inserted at any slash
@@ -444,6 +462,35 @@ dismissed.
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.
+
+**Settings → Models and Providers** (formerly Providers) opens with the
+selected-device caption (`On device: {name}`) and two sections. **What Sanad
+uses for each task** lists chat, transcription, read-aloud, web search, image
+generation, realtime (apart from chat), and decisions only when Sanad actually
+uses a decisions model. Read-aloud, image generation, and realtime show
+**Coming soon** with no control; transcription that is off, unsupported, or
+unavailable shows **Not ready** with the Agent's own reason and no control,
+while other unexecutable rows say **Not ready**; chosen rows show their model
+and, only for **Local server** or **Inside Sanad**, a place badge (cloud rows
+show no place label), and a task with no assignment says **Not chosen yet**.
+Change/Choose opens today's provider surface for chat and today's dictation
+model sheet for transcription (and for the built-in Sanad row's **Models**
+action). The web search row states today's DuckDuckGo or Serper readiness
+without exposing a key, and Change opens Device Overview scrolled to the Web
+Search card where its controls sit. **Providers** lists the built-in Sanad row
+first (installed-model count, transcription chip, not removable) then stored
+instances in repository order with a **Local server** place badge when local
+(cloud entries show no place label), connection state, ability chips, and
+**Manage** opening the existing provider editor; **Add provider**
+opens the existing provider picker even when instances exist. On phone width
+each task and provider row stacks its content above wrapped badges and actions
+by its own available width, and the Providers header stacks its Add action.
+Filter chips (All, Chat, Transcription, Speech, Search, Images) narrow the
+list by enabled declared ability without writing anything. The provider
+auto-failover switch stays below the list. Opening the page only reads, and
+against an older Agent answer it renders the chat-only fallback from the old
+instance list instead of an empty catalog. All copy is localized in English
+and Arabic with RTL checked.
 
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do

@@ -31,6 +31,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/multili
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_mic_button.dart';
@@ -474,10 +475,11 @@ class ComposerContainer extends StatelessWidget {
           capabilities: capabilities,
           inputSlice: inputSlice,
           activeAgent: agentSlice.activeAgent,
-          chipBuilder: (context, label, {required enabled}) => _buildThinkingModeChipShell(
+          chipBuilder: (context, label, {required enabled, levelColor}) => _buildThinkingModeChipShell(
             context,
             label: label,
             enabled: enabled,
+            levelColor: levelColor,
             compact: rowCompact,
           ),
         );
@@ -533,12 +535,16 @@ class ComposerContainer extends StatelessWidget {
     BuildContext context, {
     required String label,
     required bool enabled,
+    required Color? levelColor,
     required bool compact,
   }) {
+    final color = levelColor ?? dimTextColor;
+    // Without the word, the icon-only chip also carries its level as a tint.
+    final tint = compact ? levelColor : null;
     final decoration = BoxDecoration(
-      color: chipBgColor.withValues(alpha: 0.50),
+      color: tint?.withValues(alpha: 0.12) ?? chipBgColor.withValues(alpha: 0.50),
       borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: borderColor),
+      border: Border.all(color: tint?.withValues(alpha: 0.25) ?? borderColor),
     );
     if (compact) {
       final iconOnly = Container(
@@ -546,7 +552,7 @@ class ComposerContainer extends StatelessWidget {
         height: 36,
         decoration: decoration,
         alignment: Alignment.center,
-        child: Icon(Symbols.neurology, size: 20, color: dimTextColor),
+        child: Icon(Symbols.neurology, size: 20, color: color),
       );
       return Opacity(
         opacity: enabled ? 1 : 0.55,
@@ -562,7 +568,7 @@ class ComposerContainer extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Symbols.neurology, size: 16, color: dimTextColor),
+            Icon(Symbols.neurology, size: 16, color: color),
             const SizedBox(width: 5),
             // The always-visible control must stay horizontally bounded in a
             // narrow composer: the label shrinks instead of overflowing the row.
@@ -571,12 +577,12 @@ class ComposerContainer extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppTypography.text(context, color: dimTextColor, fontSize: 12),
+                style: AppTypography.text(context, color: color, fontSize: 12),
               ),
             ),
             if (enabled) ...[
               const SizedBox(width: 5),
-              Icon(Icons.keyboard_arrow_down, size: 13, color: dimTextColor),
+              Icon(Icons.keyboard_arrow_down, size: 13, color: color),
             ],
           ],
         ),
@@ -682,18 +688,29 @@ class _ComposerBoundModelChip extends StatelessWidget {
       (cubit) => latestContextUsage(cubit.state.messages),
     );
 
+    final providerId = ComposerModelChip.resolveProviderId(
+      nextMessageProviderId: inputSlice.nextMessageProviderId,
+      session: selectedSession,
+    );
+    final modelId = ComposerModelChip.resolveModelId(
+      nextMessageModel: inputSlice.nextMessageModel,
+      session: selectedSession,
+    );
+    final usageCubit = getIt.isRegistered<ProviderUsageCubit>() ? getIt<ProviderUsageCubit>() : null;
+    final displayOwnerKey = ProviderModelSnapshotDisplay.ownerKeyFor(
+      conversationId: selectedSession?.id,
+      logicalDeviceKey: agentSlice.activeAgent?.canonicalDeviceKey ?? usageCubit?.localDeviceId,
+      providerId: providerId,
+      modelId: modelId,
+    );
+
     return ComposerModelChip(
       activeAgent: agentSlice.activeAgent,
-      providerId: ComposerModelChip.resolveProviderId(
-        nextMessageProviderId: inputSlice.nextMessageProviderId,
-        session: selectedSession,
-      ),
-      modelId: ComposerModelChip.resolveModelId(
-        nextMessageModel: inputSlice.nextMessageModel,
-        session: selectedSession,
-      ),
+      providerId: providerId,
+      modelId: modelId,
       contextUsage: contextUsage,
       session: selectedSession,
+      displayOwnerKey: displayOwnerKey,
       dimTextColor: dimTextColor,
       chipBgColor: chipBgColor,
       borderColor: borderColor,

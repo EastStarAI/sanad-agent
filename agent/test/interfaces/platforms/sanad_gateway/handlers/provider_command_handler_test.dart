@@ -9,12 +9,33 @@
 // behavior. The model snapshot, refresh, and capability projections live in
 // `provider_command_handler_projection_test.dart`.
 
+import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
+import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:test/test.dart';
 
 import 'support/provider_handler_harness.dart';
+
+class _CountingDictation implements DictationService {
+  int snapshotReads = 0;
+
+  @override
+  Map<String, dynamic> settingsSnapshot() {
+    snapshotReads++;
+    return const {
+      'enabled': true,
+      'supported': true,
+      'ready': true,
+      'selected_model_id': null,
+      'models': <Map<String, dynamic>>[],
+    };
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   final h = installProviderHandlerHarness();
@@ -90,6 +111,36 @@ void main() {
         );
         expect(credential['configured'], isFalse);
         expect(credential['status'], 'missing');
+      },
+    );
+
+    test(
+      'provider.instances.list adds page only on opt-in and legacy reads no dictation',
+      () async {
+        final dictation = _CountingDictation();
+        GetIt.instance.registerSingleton<DictationService>(dictation);
+        h.createInstance();
+
+        final legacy = await h.instancesList(body: {'request_id': 'legacy'});
+        final legacyPayload = h.payloadOf(legacy);
+        expect(legacyPayload.keys.toSet(), {'request_id', 'instances'});
+        expect(legacyPayload.containsKey('page'), isFalse);
+        expect(dictation.snapshotReads, 0);
+
+        final off = await h.instancesList(
+          body: {'request_id': 'off', 'include_page': false},
+        );
+        expect(h.payloadOf(off).keys.toSet(), {'request_id', 'instances'});
+        expect(dictation.snapshotReads, 0);
+
+        final optedIn = await h.instancesList(
+          body: {'request_id': 'page', 'include_page': true},
+        );
+        final pagePayload = h.payloadOf(optedIn);
+        expect(pagePayload.keys.toSet(), {'request_id', 'instances', 'page'});
+        expect(pagePayload['page'], isA<Map>());
+        expect(pagePayload['instances'], legacyPayload['instances']);
+        expect(dictation.snapshotReads, 1);
       },
     );
 

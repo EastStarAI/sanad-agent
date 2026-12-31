@@ -50,52 +50,75 @@ today's Web Search controls with nothing moved.
   otherwise.
 - Unknown input kinds and an unknown place are never rendered as a claim.
 
+## Behaviour table
+
+The Agent read projection rides additively inside the existing
+`provider.instances.list` result as `page`; an older Agent's answer is the same
+result without `page` and renders the chat-only surface below. Opening the page
+issues reads only. Rows are rendered in this order: chat, transcription,
+read-aloud, web search, image generation, realtime, decisions (only when used).
+
+| Task row | Chosen | Not chosen | Not executable | Older Agent (no `page`) | Agent offline | Still loading |
+|---|---|---|---|---|---|---|
+| Chat | Shows `<model> from <provider>` (or the provider name when no model is selected), place chip, **Change** button opens today's provider surface (`ProviderSetupFlow` instances list, or picker when none exist). | Shows *Not chosen yet* (no chat default, or the default's chat is off), no place chip, **Choose** button opens today's provider surface. | Never: chat is executable; an absent ability means chat enabled. | Row shown from the old instance list: default instance's provider and model (no place chip because place is unknown), **Change**/**Choose** opens today's provider flow. | Page shows offline notice with **Retry**; no rows or buttons are rendered. | Page shows loading indicator; no rows or buttons are rendered. |
+| Transcription | Shows `<dictation model title> from Sanad`, *Inside Sanad* chip, **Change** button opens today's dictation model sheet. | Shows *Not chosen yet* (no installed selected model), **Choose** button opens today's dictation model sheet. | If the projection marks the row not ready, shows *Not ready* and no button. | Row is not rendered (chat-only surface). | Offline notice with **Retry**; no rows. | Loading indicator; no rows. |
+| Read-aloud | Not rendered as chosen today: the row is always *Not ready* with no button because Sanad has no execution path. | Same: *Not ready*, no button (never *Not chosen yet*). | Shows *Not ready* (not *Not chosen yet*), no place chip, no button or switch. | Row is not rendered (chat-only surface). | Offline notice with **Retry**; no rows. | Loading indicator; no rows. |
+| Web search | Shows `<DuckDuckGo> ready without a key` (or `<Serper> ready with a key` / `<Serper> needs a key`), *Cloud* chip, **Change** button navigates to today's Web Search controls on the Device Overview page where they sit (nothing moved, cloned or re-projected). | Not reachable today: today's provider is always ddg or serper; an unknown provider id renders *Not ready* with no button instead of a claim. | Unknown provider renders *Not ready* with no button. | Row is not rendered (chat-only surface). | Offline notice with **Retry**; no rows. | Loading indicator; no rows. |
+| Image generation | Never chosen today: *Not ready*, no button. | Same: *Not ready*, no button (never *Not chosen yet*). | Shows *Not ready*, no place chip, no button or switch. | Row is not rendered (chat-only surface). | Offline notice with **Retry**; no rows. | Loading indicator; no rows. |
+| Realtime | Never chosen today: *Not ready*, no button; listed apart from chat as its own row. | Same: *Not ready*, no button (never *Not chosen yet*). | Shows *Not ready*, listed apart from chat, no place chip, no button or switch. | Row is not rendered (chat-only surface). | Offline notice with **Retry**; no rows. | Loading indicator; no rows. |
+| Decisions (only when used) | Rendered only when the Agent reports a decisions model in use: shows `<model> from <provider>` and place chip, no button or switch. | Row is not rendered when Sanad uses no decisions model. | Shown as *Not ready* with no button when the Agent reports the row as unexecutable; otherwise hidden. | Row is not rendered. | Offline notice with **Retry**; no rows. | Loading indicator; no rows. |
+
+| Area | Older Agent / loading / offline | Shown / button |
+|---|---|---|
+| Selected-device caption | Rendered from the selected `DeviceConfig.name` in every state, including loading and offline: the localized `On device: {name}` caption. | No button. |
+| Providers list | New Agent: built-in Sanad row first (`Inside Sanad` badge, installed-model count, *Transcription* chip, **Models** button opens today's dictation sheet), then stored instances in repository order with name, place badge (unknown place renders no badge), connection state (`Connected` for ready cloud, `On this device` for ready local, `Sign in required`, `Not connected`, else *Not ready*), ability chips, **Manage** button opening today's provider editor for that instance. Older Agent: old instances only, each with *Chat* chip, no place badge, **Manage**; no Sanad row, filter chips limited to *All* and *Chat*. Loading/offline: no rows. | **Add provider** button opens today's provider picker (even when instances exist); filter chips *All*, *Chat*, *Transcription*, *Speech*, *Search*, *Images* label and narrow the list by enabled declared ability; no chip writes anything. |
+
 ## Gates
 
 ### G0 — Discovery
 
-- [ ] Read `client/AGENTS.md`, the settings page and navigation, the l10n
+- [x] Read `client/AGENTS.md`, the settings page and navigation, the l10n
       files, the existing Device Overview Web Search controls and their
       provider-name read path, the provider readiness service and the dictation
       install UI.
 
 ### G1 — Agent read projection
 
-- [ ] One projection answers tasks (current provider, place, model or not
+- [x] One projection answers tasks (current provider, place, model or not
       chosen), providers (place, state, abilities), the built-in Sanad row, the
       chat-off state, and the search row's today provider name (never a key);
       search itself stays on today's controls.
 
 ### G2 — Client page
 
-- [ ] Selected-device caption and both sections in the owner's order.
-- [ ] Change/Choose works for chat and the installed transcription model;
+- [x] Selected-device caption and both sections in the owner's order.
+- [x] Change/Choose works for chat and the installed transcription model;
       the search row shows today's provider and opens today's Web Search
       controls unchanged; unexecutable rows say not ready.
-- [ ] Sanad's row opens the existing dictation model install/select UI through
+- [x] Sanad's row opens the existing dictation model install/select UI through
       its Models action.
-- [ ] Provider rows show name, place badge, connection state, ability chips and
+- [x] Provider rows show name, place badge, connection state, ability chips and
       a manage action opening the existing editor; filter chips label and
       narrow the list.
-- [ ] en and ar strings complete; RTL checked.
+- [x] en and ar strings complete; RTL checked.
 
 ### G3 — Search row and not-ready abilities
 
-- [ ] The search row displays today's provider and opens today's Web Search
+- [x] The search row displays today's provider and opens today's Web Search
       controls (nothing moved, cloned or re-projected); a snapshot exposes no
       key.
-- [ ] Realtime is listed apart from chat and marked not ready; decisions appear
+- [x] Realtime is listed apart from chat and marked not ready; decisions appear
       only when used; neither offers an action or a switch.
 
 ### G4 — Evidence and close
 
-- [ ] The shared real Client↔Agent contract gate from 746a runs green here.
-- [ ] Widget tests: two sections, caption, empty task, not-ready rows, realtime
+- [x] The shared real Client↔Agent contract gate from 746a runs green here.
+- [x] Widget tests: two sections, caption, empty task, not-ready rows, realtime
       apart from chat, decisions row only when used, place badges, older-Agent
       degradation, filter chips, search row with no key in snapshots.
-- [ ] en and ar screenshots of the finished page, with the staged deviations
+- [x] en and ar screenshots of the finished page, with the staged deviations
       listed, attached before owner review.
-- [ ] `docs/technical/provider_protocol.md` and the client interface doc
+- [x] `docs/technical/provider_protocol.md` and the client interface doc
       updated for the page.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 

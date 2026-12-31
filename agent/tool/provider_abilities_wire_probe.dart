@@ -69,7 +69,9 @@ void main() async {
     );
     final env = EnvFileService(envPath: p.join(root.path, '.env'));
     File(env.envPath).writeAsStringSync('LLM_MODEL=kimi-k2.7-code\n');
-    final config = Config();
+    // Pin the search provider so the joint assertion never depends on the
+    // developer machine's .env; the projection still sends no key.
+    final config = Config(environment: const {'WEB_SEARCH_PROVIDER': 'ddg'});
     final instances = ProviderInstanceService(repo);
     final credentials = ProviderCredentialService(repo, secrets);
     final authSession = ProviderAuthSessionService(
@@ -118,16 +120,27 @@ void main() async {
       makeDefault: true,
     );
 
-    Future<Map<String, dynamic>> instanceProjection() async => _payloadOf(
+    Future<Map<String, dynamic>> listPayload({
+      bool includePage = false,
+    }) async => _payloadOf(
       await handler.buildInstancesListEnvelope(
         CanonicalEvent(
           type: CanonicalEventTypes.providerInstancesList,
-          payload: {'request_id': 'probe-instances'},
+          payload: {
+            'request_id': 'probe-instances',
+            if (includePage) kProviderInstancesListIncludePageField: true,
+          },
         ),
       ),
-    )['instances'].cast<Map>().single.cast<String, dynamic>();
+    );
 
-    final onProjection = await instanceProjection();
+    final legacyOnList = await listPayload();
+    final onList = await listPayload(includePage: true);
+    final onProjection = (onList['instances'] as List)
+        .cast<Map>()
+        .single
+        .cast<String, dynamic>();
+    final pageOn = onList['page'];
 
     final offEnvelope = await handler.buildAbilitySetEnvelope(
       CanonicalEvent(
@@ -141,7 +154,12 @@ void main() async {
       ),
     );
     final offResult = _payloadOf(offEnvelope);
-    final offProjection = await instanceProjection();
+    final offList = await listPayload(includePage: true);
+    final offProjection = (offList['instances'] as List)
+        .cast<Map>()
+        .single
+        .cast<String, dynamic>();
+    final pageOff = offList['page'];
 
     // The pre-746a Agent answer is the same projection without the additive
     // ability key; this is exactly what an older Agent sends a newer Client.
@@ -163,6 +181,9 @@ void main() async {
         'instance_chat_on': onProjection,
         'instance_chat_off': offProjection,
         'legacy_instance_without_abilities': legacyProjection,
+        'page_on': pageOn,
+        'page_off': pageOff,
+        'legacy_instances_list_without_page': legacyOnList,
         'snapshot_after_chat_off': {
           'default_instance_id': snapshot['default_instance_id'],
           'instances': snapshot['instances'],

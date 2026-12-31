@@ -1,0 +1,478 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_form_view.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instances_list_view.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_picker_view.dart';
+import 'package:sanad_client/features/settings/data/provider_page_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+
+import '../../helpers/pump_app.dart';
+import 'support/models_page_fixtures.dart';
+
+void main() {
+  AppLocalizations l10nOf(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProvidersPage)))!;
+  double providerCardTop(WidgetTester tester) => tester.getTopLeft(find.byKey(ModelsPageKeys.providersCard)).dy;
+
+  testWidgets('shows title, selected-device caption and both sections in order', (
+    tester,
+  ) async {
+    final result = await pumpModelsPage(tester);
+    final l10n = l10nOf(tester);
+
+    expect(find.text(l10n.providersTitle), findsOneWidget);
+    expect(find.text(l10n.modelsAndProvidersCaption('Mac Desk')), findsOneWidget);
+    expect(find.text(l10n.modelsSectionTasks), findsOneWidget);
+    expect(find.text(l10n.modelsSectionProviders), findsOneWidget);
+    final taskY = tester.getTopLeft(find.text(l10n.modelsSectionTasks)).dy;
+    final addY = tester.getTopLeft(find.byKey(ModelsPageKeys.addProvider)).dy;
+    final providersY = tester.getTopLeft(find.text(l10n.modelsSectionProviders)).dy;
+    expect(taskY, lessThan(providersY));
+    expect(providersY, lessThan(providerCardTop(tester)));
+    expect(addY, lessThan(providerCardTop(tester)));
+    expect(
+      tester.getTopLeft(find.byKey(ModelsPageKeys.addProvider)).dx,
+      greaterThanOrEqualTo(
+        tester.getTopRight(find.text(l10n.modelsSectionProviders)).dx,
+      ),
+    );
+    final addButton = tester.widget<FilledButton>(
+      find.byKey(ModelsPageKeys.addProvider),
+    );
+    expect(addButton.style?.foregroundColor?.resolve({}), Colors.white);
+    expect(result.commands.payloads, [
+      {ProviderPageClient.includePageField: true},
+    ]);
+  });
+
+  testWidgets('task rows follow Agent order and unexecutable rows say coming soon', (
+    tester,
+  ) async {
+    await pumpModelsPage(tester);
+    final l10n = l10nOf(tester);
+    final order = [
+      'chat',
+      'transcription',
+      'read_aloud',
+      'search',
+      'image_generation',
+      'realtime',
+    ];
+    var previous = -1.0;
+    for (final ability in order) {
+      final y = tester.getTopLeft(find.byKey(ModelsPageKeys.taskRow(ability))).dy;
+      expect(y, greaterThan(previous), reason: '$ability order');
+      previous = y;
+    }
+    expect(find.text(l10n.modelsTaskRealtime), findsOneWidget);
+    expect(
+      find.byKey(ModelsPageKeys.taskRow('realtime')),
+      findsOneWidget,
+    );
+    for (final ability in ['read_aloud', 'image_generation', 'realtime']) {
+      expect(
+        tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue(ability))).data,
+        l10n.modelsComingSoon,
+      );
+      expect(find.byKey(ModelsPageKeys.taskAction(ability)), findsNothing);
+      expect(find.byKey(ModelsPageKeys.taskPlace(ability)), findsNothing);
+    }
+  });
+
+  testWidgets('not-chosen tasks offer Choose and never claim a place', (
+    tester,
+  ) async {
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(chatChosen: false, transcriptionChosen: false),
+      ),
+    );
+    final l10n = l10nOf(tester);
+    for (final ability in ['chat', 'transcription']) {
+      expect(
+        tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue(ability))).data,
+        l10n.modelsNotChosenYet,
+      );
+      expect(find.byKey(ModelsPageKeys.taskAction(ability)), findsOneWidget);
+      expect(find.byKey(ModelsPageKeys.taskPlace(ability)), findsNothing);
+    }
+    expect(find.text(l10n.modelsActionChoose), findsNWidgets(2));
+  });
+
+  testWidgets('transcription not-ready carries the Agent reason and keeps Sanad Models', (
+    tester,
+  ) async {
+    final dictation = modelsDictation();
+    await pumpModelsPage(
+      tester,
+      dictation: dictation.cubit,
+      payload: modelsPayload(
+        page: pageJson(transcriptionNotReadyReason: 'dictation_disabled'),
+      ),
+    );
+    final l10n = l10nOf(tester);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('transcription'))).data,
+      l10n.dictationDisabled,
+    );
+    expect(find.byKey(ModelsPageKeys.taskAction('transcription')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.taskPlace('transcription')), findsNothing);
+
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(DictationModelSheet), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('decisions row appears only when used and never has an action', (
+    tester,
+  ) async {
+    await pumpModelsPage(tester);
+    expect(find.byKey(ModelsPageKeys.taskRow('decisions')), findsNothing);
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: pageJson(decisionsUsed: true)),
+    );
+    final l10n = l10nOf(tester);
+    expect(find.byKey(ModelsPageKeys.taskRow('decisions')), findsOneWidget);
+    expect(find.text(l10n.modelsTaskDecisions), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('decisions'))).data,
+      l10n.modelsFromProvider('glm-5', 'OpenCode Go'),
+    );
+    expect(find.byKey(ModelsPageKeys.taskAction('decisions')), findsNothing);
+  });
+
+  testWidgets('place badges, states, chips and unknown claims render from the projection', (
+    tester,
+  ) async {
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(unknownPlaceProvider: 'mystery'),
+      ),
+    );
+    final l10n = l10nOf(tester);
+    expect(find.byKey(ModelsPageKeys.taskPlace('chat')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.taskPlace('transcription')), findsOneWidget);
+    expect(find.text(l10n.modelsPlaceInsideSanad), findsWidgets);
+    expect(find.text('Cloud'), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('sanad'))).data,
+      l10n.modelsInstalledCount(2),
+    );
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('ollama'))).data,
+      l10n.modelsStateOnDevice,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('go'))).data,
+      l10n.modelsStateConnected,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('openai'))).data,
+      l10n.modelsStateSignIn,
+    );
+    expect(find.text(l10n.modelsPlaceLocal), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerPlace('ollama')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerPlace('go')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerPlace('openai')), findsNothing);
+    expect(find.text(l10n.modelsActionModels), findsOneWidget);
+    expect(find.text(l10n.modelsActionManage), findsNWidgets(4));
+    expect(find.byKey(ModelsPageKeys.providerPlace('mystery')), findsNothing);
+    expect(find.text('mystery_place'), findsNothing);
+    expect(find.text('mystery_ability'), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('mystery'))).data,
+      l10n.modelsNotReady,
+    );
+  });
+
+  testWidgets('filter chips label and narrow without writes', (tester) async {
+    final result = await pumpModelsPage(tester);
+    final l10n = l10nOf(tester);
+    for (final label in [
+      'all',
+      'chat',
+      'transcription',
+      'read_aloud',
+      'search',
+      'image_generation',
+    ]) {
+      expect(find.byKey(ModelsPageKeys.filter(label)), findsOneWidget);
+    }
+    expect(find.text(l10n.modelsFilterAll), findsOneWidget);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('transcription')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('ollama')), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('all')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
+    expect(result.commands.commands, ['provider.instances.list']);
+    expect(result.commands.payloads.single, {
+      ProviderPageClient.includePageField: true,
+    });
+    expect(result.settings.updates, isEmpty);
+  });
+
+  testWidgets('older Agent answer renders chat-only from old instances', (
+    tester,
+  ) async {
+    final result = await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: null, instances: oldInstanceJsons()),
+    );
+    final l10n = l10nOf(tester);
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsOneWidget);
+    expect(
+      find.text(l10n.modelsFromProvider('kimi-k2.7-code', 'OpenCode Go')),
+      findsOneWidget,
+    );
+    expect(find.byKey(ModelsPageKeys.taskRow('transcription')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.taskRow('search')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.taskPlace('chat')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerPlace('go')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.filter('chat')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.filter('transcription')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsOneWidget);
+    expect(result.commands.commands, ['provider.instances.list']);
+
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: null, instances: const []),
+    );
+    final l10n2 = l10nOf(tester);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('chat'))).data,
+      l10n2.modelsNotChosenYet,
+    );
+    expect(find.byKey(ModelsPageKeys.taskAction('chat')), findsOneWidget);
+  });
+
+  testWidgets('loading shows title/caption only; offline Retry reloads', (
+    tester,
+  ) async {
+    final gate = Completer<Map<String, dynamic>>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete(modelsPayload(page: pageJson()));
+    });
+    await pumpModelsPage(tester, gate: gate, settle: false);
+    await tester.pump();
+    final l10n = l10nOf(tester);
+    expect(find.text(l10n.providersTitle), findsOneWidget);
+    expect(find.text(l10n.modelsAndProvidersCaption('Mac Desk')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.loading), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsNothing);
+
+    final commands = FakeModelsCommands(error: StateError('offline'));
+    final settings = FakeModelsSettings();
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await pumpTestApp(
+      tester,
+      child: ProvidersPage(
+        device: modelsPageDevice,
+        pageClient: ProviderPageClient(commands),
+        settingsClient: settings,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.offline), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.retry), findsOneWidget);
+    commands.error = null;
+    commands.response = modelsPayload(page: pageJson());
+    await tester.tap(find.byKey(ModelsPageKeys.retry));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.offline), findsNothing);
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsOneWidget);
+    expect(commands.commands, [
+      'provider.instances.list',
+      'provider.instances.list',
+    ]);
+  });
+
+  testWidgets('search row shows today provider and Change hands off', (
+    tester,
+  ) async {
+    var opened = 0;
+    await pumpModelsPage(
+      tester,
+      onOpenWebSearch: () => opened++,
+    );
+    final l10n = l10nOf(tester);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('search'))).data,
+      l10n.modelsSearchReadyNoKey('DuckDuckGo'),
+    );
+    await tester.tap(find.byKey(ModelsPageKeys.taskAction('search')));
+    await tester.pump();
+    expect(opened, 1);
+
+    for (final hasKey in [true, false]) {
+      await pumpModelsPage(
+        tester,
+        payload: modelsPayload(
+          page: pageJson(searchProvider: 'serper', searchHasKey: hasKey),
+        ),
+      );
+      final l10n2 = l10nOf(tester);
+      expect(
+        tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('search'))).data,
+        hasKey ? l10n2.modelsSearchReadyWithKey('Serper') : l10n2.modelsSearchNeedsKey('Serper'),
+      );
+    }
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: pageJson(searchUnknown: true)),
+    );
+    final l10n3 = l10nOf(tester);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('search'))).data,
+      l10n3.modelsNotReady,
+    );
+    expect(find.byKey(ModelsPageKeys.taskAction('search')), findsNothing);
+  });
+
+  testWidgets('transcription Change and Sanad Models open the dictation sheet', (
+    tester,
+  ) async {
+    final dictation = modelsDictation();
+    await pumpModelsPage(tester, dictation: dictation.cubit);
+    await tester.tap(find.byKey(ModelsPageKeys.taskAction('transcription')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(DictationModelSheet), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('chat Change opens instances list; Add opens picker; Manage opens editor', (
+    tester,
+  ) async {
+    final setup = FakeProviderSetup(
+      templates: providerTemplates(),
+      instances: instanceJsons(),
+    );
+    await pumpModelsPage(tester, setup: setup);
+    await tester.tap(find.byKey(ModelsPageKeys.taskAction('chat')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('models_provider_flow_dialog')), findsOneWidget);
+    expect(find.byType(ProviderInstancesListView), findsOneWidget);
+    await tester.tap(find.byKey(const Key('models_provider_flow_close')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('models_provider_flow_dialog')), findsNothing);
+
+    await tester.tap(find.byKey(ModelsPageKeys.addProvider));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ProviderPickerView), findsOneWidget);
+    expect(find.byKey(const Key('provider_card_item_opencode-go')), findsOneWidget);
+  });
+
+  testWidgets('Manage opens the existing editor for that instance', (tester) async {
+    final setup = FakeProviderSetup(
+      templates: providerTemplates(),
+      instances: instanceJsons(),
+    );
+    await pumpModelsPage(tester, setup: setup);
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ProviderInstanceFormView), findsOneWidget);
+    expect(find.byKey(const Key('models_provider_flow_dialog')), findsOneWidget);
+  });
+
+  testWidgets('Choose opens the picker when no instances exist', (tester) async {
+    final setup = FakeProviderSetup(
+      templates: providerTemplates(),
+      instances: const [],
+    );
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: pageJson(chatChosen: false)),
+      setup: setup,
+    );
+    await tester.tap(find.byKey(ModelsPageKeys.taskAction('chat')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ProviderPickerView), findsOneWidget);
+  });
+
+  testWidgets('auto failover switch is preserved and writes only when toggled', (
+    tester,
+  ) async {
+    final settings = FakeModelsSettings(failover: true);
+    final result = await pumpModelsPage(tester, settings: settings);
+    expect(result.settings.updates, isEmpty);
+    final switchFinder = find.byKey(const Key('models_auto_failover_switch'));
+    expect(switchFinder, findsOneWidget);
+    expect(
+      tester.getTopLeft(switchFinder).dy,
+      greaterThan(providerCardTop(tester)),
+    );
+    expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+    await tester.tap(switchFinder);
+    await tester.pump();
+    expect(result.settings.updates, [
+      {'provider_auto_failover_enabled': false},
+    ]);
+  });
+
+  testWidgets('chat off renders chat not chosen and provider not connected', (
+    tester,
+  ) async {
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(chatOff: true, chatChosen: false),
+      ),
+    );
+    final l10n = l10nOf(tester);
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.taskValue('chat'))).data,
+      l10n.modelsNotChosenYet,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('go'))).data,
+      l10n.modelsStateNotConnected,
+    );
+  });
+
+  testWidgets('Arabic locale renders the page copy in RTL', (tester) async {
+    await pumpModelsPage(tester, locale: const Locale('ar'));
+    final context = tester.element(find.byType(ProvidersPage));
+    final l10n = l10nOf(tester);
+    expect(Directionality.of(context), TextDirection.rtl);
+    expect(find.text(l10n.providersTitle), findsOneWidget);
+    expect(find.text(l10n.modelsAndProvidersCaption('Mac Desk')), findsOneWidget);
+    expect(find.text(l10n.modelsSectionTasks), findsOneWidget);
+    expect(find.text(l10n.modelsSectionProviders), findsOneWidget);
+    expect(find.text(l10n.modelsTaskTranscription), findsOneWidget);
+    expect(find.text(l10n.modelsPlaceInsideSanad), findsWidgets);
+    expect(
+      tester.getTopLeft(find.byKey(ModelsPageKeys.addProvider)).dx,
+      lessThan(tester.getTopLeft(find.text(l10n.modelsSectionProviders)).dx),
+    );
+  });
+}

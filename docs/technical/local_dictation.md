@@ -692,6 +692,131 @@ a unit test of `install` can serve the asset from its own loopback server
 instead of depending on a live third-party release host. Nothing else about the
 asset is configurable, and the on-disk path stays `<sharedDir>/<name>`.
 
+## Transcription source: internal model or one cloud provider (Plan 746h)
+
+Dictation sends audio either to the built-in model (the default) or to one
+chosen cloud provider. The choice is stored, projected before the press, and
+used by the session; the local model stays installed and switching back needs no
+reinstall.
+
+### Stored choice and read projection
+
+`DictationSourceStore` (`agent/lib/infrastructure/stt/dictation_source.dart`) is
+the single owner of `<Sanad Home>/models/stt/dictation-source.json`
+(`{"source": "cloud", "provider_id": "<instance UUID>", "mode": "batch",
+"language": "ar"}`). Writes are atomic: a flushed temporary file in the same
+directory is renamed over the target, so a crash or lost power leaves either
+the previous choice or the new one. An absent file means the internal model; a
+file that exists but is invalid (`source_invalid`) or unreadable
+(`source_unreadable`) is its own error state, never the internal model:
+`readiness()` reports `ready: false` with that reason, the start refuses with
+it, and neither engine runs until the user chooses a source again (selecting a
+cloud source, switching to internal, or selecting a local model all repair it).
+
+The read projection `transcriptionSourceProjection` answers where dictation
+sends audio and is carried on `stt_status.source` and the settings snapshot
+`dictation.source`:
+
+| Field | Values |
+|---|---|
+| `source` | `internal`, `cloud`, or `invalid` |
+| `provider_id` | provider instance UUID, or `null` for internal/invalid |
+| `provider_name` | connection display name, `Sanad` for internal, `null` when the stored connection disappeared or the file is invalid |
+| `place` | `inside_sanad` or `cloud` (`ProviderPlace.wireName`), `null` when invalid |
+| `mode` | `batch` or `streaming`, `null` when invalid |
+| `language` | explicit language (`ar`, `en`, `ar-EG`, …) |
+| `error` | only when `source` is `invalid`: `{code, message}` |
+
+It never carries a credential. A stored cloud choice whose connection vanished
+still projects as `cloud` with a null name and never silently becomes internal.
+
+`DictationService` owns the choice: `transcriptionSourceState` (internal,
+cloud choice, or typed error), `transcriptionSourceChoice`,
+`transcriptionSourcePayload()`, `selectCloudTranscriptionSource(providerId:,
+mode:, language:)` and `selectInternalTranscriptionSource()`. Selection
+validates before writing: the connection must exist and its template must be
+bound to the requested mode in `cloud_transcription_bindings.dart`, otherwise
+`source_not_found` / `unsupported_source` is thrown and nothing is written.
+Only the Groq batch slice is bound; a custom or OpenAI connection and a
+streaming mode on Groq stay unselectable. Choosing a source or switching back
+unloads the warm local recognizer and leaves every installed model untouched.
+The existing `select` command (a local model) also clears any stored cloud
+choice, so an existing Client that only knows `select` switches the next take
+back to the internal model.
+
+The Client page (card 759) still owes: a wire command that calls the two
+`select*` methods and shows `source.provider_name` + `source.place` + `source.mode`
++ `source.language` in the transcription task row before the press.
+
+### Session use and no fallback
+
+`DictationService.resolveDictationTarget()` yields either the resolved local
+model files (a Home with no choice) or a `DictationTarget.cloud` target. While a
+cloud source is chosen, `readiness()` is ready without any installed local model
+(settings and platform checks still apply), `acquireDictationTarget` starts the
+cloud recognizer and never calls the local engine factory, and
+`releaseEngine` disposes a cloud recognizer immediately (no warm residency): it
+reports `warmReusable == false` and its `invalidateWarmReuse()` is a no-op, so
+the warm lifecycle never parks, resets or queues it as a retiree. A cancel while
+an upload is in flight aborts the HTTP request at once
+(`CloudBatchUpload.abort()`), and the abandoned take's late answer is dropped by
+the take counter, never entering the next take.
+A cloud recognizer failure is published once as `SttErrorEvent`; nothing falls
+back to the local model or to another provider, and the stored choice is never
+rewritten by a failure. A stored choice whose connection is gone resolves to
+`UnavailableCloudEngine`, which publishes `source_not_found` at the end of the
+take and sends nothing.
+
+### Closed segments
+
+Cloud batch recognition consumes closed PCM16 segments through
+`DictationSegmenter` (`dictation_pcm_segment.dart`): `accept(chunk)` returns the
+segments a chunk closed, `finish()` returns the rest of the take, `reset()`
+drops it. Until the silence segmenter (card 76, 746g2) lands,
+`WholeTakeSegmenter` closes one segment per take and cuts only at the provider's
+byte limit; a fake segmenter drives the one-request-per-closed-segment tests.
+
+### The bound Groq slice
+
+`agent/lib/infrastructure/stt/groq_transcription.dart` speaks the pinned Groq
+batch wire (evidence pinned 2026-12-31 in
+`docs/plans/tasks/746h-cloud-dictation-batch-source.md`):
+
+- `POST https://api.groq.com/openai/v1/audio/transcriptions`, header
+  `Authorization: Bearer <key>` read from the provider instance's secret at
+  request time; the key never enters the source value, a projection or a log.
+- Multipart fields: `file` (WAV container of the segment: 44-byte RIFF/WAVE
+  header plus the PCM16 bytes, no transcode), `model` (`whisper-large-v3-turbo`),
+  `language` (ISO-639-1 primary tag, `ar-EG` is sent as `ar`),
+  `response_format: json`.
+- Response: JSON object whose `text` string becomes one `SttFinalEvent` with
+  rising `seq`; one request at a time in segment order.
+- Limits: a segment larger than the 25 MB free-tier file bound (minus the WAV
+  header) is refused with `audio_too_large` before any request; the account's
+  exact rate limits are an open point and a `429` is surfaced, never retried.
+- Connection: the `groq` template in `ProviderRegistry`
+  (`https://api.groq.com/openai/v1`, API key required, abilities chat and
+  transcription) is the declaration a Groq connection is created from; its
+  instance UUID is the `provider_id` the source choice stores.
+
+The HTTP transport (`HttpCloudBatchTransport`) never follows a redirect (a 3xx
+answer is returned as its status, so the bearer key only reaches the pinned
+endpoint) and reads every answer, for any status code, under a 1 MiB byte cap
+(`kMaxCloudBatchResponseBytes`); a larger answer fails with `response_too_large`
+instead of being accumulated.
+
+Typed, sanitized causes (`CloudDictationFailure`): `missing_key`,
+`auth_refused` (401/403), `quota_exceeded` (429), `audio_too_large` (413 or the
+local bound), `timeout`, `offline`, `provider_unavailable` (5xx),
+`request_refused` (other HTTP), `unreadable_response`, `response_too_large`,
+`source_not_found`, `unsupported_source`, `source_invalid`, `source_unreadable`.
+Messages are one short sentence and never include a response body, audio or
+transcript text.
+
+Logs carry counts only (`cloud take: requests=… audio_bytes=…`,
+`cloud segment: bytes=… audio_ms=…`, `cloud transcript: chars=… ms=…`); audio,
+transcript text and the key never reach a log.
+
 ## Platform gate
 
 The gate is the native target table, not a hard-coded OS list:

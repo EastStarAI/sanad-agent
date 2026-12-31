@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 
 Map<String, dynamic>? _cached;
 
@@ -133,5 +134,70 @@ void main() {
     expect(result['ability'], 'chat');
     expect(result['enabled'], isFalse);
     expect(result['chat_unassigned'], isTrue);
+
+    // Plan 746b: the page projection rides additively inside the same
+    // provider.instances.list result and decodes with the real Client DTO.
+    final pageOn = ProviderPageDto.fromJson(
+      Map<String, dynamic>.from(wire['page_on'] as Map),
+    );
+    expect(pageOn.chatOff, isFalse);
+    final chatOn = pageOn.tasks.firstWhere((t) => t.ability == 'chat');
+    expect(chatOn.state, 'chosen');
+    expect(chatOn.providerName, 'OpenCode Go');
+    expect(chatOn.model, 'kimi-k2.7-code');
+    expect(chatOn.place, 'cloud');
+    expect(
+      pageOn.tasks.map((t) => t.ability).toList(),
+      containsAllInOrder([
+        'chat',
+        'transcription',
+        'read_aloud',
+        'search',
+        'image_generation',
+        'realtime',
+      ]),
+    );
+    final search = pageOn.tasks.firstWhere((t) => t.ability == 'search');
+    expect(search.providerName, 'DuckDuckGo');
+    expect(search.searchProvider, 'ddg');
+    expect(pageOn.searchProvider, 'ddg');
+    final searchMap = Map<String, dynamic>.from(
+      Map<String, dynamic>.from(wire['page_on'] as Map)['search'] as Map,
+    );
+    expect(searchMap.keys.toSet(), {'provider', 'provider_name', 'has_key'});
+    expect(pageOn.providers.first.isBuiltIn, isTrue);
+    expect(pageOn.providers.first.name, 'Sanad');
+    expect(pageOn.providers.first.place, 'inside_sanad');
+    expect(pageOn.providers.first.installedModels, 0);
+    expect(pageOn.providers.any((p) => p.kind == 'instance'), isTrue);
+
+    final pageOff = ProviderPageDto.fromJson(
+      Map<String, dynamic>.from(wire['page_off'] as Map),
+    );
+    expect(pageOff.chatOff, isTrue);
+    expect(pageOff.tasks.first.state, 'not_chosen');
+    final offRow = pageOff.providers.firstWhere((p) => p.id == off.id);
+    expect(offRow.chatEnabled, isFalse);
+
+    // The pre-746b Agent answer has no page; the Client builds the chat-only
+    // surface from the old instance list instead of an empty catalog.
+    final legacyList = Map<String, dynamic>.from(
+      wire['legacy_instances_list_without_page'] as Map,
+    );
+    expect(legacyList.containsKey('page'), isFalse);
+    final legacyInstances = (legacyList['instances'] as List)
+        .cast<Map>()
+        .map(
+          (entry) => ProviderInstanceDto.fromJson(
+            Map<String, dynamic>.from(entry),
+          ),
+        )
+        .toList();
+    final fallback = ProviderPageDto.chatOnlyFromInstances(legacyInstances);
+    expect(fallback.tasks.single.ability, 'chat');
+    expect(fallback.tasks.single.providerName, 'OpenCode Go');
+    expect(fallback.tasks.single.model, 'kimi-k2.7-code');
+    expect(fallback.tasks.single.place, isNull);
+    expect(fallback.providers.single.abilities.single.ability, 'chat');
   });
 }

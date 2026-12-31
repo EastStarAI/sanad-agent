@@ -12,6 +12,7 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/test_runtime_isolation.dart';
 import 'package:sanad_agent/core/update/agent_update_service.dart';
+import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/core/e2e_agent_runtime_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
@@ -602,6 +603,12 @@ void setupDI() {
   getIt.registerLazySingleton<DictationService>(
     () => DictationService(
       sanadHome: getSanadHome(),
+      // A cloud transcription source names a provider connection and reads its
+      // key from the provider runtime's store (746h).
+      cloudProviders: ProviderRuntimeCloudDirectory(
+        getIt<ProviderInstanceRepository>(),
+        getIt<SecretStore>(),
+      ),
       runtimeInstaller: () => AgentUpdateService(
         currentVersion: getIt<Config>().version,
         executablePath: Platform.resolvedExecutable,
