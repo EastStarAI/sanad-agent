@@ -260,7 +260,7 @@ All responses carry `request_id`. Instance mutations broadcast
 | Command | Response event | Description |
 |---|---|---|
 | `provider.templates.list` | `provider.templates.result` | Returns all templates with `protocol`, `api_key_requirement`, `auth_methods[]`. |
-| `provider.instances.list` | `provider.instances.result` | Returns all instances with credential summaries (no secrets). |
+| `provider.instances.list` | `provider.instances.result` | Returns all instances with credential summaries (no secrets). Plan 746b: the result also carries the additive read-only `page` projection described below; an older Agent omits `page`. |
 | `provider.instance.create` | `provider.instance.created` | Creates a draft instance (UUID, displayName, templateId, authMethod, protocol, baseUrl). |
 | `provider.instance.update` | `provider.instance.updated` | Updates metadata (displayName, baseUrl, defaultModel, protocol). |
 | `provider.instance.rename` | `provider.instance.renamed` | Renames an instance (UUID stable). |
@@ -287,6 +287,18 @@ Model classification: one shared "may be offered for chat" rule (`ProviderAbilit
 Older Agents: an Agent that sends no ability data renders as the chat-only surface on a newer Client (`supportsAbilities == false`, `chatEnabled == true`), so the Client disables ability writes it cannot make.
 
 Rollback notes (kept current as later phases ship): an older Agent ignores `provider_capability_settings`, keeps legacy chat and settings, and ignores the chat-off switch; it can still mark a chat-off instance default, which the upgraded Agent reads as chat unassigned. Later-phase rollback notes are added by their own tasks. Keep a pre-upgrade database backup.
+
+### Models and Providers page read projection (Plan 746b)
+
+The page is opt-in: only a `provider.instances.list` request with `include_page: true` returns one read-only `page` object beside `instances`. `ProviderPageClient` always sends that field. A request without it (or with `include_page: false`) keeps the legacy exact result shape `{request_id, instances}` and performs none of the page, capability, or dictation work, so older Clients receive the same bytes as before the page. The opt-in path reuses the instances and per-ability states already read for the list projection and takes one dictation snapshot. The projection introduces no command or capability and writes no setting, default, credential, model or ability.
+
+- `chat_off`: true when there is no chat default and at least one stored instance has chat disabled.
+- `tasks`: ordered rows `chat`, `transcription`, `read_aloud`, `search`, `image_generation`, `realtime`, and `decisions` only while a stored decisions ability is default with a model. This order is the single owner of visible task rows. Each row carries `ability`, `state` (`chosen` | `not_chosen` | `not_ready`) and `executable`. Chosen chat/decisions carry `provider_instance_id`, `provider_name`, `place`, and `model`; chosen transcription carries `provider_kind: sanad`, `place: inside_sanad`, `model_id`, `model_name` and optional `model_label_code` from the dictation snapshot only when that model is installed and selected. A transcription row that is disabled, unsupported, or otherwise unavailable is `not_ready`, `executable: false` with the Agent's `reason` (snapshot reason or `dictation_disabled`/`unsupported_platform`/`dictation_unavailable`). A supported, enabled installation with `model_not_installed` is `not_chosen` so the task still offers Choose. Chosen search carries `search_provider`, `provider_name`, `has_key` and `place: cloud`; `read_aloud`, `image_generation` and `realtime` are `not_ready`, `executable: false`.
+- `providers`: the built-in Sanad row first (`kind: built_in`, `place: inside_sanad`, `state: ready`, `installed_models`, transcription ability), then stored instances in repository order with `kind: instance`, `template_id`, `place`, `state`, `chat_enabled` and the per-instance `abilities` list.
+- `place` evidence: route evidence from `LocalProviderRoutes` (`local` for local engine templates and loopback endpoints, including a custom template on a loopback URL); otherwise a valid effective base URL with scheme and host is `cloud`; unknown routes return `null`. The Client renders place badges only for `local` and `inside_sanad`; `cloud` and `null` show no badge or replacement label.
+- `search`: `{provider, provider_name, has_key}` for today's configured Web Search provider (`ddg`/`serper` or another stored id with `provider_name: null`). It carries a boolean only; the Serper key never appears in the payload or snapshot. Search changes stay on today's Device Overview Web Search card; the Client brings that card into view from the page's Search Change action.
+
+An older Agent sends the same result without `page`; a newer Client renders a chat-only surface from the old `instances` list (chat row from the default instance, old instances with chat ability, no place badge, no Sanad row, filters limited to All and Chat). A newer Agent's additive `page` is ignored by an older Client. Transactions stay read-only; opening the page, filtering chips and opening search send no mutation.
 
 ### Transcription source choice (Plan 746h)
 

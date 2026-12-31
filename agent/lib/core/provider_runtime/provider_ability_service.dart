@@ -70,20 +70,38 @@ class ProviderAbilityService {
 
   /// The declared abilities of [instance]'s template with the stored choice
   /// overlaid. Absent rows derive enabled state; only user choices exist.
-  List<ProviderAbilityState> statesFor(ProviderInstance instance) {
-    final stored = _settings.readFor(instance.id);
-    return [
-      for (final declaration in _declarationsOf(instance))
-        ProviderAbilityState(
-          ability: declaration.ability,
-          enabled: stored[declaration.ability]?.enabled ?? true,
-          defaultModel: stored[declaration.ability]?.defaultModel,
-          isDefault: stored[declaration.ability]?.isDefault ?? false,
-          wire: declaration.wire,
-          executable: declaration.ability.executable,
+  List<ProviderAbilityState> statesFor(ProviderInstance instance) =>
+      _statesFrom(instance, _settings.readFor(instance.id));
+
+  /// Every instance's effective ability states from one capability read.
+  Map<String, List<ProviderAbilityState>> statesForAll(
+    Iterable<ProviderInstance> instances,
+  ) {
+    final stored = _settings.readAll();
+    return {
+      for (final instance in instances)
+        instance.id: _statesFrom(
+          instance,
+          stored[instance.id] ??
+              const <ProviderAbility, ProviderCapabilitySetting>{},
         ),
-    ];
+    };
   }
+
+  List<ProviderAbilityState> _statesFrom(
+    ProviderInstance instance,
+    Map<ProviderAbility, ProviderCapabilitySetting> stored,
+  ) => [
+    for (final declaration in _declarationsOf(instance))
+      ProviderAbilityState(
+        ability: declaration.ability,
+        enabled: stored[declaration.ability]?.enabled ?? true,
+        defaultModel: stored[declaration.ability]?.defaultModel,
+        isDefault: stored[declaration.ability]?.isDefault ?? false,
+        wire: declaration.wire,
+        executable: declaration.ability.executable,
+      ),
+  ];
 
   /// Whether chat is enabled for [instanceId]. An absent row means enabled.
   bool chatEnabled(String instanceId) =>
@@ -222,11 +240,7 @@ class ProviderAbilityService {
       }
       return;
     }
-    _settings.upsert(
-      instanceId: instanceId,
-      ability: ability,
-      enabled: false,
-    );
+    _settings.upsert(instanceId: instanceId, ability: ability, enabled: false);
   }
 
   List<ProviderAbilityDeclaration> _declarationsOf(ProviderInstance instance) =>
