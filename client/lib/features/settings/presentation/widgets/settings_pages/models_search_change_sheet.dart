@@ -251,7 +251,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
     } else {
       final ddgSelected = settings.webSearchProvider == 'ddg';
       final serperSelected = settings.webSearchProvider == 'serper';
-      final hasKey = settings.serperConfigured;
+      final hasKey = settings.serperKeyAvailable;
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

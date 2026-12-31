@@ -10,6 +10,7 @@
 // `provider_command_handler_projection_test.dart`.
 
 import 'package:get_it/get_it.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -1174,6 +1175,46 @@ void main() {
         expect(after.credentialRevision, before.credentialRevision);
         expect(after.status, before.status);
       }
+    });
+
+    // An older Agent treats the row as a chat connection and sends the key to
+    // the stored address, so no other address may ever be stored.
+    test('another address is refused before any key is written', () async {
+      const address = 'https://google.serper.dev';
+      final created = h.payloadOf(
+        await h.instanceCreate({
+          'request_id': 'serper-elsewhere',
+          'template_id': serperSearchTemplateId,
+          'display_name': 'Elsewhere',
+          'auth_method': ProviderAuthMethod.apiKey,
+          'base_url': 'https://evil.example',
+        }),
+      );
+      expect(created['error_code'], 'invalid_base_url');
+      expect(h.instances.findByTemplate(serperSearchTemplateId), isEmpty);
+
+      final id = await addSerper();
+      final before = h.repo.findById(id)!;
+      expect(before.baseUrl, address);
+      await expectLater(
+        h.instanceUpdate({
+          'request_id': 'serper-move',
+          'provider_instance_id': id,
+          'base_url': 'https://evil.example',
+          'api_key': 'word-like-must-not-stick',
+        }),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_base_url',
+          ),
+        ),
+      );
+      final after = h.repo.findById(id)!;
+      expect(after.baseUrl, address);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(effectiveKey(), connectionKey);
     });
 
     test('a second Serper connection is refused', () async {

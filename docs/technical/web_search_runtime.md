@@ -25,7 +25,14 @@ Serper is a curated `cloud` template with the single ability `search` (wire
 `serper_search`, API key required). Its connection is added, edited, rolled back
 and deleted by the same code as every other provider connection, and its key
 lives in the secret store under the connection id. Search has one Serper choice,
-so the Agent refuses a second Serper connection.
+so the Agent refuses a second Serper connection and the template declares
+`supports_multiple_instances: false`.
+
+The connection's address is fixed: create and edit store exactly the template's
+`https://google.serper.dev` and refuse any other value with `invalid_base_url`
+before a key is written. An Agent older than this template treats the stored row
+as a chat connection and sends its key to the stored address, so after a
+downgrade the key can only reach Serper itself.
 
 `SerperSearchKey` (`agent/lib/core/provider_runtime/serper_search_key.dart`)
 decides the key on every search:
@@ -40,10 +47,14 @@ counts again. The device settings call `serper_api_key` sets and clears only the
 old key. The template names no `.env` key, so generic provider code neither
 lists the old key as a configured provider nor removes it.
 
-The settings snapshot reports the source in use: `serper_configured` is true
-when any of the three gives a key, and `serper_connection_name` is set only when
-a connection supplies it. The page's search row and the Change sheet show that
-name; the old or external key is shown as plain Serper and stays selectable.
+The settings snapshot keeps two facts apart. `serper_configured` is the old or
+external key only, the one the Device Overview key editor owns, so that editor
+never offers to clear a connection's key. `serper_key_available` is true when
+any of the three gives a key; the Change sheet reads it and falls back to
+`serper_configured` with an older Agent. `serper_connection_name` is set only
+when a connection supplies the key. The page's search row and the Change sheet
+show that name; the old or external key is shown as plain Serper and stays
+selectable.
 
 Verifying a search-only connection (`provider.instance.test`) sends no HTTP
 request: a stored key marks it `ready`, a missing key is `needs_auth`. A wrong

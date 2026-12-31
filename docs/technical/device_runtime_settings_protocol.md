@@ -22,7 +22,7 @@ Returns `device.settings.snapshot` with:
 
 - Cloud Connection enabled and externally-managed state.
 - Computer Use enabled, externally-managed, and OS-permission state.
-- Web Search provider, Serper configured state, the name of the Serper connection that supplies the key (`serper_connection_name`, null for the saved or external key), and management flags.
+- Web Search provider, whether the saved or external Serper key is set (`serper_configured`, the key `serper_api_key` changes), whether search has a Serper key from any source (`serper_key_available`, absent on an older Agent), the name of the Serper connection that supplies the key (`serper_connection_name`, null for the saved or external key), and management flags.
 - Provider Auto Failover enabled and externally-managed state.
 
 The snapshot never includes `SERPER_API_KEY` or another stored credential.

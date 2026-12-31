@@ -63,7 +63,6 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     bool serperConfigured = false,
     bool webSearchProviderManagedExternally = false,
     bool serperKeyManagedExternally = false,
-    String? serperConnectionName,
   }) : snapshot = _snapshot(
          failover: failover,
          managed: managedExternally,
@@ -71,7 +70,6 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
          serperConfigured: serperConfigured,
          webSearchProviderManagedExternally: webSearchProviderManagedExternally,
          serperKeyManagedExternally: serperKeyManagedExternally,
-         serperConnectionName: serperConnectionName,
        );
 
   DeviceSettingsSnapshot snapshot;
@@ -88,7 +86,6 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     required bool serperConfigured,
     required bool webSearchProviderManagedExternally,
     required bool serperKeyManagedExternally,
-    String? serperConnectionName,
   }) => DeviceSettingsSnapshot(
     cloudConnection: const ManagedToggleSetting(
       enabled: true,
@@ -103,7 +100,6 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     serperConfigured: serperConfigured,
     webSearchProviderManagedExternally: webSearchProviderManagedExternally,
     serperKeyManagedExternally: serperKeyManagedExternally,
-    serperConnectionName: serperConnectionName,
     providerAutoFailover: ManagedToggleSetting(
       enabled: failover,
       managedExternally: managed,
@@ -121,7 +117,6 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     serperConfigured: serperConfigured ?? snapshot.serperConfigured,
     webSearchProviderManagedExternally: snapshot.webSearchProviderManagedExternally,
     serperKeyManagedExternally: snapshot.serperKeyManagedExternally,
-    serperConnectionName: snapshot.serperConnectionName,
   );
 
   @override

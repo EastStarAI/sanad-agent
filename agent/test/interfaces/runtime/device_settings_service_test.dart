@@ -107,6 +107,7 @@ void main() {
         snapshot['web_search'] as Map<String, dynamic>;
 
     expect(webSearch(service.snapshot())['serper_configured'], isTrue);
+    expect(webSearch(service.snapshot())['serper_key_available'], isTrue);
     expect(webSearch(service.snapshot())['serper_connection_name'], isNull);
 
     final connection = ProviderInstanceService(repo).create(
@@ -121,7 +122,9 @@ void main() {
     );
     final cleared = await service.update({'serper_api_key': ''});
 
-    expect(webSearch(cleared.snapshot)['serper_configured'], isTrue);
+    // Cleared here, yet search still has the connection's key.
+    expect(webSearch(cleared.snapshot)['serper_configured'], isFalse);
+    expect(webSearch(cleared.snapshot)['serper_key_available'], isTrue);
     expect(webSearch(cleared.snapshot)['serper_connection_name'], 'My Search');
     expect(cleared.snapshot.toString(), isNot(contains('word-like')));
     expect(await env.readAsString(), isNot(contains('word-like-old-key')));
@@ -129,6 +132,13 @@ void main() {
       credentials.rawForResolver(connection.id)?.apiKey,
       'word-like-connection-key',
     );
+
+    await credentials.applyApiKeyEdit(
+      connection.id,
+      action: CredentialAction.remove,
+    );
+    expect(webSearch(service.snapshot())['serper_configured'], isFalse);
+    expect(webSearch(service.snapshot())['serper_key_available'], isFalse);
   });
 
   test('rejects settings managed by the process environment', () async {

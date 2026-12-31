@@ -11,6 +11,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -1476,13 +1477,34 @@ void main() {
 
   group('search Change sheet', () {
     // Plan 746d: a connection is named only while it supplies the key; the
-    // saved or external key is plain Serper. Both stay selectable.
-    for (final connectionName in ['My Search', null]) {
-      testWidgets('the Serper row names its key source: $connectionName', (tester) async {
-        final settings = FakeModelsSettings(
-          serperConfigured: true,
-          serperConnectionName: connectionName,
-        );
+    // saved or external key is plain Serper. Both stay selectable. An older
+    // Agent sends only `serper_configured`.
+    for (final (source, webSearch, name) in [
+      (
+        'a connection key only',
+        {
+          'serper_configured': false,
+          'serper_key_available': true,
+          'serper_connection_name': 'My Search',
+        },
+        'My Search',
+      ),
+      (
+        'the saved key',
+        {
+          'serper_configured': true,
+          'serper_key_available': true,
+          'serper_connection_name': null,
+        },
+        'Serper',
+      ),
+      ('an older Agent with a key', {'serper_configured': true}, 'Serper'),
+    ]) {
+      testWidgets('the Serper row needs no key with $source', (tester) async {
+        final settings = FakeModelsSettings()
+          ..snapshot = DeviceSettingsSnapshot.fromJson({
+            'web_search': {'provider': 'ddg', ...webSearch},
+          });
         await pumpModelsPage(
           tester,
           size: const Size(390, 844),
@@ -1493,7 +1515,7 @@ void main() {
 
         final row = find.byKey(ModelsChangeKeys.searchOptionSerper);
         expect(
-          find.descendant(of: row, matching: find.text(connectionName ?? 'Serper')),
+          find.descendant(of: row, matching: find.text(name)),
           findsOneWidget,
         );
         expect(find.byKey(ModelsChangeKeys.serperAddKey), findsNothing);

@@ -23,19 +23,26 @@ class DeviceSettingsSnapshot {
     required this.serperConfigured,
     required this.webSearchProviderManagedExternally,
     required this.serperKeyManagedExternally,
+    bool? serperKeyAvailable,
     this.serperConnectionName,
     required this.providerAutoFailover,
     this.dictation,
     this.restartRequired = false,
-  });
+  }) : serperKeyAvailable = serperKeyAvailable ?? serperConfigured;
 
   final ManagedToggleSetting cloudConnection;
   final ManagedToggleSetting computerUse;
   final bool computerUsePermissionsGranted;
   final String webSearchProvider;
+
+  /// The saved or external key, the only one `serper_api_key` can change.
   final bool serperConfigured;
   final bool webSearchProviderManagedExternally;
   final bool serperKeyManagedExternally;
+
+  /// Whether search has a Serper key from any source, a connection included.
+  /// An older Agent does not send it, so [serperConfigured] answers.
+  final bool serperKeyAvailable;
 
   /// The Serper connection that supplies the key; null when the key is the
   /// saved or external one, when there is none, or on an older Agent.
@@ -63,6 +70,7 @@ class DeviceSettingsSnapshot {
       serperConfigured: webSearch['serper_configured'] == true,
       webSearchProviderManagedExternally: webSearch['provider_managed_externally'] == true,
       serperKeyManagedExternally: webSearch['serper_key_managed_externally'] == true,
+      serperKeyAvailable: webSearch['serper_key_available'] as bool?,
       serperConnectionName: webSearch['serper_connection_name']?.toString(),
       providerAutoFailover: ManagedToggleSetting.fromJson(
         Map<String, dynamic>.from(json['provider_auto_failover'] as Map? ?? const {}),

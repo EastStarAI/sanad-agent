@@ -176,6 +176,7 @@ void main() {
       expect(declaration.wire, isNotEmpty);
       expect(serper.supportsModelFetch, isFalse);
       expect(serper.place, ProviderPlace.cloud);
+      expect(serper.supportsMultipleInstances, isFalse);
       expect(ProviderRegistry.profiles.last.name, 'serper');
     });
 

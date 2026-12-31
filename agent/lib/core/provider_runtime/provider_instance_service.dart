@@ -157,6 +157,7 @@ class ProviderInstanceService {
       updatedAt: ts,
     );
     ProviderZenPolicy.requireWire(instance);
+    _requireSerperAddress(instance);
     if (normalizedDefaultModel != null && normalizedDefaultModel.isNotEmpty) {
       zen.require(instance, normalizedDefaultModel);
     }
@@ -240,6 +241,7 @@ class ProviderInstanceService {
       updatedAt: now ?? DateTime.now(),
     );
     ProviderZenPolicy.requireWire(next);
+    _requireSerperAddress(next);
     _repo.update(next);
     if (next.defaultModel != existing.defaultModel && !changedConfig) {
       final cache = _repo.readModelCache(id, 'models');
@@ -276,9 +278,12 @@ class ProviderInstanceService {
     if (protocol != null && !ProviderProtocol.isValid(protocol)) {
       throw ArgumentError('Unknown provider protocol: $protocol');
     }
-    ProviderZenPolicy.requireWire(
-      existing.copyWith(baseUrl: _normalizeBaseUrl(baseUrl), protocol: protocol),
+    final next = existing.copyWith(
+      baseUrl: _normalizeBaseUrl(baseUrl),
+      protocol: protocol,
     );
+    ProviderZenPolicy.requireWire(next);
+    _requireSerperAddress(next);
     if (defaultModel != null) {
       _validateChatDefault(existing, protocol, defaultModel);
     }
@@ -590,6 +595,21 @@ class ProviderInstanceService {
   static bool _isTemplateKnown(String templateId) {
     return templateId == kCustomProviderTemplateId ||
         ProviderRegistry.findByNameOrAlias(templateId) != null;
+  }
+
+  /// Refuses a Serper connection on any other address. An Agent older than
+  /// the template treats the stored row as a chat connection and sends its key
+  /// to the stored address, so that address may only be Serper itself.
+  static void _requireSerperAddress(ProviderInstance instance) {
+    final template = instance.template;
+    if (template?.name != serperSearchTemplateId ||
+        instance.baseUrl == template!.defaultBaseUrl) {
+      return;
+    }
+    throw ProviderAbilityException(
+      code: 'invalid_base_url',
+      message: 'Serper works only with the base URL ${template.defaultBaseUrl}.',
+    );
   }
 
   static String? _normalizeBaseUrl(String? baseUrl) {

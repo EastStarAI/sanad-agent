@@ -461,6 +461,7 @@ class ProviderRegistry {
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
       supportsModelFetch: false,
+      supportsMultipleInstances: false,
       abilities: [ProviderAbility.search],
       searchWire: 'serper_search',
     ),

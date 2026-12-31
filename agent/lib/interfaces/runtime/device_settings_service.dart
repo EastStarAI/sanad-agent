@@ -64,7 +64,10 @@ class DeviceSettingsService {
     final serper = _serperKey.resolve();
     return {
       'provider': _config.webSearchProvider,
-      'serper_configured': serper.key.isNotEmpty,
+      // The key this settings call owns (or its process override), so an editor
+      // never offers to clear a connection's key.
+      'serper_configured': _config.serperApiKey.isNotEmpty,
+      'serper_key_available': serper.key.isNotEmpty,
       'serper_connection_name': serper.connection?.displayName,
       'provider_managed_externally': _config.isProcessManaged(
         'WEB_SEARCH_PROVIDER',
