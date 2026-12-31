@@ -17,8 +17,12 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 ///
 /// Task 1282: the overlay hosts the three Add provider steps inline for the
 /// selected (possibly remote) device. It ends only once a chat provider is
-/// ready on that device; closing the steps restarts them, and the gate's
-/// own close skips exactly as before.
+/// ready on that device; closing the steps restarts them.
+///
+/// 1282 review headers: on the pick step the gate shows its own title,
+/// sentence and single close (the skip) while the flow hides its header;
+/// on later steps the gate header goes away and the step's own header
+/// shows, its close acting as the skip.
 class ProviderSetupGate extends StatefulWidget {
   final DeviceConfig device;
   final ValueChanged<ProviderReadinessDto> onReady;
@@ -40,6 +44,7 @@ class _ProviderSetupGateState extends State<ProviderSetupGate> {
   int _flowGeneration = 0;
   bool _verifyingChat = false;
   bool _leaving = false;
+  bool _showGateHeader = true;
 
   ProviderSetupCubit _createCubit(DeviceConfig device) => ProviderSetupCubit(
     client: getIt<ProviderSetupClient>(),
@@ -92,7 +97,15 @@ class _ProviderSetupGateState extends State<ProviderSetupGate> {
       widget.onReady(ready);
       return;
     }
-    setState(() => _flowGeneration++);
+    setState(() {
+      _flowGeneration++;
+      _showGateHeader = true;
+    });
+  }
+
+  void _onPickStepChanged(bool isPickStep) {
+    if (!mounted || _showGateHeader == isPickStep) return;
+    setState(() => _showGateHeader = isPickStep);
   }
 
   Future<void> _onSkipPressed() async {
@@ -144,34 +157,36 @@ class _ProviderSetupGateState extends State<ProviderSetupGate> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        l10n.providerSetupRequired,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
+                if (_showGateHeader) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.providerSetupRequired,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      key: const Key('provider_setup_gate_close'),
-                      onPressed: () => unawaited(_onSkipPressed()),
-                      icon: const Icon(Icons.close),
-                      tooltip: l10n.closeProviderSetup,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  l10n.providerSetupBody(widget.device.name),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.45,
+                      IconButton(
+                        key: const Key('provider_setup_gate_close'),
+                        onPressed: () => unawaited(_onSkipPressed()),
+                        icon: const Icon(Icons.close),
+                        tooltip: l10n.closeProviderSetup,
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 20),
+                  const SizedBox(height: 8),
+                  Text(
+                    l10n.providerSetupBody(widget.device.name),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                ],
                 Expanded(
                   child: AddProviderFlow(
                     key: ValueKey('provider_setup_gate_flow_$_flowGeneration'),
@@ -179,6 +194,9 @@ class _ProviderSetupGateState extends State<ProviderSetupGate> {
                     deviceName: widget.device.displayName(l10n),
                     tasks: const [],
                     onClose: _onStepsClosed,
+                    hidePickHeader: true,
+                    onHeaderClose: () => unawaited(_onSkipPressed()),
+                    onPickStepChanged: _onPickStepChanged,
                   ),
                 ),
               ],

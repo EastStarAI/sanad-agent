@@ -48,12 +48,17 @@ class AddProviderHeader extends StatelessWidget {
     required this.onClose,
     this.onBack,
     this.success = false,
+    this.showClose = true,
   });
 
   final String title;
   final VoidCallback onClose;
   final VoidCallback? onBack;
   final bool success;
+
+  /// False hides the close button (a host that owns dismissal, or a step
+  /// where closing would lead nowhere).
+  final bool showClose;
 
   @override
   Widget build(BuildContext context) {
@@ -89,13 +94,14 @@ class AddProviderHeader extends StatelessWidget {
             ),
           ),
         ),
-        IconButton(
-          key: const Key('add_provider_close'),
-          onPressed: onClose,
-          tooltip: AppLocalizations.of(context)!.close,
-          icon: const Icon(Icons.close),
-          color: context.ap.muted,
-        ),
+        if (showClose)
+          IconButton(
+            key: const Key('add_provider_close'),
+            onPressed: onClose,
+            tooltip: AppLocalizations.of(context)!.close,
+            icon: const Icon(Icons.close),
+            color: context.ap.muted,
+          ),
       ],
     );
   }

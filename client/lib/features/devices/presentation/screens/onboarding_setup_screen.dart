@@ -252,6 +252,9 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
                 deviceName: _providerDeviceName(context),
                 tasks: const [],
                 onClose: _onProviderStepsClosed,
+                // 1282 review: no close on the pick step — it would lead
+                // nowhere; later steps keep the step header's close.
+                hidePickClose: true,
               )
             : _showTerminal
             ? InstallationTerminalView(

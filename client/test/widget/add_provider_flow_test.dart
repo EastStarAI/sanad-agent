@@ -59,6 +59,7 @@ class _AddFakeClient extends ProviderSetupClient {
   Completer<void>? testGate;
   Completer<void>? authStartGate;
   Completer<void>? setDefaultGate;
+  bool setDefaultFails = false;
   Completer<void>? credentialGate;
   bool credentialFails = false;
   final List<String> credentialWriteReturns = [];
@@ -244,6 +245,7 @@ class _AddFakeClient extends ProviderSetupClient {
     setDefaultIds.add(providerInstanceId);
     final gate = setDefaultGate;
     if (gate != null) await gate.future;
+    if (setDefaultFails) throw StateError('set default failed');
     for (var i = 0; i < instances.length; i++) {
       instances[i] = _copy(
         instances[i],
@@ -556,13 +558,14 @@ ProviderInstanceDto _instance({
   required String templateId,
   required String displayName,
   bool isDefault = false,
+  String status = 'ready',
 }) => ProviderInstanceDto(
   id: id,
   templateId: templateId,
   displayName: displayName,
   protocol: 'openai_compatible',
   authMethod: 'api_key',
-  status: 'ready',
+  status: status,
   isDefault: isDefault,
   configRevision: 1,
   credentialRevision: 1,
@@ -861,7 +864,13 @@ void main() {
         ),
       ],
     );
-    await _openSheet(tester, fake: fake);
+    await _openSheet(
+      tester,
+      fake: fake,
+      tasks: [
+        _task('chat', providerId: 'default', providerName: 'OpenRouter', model: 'm-now'),
+      ],
+    );
     await _openPick(tester, 'groq');
     expect(find.text('API Key'), findsOneWidget);
     await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
@@ -1960,6 +1969,9 @@ void main() {
     ) async {
       final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
       await pumpOnboarding(tester, fake);
+      // The pick step has no close on desktop (1282 review); closing from
+      // the connect step restarts the steps at pick, never home.
+      await _openPick(tester, 'groq');
       await _tap(tester, find.byKey(const Key('add_provider_close')));
       await _wait(tester, steps: 30);
       expect(find.text('HOME'), findsNothing);
@@ -1996,10 +2008,7 @@ void main() {
       await _openSheet(tester, fake: fake);
       await _openPick(tester, 'groq');
       expect(
-        tester
-            .widget<TextField>(find.byKey(const Key('add_provider_name_field')))
-            .controller
-            ?.text,
+        tester.widget<TextField>(find.byKey(const Key('add_provider_name_field'))).controller?.text,
         'Groq 2',
       );
       await tester.enterText(
@@ -2032,6 +2041,131 @@ void main() {
       expect(ready, isNull);
       expect(find.byKey(const Key('provider_setup_gate')), findsOneWidget);
       expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    });
+
+    // 1282 review point 1: with no chat model chosen yet, Done takes the
+    // shown model for chat through the Use call (one assign send).
+    testWidgets('review1282 Done without Use takes chat when none is chosen', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [
+          _instance(
+            id: 'old',
+            templateId: 'openrouter',
+            displayName: 'Old',
+            isDefault: true,
+            status: 'error',
+          ),
+        ],
+      )..runtimeReadyFromInstances = true;
+      await pumpOnboarding(tester, fake);
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      expect(find.text('Now: Not chosen yet'), findsOneWidget);
+      expect(find.text('Nothing changes unless you press.'), findsNothing);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(fake.setDefaultIds, ['inst-1']);
+      expect(find.text('HOME'), findsOneWidget);
+    });
+
+    // 1282 review point 1: a failed assign on Done stays on the last step
+    // with the error visible so Done can be pressed again.
+    testWidgets('review1282 Done assign failure stays on the last step', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()
+        ..runtimeReadyFromInstances = true
+        ..setDefaultFails = true;
+      await pumpOnboarding(tester, fake);
+      await connectGroq(tester, 'groq');
+      await _wait(tester, steps: 30);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 30);
+      expect(find.byKey(const Key('add_provider_done_button')), findsOneWidget);
+      expect(find.text('Could not save the provider. Try again.'), findsOneWidget);
+      expect(find.text('HOME'), findsNothing);
+    });
+
+    // 1282 review point 1: when a chat model is already chosen elsewhere,
+    // Done keeps the approved behavior — note shown, no assign send.
+    testWidgets('review1282 Done keeps approved behavior when chat chosen', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [
+          _instance(
+            id: 'default',
+            templateId: 'openrouter',
+            displayName: 'OpenRouter',
+            isDefault: true,
+          ),
+        ],
+      );
+      await _openSheet(
+        tester,
+        fake: fake,
+        tasks: [
+          _task('chat', providerId: 'default', providerName: 'OpenRouter', model: 'm-now'),
+        ],
+      );
+      await _openPick(tester, 'groq');
+      await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+      await _wait(tester, steps: 20);
+      expect(find.text('Nothing changes unless you press.'), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+      await _wait(tester, steps: 20);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fake.setDefaultIds, isEmpty);
+      expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    });
+
+    // 1282 review point 2: on the pick step the gate owns the only header
+    // and the only close (its skip); the flow shows no second title.
+    testWidgets('review1282 gate pick step has one title and one close', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      await pumpGate(tester, fake, onReady: (_) {}, onSkip: () {});
+      expect(find.byType(AddProviderFlow), findsOneWidget);
+      expect(find.text('Provider setup required'), findsOneWidget);
+      expect(find.text('Add provider'), findsNothing);
+      expect(find.byKey(const Key('provider_setup_gate_close')), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+    });
+
+    // 1282 review point 2: on later steps only the step header shows (back
+    // arrow + its close), and that close is the gate skip.
+    testWidgets('review1282 gate later steps show only the step header', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      var skips = 0;
+      await pumpGate(tester, fake, onReady: (_) {}, onSkip: () => skips++);
+      await _openPick(tester, 'groq');
+      expect(find.text('Provider setup required'), findsNothing);
+      expect(find.byKey(const Key('provider_setup_gate_close')), findsNothing);
+      expect(find.byKey(const Key('add_provider_back')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_close')), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      await _wait(tester, steps: 20);
+      expect(skips, 1);
+    });
+
+    // 1282 review point 2: desktop first start shows no close on the list
+    // step (it would lead nowhere), but later steps keep theirs.
+    testWidgets('review1282 desktop list step has no close button', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
+      await pumpOnboarding(tester, fake);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsNothing);
+      await _openPick(tester, 'groq');
+      expect(find.byKey(const Key('add_provider_close')), findsOneWidget);
     });
   });
 }

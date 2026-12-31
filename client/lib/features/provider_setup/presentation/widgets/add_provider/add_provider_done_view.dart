@@ -54,8 +54,7 @@ class AddProviderDoneView extends StatefulWidget {
 
   /// Sends `selectTranscriptionSource` for this connection; null hides the
   /// transcription row.
-  final Future<bool> Function(String providerInstanceId, String mode)?
-  onUseTranscription;
+  final Future<bool> Function(String providerInstanceId, String mode)? onUseTranscription;
 
   @override
   State<AddProviderDoneView> createState() => _AddProviderDoneViewState();
@@ -108,8 +107,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
   /// Task 1277: an older Agent declares no abilities and reads as chat; a
   /// declared list without chat (Deepgram) has no chat model step.
   bool get _declaresChat =>
-      widget.template.abilities.isEmpty ||
-      widget.template.abilities.any((a) => a.ability == 'chat');
+      widget.template.abilities.isEmpty || widget.template.abilities.any((a) => a.ability == 'chat');
 
   /// The transcription wire this template is bound to (`batch`/`streaming`),
   /// as declared by the Agent; null when none is bound.
@@ -121,9 +119,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
   }
 
   bool get _showTranscription =>
-      widget.supportsDictationSourceSelection &&
-      _transcriptionWire != null &&
-      widget.onUseTranscription != null;
+      widget.supportsDictationSourceSelection && _transcriptionWire != null && widget.onUseTranscription != null;
 
   Future<void> _useTranscription() async {
     final send = widget.onUseTranscription;
@@ -139,27 +135,26 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
     }
   }
 
-  Widget _useButton(String keyName, VoidCallback? onPressed) =>
-      ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 160),
-        child: OutlinedButton(
-          key: Key(keyName),
-          onPressed: onPressed,
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 36),
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            foregroundColor: context.ap.text,
-            side: BorderSide(color: context.ap.fieldBorder),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          child: Text(
-            AppLocalizations.of(context)!.addProviderUseNamed(_providerLabel),
-            overflow: TextOverflow.ellipsis,
-          ),
+  Widget _useButton(String keyName, VoidCallback? onPressed) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 160),
+    child: OutlinedButton(
+      key: Key(keyName),
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        foregroundColor: context.ap.text,
+        side: BorderSide(color: context.ap.fieldBorder),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
         ),
-      );
+      ),
+      child: Text(
+        AppLocalizations.of(context)!.addProviderUseNamed(_providerLabel),
+        overflow: TextOverflow.ellipsis,
+      ),
+    ),
+  );
 
   Future<void> _pickModel() async {
     final l10n = AppLocalizations.of(context)!;
@@ -328,28 +323,30 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_declaresChat) ...[
-            AddProviderGroupLabel(l10n.addProviderChatModelAt(_providerLabel)),
-            AddProviderCard(
-              children: [
-                AddProviderRow(
-                  key: const Key('add_provider_done_model_row'),
-                  title: selectedModel,
-                  trailing: const AddProviderChevron(),
-                  onTap: saving ? null : () => unawaited(_pickModel()),
-                ),
-              ],
-            ),
+              AddProviderGroupLabel(l10n.addProviderChatModelAt(_providerLabel)),
+              AddProviderCard(
+                children: [
+                  AddProviderRow(
+                    key: const Key('add_provider_done_model_row'),
+                    title: selectedModel,
+                    trailing: const AddProviderChevron(),
+                    onTap: saving ? null : () => unawaited(_pickModel()),
+                  ),
+                ],
+              ),
             ],
             if (rows.isNotEmpty) ...[
               AddProviderGroupLabel(l10n.addProviderUseNowQuestion),
               AddProviderCard(children: rows),
             ],
-            AddProviderNote(
-              _showTranscription
-                  ? l10n.addProviderDoneNoteTranscription(_providerLabel)
-                  : l10n.addProviderDoneNote,
-              top: 8,
-            ),
+            // 1282 review: with no chat model chosen yet, Done itself takes
+            // the shown model for chat, so the "nothing changes unless you
+            // press" sentence would be false there and is not shown.
+            if (!_declaresChat || (chatTask != null && chatTask.state == 'chosen'))
+              AddProviderNote(
+                _showTranscription ? l10n.addProviderDoneNoteTranscription(_providerLabel) : l10n.addProviderDoneNote,
+                top: 8,
+              ),
             if (_useError != null || state.error != null)
               AddProviderMessageRow(
                 icon: Icons.error_outline,
@@ -401,9 +398,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
   ) {
     final busy = saving || widget.loadingModels;
     final recorded = state.verificationFailure;
-    final transcriptionTask = widget.tasks
-        .where((task) => task.ability == 'transcription')
-        .firstOrNull;
+    final transcriptionTask = widget.tasks.where((task) => task.ability == 'transcription').firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

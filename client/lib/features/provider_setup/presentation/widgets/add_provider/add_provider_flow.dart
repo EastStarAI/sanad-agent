@@ -31,6 +31,10 @@ class AddProviderFlow extends StatefulWidget {
     this.verificationLauncher,
     this.onCompleted,
     this.onClose,
+    this.hidePickHeader = false,
+    this.hidePickClose = false,
+    this.onHeaderClose,
+    this.onPickStepChanged,
     this.supportsDictationSourceSelection = false,
     this.onUseTranscriptionSource,
   });
@@ -43,6 +47,21 @@ class AddProviderFlow extends StatefulWidget {
   final VerificationPageLauncher? verificationLauncher;
   final VoidCallback? onCompleted;
   final VoidCallback? onClose;
+
+  /// 1282 review: a host that renders its own header on the pick step (the
+  /// phone gate) hides this flow's pick header entirely; later steps keep
+  /// the step header.
+  final bool hidePickHeader;
+
+  /// 1282 review: hide the pick step's close button (desktop first start:
+  /// closing there would lead nowhere).
+  final bool hidePickClose;
+
+  /// Replaces the header close on every shown header (the gate's skip).
+  final VoidCallback? onHeaderClose;
+
+  /// Reports pick-step transitions so a host can swap its own header.
+  final ValueChanged<bool>? onPickStepChanged;
 
   /// Task 1277: whether the answering Agent accepts
   /// `selectTranscriptionSource`; without it the last step shows no
@@ -66,11 +85,13 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _closing = false;
   bool _allowPop = false;
   bool _deleteFailed = false;
+  bool _doneFailed = false;
   Future<void>? _commitInFlight;
 
   @override
   void initState() {
     super.initState();
+    widget.onPickStepChanged?.call(true);
     if (widget.autoLoad &&
         widget.cubit.state.templates.isEmpty &&
         widget.cubit.state.status != ProviderSetupStatus.loading) {
@@ -106,7 +127,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _manualModelSaved = false;
       _usedChat = false;
       _usedTranscription = false;
+      _doneFailed = false;
     });
+    widget.onPickStepChanged?.call(false);
     final cubit = widget.cubit;
     cubit.clearVerificationError();
     cubit.selectTemplate(template);
@@ -147,7 +170,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _usedChat = false;
       _usedTranscription = false;
       _deleteFailed = false;
+      _doneFailed = false;
     });
+    widget.onPickStepChanged?.call(true);
   }
 
   Future<void> _close() async {
@@ -298,10 +323,24 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       if (!saved) return;
     }
     if (!_usedChat) {
-      // No Use was pressed: Done assigns the default only when this device
-      // currently has none; an occupied slot stays untouched.
-      final assigned = await cubit.assignChatDefaultIfSlotEmpty(instance.id);
-      if (assigned == null) return;
+      // 1282 review: with no chat model chosen yet, Done takes the shown
+      // model for chat through the same call as Use — one assign send, and
+      // a failure stays on this step with the error visible for a retry.
+      // When a chat model is already chosen, Done keeps the approved
+      // behavior: it assigns only when this device has no chat default.
+      final chatTask = widget.tasks.where((task) => task.ability == 'chat').firstOrNull;
+      final chatNotChosen = chatTask == null || chatTask.state != 'chosen';
+      if (chatNotChosen) {
+        final ok = await _useChatNow();
+        if (!ok) {
+          if (mounted) setState(() => _doneFailed = true);
+          return;
+        }
+        if (mounted) setState(() => _doneFailed = false);
+      } else {
+        final assigned = await cubit.assignChatDefaultIfSlotEmpty(instance.id);
+        if (assigned == null) return;
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -363,18 +402,31 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
                       ),
                     ),
                   ),
-                AddProviderHeader(
-                  title: headerTitle,
-                  success: inModelStep,
-                  onBack: template == null || inModelStep ? null : _backToPick,
-                  onClose: () => unawaited(_close()),
-                ),
-                const SizedBox(height: 10),
+                if (!(template == null && widget.hidePickHeader)) ...[
+                  AddProviderHeader(
+                    title: headerTitle,
+                    success: inModelStep,
+                    onBack: template == null || inModelStep ? null : _backToPick,
+                    onClose: widget.onHeaderClose ?? () => unawaited(_close()),
+                    showClose: !(template == null && widget.hidePickClose),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 if (_deleteFailed) ...[
                   AddProviderMessageRow(
                     key: const Key('add_provider_delete_failed'),
                     icon: Icons.error_outline,
                     text: l10n.addProviderDeleteFailed,
+                    color: context.ap.error,
+                    top: 0,
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (_doneFailed) ...[
+                  AddProviderMessageRow(
+                    key: const Key('add_provider_done_failed'),
+                    icon: Icons.error_outline,
+                    text: l10n.addProviderSaveFailed,
                     color: context.ap.error,
                     top: 0,
                   ),

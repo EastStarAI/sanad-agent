@@ -466,6 +466,9 @@ Future<void> showProviderRelinkDialog(BuildContext context, ProviderSetupCubit c
 
       return Dialog(
         key: const Key('provider_manage_setup_dialog'),
+        // 1282 review: the theme dialog surface is translucent; this window
+        // rides over the manage page and must be opaque like other windows.
+        backgroundColor: Theme.of(dialogContext).colorScheme.surfaceContainerHigh,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
           child: Padding(
@@ -514,8 +517,9 @@ Future<void> showProviderRelinkDialog(BuildContext context, ProviderSetupCubit c
 }
 
 /// Task 1282 model change: the Add provider steps' last step over the
-/// existing connection. Done saves the chosen model only; Use also makes
-/// this connection the chat default, exactly as in the steps.
+/// existing connection. Done saves the chosen model, and — when no chat
+/// model is chosen yet — also makes it the chat default through Use,
+/// exactly as in the steps (1282 review).
 Future<void> showProviderModelDialog(
   BuildContext context,
   ProviderSetupCubit cubit, {
@@ -526,6 +530,7 @@ Future<void> showProviderModelDialog(
     builder: (dialogContext) {
       return Dialog(
         key: const Key('provider_manage_setup_dialog'),
+        backgroundColor: Theme.of(dialogContext).colorScheme.surfaceContainerHigh,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
           child: Padding(
@@ -537,6 +542,22 @@ Future<void> showProviderModelDialog(
                 builder: (context, state) {
                   final instance = state.selectedInstance;
                   final template = state.selectedTemplate;
+                  final tasks = ProviderPageDto.chatOnlyFromInstances(
+                    state.instances.isEmpty ? fallbackInstances : state.instances,
+                  ).tasks;
+                  Future<bool> useChatNow() async {
+                    final current = instance;
+                    if (current == null) return false;
+                    final selected = cubit.state.selectedModel?.trim();
+                    if (selected != null &&
+                        selected.isNotEmpty &&
+                        current.defaultModel?.trim() != selected &&
+                        !await cubit.confirmModel(finishSetup: false)) {
+                      return false;
+                    }
+                    return cubit.assignChatDefault(current.id);
+                  }
+
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -557,9 +578,7 @@ Future<void> showProviderModelDialog(
                                   cubit: cubit,
                                   template: template,
                                   instance: instance,
-                                  tasks: ProviderPageDto.chatOnlyFromInstances(
-                                    state.instances.isEmpty ? fallbackInstances : state.instances,
-                                  ).tasks,
+                                  tasks: tasks,
                                   chatInUse: state.instances.any(
                                     (candidate) => candidate.id == instance.id && candidate.isDefault,
                                   ),
@@ -567,29 +586,30 @@ Future<void> showProviderModelDialog(
                                       state.modelDiscoveryStatus == ModelDiscoveryStatus.failed ||
                                       state.modelDiscoveryStatus == ModelDiscoveryStatus.manual,
                                   loadingModels: state.modelDiscoveryStatus == ModelDiscoveryStatus.loading,
-                                  onUseChat: () async {
-                                    final selected = cubit.state.selectedModel?.trim();
-                                    if (selected != null &&
-                                        selected.isNotEmpty &&
-                                        instance.defaultModel?.trim() != selected &&
-                                        !await cubit.confirmModel(
-                                          finishSetup: false,
-                                        )) {
-                                      return false;
-                                    }
-                                    return cubit.assignChatDefault(
-                                      instance.id,
-                                    );
-                                  },
+                                  onUseChat: useChatNow,
                                   onDone: () async {
-                                    final selected = cubit.state.selectedModel?.trim();
-                                    if (selected != null &&
-                                        selected.isNotEmpty &&
-                                        instance.defaultModel?.trim() != selected &&
-                                        !await cubit.confirmModel(
-                                          finishSetup: false,
-                                        )) {
-                                      return;
+                                    // 1282 review, as in the steps: with no
+                                    // chat model chosen yet Done takes the
+                                    // shown model for chat through Use.
+                                    final chatTask = tasks.where((task) => task.ability == 'chat').firstOrNull;
+                                    final declaresChat =
+                                        template.abilities.isEmpty ||
+                                        template.abilities.any(
+                                          (ability) => ability.ability == 'chat',
+                                        );
+                                    final chatNotChosen = chatTask == null || chatTask.state != 'chosen';
+                                    if (declaresChat && chatNotChosen) {
+                                      if (!await useChatNow()) return;
+                                    } else {
+                                      final selected = cubit.state.selectedModel?.trim();
+                                      if (selected != null &&
+                                          selected.isNotEmpty &&
+                                          instance.defaultModel?.trim() != selected &&
+                                          !await cubit.confirmModel(
+                                            finishSetup: false,
+                                          )) {
+                                        return;
+                                      }
                                     }
                                     if (dialogContext.mounted) {
                                       Navigator.pop(dialogContext);
