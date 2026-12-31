@@ -147,6 +147,54 @@ void main() {
       }
     });
 
+    test('a Serper connection keeps exactly the template address', () {
+      const address = 'https://google.serper.dev';
+      final refused = throwsA(
+        isA<ProviderAbilityException>().having(
+          (e) => e.code,
+          'code',
+          'invalid_base_url',
+        ),
+      );
+      ProviderInstance create([String? baseUrl]) => instanceService.create(
+        templateId: 'serper',
+        displayName: 'My Search',
+        authMethod: ProviderAuthMethod.apiKey,
+        baseUrl: baseUrl,
+      );
+      const others = [
+        'https://evil.example',
+        'http://google.serper.dev',
+        'https://google.serper.dev:8443',
+        'https://google.serper.dev/search',
+        'https://google.serper.dev?x=1',
+      ];
+      for (final other in others) {
+        expect(() => create(other), refused, reason: other);
+      }
+      expect(repo.findAll(), isEmpty);
+
+      final serper = create('$address/');
+      expect(serper.baseUrl, address);
+      for (final other in others) {
+        expect(
+          () => instanceService.updateMetadata(serper.id, baseUrl: other),
+          refused,
+          reason: other,
+        );
+        expect(
+          () => instanceService.validateMetadataEdit(serper.id, baseUrl: other),
+          refused,
+          reason: other,
+        );
+      }
+      expect(repo.findById(serper.id)!.baseUrl, address);
+      expect(
+        instanceService.updateMetadata(serper.id, baseUrl: address).baseUrl,
+        address,
+      );
+    });
+
     test('unknown template is rejected', () {
       expect(
         () => instanceService.create(

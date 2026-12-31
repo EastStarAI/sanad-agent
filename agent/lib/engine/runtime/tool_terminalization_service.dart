@@ -1,5 +1,6 @@
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
+import '../../core/provider_runtime/image_generation/image_generation_binding.dart';
 import '../../core/secrets_redactor.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
 import '../../evolution/db/runtime/session_execution_state_coordinator.dart';
@@ -108,13 +109,27 @@ class ToolTerminalizationService {
       }
 
       final toolCall = toolCallsById[toolCallId];
+      final toolName = toolCall?.name ?? 'unknown_tool';
+      final progressByTool = metadata['executing_tool_progress'];
+      final progressRaw =
+          progressByTool is Map ? progressByTool[toolCallId] : null;
+      final progress =
+          progressRaw is Map
+              ? Map<String, dynamic>.from(progressRaw)
+              : const <String, dynamic>{};
+      final imageRequestSent =
+          (toolName == 'generate_image' ||
+              progress['tool_name'] == 'generate_image') &&
+          progress['request_sent'] == true;
       final record = ToolTerminalRecord.cancelled(
         sessionId: sessionId,
         toolCallId: toolCallId,
-        toolName: toolCall?.name ?? 'unknown_tool',
+        toolName: toolName,
         runId: runId,
         modelStepId: modelStepId,
         generation: generation,
+        message:
+            imageRequestSent ? imageGenerationUnknownOutcomeMessage : null,
         cleanupOutcome: cleanupOutcome,
         startedAt: DateTime.tryParse(
           toolStartedAt[toolCallId]?.toString() ?? '',
