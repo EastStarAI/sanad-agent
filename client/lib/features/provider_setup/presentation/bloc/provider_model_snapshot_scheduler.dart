@@ -129,7 +129,9 @@ class ProviderModelSnapshotScheduler {
     if (_ensureFlights.values.any((flight) => flight.logicalKey == slot.logicalKey && !flight.completed)) {
       return;
     }
-    if (!_cache.recordLookupFailure(slot)) {
+    if (_cache.recordLookupFailure(slot)) {
+      _onFailureRecorded?.call(slot);
+    } else {
       _cache.clearLoading(slot);
     }
   }

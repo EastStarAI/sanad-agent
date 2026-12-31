@@ -200,8 +200,9 @@ never admits a route default and never changes what a send carries. Opening
 another conversation, changing device, provider or model, or the reload failing
 ends it: another conversation starts from its own values or the loading
 placeholder, and a failed reload shows the existing failure state with Retry at
-the same height, which recovers when the Agent becomes reachable. An accepted
-replacement snapshot applies in one step. A never-known loading route shows a
+the same height. The composer retries automatically on the Agent's next Online
+transition; Retry is also available. An accepted replacement snapshot applies in
+one step. A never-known loading route shows a
 fixed-size placeholder whose loading copy lives only in the tooltip and semantic
 label, never as visible chip text. A pending permission reload keeps the
 previous mode visible, styled and disabled until the new mode arrives.

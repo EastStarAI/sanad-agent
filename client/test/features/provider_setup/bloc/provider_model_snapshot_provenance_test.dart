@@ -314,19 +314,50 @@ void main() {
     expect(entries['device-1']?.hasError, isTrue, reason: 'a failed reload is the failure state');
     expect(entries['device-1']?.retainedDisplay, isNull, reason: 'the retained display ends on failure');
 
-    // Retry (explicit force) resolves the valid transition with one B request.
+    // The next Online edge resolves the transition without a Retry tap.
     client
       ..failBindingLookup = false
       ..bindingKey = 'binding-b'
       ..snapshotResult = _snapshot('model-b', displayName: 'Provider B');
-    final b = await owner.ensureModelSnapshot(
-      agent: _device('device-1'),
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(client.readSnapshotCalls, 2);
+    expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-b');
+  });
+
+  test('Online during a failing binding lookup retries once without a Retry tap', () async {
+    final client = _ProvenanceClient()..snapshotResult = _snapshot('model-a');
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
+    addTearDown(owner.dispose);
+    final agent = _device('device-1');
+
+    Future<ModelCacheSnapshotDto?> ensure() => owner.ensureModelSnapshot(
+      agent: agent,
       providerId: 'provider',
       modelId: 'model-a',
-      force: true,
+      displayOwnerKey: 'owner-a',
     );
-    expect(client.readSnapshotCalls, 2);
-    expect(b?.instances.single.models.single.id, 'model-b');
+    await ensure();
+
+    final lookup = Completer<void>();
+    client
+      ..bindingKey = 'binding-b'
+      ..currentBindingKey = 'binding-b'
+      ..snapshotResult = _snapshot('model-b', displayName: 'Provider B')
+      ..bindingGate = () => lookup.future;
+    final refresh = ensure();
+    owner.noteDeviceCameOnline(agent: agent);
+    client.bindingGate = null;
+    lookup.completeError(StateError('offline lookup failed after reconnect'));
+    expect(await refresh, isNull);
+    await pumpEventQueue();
+
+    expect(client.bindingLookupCalls, 3, reason: 'one recovery lookup after the failed lookup');
+    expect(client.readSnapshotCalls, 2, reason: 'one replacement read after reconnect');
+    expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-b');
+    expect(entries['device-1']?.hasError, isFalse);
+    expect(entries['device-1']?.retainedDisplay, isNull);
   });
 
   test('dispatched-but-unaccepted binding is never used as evidence on failed current lookup', () async {
