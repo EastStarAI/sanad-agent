@@ -471,17 +471,23 @@ void main() {
       );
 
       final wireMessages = requestBody['messages'] as List<dynamic>;
-      final emittedUserMsg = wireMessages.firstWhere(
+      final emittedUserMsg = wireMessages.singleWhere(
         (m) =>
             m['role'] == 'user' &&
             m['content'] is List &&
             (m['content'] as List).any(
               (p) =>
                   p['type'] == 'text' &&
-                  p['text'] == 'Updated edit prompt retaining both photos',
+                  (p['text'] as String).startsWith(
+                    'Updated edit prompt retaining both photos\n',
+                  ),
             ),
       );
       final userParts = emittedUserMsg['content'] as List<dynamic>;
+      final wireText = userParts.singleWhere((p) => p['type'] == 'text')['text'];
+      expect(wireText, contains('[sample.png](${Uri.file(diskPaths[0])})'));
+      expect(wireText, contains('[sample.jpg](${Uri.file(diskPaths[1])})'));
+      expect(userParts.where((p) => p['type'] == 'image_url'), hasLength(2));
 
       // Assert PNG part: exact data URL prefix, MIME, and decoded byte equality
       final pngPart = userParts.firstWhere(

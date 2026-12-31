@@ -83,7 +83,11 @@ class ThinkingSelectionResolver {
       );
     }
     // Task 120: validate against the wire this model is actually dispatched on.
-    final instance = _assembler.routeInstance(stored, modelId);
+    final instance = _assembler.routeInstance(
+      stored,
+      modelId,
+      rows: _instances.readModelCache(stored.id, 'models')?['models'] as List?,
+    );
 
     final model = _modelForRoute(instance: instance, modelId: modelId);
     final descriptor = _descriptorForRoute(instance: instance, model: model);

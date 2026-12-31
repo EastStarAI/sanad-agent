@@ -234,7 +234,7 @@ class AgentRuntimeService {
       modelId: normalizedModel,
       configRevision: instance.configRevision,
       credentialRevision: instance.credentialRevision,
-      apiMode: wire?.apiMode,
+      apiMode: zenWire?.apiMode ?? wire?.apiMode,
     );
   }
 
