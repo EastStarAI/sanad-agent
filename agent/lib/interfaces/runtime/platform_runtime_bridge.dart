@@ -573,6 +573,7 @@ class PlatformRuntimeBridge {
 
   bool handleProtocolEvent(CanonicalEvent event) {
     if (_backgroundDispatcher.handle(event)) return true;
+    if (_notifications.handleReport(event)) return true;
     switch (event.type) {
       case CanonicalEventTypes.toolPermissionResponse:
         unawaited(handlePermissionResponse(event));

@@ -24,6 +24,11 @@ function writeJson(file, value) {
   write(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+function writeRunRecord(file, record) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, `${JSON.stringify(record)}\n`);
+}
+
 function event(seq, taskId, from, to, at, extra = {}) {
   return JSON.stringify({ seq, taskId, from, to, at, ...extra });
 }
@@ -127,14 +132,18 @@ function buildRun(root) {
       event(18, 'review-100-demo', 'running', 'completed', '2026-01-01T10:34:00.000Z'),
     ].join('\n'),
   );
-  const queueDir = path.join(root, 'queue');
-  writeJson(path.join(queueDir, 'v2', 'jobs', '1.json'), {
-    id: 1,
+  const runsFile = path.join(root, 'runs.jsonl');
+  const worktree = path.join(root, 'missing-worktree');
+  writeRunRecord(runsFile, {
+    ts_start: '2026-01-01T10:10:00.000Z',
+    ts_slot: '2026-01-01T10:12:00.000Z',
+    ts_end: '2026-01-01T10:22:00.000Z',
+    wait_ms: 120000,
+    duration_ms: 600000,
+    package: 'dart',
+    worktree,
     branch: 'feat/demo',
-    status: 'done',
-    enqueued_at: '2026-01-01T10:10:00.000Z',
-    started_at: '2026-01-01T10:12:00.000Z',
-    finished_at: '2026-01-01T10:22:00.000Z',
+    tests: 'test/a_test.dart',
   });
   write(
     path.join(root, 'task.md'),
@@ -157,7 +166,7 @@ function buildRun(root) {
       'Estimate vs actual: time -; lines -; weight -; review rounds -',
     ].join('\n'),
   );
-  return { runDir, queueDir, taskFile: path.join(root, 'task.md'), root };
+  return { runDir, runsFile, worktree, taskFile: path.join(root, 'task.md'), root };
 }
 
 function run(args) {
@@ -195,8 +204,8 @@ test('task mode maps waits, aggregates the writer and keeps review rounds', () =
       'write-100-demo',
       '--task',
       'review-100-demo',
-      '--queue-dir',
-      fixture.queueDir,
+      '--runs-file',
+      fixture.runsFile,
       '--task-file',
       fixture.taskFile,
     ]);
@@ -211,9 +220,10 @@ test('task mode maps waits, aggregates the writer and keeps review rounds', () =
     // Each review attempt is one round.
     assert.match(output, /\| reviewer r1 .* \| 3\.0 \|/);
     assert.match(output, /\| reviewer r2 .* \| 2\.0 \| 8\.0 \|/);
-    // The queue job overlaps the writer window and is matched by time.
+    // The run record lies inside the attempts window and matches the worktree.
     assert.match(output, /\| test queue \| - \| 10\.0 \| 2\.0 \| test-queue wait \|/);
-    assert.match(output, /matched by time overlap/);
+    assert.match(output, /1 test, slowest 10\.0m \(test\/a_test\.dart\)/);
+    assert.match(output, /matched by worktree/);
     assert.match(output, /Estimate vs actual: time 60m vs 33m wall/);
     assert.match(output, /lines 100 vs -; weight 3 vs -; review rounds 2/);
   } finally {
@@ -232,7 +242,7 @@ test('task mode never guesses an unmapped gap', () => {
         '{"seq":9,"taskId":"write-100-demo","from":"running","to":"blocked","at":"2026-01-01T10:27:00.000Z","cause":"something_new"}',
       );
     fs.writeFileSync(path.join(fixture.runDir, 'events.jsonl'), events);
-    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir]);
+    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--runs-file', fixture.runsFile]);
     assert.match(output, /unclassified/);
     assert.match(output, /cause something_new/);
     assert.doesNotMatch(output, /provider limit or slowness/);
@@ -261,7 +271,7 @@ test('task mode keeps an unknown wait and a later attempt without queue evidence
       event(8, 'write-100-demo', 'running', 'completed', '2026-01-01T10:30:00.000Z'),
     ];
     fs.writeFileSync(path.join(fixture.runDir, 'events.jsonl'), [...reviewEvents, ...writeEvents].join('\n'));
-    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir]);
+    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--runs-file', fixture.runsFile]);
     // 2m unknown wait (never relabeled by the next event) + 5m unexplained inter-attempt gap.
     assert.match(output, /unclassified 7m/);
     // The provider wait ends at `resuming`: 10:12 to 10:15, not to 10:16.
@@ -303,7 +313,7 @@ test('task mode attributes the model per attempt from attempt evidence only', ()
         toRoute: { provider: 'provider-c', model: 'model-c' },
       })}`,
     );
-    const args = ['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--task', 'review-100-demo', '--queue-dir', fixture.queueDir];
+    const args = ['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--task', 'review-100-demo', '--runs-file', fixture.runsFile];
     const output = run(args);
     // Two different attempt results are both kept, in attempt order.
     assert.match(output, /writer \| provider-a\/model-a \(terminal\) → provider-b\/model-b \(terminal\)/);
@@ -342,7 +352,7 @@ test('each round keeps its own model when every attempt shares one result file',
     write.attempts[1].result = { path: shared, provider: 'provider-b', model: 'model-b' };
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
-    const args = ['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir];
+    const args = ['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--runs-file', fixture.runsFile];
     const output = run(args);
     assert.match(output, /writer \| provider-a\/model-a \(terminal\) → provider-b\/model-b \(terminal\)/);
     assert.doesNotMatch(output, /provider-last|model-last/);
@@ -357,7 +367,7 @@ test('each round keeps its own model when every attempt shares one result file',
   }
 });
 
-test('queue matching keeps branch identity and the task run window', () => {
+test('run matching keeps branch first, worktree fallback and the attempts window', () => {
   const root = tempRoot();
   try {
     const fixture = buildRun(root);
@@ -367,40 +377,50 @@ test('queue matching keeps branch identity and the task run window', () => {
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], {
       cwd: workspace,
     });
-    const jobsDir = path.join(fixture.queueDir, 'v2', 'jobs');
-    // Concurrent job on another known branch: out of scope.
-    writeJson(path.join(jobsDir, '2.json'), {
-      id: 2,
-      branch: 'other/feature',
-      enqueued_at: '2026-01-01T10:05:00.000Z',
-      started_at: '2026-01-01T10:06:00.000Z',
-      finished_at: '2026-01-01T10:20:00.000Z',
-    });
+    const addRecord = (overrides) =>
+      writeRunRecord(fixture.runsFile, {
+        ts_start: '2026-01-01T10:11:00.000Z',
+        ts_slot: '2026-01-01T10:12:00.000Z',
+        ts_end: '2026-01-01T10:13:00.000Z',
+        wait_ms: 0,
+        duration_ms: 60000,
+        worktree: workspace,
+        branch: 'feat/demo',
+        tests: 'test/other_test.dart',
+        ...overrides,
+      });
+    // Concurrent run on another known branch: out of scope even in the same worktree.
+    addRecord({ branch: 'other/feature', tests: 'test/other_branch_test.dart' });
     // Same branch, but from an earlier run: out of scope.
-    writeJson(path.join(jobsDir, '3.json'), {
-      id: 3,
+    addRecord({
       branch: 'feat/demo',
-      enqueued_at: '2025-12-30T10:00:00.000Z',
-      started_at: '2025-12-30T10:01:00.000Z',
-      finished_at: '2025-12-30T10:02:00.000Z',
+      ts_start: '2025-12-30T10:00:00.000Z',
+      ts_slot: '2025-12-30T10:01:00.000Z',
+      ts_end: '2025-12-30T10:02:00.000Z',
+      tests: 'test/stale_test.dart',
     });
-    // Same branch, enqueued after the final review: the landing verification.
-    writeJson(path.join(jobsDir, '4.json'), {
-      id: 4,
+    // Same branch, after the last attempt finished: outside the window.
+    addRecord({
       branch: 'feat/demo',
-      enqueued_at: '2026-01-01T10:40:00.000Z',
-      started_at: '2026-01-01T10:41:00.000Z',
-      finished_at: '2026-01-01T10:50:00.000Z',
+      ts_start: '2026-01-01T10:40:00.000Z',
+      ts_slot: '2026-01-01T10:41:00.000Z',
+      ts_end: '2026-01-01T10:50:00.000Z',
+      tests: 'test/landing_test.dart',
     });
-    // A second post-review job of the branch is beyond the bounded window.
-    writeJson(path.join(jobsDir, '5.json'), {
-      id: 5,
-      branch: 'feat/demo',
-      enqueued_at: '2026-01-02T09:00:00.000Z',
-      started_at: '2026-01-02T09:01:00.000Z',
-      finished_at: '2026-01-02T09:10:00.000Z',
+    // No branch recorded (an old line): falls back to the matching worktree.
+    addRecord({
+      branch: null,
+      wait_ms: 4000,
+      duration_ms: 120000,
+      tests: 'test/worktree_test.dart',
     });
-    const output = run([
+    // Branch matches even in another worktree: branch wins first.
+    addRecord({
+      worktree: path.join(fixture.root, 'other-worktree'),
+      duration_ms: 30000,
+      tests: 'test/branch_first_test.dart',
+    });
+    const args = [
       'task',
       '--run',
       fixture.runDir,
@@ -408,13 +428,85 @@ test('queue matching keeps branch identity and the task run window', () => {
       'write-100-demo',
       '--task',
       'review-100-demo',
-      '--queue-dir',
-      fixture.queueDir,
-    ]);
-    assert.match(output, /job #1, #4 \(matched by branch, branch landing\)/);
-    assert.doesNotMatch(output, /#2/);
-    assert.doesNotMatch(output, /#3/);
-    assert.doesNotMatch(output, /#5/);
+      '--runs-file',
+      fixture.runsFile,
+    ];
+    const output = run(args);
+    // The pair shares one branch and worktree: the default record counts once.
+    assert.match(output, /3 tests, slowest 10\.0m \(test\/a_test\.dart\)/);
+    assert.match(output, /matched by branch, worktree/);
+    const parsed = JSON.parse(run([...args, '--json']));
+    const row = parsed.rows.find((entry) => entry.role === 'test queue');
+    assert.equal(row.count, 3);
+    assert.equal(row.runningMs, 750000);
+    assert.equal(row.waitingMs, 124000);
+    assert.equal(row.slowestMs, 600000);
+    assert.equal(row.slowestTest, 'test/a_test.dart');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a review task whose workspace is a plain out-dir matches the writer branch', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    // The live supervisor gives a reviewer an out-dir workspace (not a Git
+    // checkout) while its tests run in the writer's worktree and branch.
+    const workspace = path.join(fixture.root, 'worktree');
+    fs.mkdirSync(workspace, { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', 'feat/demo'], { cwd: workspace });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], {
+      cwd: workspace,
+    });
+    const outDir = path.join(fixture.root, 'review-200-demo');
+    fs.mkdirSync(outDir, { recursive: true });
+    const manifestPath = path.join(fixture.runDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.tasks['write-100-demo'].workspace = workspace;
+    const review = manifest.tasks['review-100-demo'];
+    review.workspace = outDir;
+    review.startedAt = '2026-01-01T10:31:00.000Z';
+    review.finishedAt = '2026-01-01T10:35:00.000Z';
+    review.attempts = [
+      {
+        attempt: 1,
+        startedAt: '2026-01-01T10:31:00.000Z',
+        finishedAt: '2026-01-01T10:35:00.000Z',
+        status: 'completed',
+      },
+    ];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    fs.rmSync(fixture.runsFile, { force: true });
+    // The reviewer's run happens after the writer's last attempt finished and
+    // lies only inside the review window.
+    writeRunRecord(fixture.runsFile, {
+      ts_start: '2026-01-01T10:32:00.000Z',
+      ts_slot: '2026-01-01T10:32:05.000Z',
+      ts_end: '2026-01-01T10:33:00.000Z',
+      wait_ms: 5000,
+      duration_ms: 55000,
+      worktree: workspace,
+      branch: 'feat/demo',
+      tests: 'test/developer/reviewer_test.dart',
+    });
+    const args = [
+      'task',
+      '--run',
+      fixture.runDir,
+      '--task',
+      'write-100-demo',
+      '--task',
+      'review-100-demo',
+      '--runs-file',
+      fixture.runsFile,
+      '--json',
+    ];
+    const row = JSON.parse(run(args)).rows.find((entry) => entry.role === 'test queue');
+    assert.equal(row.count, 1);
+    assert.equal(row.runningMs, 55000);
+    assert.equal(row.waitingMs, 5000);
+    assert.equal(row.slowestTest, 'test/developer/reviewer_test.dart');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -424,9 +516,29 @@ test('task mode reports a task with no records instead of inventing one', () => 
   const root = tempRoot();
   try {
     const fixture = buildRun(root);
-    const output = run(['task', '--run', fixture.runDir, '--task', 'study-999-absent', '--queue-dir', fixture.queueDir]);
+    const output = run(['task', '--run', fixture.runDir, '--task', 'study-999-absent', '--runs-file', fixture.runsFile]);
     assert.match(output, /no task record in this run/);
     assert.match(output, /review rounds 0/);
+    assert.match(output, /\| test queue \| - \| - \| - \| - \| no matching run records \|/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('task mode prints the table when the runs file has no records', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    const missing = path.join(root, 'absent-runs.jsonl');
+    const args = ['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--runs-file', missing];
+    const output = run(args);
+    assert.match(output, /^\| Role \| Model \| Active min \| Waiting min \| Wait reason \| Note \|$/m);
+    assert.match(output, /\| test queue \| - \| - \| - \| - \| no run records found \|/);
+    const record = JSON.parse(run([...args, '--json']));
+    const row = record.rows.find((entry) => entry.role === 'test queue');
+    assert.equal(row.count, 0);
+    assert.equal(row.slowestMs, null);
+    assert.equal(row.activeMin, null);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -444,8 +556,8 @@ test('task mode prints a machine-readable record', () => {
       'write-100-demo',
       '--task',
       'review-100-demo',
-      '--queue-dir',
-      fixture.queueDir,
+      '--runs-file',
+      fixture.runsFile,
       '--json',
     ]);
     const record = JSON.parse(output);
@@ -495,7 +607,7 @@ test('task mode keeps provider-instance identity and flags review route changes'
         route: { providerInstanceId: 'inst-a', model: 'same-model', thinkingMode: 'low', revision: 4 },
       })}`,
     );
-    const args = ['task', '--run', fixture.runDir, '--task', 'review-100-demo', '--queue-dir', fixture.queueDir];
+    const args = ['task', '--run', fixture.runDir, '--task', 'review-100-demo', '--runs-file', fixture.runsFile];
     const output = run(args);
     // The instance switch survives even though the model is unchanged.
     assert.match(output, /reviewer r1 \| inst-b\/same-model \(terminal\) \|/);
@@ -539,7 +651,7 @@ test('task mode never reads a queued launch retry as a seat wait', () => {
         event(5, 'write-100-demo', 'running', 'completed', '2026-01-01T10:20:00.000Z'),
       ].join('\n'),
     );
-    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir]);
+    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--runs-file', fixture.runsFile]);
     assert.doesNotMatch(output, /seat wait/);
     assert.match(output, /\| 15\.0 \| 2\.5 \| unclassified \|/);
   } finally {
@@ -558,7 +670,7 @@ test('task mode correlates the journal start with the manifest start', () => {
       eventsPath,
       fs.readFileSync(eventsPath, 'utf8').replace('2026-01-01T10:05:00.000Z', '2026-01-01T10:04:59.600Z'),
     );
-    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir]);
+    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--runs-file', fixture.runsFile]);
     assert.match(output, /seat wait 4m/);
     assert.doesNotMatch(output, /unclassified/);
   } finally {

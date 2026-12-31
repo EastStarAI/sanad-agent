@@ -15,11 +15,33 @@ Read this when you run `watch` with an external source, use a linger window, or 
 the coordinator runs no caller loop and sets no caller timeout. The config
 holds `run` (a string or array; default the live run of the per-user seat),
 `cursor`, `external` (one or more `command` / `file:<path>` sources),
-`runningCards`, `idleMin`, and the optional command hooks `health`, `after`, and
+`runningCards`, `idleMin`, `gatherSec` (default `0`), and the optional command hooks `health`, `after`, and
 `work`. Explicit options still win over the file. In that configured text mode a
 batch prints `EVENTS <n>` with its task and external ids, every event complete
 (an external comment is never cut), a finished task's verdict, merge-blocking
 lines, and report path, a `!!!` failed card hook, and one closing `now:` line.
+
+**Gathering a batch (`gatherSec`).** `gatherSec` (a JSON number from `0` to
+`3600`, default `0`) batches events that arrive close together instead of waking
+`watch --once` once per event. Before each cycle the watch makes a side-effect-free
+look at the journals: an actionable task event after the cursor is not printed
+yet, and the watch waits until that event's time plus `gatherSec`, then runs the
+one ordinary cycle that prints everything that arrived in between as one batch
+(one `EVENTS` header, one `now:` line, one `after` run). Gathering is best effort:
+a task event appended after the journal look can print in the ordinary cycle
+without opening a window. The wait consumes no events and advances no cursor.
+The wait ends at once — and the cycle runs with `forceExternal` — when a line
+stands in an external source or is already held by D49, so a person's comment
+joins the same print. It also ends at once, without
+`forceExternal`, when a queued health alert is waiting, or when a fresh manifest
+look (read before the journal look) finds no task running, queued, or held in
+any watched run (an unreadable manifest keeps waiting). A trigger other than a
+task event (reminder, idle work, health, external line) prints as it always did
+and opens no wait, `--once --timeout-sec` re-arms instead of cutting the wait
+short, and an armed `--linger-sec` deadline caps any gather wait. With
+`gatherSec` absent or `0`, the watch never makes the extra look. A crash between the
+printed line and the cursor write is not exactly-once: the cursor advances only
+after the flush, so that boundary replays the batch (at-least-once).
 
 The hooks are the machine's own commands: `health` runs on every quiet minute
 and three consecutive failures become one event (an unchanged failure never

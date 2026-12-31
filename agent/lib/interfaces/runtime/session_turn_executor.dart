@@ -200,6 +200,7 @@ class SessionTurnExecutor {
     AgentRunner? resolvedRunner;
     ActiveRun? activeRun;
     WorkNotificationOutcome? workOutcome;
+    String? finalReplyText;
 
     final turnAttribution = WorkNotificationAttribution.resolve(
       eventMetadata: event.metadata,
@@ -641,6 +642,7 @@ class SessionTurnExecutor {
           runId: activeRun.runId,
         );
       }
+      finalReplyText = terminalMessage.content;
       workOutcome = WorkNotificationOutcome.completed;
     } on RuntimeRecoveryRequired {
       final agentRunner = resolvedRunner!;
@@ -927,6 +929,7 @@ class SessionTurnExecutor {
               event: event,
               turnRequest: turnRequest,
               outcome: workOutcome,
+              replyText: finalReplyText,
             );
           }
         } else if (workOutcome == null && activeRun.stopRequested) {

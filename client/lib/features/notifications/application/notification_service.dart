@@ -4,6 +4,8 @@ import 'dart:convert';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/application/notification_policy_constants.dart';
+import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_collapse_key.dart';
@@ -15,6 +17,7 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_visibility_query.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 import 'package:sanad_client/features/notifications/domain/services/notification_ask_registry.dart';
 import 'package:sanad_client/features/notifications/domain/services/notification_display_policy.dart';
@@ -59,6 +62,7 @@ class NotificationService {
     Map<NotificationActionIntent, String> Function()? readApprovalActionLabels,
     Map<NotificationKind, String> Function()? readKindLabels,
     NotificationAskRegistry? askRegistry,
+    NotificationSeenOwner? seenOwner,
     NotificationQuietWindow? quietWindow,
     EventDeduplicator? deduplicator,
     Future<List<DeliveredPushAsk>> Function()? readDeliveredAsks,
@@ -73,9 +77,13 @@ class NotificationService {
     })? onWithdrawAsk,
     Set<String> initialSeenEventIds = const <String>{},
     void Function(Set<String> ids)? onSeenEventIdsChanged,
+    void Function()? onOtherDeviceUsed,
+    void Function(NotificationVisibilityQuery query, bool seen)? onVisibilityCheck,
     DateTime Function()? clock,
   }) : _adapter = adapter,
        _clientInstanceId = clientInstanceId,
+       _onOtherDeviceUsed = onOtherDeviceUsed,
+       _onVisibilityCheck = onVisibilityCheck,
        _eventStreams = eventStreams,
        _copyResolver = copyResolver,
        _readPreferences = readPreferences,
@@ -85,6 +93,7 @@ class NotificationService {
        _readApprovalActionLabels = readApprovalActionLabels ?? _noApprovalLabels,
        _readKindLabels = readKindLabels ?? _noKindLabels,
        _askRegistry = askRegistry ?? NotificationAskRegistry(),
+       _seenOwner = seenOwner,
        _quietWindow = quietWindow ?? NotificationQuietWindow(),
        _deduplicator = deduplicator ?? EventDeduplicator(maxEntries: 512),
        _readDeliveredAsks = readDeliveredAsks,
@@ -116,6 +125,7 @@ class NotificationService {
   final Map<NotificationActionIntent, String> Function() _readApprovalActionLabels;
   final Map<NotificationKind, String> Function() _readKindLabels;
   final NotificationAskRegistry _askRegistry;
+  final NotificationSeenOwner? _seenOwner;
   final NotificationQuietWindow _quietWindow;
 
   /// Dedupe is by canonical `event_id` alone.
@@ -136,6 +146,8 @@ class NotificationService {
     bool allowWholeSession,
   })? _onWithdrawAsk;
   final void Function(Set<String> ids)? _onSeenEventIdsChanged;
+  final void Function()? _onOtherDeviceUsed;
+  final void Function(NotificationVisibilityQuery query, bool seen)? _onVisibilityCheck;
 
   static const int _maxSeenEventIds = 128;
 
@@ -149,7 +161,6 @@ class NotificationService {
   final Map<String, ({int token, String eventId, String? requestId, String? deviceId})> _activeDisplays =
       <String, ({int token, String eventId, String? requestId, String? deviceId})>{};
   final LinkedHashSet<String> _seenEventIds = LinkedHashSet<String>();
-  final Set<String> _pendingResultSessions = <String>{};
   int _displaySeq = 0;
 
   /// The identity `session_id` of the user's test notification.
@@ -286,6 +297,39 @@ class NotificationService {
     final resolvedEventType = (eventName == null || eventName.trim().isEmpty)
         ? payloadMap['type']?.toString().trim()
         : eventName.trim();
+    if (resolvedEventType == NotificationPolicyWire.lastUsed) {
+      final usedBy = payloadMap['client_instance_id']?.toString().trim().toLowerCase();
+      final mine = _clientInstanceId?.trim().toLowerCase();
+      if (usedBy != null && usedBy.isNotEmpty && usedBy != mine) {
+        _onOtherDeviceUsed?.call();
+      }
+      return null;
+    }
+    if (resolvedEventType == NotificationVisibilityQuery.eventName) {
+      final query = NotificationVisibilityQuery.fromEvent(
+        NotificationVisibilityQuery.eventName,
+        payloadMap,
+      );
+      if (query != null) {
+        final seen = _seenOwner?.seesItem(
+              sessionId: query.sessionId,
+              kind: query.kind,
+              requestId: query.requestId,
+              eventId: query.eventId,
+            ) ??
+            false;
+        if (seen && query.kind.isAsk) {
+          _seenOwner?.registerQueryItem(
+            sessionId: query.sessionId,
+            kind: query.kind,
+            requestId: query.requestId,
+            eventId: query.eventId,
+          );
+        }
+        _onVisibilityCheck?.call(query, seen);
+      }
+      return null;
+    }
     final isTerminalEvent = NotificationAskRegistry.terminalSessionEvents.contains(resolvedEventType);
     final keptRequestIds = _keptRequestIds(payloadMap);
     // A terminal event that keeps background-owned cards does not end this
@@ -325,22 +369,42 @@ class NotificationService {
         final kind = block['kind']?.toString().trim();
         final requestId = (block['request_id'] ?? event['request_id'] ?? payloadMap['request_id'])?.toString().trim();
         final deviceId = (event['device_id'] ?? block['device_id'])?.toString().trim();
-        _pendingResultSessions.remove(sessionId);
-        // An answered ask is finished on this device whether or not it was shown:
-        // a late copy (a reconnect replay or a delayed push) must not ring after
-        // the answer. The record a presentation claims owns this too, so a newer
-        // ask keeps its own identity.
-        _retireIdentity(
-          _withdrawEventId(event),
-          kind: NotificationKind.fromWire(kind),
-        );
+        final withdrawEventId = _withdrawEventId(event);
+        final reason = block['reason']?.toString().trim();
+        final parsedKind = NotificationKind.fromWire(kind);
+        final temporarySeenWithdrawal =
+            reason == 'seen' && (parsedKind?.isAsk ?? false);
+        if (!temporarySeenWithdrawal) {
+          _seenOwner?.removeItem(
+            sessionId: sessionId,
+            requestId: (requestId?.isEmpty ?? true) ? null : requestId,
+            eventId: withdrawEventId,
+            kind: (kind?.isEmpty ?? true) ? null : kind,
+          );
+        }
+        if (temporarySeenWithdrawal) {
+          // A seen ask is only temporarily withdrawn: the Agent resumes the
+          // same identity when the user leaves, so it must be able to show
+          // again on this Client instead of being retired as finished.
+          _forgetSeenEventId(withdrawEventId);
+        } else {
+          // An answered ask is finished on this device whether or not it was shown:
+          // a late copy (a reconnect replay or a delayed push) must not ring after
+          // the answer. The record a presentation claims owns this too, so a newer
+          // ask keeps its own identity.
+          _retireIdentity(
+            withdrawEventId,
+            kind: parsedKind,
+          );
+        }
         await _withdrawAsk(
           sessionId,
           kind: (kind?.isEmpty ?? true) ? null : kind,
-          eventId: _withdrawEventId(event),
+          eventId: withdrawEventId,
           requestId: (requestId?.isEmpty ?? true) ? null : requestId,
           deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
           asksOnly: false,
+          keepSeenOwner: temporarySeenWithdrawal,
         );
       }
       return null;
@@ -348,6 +412,7 @@ class NotificationService {
 
     final payload = NotificationPayload.fromEvent(event);
     if (payload == null) return null;
+    _seenOwner?.registerItem(payload);
 
     // Another device's step is dropped before dedupe: the ask identity is shared
     // by every step, so claiming it here would make the 90-second escalation of
@@ -377,6 +442,7 @@ class NotificationService {
       presence: _readPresence(),
       now: _clock(),
       platformSupported: _adapter.isSupported,
+      seenByUser: _seenOwner?.sees(payload),
     );
 
     if (!decision.shouldDisplay) {
@@ -430,17 +496,6 @@ class NotificationService {
     }
   }
 
-  /// Whether this device knows a result notification for [sessionId] that the
-  /// user has not opened here yet.
-  bool hasPendingResult(String sessionId) =>
-      _pendingResultSessions.contains(sessionId);
-
-  /// Clears the pending-result knowledge for [sessionId] after this device
-  /// reports the conversation opened.
-  void clearPendingResult(String sessionId) {
-    _pendingResultSessions.remove(sessionId);
-  }
-
   /// Retires the exact notification identity a withdrawal names.
   ///
   /// The same record a presentation claims owns the answer, so a late dispatch
@@ -456,8 +511,16 @@ class NotificationService {
   /// Clears durable event-id dedupe on logout or account switch.
   void clearSeenEventIds() {
     _seenEventIds.clear();
-    _pendingResultSessions.clear();
+    _seenOwner?.clear();
     _onSeenEventIdsChanged?.call(Set<String>.unmodifiable(_seenEventIds));
+  }
+
+  void _forgetSeenEventId(String? eventId) {
+    if (eventId == null || eventId.isEmpty) return;
+    _deduplicator.forget(eventId);
+    if (_seenEventIds.remove(eventId)) {
+      _onSeenEventIdsChanged?.call(Set<String>.unmodifiable(_seenEventIds));
+    }
   }
 
   void _rememberSeenEventId(String eventId) {
@@ -473,13 +536,19 @@ class NotificationService {
     }
   }
 
-  String? _tagFor(NotificationPayload payload) => payload.kind.isAsk
-      ? DeliveredPushAsk.tagFor(
-          sessionId: payload.sessionId,
-          kind: payload.kind.wire,
-          requestId: payload.requestId ?? '',
-        )
-      : null;
+  /// The relay's tray tag for kinds it tags. A finished-work result
+  /// without a request id has no exact tag to share — the shared prefix
+  /// would collide distinct results — so it keeps the plugin identity.
+  String? _tagFor(NotificationPayload payload) {
+    if (!payload.kind.usesRelayTrayTag) return null;
+    final requestId = payload.requestId ?? '';
+    if (payload.kind.isResult && requestId.trim().isEmpty) return null;
+    return DeliveredPushAsk.tagFor(
+      sessionId: payload.sessionId,
+      kind: payload.kind.wire,
+      requestId: requestId,
+    );
+  }
 
   void _recordPresented(
     NotificationPayload payload, {
@@ -492,9 +561,6 @@ class NotificationService {
       _presentedEventIds[payload.collapseKey] = payload.eventId;
       if (recordDurable) {
         _rememberSeenEventId(payload.eventId);
-        if (payload.kind.isResult) {
-          _pendingResultSessions.add(payload.sessionId);
-        }
       }
     }
     if (payload.requestId != null && payload.requestId!.isNotEmpty) {
@@ -574,6 +640,15 @@ class NotificationService {
         rawEvent != null &&
         (payload.relayCollapseKey != null || tag != null) &&
         _adapter is NativeAskCopyPresenter;
+    // A tagged finished-work result posts through the same native copy
+    // path as an ask so it replaces the relay's entry instead of stacking
+    // beside it. It carries no actions; on iOS it shares the relay collapse
+    // key as its identifier, exactly like an ask.
+    final useNativeResult = payload.kind.isResult &&
+        tag != null &&
+        rawEvent != null &&
+        _adapter is NativeAskCopyPresenter;
+    final useNativeCopy = useNativeAsk || useNativeResult;
     final request = NotificationPresentationRequest(
       id: payload.notificationId,
       title: payload.title.isNotEmpty ? payload.title : copy.title,
@@ -589,11 +664,11 @@ class NotificationService {
       androidChannelId: MobileNotificationCatalog.channelIdFor(payload),
       iosCategoryId: MobileNotificationCatalog.categoryIdFor(payload),
       tag: tag,
-      iosIdentifier: useNativeAsk ? payload.relayCollapseKey : null,
-      nativeEnvelope: useNativeAsk ? jsonEncode(rawEvent) : null,
+      iosIdentifier: useNativeCopy ? payload.relayCollapseKey : null,
+      nativeEnvelope: useNativeCopy ? jsonEncode(rawEvent) : null,
     );
     try {
-      if (useNativeAsk) {
+      if (useNativeCopy) {
         final outcome = await (_adapter as NativeAskCopyPresenter).presentAskCopy(request);
         if (!isStillOwner()) return false;
         if (outcome == NotificationAskCopyOutcome.posted) {
@@ -776,7 +851,16 @@ class NotificationService {
     String? deviceId,
     bool allowWholeSession = false,
     bool asksOnly = true,
+    bool keepSeenOwner = false,
   }) async {
+    if (!keepSeenOwner) {
+      _seenOwner?.removeAskItem(
+        sessionId: sessionId,
+        requestId: requestId,
+        eventId: eventId,
+        kind: kind,
+      );
+    }
     final prefix = 'ask\u0000$sessionId\u0000';
     bool matchesKey(String key, String? storedEventId, String? storedRequestId, String? storedDeviceId) {
       if (!key.startsWith(prefix)) return false;
@@ -884,7 +968,6 @@ class NotificationService {
     _presentedDeviceIds.clear();
     _presentedTags.clear();
     _activeDisplays.clear();
-    _pendingResultSessions.clear();
     _askRegistry.clear();
     _quietWindow.clear();
   }

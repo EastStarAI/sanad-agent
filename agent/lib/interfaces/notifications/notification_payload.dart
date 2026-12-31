@@ -239,6 +239,26 @@ class NotificationPayloadComposer {
     },
   };
 
+  /// Composes the silent question asked before the first alert.
+  ///
+  /// It carries only the item's routing identity and never displays anything:
+  /// a connected Client answers through the additive report path, and a Client
+  /// that does not know the question ignores it.
+  Map<String, dynamic> composeVisibilityCheck({
+    required NotificationAsk ask,
+    required String queryId,
+    required DateTime sentAt,
+  }) => {
+    'protocol': NotificationWire.protocol,
+    'version': NotificationWire.version,
+    'session_id': _identifier(ask.sessionId),
+    'query_id': _identifier(queryId),
+    'event_id': _identifier(ask.eventId),
+    'request_id': _identifier(ask.requestId),
+    'kind': ask.kind.value,
+    'created_at': _timestamp(sentAt),
+  };
+
   /// The dedupe and grouping key shared by every step of one ask.
   String collapseKeyFor(NotificationAsk ask) =>
       _identifier('${ask.sessionId}:${ask.kind.value}');

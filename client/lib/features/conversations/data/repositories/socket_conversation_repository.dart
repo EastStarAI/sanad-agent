@@ -723,6 +723,52 @@ class SocketConversationRepository
   }
 
   @override
+  Future<void> reportNotificationDeviceUsed(
+    DeviceConfig agent, {
+    bool announceOnly = false,
+  }) async {
+    _clientFor(agent).reportNotificationDeviceUsed(announceOnly: announceOnly);
+  }
+
+  @override
+  Future<void> reportNotificationVisibilityAnswer(
+    DeviceConfig agent, {
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) async {
+    _clientFor(agent).reportNotificationVisibilityAnswer(
+      queryId: queryId,
+      sessionId: sessionId,
+      requestId: requestId,
+      kind: kind,
+      eventId: eventId,
+      seen: seen,
+    );
+  }
+
+  @override
+  Future<void> reportNotificationItemSeen(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) async {
+    _clientFor(agent).reportNotificationItemSeen(
+      sessionId: sessionId,
+      requestId: requestId,
+      kind: kind,
+      eventId: eventId,
+      seen: seen,
+    );
+  }
+
+  @override
   Future<void> querySessionHistory(
     DeviceConfig agent,
     String sessionId,

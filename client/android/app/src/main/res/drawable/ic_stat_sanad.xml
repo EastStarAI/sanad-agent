@@ -6,13 +6,13 @@
     <!-- White Sanad mark (the tray glyph) for notification small icons: Android
          keeps only the alpha of a small icon, so this shapes the mark itself
          instead of leaving the launcher icon's disc. Paths are verbatim from
-         docs/assets/brand/sanad-mark.svg, scaled to 20dp wide (about 2dp
-         margin) and centred in the 24dp viewport. -->
+         docs/assets/brand/sanad-mark.svg, scaled to 23.8dp wide (0.1dp
+         side margin, so nothing is clipped) and centred in the 24dp viewport. -->
     <group
-        android:scaleX="0.07808"
-        android:scaleY="0.07808"
-        android:translateX="2"
-        android:translateY="5.502">
+        android:scaleX="0.0929"
+        android:scaleY="0.0929"
+        android:translateX="0.103"
+        android:translateY="4.269">
         <path
             android:fillColor="#FFFFFF"
             android:pathData="m78.89,98.83h-18.64l-2.76,8.45h-18.4l20.45-55.91h20.21l20.37,55.91h-18.48l-2.76-8.45Zm-4.26-13.19l-5.05-15.56-5.05,15.56h10.11Z"/>

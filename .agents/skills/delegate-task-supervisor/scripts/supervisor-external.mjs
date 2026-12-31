@@ -405,6 +405,38 @@ export function createExternalEvents({
       return { count: pending.length, oldestAt: pending[0]?.firstAt ?? null };
     },
 
+    /**
+     * Side-effect-free look for input or an entry already held by D49.
+     * A partial trailing line is not a line until a newline completes it.
+     */
+    hasPending() {
+      if (stopped) return false;
+      if (pending.length > 0 || lineQueue.length > 0) return true;
+      if (spec.kind !== 'file') return false;
+      let stat;
+      try {
+        stat = statSync(spec.path);
+      } catch {
+        return false;
+      }
+      const fileId = fileIdentity(stat);
+      if ((currentFileId != null && fileId != null && fileId !== currentFileId) || stat.size < readOffset) return true;
+      if (stat.size === readOffset) return false;
+      let fd;
+      try {
+        fd = openSync(spec.path, 'r');
+        const buffer = Buffer.alloc(Math.min(EXTERNAL_READ_CHUNK, stat.size - readOffset));
+        const read = readSync(fd, buffer, 0, buffer.length, readOffset);
+        return buffer.subarray(0, read).includes(0x0a);
+      } catch {
+        return false;
+      } finally {
+        if (fd != null) {
+          try { closeSync(fd); } catch {}
+        }
+      }
+    },
+
     /** Flush the held batch when D49 allows it, and return what was flushed. */
     flushDecision({ localActions, seatFree }) {
       const decision = decideExternalFlush({

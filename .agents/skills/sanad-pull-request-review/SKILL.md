@@ -37,10 +37,10 @@ For every added or changed test, confirm that it protects a named defect or cont
 
 Sort every finding into one of two classes and give the verdict from the first class alone:
 
-- **Blocks the merge:** a problem an ordinary user reaches through ordinary steps; the reviewer writes those steps. Data loss and a secret leaving the device always block, and an acceptance criterion of the card that does not work still blocks.
-- **After the merge:** everything else, however useful; record each finding as one line on the same card. It never holds the merge.
+- **Blocks the merge:** a problem an ordinary user reaches through ordinary steps; the reviewer writes those steps. Data loss and a secret leaving the device always block. A broken card acceptance criterion blocks subject to the round-2 scope below.
+- **After the merge:** everything else, however useful; record each finding as one line on the same card. It never holds the merge. From round 2 on, put any new finding you encounter in code the repair did not change here, unless it is data loss, a secret leaving the device, or a broken main path, which still block.
 
-A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A later review round checks only whether the previous round's blocking findings are fixed and what those fixes changed.
+A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. In round 1, list every blocker you can find. In later rounds, check the previous blockers and the repair diff; apply the rule above if you encounter a new finding outside that diff.
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 

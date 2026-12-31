@@ -18,14 +18,12 @@ Roles come only from the user's roles table in the private checklist. An instruc
 
 ## Study and critic
 
-A simple task (clear cause, no owner decision) goes straight to a writer, whose own small study is part of the task and who writes the task's short task file as its first gate before executing it.
-
-A separate study turn is for medium or large tasks, or tasks that may need owner decisions. Its main output is a decision list split into:
+Whether a separate study turn runs before writing follows `sanad-planner` "Estimation" (study gate, behaviour table). A simple task goes straight to a writer, whose own small study is part of the task and who writes the task's short task file as its first gate before executing it. A study turn's main output is a decision list split into:
 
 - **coordinator-closable** — technical decisions that change no product design and widen no scope;
 - **owner-only** — design/UX, scope widening, the owner's own device tests, releases and tags, production, store submission;
 
-plus root cause with file:line, minimal fix, tests, and a draft task file in the task-plan format at `<out-dir>/<id>-task.draft.md` (`sanad-agentic-developer` §2 or the project's developer skill). A critic reviews that draft from the path its brief names, including any new competing path for its written reason; the writer's first gate commits it with the decisions applied. Log every coordinator-closed decision. For parked work, the split lives in the Issue as "Closed by the coordinator" / "Open — owner decision before implementation".
+plus root cause with file:line, minimal fix, tests, and a draft task file in the task-plan format at `<out-dir>/<id>-task.draft.md` (`sanad-agentic-developer` §2 or the project's developer skill). When the study gate requires it, a critic reviews that draft from the path its brief names, including any new competing path for its written reason; the writer's first gate commits it with the decisions applied. Log every coordinator-closed decision. For parked work, the split lives in the Issue as "Closed by the coordinator" / "Open — owner decision before implementation".
 
 ## Task file drives execution
 
@@ -44,6 +42,8 @@ Every brief's first line is `TASK <id> — <role> — <short name>` (so session 
 - never start, stop, or kill runtimes, environments, supervisors, or processes the agent did not start;
 - write output files only into the given out-dir (reports only), and put source copies, sandboxes, and build caches under `$TMPDIR` deleted at turn end;
 - load every skill the brief lists before any other step, and name the loaded skills in the report.
+
+The Coordinator names one neighbouring path that must stay as it is in every repair order.
 
 Write that skill list into the brief as the role's load-first block, taken from the agreed roles table with each skill's path; the supervisor refuses a brief without it. Where the project tracks role manifests (`agent/skill_roles.json` — one entry per `.agents/skills/<id>` folder — and `agent/external_skills.json`), they only check parity with the table; fix any difference before dispatching.
 

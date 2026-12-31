@@ -375,6 +375,33 @@ abstract class ConversationRepository {
     String sessionId,
   ) async {}
 
+  /// Additive notification policy report: the user used Sanad on this Client,
+  /// or [announceOnly] refreshes the policy capability without claiming use.
+  Future<void> reportNotificationDeviceUsed(
+    DeviceConfig agent, {
+    bool announceOnly = false,
+  }) async {}
+
+  /// Additive notification policy report: one item became seen or left.
+  Future<void> reportNotificationVisibilityAnswer(
+    DeviceConfig agent, {
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) async {}
+
+  Future<void> reportNotificationItemSeen(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) async {}
+
   /// The Agent's own background task list for one session (Task 927); `null`
   /// on an Agent without `background_tools_v1.task_source` or a failed read.
   Future<AgentBackgroundTaskList?> loadBackgroundTasks(

@@ -99,10 +99,12 @@ void main() {
 
     timers = _Timers();
     instructions = [];
+    final profiles = ClientInstanceProfiles()
+      ..register(clientInstanceId: _desktopInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _Presence(),
-      profiles: ClientInstanceProfiles(),
+      profiles: profiles,
       sessionTitle: (_) => 'Fix 834',
       timerFactory: timers.create,
       now: () => DateTime.utc(2026, 12, 24, 5, 38),

@@ -18,11 +18,22 @@ class NotificationPresenceStore {
 
   final StreamController<NotificationPresence> _changes =
       StreamController<NotificationPresence>.broadcast();
+  final StreamController<String?> _deviceUsedRequests =
+      StreamController<String?>.broadcast();
 
   NotificationPresence get presence => _presence;
 
   /// Presence changes, in order.
   Stream<NotificationPresence> get changes => _changes.stream;
+
+  /// Explicit "the user used Sanad here" requests from real navigation and
+  /// message sends. The seen owner listens here so every explicit action
+  /// reports last-used at once, never behind the passive interaction throttle.
+  Stream<String?> get deviceUsedRequests => _deviceUsedRequests.stream;
+
+  void requestDeviceUsed({String? deviceId}) {
+    if (!_deviceUsedRequests.isClosed) _deviceUsedRequests.add(deviceId);
+  }
 
   /// Records window visibility. Hiding the window clears presence, because a
   /// hidden window keeps the widget tree alive but shows the user nothing.
@@ -45,17 +56,30 @@ class NotificationPresenceStore {
     ));
   }
 
+  /// Records whether the visible conversation timeline is at its end.
+  void reportConversationTail(bool atEnd) {
+    if (_presence.sessionId == null) return;
+    if (_presence.atEnd == atEnd) return;
+    _publish(_presence.copyWith(atEnd: atEnd));
+  }
+
+  /// Records which ask cards are currently visible on screen.
+  void reportVisibleAskCards(Set<String> requestIds) {
+    if (_presence.sessionId == null) return;
+    final next = Set<String>.unmodifiable(requestIds);
+    if (_presence.visibleAskRequestIds.length == next.length &&
+        _presence.visibleAskRequestIds.containsAll(next)) {
+      return;
+    }
+    _publish(_presence.copyWith(visibleAskRequestIds: next));
+  }
+
   /// Records the pending ask of the session already on screen.
   void reportPendingRequest(String? requestId) {
     final sessionId = _presence.sessionId;
     if (sessionId == null) return;
     if (_presence.requestId == requestId) return;
-    _publish(NotificationPresence(
-      windowVisible: _presence.windowVisible,
-      deviceId: _presence.deviceId,
-      sessionId: sessionId,
-      requestId: requestId,
-    ));
+    _publish(_presence.copyWith(requestId: requestId));
   }
 
   /// Clears the conversation surface, leaving window visibility intact.
@@ -69,11 +93,13 @@ class NotificationPresenceStore {
   }
 
   void _publish(NotificationPresence next) {
+    if (next == _presence) return;
     _presence = next;
     if (!_changes.isClosed) _changes.add(next);
   }
 
   Future<void> dispose() async {
+    await _deviceUsedRequests.close();
     await _changes.close();
   }
 }

@@ -16,6 +16,8 @@ class NotificationPresence extends Equatable {
     this.deviceId,
     this.sessionId,
     this.requestId,
+    this.atEnd,
+    this.visibleAskRequestIds = const <String>{},
   });
 
   /// The window is on screen (not hidden behind tray background mode).
@@ -27,6 +29,16 @@ class NotificationPresence extends Equatable {
 
   /// The pending ask projected by that surface, when one is pending.
   final String? requestId;
+
+  /// Whether the conversation timeline is at its end (or has no scroll extent).
+  ///
+  /// `null` means the timeline has not reported its real position yet, which
+  /// is treated as "not at the end" so an unreported surface never hides an
+  /// alert.
+  final bool? atEnd;
+
+  /// Ask cards currently on screen inside the visible conversation.
+  final Set<String> visibleAskRequestIds;
 
   /// Nothing is on screen.
   static const NotificationPresence none = NotificationPresence();
@@ -54,7 +66,7 @@ class NotificationPresence extends Equatable {
   bool showsConversation(String sessionId) {
     if (!windowVisible) return false;
     if (this.sessionId == null || this.sessionId != sessionId) return false;
-    return true;
+    return atEnd == true;
   }
 
   NotificationPresence copyWith({
@@ -62,19 +74,34 @@ class NotificationPresence extends Equatable {
     String? deviceId,
     String? sessionId,
     String? requestId,
+    bool? atEnd,
+    Set<String>? visibleAskRequestIds,
     bool clearSurface = false,
   }) {
     if (clearSurface) {
-      return NotificationPresence(windowVisible: windowVisible ?? this.windowVisible);
+      return NotificationPresence(
+        windowVisible: windowVisible ?? this.windowVisible,
+        atEnd: null,
+      );
     }
     return NotificationPresence(
       windowVisible: windowVisible ?? this.windowVisible,
       deviceId: deviceId ?? this.deviceId,
       sessionId: sessionId ?? this.sessionId,
       requestId: requestId ?? this.requestId,
+      atEnd: atEnd ?? this.atEnd,
+      visibleAskRequestIds:
+          visibleAskRequestIds ?? this.visibleAskRequestIds,
     );
   }
 
   @override
-  List<Object?> get props => [windowVisible, deviceId, sessionId, requestId];
+  List<Object?> get props => [
+        windowVisible,
+        deviceId,
+        sessionId,
+        requestId,
+        atEnd,
+        visibleAskRequestIds,
+      ];
 }

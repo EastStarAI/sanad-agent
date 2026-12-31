@@ -99,6 +99,16 @@ class FakeConversationRepository
   final List<String> loadedHistorySessionIds = [];
   final List<String> openedHistorySessionIds = [];
   final List<String> reportedOpenedSessionIds = [];
+  final List<String> reportedDeviceUsedAgentIds = [];
+  final List<bool> reportedDeviceUsedAnnounceOnly = [];
+  final List<({
+    String agentId,
+    String sessionId,
+    String requestId,
+    String kind,
+    String eventId,
+    bool seen,
+  })> reportedSeenItems = [];
   final List<String> loadedOlderHistorySessionIds = [];
   final List<String> loadedNewerHistorySessionIds = [];
   final List<(String sessionId, String eventId)> loadedAnchorRequests = [];
@@ -1057,6 +1067,45 @@ class FakeConversationRepository
     String sessionId,
   ) async {
     reportedOpenedSessionIds.add(sessionId);
+  }
+
+  @override
+  Future<void> reportNotificationDeviceUsed(
+    DeviceConfig agent, {
+    bool announceOnly = false,
+  }) async {
+    reportedDeviceUsedAgentIds.add(agent.id);
+    reportedDeviceUsedAnnounceOnly.add(announceOnly);
+  }
+
+  @override
+  Future<void> reportNotificationVisibilityAnswer(
+    DeviceConfig agent, {
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) async {}
+
+  @override
+  Future<void> reportNotificationItemSeen(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) async {
+    reportedSeenItems.add((
+      agentId: agent.id,
+      sessionId: sessionId,
+      requestId: requestId,
+      kind: kind,
+      eventId: eventId,
+      seen: seen,
+    ));
   }
 
   @override

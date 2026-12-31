@@ -91,6 +91,7 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [Sanad Agent Identity and Scope](docs/product/project_identity_and_scope.md): Public identity, open-source scope, hosted-service boundary, and project naming.
 - [Provider Account Usage Limits](docs/product/provider_account_usage_limits.md): Product behavior for instance-scoped provider usage windows, freshness, errors, and reset-credit controls.
 - [Settings Hub](docs/product/settings_hub.md): Information architecture, scope semantics, and device-management UX for Sanad's unified Settings destination.
+- [Notification Policy](docs/product/notification_policy.md): When Sanad notifies, which device comes first, what counts as seen, and the reason for each decision.
 - [خارطة الجودة والدعم والصيانة](docs/qa_maintenance/MOC.md): فهرس وخارطة خطط الفحص وحالات الاختبار، أدلة حل المشكلات التقنية، ودعم التشغيل وصيانة المنصة.
 - [Account Sessions and Devices QA](docs/qa_maintenance/account_sessions_devices_qa.md): Verification matrix for Client sessions, Agent inventory, hardware/account identity boundaries, cancellation, revocation, compact layout, and restart continuity.
 - [Agent Turn Startup Performance QA](docs/qa_maintenance/agent_turn_startup_performance_qa.md): Regression matrix for metadata-only admission, atomic root-message append, revision-validated history reuse, turn stage attribution, and Windows long-session latency.

@@ -129,6 +129,7 @@ void main() {
     String operatingSystem = 'linux',
     String architecture = 'x64',
     Future<bool> Function(String script)? replacementScheduler,
+    Uri? artifactMirrorUri,
     Future<void> Function(Directory, Directory)? directoryRenamer,
     void Function(Uri uri)? onManifestRequest,
     http.Response Function(Uri uri)? manifestResponse,
@@ -154,6 +155,7 @@ void main() {
       manifestUri: Uri.parse('https://example.invalid/release-manifest.json'),
       operatingSystem: operatingSystem,
       architecture: architecture,
+      artifactMirrorUri: artifactMirrorUri,
       platformVerifier: (file, operatingSystem) async => true,
       replacementScheduler: replacementScheduler,
       runtimeBundle: directoryRenamer == null
@@ -292,6 +294,30 @@ void main() {
       isTrue,
     );
     expect(NativeRuntimeInstall.read(nativeRoot()), isNull);
+  });
+
+  test('the runtime bundle downloads from the service artifact mirror',
+      () async {
+    final runtime = runtimeArchive();
+    Uri? runtimeUri;
+    final service = serviceFor(
+      manifest: manifestJson(runtime: runtime),
+      runtimeBody: runtime.readAsBytesSync(),
+      artifactMirrorUri: Uri.parse('http://127.0.0.1/artifacts/'),
+      runtimeResponse: (uri) {
+        runtimeUri = uri;
+        return http.Response.bytes(runtime.readAsBytesSync(), 200);
+      },
+    );
+
+    final result = await service.update();
+
+    expect(result.runtimeStatus, AgentRuntimeBundleStatus.installed);
+    expect(
+      runtimeUri.toString(),
+      'http://127.0.0.1/artifacts/'
+      'sanad-agent-runtime-1.1.0-linux-x64.tar.gz',
+    );
   });
 
   test('a release without a runtime still updates and clears the record',

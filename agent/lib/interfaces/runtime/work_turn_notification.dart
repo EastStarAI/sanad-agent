@@ -31,6 +31,7 @@ void notifyWorkTurnEnded({
   required GatewayEvent event,
   required AgentTurnRequest turnRequest,
   required WorkNotificationOutcome outcome,
+  String? replyText,
 }) {
   final requestId = turnRequest.requestId?.trim();
   final effectiveRequestId = (requestId == null || requestId.isEmpty)
@@ -56,6 +57,7 @@ void notifyWorkTurnEnded({
       outcome: outcome,
       attribution: attribution,
       origin: origin,
+      replyText: replyText,
     );
     return;
   }

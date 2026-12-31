@@ -67,6 +67,14 @@ class EventDeduplicator {
     _seen.removeWhere((_, ts) => ts < cutoff);
   }
 
+  /// Forgets every cached sighting of [eventId], so a temporary withdrawal
+  /// that keeps the same event identity can be displayed again.
+  void forget(String? eventId) {
+    if (eventId == null || eventId.isEmpty) return;
+    final prefix = '$eventId::';
+    _seen.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
   /// Clears the dedupe state. Called on full logout — NOT on a transport
   /// switch for the same device, since a switch may redeliver in-flight
   /// events that the new transport has not yet seen.
