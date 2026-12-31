@@ -54,6 +54,7 @@ class GatewayConnectionCubit extends Cubit<GatewayConnectionStatus> {
         actions: _actions(),
         recommendedRoute: _recommendedRoute(),
         isDesktop: AppPlatform.isDesktop,
+        localAgentUpdateTargetVersion: _connectionCoordinator.updatingLocalAgentTargetVersion,
       ),
     );
   }

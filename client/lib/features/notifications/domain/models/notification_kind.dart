@@ -61,6 +61,13 @@ enum NotificationKind {
   /// Whether this kind announces finished work rather than an open ask.
   bool get isResult => !isAsk;
 
+  /// Whether the relay posts this kind under its shared Android tray tag
+  /// (`session:kind@request_id`, id 0): the two asks and the finished-work
+  /// kinds the relay tags (`completed`, `failed`, `scheduled_result`).
+  /// `background_task_done` is never tagged by the relay, so the Client
+  /// copy must not claim that identity either.
+  bool get usesRelayTrayTag => this != NotificationKind.backgroundTaskDone;
+
   /// Whether the notification carries an execution decision that can be
   /// answered straight from the notification surface.
   ///

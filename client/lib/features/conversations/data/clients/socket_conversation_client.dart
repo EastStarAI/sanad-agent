@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
+import 'package:sanad_client/features/conversations/data/transport/notification_report_commands.dart';
 import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
 import 'package:sanad_client/features/conversations/data/clients/conversation_sessions_owner.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
@@ -54,6 +55,7 @@ class SocketConversationClient
   ConversationCommandGateway? _gateway;
   ConversationCommands? _commands;
   BackgroundTaskCommands? _backgroundCommands;
+  NotificationReportCommands? _notificationReports;
   ConversationEventHandler? _eventHandler;
   StreamSubscription<Map<String, dynamic>>? _sessionEventsSubscription;
   StreamSubscription<SocketLifecycleState>? _socketLifecycleSubscription;
@@ -605,11 +607,21 @@ class SocketConversationClient
     return _commands!.loadSessionHistory(sessionId);
   }
 
+  /// Legacy conversation-open markers only exist for older Agents. A policy
+  /// Agent owns seen proof from explicit item reports, so a scrolled-up open
+  /// must not cancel its unseen result.
+  bool get _usesLegacyConversationOpened {
+    if (!_capabilitiesStore.capabilitiesByAgentId.containsKey(_config.id)) {
+      return false;
+    }
+    return !_capabilitiesStore.getForAgent(_config.id).supportsNotificationPolicy;
+  }
+
   @override
   Future<List<CanonicalEvent>> openSessionHistory(String sessionId) {
     return _commands!.loadSessionHistory(
       sessionId,
-      markConversationOpened: true,
+      markConversationOpened: _usesLegacyConversationOpened,
     );
   }
 
@@ -621,7 +633,7 @@ class SocketConversationClient
     return _commands!.loadSessionHistory(
       sessionId,
       anchorEventId: anchorEventId,
-      markConversationOpened: true,
+      markConversationOpened: _usesLegacyConversationOpened,
     );
   }
 
@@ -629,7 +641,48 @@ class SocketConversationClient
   Future<void> reportConversationOpened(String sessionId) {
     return _commands!.querySessionHistory(
       sessionId,
-      conversationOpened: true,
+      conversationOpened: _usesLegacyConversationOpened,
+    );
+  }
+
+  @override
+  void reportNotificationDeviceUsed({bool announceOnly = false}) {
+    _notificationReports?.reportDeviceUsed(announceOnly: announceOnly);
+  }
+
+  @override
+  void reportNotificationVisibilityAnswer({
+    required String queryId,
+    required String sessionId,
+    String? requestId,
+    required String kind,
+    String? eventId,
+    required bool seen,
+  }) {
+    _notificationReports?.reportVisibilityAnswer(
+      queryId: queryId,
+      sessionId: sessionId,
+      requestId: requestId,
+      kind: kind,
+      eventId: eventId,
+      seen: seen,
+    );
+  }
+
+  @override
+  void reportNotificationItemSeen({
+    required String sessionId,
+    required String requestId,
+    required String kind,
+    required String eventId,
+    required bool seen,
+  }) {
+    _notificationReports?.reportItemSeen(
+      sessionId: sessionId,
+      requestId: requestId,
+      kind: kind,
+      eventId: eventId,
+      seen: seen,
     );
   }
 
@@ -742,6 +795,7 @@ class SocketConversationClient
     );
     _gateway = gateway;
     _backgroundCommands = BackgroundTaskCommands(gateway: gateway);
+    _notificationReports = NotificationReportCommands(gateway: gateway);
     _commands = ConversationCommands(
       gateway: gateway,
       conversationStore: _store,
@@ -872,6 +926,7 @@ class SocketConversationClient
     _gateway = null;
     _commands = null;
     _backgroundCommands = null;
+    _notificationReports = null;
   }
 
   @override

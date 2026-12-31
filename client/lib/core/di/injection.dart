@@ -26,6 +26,7 @@ import 'package:sanad_client/features/settings/data/device_settings_client.dart'
 import 'package:sanad_client/features/settings/domain/capabilities_tab.dart';
 import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/features/settings/data/account_lifecycle_repository.dart';
+import 'package:sanad_client/features/settings/data/device_agent_update_flow.dart';
 import 'package:sanad_client/features/settings/data/device_control_client.dart';
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/features/settings/data/device_skills_client.dart';
@@ -412,6 +413,7 @@ Future<void> configureDependencies({
         capabilities: getIt<DeviceCapabilitiesStore>(),
       ),
     );
+    getIt.registerLazySingleton<DeviceAgentUpdateFlow>(() => DeviceAgentUpdateFlow(getIt<DeviceControlClient>()));
     getIt.registerLazySingleton<DeviceSkillsClient>(
       () => DeviceSkillsClient(getIt<DeviceCommandClient>()),
     );
@@ -693,8 +695,6 @@ Future<void> configureDependencies({
 Map<String, dynamic> _notificationDeclarationProvider() =>
     getIt<NotificationPreferencesStore>().read().toAgentDeclaration();
 
-String? _notificationLocaleProvider() =>
-    getIt<SharedPreferences>().getString('app_locale');
+String? _notificationLocaleProvider() => getIt<SharedPreferences>().getString('app_locale');
 
-bool _notificationCapableProvider() =>
-    getIt<NotificationPlatformAdapter>().isSupported;
+bool _notificationCapableProvider() => getIt<NotificationPlatformAdapter>().isSupported;

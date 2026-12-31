@@ -51,6 +51,7 @@ final class _Presence implements NotificationTargetPresence {
 final class _Harness {
   _Harness({Set<String>? notificationsOff})
     : notificationsOff = {...?notificationsOff} {
+    profiles.register(clientInstanceId: _desktopInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _Presence(),
@@ -735,6 +736,45 @@ void main() {
       expect(registry.hasRunningTasksFor(sessionId), isFalse);
       endReply('first-reply');
       expect(harness.dispatchedKinds, <String>['completed']);
+    });
+  });
+
+  group('result body', () {
+    test('a completed reply carries its first plain sentence as the body', () {
+      final harness = _Harness();
+
+      harness.producer.onTurnEnded(
+        sessionId: 'session-1',
+        requestId: 'turn-reply',
+        outcome: WorkNotificationOutcome.completed,
+        origin: _Harness.origin,
+        replyText: '# Result\n\nI fixed the **build** and tests pass. More details follow.',
+      );
+
+      final notification =
+          harness.dispatches.single.payload[NotificationWire.payloadKey]
+              as Map<String, dynamic>;
+      expect(notification['body'], 'I fixed the build and tests pass.');
+    });
+
+    test('a code-only completed reply keeps the fixed fallback body', () {
+      final harness = _Harness();
+
+      harness.producer.onTurnEnded(
+        sessionId: 'session-1',
+        requestId: 'turn-code',
+        outcome: WorkNotificationOutcome.completed,
+        origin: _Harness.origin,
+        replyText: '```dart\nvoid main() {}\n```',
+      );
+
+      final notification =
+          harness.dispatches.single.payload[NotificationWire.payloadKey]
+              as Map<String, dynamic>;
+      expect(
+        notification['body'],
+        'The work finished with nothing left running.',
+      );
     });
   });
 }

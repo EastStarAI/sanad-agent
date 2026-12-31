@@ -37,6 +37,7 @@ final class _Presence implements NotificationTargetPresence {
 
 final class _Harness {
   _Harness({Set<String>? attached, bool withNotifications = true}) {
+    profiles.register(clientInstanceId: _instance);
     final dispatcher = withNotifications
         ? NotificationDispatcher(
             sink: instructions.add,
@@ -278,7 +279,8 @@ void main() {
         final dispatcher = NotificationDispatcher(
           sink: instructions.add,
           presence: _Presence({_instance}),
-          profiles: ClientInstanceProfiles(),
+          profiles: ClientInstanceProfiles()
+            ..register(clientInstanceId: _instance),
           sessionTitle: (sessionId) => 'Fix the build',
         );
         final bridge = PlatformRuntimeBridge(notifications: dispatcher);

@@ -170,6 +170,38 @@ Client still connects to the running Agent. Concurrent bootstrap and connection
 paths share one lifecycle attempt, so two installs never race on one
 executable.
 
+While that startup pairing update runs, the Client splash names the target
+version (`splashUpdatingAgentToVersion`) instead of showing the gateway check
+text for the whole window; every other startup phase keeps its text. Only a
+real update reports the target version: the daemon controller signals
+`onUpdateStarted` when a running older Agent is asked to replace itself or
+an older installed executable is about to be replaced — never for an
+up-to-date, newer, source-managed, or first-install answer, so a plain start
+keeps the gateway text. The gateway status carries the version to the splash
+through the coordinator's change stream for exactly that window.
+
+When a begun update fails but the old Agent still runs and reports its
+version, the app opens as usual with the notice visible: the existing
+`LocalAgentLifecycleNotice` shows one message naming the running version in
+the local device overview; in the sidebar it is a compact one-line row
+(`CompactNoticeRow`) at the top for this computer's own device — short
+`agentUpdateFailedShort` text, icon-button retry, spinner while busy, and
+the full version detail on hover/long-press (card 749) — and the sidebar
+status banner is suppressed for that one cause, never shown twice. The
+retry reruns the same pairing update through the connection coordinator —
+whose in-flight attempt is the busy state, so a second tap starts nothing —
+and reconnects the local socket afterwards; on success the notice
+disappears. A lifecycle result whose update never began (for example an
+auth refusal or an unreachable first install) carries `updateAttempted ==
+false` and is never claimed as a failed update. When no Agent runs after the
+failure, no notice is shown and the existing offline flow stands unchanged.
+Separately, when the selected device is online with a known Agent version
+older than the Client, the sidebar shows an equivalent one-line row
+(`agentVersionOldShort`) whose button runs the same shared update flow as
+the device overview (check, confirmation, apply, reconnect); it yields to
+the failed-update row and to the connection banner, and disappears once the
+new version is reported.
+
 A successful lifecycle result means authenticated health reports the target
 version and the local WebSocket reaches ready. Download, staging, replacement,
 or restart request alone are not success. Typed failures distinguish network,
@@ -268,7 +300,11 @@ effective `SANAD_HOME` and service instance, safely PowerShell-escaped, into
 both `service install` paths; a default installation keeps the same values. It
 is started through WMI `Win32_Process.Create` so it runs outside the packaged
 launcher's kill-on-close job object, and waits for its explicit acceptance
-marker before the daemon may stop. One random attempt id names the script,
+marker before the daemon may stop. The `Create` call passes a client-only
+`Win32_ProcessStartup` instance with `ShowWindow = [uint16]0`, so no console
+window is shown before `-WindowStyle Hidden` applies, and the runtime bundle
+downloads through the same resolved artifact mirror as the Agent artifact.
+One random attempt id names the script,
 ready and go paths of each schedule, so no earlier attempt can release this
 worker. After its ready marker the worker touches nothing until the Agent
 writes that attempt's commit (`go`) file by writing a temporary name and

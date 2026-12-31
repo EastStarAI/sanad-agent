@@ -6,6 +6,7 @@ import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/title_service.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 
 /// Decides and publishes the model title of a session from its opener.
@@ -150,6 +151,9 @@ class SessionTitleRefresher {
       }
 
       final updatedSession = sessionManager.getSession(sessionId);
+      if (getIt.isRegistered<NotificationDispatcher>()) {
+        getIt<NotificationDispatcher>().onSessionTitleUpdated(sessionId);
+      }
       emitResponse(
         GatewayResponse(
           sessionId: sessionId,

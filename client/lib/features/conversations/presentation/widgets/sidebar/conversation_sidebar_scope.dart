@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_se
 import 'package:sanad_client/features/conversations/presentation/bloc/session_sidebar_cubit.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 
 /// The conversation scope the device side menu reads.
@@ -31,6 +32,7 @@ class ConversationSidebarScope extends StatelessWidget {
   Widget build(BuildContext context) {
     final conversationRepository = getIt<ConversationRepository>();
     final conversationCacheRepository = getIt<ConversationCacheRepository>();
+    final notificationPresence = context.read<NotificationPresenceStore?>();
 
     return MultiBlocProvider(
       providers: [
@@ -52,6 +54,8 @@ class ConversationSidebarScope extends StatelessWidget {
             historyController: getIt<ConversationHistoryController>(),
             conversationCacheRepository: conversationCacheRepository,
             connectionCoordinator: getIt<DeviceConnectionCoordinator>(),
+            onDeviceUsed: (deviceId) =>
+                notificationPresence?.requestDeviceUsed(deviceId: deviceId),
           ),
         ),
       ],

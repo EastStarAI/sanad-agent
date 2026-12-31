@@ -36,6 +36,7 @@ import 'package:sanad_agent/capabilities/secrets/user_secret_catalog.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
 import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
@@ -767,6 +768,10 @@ void setupDI() {
       profiles: getIt<ClientInstanceProfiles>(),
       sessionTitle: (sessionId) =>
           getIt<SessionManager>().getSessionTitle(sessionId),
+      titlePending: (sessionId) =>
+          getIt<SessionManager>().getSessionRecord(sessionId)?.titleStatus ==
+          SessionTitleStatus.pending,
+      presenceChanges: getIt<DeliveryPresenceController>().changes,
       // The one per-conversation check: absent metadata is on, and an off
       // conversation is never dispatched to on any transport.
       notificationsEnabled: (sessionId) => sessionNotificationsEnabled(

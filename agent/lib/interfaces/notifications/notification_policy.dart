@@ -60,6 +60,35 @@ class NotificationDispatchPolicy {
 
   final NotificationTargetPresence _presence;
 
+  /// The first-device plan for a Client that reported the last-used device.
+  ///
+  /// The last-used device receives the first step when it is attached; an
+  /// unknown or detached last-used device has no first step, so every device
+  /// is notified at once with no second step.
+  NotificationDeliveryPlan planForLastUsed(String? lastUsedInstanceId) {
+    final instanceId = lastUsedInstanceId?.trim().toLowerCase() ?? '';
+    if (instanceId.isEmpty || !_presence.isInstanceAttached(instanceId)) {
+      return const NotificationDeliveryPlan(
+        step: NotificationDispatchStep.immediate,
+        target: NotificationTarget.account,
+        armEscalation: false,
+      );
+    }
+    return NotificationDeliveryPlan(
+      step: NotificationDispatchStep.origin,
+      target: NotificationTarget.clientInstance(instanceId),
+      armEscalation: true,
+    );
+  }
+
+  /// A modern Client that reported no last-used device yet: no device is known,
+  /// so all devices are notified at once (section 3 of the policy).
+  NotificationDeliveryPlan planWithoutLastUsed() => const NotificationDeliveryPlan(
+    step: NotificationDispatchStep.immediate,
+    target: NotificationTarget.account,
+    armEscalation: false,
+  );
+
   /// Origin-first when the originating instance is provably attached and can
   /// notify; immediate account-wide dispatch otherwise.
   NotificationDeliveryPlan plan(NotificationOrigin? origin) {

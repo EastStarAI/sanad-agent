@@ -1888,19 +1888,22 @@ that device: a later step carrying the same identity (the 90-second escalation
 reaching the origin device, or a replay after a restart) is a duplicate and
 does not raise another banner or sound. Asks keep their Allow/Deny actions.
 
-There is no standalone opened command. Explicit foreground navigation carries
-one optional `conversation_opened: true` field on the `get_session_history`
-request that is sent anyway, and travels that request's existing authorised
-path. Pagination, background refresh, and reconnect reads never carry it.
-When a conversation becomes visible again with no history read (a window
-focus/restore), the Client sends the smallest existing history request
-(`limit: 1`, still `get_session_history`) with the same field, and only when
-that Client already knows a pending result for the conversation; otherwise it
-sends nothing and never reconnects just to send it. An older Agent ignores
-the additive field; an older Client sends unmarked reads, which never cancel
-a result and are never an error. The Agent cancels the result escalation
-timers for that conversation and withdraws its result notifications; an open
-conversation never withdraws or cancels an ask (§7.5, §7.9).
+There is no standalone opened command. Explicit foreground navigation still
+carries one optional `conversation_opened: true` field on the
+`get_session_history` request that is sent anyway, and travels that request's
+existing authorised path; pagination, background refresh, and reconnect reads
+never carry it. A policy-capable Client also reports per-item seen state and
+its last-used device over the additive commands in §7.14. The legacy marker
+remains only for a known older Agent (a Client with a cold capability cache
+treats an unlearned Agent as modern and omits it) and a known older Client:
+the Agent cancels that conversation's result timers and withdraws its result
+notifications on the marker, an older Agent ignores the §7.14 commands, and an
+older Client sends no reports; an open conversation never withdraws or cancels
+an ask. A policy-capable Client does not send a focus/restore history read
+solely because it holds a pending result. For a Client known to be older,
+sending a real user message in a conversation still cancels its pending
+results on the Agent side with no field at all (§7.5); a modern or unknown
+origin is not withdrawn by that legacy admission, and asks are untouched.
 
 ### 7.2 Payload
 
@@ -2065,8 +2068,15 @@ kinds and action labels only.
 - An absent, unsupported, or unregistered locale falls back to `en`, the
   authored source locale.
 - `title` is the session title, carried verbatim and never translated. When the
-  session has no title the kind's authored fallback title is used.
-- `body` and every action label are the Agent's localized copy for the ask.
+  session has no title the kind's authored fallback title is used. For a new
+  conversation whose title is still generating, the first dispatch waits at
+  most 3 seconds for it, then dispatches with the title available; the
+  90-second escalation always reads the title again.
+- `body` and every action label are the Agent's localized copy for the ask. For
+  a finished-work result, the body is the first readable sentence of the final
+  reply as plain text, carrying the same redaction and length bound; when no
+  readable sentence exists (for example a code-only reply) the kind's authored
+  fixed body is used.
 - One instruction carries one locale, chosen from the origin instance and
   reused by every step of that ask. Per-device locale selection belongs to the
   Client surface work.
@@ -2098,22 +2108,52 @@ sets and their placeholders agree; retired kinds have no copy keys.
 
 ### 7.5 Delivery policy
 
-1. Resolve the origin Client instance from the delivery envelope already carried
-   by the command: the cloud route's Gateway-authored `origin_client` block, or
-   the instance id the local adapter bound on the socket's authenticated
-   `client.hello`.
-2. **Origin first.** If that instance is provably attached and can notify, send
-   one `notification.dispatch` with `step: "origin"` and
-   `target: { scope: "client_instance" }`, then arm exactly one escalation timer
-   keyed by `session_id + request_id`. Asks and finished-work notifications share
-   this delivery path.
-3. **Immediate fan-out.** If the origin is missing, belongs to another platform
-   family (the standalone CLI, Telegram, WhatsApp, a scheduled run), declared
-   itself unable to notify, or is attached by no route, send one dispatch with
-   `step: "immediate"` and `target: { scope: "account" }` and arm no timer.
-4. **Escalation.** After 90 seconds the timer sends one dispatch with
-   `step: "escalation"` and `target: { scope: "account" }`, including the origin.
-   A second escalation for the same identity never happens.
+This section implements `docs/product/notification_policy.md`; §7.14 owns the
+Client reports it reads, and §9 of that policy owns the timing constants.
+
+1. **First device.** The first device is the instance on which the user last
+   used Sanad, resolved from `notification.device_used` (§7.14). If that
+   instance is known and provably attached, send one `notification.dispatch`
+   with `step: "origin"` and
+   `target: { scope: "client_instance", client_instance_id: "<last-used>" }`,
+   then arm exactly one escalation timer keyed by `session_id + request_id`.
+   Asks and finished-work notifications share this delivery path.
+2. **Immediate fan-out.** If the last-used device is unknown, detached, or not
+   known yet, send one dispatch with `step: "immediate"` and
+   `target: { scope: "account" }` and arm no timer. A policy-capable Client that
+   has not reported any used device yet, and an unregistered cloud Client whose
+   profile is not known yet, have none known, so every device is notified at
+   once. Only an origin whose registered profile is known to lack
+   `notification_policy_v1` keeps origin-first delivery.
+3. **Escalation.** After 90 seconds the timer sends one dispatch with
+   `step: "escalation"` and `target: { scope: "account" }`, including the first
+   device. The title is read again, and a second escalation for the same
+   identity never happens.
+4. **Seen reports.** A `seen: true` report (§7.14) marks one item seen on the
+   reporting device. A finished-work result ends immediately: the Agent removes
+   it from pending, cancels its timers, and sends `notification.withdraw` once
+   with reason `seen`. An ask cancels its timers and sends `notification.withdraw`
+   once with reason `seen`, but stays tracked and held while the user keeps
+   seeing it. The Agent tracks the set of devices that reported seen for the
+   ask; a `seen: false` report removes only that device, and the normal path
+   (first device at once, others after 90 seconds) starts only when the last
+   seeing device reports false or disconnects. Only an ask's temporary `seen`
+   withdrawal keeps its identity tracked on the Client, so the resumed
+   dispatch can be shown again and leaving still reports `seen: false`; a
+   finished-work result's `seen` withdrawal retires its Client identity so a
+   late copy cannot ring. An answer, cancel, or expiry still withdraws a held
+   ask normally. Reports are per item: seeing one item never ends another.
+4a. **Silent visibility check.** Before the first alert, and together with
+   the title wait, the Agent sends one canonical `notification.visibility_check`
+   event to every connected policy-capable Client instance for the item. Each
+   Client answers with `notification.visibility_answer` (`seen` true/false)
+   without displaying anything; the first `seen: true` from an awaited,
+   authenticated instance stops the alert and leaves an ask tracked as seen.
+   The Client registers that query-confirmed ask in its seen owner as already
+   reported, so leaving still reports `seen: false`; other answers are ignored.
+   Otherwise the wait ends when all asked Clients answered or after at most 1
+   second (`visibilityWait`), whichever comes first. An older Client ignores
+   the unknown event, and no gateway or relay transformation is required.
 5. **Cancellation.** For an ask, resolution, or a request ending by cancel,
    timeout, or conversation deletion, cancels the timer and sends
    `notification.withdraw` once. A terminal session state (`idle` or `stopping`)
@@ -2130,14 +2170,31 @@ sets and their placeholders agree; retired kinds have no copy keys.
    listener. Nothing is dispatched after a resolution, even if a late creation
    arrives for the same ask.
 
-   A finished-work notification (every kind other than the two asks) is never
-   withdrawn by a terminal turn state. Its timer is cancelled and the
-   notification is withdrawn account-wide when the conversation is opened on
-   any device of the same account (§7.1): the opening travels as the optional
-   `conversation_opened` field on the history read, and the Agent applies
-   that to `completed`, `failed`, `scheduled_result`, and
-   `background_task_done` only, never to an ask. A disabled conversation switch, conversation deletion, or daemon disposal withdraws
-   every notification for that conversation.
+   A finished-work notification (every kind other than the two asks) ends when
+   it is seen on any device, and is never withdrawn by a terminal turn state.
+   Compatibility triggers remain: the legacy `conversation_opened` marker
+   (§7.1), admission of a real user message in that conversation from a Client
+   known to be older (card 727), a disabled conversation switch, conversation
+   deletion, or daemon disposal cancel its timers and withdraw it
+   account-wide. Each
+   applies to `completed`, `failed`, `scheduled_result`, and
+   `background_task_done`, never to an ask. Conversations started by a
+   schedule or a sub-agent, a machine-made message (a background result, hook
+   output), an automatic resume, and merely backgrounding the app, losing
+   focus, locking the screen, or closing it never count as seen. If the
+   conversation stays open with no seen report, the escalation still goes out.
+
+**Older peers (policy §10).** For an origin Client that does not advertise
+`notification_policy_v1`, or when no policy report has ever arrived, the Agent
+resolves the origin from the delivery envelope as before: the cloud route's
+Gateway-authored `origin_client` block, or the authenticated local
+`client.hello` instance id. An origin known to be an older Client goes to that
+originating instance first when provably attached and able to notify; every
+modern or unknown origin follows the last-used/immediate rules above. An older
+Agent ignores the §7.14 commands, and a Client that has learned its Agent is
+older sends the `conversation_opened` result cancellation on explicit
+navigation. Neither side shows an error for an unknown capability, field, or
+command.
 
 "Provably attached" means the instance holds local membership in the Agent, or
 it appears in a **fresh** `cloud_delivery_interest` recipient set. A stale,
@@ -2146,9 +2203,12 @@ because a missed notification is worse than an early fan-out. The Agent knows
 nothing else about an offline target: it names an instance identity, and the
 token inventory stays in the hosted service.
 
-A Client that is currently displaying the session only silences its own banner.
-It never suppresses the escalation, because an open window is not evidence that
-a human is in front of it.
+The Client evaluates its own local display with the same seen owner that feeds
+§7.14: it suppresses a banner only when the conversation is in front, the item
+is on screen (end of the reply or its visible card), and on desktop or web the
+user interacted within the last minute. A merely open window is not proof and
+never suppresses another device's escalation; notification decisions stay on
+the Agent.
 
 **Cloud egress.** The Agent's cloud adapter gates ordinary family events on the
 live `cloud_delivery_interest` set: when no recipient is cloud-only, the event is
@@ -2270,27 +2330,38 @@ transport for a device it cannot reach.
   not record the session as terminal), and withdraw only a non-kept ask by its
   request id. A `stopped` event without the field, or with an empty list, keeps
   the previous whole-session clear.
-- Match a withdrawal by the ask's `event_id` (falling back to `request_id` only
-  when both sides carry no event id): a newer ask of the same session and kind
-  has a different identity and must survive. A withdrawal that arrives first or
-  twice is harmless. On Android the tray tag is that ask identity
-  (`session_id:kind@request_id`), shared by a pushed and a locally presented
-  ask; a withdrawal naming no request id cancels nothing rather than the shared
-  prefix.
-- When the user opens a conversation (from the list or a tap), explicit
-  navigation marks the history request sent anyway with `conversation_opened`
-  (§7.1); opening on any device of the same account is the authorised signal,
-  with no separate origin or device check. A focus/restore of the already
-  visible conversation with no history read sends the smallest history
-  request only when this Client knows a pending result for it. The Agent
-  cancels and withdraws that conversation's finished-work notifications
-  account-wide; the Client removes a result when the resulting
-  `notification.withdraw` arrives. Opening a
-  conversation never withdraws an unanswered ask, because the conversation shows
-  its answerable card. While the conversation is visible on that device, the
-  display policy suppresses any matching incoming notification before display:
-  an ask requires its session and pending request, and a result requires only
-  the visibly mounted conversation.
+- Match a withdrawal by identity: the `event_id` (falling back to `request_id`
+  when either side carries no event id), with `session_id`, `kind`, and
+  `device_id` as applicable. A newer item of the same session and kind has a
+  different identity and must survive. A withdrawal that arrives first or twice
+  is harmless. On Android the tray tag is `session_id:kind@request_id`, shared by
+  a pushed copy and a locally presented copy, including tagged finished-work
+  results; a withdrawal naming no request id cancels nothing rather than the
+  shared prefix. On iOS the relay's `collapse_key` (`session_id:kind`) is the
+  identifier shared by the pushed copy and the local native copy, for asks and
+  tagged results alike. A withdrawal naming a result removes both socket and
+  push copies on both phones; Android delivered-entry removal falls back to the
+  request id when the tray entry carries no event id, while a terminal
+  whole-session sweep still removes asks only.
+- Evaluate seeing continuously in the Client's one seen owner: the conversation
+  is in front (open, foreground, not behind a lock screen), the item itself is
+  on screen (end of the reply, or visible ask card), and on desktop and web the
+  user interacted with Sanad within the last minute; on a phone the first two
+  conditions are enough. Report only item-level `seen: true` / `seen: false`
+  changes and the last-used device over §7.14, gated by the Agent's
+  `notification_policy_v1` capability; never send pointer, scroll, key, or raw
+  activity. Local display and the mobile foreground policy use the same answer,
+  so a merely visible conversation neither counts as seen nor suppresses a
+  result by itself.
+- A finished-work result ends when it is seen on any device; an ask ends when
+  answered, cancelled, or expired. A seen ask stays silent while the user keeps
+  seeing it and resumes the normal path when the user leaves or the reporting
+  device disconnects (§7.5). Opening a conversation from the list or a tap still
+  marks explicit navigation's history request with `conversation_opened` (§7.1)
+  for an older Agent, and an older Client's marker still cancels results;
+  opening on any device never withdraws or cancels an ask. A focus/restore with
+  no history read sends no pending-result probe; pagination, background refresh,
+  and reconnect reads never carry the marker.
 - Raise the OS notification locally on desktop. Desktop never uses a push
   provider: both the local and the cloud route deliver the event to a running
   Client, which raises the notification itself.
@@ -2460,6 +2531,11 @@ policy key, credential, or submitted secret value.
   authorizes a decision.
 - Resolve every action through `tool_permission_response`, exactly as an in-app
   answer does.
+- Keep one entry per item per device: the relay's copy and the Client's local
+  copy share the Android tag (`session_id:kind@request_id`) and, for asks and
+  tagged results on iOS, the relay's `collapse_key` identifier. A result
+  withdrawal removes the matching local and push copies on either phone;
+  `background_task_done` stays untagged.
 
 ### 7.12 Web subscription registration (Client to relay)
 
@@ -2557,3 +2633,55 @@ when toggled, sends only `notifications_enabled`, and restores the exact
 previous value when the request is refused, surfacing the error. A
 `session_updated` from another device moves the same switch because the key is
 Agent-owned metadata. On the phone sheet the whole row is the touch target.
+
+### 7.14 Client notification policy reports
+
+These are the additive, capability-gated reports that implement
+`docs/product/notification_policy.md` (§7.5 reads them). The Agent advertises
+`notification_policy_v1` in its capabilities; a Client advertises the same token
+in its authenticated registration (local `client.hello` and the hosted socket
+registration only; never the portal `/auth/client/transactions` capability list,
+which is closed). A Client sends no report unless the Agent advertised
+the capability, and a Client never reports pointer, scroll, key, or other raw
+activity — only item-level seen changes and which device was last used.
+
+There is no response and no general retry queue: reports are fire-and-forget
+routing facts on the authenticated transport. A disconnected transport sends
+nothing, and a malformed or unknown-item report is ignored without an error.
+The one exception is a `seen: true` report that could not be sent because the
+socket or capability cache was not ready: the Client keeps it pending and
+sends it once when the transport and capability are ready if the item is still
+seen; a `seen: false` report cancels that pending send. The Client rechecks
+that the item is still seen immediately before sending after every awaited
+transport or capability check; a dropped stale report clears its local
+reported mark so returning to the item reports again.
+
+The Agent also publishes `notification.last_used` (canonical family event with
+`client_instance_id`) when a Client reports device used, so other connected
+Clients can reset their coarse last-used throttle for the next passive
+interaction without sending raw activity.
+
+| Command (Client → Agent) | Payload | Meaning |
+|---|---|---|
+| `notification.device_used` | `{}` or `{"announce_only":true}` | The authenticated Client instance is the device on which the user last used Sanad (sent a message, opened a conversation, or interacted again after being away). An explicit open or send reports it to the selected Agent that owns the action, not the previous viewport's Agent. A capable Client also sends `announce_only: true` once per connection when a transport becomes ready, so a restarted Agent learns a connected watcher without treating the connection as use. A real-use report records the first device for later steps, refreshes the policy capability profile, and publishes `notification.last_used`; an `announce_only` report marks the capability profile only, changing neither the last-used device nor publishing `notification.last_used`. |
+| `notification.item_seen` | `{"session_id":"…","request_id":"…","kind":"completed","event_id":"…","seen":true}` | One notification item became seen (`true`) or is no longer seen (`false`) on the authenticated Client instance. `request_id` identifies the item; `kind` and `event_id` are the item's additive identity fields. |
+| `notification.visibility_answer` | `{"query_id":"…","session_id":"…","request_id":"…","kind":"completed","event_id":"…","seen":true}` | The authenticated Client's silent answer to one `notification.visibility_check` (§7.5): whether this item is visible on screen right now. It changes no other state and displays nothing. |
+
+- The reporting Client instance is taken from the authenticated transport, not
+  trusted from the payload; an invalid or unknown instance is ignored.
+- A visibility answer is valid only from an authenticated instance with a
+  valid instance id still in the awaited set for that live item and `query_id`;
+  invalid, duplicate, late, or unknown-query answers are ignored and do not
+  refresh the policy profile.
+- `notification.item_seen` reports only a change of state, never repeated raw
+  presence. `seen: true` ends a finished-work result immediately and holds an
+  ask until `seen: false`, answer, cancel, expiry, or the reporting device's
+  disconnect (§7.5).
+- Compatibility: an older Agent does not advertise `notification_policy_v1`, so
+  the Client sends none of these reports and keeps displaying and opening with
+  the earlier behavior; an older Agent that receives an unknown report command
+  ignores it without an error. An older Client sends no reports, and a Client
+  with a cold capability cache treats an unlearned Agent as modern and omits
+  the legacy `conversation_opened` marker until it has learned the Agent is
+  older; the Agent keeps origin-first delivery and legacy marker behavior only
+  for a profile known to be older (§7.1, §7.5, policy §10).

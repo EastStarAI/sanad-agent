@@ -22,12 +22,24 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
 
 import '../helpers/fake_device_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_socket.dart';
 import '../helpers/pump_app.dart';
+
+class _RecordingPresenceStore extends NotificationPresenceStore {
+  final List<bool> reportedTails = <bool>[];
+
+  @override
+  void reportConversationTail(bool atEnd) {
+    reportedTails.add(atEnd);
+    super.reportConversationTail(atEnd);
+  }
+}
 
 void main() {
   late FakeSanadSocketService socket;
@@ -1963,6 +1975,187 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('after-empty-user')), findsOneWidget);
   });
+
+  test('an unmeasured tail has a follow default but no seen tail state', () {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final follow = ConversationTailFollow(controller);
+    final metrics = FixedScrollMetrics(
+      minScrollExtent: null,
+      maxScrollExtent: null,
+      pixels: null,
+      viewportDimension: null,
+      axisDirection: AxisDirection.down,
+      devicePixelRatio: 1,
+    );
+    expect(follow.isAtBottom, isTrue);
+    expect(follow.measuredAtBottom(metrics), isNull);
+  });
+
+  testWidgets('a short conversation reports the timeline end once measured', (
+    tester,
+  ) async {
+    final presence = _RecordingPresenceStore()
+      ..setWindowVisible(true)
+      ..reportConversationSurface(deviceId: 'd1', sessionId: 'session-1');
+    addTearDown(presence.dispose);
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('short-answer', EventKind.finalAnswer, 'short')],
+      presence: presence,
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(presence.presence.atEnd, isTrue);
+    expect(presence.reportedTails, contains(true));
+  });
+
+  testWidgets('a scroll notification before measurement never reports the end', (
+    tester,
+  ) async {
+    final presence = _RecordingPresenceStore()
+      ..setWindowVisible(true)
+      ..reportConversationSurface(deviceId: 'd1', sessionId: 'session-1');
+    addTearDown(presence.dispose);
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('short-answer', EventKind.finalAnswer, 'short')],
+      presence: presence,
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(presence.presence.atEnd, isTrue);
+    presence.reportedTails.clear();
+
+    final scrollContext = tester.element(
+      find.byKey(const Key('conversation_timeline_scroll')),
+    );
+    ScrollMetricsNotification(
+      metrics: FixedScrollMetrics(
+        minScrollExtent: null,
+        maxScrollExtent: null,
+        pixels: null,
+        viewportDimension: null,
+        axisDirection: AxisDirection.down,
+        devicePixelRatio: 1,
+      ),
+      context: scrollContext,
+    ).dispatch(scrollContext);
+    await tester.pump();
+
+    expect(presence.reportedTails, isEmpty);
+  });
+
+  testWidgets('a nested content scrollable never reports the timeline tail', (
+    tester,
+  ) async {
+    final presence = _RecordingPresenceStore()
+      ..setWindowVisible(true)
+      ..reportConversationSurface(deviceId: 'd1', sessionId: 'session-1');
+    addTearDown(presence.dispose);
+    final longLine = List.filled(300, 'identifier').join(' + ');
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [
+        _event(
+          'code-answer',
+          EventKind.finalAnswer,
+          '```dart\nfinal value = $longLine;\n```',
+        ),
+      ],
+      presence: presence,
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(presence.presence.atEnd, isTrue);
+    final nested = find.descendant(
+      of: find.byKey(const Key('conversation_timeline_scroll')),
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(nested, findsWidgets);
+    final nestedScrollable = find.descendant(
+      of: nested.first,
+      matching: find.byType(Scrollable),
+    );
+    expect(nestedScrollable, findsOneWidget);
+    final nestedPosition = tester.state<ScrollableState>(nestedScrollable).position;
+    expect(nestedPosition.pixels, 0);
+    presence.reportedTails.clear();
+
+    await tester.drag(nested.first, const Offset(-200, 0));
+    await tester.pumpAndSettle();
+
+    expect(nestedPosition.pixels, greaterThan(0));
+    expect(presence.reportedTails, isEmpty);
+  });
+
+  testWidgets('switching conversations keeps the new tail unknown until measured', (
+    tester,
+  ) async {
+    final presence = _RecordingPresenceStore()
+      ..setWindowVisible(true)
+      ..reportConversationSurface(deviceId: 'd1', sessionId: 'session-1');
+    addTearDown(presence.dispose);
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('first-answer', EventKind.finalAnswer, 'first')],
+      presence: presence,
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(presence.presence.atEnd, isTrue);
+
+    presence.reportConversationSurface(deviceId: 'd1', sessionId: 'session-2');
+    expect(presence.presence.atEnd, isNull);
+    presence.reportedTails.clear();
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: const [],
+      sessionId: 'session-2',
+      presence: presence,
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(presence.presence.atEnd, isNull);
+    expect(presence.reportedTails, isEmpty);
+
+    messagesController.add([
+      _event('second-answer', EventKind.finalAnswer, 'short second'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(presence.presence.atEnd, isTrue);
+    expect(presence.reportedTails, contains(true));
+  });
 }
 
 Future<void> _pumpFrames(WidgetTester tester, [int frames = 60]) async {
@@ -1996,6 +2189,7 @@ Future<void> _pumpBrainActivityView(
   ValueNotifier<List<CanonicalEvent>>? messagesNotifier,
   Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
   Widget? waitingIndicator,
+  NotificationPresenceStore? presence,
 }) {
   Widget buildView(
     List<CanonicalEvent> messages,
@@ -2047,6 +2241,13 @@ Future<void> _pumpBrainActivityView(
           builder: (_, snapshot, _) => buildFor(snapshot),
         );
 
+  final Widget trackedTree = presence == null
+      ? activityTree
+      : Provider<NotificationPresenceStore>.value(
+          value: presence,
+          child: activityTree,
+        );
+
   return pumpTestApp(
     tester,
     agentCubit: agentCubit,
@@ -2056,7 +2257,7 @@ Future<void> _pumpBrainActivityView(
     child: SizedBox(
       width: 800,
       height: 600,
-      child: activityTree,
+      child: trackedTree,
     ),
   );
 }

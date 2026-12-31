@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:meta/meta.dart';
@@ -34,6 +35,16 @@ class DeliveryPresenceController {
   final Map<Object, String> _localInstances = {};
   final LinkedHashMap<String, Set<String>> _localDeliveryByEvent =
       LinkedHashMap();
+  final StreamController<void> _changes =
+      StreamController<void>.broadcast(sync: true);
+
+  /// Emits when local membership or the fresh cloud recipient set changes, so
+  /// the notification dispatcher can re-evaluate pending first devices.
+  Stream<void> get changes => _changes.stream;
+
+  void _notifyChanged() {
+    if (!_changes.isClosed) _changes.add(null);
+  }
 
   int _interestRevision = 0;
   Set<String>? _cloudInstances;
@@ -121,11 +132,15 @@ class DeliveryPresenceController {
     if (!_clientInstancePattern.hasMatch(normalized)) return false;
     if (_localInstances[connectionKey] == normalized) return false;
     _localInstances[connectionKey] = normalized;
+    _notifyChanged();
     return true;
   }
 
-  bool removeLocalMember(Object connectionKey) =>
-      _localInstances.remove(connectionKey) != null;
+  bool removeLocalMember(Object connectionKey) {
+    final removed = _localInstances.remove(connectionKey) != null;
+    if (removed) _notifyChanged();
+    return removed;
+  }
 
   void recordLocalDelivery(String eventId, Iterable<String> instanceIds) {
     if (eventId.isEmpty) return;
@@ -188,12 +203,15 @@ class DeliveryPresenceController {
     _interestRevision = revision;
     _cloudInstances = instances;
     _interestExpiresAt = _now().add(Duration(milliseconds: leaseMs));
+    _notifyChanged();
     return true;
   }
 
   void clearInterest() {
+    final had = _cloudInstances != null || _interestExpiresAt != null;
     _cloudInstances = null;
     _interestExpiresAt = null;
+    if (had) _notifyChanged();
   }
 
   int? _asInt(Object? value) {
@@ -201,5 +219,7 @@ class DeliveryPresenceController {
     return int.tryParse(value?.toString() ?? '');
   }
 
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    if (!_changes.isClosed) await _changes.close();
+  }
 }

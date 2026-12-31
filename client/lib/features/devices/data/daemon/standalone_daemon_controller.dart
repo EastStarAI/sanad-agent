@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:sanad_client/core/config/app_config.dart';
 import 'package:sanad_release_contract/release_contract.dart';
+import 'installed_executable_probe.dart';
 import 'local_daemon_controller.dart';
 import 'verified_agent_bootstrap_installer.dart';
 import 'package:sanad_client/infrastructure/local_gateway/local_gateway_http_client.dart';
@@ -22,16 +23,23 @@ class StandaloneDaemonController implements LocalDaemonController {
     this.gatewayClient,
     this.executableProbeTimeout = defaultExecutableProbeTimeout,
     this.restartProbeDelays = LocalDaemonController.defaultRestartProbeDelays,
-    this.targetVersionProbeDelays =
-        LocalDaemonController.defaultTargetVersionProbeDelays,
-    this.legacyWindowsSwapDeadline =
-        LocalDaemonController.defaultLegacyWindowsSwapDeadline,
-    this.legacyWindowsSwapPollInterval =
-        LocalDaemonController.defaultLegacyWindowsSwapPollInterval,
+    this.targetVersionProbeDelays = LocalDaemonController.defaultTargetVersionProbeDelays,
+    this.legacyWindowsSwapDeadline = LocalDaemonController.defaultLegacyWindowsSwapDeadline,
+    this.legacyWindowsSwapPollInterval = LocalDaemonController.defaultLegacyWindowsSwapPollInterval,
   });
 
   /// Probe schedule used by [waitForDaemonRecovery]; tests shorten it.
   final List<Duration> restartProbeDelays;
+
+  // Stateless: built per probe so this controller can stay const-constructible.
+  InstalledExecutableProbe get _installedProbe => InstalledExecutableProbe(
+    executablePath: getExecutablePath,
+    processRunner: processRunner,
+    environment: () => managedAgentEnvironment,
+    serviceInstallArguments: serviceInstallArguments,
+    timeout: executableProbeTimeout,
+    capped: _capped,
+  );
 
   /// Probe schedule used while waiting for target-version health; tests shorten it.
   final List<Duration> targetVersionProbeDelays;
@@ -74,8 +82,7 @@ class StandaloneDaemonController implements LocalDaemonController {
     if (_isLinux) '--user-scope',
   ];
 
-  LocalGatewayHttpClient get _gatewayClient =>
-      gatewayClient ?? const LocalGatewayHttpClient();
+  LocalGatewayHttpClient get _gatewayClient => gatewayClient ?? const LocalGatewayHttpClient();
 
   VerifiedAgentBootstrapInstaller createBootstrapInstaller() {
     final targetPath = getExecutablePath();
@@ -217,30 +224,11 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// The version reported by the installed executable's `--version` output,
   /// including any prerelease suffix, or null when it is absent, unparseable,
   /// fails, or exceeds [executableProbeTimeout].
-  Future<String?> getInstalledExecutableVersion({DateTime? deadline}) async {
-    final execPath = getExecutablePath();
-    if (!File(execPath).existsSync()) return null;
-    final result = await _probeExecutable(execPath, const ['--version'], deadline: deadline);
-    if (result == null || result.exitCode != 0) return null;
-    return parseAgentVersionOutput(result.stdout.toString());
-  }
-
-  static final RegExp _versionLine = RegExp(
-    r'^\s*Version:\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\s*$',
-    multiLine: true,
-  );
+  Future<String?> getInstalledExecutableVersion({DateTime? deadline}) =>
+      _installedProbe.installedVersion(deadline: deadline);
 
   /// Parses only the dedicated `Version:` line every released agent prints.
-  /// Other numbers, such as an OS or kernel version, are never accepted.
-  static String? parseAgentVersionOutput(String output) {
-    final raw = _versionLine.firstMatch(output)?.group(1);
-    if (raw == null) return null;
-    try {
-      return ReleaseVersion.parse(raw).toString();
-    } catch (_) {
-      return null;
-    }
-  }
+  static String? parseAgentVersionOutput(String output) => InstalledExecutableProbe.parseAgentVersionOutput(output);
 
   /// Whether the installed executable accepts every option in
   /// [serviceInstallArguments].
@@ -248,66 +236,7 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// The probe is `sanad help service install`, which is read-only on every
   /// released agent. `service install --help` is never used: v1.0.0-v1.0.4
   /// ignored `--help` there and performed a real service installation.
-  Future<bool> validateServiceInstallCompatibility() async {
-    final requiredOptions = serviceInstallArguments.where((arg) => arg.startsWith('--')).toList();
-    if (requiredOptions.isEmpty) return true;
-    final execPath = getExecutablePath();
-    if (!File(execPath).existsSync()) return false;
-    final subcommands = serviceInstallArguments.takeWhile((arg) => !arg.startsWith('-'));
-    final usage = await _probeExecutable(execPath, ['help', ...subcommands]);
-    if (usage == null || usage.exitCode != 0) return false;
-    final help = '${usage.stdout}\n${usage.stderr}';
-    for (final option in requiredOptions) {
-      final listed = RegExp('(?:^|[\\s,\\[])${RegExp.escape(option)}(?![\\w-])', multiLine: true);
-      if (!listed.hasMatch(help)) {
-        _logger.info('Installed agent does not support a required service option: $option');
-        return false;
-      }
-    }
-    return true;
-  }
-
-  Future<ProcessResult?> _probeExecutable(String execPath, List<String> arguments, {DateTime? deadline}) async {
-    final timeout = _capped(executableProbeTimeout, deadline);
-    if (timeout <= Duration.zero) return null;
-    try {
-      final runner = processRunner;
-      if (runner != null) {
-        return await runner(execPath, arguments).timeout(timeout);
-      }
-      return await _runBoundedProcess(
-        execPath,
-        arguments,
-        environment: managedAgentEnvironment,
-        timeout: timeout,
-      );
-    } catch (error) {
-      _logger.info('Installed agent probe failed (${error.runtimeType}).');
-      return null;
-    }
-  }
-
-  static Future<ProcessResult> _runBoundedProcess(
-    String executable,
-    List<String> arguments, {
-    required Map<String, String> environment,
-    required Duration timeout,
-  }) async {
-    final process = await Process.start(executable, arguments, environment: environment);
-    // EOF on stdin ends any interactive fallback in an unexpected binary.
-    unawaited(process.stdin.close().catchError((_) {}));
-    final stdout = process.stdout.transform(systemEncoding.decoder).join();
-    final stderr = process.stderr.transform(systemEncoding.decoder).join();
-    try {
-      return await process.exitCode.then((exitCode) async =>
-          ProcessResult(process.pid, exitCode, await stdout, await stderr)).timeout(timeout);
-    } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
-      unawaited(stdout.then((_) {}, onError: (_) {}));
-      unawaited(stderr.then((_) {}, onError: (_) {}));
-      rethrow;
-    }
-  }
+  Future<bool> validateServiceInstallCompatibility() => _installedProbe.supportsServiceInstall();
 
   @override
   Future<bool> startDaemon() => _startDaemon();
@@ -325,7 +254,12 @@ class StandaloneDaemonController implements LocalDaemonController {
       final result = await (left == null
           ? _runAgent(execPath, arguments)
           : processRunner?.call(execPath, arguments).timeout(left) ??
-              _runBoundedProcess(execPath, arguments, environment: managedAgentEnvironment, timeout: left));
+                InstalledExecutableProbe.runBoundedProcess(
+                  execPath,
+                  arguments,
+                  environment: managedAgentEnvironment,
+                  timeout: left,
+                ));
       _logger.info('Started daemon service: exitCode=${result.exitCode}');
       return result.exitCode == 0;
     } on TimeoutException {
@@ -389,6 +323,7 @@ class StandaloneDaemonController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async {
     final health = await getDaemonHealth();
     final currentVersion = health?['version']?.toString();
@@ -404,10 +339,12 @@ class StandaloneDaemonController implements LocalDaemonController {
     }
 
     if (health == null) {
-      return _updateStoppedAgent(targetVersion, onProgress);
+      return _updateStoppedAgent(targetVersion, onProgress, onUpdateStarted);
     }
 
     // A running agent owns its own verified replacement through /update.
+    // It is older than the target here: asking it to update begins one.
+    onUpdateStarted?.call();
     final updateStartedAt = DateTime.now().toUtc();
     try {
       final updateUri = Uri.parse(
@@ -456,6 +393,7 @@ class StandaloneDaemonController implements LocalDaemonController {
       finalState = await _waitForTargetVersion(targetVersion, deadline: deadline);
       return finalState.isSuccess;
     }
+
     // A killed old replacement script can leave the target executable in
     // place without starting it: starting it stays allowed at once.
     if (installedTarget && await startTarget()) return finalState;
@@ -483,7 +421,10 @@ class StandaloneDaemonController implements LocalDaemonController {
           installedTarget = isTarget(installed);
           if (installedTarget && await startTarget()) return finalState;
           // A legacy worker killed before the first rename leaves only the old binary.
-          if (health == null && !startAttempted && installed != null && installed == currentVersion &&
+          if (health == null &&
+              !startAttempted &&
+              installed != null &&
+              installed == currentVersion &&
               !File('${getExecutablePath()}.rollback').existsSync()) {
             startAttempted = await _startDaemon(deadline: deadline);
           }
@@ -494,9 +435,7 @@ class StandaloneDaemonController implements LocalDaemonController {
         final remaining = deadline.difference(DateTime.now().toUtc());
         if (remaining <= Duration.zero) break;
         await Future<void>.delayed(
-          remaining < legacyWindowsSwapPollInterval
-              ? remaining
-              : legacyWindowsSwapPollInterval,
+          remaining < legacyWindowsSwapPollInterval ? remaining : legacyWindowsSwapPollInterval,
         );
       }
       if (await _replacementActivity(updateStartedAt) != _ReplacementActivity.finished) {
@@ -537,6 +476,7 @@ class StandaloneDaemonController implements LocalDaemonController {
   Future<AgentLifecycleResult> _updateStoppedAgent(
     String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   ) async {
     final targetPath = getExecutablePath();
     if (await _replacementLockHeld(targetPath)) {
@@ -561,6 +501,9 @@ class StandaloneDaemonController implements LocalDaemonController {
       _logger.info('Update replacement is still running; keeping installed files.');
       return const AgentLifecycleResult(AgentLifecycleStatus.healthFailed);
     }
+    // Replacing an existing executable begins an update; a first install
+    // (no executable yet) stays a plain install.
+    if (replacesExisting) onUpdateStarted?.call();
     try {
       final bootstrap = await createBootstrapInstaller().install(
         targetVersion: targetVersion,
@@ -636,7 +579,7 @@ class StandaloneDaemonController implements LocalDaemonController {
   /// existing registration so it is never repeated needlessly.
   Future<bool> _installedDefinitionDiffers() async {
     if (_isWindows || !isServiceInstalled()) return false;
-    final probe = await _probeExecutable(getExecutablePath(), const ['service', 'definition']);
+    final probe = await _installedProbe.probe(getExecutablePath(), const ['service', 'definition']);
     if (probe == null || probe.exitCode != 0) return false;
     try {
       final report = jsonDecode(probe.stdout.toString());

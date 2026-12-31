@@ -34,10 +34,15 @@ void main() {
     GetIt.I.registerSingleton<AgentStateDatabase>(state);
     sessions = SessionManager();
     instructions = <NotificationInstructionMessage>[];
+    final legacyProfiles = ClientInstanceProfiles()
+      ..register(
+        clientInstanceId: '44444444-4444-4444-8444-444444444444',
+        capabilities: const [],
+      );
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _NoPresence(),
-      profiles: ClientInstanceProfiles(),
+      profiles: legacyProfiles,
       now: () => DateTime.utc(2026, 12, 23),
       isRequestOpen: sessions.isRequestOpen,
     );
@@ -163,6 +168,97 @@ void main() {
     },
   );
 
+  test('a policy-capable peer conversation_opened never cancels an unseen result', () async {
+    const modernClient = '11111111-1111-4111-8111-111111111111';
+    final sessionId = sessions.createSession('model').sessionId;
+    final profiles = ClientInstanceProfiles()
+      ..register(
+        clientInstanceId: modernClient,
+        capabilities: const ['notification_policy_v1'],
+      );
+    final modernInstructions = <NotificationInstructionMessage>[];
+    final modernDispatcher = NotificationDispatcher(
+      sink: modernInstructions.add,
+      presence: _NoPresence(),
+      profiles: profiles,
+      now: () => DateTime.utc(2026, 12, 23),
+    );
+    modernDispatcher.onResultCreated(
+      result: NotificationAsk(
+        sessionId: sessionId,
+        requestId: 'result-modern',
+        eventId: NotificationAsk.eventIdFor(sessionId, 'result-modern'),
+        kind: NotificationKind.completed,
+        excerpt: '',
+      ),
+    );
+    modernInstructions.clear();
+    final handler = SessionQueryHandler(
+      sessionManager: sessions,
+      bridge: _EnvelopeBridge(),
+      notifications: modernDispatcher,
+    );
+
+    await handler.buildHistoryEnvelopeAsync(
+      CanonicalEvent(
+        type: CanonicalEventTypes.getSessionHistory,
+        sessionId: sessionId,
+        payload: const {
+          'request_id': 'hist-modern',
+          'limit': 1,
+          'conversation_opened': true,
+          'client_instance_id': modernClient,
+        },
+      ),
+    );
+
+    expect(modernInstructions, isEmpty);
+    expect(modernDispatcher.pendingCount, 1);
+  });
+
+  test('an unknown peer conversation_opened never cancels an unseen result', () async {
+    const unknownClient = '33333333-3333-4333-8333-333333333333';
+    final sessionId = sessions.createSession('model').sessionId;
+    final localInstructions = <NotificationInstructionMessage>[];
+    final localDispatcher = NotificationDispatcher(
+      sink: localInstructions.add,
+      presence: _NoPresence(),
+      profiles: ClientInstanceProfiles(),
+      now: () => DateTime.utc(2026, 12, 23),
+    );
+    localDispatcher.onResultCreated(
+      result: NotificationAsk(
+        sessionId: sessionId,
+        requestId: 'result-unknown',
+        eventId: NotificationAsk.eventIdFor(sessionId, 'result-unknown'),
+        kind: NotificationKind.completed,
+        excerpt: '',
+      ),
+    );
+    localInstructions.clear();
+    final handler = SessionQueryHandler(
+      sessionManager: sessions,
+      bridge: _EnvelopeBridge(),
+      notifications: localDispatcher,
+    );
+
+    await handler.buildHistoryEnvelopeAsync(
+      CanonicalEvent(
+        type: CanonicalEventTypes.getSessionHistory,
+        sessionId: sessionId,
+        payload: const {
+          'request_id': 'hist-unknown',
+          'limit': 1,
+          'conversation_opened': true,
+          'client_instance_id': unknownClient,
+        },
+      ),
+    );
+
+    expect(localInstructions, isEmpty);
+    expect(localDispatcher.pendingCount, 1);
+  });
+
   test('a marked history request withdraws a pending result and an unmarked one does not', () async {
     final sessionId = sessions.createSession('model').sessionId;
     final handler = SessionQueryHandler(
@@ -199,6 +295,7 @@ void main() {
           'request_id': 'hist-2',
           'limit': 1,
           'conversation_opened': true,
+          'client_instance_id': '44444444-4444-4444-8444-444444444444',
         },
       ),
     );

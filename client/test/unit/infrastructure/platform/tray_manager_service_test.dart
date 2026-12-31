@@ -96,6 +96,7 @@ class FakeDaemonController implements LocalDaemonController {
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
+    void Function()? onUpdateStarted,
   }) async => const AgentLifecycleResult(AgentLifecycleStatus.ready);
 
   @override
