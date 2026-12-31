@@ -7,7 +7,7 @@ Read this when you need to know which module owns a supervisor responsibility, o
 - `scripts/supervisor.mjs` — the CLI entrypoint (flags, `HELP`, `main`), `start` (including `--take-over`), and the composition root for `__worker`; every command it dispatches lives in the module that owns that responsibility.
 - `scripts/supervisor-spec.mjs` — `validateTask`/`validateSpec`: the only place a submitted spec is accepted.
 - `scripts/supervisor-claude.mjs` — the Claude lane: which session and worktree a further attempt may use, the relay files archived with an attempt, and the validation and launch shim of `sandboxWrite`/`sandboxLoopback`.
-- `scripts/claude-sandbox.mjs` — run by that shim: adds the declared paths to the relay's settings file and changes nothing else.
+- `scripts/claude-sandbox.mjs` — run by that shim: checks the strict baseline of the relay's settings and writes them, with the declared additions, to the run directory.
 - `scripts/supervisor-core.mjs` — the shared primitives every other script imports: fail-fast errors and option helpers, run paths and the run manifest, `publicTask`, the task's argument surface (`sessionPin`, `stripSessionArguments`, `effectiveTaskArgs`), atomic JSON, time parsing, the bounded wait-rescan interval, and the `result.json` digest a terminal task is reported from.
 - `scripts/supervisor-registry.mjs` — run identity and the workspace registry: the project/session remembered per workspace, keyed by the canonical workspace path.
 - `scripts/supervisor-windows.mjs` — the Windows broker, its handshake, and the batch quoting both launch paths share.

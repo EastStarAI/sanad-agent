@@ -533,18 +533,19 @@ function lastDiagnosticLine(path) {
       // Stdin is never inherited: a delegated Sanad task reads its brief from
       // `--brief-file`, and `sanad-client` blocks on piped stdin until EOF, so
       // the child receives an immediate EOF instead of the supervisor's stdin.
+      const claude = task.implementer === 'claude'
+        ? prepareClaudeLaunch(task, ctx.manifest.tasks[task.id], ctx.runDir, process.env)
+        : null;
       const spawnOptions = {
         cwd: task.spawnCwd || task.workspace,
-        env: task.implementer === 'claude'
-          ? prepareClaudeLaunch(task, ctx.manifest.tasks[task.id], ctx.runDir, process.env)
-          : taskEnvironment(task, process.env),
+        env: claude?.env ?? taskEnvironment(task, process.env),
         windowsHide: true,
         // The worker leads its own process group so cancel, the forced kill, and
         // shutdown can signal the whole tree instead of the wrapper only.
         detached: GROUP_SIGNALS_SUPPORTED,
         stdio: streamRelay ? ['ignore', 'pipe', 'pipe'] : ['ignore', stdoutFd, stderrFd],
       };
-      child = spawnCommand(task.command, effectiveArgs, spawnOptions);
+      child = spawnCommand(task.command, claude?.args ?? effectiveArgs, spawnOptions);
     } catch (error) {
       closeTaskFds();
       finishTask(task, 127, null, error);

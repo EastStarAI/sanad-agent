@@ -25,6 +25,10 @@ import { createSessionSupport } from '../scripts/supervisor-worker/session.mjs';
 
 process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-claude-lane-config-'));
 
+const ROOTS_FILE = join(process.env.XDG_CONFIG_HOME, 'delegate-task-supervisor', 'claude-sandbox.json');
+mkdirSync(dirname(ROOTS_FILE));
+const allowRoots = (...writeRoots) => writeFileSync(ROOTS_FILE, JSON.stringify({ writeRoots }));
+
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const SUPERVISOR = join(SCRIPTS, 'supervisor.mjs');
 
@@ -179,6 +183,31 @@ test('continue resumes the finished attempt session and keeps the earlier artifa
   assert.equal(flag(relayRuns()[2].args, '--session'), null);
 });
 
+test('every round starts the relay in the canonical workspace, whatever the spec called it', async () => {
+  const { root, runDir } = fixture();
+  const tree = join(root, 'tree');
+  const alias = join(root, 'alias');
+  mkdirSync(tree);
+  symlinkSync(tree, alias);
+  const equals = specTask(root, 'equals', { workspace: alias });
+  equals.args.splice(equals.args.indexOf('--cd'), 2, `--cd=${alias}`);
+  const ctx = worker(runDir, [specTask(root, 'write', { workspace: alias, args: ['--session', 'given:1'] }), equals]);
+  ctx.launchAvailable();
+  await settled(ctx, 'write', 'completed');
+  await settled(ctx, 'equals', 'completed');
+
+  rmSync(alias);
+  mkdirSync(join(root, 'other'));
+  symlinkSync(join(root, 'other'), alias);
+  const ack = await send(ctx, { type: 'continue', taskId: 'write', briefPath: brief(root, 'delta.md', 'second') });
+  assert.equal(ack.ok, true, ack.error);
+  await settled(ctx, 'write', 'completed', 2);
+  const runs = relayRuns();
+  const entered = runs.map(({ args }) => flag(args, '--cd') ?? args.find((arg) => arg.startsWith('--cd=')));
+  assert.deepEqual(entered.sort(), [`--cd=${tree}`, tree, tree].sort());
+  assert.equal(flag(runs.at(-1).args, '--session'), 'given:1');
+});
+
 test('continue refuses a session it cannot prove and leaves the run untouched', async () => {
   const { root, runDir } = fixture();
   const ctx = worker(runDir, [
@@ -193,7 +222,7 @@ test('continue refuses a session it cannot prove and leaves the run untouched', 
     await refused(ctx, { type: 'continue', taskId, briefPath }, /no session id .*--new-session/);
   }
   // An attempt that never ran owns no result, whatever an earlier run left there.
-  const idle = worker(join(root, 'run-idle'), [specTask(root, 'idle')]);
+  const idle = worker(join(root, 'run-idle'), [specTask(root, 'idle', { args: ['--session', 'given'] })]);
   brief(join(root, 'out-idle'), 'result.json', JSON.stringify({ status: 'completed', sessionId: 'stale' }));
   await send(idle, { type: 'cancel', taskIds: ['idle'] });
   await refused(idle, { type: 'continue', taskId: 'idle', briefPath }, /no session id/);
@@ -256,16 +285,18 @@ test('one worktree never holds two attempts, and a queued second round keeps its
   assert.equal(state.attempts[0].sessionId, 'session-1');
   await refused(ctx, request, /is queued; continue needs a finished task/);
 
-  // Cancelled before it ran: nothing touched the session, so it is still proven.
-  await send(ctx, { type: 'cancel', taskIds: ['write'] });
-  assert.equal((await send(ctx, request)).status, 'queued');
-
   // A new supervisor takes the queued round over and launches the same session.
   writeFileSync(ctx.paths.manifest, JSON.stringify({ ...ctx.manifest, handover: { fromPid: 1 } }));
   const next = worker(runDir, null, { 'take-over': true });
   next.launchAvailable();
-  await settled(next, 'write', 'completed', 3);
+  await settled(next, 'write', 'completed', 2);
   assert.equal(flag(relayRuns().at(-1).args, '--session'), 'session-1');
+
+  // A round cancelled before it ran has no result of its own, only its pin.
+  next.maxConcurrency = 0;
+  await send(next, request);
+  await send(next, { type: 'cancel', taskIds: ['write'] });
+  await refused(next, request, /no session id .*--new-session/);
 });
 
 test('a worktree swapped while the round waits is not entered', async () => {
@@ -349,35 +380,54 @@ function specError(task, env = {}) {
   return result.status === 0 ? null : result.stderr;
 }
 
-test('sandbox fields are validated and refuse a home or a credentials folder', () => {
+test('sandboxWrite is accepted only inside a root the machine owner listed', () => {
   const { root } = fixture();
   const home = join(root, 'home');
-  for (const path of ['.ssh', '.config/gh', '.claude', '.sanad', 'cache']) mkdirSync(join(home, path), { recursive: true });
-  symlinkSync(join(home, '.ssh'), join(root, 'innocent'));
-  const file = brief(root, 'file.txt', 'x');
-  const cache = join(home, 'cache');
-  const error = (fields) => specError({ ...specTask(root), ...fields }, { HOME: home });
+  const listed = join(root, 'listed');
+  const cache = join(listed, 'cache');
+  for (const path of [cache, join(root, 'listed-not'), home]) mkdirSync(path, { recursive: true });
+  symlinkSync(home, join(listed, 'escape'));
+  symlinkSync(listed, join(root, 'alias'));
+  const file = brief(listed, 'file.txt', 'x');
+  const task = specTask(root);
+  const error = (fields) => specError({ ...task, ...fields }, { HOME: home }) ?? 'accepted';
 
-  assert.equal(error({ sandboxWrite: [cache], sandboxLoopback: true }), null);
+  rmSync(ROOTS_FILE, { force: true });
+  assert.match(error({ sandboxWrite: [cache] }), /claude-sandbox\.json/);
+  assert.equal(error({ sandboxLoopback: true }), 'accepted');
+  for (const text of ['{', '{}', '{"writeRoots":["relative"]}']) {
+    writeFileSync(ROOTS_FILE, text);
+    assert.match(error({ sandboxWrite: [cache] }), /claude-sandbox\.json/, text);
+  }
+  for (const open of ['/', home, homedir()]) {
+    allowRoots(open, listed);
+    assert.match(error({ sandboxWrite: [cache] }), /claude-sandbox\.json.*home directory/, open);
+  }
+
+  allowRoots(join(root, 'alias'), join(root, 'out-write'), SCRIPTS);
+  for (const path of [listed, cache, join(root, 'alias', 'cache')]) {
+    assert.equal(error({ sandboxWrite: [path] }), 'accepted', path);
+  }
   for (const [value, pattern] of [
     ['cache', /must be an array/],
     [['cache'], /must be absolute/],
-    [[join(root, 'absent')], /existing directory/],
+    [[join(listed, 'absent')], /existing directory/],
     [[file], /existing directory/],
-    [['/'], /home or credentials/],
-    [[home], /home or credentials/],
-    [[root], /home or credentials/],
-    [[homedir()], /home or credentials/],
-    [[join(home, '.ssh')], /home or credentials/],
-    [[join(home, '.config')], /home or credentials/],
-    [[join(home, '.config', 'gh')], /home or credentials/],
-    [[join(home, '.claude')], /home or credentials/],
-    [[join(home, '.sanad')], /home or credentials/],
-    [[join(root, 'innocent')], /home or credentials/],
-  ]) assert.match(error({ sandboxWrite: value }) ?? 'accepted', pattern, JSON.stringify(value));
-  assert.match(error({ sandboxLoopback: 'yes' }) ?? 'accepted', /sandboxLoopback must be a boolean/);
-  assert.match(error({ sandboxWrite: [cache], args: [...specTask(root).args, '--read-only'] }) ?? 'accepted', /--read-only/);
-  assert.match(error({ implementer: 'agy', sandboxLoopback: true }) ?? 'accepted', /only valid for claude/);
+    [[root], /claude-sandbox\.json/],
+    [[join(root, 'listed-not')], /claude-sandbox\.json/],
+    [[join(listed, 'escape')], /claude-sandbox\.json/],
+    // The relay's settings and the supervisor's own code stay out of reach.
+    [[join(root, 'out-write')], /must not overlap/],
+    [[SCRIPTS], /must not overlap/],
+    [[join(SCRIPTS, 'supervisor-worker')], /must not overlap/],
+  ]) assert.match(error({ sandboxWrite: value }), pattern, JSON.stringify(value));
+  // An out-dir the relay has yet to create, spelled through a link.
+  const later = [...task.args];
+  later[later.indexOf('--out-dir') + 1] = join(root, 'alias', 'later', 'out');
+  assert.match(error({ sandboxWrite: [listed], args: later }), /must not overlap/);
+  assert.match(error({ sandboxLoopback: 'yes' }), /sandboxLoopback must be a boolean/);
+  assert.match(error({ sandboxWrite: [cache], args: [...task.args, '--read-only'] }), /--read-only/);
+  assert.match(error({ implementer: 'agy', sandboxLoopback: true }), /only valid for claude/);
 });
 
 test('a claude sandbox gains only the declared paths, and nothing changes without them', async () => {
@@ -386,19 +436,21 @@ test('a claude sandbox gains only the declared paths, and nothing changes withou
   const cache = join(root, 'cache');
   mkdirSync(bin);
   mkdirSync(cache);
+  allowRoots(root);
   const seen = join(root, 'seen.json');
   const fake = brief(root, 'claude.mjs', `import { readFileSync, writeFileSync } from 'node:fs';
     const args = process.argv.slice(2);
+    const at = args.findIndex((arg) => arg.startsWith('--settings'));
     writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
       args,
       path: process.env.PATH,
       stdin: readFileSync(0, 'utf8'),
-      settings: JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')),
+      settings: JSON.parse(readFileSync(args[at].split('=')[1] ?? args[at + 1], 'utf8')),
     }));`);
   chmodSync(brief(bin, 'claude', `#!/bin/sh\nexec '${process.execPath}' '${fake}' "$@"\n`), 0o755);
   const profile = {
     permissions: { deny: ['Bash(git commit *)', 'Bash(git push *)', 'Bash(claude *)'] },
-    sandbox: { enabled: true, allowUnsandboxedCommands: false, filesystem: { allowWrite: ['/kept'] }, network: { allowedDomains: [] } },
+    sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { allowWrite: ['/kept'] }, network: { allowedDomains: [] } },
   };
   const path = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${path}`;
@@ -426,8 +478,11 @@ test('a claude sandbox gains only the declared paths, and nothing changes withou
         network: { allowedDomains: [], allowLocalBinding: true },
       },
     });
+    // It starts from the supervisor's copy; the relay's file stays as written.
+    const effective = join(runDir, 'claude-shim', 'wide', 'settings.json');
+    assert.deepEqual(wide.args, ['-p', '--settings', effective]);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'out-wide', 'profile.json'), 'utf8')), profile);
     // The real CLI is reached with its own arguments, stdin, and a clean PATH.
-    assert.equal(wide.args[0], '-p');
     assert.equal(wide.stdin, 'the prompt');
     assert.equal(wide.path, process.env.PATH);
 
@@ -436,10 +491,41 @@ test('a claude sandbox gains only the declared paths, and nothing changes withou
     await settled(ctx, 'wide', 'completed', 2);
     assert.deepEqual(observed().settings, wide.settings);
 
-    // Settings that cannot be widened stop the launch instead of running blind.
-    const shim = spawnSync(join(runDir, 'claude-shim', 'wide', 'claude'), ['--settings', join(root, 'absent.json')], { encoding: 'utf8' });
-    assert.notEqual(shim.status, 0);
-    assert.match(shim.stderr, /cannot apply/);
+    // Without the relay's strict baseline the real CLI never starts.
+    const shim = (...args) => spawnSync(join(runDir, 'claude-shim', 'wide', 'claude'), args, { encoding: 'utf8' });
+    const changed = (change) => {
+      const copy = structuredClone(profile);
+      change(copy);
+      return brief(root, 'changed.json', JSON.stringify(copy));
+    };
+    const refuses = (...args) => {
+      rmSync(seen, { force: true });
+      const refusal = shim(...args);
+      assert.equal(refusal.status, 2);
+      assert.match(refusal.stderr, /cannot apply/);
+      assert.equal(existsSync(seen), false);
+    };
+    refuses('-p');
+    refuses('-p', '--settings', join(root, 'absent.json'));
+    for (const change of [
+      (copy) => { delete copy.sandbox; },
+      (copy) => { copy.sandbox.enabled = false; },
+      (copy) => { delete copy.sandbox.failIfUnavailable; },
+      (copy) => { copy.sandbox.allowUnsandboxedCommands = true; },
+      (copy) => { delete copy.permissions; },
+      ...profile.permissions.deny.map((_, index) => (copy) => { copy.permissions.deny.splice(index, 1); }),
+    ]) refuses('-p', '--settings', changed(change));
+    assert.equal(shim('-p', `--settings=${changed(() => {})}`).status, 0);
+    assert.deepEqual(observed().args, ['-p', `--settings=${effective}`]);
+
+    // The run folder holds the settings and the shim, so no task may write it.
+    const inside = worker(join(root, 'run-inside'), [
+      specTask(root, 'inside', { sandboxWrite: [join(root, 'run-inside')] }),
+    ]);
+    inside.launchAvailable();
+    await settled(inside, 'inside', 'failed');
+    assert.match(inside.manifest.tasks.inside.error, /must not overlap/);
+
     rmSync(cache, { recursive: true });
     await send(ctx, { type: 'continue', taskId: 'wide', briefPath: brief(root, 'third.md', 'third') });
     await settled(ctx, 'wide', 'failed', 3);

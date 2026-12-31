@@ -7,20 +7,21 @@
 //    whether the worktree is still the one that conversation worked in.
 // 2. The optional sandbox additions of a task (`sandboxWrite`,
 //    `sandboxLoopback`). The relay offers no flag for them, so a launch that
-//    declares them puts a `claude` shim first on PATH; it adds them to the
-//    settings the relay wrote and then becomes the real CLI. A task without
-//    these fields is launched exactly as before.
+//    declares them puts a `claude` shim first on PATH; it adds them to a copy of
+//    the relay's settings in the run folder and then becomes the real CLI with
+//    that copy. A task without these fields gets no shim.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { sessionPin, stripSessionArguments } from './supervisor-core.mjs';
+import { getArgValue, stripSessionArguments } from './supervisor-core.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
+import { watchConfigPath } from './supervisor-watch-config.mjs';
 import { groupHasLiveMembers } from './supervisor-worker/child-process.mjs';
 
-const SANDBOX_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'claude-sandbox.mjs');
+const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 
 // `retry` repeats an attempt that ended without doing its job. A finished or a
 // deliberately cancelled one is the `continue` path.
@@ -66,21 +67,16 @@ function worktreeProblem(workspace, recordedId) {
 
 // The session comes from the finished attempt's own result, never from the
 // workspace registry, which remembers whichever task ran there last.
-function finishedSession(task, state) {
+function finishedSession(state) {
   let sessionId = null;
-  if (!state.startedAt || state.cause === 'spawn_failed') {
-    // An attempt that never ran left its session as it was, so its pin still
-    // holds; a result on its path belongs to somebody else.
-    sessionId = sessionPin(task.args).id;
-  } else {
-    try {
-      const written = statSync(state.resultPath).mtimeMs >= Date.parse(state.startedAt);
-      if (written) sessionId = JSON.parse(readFileSync(state.resultPath, 'utf8'))?.sessionId ?? null;
-    } catch {
-      // A missing or malformed result proves no session.
-    }
+  try {
+    // An attempt that never ran owns no result; a file on its path is not its own.
+    const own = state.cause !== 'spawn_failed' && statSync(state.resultPath).mtimeMs >= Date.parse(state.startedAt);
+    if (own) sessionId = JSON.parse(readFileSync(state.resultPath, 'utf8'))?.sessionId;
+  } catch {
+    // A missing or malformed result proves no session.
   }
-  if (typeof sessionId !== 'string' || !/^[A-Za-z0-9][\w.-]*$/.test(sessionId)) {
+  if (typeof sessionId !== 'string' || !/^[A-Za-z0-9][\w.:-]*$/.test(sessionId)) {
     return { error: `the last attempt recorded no session id in ${state.resultPath}; use --new-session or retry` };
   }
   if (state.sessionId && state.sessionId !== sessionId) {
@@ -89,11 +85,12 @@ function finishedSession(task, state) {
   return { sessionId };
 }
 
-function withBrief(args, briefPath) {
+// Validation already proved the flag is there exactly once, in either form.
+function withFlagValue(args, value, ...flags) {
   const next = [...args];
-  const index = next.findIndex((arg) => arg === '--brief' || arg === '-b');
-  if (index !== -1) next[index + 1] = briefPath;
-  else next[next.findIndex((arg) => /^(--brief|-b)=/.test(arg))] = `--brief=${briefPath}`;
+  const index = next.findIndex((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+  if (flags.includes(next[index])) next[index + 1] = value;
+  else next[index] = `${flags[0]}=${value}`;
   return next;
 }
 
@@ -118,9 +115,9 @@ export function planClaudeAttempt({ task, state, states, request, briefPath }) {
     && !TERMINAL_STATUSES.has(other.status));
   if (user) return refuse(`worktree ${task.workspace} is in use by task ${user.id} (${user.status})`);
 
-  const args = stripSessionArguments(withBrief(task.args, briefPath)).filter((arg) => arg !== '--resume-last');
+  const args = stripSessionArguments(withFlagValue(task.args, briefPath, '--brief', '-b')).filter((arg) => arg !== '--resume-last');
   if (request.newSession) return { args };
-  const session = finishedSession(task, state);
+  const session = finishedSession(state);
   if (session.error) return refuse(session.error);
   return { args: [...args, '--session', session.sessionId] };
 }
@@ -129,37 +126,42 @@ export function planClaudeAttempt({ task, state, states, request, briefPath }) {
 // Sandbox additions
 // ---------------------------------------------------------------------------
 
-const HOME_CREDENTIALS = [
-  '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker', '.password-store', '.claude', '.codex', '.gemini', '.sanad',
-  '.config/gh', '.config/gcloud', '.config/opencode', '.local/share/keyrings', '.local/share/opencode',
-  'Library/Keychains', 'Library/Application Support',
-];
-
 const contains = (parent, child) => {
   const path = relative(parent, child);
   return path === '' || (path !== '..' && !path.startsWith('../') && !isAbsolute(path));
 };
 
+// The real path, also of a directory the relay has yet to create.
 const real = (path) => {
-  try { return realpathSync.native(path); } catch { return resolve(path); }
+  try { return realpathSync.native(path); } catch { return join(real(dirname(path)), basename(path)); }
 };
 
-function protectedPath(path) {
-  // HOME may be redirected, so the account's own home is protected as well.
-  const homes = [...new Set([homedir(), userInfo().homedir].map(real))];
-  const credentials = [
-    ...homes.flatMap((home) => HOME_CREDENTIALS.map((name) => real(join(home, name)))),
-    ...[process.env.CLAUDE_CONFIG_DIR, process.env.SANAD_HOME].filter(Boolean).map(real),
-    '/Library/Keychains',
-  ];
-  return homes.some((home) => contains(path, home))
-    || credentials.some((folder) => contains(path, folder) || contains(folder, path));
+// The directories the machine owner lets tasks open. Anything unclear refuses.
+function allowedRoots(file) {
+  const homes = [homedir(), userInfo().homedir].map(real);
+  return JSON.parse(readFileSync(file, 'utf8')).writeRoots.map((entry) => {
+    if (!isAbsolute(entry)) throw new Error(`writeRoots entry must be absolute: ${entry}`);
+    const root = realpathSync.native(entry);
+    if (homes.some((home) => contains(root, home))) throw new Error(`writeRoots entry opens a home directory: ${entry}`);
+    return root;
+  });
 }
 
-/** Canonical `sandboxWrite` paths, or the reason one of them is refused. */
-function sandboxWritePaths(value) {
+/**
+ * Canonical `sandboxWrite` paths, or the reason one of them is refused.
+ * `reserved` directories hold what decides the sandbox, so no path may reach them.
+ */
+function sandboxWritePaths(value, reserved) {
   if (!Array.isArray(value) || value.some((path) => typeof path !== 'string')) {
     return { error: 'sandboxWrite must be an array of absolute directories' };
+  }
+  if (!value.length) return { paths: [] };
+  const file = join(dirname(watchConfigPath()), 'claude-sandbox.json');
+  let roots;
+  try {
+    roots = allowedRoots(file);
+  } catch (error) {
+    return { error: `sandboxWrite needs the allowed directories in ${file}: ${error.message}` };
   }
   const paths = [];
   for (const path of value) {
@@ -168,9 +170,11 @@ function sandboxWritePaths(value) {
       return { error: `sandboxWrite path must be an existing directory: ${path}` };
     }
     const canonical = realpathSync.native(path);
-    if (protectedPath(canonical)) {
-      return { error: `sandboxWrite path must not open a home or credentials folder: ${path}` };
+    if (!roots.some((root) => contains(root, canonical))) {
+      return { error: `sandboxWrite path is not inside a writeRoots directory of ${file}: ${path}` };
     }
+    const overlap = reserved.map(real).find((folder) => contains(canonical, folder) || contains(folder, canonical));
+    if (overlap) return { error: `sandboxWrite path must not overlap ${overlap}: ${path}` };
     paths.push(canonical);
   }
   return { paths };
@@ -182,7 +186,7 @@ export function claudeSandboxFields(item) {
   if (sandboxWrite == null && sandboxLoopback == null) return { fields: {} };
   if (item.implementer !== 'claude') return { error: 'sandboxWrite and sandboxLoopback are only valid for claude tasks' };
   if (sandboxLoopback != null && typeof sandboxLoopback !== 'boolean') return { error: 'sandboxLoopback must be a boolean' };
-  const { paths, error } = sandboxWritePaths(sandboxWrite ?? []);
+  const { paths, error } = sandboxWritePaths(sandboxWrite ?? [], [getArgValue(item.args, item.id, '--out-dir'), SCRIPTS]);
   if (error) return { error };
   if (paths.length && item.args.includes('--read-only')) return { error: 'sandboxWrite cannot be combined with --read-only' };
   if ((paths.length || sandboxLoopback) && process.platform === 'win32') {
@@ -200,9 +204,18 @@ const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // `exec` keeps the pid the relay started, so its timeout and kill reach the real
 // CLI. The shim directory leaves PATH first, or it would start itself again.
-function shimScript(directory, policyPath) {
+function shimScript(directory, policyPath, settingsPath) {
   return `#!/bin/sh
-${[process.execPath, SANDBOX_SCRIPT, policyPath].map(shellQuote).join(' ')} "$@" </dev/null || exit 2
+${[process.execPath, join(SCRIPTS, 'claude-sandbox.mjs'), policyPath, settingsPath].map(shellQuote).join(' ')} "$@" </dev/null || exit 2
+settings=${shellQuote(settingsPath)}
+last=
+for arg do
+  shift
+  [ "$last" != --settings ] || arg=$settings
+  case "$arg" in --settings=*) arg="--settings=$settings" ;; esac
+  set -- "$@" "$arg"
+  last=$arg
+done
 shim=${shellQuote(directory)}
 rest=":$PATH:"
 while :; do
@@ -223,31 +236,29 @@ exec claude "$@"
 }
 
 /**
- * The environment one Claude attempt starts with. Throws when the attempt must
- * not start: its worktree was swapped while it waited, or a declared directory
- * is no longer the one that was accepted.
+ * The arguments and environment one Claude attempt starts with. Throws when the
+ * attempt must not start: its worktree was swapped while it waited, or a declared
+ * directory is no longer the one that was accepted.
  */
 export function prepareClaudeLaunch(task, state, runDir, env) {
   const worktree = worktreeProblem(task.workspace, state.worktreeId);
   if (worktree.error) throw new Error(worktree.error);
   state.worktreeId = worktree.id;
+  // The relay enters the tree checked above, not a link that may point elsewhere.
+  const args = withFlagValue(task.effectiveArgs || task.args, task.workspace, '--cd');
   const write = task.sandboxWrite ?? [];
-  if (!write.length && !task.sandboxLoopback) return env;
+  if (!write.length && !task.sandboxLoopback) return { args, env };
 
-  const checked = sandboxWritePaths(write);
+  const checked = sandboxWritePaths(write, [dirname(task.resultPath), runDir, SCRIPTS]);
   if (checked.error) throw new Error(checked.error);
+  const moved = write.find((path, index) => path !== checked.paths[index]);
+  if (moved) throw new Error(`sandboxWrite path changed since it was accepted: ${moved}`);
   const directory = join(runDir, 'claude-shim', task.id);
   mkdirSync(directory, { recursive: true });
-  const shimRoot = real(directory);
-  for (const [index, path] of checked.paths.entries()) {
-    if (path !== write[index]) throw new Error(`sandboxWrite path changed since it was accepted: ${write[index]}`);
-    // The shim runs outside the sandbox, so a sandboxed command must not reach it.
-    if (contains(path, shimRoot)) throw new Error(`sandboxWrite path must not contain the run directory: ${path}`);
-  }
   const policyPath = join(directory, 'policy.json');
   writeFileSync(policyPath, JSON.stringify({ write, loopback: task.sandboxLoopback === true }));
   const shim = join(directory, 'claude');
-  writeFileSync(shim, shimScript(directory, policyPath));
+  writeFileSync(shim, shimScript(directory, policyPath, join(directory, 'settings.json')));
   chmodSync(shim, 0o755);
-  return { ...env, PATH: `${directory}${delimiter}${env.PATH ?? ''}` };
+  return { args, env: { ...env, PATH: `${directory}${delimiter}${env.PATH ?? ''}` } };
 }
