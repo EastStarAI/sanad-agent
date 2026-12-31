@@ -55,6 +55,10 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
        super(const ReadAloudState());
 
   static const _headingPause = Duration(milliseconds: 400);
+
+  /// The output still holds sound when the last samples' time is up, and
+  /// closing it then drops that sound.
+  static const _drainTime = Duration(milliseconds: 200);
   static const _responseTimeout = Duration(seconds: 30);
 
   final ReadAloudClient _client;
@@ -72,7 +76,11 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   Timer? _sentenceEnd;
   Timer? _responseDeadline;
 
-  void setDevice(DeviceConfig? device, {required bool available}) {
+  Stream<void> get connectionChanges => _client.connectionChanges;
+
+  /// [capable] is the Agent's declaration; the button also needs a live route.
+  void setDevice(DeviceConfig? device, {required bool capable}) {
+    final available = capable && device != null && _client.isLive(device);
     if (device?.id != _device?.id || !available) stop();
     _device = device;
     if (available != state.available) emit(ReadAloudState(available: available));
@@ -178,6 +186,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
       return;
     }
     if (_sentences[_index].pauseAfter) end = end.add(_headingPause);
+    if (_index == _sentences.length - 1) end = end.add(_drainTime);
     _sentenceEnd = Timer(end.difference(now), () => _begin(_index + 1));
   }
 

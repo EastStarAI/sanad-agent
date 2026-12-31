@@ -11,11 +11,13 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_state.dar
 import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/features/read_aloud/data/read_aloud_player.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
+import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
+import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Owns reading aloud for the open conversation: another conversation, another
-/// device, or leaving the page stops it.
+/// device, leaving the page, or a voice call stops it.
 class ReadAloudScope extends StatefulWidget {
   const ReadAloudScope({
     super.key,
@@ -68,7 +70,7 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
   @override
   Widget build(BuildContext context) {
     final deviceId = widget.deviceId ?? '';
-    final available = context.select<DeviceCapabilitiesCubit, bool>(
+    final capable = context.select<DeviceCapabilitiesCubit, bool>(
       (cubit) => cubit.state.getForAgent(deviceId).supportsReadAloud,
     );
     final device = context.select<DeviceCubit, DeviceConfig?>((cubit) {
@@ -79,14 +81,31 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
       };
       return agents.where((agent) => agent.representsDeviceId(deviceId)).firstOrNull;
     });
-    _cubit.setDevice(device, available: available);
-    return BlocProvider.value(
-      value: _cubit,
-      child: BlocListener<ReadAloudCubit, ReadAloudState>(
-        listenWhen: (_, state) => state.error != null,
-        listener: _showError,
-        child: widget.child,
-      ),
+    // The call shares the one native output, so it and reading exclude each other.
+    final inCall = context.select<VoiceStreamCubit, bool>((cubit) => cubit.state.isSessionActive);
+    return StreamBuilder<void>(
+      stream: _cubit.connectionChanges,
+      builder: (_, _) {
+        _cubit.setDevice(device, capable: capable && !inCall);
+        return BlocProvider.value(
+          value: _cubit,
+          child: MultiBlocListener(
+            listeners: [
+              BlocListener<ReadAloudCubit, ReadAloudState>(
+                listenWhen: (_, state) => state.error != null,
+                listener: _showError,
+              ),
+              // Not left to the rebuild above: the output must be released
+              // before the call opens it.
+              BlocListener<VoiceStreamCubit, VoiceStreamState>(
+                listenWhen: (previous, state) => !previous.isSessionActive && state.isSessionActive,
+                listener: (_, _) => _cubit.stop(),
+              ),
+            ],
+            child: widget.child,
+          ),
+        );
+      },
     );
   }
 }

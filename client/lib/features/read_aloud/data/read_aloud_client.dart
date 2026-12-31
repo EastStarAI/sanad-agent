@@ -14,6 +14,12 @@ class ReadAloudClient {
   StreamSubscription<Map<String, dynamic>>? _events;
   StreamSubscription<void>? _changes;
 
+  /// Fires when any connection changes, so [isLive] is asked again.
+  Stream<void> get connectionChanges => _coordinator.changes;
+
+  /// The Agent is present and its route can carry a command now.
+  bool isLive(DeviceConfig device) => device.isOnline && _coordinator.isTransportReadyForAgent(device);
+
   /// Binds to [device]'s connection; false when it is not connected.
   /// [onLost] fires when that same connection ends, because the Agent then
   /// cancels everything asked over it.

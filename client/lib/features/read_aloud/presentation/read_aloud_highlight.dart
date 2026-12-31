@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -67,13 +68,18 @@ class RenderReadAloudHighlight extends RenderProxyBox {
   List<String> _blockTexts = const [];
   Color _color = const Color(0x00000000);
 
-  /// The painted place of each spoken-text character, per block. Kept until
-  /// the answer is laid out again.
+  /// The painted place of each spoken-text character, per block, and the
+  /// ranges of the current sentence. Both are kept while the paragraphs and
+  /// the width stay the same, so a paint does not walk the text again.
   List<List<_PaintedChar?>>? _places;
+  Map<RenderParagraph, TextRange>? _ranges;
+  List<Object> _alignedFor = const [];
+  bool _laidOut = true;
 
   void update(SpokenSentence? sentence, List<String> blockTexts, Color color) {
     if (identical(sentence, _sentence) && identical(blockTexts, _blockTexts) && color == _color) return;
     if (!identical(blockTexts, _blockTexts)) _places = null;
+    _ranges = null;
     _sentence = sentence;
     _blockTexts = blockTexts;
     _color = color;
@@ -83,7 +89,7 @@ class RenderReadAloudHighlight extends RenderProxyBox {
   @override
   void performLayout() {
     super.performLayout();
-    _places = null;
+    _laidOut = true;
   }
 
   @override
@@ -116,6 +122,20 @@ class RenderReadAloudHighlight extends RenderProxyBox {
   Map<RenderParagraph, TextRange> highlightRanges() {
     final sentence = _sentence;
     if (sentence == null) return const {};
+    if (_laidOut) {
+      _laidOut = false;
+      final layout = <Object>[size.width];
+      _paragraphs(child!, layout);
+      if (!listEquals(layout, _alignedFor)) {
+        _alignedFor = layout;
+        _places = null;
+        _ranges = null;
+      }
+    }
+    return _ranges ??= _rangesOf(sentence);
+  }
+
+  Map<RenderParagraph, TextRange> _rangesOf(SpokenSentence sentence) {
     final places = (_places ??= _align())[sentence.blockIndex];
     final ranges = <RenderParagraph, TextRange>{};
     for (var i = sentence.start; i < sentence.end; i++) {
@@ -128,6 +148,13 @@ class RenderReadAloudHighlight extends RenderProxyBox {
       );
     }
     return ranges.map((paragraph, range) => MapEntry(paragraph, _withPunctuation(paragraph, range)));
+  }
+
+  static void _paragraphs(RenderObject node, List<Object> out) {
+    if (node is RenderParagraph) {
+      out.addAll([node, node.text]);
+    }
+    node.visitChildren((child) => _paragraphs(child, out));
   }
 
   /// Takes in the marks attached to the sentence, such as its final stop.

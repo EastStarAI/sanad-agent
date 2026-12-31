@@ -457,7 +457,8 @@ When the connected device can read aloud, a finished answer shows a speaker
 icon beside Copy. Pressing it reads the answer sentence by sentence and
 highlights the present sentence. The icon then pauses, and resumes from the
 start of the paused sentence. Only one answer is read at a time, and changing
-the conversation or the device, or losing the connection, stops the reading.
+the conversation or the device, losing the connection, or starting a voice call
+stops the reading; the speaker is hidden while offline or during a call.
 Nothing is read without a press. Details: [Read Aloud](../technical/read_aloud.md).
 
 ## Questions and permissions

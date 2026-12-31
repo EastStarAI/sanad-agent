@@ -12,13 +12,16 @@ asks the Agent to speak them and plays the sound.
 ## Button and lifetime
 
 A final answer shows one icon beside Copy while the presented Agent declares
-the capability `read_aloud: true`; without it nothing is shown. The icon is a
+the capability `read_aloud: true`, is online with a ready route, and no voice
+call is active; otherwise nothing is shown. The icon is a
 speaker, a loading mark, pause, then resume, and the speaker again at the end.
 Pressing the loading mark pauses too. Nothing is read without a press.
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
-leaving the page, or losing the connection stops the sound. An error shows one
+leaving the page, losing the connection, or starting a voice call stops the
+sound. A call and reading share the one native output of `mp_audio_stream`, so
+they exclude each other. An error shows one
 short localized message and brings the speaker back. This includes an unavailable
 native audio library and 30 seconds without audio or a terminal event for the
 current sentence.
@@ -35,7 +38,10 @@ code}`, where the code is `not_installed`, `unsupported_language`, or `failed`.
 The next sentence is asked for when the present one starts to sound, never
 further ahead. Its sound waits in the Client until the present sentence ends;
 that moment comes from the number of samples, because the audio package reports
-no position. A heading is followed by a short pause. Pause silences the output
+no position. A heading is followed by a short pause, and after the last sentence
+the output stays open 200 ms so the sound still buffered in it is heard. The
+output is opened without the package's recovery threshold (100 ms by default),
+which would keep a shorter tail silent after an underrun. Pause silences the output
 at once and cancels both requests; resume asks for the same sentence again.
 
 ## Highlight
@@ -45,7 +51,8 @@ so a new sentence is one repaint: no Markdown is parsed, built, or laid out
 again, and the renderer is unchanged. It walks the painted paragraphs and the
 `spokenTextOfBlock` strings together, comparing letters and digits only, and
 looks past text that only one side has (list numbers, code labels, raw tags).
-The alignment is kept until the answer is laid out again.
+The alignment and the sentence's ranges are kept while the painted paragraphs
+and the width stay the same, so repainting does not walk the text again.
 
 ## Input: the blocks really drawn
 
