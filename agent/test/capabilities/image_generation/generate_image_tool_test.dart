@@ -83,6 +83,25 @@ class _FakeImageBinding implements ImageGenerationBinding {
   }
 }
 
+class _ProviderImageBinding extends _FakeImageBinding
+    implements ImageGenerationProviderInfo {
+  _ProviderImageBinding(
+    super._generate, {
+    required this.providerIdentity,
+    required this.providerName,
+    required this.isPaid,
+  });
+
+  @override
+  final String providerIdentity;
+  @override
+  final String providerName;
+  @override
+  String get providerPlace => 'cloud';
+  @override
+  final bool isPaid;
+}
+
 void main() {
   useIsolatedSanadTestHome();
 
@@ -297,6 +316,47 @@ void main() {
       ),
     );
     expect(stored, bytes);
+  });
+
+  test('permission card names the provider and the API key spend, scoped to it', () async {
+    Future<Map<String, dynamic>> ask(_ProviderImageBinding binding) async {
+      final tool = buildTool(binding);
+      final result = await tool.executeResult({'prompt': prompt}, context: context());
+      expect(result.isError, isFalse, reason: result.displayText);
+      return bridge.lastPermissionPayload!;
+    }
+
+    final apiKey = _ProviderImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return pngSuccess();
+      },
+      providerIdentity: 'openai:openai-inst-1',
+      providerName: 'My OpenAI',
+      isPaid: true,
+    );
+    final got = await ask(apiKey);
+    final apiKeyInput = got['tool_input'] as Map<String, dynamic>;
+    expect(apiKeyInput['provider'], 'My OpenAI');
+    expect(apiKeyInput['place'], 'cloud');
+    expect(apiKeyInput['note'], contains('paid'));
+    expect(apiKeyInput['note'], contains('API key'));
+    expect(got['approval_key'], 'generate_image::openai:openai-inst-1');
+
+    final chatGpt = _ProviderImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return pngSuccess();
+      },
+      providerIdentity: 'openai-codex:codex-inst-1',
+      providerName: 'My ChatGPT',
+      isPaid: false,
+    );
+    final chatGptGot = await ask(chatGpt);
+    final chatGptInput = chatGptGot['tool_input'] as Map<String, dynamic>;
+    expect(chatGptInput['provider'], 'My ChatGPT');
+    expect(chatGptInput['note'], 'One paid image.');
+    expect(chatGptGot['approval_key'], 'generate_image::openai-codex:codex-inst-1');
   });
 
   test('explicit quality and size pass through to the binding', () async {
