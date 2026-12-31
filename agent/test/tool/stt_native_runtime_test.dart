@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
@@ -45,6 +46,50 @@ void main() {
       'artifacts': {value.tag: entry},
     });
   }
+
+  test('run backs off for the same stale shim, but setup always retries', () async {
+    final target = SttNativeTarget.tryCurrent()!;
+    final checkout = nativeRoot;
+    final native = Directory('${checkout.path}/native');
+    final runtime = Directory('${native.path}/${target.nativeDirectory}');
+    writeFakeRuntime(directory: runtime, target: target);
+    final shim = File('${runtime.path}/${target.shimFileName}');
+    shim.writeAsBytesSync([
+      ...fakeLibraryBytes(target: target, fileName: target.shimFileName),
+      ...utf8.encode('sanad_whisper_load\x00sanad_whisper_free\x00'
+          'sanad_whisper_audio_ctx\x00sanad_whisper_run\x00'),
+    ]);
+    final oldHash = sha256OfFileSync(shim);
+    final source = Directory('${checkout.path}/source')..createSync();
+    final agent = (await Isolate.resolvePackageUri(
+      Uri.parse('package:sanad_agent/infrastructure/stt/stt_native_platform.dart'),
+    ))!.resolve('../../../');
+    Future<String> run({bool background = true}) async {
+      final result = await Process.run(Platform.resolvedExecutable, [
+        '--packages=${agent.resolve('.dart_tool/package_config.json').toFilePath()}',
+        agent.resolve('tool/ensure_native_stt.dart').toFilePath(),
+        '--whisper-src', source.path,
+        if (background) '--background',
+      ], workingDirectory: checkout.path, includeParentEnvironment: false,
+        environment: {'PATH': source.path},
+      );
+      final output = '${result.stdout}\n${result.stderr}';
+      expect(result.exitCode, 0, reason: output);
+      expect(output, contains('native_stt_result=stale_kept'));
+      expect(output, isNot(contains('native_stt_failure=')));
+      return output;
+    }
+
+    expect(await run(), contains('cmake is not installed'));
+    expect(sha256OfFileSync(shim), oldHash);
+    expect(await run(), isNot(contains('cmake is not installed')));
+    expect(await run(background: false), contains('cmake is not installed'));
+    final stamp = File('${native.path}/.stt-stale-kept');
+    stamp.setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 25)));
+    expect(await run(), contains('cmake is not installed'));
+    shim.writeAsStringSync('changed', mode: FileMode.append);
+    expect(await run(), contains('cmake is not installed'));
+  }, skip: Platform.isWindows ? 'Uses an isolated POSIX executable search path' : false);
 
   group('verify', () {
     test('an architecture-valid runtime with a matching entry verifies', () async {

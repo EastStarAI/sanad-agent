@@ -378,6 +378,18 @@ void main() {
       }
     });
 
+    test('setup retries stale shims and reports the batch-only result', () {
+      for (final wrapper in wrappers) {
+        final invocations = preparationLines(wrapper).where(
+          (line) => line.contains('dart run tool/ensure_native_stt.dart'),
+        );
+        expect(invocations, hasLength(1));
+        expect(invocations.single, isNot(contains('--background')));
+        expect(wrapper, contains('stale_kept'));
+        expect(wrapper, contains('works, live text needs a rebuild'));
+      }
+    });
+
     test('both refuse a second attempt on the same marker and window', () {
       // The tool claims the marker atomically before it stages anything; the
       // launcher checks the same marker before spawning. One marker, one window,

@@ -459,9 +459,11 @@ mutates anything, and exits non-zero on any hard failure.
   overwritten in place. `sanad-dev run` also checks the shim names before it
   skips detached preparation; a contract test keeps both lists aligned with
   `whispercpp_bindings.dart`. When no compiler, source, or pinned download can
-  restore it, the installer keeps the working old shim, says so in one line,
-  and batch dictation continues; a current shim is left untouched, so nothing
-  rebuilds on every start;
+  restore it, the installer keeps the batch-capable shim and reports
+  `native_stt_result=stale_kept` (dictation works, live text needs a rebuild).
+  `sanad-dev run` skips another repair for the same shim digest for 24 hours
+  after the failure (`agent/native/.stt-stale-kept`); `sanad-dev setup` always
+  retries stale shims. A current shim is left untouched;
 - on Linux, every library records an `$ORIGIN` search path and the loader
   resolves every shipped member when it is asked from another working directory
   (see [Relocatable runtime](#relocatable-runtime-every-member-carries-its-own-search-path));

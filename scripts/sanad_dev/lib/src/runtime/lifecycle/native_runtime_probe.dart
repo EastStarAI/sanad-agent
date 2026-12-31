@@ -446,7 +446,7 @@ Future<NativeSttPreparationRun> _startPreparationTool(
   await _resetBoundedLog(log);
   await _appendLog(log, '== ${_timestamp()} preparing ${request.tag}\n');
   final command =
-      '$nativeSttFvmCommand dart run $nativeSttToolPath '
+      '$nativeSttFvmCommand dart run $nativeSttToolPath --background '
       '>> $_nativeSttLogRelativePath 2>&1';
   await Process.start(
     Platform.isWindows ? 'cmd' : '/bin/sh',
@@ -502,6 +502,9 @@ Future<void> _reportPreparationOutcome(
       'Native dictation preparation is already running elsewhere; it reports to '
       '${nativeSttLogDisplayPath()} when it finishes.',
     );
+  } else if (outcome.result == 'stale_kept') {
+    summary = 'Native dictation works, live text needs a rebuild.';
+    stdout.writeln(summary);
   } else if (outcome.ready) {
     summary = 'native dictation runtime is ready (${request.tag})';
     stdout.writeln('✓ Native dictation runtime is ready.');

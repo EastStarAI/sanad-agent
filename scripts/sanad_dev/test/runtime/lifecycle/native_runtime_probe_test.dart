@@ -412,8 +412,10 @@ void main() {
       // Detached ownership is the whole point: an attached child either dies
       // with the launcher or holds it open for the length of a build. The shell
       // owns the log, so the output survives this process.
+      final args = Platform.isWindows ? '%*' : r'$*';
       final fvm = await fakeFvm(
-        body: 'echo native_stt_stage=ready\n'
+        body: 'echo $args\n'
+            'echo native_stt_stage=ready\n'
             'echo native_stt_result=ready\n',
       );
 
@@ -427,6 +429,7 @@ void main() {
       // The launcher reports that it started the attempt, not a verdict it
       // cannot observe.
       final log = await waitForLog(preparation.logPath, 'native_stt_result=');
+      expect(log, contains('dart run tool/ensure_native_stt.dart --background'));
       expect(log, contains('native_stt_result=ready'));
       expect(log, contains('attempt started detached'));
       expect(log, isNot(contains('✓ Native dictation runtime is ready')));
