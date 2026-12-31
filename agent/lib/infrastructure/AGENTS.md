@@ -19,4 +19,5 @@ This contract applies to `agent/lib/infrastructure/`.
 - Local and cloud channels carry equivalent audio/control semantics without embedding conversation ownership.
 - Preserve canonical run, model-step, tool-call, and event identities when voice activity produces conversation events.
 - Voice transport failure must not terminate text interfaces or the daemon event loop.
-- Detailed codec, sampling, and channel design belongs to `docs/technical/voice_streaming.md`.
+- Read-aloud (TTS) lives in `tts/`: one small `TtsEngine` boundary and the Egyptian worker that runs the GPL-3.0 helper as a separate process. The helper folder comes only from `tts.egyptian_helper_dir`, a missing folder is the typed `not_installed` state, the helper gets a minimal environment with no Agent secrets, and the worker stops it after the configured idle time and with the daemon.
+- Detailed codec, sampling, and channel design belongs to `docs/technical/voice_streaming.md`; the read-aloud helper protocol and licence border belong to `docs/technical/read_aloud.md`.
