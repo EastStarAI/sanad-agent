@@ -21,14 +21,19 @@ class ModelSelectionService {
   String recommendedDefault(String providerId) {
     final profile = ProviderRegistry.findByNameOrAlias(providerId);
     if (profile == null) return '';
+    // Round 2 (task 1301): a strict-eligibility template (Zen) is never
+    // recommended a free-tier model, and never borrows the generic model.
+    bool excluded(String candidate) =>
+        profile.strictChatEligibility &&
+        candidate.trim().toLowerCase().endsWith('-free');
     if (profile.envModelName != null) {
       final v = _env.get(profile.envModelName!);
-      if (v.trim().isNotEmpty) return v;
+      if (v.trim().isNotEmpty && !excluded(v)) return v;
     }
     final active = _env.get('ACTIVE_PROVIDER').trim().toLowerCase();
-    if (active.isEmpty || active == profile.name) {
+    if (profile.genericEnvFallback && (active.isEmpty || active == profile.name)) {
       final generic = _env.get('LLM_MODEL');
-      if (generic.trim().isNotEmpty) return generic;
+      if (generic.trim().isNotEmpty && !excluded(generic)) return generic;
     }
     if (profile.fallbackModels.isNotEmpty) return profile.fallbackModels.first;
     return '';

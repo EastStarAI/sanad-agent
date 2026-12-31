@@ -15,6 +15,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dar
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
@@ -54,6 +56,12 @@ class ProviderCommandHandler {
   final Config? _config;
   final AgentRuntimeService? _agentRuntime;
   final ProviderUsageService? _usageService;
+
+  /// Catalog wire evidence for strict-template (Zen) offers; null is cold.
+  final ModelWireEntryLookup? _modelWireLookup;
+
+  ModelWireEntryLookup? get _effectiveWireLookup =>
+      _modelWireLookup ?? _agentRuntime?.modelWireLookup;
 
   /// "Does this instance actually work?" owner shared by the Test action and
   /// setup verification (issue 339). Built from the handler's own collaborators
@@ -143,6 +151,7 @@ class ProviderCommandHandler {
         abilities: _abilities,
         abilityCommands: _abilityCommands,
         bridge: _bridge,
+        modelWireLookup: _effectiveWireLookup,
       );
 
   Future<Map<String, dynamic>> buildAbilitySetEnvelope(CanonicalEvent event) =>
@@ -176,7 +185,9 @@ class ProviderCommandHandler {
     AgentRuntimeService? agentRuntime,
     ProviderUsageService? usageService,
     ProviderInstanceVerifier? verifier,
-  }) : _catalog = catalog,
+    ModelWireEntryLookup? modelWireLookup,
+  }) : _modelWireLookup = modelWireLookup,
+       _catalog = catalog,
        _instanceService = instanceService,
        _credentialService = credentialService,
        _authSession = authSession,
@@ -498,7 +509,21 @@ class ProviderCommandHandler {
         instance.protocol,
         rawId,
       );
-      if (normalized == modelId && !ProviderAbility.mayOfferForChat(entry)) {
+      if (normalized != modelId) continue;
+      // Round 2: a strict template's rows are judged by the Zen rule.
+      final profile = ProviderRegistry.findByNameOrAlias(instance.templateId);
+      final offered =
+          profile != null && profile.strictChatEligibility
+          ? ProviderAbility.mayOfferZenForChat(
+              entry,
+              presetModelIds: profile.fallbackModels.toSet(),
+              hasWireEvidence: ProviderModelWire.wireEvidenceFor(
+                profile,
+                _effectiveWireLookup,
+              ),
+            )
+          : ProviderAbility.mayOfferForChat(entry);
+      if (!offered) {
         return true;
       }
     }

@@ -40,9 +40,7 @@ enum ProviderAbility {
 
   /// The declared catalog `type` of one model entry: the cached
   /// `model_metadata.type` when the entry carries metadata, else its own
-  /// `type`. Live OpenCode Go entries carry `chat`, `decision` or
-  /// `embedding`; live OpenCode Zen entries additionally carry `image`,
-  /// `video`, `speech`, `transcription` and `realtime` (task 1301).
+  /// `type`. Live OpenCode Go entries carry `chat`, `decision` or `embedding`.
   static String? catalogTypeOf(Map<String, dynamic> entry) {
     final metadata = entry['model_metadata'];
     final source = metadata is Map ? metadata : entry;
@@ -56,64 +54,25 @@ enum ProviderAbility {
 
   /// Classifies one account/catalog model entry (D5: the declaration, never a
   /// model name). A declared decision type is `decisions`; an entry with no
-  /// type stays chat; any other declared non-chat type (`embedding`,
-  /// `image`, `video`, `speech`, `transcription`, `realtime`, …) returns
-  /// null so it is never offered as chat. A chat entry that declares a wire
-  /// family Sanad has no adapter for (the OpenCode catalog shape:
-  /// `recommended_api` / `api` families outside chat-completions, responses
-  /// and messages) likewise returns null (task 1301). Data only: no
-  /// execution path is created here.
+  /// type stays chat; a non-chat type Sanad has no ability for (`embedding`)
+  /// returns null so it is never offered as chat. Data only: no execution path
+  /// is created here. This generic rule is main's for every provider;
+  /// OpenCode Zen's stricter offers live in [mayOfferZenForChat] (round 2).
   static ProviderAbility? classifyModelEntry(Map<String, dynamic> entry) {
     final type = catalogTypeOf(entry);
-    if (type != null) {
-      if (_decisionCatalogTypes.contains(type)) {
-        return ProviderAbility.decisions;
-      }
-      if (type != 'chat') return null;
-    }
-    if (!_declaresOfferedWire(entry)) return null;
+    if (type == null) return ProviderAbility.chat;
+    if (_decisionCatalogTypes.contains(type)) return ProviderAbility.decisions;
+    if (_nonChatCatalogTypes.contains(type)) return null;
     return ProviderAbility.chat;
   }
-
-  /// Whether [entry]'s declared wire family is one Sanad routes today:
-  /// chat-completions, responses or messages. Only the OpenCode catalog
-  /// shape (`recommended_api`, else the `api` family keys) declares a wire
-  /// here; an entry declaring none keeps the chat offer it had before.
-  static bool _declaresOfferedWire(Map<String, dynamic> entry) {
-    final source = _catalogSourceOf(entry);
-    final recommended = source['recommended_api'];
-    if (recommended is String && recommended.trim().isNotEmpty) {
-      return _offeredWireFamilies.contains(recommended.trim().toLowerCase());
-    }
-    final api = source['api'];
-    if (api is Map && api.isNotEmpty) {
-      return api.keys.any(
-        (family) =>
-            family is String &&
-            _offeredWireFamilies.contains(family.trim().toLowerCase()),
-      );
-    }
-    return true;
-  }
-
-  static Map<String, dynamic> _catalogSourceOf(Map<String, dynamic> entry) {
-    final metadata = entry['model_metadata'];
-    return metadata is Map ? Map<String, dynamic>.from(metadata) : entry;
-  }
-
-  static const Set<String> _offeredWireFamilies = {
-    'chat-completions',
-    'responses',
-    'messages',
-  };
 
   /// The one shared "may be offered for chat" rule every surface uses before
   /// it lists or recommends a chat model: `model.snapshot`, `sanad models`,
   /// CLI setup recommendation and list, and the REPL `/model list`.
   ///
   /// Only an entry declared `chat`, or one with no declared catalog type, may
-  /// be offered (and then only on a wire family Sanad routes); decision and
-  /// every other non-chat entry never are, and there is no in-use exemption. The rule never erases or refuses a saved route: a
+  /// be offered; decision and embedding entries never are, and there is no
+  /// in-use exemption. The rule never erases or refuses a saved route: a
   /// default, pinned conversation, schedule, helper or fallback that already
   /// names a non-chat model keeps resolving and running; it is only never
   /// offered as a new choice.
@@ -133,13 +92,98 @@ enum ProviderAbility {
     if (type != null && _decisionCatalogTypes.contains(type)) {
       return 'a decision model';
     }
-    if (type == 'embedding') {
+    if (type != null && _nonChatCatalogTypes.contains(type)) {
       return 'an embedding model';
     }
     return 'not a chat model';
   }
 
+  /// The one Zen-only chat eligibility rule (task 1301 round 2, review
+  /// 1305). Every surface offering an OpenCode Zen model applies this
+  /// instead of [mayOfferForChat]: the entry must declare type `chat` (or
+  /// be a built-in preset row, whose presets are chat-completions models by
+  /// construction), declare a wire family Sanad routes, and not be a
+  /// free-tier model — OpenCode documents that free-tier chat models are
+  /// closed to outside programs (HTTP 403 for other harnesses); in the
+  /// catalogs they are the ids carrying the `-free` suffix. Responses and
+  /// Messages families additionally require [hasWireEvidence] for that
+  /// model and family: the same models.dev catalog evidence dispatch
+  /// reads, so a cold catalog offers neither. A missing predicate is no
+  /// evidence. Data only; a saved Zen route is never refused by this rule.
+  static bool mayOfferZenForChat(
+    Object? raw, {
+    Set<String> presetModelIds = const {},
+    bool Function(String modelId, String wireFamily)? hasWireEvidence,
+  }) {
+    if (raw is! Map) return false;
+    final entry = Map<String, dynamic>.from(raw);
+    final source = _catalogSourceOf(entry);
+    final id = _zenEntryModelId(entry, source);
+    if (id == null || id.isEmpty) return false;
+    if (id.toLowerCase().endsWith('-free')) return false;
+    final families = _declaredWireFamilies(source);
+    final type = catalogTypeOf(entry);
+    if (type == null) {
+      final presets = {
+        for (final preset in presetModelIds) preset.trim().toLowerCase(),
+      };
+      return presets.contains(id.toLowerCase()) &&
+          (families.isEmpty || families.contains('chat-completions'));
+    }
+    if (type != 'chat') return false;
+    final wired = families.intersection(_offeredWireFamilies);
+    if (wired.isEmpty) return false;
+    if (wired.contains('chat-completions')) return true;
+    return wired.any(
+      (family) => hasWireEvidence?.call(id, family) ?? false,
+    );
+  }
+
+  static String? _zenEntryModelId(
+    Map<String, dynamic> entry,
+    Map<String, dynamic> source,
+  ) {
+    for (final candidate in [
+      entry['value'],
+      entry['id'],
+      source['id'],
+      entry['name'],
+    ]) {
+      if (candidate is String && candidate.trim().isNotEmpty) {
+        return candidate.trim();
+      }
+    }
+    return null;
+  }
+
+  static Set<String> _declaredWireFamilies(Map<String, dynamic> source) {
+    final recommended = source['recommended_api'];
+    if (recommended is String && recommended.trim().isNotEmpty) {
+      return {recommended.trim().toLowerCase()};
+    }
+    final api = source['api'];
+    if (api is Map && api.isNotEmpty) {
+      return {
+        for (final family in api.keys)
+          if (family is String) family.trim().toLowerCase(),
+      };
+    }
+    return const {};
+  }
+
+  static Map<String, dynamic> _catalogSourceOf(Map<String, dynamic> entry) {
+    final metadata = entry['model_metadata'];
+    return metadata is Map ? Map<String, dynamic>.from(metadata) : entry;
+  }
+
+  static const Set<String> _offeredWireFamilies = {
+    'chat-completions',
+    'responses',
+    'messages',
+  };
+
   static const Set<String> _decisionCatalogTypes = {'decision', 'decisions'};
+  static const Set<String> _nonChatCatalogTypes = {'embedding'};
 }
 
 /// Where a model runs (Plan 746 Terms).

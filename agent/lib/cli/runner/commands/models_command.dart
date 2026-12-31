@@ -12,6 +12,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 
 import '../../models/provider_selector.dart';
@@ -242,14 +243,24 @@ class ModelsCommand extends SanadCommand {
 
     final rawModels = cache?['models'];
     if (rawModels is List) {
+      // Round 2 (task 1301): a strict template (Zen) follows its own rule;
+      // this CLI surface has no catalog evidence, so Zen Responses/Messages
+      // models are not offered here. All others keep the shared main rule.
+      final profile = ProviderRegistry.findByNameOrAlias(instance.templateId);
+      bool offered(Object? raw) =>
+          profile != null && profile.strictChatEligibility
+          ? ProviderAbility.mayOfferZenForChat(
+              raw,
+              presetModelIds: profile.fallbackModels.toSet(),
+            )
+          : ProviderAbility.mayOfferForChat(raw);
       return _ProviderCatalog(
         instance: instance,
         models: [
           // Plan 746a: the one shared chat-choice rule decides what is offered;
           // a saved route is never erased or refused.
           for (final raw in rawModels)
-            if (ProviderAbility.mayOfferForChat(raw))
-              _ModelEntry.fromRaw(raw, instance, policy),
+            if (offered(raw)) _ModelEntry.fromRaw(raw, instance, policy),
         ],
         source: cache?['source']?.toString(),
         fetchedAt: cache?['fetched_at']?.toString(),

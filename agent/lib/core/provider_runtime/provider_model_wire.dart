@@ -84,6 +84,27 @@ class ProviderModelWire {
     );
   }
 
+  /// Evidence predicate for offer surfaces (task 1301 round 2): true when
+  /// [lookup]'s exact catalog entry for a model declares the non-chat wire
+  /// [wireFamily] (`responses` / `messages`) on [template] — the same
+  /// evidence [fromCatalog] dispatches on. A null lookup is no evidence.
+  static bool Function(String modelId, String wireFamily) wireEvidenceFor(
+    ProviderProfile template,
+    ModelWireEntryLookup? lookup,
+  ) {
+    const familyApiModes = {
+      'responses': 'codex_responses',
+      'messages': 'anthropic_messages',
+    };
+    return (modelId, wireFamily) {
+      if (lookup == null) return false;
+      final expected = familyApiModes[wireFamily];
+      if (expected == null) return false;
+      final wire = fromCatalog(template: template, entry: lookup(template.name, modelId));
+      return wire != null && wire.apiMode == expected;
+    };
+  }
+
   /// Resolves [modelId]'s wire on [instance] through [lookup].
   static ProviderModelWire? resolve(
     ProviderInstance instance,

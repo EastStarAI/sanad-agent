@@ -3,6 +3,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
@@ -23,6 +24,9 @@ class ProviderModelSnapshotCommandHandler {
   final ProviderAbilityCommandHandler abilityCommands;
   final SanadProtocolBridge bridge;
 
+  /// Catalog wire evidence for strict-template (Zen) offers; null is cold.
+  final ModelWireEntryLookup? modelWireLookup;
+
   ProviderModelSnapshotCommandHandler({
     required this.instances,
     required this.repository,
@@ -30,6 +34,7 @@ class ProviderModelSnapshotCommandHandler {
     required this.abilities,
     required this.abilityCommands,
     required this.bridge,
+    this.modelWireLookup,
   });
 
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
@@ -120,6 +125,7 @@ class ProviderModelSnapshotCommandHandler {
         cachedModels,
         templateId: instance.templateId,
         protocol: instance.protocol,
+        modelWireLookup: modelWireLookup,
       ),
       ...discovery.toMap(instance),
       'abilities': abilityCommands.statesOf(instance),

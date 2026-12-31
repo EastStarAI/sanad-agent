@@ -10,6 +10,7 @@ import 'provider_endpoint_resolver.dart';
 import 'provider_failure_status.dart';
 import 'provider_instance.dart';
 import 'provider_model_id.dart';
+import 'provider_model_wire.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
 
@@ -32,7 +33,10 @@ class ProviderInstanceService {
   final ProviderInstanceRepository _repo;
   final Uuid _uuid;
 
-  ProviderInstanceService(this._repo, {Uuid? uuid})
+  /// Catalog wire evidence for strict-template (Zen) default choices.
+  final ModelWireEntryLookup? modelWireLookup;
+
+  ProviderInstanceService(this._repo, {Uuid? uuid, this.modelWireLookup})
     : _uuid = uuid ?? const Uuid();
 
   // ── Name suggestion ───────────────────────────────────────────────────
@@ -372,7 +376,20 @@ class ProviderInstanceService {
         rawModelId: rawId,
       );
       if (normalizedEntryId != candidate) continue;
-      if (!ProviderAbility.mayOfferForChat(entry)) {
+      // Round 2: a strict template's rows are judged by the Zen rule.
+      final profile = ProviderRegistry.findByNameOrAlias(templateId);
+      final offered =
+          profile != null && profile.strictChatEligibility
+          ? ProviderAbility.mayOfferZenForChat(
+              entry,
+              presetModelIds: profile.fallbackModels.toSet(),
+              hasWireEvidence: ProviderModelWire.wireEvidenceFor(
+                profile,
+                modelWireLookup,
+              ),
+            )
+          : ProviderAbility.mayOfferForChat(entry);
+      if (!offered) {
         throw ProviderAbilityException(
           code: 'model_not_chat',
           message: 'Model "$candidate" is not a chat model.',

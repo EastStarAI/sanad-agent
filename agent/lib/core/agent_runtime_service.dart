@@ -137,6 +137,10 @@ class AgentRuntimeService {
        _abilityServiceOverride = abilityService;
   ProviderCredentialService? get credentialService => _credService;
 
+  /// Catalog entry lookup for offer surfaces (task 1301 round 2): the same
+  /// evidence dispatch reads in [resolveSignature].
+  ModelWireEntryLookup? get modelWireLookup => _modelsDevService?.modelEntrySync;
+
   /// Resolves the signature for a given provider instance (by UUID) and model.
   /// Fails closed with a clear error — no fallback to legacy env vars (Plan 29 §3.10).
   /// Resolves the route signature for [providerId]/[modelId].

@@ -141,7 +141,8 @@ class Config {
         return specKey;
       }
     }
-    return _readString('LLM_API_KEY');
+    // Round 2 (task 1301): Zen never borrows the generic key.
+    return profile.genericEnvFallback ? _readString('LLM_API_KEY') : '';
   }
 
   /// Resolves the base URL for a specific [profile], falling back to the
@@ -155,9 +156,12 @@ class Config {
         return specBaseUrl;
       }
     }
-    final envBaseUrl = _readString('LLM_BASE_URL');
-    if (envBaseUrl.trim().isNotEmpty) {
-      return envBaseUrl;
+    // Round 2 (task 1301): Zen never borrows the generic base.
+    if (profile.genericEnvFallback) {
+      final envBaseUrl = _readString('LLM_BASE_URL');
+      if (envBaseUrl.trim().isNotEmpty) {
+        return envBaseUrl;
+      }
     }
     if (profile.defaultBaseUrl != null) {
       return profile.defaultBaseUrl!;
@@ -188,6 +192,8 @@ class Config {
         return specKey;
       }
     }
+    // Round 2 (task 1301): an explicit Zen profile never falls back generic.
+    if (profile != null && !profile.genericEnvFallback) return '';
     return _readString('LLM_API_KEY');
   }
 
@@ -201,9 +207,12 @@ class Config {
         return specBaseUrl;
       }
     }
-    final envBaseUrl = _readString('LLM_BASE_URL');
-    if (envBaseUrl.trim().isNotEmpty) {
-      return envBaseUrl;
+    // Round 2 (task 1301): an explicit Zen profile never falls back generic.
+    if (profile == null || profile.genericEnvFallback) {
+      final envBaseUrl = _readString('LLM_BASE_URL');
+      if (envBaseUrl.trim().isNotEmpty) {
+        return envBaseUrl;
+      }
     }
     if (profile != null && profile.defaultBaseUrl != null) {
       return profile.defaultBaseUrl!;

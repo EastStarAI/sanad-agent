@@ -26,6 +26,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.d
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
+import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
@@ -190,10 +192,36 @@ class CliProviderServices {
 /// Decision and embedding entries are never recommended or listed, and a saved
 /// route is unaffected — it keeps running, it is just not offered as a new
 /// choice (Plan 746a).
+/// Offer context for one setup template (round 2): its profile and, when
+/// registered, the catalog lookup strict templates need as wire evidence.
+ProviderProfile? _offerProfile(String templateId) =>
+    ProviderRegistry.findByNameOrAlias(templateId);
+
+ModelWireEntryLookup? _offerLookup() => getIt.isRegistered<ModelsDevService>()
+    ? getIt<ModelsDevService>().modelEntrySync
+    : null;
+
+/// Whether [entry] may be offered for chat under [profile]'s rule.
+bool _offeredForChat(
+  Object? entry,
+  ProviderProfile? profile,
+  ModelWireEntryLookup? lookup,
+) => profile != null && profile.strictChatEligibility
+    ? ProviderAbility.mayOfferZenForChat(
+        entry,
+        presetModelIds: profile.fallbackModels.toSet(),
+        hasWireEvidence: ProviderModelWire.wireEvidenceFor(profile, lookup),
+      )
+    : ProviderAbility.mayOfferForChat(entry);
+
 @visibleForTesting
-List<String> chatChoiceModelIds(Iterable<ModelOption> models) => [
+List<String> chatChoiceModelIds(
+  Iterable<ModelOption> models, {
+  ProviderProfile? profile,
+  ModelWireEntryLookup? modelWireLookup,
+}) => [
   for (final model in models)
-    if (ProviderAbility.mayOfferForChat(model.toJson())) model.value,
+    if (_offeredForChat(model.toJson(), profile, modelWireLookup)) model.value,
 ];
 
 /// Preset model ids the wizard may recommend: a preset whose id is known to be
@@ -610,7 +638,11 @@ class CliProviderSetup {
         final cache = _s.instanceRepo.readModelCache(fresh.id, 'models');
         final chatChoices = cachedModels == null
             ? const <String>[]
-            : chatChoiceModelIds(cachedModels);
+            : chatChoiceModelIds(
+                cachedModels,
+                profile: _offerProfile(fresh.templateId),
+                modelWireLookup: _offerLookup(),
+              );
         if (cache != null && chatChoices.isNotEmpty) {
           print(
             '\nCached models for "${fresh.displayName}" '
@@ -654,11 +686,19 @@ class CliProviderSetup {
     List<String> candidateModels = const [];
     try {
       final live = await _s.modelCache.refresh(instance.id, manual: true);
-      candidateModels = chatChoiceModelIds(live);
+      candidateModels = chatChoiceModelIds(
+        live,
+        profile: _offerProfile(instance.templateId),
+        modelWireLookup: _offerLookup(),
+      );
     } catch (_) {
       final cached = _s.modelCache.snapshot(instance.id);
       if (cached != null && cached.isNotEmpty) {
-        candidateModels = chatChoiceModelIds(cached);
+        candidateModels = chatChoiceModelIds(
+          cached,
+          profile: _offerProfile(instance.templateId),
+          modelWireLookup: _offerLookup(),
+        );
       }
     }
     if (candidateModels.isEmpty) {
@@ -670,7 +710,12 @@ class CliProviderSetup {
       final raw = cache?['models'];
       if (raw is List) {
         for (final entry in raw) {
-          if (entry is! Map || ProviderAbility.mayOfferForChat(entry)) continue;
+          final offered = _offeredForChat(
+            entry,
+            _offerProfile(instance.templateId),
+            _offerLookup(),
+          );
+          if (entry is! Map || offered) continue;
           final id = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
               .toString();
           if (id.trim().isEmpty) continue;

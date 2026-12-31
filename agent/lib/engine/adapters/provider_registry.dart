@@ -99,19 +99,21 @@ class ProviderRegistry {
       aliases: ['opencode_zen', 'zen'],
       // First entry is the default model: a chat-completions model the
       // current Zen catalog lists, chosen because pay-per-use billing makes
-      // a low-cost flash model the safe default (task 1301).
-      fallbackModels: [
-        'deepseek-v4.1-flash',
-        'kimi-k3',
-        'minimax-m3',
-        'gpt-6-luna',
-        'claude-haiku-5-5',
-        'claude-sonnet-5-6',
-      ],
+      // a low-cost flash model the safe default (task 1301). Round 2:
+      // presets are chat-completions models only, so a cold catalog cannot
+      // offer a Responses/Messages model on the wrong wire; those models
+      // appear only with their models.dev catalog evidence.
+      fallbackModels: ['deepseek-v4.1-flash', 'kimi-k3', 'minimax-m3'],
       docsUrl: 'https://opencode.ai/auth',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
       abilities: [ProviderAbility.chat],
+      // Round 2 (review 1305): Zen has no legacy. It never uses the generic
+      // LLM_API_KEY/LLM_BASE_URL, is recognised from a stored address only
+      // by its own full base, and follows the strict Zen chat eligibility.
+      genericEnvFallback: false,
+      exactStoredBaseMatch: true,
+      strictChatEligibility: true,
     ),
     // codex
     ProviderProfile(

@@ -405,7 +405,13 @@ void setupDI() {
   );
   // Plan 29: instance CRUD + name suggestion + draft/ready lifecycle.
   getIt.registerLazySingleton<ProviderInstanceService>(
-    () => ProviderInstanceService(getIt<ProviderInstanceRepository>()),
+    () => ProviderInstanceService(
+      getIt<ProviderInstanceRepository>(),
+      // Round 2 (task 1301): catalog evidence for strict-template defaults.
+      modelWireLookup: getIt.isRegistered<ModelsDevService>()
+          ? getIt<ModelsDevService>().modelEntrySync
+          : null,
+    ),
   );
   getIt.registerLazySingleton<ProviderCredentialStore>(
     () => ProviderCredentialStore(),
@@ -452,6 +458,10 @@ void setupDI() {
     () => ModelOptionsService(
       getIt<EnvFileService>(),
       getIt<ProviderCredentialResolver>(),
+      // Round 2 (task 1301): catalog evidence for strict-template offers.
+      modelWireLookup: getIt.isRegistered<ModelsDevService>()
+          ? getIt<ModelsDevService>().modelEntrySync
+          : null,
     ),
   );
   getIt.registerLazySingleton<ModelSelectionService>(

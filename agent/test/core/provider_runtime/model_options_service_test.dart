@@ -181,6 +181,107 @@ ANTHROPIC_API_KEY=sk-anthropic-test
       expect(fake.closed, isTrue);
     },
   );
+
+  // Task 1301 round 2 (review 1305): Zen never borrows the generic env
+  // credential or address, in either direction, and its live list follows
+  // the Zen eligibility rule. Intercepted requests assert what was sent.
+  group('OpenCode Zen env isolation and live eligibility', () {
+    List<http.BaseRequest> captured = [];
+
+    ModelOptionsService zenService(EnvFileService env) {
+      captured = [];
+      final credStore = ProviderCredentialStore(
+        storePath: '${tempSanadHome.path}/provider_auth.json',
+      );
+      return ModelOptionsService(
+        env,
+        ProviderCredentialResolver(env, credStore),
+        clientFactory: () => _MockClient((request) async {
+          captured.add(request);
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 'deepseek-v4.1-flash',
+                  'type': 'chat',
+                  'recommended_api': 'chat-completions',
+                },
+                {
+                  'id': 'gpt-6-luna',
+                  'type': 'chat',
+                  'recommended_api': 'responses',
+                },
+                {
+                  'id': 'deepseek-v4.1-flash-free',
+                  'type': 'chat',
+                  'recommended_api': 'chat-completions',
+                },
+                {
+                  'id': 'some-image-model',
+                  'type': 'image',
+                  'recommended_api': 'images',
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+    }
+
+    test('Go-only env: no Go key is sent to the Zen endpoint', () async {
+      final env = envWith('''
+ACTIVE_PROVIDER=opencode-go
+OPENCODE_GO_API_KEY=go-secret
+LLM_API_KEY=go-secret
+LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
+''');
+      final result = await zenService(env).optionsFor(
+        'opencode-zen',
+        fetchLive: true,
+      );
+
+      expect(captured, hasLength(1));
+      expect(
+        captured.single.url.toString(),
+        'https://opencode.ai/inference/openai/v1/models',
+      );
+      expect(captured.single.headers['Authorization'], isNot(contains('go-secret')));
+      expect(result.authenticated, isFalse);
+      // Cold catalog (no wire evidence service here): chat-completions only.
+      expect(result.models, ['deepseek-v4.1-flash']);
+    });
+
+    test('Zen key with stale Go generic base: request stays on Zen base', () async {
+      final env = envWith('''
+ACTIVE_PROVIDER=opencode-go
+LLM_API_KEY=go-secret
+LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
+OPENCODE_API_KEY=zen-secret
+''');
+      await zenService(env).optionsFor('opencode-zen', fetchLive: true);
+
+      expect(captured, hasLength(1));
+      expect(
+        captured.single.url.toString(),
+        'https://opencode.ai/inference/openai/v1/models',
+      );
+      expect(captured.single.headers['Authorization'], 'Bearer zen-secret');
+    });
+
+    test('presets are chat-completions only when live fetch is off', () async {
+      final env = envWith('OPENCODE_API_KEY=zen-secret\n');
+      final result = await zenService(env).optionsFor(
+        'opencode-zen',
+        fetchLive: false,
+      );
+      expect(result.models, [
+        'deepseek-v4.1-flash',
+        'kimi-k3',
+        'minimax-m3',
+      ]);
+    });
+  });
 }
 
 class _MockClient extends http.BaseClient {

@@ -214,7 +214,11 @@ class ProviderStateService {
     final hasBaseUrl =
         profile.envBaseUrlName != null &&
         _env.get(profile.envBaseUrlName!).trim().isNotEmpty;
-    final hasGenericKey = _env.get('LLM_API_KEY').trim().isNotEmpty;
+    // Round 2 (task 1301): the generic key never configures a template
+    // without generic env fallback (Zen).
+    final hasGenericKey =
+        profile.genericEnvFallback &&
+        _env.get('LLM_API_KEY').trim().isNotEmpty;
     final isLocal =
         profile.name == 'ollama' ||
         profile.name == 'lm-studio' ||

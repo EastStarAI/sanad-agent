@@ -135,7 +135,9 @@ class ProviderCredentialResolver {
     if (profile.envApiKeyName != null) {
       key = _env.get(profile.envApiKeyName!);
     }
-    if (key.trim().isEmpty) {
+    // Round 2 (task 1301): a template without generic env fallback (Zen)
+    // never borrows the shared generic key — it may belong to Go.
+    if (key.trim().isEmpty && profile.genericEnvFallback) {
       key = _env.get('LLM_API_KEY');
     }
     if (key.trim().isEmpty &&

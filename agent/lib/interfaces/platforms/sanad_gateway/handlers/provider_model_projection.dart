@@ -1,6 +1,8 @@
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
 /// Wire projection of cached provider models onto the `model.snapshot_result`
 /// contract.
@@ -15,16 +17,32 @@ class ProviderModelProjection {
   /// Maps [cachedModels] onto the snapshot contract, normalizing each model id
   /// for [templateId] and [protocol] and dropping the internal metadata field.
   ///
-  /// Only entries the one shared rule (`ProviderAbility.mayOfferForChat`)
-  /// allows are offered as chat choices; a saved route is never erased from
-  /// the cache or refused, it is only never offered again (Plan 746a).
+  /// Only entries the shared rule allows are offered as chat choices; a
+  /// saved route is never erased from the cache or refused, it is only
+  /// never offered again (Plan 746a). A strict-eligibility template (Zen,
+  /// round 2) instead applies `ProviderAbility.mayOfferZenForChat` with
+  /// [modelWireLookup] as its wire evidence; every other template keeps
+  /// the shared main rule exactly.
   static List<dynamic> normalizeCachedModels(
     List<dynamic> cachedModels, {
     required String templateId,
     required String protocol,
+    ModelWireEntryLookup? modelWireLookup,
   }) {
+    final profile = ProviderRegistry.findByNameOrAlias(templateId);
+    final strict = profile != null && profile.strictChatEligibility;
+    bool offered(Object? entry) => strict
+        ? ProviderAbility.mayOfferZenForChat(
+            entry,
+            presetModelIds: profile.fallbackModels.toSet(),
+            hasWireEvidence: ProviderModelWire.wireEvidenceFor(
+              profile,
+              modelWireLookup,
+            ),
+          )
+        : ProviderAbility.mayOfferForChat(entry);
     return cachedModels
-        .where(ProviderAbility.mayOfferForChat)
+        .where(offered)
         .map((entry) {
           if (entry is! Map) {
             return entry;

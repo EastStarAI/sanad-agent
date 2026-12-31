@@ -557,7 +557,18 @@ Shortcuts:
           for (final m in cache['models'] as List) {
             // Plan 746a: the one shared chat-choice rule; decision and
             // embedding entries are never offered as new chat choices.
-            if (!ProviderAbility.mayOfferForChat(m)) continue;
+            // Round 2 (task 1301): a strict template (Zen) follows its own
+            // rule; without catalog evidence here its Responses/Messages
+            // models are not offered in this list.
+            final profile = ProviderRegistry.findByNameOrAlias(inst.templateId);
+            final offered =
+                profile != null && profile.strictChatEligibility
+                ? ProviderAbility.mayOfferZenForChat(
+                    m,
+                    presetModelIds: profile.fallbackModels.toSet(),
+                  )
+                : ProviderAbility.mayOfferForChat(m);
+            if (!offered) continue;
             final raw = (m is Map ? (m['value'] ?? m['id'] ?? m['name']) : m)
                 .toString();
             final val = _normalize(inst, raw);

@@ -69,10 +69,9 @@ void main() {
 
     test('live catalog types decide the chat list: chat, decision, embedding', () {
       // The live OpenCode Go catalog carries type "chat", "decision" or
-      // "embedding" on each entry; the live OpenCode Zen catalog additionally
-      // carries "image", "video", "speech", "transcription" and "realtime"
-      // (saved catalog, task 1301). Only "chat" is offered for chat; an entry
-      // without a type stays chat.
+      // "embedding" on each entry; an entry without a type stays chat.
+      // Round 2 (task 1301): this generic rule is main's again for every
+      // provider; Zen's stricter rule is scoped to Zen (opencode_zen_test).
       expect(
         ProviderAbility.classifyModelEntry(const {'id': 'm', 'type': 'chat'}),
         ProviderAbility.chat,
@@ -104,43 +103,26 @@ void main() {
         }),
         isNull,
       );
-      // Task 1301: Zen non-chat types never enter the chat list.
-      for (final type in [
-        'image',
-        'video',
-        'speech',
-        'transcription',
-        'realtime',
-      ]) {
-        expect(
-          ProviderAbility.classifyModelEntry({'id': 'm', 'type': type}),
-          isNull,
-          reason: type,
-        );
-      }
-      // Task 1301: a chat model on a wire Sanad has no adapter for
-      // (generate-content / interactions) is not offered; the three wired
-      // families are.
+      // Round-2 regressions (review 1305): other providers keep main's rule.
+      // Go's gemini chat row declares an interactions wire yet stays offered
+      // (Console translates Go text models); Anthropic's official list uses
+      // type "model" as an object label on chat rows, so it stays chat too.
       expect(
         ProviderAbility.classifyModelEntry(const {
-          'id': 'm',
+          'id': 'gemini-4-argon',
           'type': 'chat',
           'recommended_api': 'interactions',
           'api': {'generate-content': {}, 'interactions': {}},
         }),
-        isNull,
+        ProviderAbility.chat,
       );
-      for (final api in ['chat-completions', 'responses', 'messages']) {
-        expect(
-          ProviderAbility.classifyModelEntry({
-            'id': 'm',
-            'type': 'chat',
-            'recommended_api': api,
-          }),
-          ProviderAbility.chat,
-          reason: api,
-        );
-      }
+      expect(
+        ProviderAbility.classifyModelEntry(const {
+          'id': 'claude-sonnet-5-6',
+          'type': 'model',
+        }),
+        ProviderAbility.chat,
+      );
     });
 
     test('one shared rule says what may be offered for chat', () {
@@ -155,20 +137,20 @@ void main() {
         isFalse,
       );
       expect(offered(const {'value': 'e', 'type': 'embedding'}), isFalse);
-      // Task 1301: Zen image/video/speech/transcription/realtime catalog
-      // entries and unwired chat entries are never offered for chat.
-      for (final type in ['image', 'video', 'speech', 'transcription', 'realtime']) {
-        expect(offered({'value': 'x', 'type': type}), isFalse, reason: type);
-      }
+      // Round-2 regressions (review 1305): Go's gemini row and Anthropic's
+      // type "model" chat row are offered exactly as on main.
       expect(
         offered(const {
-          'value': 'x',
-          'model_metadata': {
-            'type': 'chat',
-            'recommended_api': 'interactions',
-          },
+          'value': 'gemini-4-argon',
+          'type': 'chat',
+          'recommended_api': 'interactions',
+          'api': {'generate-content': {}, 'interactions': {}},
         }),
-        isFalse,
+        isTrue,
+      );
+      expect(
+        offered(const {'value': 'claude-sonnet-5-6', 'type': 'model'}),
+        isTrue,
       );
       // The rule has no in-use exemption: a saved route is not offered again.
       expect(

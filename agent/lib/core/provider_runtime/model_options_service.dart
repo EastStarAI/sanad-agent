@@ -4,7 +4,9 @@ import 'package:logging/logging.dart';
 
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_resolver.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
 import 'package:sanad_agent/engine/adapters/codex_models_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
@@ -20,11 +22,16 @@ class ModelOptionsService {
   final http.Client Function() _clientFactory;
   final CodexModelsService _codexModelsService;
 
+  /// Catalog wire evidence for strict-eligibility offers (round 2); null
+  /// offers only chat-completions models for such templates.
+  final ModelWireEntryLookup? modelWireLookup;
+
   ModelOptionsService(
     this._env,
     this._resolver, {
     http.Client Function()? clientFactory,
     CodexModelsService? codexModelsService,
+    this.modelWireLookup,
   }) : _clientFactory = clientFactory ?? http.Client.new,
        _codexModelsService = codexModelsService ?? CodexModelsService();
 
@@ -170,7 +177,27 @@ class ModelOptionsService {
         final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
         final data = decoded['data'] as List?;
         if (data != null) {
-          final fetched = data.map((m) => (m as Map)['id'] as String).toList();
+          // Round 2: metadata is applied before ids are taken, so a strict
+          // template (Zen) never offers non-chat, unwired, free-tier or
+          // evidence-free Responses/Messages rows from its live list.
+          final entries = data.whereType<Map>().map(
+            (m) => Map<String, dynamic>.from(m),
+          );
+          final kept = profile.strictChatEligibility
+              ? entries.where(
+                  (m) => ProviderAbility.mayOfferZenForChat(
+                    m,
+                    presetModelIds: profile.fallbackModels.toSet(),
+                    hasWireEvidence: ProviderModelWire.wireEvidenceFor(
+                      profile,
+                      modelWireLookup,
+                    ),
+                  ),
+                )
+              : entries;
+          final fetched = kept
+              .map((m) => m['id'] as String)
+              .toList();
           fetched.sort();
           return fetched;
         }
@@ -206,8 +233,11 @@ class ModelOptionsService {
       final v = _env.get(profile.envBaseUrlName!);
       if (v.trim().isNotEmpty) return v;
     }
-    final generic = _env.get('LLM_BASE_URL');
-    if (generic.trim().isNotEmpty) return generic;
+    // Round 2 (task 1301): Zen never fetches from the generic base.
+    if (profile.genericEnvFallback) {
+      final generic = _env.get('LLM_BASE_URL');
+      if (generic.trim().isNotEmpty) return generic;
+    }
     return profile.defaultBaseUrl ?? '';
   }
 }
