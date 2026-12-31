@@ -104,7 +104,7 @@ All events are formatted in JSON and routed via FastAPI's Socket.IO manager.
       }
     }
     ```
-  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, `schedule.runs`, `read_aloud.speak`, and `read_aloud.cancel`. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
+  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local route also supports `read_aloud.speak` and `read_aloud.cancel`. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
   - Every routed command has a canonical `request_id`. The gateway records a
     short-lived private route from that identifier to the originating app
     socket before dispatching the command. It does not broadcast a generic
@@ -343,10 +343,17 @@ requires transport-derived device-owner authority, and a Client-created schedule
 
 
 #### B.7. Read Aloud Commands (Task 1348)
-The Agent turns text into sound and sends the sound to the Client that asked, over the ordinary
-command and event path of both transports. Nothing is stored in the conversation and no text is logged.
+Read Aloud is released only for Clients connected directly to the local Agent. The Agent sends sound
+only to the requesting Client. Nothing is stored in the conversation and no text is logged.
 Agent-side ownership: see [Read-Aloud](read_aloud.md).
 `capabilities.read_aloud` is a boolean and is true only when the Agent detects the installed voice helper.
+
+The hosted path is not released: the Gateway drops the capability, so hosted Clients do not show the
+button or send these commands. The “read aloud from the phone” card must:
+
+- Preserve the `read_aloud` capability through Gateway registration and forwarding.
+- Preserve hosted `speak`/`cancel` arrival order.
+- Cancel only the originating Client’s work when its hosted connection disconnects.
 
 - **Command: `read_aloud.speak`** (Client → Agent)
   - Speaks one sentence: `{"request_id": "uuid", "text": "...", "voice": "male"|"female"}`. `text` has
@@ -366,8 +373,8 @@ Agent-side ownership: see [Read-Aloud](read_aloud.md).
   - `read_aloud.error` — `{"request_id", "code"}` with `not_installed` (this Agent has no voice engine),
     `unsupported_language` (the voice found nothing it can read) or `failed` (everything else, including
     a text that is empty or too long and an unknown voice). Sound may have been sent before an error.
-- Every event has `delivery.scope = origin`, so another Client never receives it. A Client that
-  disconnects cancels its own requests.
+- Every event has `delivery.scope = origin`, so another Client never receives it. Disconnecting
+  cancels that local socket’s requests without sending a terminal event to the closed socket.
 - An older Agent ignores the commands and sends no answer.
 
 

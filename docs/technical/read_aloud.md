@@ -89,9 +89,9 @@ produces them.
 The Agent can turn a sentence into sound with the Egyptian voice (two voices,
 Egyptian Arabic with English words mixed in). The voice lives in a separate
 GPL-3.0 helper program; the Agent starts it as a child process and talks to it
-over stdin/stdout JSON lines. A Client asks for sound with the `read_aloud.*`
-gateway commands. No download or model catalog row exists yet — those are later
-cards.
+over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
+directly to the local Agent, using the `read_aloud.*` commands. No download or
+model catalog row exists yet — those are later cards.
 
 ### Layout
 
@@ -150,28 +150,30 @@ cards.
   It speaks one sentence at a time, cuts the sound into events, sends the single
   end, and maps engine codes to the three wire codes.
 - `agent/lib/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart`
-  — `ReadAloudCommandHandler`: reads the two commands for both transports and
-  answers their sender. `agent/lib/core/di_read_aloud.dart` composes both.
+  — `ReadAloudCommandHandler`: reads the two commands and answers their sender.
+  `agent/lib/core/di_read_aloud.dart` wires the handler to the session owner.
 
 ### Gateway wire
 
 The commands, events and limits a Client sees are in
-[Communication Protocols](communication_protocols.md) §B.7. This is how the
-Agent keeps them:
+[Communication Protocols](communication_protocols.md) §B.7. The hosted path is
+not released: the Gateway drops `read_aloud`, so hosted Clients do not show the
+button or send these commands. The “read aloud from the phone” card must:
+
+- Preserve the `read_aloud` capability through Gateway registration and forwarding.
+- Preserve hosted `speak`/`cancel` arrival order.
+- Cancel only the originating Client’s work when its hosted connection disconnects.
+
+On the released local path:
 
 - **Pieces.** The helper sends 4096-byte chunks. Chunks that arrive together
   travel in one event of at most `kReadAloudMaxPcmBytes` (48 KiB of PCM, which is
-  64 KiB of base64), so the relay carries about one event for each second of
-  sound. Sound never waits longer than one event-loop turn for company.
-- **Who asked.** A local Client is its socket. A hosted Client is the
-  `client_instance_id` the Gateway wrote into `origin_client`. A cancel works
-  only for the Client that sent the request.
-- **Who left.** A closed local socket cancels that socket's requests, and a lost
-  relay cancels all hosted ones, both without an answer. The Gateway does not
-  announce one hosted Client's disconnect: the Agent reads it from
-  `cloud_delivery_interest`, when a new set no longer names an instance that the
-  previous set named. Such a Client may still be connected, so its requests get
-  their `read_aloud.done` with `cancelled: true`.
+  64 KiB of base64). Sound never waits longer than one event-loop turn for other
+  chunks.
+- **Who asked.** A local Client is identified by its socket. Only that socket
+  receives the audio and can cancel the request.
+- **Who left.** A closed local socket cancels its own requests. No terminal
+  event is sent to the closed socket.
 - **Codes.** Engine `not_installed` stays `not_installed`;
   `nothing_to_pronounce` and `unsupported_language` become
   `unsupported_language`; every other failure, a text that is empty or longer
