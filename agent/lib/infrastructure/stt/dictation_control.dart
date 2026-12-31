@@ -66,6 +66,9 @@ abstract class DictationControlHost {
   /// Returns to the internal transcription model.
   Future<void> selectInternalTranscriptionSource();
 
+  /// Deletes one installed catalog model; refuses the model in use.
+  Future<void> deleteModel(String modelId);
+
   bool prepareNativeRuntime();
 }
 
@@ -181,6 +184,24 @@ class DictationControl {
           // every attached channel: a second device must see the source
           // change before its next press, never learn of it from a refusal.
           _broadcast('stt_status', _service.statusPayload());
+        case DictationCommand.deleteModel:
+          final modelId = message.modelId;
+          if (modelId == null) {
+            emit('dictation_error', {
+              'code': 'invalid_request',
+              'message': 'deleteModel needs model_id',
+            });
+            return;
+          }
+          if (installingModelId == modelId) {
+            emit('dictation_error', {
+              'code': 'install_in_progress',
+              'message': 'model "$modelId" is installing',
+            });
+            return;
+          }
+          await _service.deleteModel(modelId);
+          emit('stt_status', _service.statusPayload());
         case DictationCommand.prepareRuntime:
           final started = _service.prepareNativeRuntime();
           emit('stt_status', _service.statusPayload());

@@ -25,6 +25,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 
 import '../sanad_protocol_bridge.dart';
 import 'provider_ability_command_handler.dart';
+import 'provider_default_command_handler.dart';
 import 'provider_instances_list_command.dart';
 import 'provider_model_projection.dart';
 import 'provider_model_snapshot_command_handler.dart';
@@ -79,6 +80,15 @@ class ProviderCommandHandler {
         bridge: _bridge,
         projectInstanceWithoutCredential: (instance) =>
             _projectInstance(instance, withCredential: false),
+        invalidateRuntimeCache: _invalidateRuntimeCache,
+      );
+
+  late final ProviderDefaultCommandHandler _defaultCommands =
+      ProviderDefaultCommandHandler(
+        instances: _instanceService,
+        repository: _repository,
+        abilities: _abilities,
+        bridge: _bridge,
         invalidateRuntimeCache: _invalidateRuntimeCache,
       );
 
@@ -333,39 +343,7 @@ class ProviderCommandHandler {
 
   Future<Map<String, dynamic>> buildInstanceSetDefaultEnvelope(
     CanonicalEvent event,
-  ) async {
-    final requestId = event.payload['request_id'] as String?;
-    final instanceId = event.payload['provider_instance_id'] as String? ?? '';
-
-    if (!_abilities.chatEnabled(instanceId)) {
-      return _bridge.buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: CanonicalEventTypes.providerInstanceDefaultChanged,
-          payload: {
-            'request_id': requestId,
-            'provider_instance_id': instanceId,
-            'is_default': false,
-            'error': 'Chat is turned off for this instance.',
-            'error_code': 'chat_disabled',
-          },
-        ),
-      );
-    }
-    _instanceService.setDefault(instanceId);
-
-    _invalidateRuntimeCache();
-
-    return _bridge.buildAgentEventEnvelope(
-      CanonicalEvent(
-        type: CanonicalEventTypes.providerInstanceDefaultChanged,
-        payload: {
-          'request_id': requestId,
-          'provider_instance_id': instanceId,
-          'is_default': true,
-        },
-      ),
-    );
-  }
+  ) => _defaultCommands.buildSetDefaultEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceTestEnvelope(
     CanonicalEvent event,

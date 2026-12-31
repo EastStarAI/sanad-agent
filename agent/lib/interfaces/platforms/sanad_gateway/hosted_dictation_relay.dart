@@ -72,6 +72,7 @@ class HostedDictationRelay {
     'cancelInstall',
     'select',
     'selectTranscriptionSource',
+    'deleteModel',
     'prepareRuntime',
   };
 
@@ -222,6 +223,7 @@ class HostedDictationRelay {
       'cancelInstall' => DictationCommand.cancelInstall,
       'select' => DictationCommand.select,
       'selectTranscriptionSource' => DictationCommand.selectTranscriptionSource,
+      'deleteModel' => DictationCommand.deleteModel,
       _ => DictationCommand.prepareRuntime,
     };
     final source = payload['source'];

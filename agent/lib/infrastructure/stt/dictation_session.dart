@@ -32,7 +32,10 @@ enum DictationCommand {
 
   /// Chooses the transcription source (`source` + `provider_id`): the cloud
   /// provider named, or `internal` for the built-in model.
-  selectTranscriptionSource;
+  selectTranscriptionSource,
+
+  /// Deletes one installed catalog model that the device is not using.
+  deleteModel;
 
   static DictationCommand? parse(String? name) {
     for (final command in DictationCommand.values) {

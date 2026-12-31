@@ -200,6 +200,7 @@ class DictationConnection {
       case DictationCommand.cancelInstall:
       case DictationCommand.select:
       case DictationCommand.selectTranscriptionSource:
+      case DictationCommand.deleteModel:
       case DictationCommand.prepareRuntime:
         await service.control.handle(
           message,
