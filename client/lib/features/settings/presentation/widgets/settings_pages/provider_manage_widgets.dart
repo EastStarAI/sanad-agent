@@ -229,10 +229,11 @@ class ManageConnectionCard extends StatelessWidget {
                       Text(
                         statusTitle,
                         key: ProviderManageKeys.status,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w500,
                           height: 1.5,
+                          color: signInEnded ? manageErrorColor(context) : null,
                         ),
                       ),
                       if (statusDetail.isNotEmpty)

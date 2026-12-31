@@ -362,13 +362,23 @@ void main() {
       final result = await handler.handle('/model list');
       expect(result.handled, isTrue);
       final out = stdoutBuf.toString();
-      // Task 1209: the list rows are registry-derived (each profile's first
-      // fallback model), so the expectation reads the same registry instead
-      // of a second hard-coded model list.
-      final anthropic = ProviderRegistry.profiles.singleWhere(
-        (profile) => profile.name == 'anthropic',
-      );
-      expect(out, contains(anthropic.fallbackModels.first));
+      // Keep the four provider rows covered while letting registry defaults change.
+      for (final name in ['anthropic', 'openai', 'gemini', 'ollama']) {
+        final profile = ProviderRegistry.profiles.singleWhere(
+          (p) => p.name == name,
+        );
+        final model = profile.fallbackModels.first;
+        expect(
+          out.split('\n'),
+          contains(
+            predicate<String>(
+              (line) =>
+                  line.contains(model) && line.contains(profile.displayName),
+              '$name row with $model',
+            ),
+          ),
+        );
+      }
     });
 
     test(

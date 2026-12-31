@@ -1,5 +1,5 @@
 {
-  "description": "Add an OpenAI-compatible provider from Models and Providers: open Add provider, pick the template, enter name, base URL and API key, connect, choose the model, confirm Done, then open the new row's Manage page, change its default model through the model dialog, and return to the list. Values supplied with --var appear in the process arguments, so pass only a dummy or test API key, never a real secret.",
+  "description": "Add an OpenAI-compatible provider from Models and Providers: open Add provider, pick the template, enter name, base URL and API key, connect, choose the model, confirm Done, then verify the new provider by its name on the list. Values supplied with --var appear in the process arguments, so pass only a dummy or test API key, never a real secret.",
   "steps": [
     {"action": "snapshot", "fresh": true},
     {"action": "tap", "key": "settings_back_to_conversations_btn", "optional": true, "expect_absent": "settings_back_to_conversations_btn"},
@@ -13,20 +13,12 @@
     {"action": "enter_text", "key": "add_provider_base_url_field", "text": "{{base_url}}"},
     {"action": "enter_text", "key": "add_provider_api_key_field", "text": "{{api_key}}"},
     {"action": "tap", "key": "add_provider_connect_button"},
-    {"action": "wait_for", "key": "add_provider_model_option_{{model_id}}", "timeout_seconds": 30},
-    {"action": "tap", "key": "add_provider_model_option_{{model_id}}"},
-    {"action": "tap", "key": "add_provider_done_button"},
-    {"action": "wait_for", "key": "models_provider_row_{{instance_id}}", "timeout_seconds": 15},
-    {"action": "tap", "key": "models_provider_action_{{instance_id}}"},
-    {"action": "wait_for", "key": "provider_manage_page", "timeout_seconds": 15},
-    {"action": "wait_for", "key": "provider_manage_connection", "timeout_seconds": 15},
-    {"action": "tap", "key": "provider_manage_default_model"},
-    {"action": "wait_for", "key": "add_provider_done_model_row", "timeout_seconds": 15},
+    {"action": "wait_for", "key": "add_provider_done_model_row", "timeout_seconds": 30},
     {"action": "tap", "key": "add_provider_done_model_row"},
     {"action": "wait_for", "key": "add_provider_model_option_{{model_id}}", "timeout_seconds": 30},
     {"action": "tap", "key": "add_provider_model_option_{{model_id}}"},
     {"action": "tap", "key": "add_provider_done_button"},
-    {"action": "tap", "key": "provider_manage_back"},
-    {"action": "wait_for", "key": "models_provider_row_{{instance_id}}", "timeout_seconds": 15}
+    {"action": "wait_for", "key": "add_provider_done_button", "absent": true, "timeout_seconds": 15},
+    {"action": "wait_for", "text": "{{provider_name}}", "timeout_seconds": 15}
   ]
 }

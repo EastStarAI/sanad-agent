@@ -15,7 +15,6 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_test_notice.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_usage_panel.dart';
-import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'models_provider_usage_widgets.dart';
@@ -657,22 +656,9 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final account = _isAccount(instance);
     final addressShape = _isAddressShape(instance);
     final usageEntry = usageState.entry(widget.device.id, widget.providerId);
-    // One truth about the sign-in (card 794): the card reads the same
-    // effective-auth predicate as the list row, so a ready account whose
-    // usage answers auth_required shows the ended sign-in here instead of
-    // a green Connected beside the panel asking for a new sign-in. This is
-    // display only — the stored instance status never changes from it.
-    final signInEnded =
-        account &&
-        providerUsageAuthRequired(
-          ProviderPageProviderDto(
-            id: instance.id,
-            kind: 'instance',
-            name: instance.displayName,
-            state: instance.status,
-          ),
-          usageEntry,
-        );
+    // Share the list's usage verdict without treating lifecycle needs_auth
+    // (which can mean a sign-in never happened) as an expired sign-in.
+    final signInEnded = account && providerUsageAnswerAuthRequired(usageEntry);
     final ready = instance.status == 'ready' && !signInEnded;
     final planName = usageEntry?.result?.snapshot?.planName;
     final statusTitle = signInEnded

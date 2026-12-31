@@ -886,9 +886,11 @@ void main() {
       find.descendant(of: card, matching: find.byIcon(Icons.check_circle_outline)),
       findsNothing,
     );
+    final warningIcon = find.descendant(of: card, matching: find.byIcon(Icons.error_outline));
+    expect(warningIcon, findsOneWidget);
     expect(
-      find.descendant(of: card, matching: find.byIcon(Icons.error_outline)),
-      findsOneWidget,
+      tester.widget<Text>(find.byKey(ProviderManageKeys.status)).style?.color,
+      tester.widget<Icon>(warningIcon).color,
     );
     expect(
       find.descendant(of: card, matching: find.text('Relink')),
@@ -905,6 +907,7 @@ void main() {
     );
     // Displaying the ended sign-in never mutates the stored instance.
     expect(setup.instances.single['status'], 'ready');
+    expect(setup.instances.single['credential_revision'], 1);
     expect(tester.takeException(), isNull);
 
     // A confirmed relink makes the same card Connected again.
@@ -942,6 +945,41 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  for (final scenario in [
+    (auth: 'device_code', state: 'needs_auth', usage: 'unavailable', title: 'Sign in required'),
+    (auth: 'api_key', state: 'ready', usage: 'auth_required', title: 'Connected'),
+  ]) {
+    testWidgets('Manage does not show Sign-in ended for ${scenario.auth}/${scenario.usage}', (tester) async {
+      final setup = _UsageSetup(instances: [
+        _manageInstance('work', 'Work', authMethod: scenario.auth, status: scenario.state),
+      ]);
+      setup.support['work'] = true;
+      setup.results['work'] = ProviderUsageResultDto(
+        status: scenario.usage,
+        providerInstanceId: 'work',
+      );
+      await pumpModelsPage(
+        tester,
+        payload: _payload([
+          providerJson(id: 'work', name: 'Work', place: 'cloud', state: scenario.state),
+        ]),
+        setup: setup,
+      );
+      await _settle(tester);
+      await tester.tap(find.byKey(ModelsPageKeys.providerAction('work')));
+      await _settle(tester);
+      final card = find.byKey(ProviderManageKeys.connectionCard);
+      expect(find.descendant(of: card, matching: find.text('Sign-in ended')), findsNothing);
+      expect(find.descendant(of: card, matching: find.text(scenario.title)), findsOneWidget);
+      expect(setup.getCalls, contains('work'));
+      if (scenario.auth == 'api_key') {
+        expect(find.byKey(const Key('provider_usage_panel_api_key_work')), findsOneWidget);
+        expect(find.byKey(ProviderManageKeys.reconnect), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('back from Manage after delete the row is gone', (
     tester,
@@ -1092,12 +1130,13 @@ void main() {
               ),
               textDirection: Directionality.of(element),
             )..layout();
+            final width = tester.getSize(found).width;
             expect(
               painter.width,
-              lessThanOrEqualTo(92),
-              reason:
-                  '$where reset "$reset" full width ${painter.width} exceeds its 92 column',
+              lessThanOrEqualTo(width),
+              reason: '$where reset "$reset" needs ${painter.width} pt, has $width pt',
             );
+            painter.dispose();
             // The full string fits the column, so the rendered line cannot
             // be ellipsized; its height proves it stayed on one line (the
             // tight column makes the rendered width the column width).
@@ -1121,10 +1160,10 @@ void main() {
           )..layout();
           expect(
             percentPainter.width,
-            lessThanOrEqualTo(38),
-            reason:
-                '$where percent 100% full width ${percentPainter.width} exceeds its 38 column',
+            lessThanOrEqualTo(tester.getSize(percent).width),
+            reason: '$where percent 100% needs ${percentPainter.width} pt',
           );
+          percentPainter.dispose();
           for (final type in ['session', 'weekly', 'monthly']) {
             final bar = find.descendant(
               of: scope,
