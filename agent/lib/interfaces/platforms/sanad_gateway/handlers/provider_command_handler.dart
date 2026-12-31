@@ -3,6 +3,7 @@ import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/provider_runtime/model_options_service.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_provider.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.dart';
@@ -138,6 +139,13 @@ class ProviderCommandHandler {
         serperKey: _config == null
             ? null
             : SerperSearchKey(_config, _repository, _credentialService),
+        imageGeneration: _config == null
+            ? null
+            : ImageGenerationProviderSelection(
+                config: _config,
+                instances: _repository,
+                credentials: _credentialService,
+              ),
       );
 
   late final ProviderModelSnapshotCommandHandler _modelSnapshots =

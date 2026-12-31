@@ -1,6 +1,6 @@
 ---
 title: "Image Generation Runtime"
-description: "Agent-only Codex image binding and the off-by-default generate_image trial tool: transport, permission, media, safe failures, recovery, and the owner live trial."
+description: "Agent-only Codex and OpenAI API-key image bindings, the stored image provider choice, and the off-by-default generate_image trial tool: transport, permission, media, safe failures, recovery, and the owner live trial."
 ---
 
 # Image Generation Runtime
@@ -8,9 +8,12 @@ description: "Agent-only Codex image binding and the off-by-default generate_ima
 ## Scope and trial switch
 
 Card 823 card 1 adds one Agent-only image-generation binding and the
-`generate_image` tool behind an off-by-default trial switch. It does not add
-Client UI, a models-page control, an OpenAI API route, image editing, a hosted
-relay, or a declared `image_generation` provider ability.
+`generate_image` tool behind an off-by-default trial switch. Task 1369 (card
+842) adds the OpenAI API-key binding, the stored image provider choice, the
+Agent page task row, and provider-scoped permission wording. This Agent part
+does not add Client UI (the models-page change sheet and its strings are the
+Client remainder); the trial switch, image editing, a hosted relay, and a
+declared executable `image_generation` provider ability are unchanged.
 
 `Config.imageGenerationTrial` reads `IMAGE_GENERATION_TRIAL` and defaults to
 `false`. The setting is a trial switch, not a user feature flag. While it is
@@ -19,10 +22,19 @@ no tool specification, schema, or description changes.
 
 `LocalRuntimeCatalog` asks its optional `ImageGenerationBindingResolver` only
 when the trial switch is true. The daemon wires the resolver to
-`resolveCodexImageGenerationBinding`, which returns a binding only for a
-signed-in `openai-codex` provider instance with an OAuth record that is not
-`relogin_required` and still carries an access token. Old Homes, instances
-without sign-in, and trial-off runtimes resolve null and add nothing.
+`resolveImageGenerationBinding`, which asks `ImageGenerationProviderSelection`
+(`agent/lib/core/provider_runtime/image_generation/image_generation_provider.dart`).
+The selection is the single owner of which connection makes pictures:
+`IMAGE_GENERATION_PROVIDER` is the stored choice (the chosen connection's
+instance id, written through the device setting `image_generation_provider`;
+only letters, digits, hyphens and underscores are accepted; empty clears it), and when stored it is authoritative. Without a stored choice
+a signed-in `openai-codex` provider instance (OAuth record that is not
+`relogin_required` and still carries an access token) comes first, then an
+`openai` connection whose API key exists and whose effective base URL is the
+fixed OpenAI address. An expired or nearly expired ChatGPT default remains
+selected but not ready; it does not switch to the paid API key. An unavailable
+stored choice likewise never switches providers. A not-ready selection or a
+disabled trial adds no image tool to the turn.
 
 ## Codex image binding
 
@@ -65,6 +77,71 @@ base64 ceiling before it is stored. HTTP 401, 402, 403, and 429 map to fixed saf
 other non-200 statuses report only the status code. No raw provider body, token,
 account id, or prompt enters errors or logs.
 
+## OpenAI API-key image binding
+
+`OpenAiImageBinding` (`openai_image_binding.dart`) sends the same one-image
+request through the OpenAI Images API. The official developer guide and API
+reference were read on 2027-01-01 (`developers.openai.com/api/docs/guides/image-generation`,
+`developers.openai.com/api/reference/resources/images/methods/generate`).
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://api.openai.com/v1/images/generations` (the only address called) |
+| model | `gpt-image-2.6-flare` |
+| body | `{prompt, model, n: 1, quality, size}` |
+| quality, size | the same three qualities and three sizes as the Codex binding |
+| response | `data[0].b64_json` only; base64 answers are the default for these models, `url` is not requested |
+| headers | `Authorization: Bearer <API key>`, `Content-Type: application/json`, `Accept: application/json`, `User-Agent: SanadAgent/<version>` |
+| redirects | never followed; any 3xx answer is refused |
+| retries | none; one POST per call |
+
+The connection address is fixed: a connection whose effective base URL is not
+`https://api.openai.com/v1` (trailing slash ignored) is refused before the key
+is read or anything is sent. The binding checks the current address after
+approval, so a pending request cannot use a stale connection address. The API
+key is read at request time from the instance
+credential and only enters the `Authorization` header; it never appears in a
+failure message, log, or tool result. A missing key returns an authentication
+failure naming OpenAI. HTTP 401, 402, 403, and 429 map to fixed OpenAI-worded
+messages; other non-200 statuses report only the status code. The OpenAI
+binding and the Codex binding share one transport owner
+(`image_generation_http.dart`, `HttpImageGenerationBinding`): blank and
+pre-cancel checks, one non-redirected POST with a fresh client, the durable
+`onRequestSent` marker before sending, bounded response body read, base64
+decode and image sniffing under the shared `ImagePolicy` 20 MiB limit, and the
+unknown-outcome wrapper for timeout, cancel-after-send, and transport failure.
+
+Both real bindings expose non-secret provider facts through
+`ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`
+or `openai:<instance id>`), `providerName` (the connection's display name),
+`providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the API-key binding).
+The models-page task row in `ProviderPageProjection` stays non-executable
+and `not_ready` while the trial is off. With the trial on, it uses the same
+selection: a ready choice is `chosen`, `executable: true` with
+`provider_instance_id`, `provider_name`, `place`, and `model`; a stored choice
+or expired ChatGPT default that cannot run is `not_ready` with its `reason`
+when the connection still exists; without a selection the row is `not_chosen`. While the trial is on the row also reports
+`candidates`: every connected `openai-codex`/`openai` instance with
+`provider_instance_id`, `provider_name`, `template_id`, `place`, `model`,
+`ready`, optional `reason` (`sign_in_required`, `sign_in_expired`,
+`key_missing`, `address_changed`), and `selected` for the connection the
+selection resolves. Readiness uses the same preflight as the binding: a
+ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
+and a stale ChatGPT choice stays visible as not ready without switching to the
+paid OpenAI connection, whether the choice was stored or implicit.
+
+On the Client the `image_generation` task row offers Choose when no connection
+is chosen and Change when one is chosen or needs attention (a stored
+connection that is not ready shows as not ready). A removed connection stays
+not ready and offers Choose so the user can replace it. The action opens the image
+generation Change sheet (`models_image_generation_change_sheet.dart`), built
+from the same `ModelsChange*` widgets as the search sheet: the Agent's
+candidates with their readiness, the chosen one marked, and an Add a provider
+action opening the existing add-provider sheet. Choosing a ready candidate
+writes the device setting `image_generation_provider`; a not-ready candidate
+cannot be chosen. Without `candidates` (an older Agent) the row keeps its
+value with no button, and trial off stays Coming soon.
+
 ## `generate_image` tool contract
 
 `generate_image` is built by
@@ -83,8 +160,15 @@ Validation runs before permission. A blank prompt, unknown argument, invalid
 quality or size, or pre-cancelled call returns a typed invalid-input or
 execution failure without asking or sending. In `default` mode the call asks
 once through `PermissionManager` with display arguments containing the prompt,
-quality, size, and the note `One paid image.`; denial returns
-`permissionDenied` without sending. `full_access` runs without asking.
+quality, size, and a note; a real provider binding adds `provider`, `model`, and `place`
+and words the note for the spend: `One paid image on your API key.` for the
+paid OpenAI API-key binding, `One paid image.` for the ChatGPT binding. A
+binding that does not carry provider facts keeps the provider-neutral ask.
+Denial returns `permissionDenied` without sending. `full_access` runs without
+asking. The non-secret `providerIdentity` is bound into the approval key
+(`generate_image::<providerIdentity>`) and the permission call identity, so an
+approval for one provider never covers the other. Restart recovery replays the
+original tool arguments without the permission-only identity.
 
 The handler marks the attempt through the existing execution-progress callback
 (`request_sent: true`) immediately before the single POST. On success it
@@ -163,8 +247,10 @@ for reliable result pairing.
 ## Out of scope for this card
 
 - Client generated-image card, gallery naming, or download naming (card 2/3).
-- The models page, provider ability execution declaration, or image defaults.
-- OpenAI API (`api.openai.com`) image generation or any second provider.
+- Generated-picture timeline placement (another branch).
+- The provider ability execution declaration for `image_generation` and any
+  third image provider.
+- Image editing (`images/edits`), masks, variations, or multiple images.
 - Editing an existing image (`images/edits`), masks, variations, multiple images.
 - Hosted relay changes or a new media route.
 
@@ -172,7 +258,8 @@ for reliable result pairing.
 
 The wire, originator, user agent, and plan acceptance are unproven until one
 owner-run trial on the designated Test Home; no writer task runs this. From the
-Test Home worktree with a signed-in Codex instance in that Home, put
+Test Home worktree with a signed-in Codex instance or an OpenAI API-key
+connection in that Home, put
 `IMAGE_GENERATION_TRIAL=true` in the Test Home `.env`, then start the matched
 runtime:
 
