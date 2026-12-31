@@ -1616,7 +1616,7 @@ void main() {
       await cubit.createOrUpdateInstance(
         displayName: 'OpenCode Go',
         authMethod: 'api_key',
-        newApiKey: 'sk-rejected-key-000123456789',
+        newApiKey: 'rejected key words',
       );
 
       expect(cubit.state.status, ProviderSetupStatus.instanceForm);
@@ -1658,7 +1658,7 @@ void main() {
       await cubit.createOrUpdateInstance(
         displayName: 'OpenCode Go',
         authMethod: 'api_key',
-        newApiKey: 'sk-valid-key-000123456789',
+        newApiKey: 'valid key words',
       );
 
       expect(cubit.state.status, ProviderSetupStatus.modelSelection);
@@ -1697,7 +1697,7 @@ void main() {
       await cubit.createOrUpdateInstance(
         displayName: 'OpenCode Go',
         authMethod: 'api_key',
-        newApiKey: 'sk-rejected-key-000123456789',
+        newApiKey: 'rejected key words',
       );
 
       expect(cubit.state.status, ProviderSetupStatus.instanceForm);
