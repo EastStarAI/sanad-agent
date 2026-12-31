@@ -1177,6 +1177,42 @@ void main() {
       }
     });
 
+    test('blank and slash-ended addresses keep the fixed address', () async {
+      const address = 'https://google.serper.dev';
+      for (final baseUrl in ['', '$address/']) {
+        final created = h.payloadOf(
+          await h.instanceCreate({
+            'template_id': serperSearchTemplateId,
+            'display_name': 'My Search',
+            'auth_method': ProviderAuthMethod.apiKey,
+            'base_url': baseUrl,
+          }),
+        );
+        final instance = created['instance'] as Map;
+        final id = instance['id'] as String;
+        expect(instance['base_url'], address);
+        await h.credentialUpdate({
+          'provider_instance_id': id,
+          'action': CredentialAction.replace,
+          'api_key': connectionKey,
+        });
+        for (final (index, editUrl) in ['', '  ', '$address/'].indexed) {
+          final name = 'Renamed Search $index';
+          final updated = h.payloadOf(
+            await h.instanceUpdate({
+              'provider_instance_id': id,
+              'display_name': name,
+              'base_url': editUrl,
+            }),
+          );
+          expect(updated['instance'], containsPair('base_url', address));
+          expect(updated['instance'], containsPair('display_name', name));
+          expect(effectiveKey(), connectionKey);
+        }
+        await h.instanceRemove({'provider_instance_id': id});
+      }
+    });
+
     // An older Agent treats the row as a chat connection and sends the key to
     // the stored address, so no other address may ever be stored.
     test('another address is refused before any key is written', () async {

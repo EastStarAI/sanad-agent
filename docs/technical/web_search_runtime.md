@@ -28,11 +28,13 @@ lives in the secret store under the connection id. Search has one Serper choice,
 so the Agent refuses a second Serper connection and the template declares
 `supports_multiple_instances: false`.
 
-The connection's address is fixed: create and edit store exactly the template's
-`https://google.serper.dev` and refuse any other value with `invalid_base_url`
+The connection's address is fixed at `https://google.serper.dev`. A blank
+address uses the default on create and leaves the address unchanged on edit;
+a trailing slash is normalized away. An edit to a different origin is refused
 before a key is written. An Agent older than this template treats the stored row
-as a chat connection and sends its key to the stored address, so after a
-downgrade the key can only reach Serper itself.
+as a chat connection, so on downgrade the address saved by this build still
+points to Serper. The older Agent does not enforce the fixed-address rule on
+subsequent edits.
 
 `SerperSearchKey` (`agent/lib/core/provider_runtime/serper_search_key.dart`)
 decides the key on every search:
