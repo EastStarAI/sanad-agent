@@ -47,6 +47,24 @@ output is opened without the package's recovery threshold (100 ms by default),
 which would keep a shorter tail silent after an underrun. Pause silences the output
 at once and cancels both requests; resume asks for the same sentence again.
 
+On phones only (`PhoneReadAloudSession`, `audio_session`), the reading holds
+the spoken-audio session: iOS `Playback` category (heard with the silent
+switch on) with `spokenAudio` mode, Android speech attributes with transient
+audio focus. `mp_audio_stream` uses miniaudio with its default context
+configuration, which sets iOS `PlayAndRecord` + `DefaultToSpeaker` and
+activates the session every time it opens, so that category would win over
+any configuration made beforehand. The player therefore applies the phone
+session right after the stream opens — the last category/focus writer before
+the first samples are pushed — and the cubit applies it again at each
+sentence start. Closing the output (pause, stop, end, failure, leaving)
+deactivates the session/abandons focus so other apps sound again; a voice
+call or dictation reconfigures its own session when it starts, as before.
+An interruption (a call, another app taking focus) pauses the reading at the
+present sentence exactly like the user's pause and never resumes it by
+itself when the interruption ends. Desktop and web never touch the session.
+Only a real iPhone/Android can prove the silent-switch audibility, the
+focus/interruption behavior, and the speaker route.
+
 ## Highlight
 
 `ReadAloudHighlight` paints the present sentence behind the finished layout,

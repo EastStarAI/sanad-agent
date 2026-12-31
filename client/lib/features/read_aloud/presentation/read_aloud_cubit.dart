@@ -48,11 +48,17 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   ReadAloudCubit({
     required ReadAloudClient client,
     required ReadAloudPlayer player,
+    ReadAloudAudioSession? session,
     DateTime Function() now = DateTime.now,
   }) : _client = client,
        _player = player,
+       _session = session ?? PhoneReadAloudSession(),
        _now = now,
-       super(const ReadAloudState());
+       super(const ReadAloudState()) {
+    // An interruption pauses exactly like the user's pause; its ending is
+    // never listened for, so the reading does not resume by itself.
+    _interruption = _session.interruptionBegins.listen((_) => pause());
+  }
 
   static const _headingPause = Duration(milliseconds: 400);
 
@@ -63,7 +69,9 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   final ReadAloudClient _client;
   final ReadAloudPlayer _player;
+  final ReadAloudAudioSession _session;
   final DateTime Function() _now;
+  late final StreamSubscription<void> _interruption;
 
   DeviceConfig? _device;
   String? _answerId;
@@ -153,6 +161,10 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   void _begin(int index) {
     if (index >= _sentences.length) return stop();
+    // Applies the phone session ahead of the first sound; the player applies
+    // it again right after opening its stream, where it wins over the
+    // category mp_audio_stream sets on init.
+    unawaited(_session.activate());
     _index = index;
     _current = _next ?? _ask(index);
     _next = null;
@@ -225,8 +237,11 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   @override
   Future<void> close() {
+    // Silence first, synchronously: a caller disposing the scope relies on
+    // the output and timers stopping before any awaited cleanup.
     _silence();
     _client.close();
+    unawaited(_interruption.cancel());
     return super.close();
   }
 }

@@ -40,11 +40,16 @@ class ReadAloudScope extends StatefulWidget {
 }
 
 class _ReadAloudScopeState extends State<ReadAloudScope> {
+  // One phone session shared by the player (applies it around the stream)
+  // and the cubit (pauses on interruptions).
+  final ReadAloudAudioSession _session = PhoneReadAloudSession();
+
   late final ReadAloudCubit _cubit =
       widget.cubit ??
       ReadAloudCubit(
         client: ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
-        player: ReadAloudPlayer(),
+        player: ReadAloudPlayer(session: _session),
+        session: _session,
       );
 
   late final StreamSubscription<void> _connectionChanges;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -91,6 +92,33 @@ class _FakePlayer implements ReadAloudPlayer {
   void stop() => silent = true;
 }
 
+/// Records session calls and lets a test raise an interruption.
+class _FakeSession implements ReadAloudAudioSession {
+  _FakeSession({this.order});
+
+  final List<String>? order;
+  final _interruptions = StreamController<void>.broadcast();
+  var activations = 0;
+  var deactivations = 0;
+
+  @override
+  Future<void> activate() async {
+    activations++;
+    order?.add('activate');
+  }
+
+  @override
+  Future<void> deactivate() async {
+    deactivations++;
+    order?.add('deactivate');
+  }
+
+  @override
+  Stream<void> get interruptionBegins => _interruptions.stream;
+
+  void interrupt() => _interruptions.add(null);
+}
+
 /// The native callback of `mp_audio_stream` (mp_audio_stream.cc) with a device
 /// buffer of three 10 ms periods behind it, at one sample per millisecond.
 class _BackendStream implements AudioStream {
@@ -102,15 +130,20 @@ class _BackendStream implements AudioStream {
   /// Samples that left the speaker.
   int heard = 0;
 
+  /// init/push/uninit in call order, for session-ordering assertions.
+  final order = <String>[];
+
   @override
   int init({int bufferMilliSec = 3000, int waitingBufferMilliSec = 100, int channels = 1, int sampleRate = 44100}) {
     _threshold = waitingBufferMilliSec;
+    order.add('init');
     return 0;
   }
 
   @override
   int push(Float32List buf) {
     _queued += buf.length;
+    order.add('push');
     return 0;
   }
 
@@ -128,6 +161,7 @@ class _BackendStream implements AudioStream {
 
   @override
   void uninit() {
+    order.add('uninit');
     _queued = 0;
     _device.fillRange(0, _device.length, 0);
   }
@@ -182,6 +216,7 @@ void main() {
   late ReadAloudCubit cubit;
   late MarkdownRenderProbe probe;
   var created = false;
+  ReadAloudAudioSession? session;
   late _FakeVoice voice;
   late _FakeDevices devices;
   ReadAloudPlayer? realPlayer;
@@ -197,6 +232,7 @@ void main() {
     cubit = ReadAloudCubit(
       client: ReadAloudClient(agent.coordinator),
       player: realPlayer ?? player,
+      session: session,
       now: () => tester.binding.clock.now(),
     );
   }
@@ -280,6 +316,7 @@ void main() {
   setUp(() {
     created = false;
     realPlayer = null;
+    session = null;
   });
 
   tearDown(() {
@@ -688,6 +725,42 @@ void main() {
       'Name|Size',
       'Last ok.',
     ]);
+  });
+
+  test('the phone session is applied after the stream opens and released on stop', () {
+    final backend = _BackendStream();
+    final phone = _FakeSession(order: backend.order);
+    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
+    final pcm = Uint8List(200);
+    expect(player.push(pcm, 24000), isTrue);
+    expect(backend.order, ['init', 'activate', 'push']);
+    player.stop();
+    expect(backend.order, ['init', 'activate', 'push', 'uninit', 'deactivate']);
+    player.stop();
+    expect(phone.deactivations, 1);
+  });
+
+  testWidgets('an interruption pauses at the sentence and never resumes by itself', (tester) async {
+    final phone = _FakeSession();
+    session = phone;
+    await pump(tester);
+    await tap(tester);
+    agent.sentence(0);
+    await settle(tester);
+    expect(phone.activations, greaterThan(0));
+    expect(tooltip(tester), 'Pause reading');
+
+    phone.interrupt();
+    await tester.idle();
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading');
+    expect(player.silent, isTrue);
+    expect(highlighted(tester), ['First one.']);
+
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading', reason: 'the interruption ending does not restart the reading');
+    expect(player.played, [1]);
   });
 
   testWidgets('a restored tile highlights the sentence that is being read', (tester) async {
