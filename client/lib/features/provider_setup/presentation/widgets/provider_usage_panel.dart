@@ -182,7 +182,7 @@ class ProviderUsagePanel extends StatelessWidget {
     if (snapshot != null) {
       for (final window in snapshot.windows) {
         rows.add(
-          _UsageWindowRow(
+          ProviderUsageWindowRow(
             instanceId: instanceId,
             window: window,
           ),
@@ -279,9 +279,11 @@ class ProviderUsagePanel extends StatelessWidget {
 /// One window row: name, bar, percent and reset time.
 ///
 /// Name, percent and reset columns have fixed widths so every bar starts and
-/// ends at the same x for one to four windows.
-class _UsageWindowRow extends StatelessWidget {
-  const _UsageWindowRow({required this.instanceId, required this.window});
+/// ends at the same x for one to four windows. Shared by the Manage page
+/// panel and the Models and Providers list (card 796), so the bar colours
+/// and reset labels have one owner.
+class ProviderUsageWindowRow extends StatelessWidget {
+  const ProviderUsageWindowRow({required this.instanceId, required this.window});
 
   final String instanceId;
   final ProviderUsageWindowDto window;
@@ -352,6 +354,8 @@ class _UsageWindowRow extends StatelessWidget {
                     ),
                     child: Text(
                       _resetLabel(context, l10n, window.resetAt!),
+                      // One rounded unit only (see _resetLabel), so the
+                      // label stays on one line in the fixed column.
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.left,
@@ -409,16 +413,15 @@ class _UsageWindowRow extends StatelessWidget {
     final delta = local.difference(DateTime.now());
     if (delta.isNegative) return l10n.providerManageResetInAnyMoment;
     if (delta.inMinutes < 1) return l10n.providerManageResetInMoment;
-    if (delta.inHours < 1) {
-      return l10n.providerManageResetInMinutes(delta.inMinutes);
-    }
-    if (delta.inHours < 24) {
-      return l10n.providerManageResetInHours(delta.inHours);
-    }
-    final days = delta.inDays;
-    final hours = delta.inHours % 24;
-    if (hours == 0) return l10n.providerManageResetInDays(days);
-    return l10n.providerManageResetInDaysHours(days, hours);
+    // One unit only, rounded to the nearest: minutes below an hour, hours
+    // below a day once rounded, then days. So 23 h 40 reads as 1 d and
+    // 17 d 23 h as 18 d, matching the approved list copy.
+    final seconds = delta.inSeconds;
+    final minutes = (seconds / 60).round();
+    if (minutes < 60) return l10n.providerManageResetInMinutes(minutes);
+    final hours = (seconds / 3600).round();
+    if (hours < 24) return l10n.providerManageResetInHours(hours);
+    return l10n.providerManageResetInDays((seconds / 86400).round());
   }
 }
 

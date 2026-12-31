@@ -3148,6 +3148,11 @@
   "modelsActionModels": "Models",
   "modelsActionComplete": "Complete",
   "modelsActionRelink": "Relink",
+  "modelsUsageRemainingNote": "The percent is what is left, with the reset time beside it",
+  "modelsUsageSignInEnded": "Sign-in ended",
+  "modelsUsageSetupIncomplete": "Setup is not complete",
+  "modelsUsageLoadFailed": "Usage could not be loaded.",
+  "modelsUsageRetry": "Try again",
   "modelsProviderDefault": "Default",
   "modelsStateConnected": "Connected",
   "modelsStateOnDevice": "On this device",
@@ -3346,17 +3351,6 @@
   "@providerManageResetInDays": {
     "placeholders": {
       "count": {
-        "type": "int"
-      }
-    }
-  },
-  "providerManageResetInDaysHours": "In {days} d {hours} h",
-  "@providerManageResetInDaysHours": {
-    "placeholders": {
-      "days": {
-        "type": "int"
-      },
-      "hours": {
         "type": "int"
       }
     }
