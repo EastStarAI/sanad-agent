@@ -28,22 +28,32 @@ void main() {
       entry.key.toLowerCase(): entry.value,
   };
 
+  Map<String, Object?> textBlock([String text = 'Here is your picture.']) => {
+    'type': 'text',
+    'text': text,
+  };
+
+  Map<String, Object?> imageBlock(String base64) => {
+    'type': 'image',
+    'data': base64,
+    'mime_type': 'image/png',
+  };
+
+  Map<String, Object?> imageAddressBlock() => {
+    'type': 'image',
+    'uri': 'https://generativelanguage.googleapis.com/v1beta/files/fake-file',
+    'mime_type': 'image/png',
+  };
+
   String geminiReply({
-    String? imageBase64,
-    String text = 'Here is your picture.',
+    String status = 'completed',
+    List<Map<String, Object?>> content = const [],
   }) => jsonEncode({
     'id': 'v1_interaction_fake',
     'object': 'interaction',
-    'status': 'completed',
+    'status': status,
     'steps': [
-      {
-        'type': 'model_output',
-        'content': [
-          {'type': 'text', 'text': text},
-          if (imageBase64 != null)
-            {'type': 'image', 'data': imageBase64, 'mime_type': 'image/png'},
-        ],
-      },
+      {'type': 'model_output', 'content': content},
     ],
   });
 
@@ -91,7 +101,9 @@ void main() {
       final client = MockClient((request) async {
         sent = request;
         return http.Response(
-          geminiReply(imageBase64: fakeGeneratedPngBase64),
+          geminiReply(
+            content: [textBlock(), imageBlock(fakeGeneratedPngBase64)],
+          ),
           200,
           headers: const {'content-type': 'application/json'},
         );
@@ -105,7 +117,10 @@ void main() {
       );
       expect(outcome, isA<ImageGenerationSuccess>());
       expect(sent.method, 'POST');
-      expect(sent.url.toString(), geminiImageEndpoint);
+      expect(
+        sent.url.toString(),
+        'https://generativelanguage.googleapis.com/v1beta/interactions',
+      );
       expect(sent.url.toString(), isNot(contains(apiKey)));
       expect(sent.followRedirects, isFalse);
       expect(sent.maxRedirects, 0);
@@ -115,9 +130,10 @@ void main() {
       expect(headers['content-type'], 'application/json');
       expect(headers['accept'], 'application/json');
       expect(headers['user-agent'], 'SanadAgent/9.9.9-test');
-      expect(headers['api-revision'], geminiImageRevision);
+      expect(headers['api-revision'], '2026-05-20');
       final body = jsonDecode(sent.body) as Map<String, dynamic>;
-      expect(body['model'], geminiImageModel);
+      expect(body['model'], 'gemini-3.1-flash-lite-image');
+      expect(body['store'], isFalse);
       expect(body.containsKey('quality'), isFalse);
       expect(body['input'], [
         {'type': 'text', 'text': 'A red circle on a white background'},
@@ -141,7 +157,7 @@ void main() {
               as String,
         );
         return http.Response(
-          geminiReply(imageBase64: fakeGeneratedPngBase64),
+          geminiReply(content: [imageBlock(fakeGeneratedPngBase64)]),
           200,
         );
       });
@@ -219,27 +235,98 @@ void main() {
     expect(failure.message, contains('unknown, may have been generated'));
   });
 
-  test('a text-only answer is a Gemini refusal, not an image', () async {
-    final client = MockClient(
-      (request) async => http.Response(
-        geminiReply(text: 'I cannot create that picture.'),
-        200,
-      ),
-    );
-    final outcome = await binding(
-      client,
-    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
-    final failure = outcome as ImageGenerationFailure;
-    expect(failure.kind, ImageGenerationFailureKind.emptyData);
-    expect(failure.message, contains('Gemini'));
-    expect(failure.message, contains('refused'));
-    expect(failure.message, isNot(contains('I cannot create')));
-  });
+  test(
+    'a completed interaction with text and no picture is a subject refusal',
+    () async {
+      final client = MockClient(
+        (request) async => http.Response(
+          geminiReply(content: [textBlock('RAW_PROVIDER_REFUSAL_TEXT')]),
+          200,
+        ),
+      );
+      final outcome = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      final failure = outcome as ImageGenerationFailure;
+      expect(failure.kind, ImageGenerationFailureKind.contentRefused);
+      expect(failure.message, contains('Gemini'));
+      expect(failure.message, contains('refused'));
+      expect(failure.message, isNot(contains('RAW_PROVIDER_REFUSAL_TEXT')));
+      expect(failure.message, isNot(contains('may have been')));
+    },
+  );
+
+  test(
+    'a completed interaction without text or picture returned no picture',
+    () async {
+      final client = MockClient(
+        (request) async => http.Response(geminiReply(content: const []), 200),
+      );
+      final outcome = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      final failure = outcome as ImageGenerationFailure;
+      expect(failure.kind, ImageGenerationFailureKind.emptyData);
+      expect(failure.message, contains('returned no picture'));
+      expect(failure.message, isNot(contains('refused')));
+    },
+  );
+
+  test(
+    'a failed or incomplete status is reported as a provider fault',
+    () async {
+      for (final status in ['failed', 'incomplete', 'cancelled']) {
+        final client = MockClient(
+          (request) async => http.Response(
+            geminiReply(
+              status: status,
+              content: [textBlock('RAW_PROVIDER_FAULT_TEXT')],
+            ),
+            200,
+          ),
+        );
+        final outcome = await binding(
+          client,
+        ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+        final failure = outcome as ImageGenerationFailure;
+        expect(failure.kind, ImageGenerationFailureKind.providerFailed);
+        expect(failure.message, contains('Gemini'));
+        expect(failure.message, contains('failed or incomplete'));
+        expect(failure.message, isNot(contains('refused')));
+        expect(failure.message, isNot(contains('RAW_PROVIDER_FAULT_TEXT')));
+      }
+    },
+  );
+
+  test(
+    'a picture address instead of data is no picture, never downloaded',
+    () async {
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response(
+          geminiReply(content: [textBlock(), imageAddressBlock()]),
+          200,
+        );
+      });
+      final outcome = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(requests, 1);
+      final failure = outcome as ImageGenerationFailure;
+      expect(failure.kind, ImageGenerationFailureKind.emptyData);
+      expect(failure.message, contains('returned no picture'));
+      expect(failure.message, contains('address'));
+      expect(failure.message, isNot(contains('refused')));
+    },
+  );
 
   test('an oversized response or image is refused as too large', () async {
     final client = MockClient(
-      (request) async =>
-          http.Response(geminiReply(imageBase64: fakeGeneratedPngBase64), 200),
+      (request) async => http.Response(
+        geminiReply(content: [imageBlock(fakeGeneratedPngBase64)]),
+        200,
+      ),
     );
     final small = await GeminiImageBinding(
       instanceId: instanceId,
@@ -268,7 +355,9 @@ void main() {
   test('non-image bytes are refused as the wrong type', () async {
     final client = MockClient(
       (request) async => http.Response(
-        geminiReply(imageBase64: base64.encode(utf8.encode('plain text'))),
+        geminiReply(
+          content: [imageBlock(base64.encode(utf8.encode('plain text')))],
+        ),
         200,
       ),
     );
@@ -280,37 +369,57 @@ void main() {
     expect(failure.message, contains('not an image'));
   });
 
-  test('a missing key or rejected key never appears in the failure', () async {
-    await secrets.remove(instanceId);
-    var requests = 0;
-    final client = MockClient((request) async {
-      requests++;
-      return http.Response('{}', 401);
-    });
-    final missing = await binding(
-      client,
-    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
-    expect(requests, 0);
-    final missingFailure = missing as ImageGenerationFailure;
-    expect(missingFailure.kind, ImageGenerationFailureKind.authentication);
-    expect(missingFailure.message, contains('Gemini'));
+  test(
+    'a missing key or a key echoed in an error body never appears in the failure',
+    () async {
+      await secrets.remove(instanceId);
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response(
+          jsonEncode({
+            'error': {'message': 'Incorrect API key provided: $apiKey'},
+          }),
+          401,
+        );
+      });
+      final missing = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(requests, 0);
+      final missingFailure = missing as ImageGenerationFailure;
+      expect(missingFailure.kind, ImageGenerationFailureKind.authentication);
+      expect(missingFailure.message, contains('Gemini'));
 
-    await secrets.write(
-      instanceId,
-      SecretRecord(
-        instanceId: instanceId,
-        apiKey: apiKey,
-        authMethod: ProviderAuthMethod.apiKey,
-        status: 'configured',
-      ),
-    );
-    final rejected = await binding(
-      client,
-    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
-    expect(requests, 1);
-    final rejectedFailure = rejected as ImageGenerationFailure;
-    expect(rejectedFailure.kind, ImageGenerationFailureKind.unauthorized);
-    expect(rejectedFailure.message, contains('Gemini'));
-    expect(rejectedFailure.message, isNot(contains(apiKey)));
-  });
+      await secrets.write(
+        instanceId,
+        SecretRecord(
+          instanceId: instanceId,
+          apiKey: apiKey,
+          authMethod: ProviderAuthMethod.apiKey,
+          status: 'configured',
+        ),
+      );
+      final rejected = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(requests, 1);
+      final rejectedFailure = rejected as ImageGenerationFailure;
+      expect(rejectedFailure.kind, ImageGenerationFailureKind.unauthorized);
+      expect(rejectedFailure.message, contains('Gemini'));
+      expect(rejectedFailure.message, isNot(contains(apiKey)));
+
+      final garbage = MockClient(
+        (request) async => http.Response('not json, key $apiKey', 200),
+      );
+      final unreadable = await binding(
+        garbage,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(
+        (unreadable as ImageGenerationFailure).kind,
+        ImageGenerationFailureKind.malformedImage,
+      );
+      expect(unreadable.message, isNot(contains(apiKey)));
+    },
+  );
 }

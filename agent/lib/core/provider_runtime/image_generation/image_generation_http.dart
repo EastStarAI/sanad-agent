@@ -33,6 +33,25 @@ sealed class ImageRequestPreparation {
   const ImageRequestPreparation();
 }
 
+/// Reading of a decoded 200 body: either the inline base64 picture or a
+/// classified failure. Bindings whose reply can document a refusal or a
+/// reported failed status classify it here.
+sealed class ImageReplyReading {
+  const ImageReplyReading();
+}
+
+final class ImageReplyPicture extends ImageReplyReading {
+  const ImageReplyPicture(this.base64);
+
+  final String base64;
+}
+
+final class ImageReplyFailure extends ImageReplyReading {
+  const ImageReplyFailure(this.failure);
+
+  final ImageGenerationFailure failure;
+}
+
 final class ReadyImageRequest extends ImageRequestPreparation {
   const ReadyImageRequest(this.request);
 
@@ -86,20 +105,32 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
     required ImageGenerationSize size,
   });
 
-  /// Extracts the base64 picture from a decoded 200 body, or null when the
-  /// reply carries no image. The default reads `data[0].b64_json`; a binding
-  /// whose reply shape differs overrides this.
-  String? imageBase64From(Map<String, dynamic> payload) {
+  /// Reads a decoded 200 body into the inline base64 picture or a classified
+  /// failure. The default reads `data[0].b64_json`, and any other shape is a
+  /// reply without a picture. A binding whose wire documents a refusal or a
+  /// failed status overrides this.
+  ImageReplyReading readReply(Map<String, dynamic> payload) {
     final data = payload['data'];
-    if (data is! List || data.isEmpty) return null;
-    final first = data.first;
+    final first = data is List && data.isNotEmpty ? data.first : null;
     final raw = first is Map ? first['b64_json'] : null;
-    return raw is String && raw.trim().isNotEmpty ? raw : null;
+    if (raw is String && raw.trim().isNotEmpty) return ImageReplyPicture(raw);
+    return const ImageReplyFailure(
+      ImageGenerationFailure(
+        kind: ImageGenerationFailureKind.emptyData,
+        message: 'The image service returned no image data.',
+        statusCode: 200,
+      ),
+    );
   }
 
-  /// Provider-worded failure for a 200 reply that carries no image, such as a
-  /// provider refusal of the subject.
-  String get noImageMessage => 'The image service returned no image data.';
+  /// A 200 reply that carried no inline picture, never labelled a refusal.
+  ImageReplyFailure returnedNoPicture(String message) => ImageReplyFailure(
+    ImageGenerationFailure(
+      kind: ImageGenerationFailureKind.emptyData,
+      message: message,
+      statusCode: 200,
+    ),
+  );
 
   @override
   Future<ImageGenerationOutcome> generateImage(
@@ -275,15 +306,9 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
       );
     }
     final payload = Map<String, dynamic>.from(decoded);
-    final rawBase64 = imageBase64From(payload);
-    if (rawBase64 == null) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.emptyData,
-        message: noImageMessage,
-        statusCode: 200,
-      );
-    }
-    final base64Text = rawBase64.trim();
+    final reading = readReply(payload);
+    if (reading is ImageReplyFailure) return reading.failure;
+    final base64Text = (reading as ImageReplyPicture).base64.trim();
     if (base64Text.length > _maxBase64Chars) {
       return const ImageGenerationFailure(
         kind: ImageGenerationFailureKind.tooLarge,

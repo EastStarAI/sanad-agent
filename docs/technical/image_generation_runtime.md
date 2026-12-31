@@ -114,8 +114,9 @@ pre-cancel checks, one non-redirected POST with a fresh client, the durable
 `onRequestSent` marker before sending, bounded response body read, base64
 decode and image sniffing under the shared `ImagePolicy` 20 MiB limit, and the
 unknown-outcome wrapper for timeout, cancel-after-send, and transport failure.
-Each binding supplies its own reply parser and no-image wording, so Gemini and
-xAI keep their own refusal message.
+Each binding classifies its decoded reply (`readReply`), so a documented
+refusal, a provider-reported failure, and an answer without a picture stay
+distinct outcomes and raw provider text never enters an error.
 
 ## Gemini API-key image binding
 
@@ -124,16 +125,17 @@ request through the Gemini Interactions API. The official image-generation,
 pricing, model, deprecation, and Interactions API reference pages were read on
 2027-01-01 (`ai.google.dev/gemini-api/docs/image-generation`,
 `/docs/pricing`, `/docs/models/gemini-3.1-flash-lite-image`,
-`/docs/deprecations`, `ai.google.dev/api/interactions-api`).
+`/docs/deprecations`, `ai.google.dev/api/interactions-api`,
+`ai.google.dev/gemini-api/docs/interactions#data-storage-retention`).
 
 | Field | Value |
 |---|---|
 | endpoint | `POST https://generativelanguage.googleapis.com/v1beta/interactions` (the only address called) |
 | model | `gemini-3.1-flash-lite-image` (stable, released June 2026, no shutdown date; the pages name it the fastest and cheapest Gemini image model, $0.0336 per 1K image, $0.25 per 1M input tokens) |
-| body | `{model, input: [{type: "text", text: prompt}], response_format: {type: "image", aspect_ratio, image_size: "1K"}}` |
+| body | `{model, store: false, input: [{type: "text", text: prompt}], response_format: {type: "image", aspect_ratio, image_size: "1K"}}` |
 | quality | not a Gemini wire field; nothing is sent for it and the reported quality stays unknown |
 | size | `square` → `1:1`, `portrait` → `2:3`, `landscape` → `3:2`, all at `1K` (the model supports 1K only; 2K and 4K are unsupported) |
-| response | inline base64 picture from the first `steps[]` `model_output` block of type `image` (`data`); inline delivery is the default, and a URI-only answer is refused rather than downloaded |
+| response | inline base64 picture from the first `steps[]` `model_output` block of type `image` (`data`); inline delivery is the default, and a URI-only answer is no picture, never downloaded |
 | headers | `x-goog-api-key: <API key>`, `Content-Type: application/json`, `Accept: application/json`, `Api-Revision: 2026-05-20`, `User-Agent: SanadAgent/<version>` |
 | redirects, retries | never followed; one POST per call |
 
@@ -143,10 +145,30 @@ ignored) is refused before the key is read or anything is sent. The API key is
 read at request time from the instance credential and only enters the
 `x-goog-api-key` header; the URL never carries it and it never appears in a
 failure message, log, or tool result. A missing key returns an authentication
-failure naming Gemini. A 200 reply without an image (for example a text-only
-refusal of the subject) fails as `emptyData` with Gemini's own wording; HTTP
-401, 402, 403, and 429 map to fixed Gemini-worded messages and other non-200
-statuses report only the status code. No preview or shutdown-marked model id is
+failure naming Gemini. HTTP 401, 402, 403, and 429 map to fixed Gemini-worded
+messages and other non-200 statuses report only the status code; raw provider
+text never enters an error.
+
+A Gemini answer is classified into three distinct outcomes:
+
+- **Subject refusal (`contentRefused`)** only with the documented evidence: the
+  interaction status is `completed`, it carries non-empty model text, and it
+  contains no picture block. The Interactions pages document no block-reason
+  field on the response, so nothing else is labelled a refusal.
+- **Provider fault (`providerFailed`)** when the interaction status is anything
+  other than `completed` (for example `failed`, `incomplete`, or `cancelled`):
+  Gemini reported the request as failed or incomplete. Provider text is not
+  copied into the error.
+- **No picture (`emptyData`)** for every other answer without inline data: a
+  completed interaction without text or image, or an image block that carries
+  only a `uri` address ("returned no picture, only an address"). An address is
+  never downloaded and no second request is sent.
+
+The request sets `store: false`. The Interactions API stores every Interaction
+object by default (55 days on the paid tier, 1 day on the free tier) and
+allows `store=false` for any interaction; this call is single-turn, never uses
+background execution or `previous_interaction_id`, so nothing needs to be
+retained. No preview or shutdown-marked model id is
 used (`gemini-2.5-flash-image` is deprecated with a 2027-03-15 shutdown date).
 
 ## xAI API-key image binding
@@ -165,7 +187,7 @@ through the xAI Images API. The official image-generation guide, pricing page,
 | body | `{prompt, model, n: 1, aspect_ratio, response_format: "b64_json"}` |
 | quality | the guide documents `quality` for `grok-imagine-image-2.0` only, so nothing is sent for it and the reported quality stays unknown |
 | size | `square` → `1:1`, `portrait` → `2:3`, `landscape` → `3:2` (default 1k resolution; omitted) |
-| response | `data[0].b64_json` only; a URL-only answer is refused rather than downloaded |
+| response | `data[0].b64_json` only; a URL-only answer is no picture, never downloaded |
 | headers | `Authorization: Bearer <API key>`, `Content-Type: application/json`, `Accept: application/json`, `User-Agent: SanadAgent/<version>` |
 | redirects, retries | never followed; one POST per call |
 
@@ -175,10 +197,17 @@ any other address is refused before the key is read or anything is sent, and
 the call still goes only to `api.grok.com`. The API key is read at request time
 from the instance credential and only enters the `Authorization` header; the
 URL never carries it and it never appears in a failure message, log, or tool
-result. A missing key returns an authentication failure naming xAI. A 200 reply
-without image data (for example an empty `data` list after moderation) fails as
-`emptyData` with xAI's own wording; HTTP 401, 402, 403, and 429 map to fixed
-xAI-worded messages and other non-200 statuses report only the status code.
+result. A missing key returns an authentication failure naming xAI. HTTP 401,
+402, 403, and 429 map to fixed xAI-worded messages and other non-200 statuses
+report only the status code; raw provider text never enters an error.
+
+The synchronous xAI REST schema documents no refusal or moderation field
+(moderation appears only in the SDK response object, not in the REST answer),
+so xAI never produces a refusal outcome: every answer without inline data,
+including an empty `data` list or an entry that carries only a `url`, fails as
+`emptyData` with "returned no picture" ("returned no picture, only an
+address" for a URL-only answer). No field is invented for a moderation signal,
+the address is never downloaded, and no second request is sent.
 
 All four real bindings expose non-secret provider facts through
 `ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`,

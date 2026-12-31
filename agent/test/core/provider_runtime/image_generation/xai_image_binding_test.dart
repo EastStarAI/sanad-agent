@@ -28,9 +28,9 @@ void main() {
       entry.key.toLowerCase(): entry.value,
   };
 
-  String xaiReply({String? imageBase64}) => jsonEncode({
+  String xaiReply({Map<String, Object?>? first}) => jsonEncode({
     'data': [
-      {'b64_json': ?imageBase64, 'mime_type': 'image/png'},
+      first ?? {'mime_type': 'image/png'},
     ],
   });
 
@@ -78,7 +78,12 @@ void main() {
       final client = MockClient((request) async {
         sent = request;
         return http.Response(
-          xaiReply(imageBase64: fakeGeneratedPngBase64),
+          xaiReply(
+            first: {
+              'b64_json': fakeGeneratedPngBase64,
+              'mime_type': 'image/png',
+            },
+          ),
           200,
           headers: const {'content-type': 'application/json'},
         );
@@ -92,7 +97,7 @@ void main() {
       );
       expect(outcome, isA<ImageGenerationSuccess>());
       expect(sent.method, 'POST');
-      expect(sent.url.toString(), xaiImageEndpoint);
+      expect(sent.url.toString(), 'https://api.grok.com/v1/images/generations');
       expect(sent.url.toString(), isNot(contains(apiKey)));
       expect(sent.followRedirects, isFalse);
       expect(sent.maxRedirects, 0);
@@ -102,7 +107,7 @@ void main() {
       expect(headers['accept'], 'application/json');
       expect(headers['user-agent'], 'SanadAgent/9.9.9-test');
       final body = jsonDecode(sent.body) as Map<String, dynamic>;
-      expect(body['model'], xaiImageModel);
+      expect(body['model'], 'grok-imagine-image');
       expect(body['n'], 1);
       expect(body['prompt'], 'A red circle on a white background');
       expect(body['aspect_ratio'], '3:2');
@@ -116,7 +121,10 @@ void main() {
     final client = MockClient((request) async {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       ratios.add(body['aspect_ratio'] as String);
-      return http.Response(xaiReply(imageBase64: fakeGeneratedPngBase64), 200);
+      return http.Response(
+        xaiReply(first: {'b64_json': fakeGeneratedPngBase64}),
+        200,
+      );
     });
     for (final size in ImageGenerationSize.values) {
       final outcome = await binding(
@@ -137,7 +145,7 @@ void main() {
       final client = MockClient((request) async {
         sent = request;
         return http.Response(
-          xaiReply(imageBase64: fakeGeneratedPngBase64),
+          xaiReply(first: {'b64_json': fakeGeneratedPngBase64}),
           200,
         );
       });
@@ -213,23 +221,36 @@ void main() {
     expect(failure.message, contains('unknown, may have been generated'));
   });
 
-  test('a reply without image data is an xAI refusal, not an image', () async {
-    final client = MockClient(
-      (request) async => http.Response(xaiReply(imageBase64: null), 200),
-    );
-    final outcome = await binding(
-      client,
-    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
-    final failure = outcome as ImageGenerationFailure;
-    expect(failure.kind, ImageGenerationFailureKind.emptyData);
-    expect(failure.message, contains('xAI'));
-    expect(failure.message, contains('refused'));
+  test('an answer without inline data is returned no picture', () async {
+    for (final first in [
+      {'mime_type': 'image/png'},
+      {'url': 'https://imgen.x.ai/fake-image.png', 'mime_type': 'image/png'},
+    ]) {
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response(xaiReply(first: first), 200);
+      });
+      final outcome = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(requests, 1);
+      final failure = outcome as ImageGenerationFailure;
+      expect(failure.kind, ImageGenerationFailureKind.emptyData);
+      expect(failure.message, contains('xAI returned no picture'));
+      expect(failure.message, isNot(contains('refused')));
+      if (first.containsKey('url')) {
+        expect(failure.message, contains('address'));
+      }
+    }
   });
 
   test('an oversized response or image is refused as too large', () async {
     final client = MockClient(
-      (request) async =>
-          http.Response(xaiReply(imageBase64: fakeGeneratedPngBase64), 200),
+      (request) async => http.Response(
+        xaiReply(first: {'b64_json': fakeGeneratedPngBase64}),
+        200,
+      ),
     );
     final small = await XaiImageBinding(
       instanceId: instanceId,
@@ -258,7 +279,7 @@ void main() {
   test('non-image bytes are refused as the wrong type', () async {
     final client = MockClient(
       (request) async => http.Response(
-        xaiReply(imageBase64: base64.encode(utf8.encode('plain text'))),
+        xaiReply(first: {'b64_json': base64.encode(utf8.encode('plain text'))}),
         200,
       ),
     );
@@ -270,37 +291,57 @@ void main() {
     expect(failure.message, contains('not an image'));
   });
 
-  test('a missing key or rejected key never appears in the failure', () async {
-    await secrets.remove(instanceId);
-    var requests = 0;
-    final client = MockClient((request) async {
-      requests++;
-      return http.Response('{}', 401);
-    });
-    final missing = await binding(
-      client,
-    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
-    expect(requests, 0);
-    final missingFailure = missing as ImageGenerationFailure;
-    expect(missingFailure.kind, ImageGenerationFailureKind.authentication);
-    expect(missingFailure.message, contains('xAI'));
+  test(
+    'a missing key or a key echoed in an error body never appears in the failure',
+    () async {
+      await secrets.remove(instanceId);
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response(
+          jsonEncode({
+            'error': {'message': 'Incorrect API key provided: $apiKey'},
+          }),
+          401,
+        );
+      });
+      final missing = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(requests, 0);
+      final missingFailure = missing as ImageGenerationFailure;
+      expect(missingFailure.kind, ImageGenerationFailureKind.authentication);
+      expect(missingFailure.message, contains('xAI'));
 
-    await secrets.write(
-      instanceId,
-      SecretRecord(
-        instanceId: instanceId,
-        apiKey: apiKey,
-        authMethod: ProviderAuthMethod.apiKey,
-        status: 'configured',
-      ),
-    );
-    final rejected = await binding(
-      client,
-    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
-    expect(requests, 1);
-    final rejectedFailure = rejected as ImageGenerationFailure;
-    expect(rejectedFailure.kind, ImageGenerationFailureKind.unauthorized);
-    expect(rejectedFailure.message, contains('xAI'));
-    expect(rejectedFailure.message, isNot(contains(apiKey)));
-  });
+      await secrets.write(
+        instanceId,
+        SecretRecord(
+          instanceId: instanceId,
+          apiKey: apiKey,
+          authMethod: ProviderAuthMethod.apiKey,
+          status: 'configured',
+        ),
+      );
+      final rejected = await binding(
+        client,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(requests, 1);
+      final rejectedFailure = rejected as ImageGenerationFailure;
+      expect(rejectedFailure.kind, ImageGenerationFailureKind.unauthorized);
+      expect(rejectedFailure.message, contains('xAI'));
+      expect(rejectedFailure.message, isNot(contains(apiKey)));
+
+      final garbage = MockClient(
+        (request) async => http.Response('not json, key $apiKey', 200),
+      );
+      final unreadable = await binding(
+        garbage,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+      expect(
+        (unreadable as ImageGenerationFailure).kind,
+        ImageGenerationFailureKind.malformedImage,
+      );
+      expect(unreadable.message, isNot(contains(apiKey)));
+    },
+  );
 }

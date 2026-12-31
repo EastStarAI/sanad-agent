@@ -85,10 +85,6 @@ class GeminiImageBinding extends HttpImageGenerationBinding
   bool get isPaid => true;
 
   @override
-  String get noImageMessage =>
-      'Gemini did not return an image; the request may have been refused.';
-
-  @override
   ImageRequestPreparation prepareRequest({
     required String prompt,
     required ImageGenerationQuality quality,
@@ -125,6 +121,9 @@ class GeminiImageBinding extends HttpImageGenerationBinding
         },
         body: {
           'model': model,
+          // This single-turn call never continues server-side; opt out of
+          // retaining the Interaction (55 days on the paid tier by default).
+          'store': false,
           'input': [
             {'type': 'text', 'text': prompt},
           ],
@@ -139,24 +138,79 @@ class GeminiImageBinding extends HttpImageGenerationBinding
   }
 
   @override
-  String? imageBase64From(Map<String, dynamic> payload) {
+  ImageReplyReading readReply(Map<String, dynamic> payload) {
+    final status = payload['status'];
+    if (status is String && status.isNotEmpty && status != 'completed') {
+      return const ImageReplyFailure(
+        ImageGenerationFailure(
+          kind: ImageGenerationFailureKind.providerFailed,
+          message: 'Gemini reported the image request as failed or incomplete.',
+          statusCode: 200,
+        ),
+      );
+    }
+    final picture = _inlinePicture(payload);
+    if (picture != null) return ImageReplyPicture(picture);
+    if (_hasImageAddress(payload)) {
+      return returnedNoPicture('Gemini returned no picture, only an address.');
+    }
+    // Documented refusal evidence: a completed interaction that carries model
+    // text and no picture at all.
+    if (status == 'completed' && _hasText(payload)) {
+      return const ImageReplyFailure(
+        ImageGenerationFailure(
+          kind: ImageGenerationFailureKind.contentRefused,
+          message: 'Gemini refused the image request.',
+          statusCode: 200,
+        ),
+      );
+    }
+    return returnedNoPicture('Gemini returned no picture.');
+  }
+
+  Iterable<Map> _modelOutputBlocks(Map<String, dynamic> payload) sync* {
     final steps = payload['steps'];
-    if (steps is List) {
-      for (final step in steps) {
-        if (step is! Map || step['type'] != 'model_output') continue;
-        final content = step['content'];
-        if (content is! List) continue;
-        for (final block in content) {
-          if (block is! Map || block['type'] != 'image') continue;
-          final data = block['data'];
-          if (data is String && data.trim().isNotEmpty) return data;
-        }
+    if (steps is! List) return;
+    for (final step in steps) {
+      if (step is! Map || step['type'] != 'model_output') continue;
+      final content = step['content'];
+      if (content is! List) continue;
+      for (final block in content) {
+        if (block is Map) yield block;
       }
     }
-    // The SDK convenience view of the same image block.
+  }
+
+  String? _inlinePicture(Map<String, dynamic> payload) {
+    for (final block in _modelOutputBlocks(payload)) {
+      if (block['type'] != 'image') continue;
+      final data = block['data'];
+      if (data is String && data.trim().isNotEmpty) return data;
+    }
     final outputImage = payload['output_image'];
     final data = outputImage is Map ? outputImage['data'] : null;
     return data is String && data.trim().isNotEmpty ? data : null;
+  }
+
+  bool _hasImageAddress(Map<String, dynamic> payload) {
+    for (final block in _modelOutputBlocks(payload)) {
+      if (block['type'] != 'image') continue;
+      final uri = block['uri'];
+      if (uri is String && uri.trim().isNotEmpty) return true;
+    }
+    final outputImage = payload['output_image'];
+    final uri = outputImage is Map ? outputImage['uri'] : null;
+    return uri is String && uri.trim().isNotEmpty;
+  }
+
+  bool _hasText(Map<String, dynamic> payload) {
+    for (final block in _modelOutputBlocks(payload)) {
+      if (block['type'] != 'text') continue;
+      final text = block['text'];
+      if (text is String && text.trim().isNotEmpty) return true;
+    }
+    final outputText = payload['output_text'];
+    return outputText is String && outputText.trim().isNotEmpty;
   }
 
   @override

@@ -80,10 +80,6 @@ class XaiImageBinding extends HttpImageGenerationBinding
   bool get isPaid => true;
 
   @override
-  String get noImageMessage =>
-      'xAI did not return an image; the request may have been refused.';
-
-  @override
   ImageRequestPreparation prepareRequest({
     required String prompt,
     required ImageGenerationQuality quality,
@@ -125,6 +121,21 @@ class XaiImageBinding extends HttpImageGenerationBinding
         },
       ),
     );
+  }
+
+  /// The synchronous REST schema documents no refusal or moderation field, so
+  /// an answer without inline data is never labelled a refusal.
+  @override
+  ImageReplyReading readReply(Map<String, dynamic> payload) {
+    final data = payload['data'];
+    final first = data is List && data.isNotEmpty ? data.first : null;
+    final raw = first is Map ? first['b64_json'] : null;
+    if (raw is String && raw.trim().isNotEmpty) return ImageReplyPicture(raw);
+    final url = first is Map ? first['url'] : null;
+    if (url is String && url.trim().isNotEmpty) {
+      return returnedNoPicture('xAI returned no picture, only an address.');
+    }
+    return returnedNoPicture('xAI returned no picture.');
   }
 
   @override
