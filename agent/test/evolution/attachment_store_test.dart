@@ -994,6 +994,39 @@ void main() {
     },
   );
 
+  test('fallback never selects fork staging files or linked payloads', () async {
+    final root = Directory(
+      '${home.path}${Platform.pathSeparator}${AttachmentStore.storageDirectoryName}',
+    );
+    final owner = await root.createTemp('interrupted-');
+    final prefix = '${owner.path}${Platform.pathSeparator}';
+    await File('${prefix}payload.png.part').writeAsString('unfinished');
+    final id = owner.path.split(Platform.pathSeparator).last;
+    expect(AttachmentStore.payloadPathForId(root.path, id), '${prefix}payload');
+    if (!Platform.isWindows) {
+      final outside = await File(
+        '${home.path}${Platform.pathSeparator}other-file',
+      ).writeAsString('not an attachment');
+      await Link('${prefix}payload.png').create(outside.path);
+      expect(
+        AttachmentStore.payloadPathForId(root.path, id),
+        '${prefix}payload',
+      );
+      await Link('${prefix}payload').create(outside.path);
+      expect(AttachmentStore.payloadPathForId(root.path, id), isNull);
+      final alias = '${root.path}${Platform.pathSeparator}alias';
+      await Link(alias).create(owner.path);
+      expect(AttachmentStore.payloadPathForId(root.path, 'alias'), isNull);
+    }
+    await File('${prefix}payload.pdf').writeAsString('first candidate');
+    expect(
+      AttachmentStore.payloadPathForId(root.path, id),
+      '${prefix}payload.pdf',
+    );
+    await File('${prefix}payload.txt').writeAsString('second candidate');
+    expect(AttachmentStore.payloadPathForId(root.path, id), isNull);
+  });
+
   test(
     'fork adoption stores payload.<ext> and keeps old plain payloads',
     () async {

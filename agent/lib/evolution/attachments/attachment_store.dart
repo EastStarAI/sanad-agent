@@ -273,31 +273,39 @@ final class AttachmentStore {
   /// The one owner answering where the payload of [attachmentId] lives under
   /// [root]: old plain `payload` files and new `payload.<ext>` files alike.
   ///
-  /// Falls back to the plain name when the directory holds no payload yet, so
-  /// a missing payload keeps today's canonical answer. Returns null only when
-  /// [attachmentId] would escape [root].
+  /// Keeps the historical plain-name answer for missing payloads, but never
+  /// selects a staging file, linked payload, or linked attachment directory.
   static String? payloadPathForId(String root, String attachmentId) {
     final normalizedRoot = p.normalize(root);
     final directory = p.normalize(p.join(normalizedRoot, attachmentId));
-    if (!p.isWithin(normalizedRoot, directory)) return null;
+    if (attachmentId != p.basename(attachmentId) ||
+        !p.isWithin(normalizedRoot, directory)) {
+      return null;
+    }
     final plain = p.join(directory, payloadFileName);
-    final entity = Directory(directory);
-    if (!entity.existsSync()) return plain;
     try {
-      final names = entity
-          .listSync()
-          .whereType<File>()
-          .map((file) => p.basename(file.path))
-          .where(
-            (name) =>
-                name == payloadFileName || name.startsWith('$payloadFileName.'),
-          )
-          .toList();
-      if (names.isEmpty || names.contains(payloadFileName)) return plain;
-      names.sort();
-      return p.join(directory, names.first);
+      final type = FileSystemEntity.typeSync(directory, followLinks: false);
+      if (type == FileSystemEntityType.notFound) return plain;
+      if (type != FileSystemEntityType.directory) return null;
+      String? payload;
+      const prefix = '$payloadFileName.';
+      for (final entry in Directory(directory).listSync(followLinks: false)) {
+        if (entry is! File) continue;
+        final name = p.basename(entry.path);
+        final isExtended =
+            name.startsWith(prefix) &&
+            _safeExtensionPattern.hasMatch(name.substring(prefix.length));
+        if (name != payloadFileName && !isExtended) continue;
+        if (payload != null) return null;
+        payload = entry.path;
+      }
+      if (payload != null) return payload;
+      return FileSystemEntity.typeSync(plain, followLinks: false) ==
+              FileSystemEntityType.notFound
+          ? plain
+          : null;
     } on FileSystemException {
-      return plain;
+      return null;
     }
   }
 
@@ -314,10 +322,7 @@ final class AttachmentStore {
       final candidate = p.normalize(p.join(p.dirname(_root.path), reference));
       if (p.isWithin(_root.path, candidate)) return candidate;
     }
-    final canonical = payloadPathForId(_root.path, attachment.id);
-    return canonical != null && p.isWithin(_root.path, canonical)
-        ? canonical
-        : null;
+    return payloadPathForId(_root.path, attachment.id);
   }
 
   /// Whether the staged payload stored at [relativePath] still exists inside
@@ -426,8 +431,10 @@ final class AttachmentStore {
       }
       _secureDirectorySync(targetDirectory);
       final target = File(p.join(_root.path, relativePath));
-      target.writeAsBytesSync(bytes, flush: true);
-      _secureFileSync(target);
+      final staged = File(p.join(targetDirectory.path, '.payload.part'));
+      staged.writeAsBytesSync(bytes, flush: true);
+      _secureFileSync(staged);
+      staged.renameSync(target.path);
       // The caller owns the surrounding write transaction (fork commit), so the
       // ownership row joins that same atomic boundary instead of opening a
       // nested one.
