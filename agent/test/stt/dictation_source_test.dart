@@ -7,6 +7,9 @@ import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_source.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_catalog.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:test/test.dart';
 
 /// Provider connections a test declares; no database and no credential store.
@@ -187,6 +190,19 @@ void main() {
         expect(source['source'], 'internal');
         expect(source['place'], 'inside_sanad');
       },
+    );
+  });
+
+  test('the Groq template exists for the bound source', () {
+    final profile = ProviderRegistry.findByNameOrAlias(kGroqTemplateId)!;
+    expect(profile.name, kGroqTemplateId);
+    expect(profile.defaultBaseUrl, 'https://api.groq.com/openai/v1');
+    expect(profile.authType, 'api_key');
+    expect(profile.apiKeyRequirement, ApiKeyRequirement.required);
+    expect(profile.authMethods, [ProviderAuthMethod.apiKey]);
+    expect(
+      profile.abilities,
+      containsAll([ProviderAbility.chat, ProviderAbility.transcription]),
     );
   });
 

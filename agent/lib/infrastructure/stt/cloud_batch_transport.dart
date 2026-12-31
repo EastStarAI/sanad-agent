@@ -7,6 +7,7 @@
 /// multipart wire (`POST <base>/audio/transcriptions`).
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -49,9 +50,29 @@ class CloudBatchResponse {
   final String body;
 }
 
+/// Thrown when an upload was aborted by the user (cancel during an upload):
+/// the request is closed at once and no answer ever arrives.
+class CloudBatchAborted implements Exception {
+  const CloudBatchAborted();
+
+  @override
+  String toString() => 'CloudBatchAborted';
+}
+
+/// One batch upload in flight. [abort] stops it at once.
+abstract class CloudBatchUpload {
+  /// The answer, or an error when the upload fails or is aborted.
+  Future<CloudBatchResponse> get response;
+
+  /// Closes the request at once so no answer arrives and nothing more is
+  /// uploaded; [response] fails with [CloudBatchAborted].
+  void abort();
+}
+
 /// Sends one batch transcription request. Faked in tests.
 abstract class CloudBatchTransport {
-  Future<CloudBatchResponse> send(CloudBatchRequest request);
+  /// Starts one request. The caller owns the upload and aborts it on cancel.
+  CloudBatchUpload send(CloudBatchRequest request);
 }
 
 /// Wraps 16 kHz mono PCM16 little-endian bytes in a RIFF/WAVE container: the
@@ -117,22 +138,49 @@ class HttpCloudBatchTransport implements CloudBatchTransport {
   final HttpClient Function() _clientFactory;
 
   @override
-  Future<CloudBatchResponse> send(CloudBatchRequest request) async {
-    final client = _clientFactory();
+  CloudBatchUpload send(CloudBatchRequest request) =>
+      _HttpBatchUpload(request, _clientFactory());
+}
+
+/// One HTTP batch upload. [abort] closes the underlying client with force, so
+/// an in-flight request is dropped without waiting for the provider's answer.
+class _HttpBatchUpload implements CloudBatchUpload {
+  _HttpBatchUpload(this._request, this._client) {
+    unawaited(_run());
+  }
+
+  final CloudBatchRequest _request;
+  final HttpClient _client;
+  final Completer<CloudBatchResponse> _done = Completer<CloudBatchResponse>();
+  bool _aborted = false;
+
+  @override
+  Future<CloudBatchResponse> get response => _done.future;
+
+  @override
+  void abort() {
+    if (_aborted) return;
+    _aborted = true;
+    _client.close(force: true);
+    if (!_done.isCompleted) _done.completeError(const CloudBatchAborted());
+  }
+
+  Future<void> _run() async {
     try {
       final boundary =
           '----sanad-dictation-${DateTime.now().microsecondsSinceEpoch}';
       final body = batchMultipartBody(
         boundary: boundary,
-        fields: request.fields,
-        filename: request.filename,
-        contentType: request.contentType,
-        bytes: request.bytes,
+        fields: _request.fields,
+        filename: _request.filename,
+        contentType: _request.contentType,
+        bytes: _request.bytes,
       );
-      final httpRequest = await client.postUrl(request.uri);
+      final httpRequest = await _client.postUrl(_request.uri);
+      if (_aborted) return;
       httpRequest.headers.set(
         HttpHeaders.authorizationHeader,
-        'Bearer ${request.apiKey}',
+        'Bearer ${_request.apiKey}',
       );
       httpRequest.headers.contentType = ContentType(
         'multipart',
@@ -143,9 +191,15 @@ class HttpCloudBatchTransport implements CloudBatchTransport {
       httpRequest.add(body);
       final response = await httpRequest.close();
       final text = await utf8.decoder.bind(response).join();
-      return CloudBatchResponse(statusCode: response.statusCode, body: text);
+      if (!_done.isCompleted) {
+        _done.complete(
+          CloudBatchResponse(statusCode: response.statusCode, body: text),
+        );
+      }
+    } on Object catch (error, stack) {
+      if (!_done.isCompleted) _done.completeError(error, stack);
     } finally {
-      client.close(force: true);
+      _client.close(force: true);
     }
   }
 }

@@ -66,6 +66,9 @@ class GroqBatchRecognizer extends CloudTranscriptionEngine {
   int _requests = 0;
   int _audioBytes = 0;
 
+  /// The upload in flight, if any; cancel aborts it at once.
+  CloudBatchUpload? _upload;
+
   @override
   void onAudio(Uint8List pcm16) {
     _audioBytes += pcm16.length;
@@ -100,6 +103,9 @@ class GroqBatchRecognizer extends CloudTranscriptionEngine {
   @override
   void onCancel() {
     _segmenter.reset();
+    final upload = _upload;
+    _upload = null;
+    upload?.abort();
   }
 
   Future<void> _send(ClosedPcmSegment segment) async {
@@ -133,15 +139,24 @@ class GroqBatchRecognizer extends CloudTranscriptionEngine {
     );
     _requests++;
     final clock = Stopwatch()..start();
+    final take = this.take;
+    final upload = _transport.send(request);
+    _upload = upload;
     final CloudBatchResponse response;
     try {
-      response = await _transport.send(request).timeout(_requestTimeout);
+      response = await upload.response.timeout(_requestTimeout);
     } on Object catch (error) {
+      if (identical(_upload, upload)) _upload = null;
+      // A cancel aborted this upload: nothing more is sent or emitted, and a
+      // late answer can never reach the next take.
+      if (cancelled || take != this.take || error is CloudBatchAborted) return;
+      upload.abort();
       fail(CloudDictationFailure.fromTransportError(error));
       return;
     }
+    if (identical(_upload, upload)) _upload = null;
     clock.stop();
-    if (cancelled) return;
+    if (cancelled || take != this.take) return;
     logCounts('cloud segment: bytes=${wav.length} audio_ms=${segment.audioMs}');
     if (response.statusCode != 200) {
       fail(CloudDictationFailure.fromHttpStatus(response.statusCode));

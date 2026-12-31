@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:sanad_agent/infrastructure/stt/cloud_batch_transport.dart';
@@ -44,16 +45,32 @@ class _Directory implements CloudProviderDirectory {
   String? apiKey(String providerId) => keys[providerId];
 }
 
+class _Upload implements CloudBatchUpload {
+  _Upload(this._response);
+
+  final Future<CloudBatchResponse> _response;
+  bool aborted = false;
+
+  @override
+  Future<CloudBatchResponse> get response => _response;
+
+  @override
+  void abort() => aborted = true;
+}
+
 class _Transport implements CloudBatchTransport {
   _Transport(this.handler);
 
   final Future<CloudBatchResponse> Function(CloudBatchRequest request) handler;
   final requests = <CloudBatchRequest>[];
+  final uploads = <_Upload>[];
 
   @override
-  Future<CloudBatchResponse> send(CloudBatchRequest request) {
+  CloudBatchUpload send(CloudBatchRequest request) {
     requests.add(request);
-    return handler(request);
+    final upload = _Upload(handler(request));
+    uploads.add(upload);
+    return upload;
   }
 }
 
@@ -218,6 +235,66 @@ stt:
           reason: 'a failure never rewrites the chosen source',
         );
         expect(service.transcriptionSourceChoice?.providerId, 'g1');
+      },
+    );
+
+    test(
+      'cancel during an upload ends the take at once, aborts the request, and its late text never enters the next take',
+      () async {
+        final local = FakeSttEngine();
+        final firstGate = Completer<CloudBatchResponse>();
+        var served = 0;
+        final transport = _Transport((_) {
+          served++;
+          if (served == 1) return firstGate.future;
+          return Future.value(
+            const CloudBatchResponse(statusCode: 200, body: '{"text":"fresh"}'),
+          );
+        });
+        final service = await chosenGroqOnly(transport, local);
+
+        final first = FakeDictationChannel();
+        final firstRun = service.handleChannel(first);
+        first.sendCommand(DictationCommand.start);
+        await first.awaitEvent('dictation_ready');
+        addAudio(first);
+        first.sendCommand(DictationCommand.stop);
+        await until(
+          () => transport.uploads.isNotEmpty,
+          reason: 'upload posted',
+        );
+        final upload = transport.uploads.single;
+
+        first.sendCommand(DictationCommand.cancel);
+        await firstRun.timeout(const Duration(seconds: 2));
+        expect(upload.aborted, isTrue);
+        expect(first.eventsOf('dictation_final'), isEmpty);
+        expect(first.eventsOf('dictation_done'), isEmpty);
+        expect(service.isBusy, isFalse);
+
+        // The abandoned upload's answer arrives late, then the next take runs.
+        firstGate.complete(
+          const CloudBatchResponse(
+            statusCode: 200,
+            body: '{"text":"stale take"}',
+          ),
+        );
+        await pumpEventQueue();
+
+        final second = FakeDictationChannel();
+        final secondRun = service.handleChannel(second);
+        second.sendCommand(DictationCommand.start);
+        await second.awaitEvent('dictation_ready');
+        addAudio(second);
+        second.sendCommand(DictationCommand.stop);
+        final finalEvent = await second.awaitEvent('dictation_final');
+        await second.awaitEvent('dictation_done');
+        await secondRun;
+
+        expect(finalEvent['text'], 'fresh');
+        expect(finalEvent['seq'], 1);
+        expect(second.eventsOf('dictation_final'), hasLength(1));
+        expect(local.started, isFalse);
       },
     );
 

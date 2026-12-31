@@ -383,6 +383,25 @@ class ProviderRegistry {
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
     ),
+    // groq — plan 746h: the one cloud batch transcription slice bound in this
+    // build (template id `groq`), chat on the same OpenAI-compatible base.
+    // Declared last so every earlier template keeps its relative order.
+    ProviderProfile(
+      name: 'groq',
+      displayName: 'Groq',
+      description: 'Groq inference (chat and batch transcription)',
+      defaultBaseUrl: 'https://api.groq.com/openai/v1',
+      envApiKeyName: 'GROQ_API_KEY',
+      envModelName: 'GROQ_MODEL',
+      envBaseUrlName: 'GROQ_API_BASE',
+      authType: 'api_key',
+      apiMode: 'chat_completions',
+      aliases: ['groq-cloud'],
+      docsUrl: 'https://console.groq.com/docs/speech-to-text',
+      apiKeyRequirement: ApiKeyRequirement.required,
+      authMethods: [ProviderAuthMethod.apiKey],
+      abilities: [ProviderAbility.chat, ProviderAbility.transcription],
+    ),
   ];
 
   static ProviderProfile? findByNameOrAlias(String identifier) {

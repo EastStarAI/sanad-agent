@@ -25,20 +25,42 @@ class _Directory implements CloudProviderDirectory {
   String? apiKey(String providerId) => keys[providerId];
 }
 
+class _FakeUpload implements CloudBatchUpload {
+  _FakeUpload(this._response);
+
+  final Future<CloudBatchResponse> _response;
+  bool aborted = false;
+
+  @override
+  Future<CloudBatchResponse> get response => _response;
+
+  @override
+  void abort() => aborted = true;
+}
+
 class _FakeTransport implements CloudBatchTransport {
   _FakeTransport({this.handler});
 
   final Future<CloudBatchResponse> Function(CloudBatchRequest request)? handler;
   final requests = <CloudBatchRequest>[];
+  final uploads = <_FakeUpload>[];
 
   @override
-  Future<CloudBatchResponse> send(CloudBatchRequest request) {
+  CloudBatchUpload send(CloudBatchRequest request) {
     requests.add(request);
     final h = handler;
-    if (h != null) return h(request);
-    return Future.value(
-      const CloudBatchResponse(statusCode: 200, body: '{"text":"hello"}'),
+    final upload = _FakeUpload(
+      h != null
+          ? h(request)
+          : Future.value(
+              const CloudBatchResponse(
+                statusCode: 200,
+                body: '{"text":"hello"}',
+              ),
+            ),
     );
+    uploads.add(upload);
+    return upload;
   }
 }
 
@@ -443,6 +465,71 @@ void main() {
       expect(events.whereType<SttFinalEvent>(), isEmpty);
       expect(events.whereType<SttDoneEvent>(), isEmpty);
     });
+
+    test(
+      'a cancel during an upload aborts it at once and its late text never lands',
+      () async {
+        final gate = Completer<CloudBatchResponse>();
+        var served = 0;
+        final transport = _FakeTransport(
+          handler: (_) {
+            served++;
+            if (served == 1) return gate.future;
+            return Future.value(
+              const CloudBatchResponse(
+                statusCode: 200,
+                body: '{"text":"next"}',
+              ),
+            );
+          },
+        );
+        final engine = GroqBatchRecognizer(
+          source: _source(),
+          directory: _directory(),
+          transport: transport,
+          segmenter: _ChunkSegmenter(),
+        );
+        final events = <SttEvent>[];
+        final sub = engine.events.listen(events.add);
+        await engine.start(
+          cloudModelFiles(modelId: engine.modelId, language: engine.language),
+          modelId: engine.modelId,
+        );
+        engine.acceptAudio(Uint8List.fromList(List.filled(64, 1)));
+        await pumpEventQueue();
+        expect(transport.uploads, hasLength(1));
+        final upload = transport.uploads.single;
+        expect(upload.aborted, isFalse);
+
+        // Cancel returns at once and aborts the open upload.
+        await engine.cancel().timeout(const Duration(seconds: 1));
+        expect(upload.aborted, isTrue);
+
+        // The late answer of the abandoned take arrives while the next take
+        // runs: it must emit no text.
+        final nextGate = Completer<void>();
+        unawaited(() async {
+          await nextGate.future;
+          gate.complete(
+            const CloudBatchResponse(
+              statusCode: 200,
+              body: '{"text":"stale take"}',
+            ),
+          );
+        }());
+        await engine.reset();
+        engine.acceptAudio(Uint8List.fromList(List.filled(64, 2)));
+        await pumpEventQueue();
+        nextGate.complete();
+        await engine.finish();
+        await pumpEventQueue();
+        await sub.cancel();
+
+        expect(transport.requests, hasLength(2));
+        final finals = events.whereType<SttFinalEvent>().toList();
+        expect(finals.map((f) => f.text).toList(), ['next']);
+      },
+    );
 
     test('no audio, transcript text, or key reaches a log', () async {
       const key = 'gsk_SECRETKEY_do_not_log';

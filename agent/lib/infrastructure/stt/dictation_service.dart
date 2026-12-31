@@ -694,12 +694,19 @@ class DictationService implements DictationControlHost {
       _warmEngine = null;
       final sameModel = _warmModelId == files.modelId;
       _warmModelId = null;
-      if (sameModel) {
+      if (sameModel && warm.warmReusable) {
         await warm.reset();
         _logger.info('dictation reusing warm model=${files.modelId}');
         return warm;
       }
       await warm.dispose();
+    }
+    // At most one retired worker may still be freeing while a replacement
+    // loads. The first replacement press does not wait; a further press
+    // waits for the serialized retiree disposals before loading a third
+    // model, so native models never stack without bound.
+    while (_pendingRetiredDisposals > 1) {
+      await _retiredDisposals;
     }
     final engine = createEngineFor(files);
     try {
@@ -717,11 +724,51 @@ class DictationService implements DictationControlHost {
     return engine;
   }
 
+  /// Serialized disposals of retired engines, and how many are still
+  /// freeing their native model. At most one disposal runs at a time and a
+  /// press that would load a third model waits for these (see
+  /// [acquireEngine]); the lease itself never waits.
+  Future<void> _retiredDisposals = Future<void>.value();
+  int _pendingRetiredDisposals = 0;
+
+  void _queueRetiredDispose(SttEngine engine, String modelId) {
+    _logger.warning(
+      'dictation disposing released engine model=$modelId',
+    );
+    _pendingRetiredDisposals++;
+    _retiredDisposals = _retiredDisposals.then((_) async {
+      try {
+        await engine.dispose();
+      } on Object catch (error) {
+        _logger.warning('dictation retired engine dispose failed: $error');
+      } finally {
+        _pendingRetiredDisposals--;
+      }
+    });
+  }
+
   /// Takes an engine back from a finished session.
   Future<void> releaseEngine(SttEngine engine, String modelId) async {
-    // A cloud recognizer holds nothing between takes: no warm residency.
-    if (!_settings.keepsModelWarm || engine is CloudTranscriptionEngine) {
+    // A cloud recognizer holds nothing between takes and is never warm-reused:
+    // its dispose closes its event stream at once and is not a retiree.
+    if (engine is CloudTranscriptionEngine) {
       await engine.dispose();
+      return;
+    }
+    if (!engine.warmReusable) {
+      // The finish ended by error, crash or timeout, a cancel landed behind
+      // its decode, or the session invalidated it: never park this worker
+      // warm. Its dispose waits for the worker's own native free (bounded
+      // by the finish timeout, never a kill) and is detached from the
+      // lease in the serialized retiree chain, so the next press builds a
+      // fresh engine at once while at most one retiree frees at a time.
+      await _dropWarmEngine();
+      _queueRetiredDispose(engine, modelId);
+      return;
+    }
+    if (!_settings.keepsModelWarm) {
+      // Free the lease without bypassing the replacement admission limit.
+      _queueRetiredDispose(engine, modelId);
       return;
     }
     await _dropWarmEngine();
@@ -865,5 +912,4 @@ class DictationService implements DictationControlHost {
     if (files.engine == SttEngineKind.whisperCpp) return WhisperCppSttEngine();
     return _engineFactory();
   }
-
 }

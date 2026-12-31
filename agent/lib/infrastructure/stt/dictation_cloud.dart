@@ -206,7 +206,21 @@ abstract class CloudTranscriptionEngine implements SttEngine {
   bool _disposed = false;
   bool _failed = false;
   int _seq = 0;
+  int _take = 0;
   Completer<void>? _finished;
+
+  /// A cloud recognizer is never parked warm: each take starts it fresh and
+  /// the service disposes it instead of retiring it.
+  @override
+  bool get warmReusable => false;
+
+  /// Nothing to invalidate: this engine is never warm-reused.
+  @override
+  void invalidateWarmReuse() {}
+
+  /// The present take number; cancel and reset start a new take so a late
+  /// answer from an abandoned take can never reach the next one.
+  int get take => _take;
 
   /// Longest wait for an already-running drain to settle.
   Duration get finishTimeout => const Duration(seconds: 120);
@@ -286,6 +300,7 @@ abstract class CloudTranscriptionEngine implements SttEngine {
 
   @override
   Future<void> reset() async {
+    _take++;
     _cancelled = false;
     _failed = false;
     _finished = null;
@@ -298,12 +313,14 @@ abstract class CloudTranscriptionEngine implements SttEngine {
   @override
   Future<void> cancel() async {
     _cancelled = true;
+    _take++;
     final finished = _finished;
     if (finished != null && !finished.isCompleted) finished.complete();
     onCancel();
   }
 
-  /// Abandons in-flight wire work; nothing else is emitted.
+  /// Abandons in-flight wire work at once (an upload is aborted); nothing else
+  /// is emitted.
   void onCancel() {}
 
   @override
