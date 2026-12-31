@@ -1,0 +1,151 @@
+---
+title: "Image Generation Runtime"
+description: "Agent-only Codex image binding and the off-by-default generate_image trial tool: transport, permission, media, safe failures, recovery, and the owner live trial."
+---
+
+# Image Generation Runtime
+
+## Scope and trial switch
+
+Card 823 card 1 adds one Agent-only image-generation binding and the
+`generate_image` tool behind an off-by-default trial switch. It does not add
+Client UI, a models-page control, an OpenAI API route, image editing, a hosted
+relay, or a declared `image_generation` provider ability.
+
+`Config.imageGenerationTrial` reads `IMAGE_GENERATION_TRIAL` and defaults to
+`false`. The setting is a trial switch, not a user feature flag. While it is
+false, the per-turn catalog is byte-identical to a build without this feature:
+no tool specification, schema, or description changes.
+
+`LocalRuntimeCatalog` asks its optional `ImageGenerationBindingResolver` only
+when the trial switch is true. The daemon wires the resolver to
+`resolveCodexImageGenerationBinding`, which returns a binding only for a
+signed-in `openai-codex` provider instance with an OAuth record that is not
+`relogin_required` and still carries an access token. Old Homes, instances
+without sign-in, and trial-off runtimes resolve null and add nothing.
+
+## Codex image binding
+
+`agent/lib/core/provider_runtime/image_generation/` owns the provider-neutral
+types and the Codex implementation. One call is one image, with no input image,
+mask, variation, or multiple-image output.
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://chatgpt.com/backend-api/codex/images/generations` |
+| body | `{prompt, model: "gpt-image-2", n: 1, quality, size, background: "opaque"}` |
+| quality | `low`, `medium`, `high` (tool default `low`) |
+| size | `square` → `1024x1024`, `portrait` → `1024x1536`, `landscape` → `1536x1024` (tool default `square`) |
+| read timeout | 300 seconds for the image POST; the tool execution timeout is 330 seconds |
+| retries | none, on any outcome |
+| redirects | never followed; any 3xx answer is refused and discarded without reading it for success |
+| response | first `data[0].b64_json` only, decoded and validated as PNG/JPEG/WebP within the shared `ImagePolicy` limits |
+| correlation | fresh `x-codex-image-turn-id` per attempt; `x-codex-imagegen-request-id` response header is kept when present |
+
+Headers are rebuilt at request time from the current OAuth access token:
+`Authorization: Bearer`, `Content-Type`, `Accept`, `originator: sanad-agent`,
+`User-Agent: SanadAgent/<version>`, and `x-codex-image-turn-id`.
+`ChatGPT-Account-ID` and `x-openai-internal-codex-residency` are derived from
+the access-token JWT claims each time and are never stored, logged, or placed in
+secret records. Sanad's originator and user agent are deliberately its own, not
+the reference client's strings; acceptance of this exact wire, originator, and
+user agent is unproven until the live trial below.
+
+An expired access token (within 60 seconds of expiry) refreshes once before the
+image POST through `POST https://auth.openai.com/oauth/token` using the existing
+provider OAuth refresh client id and redirect-refusal client. A successful
+refresh persists the refreshed OAuth bundle through the existing credential
+owner. A failed refresh marks the record `relogin_required` and returns an
+authentication failure; no image POST follows. Unknown body fields, empty
+`data`, malformed/empty base64, non-image bytes, and responses over the bounded
+body or 4 MiB image limit are typed safe failures. HTTP 401, 402, 403, and 429
+map to fixed safe messages; other non-200 statuses report only the status code.
+No raw provider body, token, account id, or prompt enters errors or logs.
+
+## `generate_image` tool contract
+
+`generate_image` is built by
+`agent/lib/capabilities/runtime/tool_builders/generate_image_tool.dart` and
+executed by
+`agent/lib/capabilities/runtime/workspace_tools/generate_image_handler.dart`.
+Its schema accepts only `prompt` (required, non-blank), `quality`
+(`low|medium|high`, default `low`), and `size` (`square|portrait|landscape`,
+default `square`); unknown keys are rejected. The source is `builtin_local`
+`sanad-agent.image_generation`, the permission class is the existing
+`image_generation` ability wire value, workspace is not required, approval is
+`{mode: default, sensitive: true, scope: once}`, the execution target is
+`local_runtime`, and it is not restart-replay-safe.
+
+Validation runs before permission. A blank prompt, unknown argument, invalid
+quality or size, or pre-cancelled call returns a typed invalid-input or
+execution failure without asking or sending. In `default` mode the call asks
+once through `PermissionManager` with display arguments containing the prompt,
+quality, size, and the note `One paid image.`; denial returns
+`permissionDenied` without sending. `full_access` runs without asking.
+
+The handler marks the attempt through the existing execution-progress callback
+(`request_sent: true`) immediately before the single POST. On success it
+normalizes the verified bytes through the shared `ImagePreparation` owner,
+stores them best-effort through `ToolResultMediaStore` under the existing
+view-image identity (`session_id`, `tool_call_id`, block index 1), and returns a
+typed text-then-image result. The text states dimensions, MIME, requested
+quality/size, and any differing quality/size echoed by the service. A failed
+store write never discards the inline image block. `generate_image` is included
+in `ViewImageMediaMetadata.mediaToolNames`, so existing local media projection,
+durable pruning, and retrieval treat its image like the other media tools; card
+2 owns any generated-specific naming or Client presentation.
+
+Unlike `view_image` and `system_screenshot`, `generate_image` does not fail
+closed on an unknown or unsupported current-route image-input capability. It
+always returns the typed image block: routes that accept images receive pixels,
+and text-only routes keep the stored image available on screen and for later
+conversation rendering through existing projection. The wire codec still
+enforces route image-input capability before any pixels are sent to a model.
+
+One INFO line is emitted on completion with status, byte count, dimensions,
+quality, size, and elapsed milliseconds; failure logs contain only status,
+failure kind, quality, size, and elapsed milliseconds. Prompt, body, token,
+account id, and residency never enter logs, events, history, or errors.
+
+## Outcome safety and recovery
+
+The image call is non-idempotent and has no server idempotency key. After the
+request is marked sent, a timeout, cancellation, transport failure before a
+response, crash, or restart ends with the shared wording "The image request
+outcome is unknown, may have been generated. It will not be retried
+automatically." The same wording is used by interrupted-tool resolution,
+history healing, terminalization when a persisted progress record says
+`request_sent: true`, and the execution coordinator. Cancellation before send
+and permission denial send nothing and report plain cancellation or denial.
+Provider failover and resumed history never re-dispatch `generate_image`; a
+completed result resolves from its durable media reference and history, never by
+generating again.
+
+## Out of scope for this card
+
+- Client generated-image card, gallery naming, or download naming (card 2/3).
+- The models page, provider ability execution declaration, or image defaults.
+- OpenAI API (`api.openai.com`) image generation or any second provider.
+- Editing an existing image (`images/edits`), masks, variations, multiple images.
+- Hosted relay changes or a new media route.
+
+## Owner live trial
+
+The wire, originator, user agent, and plan acceptance are unproven until one
+owner-run trial on the designated Test Home; no writer task runs this. From the
+Test Home worktree with a signed-in Codex instance in that Home, put
+`IMAGE_GENERATION_TRIAL=true` in the Test Home `.env`, then start the matched
+runtime:
+
+```bash
+sanad-dev run --home <test-home> --background
+```
+
+Ask the Agent in a fresh conversation to generate one image with the default
+low quality and square size, then verify the permission card appears and
+approve it once. Record only these facts: HTTP status (safe log line),
+generated dimensions and file size, requested versus reported quality/size,
+elapsed time, and whether the image appears and can be retrieved. Never record
+the token, account id, residency value, raw request body, or raw response body.
+After the trial, set the switch back to false unless the owner keeps the trial
+enabled.
