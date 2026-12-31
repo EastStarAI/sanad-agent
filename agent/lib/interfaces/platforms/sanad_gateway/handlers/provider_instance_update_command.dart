@@ -46,7 +46,8 @@ class ProviderInstanceUpdateCommand {
     final instanceId = event.payload['provider_instance_id'] as String? ?? '';
     final displayName = event.payload['display_name'] as String?;
     final defaultModel = event.payload['default_model'] as String?;
-    final baseUrl = event.payload['base_url'] as String?;
+    final suppliedBaseUrl = (event.payload['base_url'] as String?)?.trim();
+    final baseUrl = suppliedBaseUrl == '' ? null : suppliedBaseUrl;
     final protocol = event.payload['protocol'] as String?;
     final apiKey = (event.payload['api_key'] as String?)?.trim();
     final credentialAction = event.payload['credential_action'] as String?;
@@ -103,7 +104,7 @@ class ProviderInstanceUpdateCommand {
     // replacement key), so embedded credentials are refused at this write
     // boundary before anything is snapshotted or written. This mirrors the
     // create/metadata guards in ProviderInstanceService._normalizeBaseUrl.
-    if (baseUrl != null && baseUrl.trim().isNotEmpty) {
+    if (baseUrl != null) {
       ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
     }
     final newBaseUri = baseUrl == null

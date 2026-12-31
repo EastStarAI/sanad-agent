@@ -1,11 +1,16 @@
 import 'dart:convert';
 
+import 'package:sanad_agent/core/agent_runtime_service.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
+import 'package:sanad_agent/engine/adapters/user_attachment_wire_discloser.dart';
 import 'package:sanad_agent/engine/context/compaction_token_estimator.dart';
+import 'package:sanad_agent/engine/context/request_pressure_evaluator.dart';
+import 'package:sanad_agent/engine/context/request_pressure_snapshot.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -220,6 +225,71 @@ void main() {
             'an image attachment without recorded dimensions is bounded by '
             'the per-image ceiling instead of its transport bytes',
       );
+    });
+
+    test('picture links count near the limit unless the wire was measured', () {
+      setSanadStateHomeOverride('/state-home');
+      addTearDown(() => setSanadStateHomeOverride(null));
+      final pictures = [
+        for (final id in ['one', 'two', 'three'])
+          UserAttachment(
+            id: id,
+            safeName: '$id.png',
+            mimeType: 'image/png',
+            sizeBytes: 1024,
+            sha256: 'a' * 64,
+            kind: UserAttachmentKind.image,
+            agentLocalReference: 'attachments/$id/payload',
+            mediaId: 'media-$id',
+          ),
+      ];
+      final linkTokens = CompactionTokenEstimator.estimateText(
+        UserAttachmentWireDiscloser.discloseContent(
+          originalContent: null,
+          nonSafeAttachments: pictures,
+        ),
+      );
+      expect(linkTokens, greaterThan(50));
+      final withoutLinks =
+          CompactionTokenEstimator.estimateText('look') +
+          3 * CompactionTokenEstimator.maxImageTokensPerImage;
+
+      // The window has room for the request, but not for its links as well.
+      final evaluator = RequestPressureEvaluator();
+      final window =
+          withoutLinks +
+          linkTokens ~/ 2 +
+          evaluator.outputReservationTokens +
+          evaluator.safetyBufferTokens;
+      RequestPressureSnapshot pressure({int? wireTokens}) => evaluator.evaluate(
+        routeSignature: const RouteSignature(
+          providerInstanceId: 'local',
+          templateId: 'ollama',
+          configRevision: 1,
+          credentialRevision: 1,
+          modelId: 'model',
+          protocol: 'ollama',
+          normalizedBaseUrl: 'http://localhost',
+        ),
+        contextWindowTokens: window,
+        conversationMessages: [
+          Message(
+            role: MessageRole.user,
+            content: 'look',
+            attachments: pictures,
+          ),
+        ],
+        systemPrompt: '',
+        runtimeContext: '',
+        toolSchemas: const [],
+        wireEstimatedInputTokens: wireTokens,
+      );
+      expect(pressure().estimatedRequestTokens, withoutLinks + linkTokens);
+      expect(pressure().exceedsThreshold, isTrue);
+
+      final measured = pressure(wireTokens: withoutLinks);
+      expect(measured.estimatedRequestTokens, withoutLinks);
+      expect(measured.exceedsThreshold, isFalse);
     });
 
     test('wire payload pricing drops encoded media transport', () {

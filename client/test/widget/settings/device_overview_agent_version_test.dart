@@ -29,7 +29,9 @@ class _FakeDeviceSettingsClient extends DeviceSettingsClient {
     : super(DeviceCommandClient(connectionCoordinator: coordinator));
 
   @override
-  Future<DeviceSettingsSnapshot> load(DeviceConfig device) async => const DeviceSettingsSnapshot(
+  Future<DeviceSettingsSnapshot> load(DeviceConfig device) async => snapshot;
+
+  DeviceSettingsSnapshot snapshot = const DeviceSettingsSnapshot(
     cloudConnection: ManagedToggleSetting(
       enabled: false,
       managedExternally: false,
@@ -220,6 +222,37 @@ void main() {
     await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
+  }
+
+  // This editor owns the saved key only, so a connection's key is nothing it
+  // can clear.
+  for (final saved in [false, true]) {
+    testWidgets('the Serper key editor offers Clear only for its own key: $saved', (
+      tester,
+    ) async {
+      settingsClient.snapshot = DeviceSettingsSnapshot.fromJson({
+        'web_search': {
+          'provider': 'serper',
+          'serper_configured': saved,
+          'serper_key_available': true,
+          'serper_connection_name': 'My Search',
+        },
+      });
+      await pumpPage(tester, device: device());
+
+      final l10n = AppLocalizations.of(tester.element(find.byType(DeviceOverviewPage)))!;
+      expect(find.text(l10n.deviceClearKey), saved ? findsOneWidget : findsNothing);
+      final keyField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(DeviceOverviewPage.webSearchCardKey),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(
+        keyField.decoration!.hintText,
+        saved ? l10n.deviceSerperConfigured : l10n.deviceSerperEnterKey,
+      );
+    });
   }
 
   testWidgets('shows the Agent-reported capability version, never the Client version', (

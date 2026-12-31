@@ -27,6 +27,7 @@ import { basename, dirname, join } from 'node:path';
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, startAfterVerdict, writeJsonAtomic } from '../supervisor-core.mjs';
 import { createCardHookRunner } from '../supervisor-cards.mjs';
+import { prepareClaudeLaunch } from '../supervisor-claude.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry, TURN_NOT_ADMITTED_CAUSE } from '../supervisor-retry.mjs';
 import { clockNowMs, testClockEnabled } from '../supervisor-test-clock.mjs';
@@ -445,8 +446,9 @@ function lastDiagnosticLine(path) {
     // A continued attempt resends no route flags, so a result naming another
     // route is the only local evidence of a switch. The shared owner journals
     // both ends and keeps the change visible in status; the attempt history is
-    // already persisted with the transition above.
-    if (terminalState) {
+    // already persisted with the transition above. A Claude task resends its
+    // model, often as an alias the result spells out, so it proves no switch.
+    if (terminalState && task.implementer !== 'claude') {
       ctx.recordRouteChange(task, { attempt: attemptNumber, digest: attemptDigest, finishedAt });
     }
 
@@ -531,16 +533,19 @@ function lastDiagnosticLine(path) {
       // Stdin is never inherited: a delegated Sanad task reads its brief from
       // `--brief-file`, and `sanad-client` blocks on piped stdin until EOF, so
       // the child receives an immediate EOF instead of the supervisor's stdin.
+      const claude = task.implementer === 'claude'
+        ? prepareClaudeLaunch(task, ctx.manifest.tasks[task.id], ctx.runDir, process.env)
+        : null;
       const spawnOptions = {
         cwd: task.spawnCwd || task.workspace,
-        env: taskEnvironment(task, process.env),
+        env: claude?.env ?? taskEnvironment(task, process.env),
         windowsHide: true,
         // The worker leads its own process group so cancel, the forced kill, and
         // shutdown can signal the whole tree instead of the wrapper only.
         detached: GROUP_SIGNALS_SUPPORTED,
         stdio: streamRelay ? ['ignore', 'pipe', 'pipe'] : ['ignore', stdoutFd, stderrFd],
       };
-      child = spawnCommand(task.command, effectiveArgs, spawnOptions);
+      child = spawnCommand(task.command, claude?.args ?? effectiveArgs, spawnOptions);
     } catch (error) {
       closeTaskFds();
       finishTask(task, 127, null, error);

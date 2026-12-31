@@ -17,7 +17,7 @@ estimate_rationale: "M by one search provider on the new model, a one-time safe 
 
 Until this task ships, search behaves exactly as today. Here search moves onto
 the new model: search is an ability, search providers are real providers
-(Serper as one connection, its present key carried over once and safely), a
+(Serper as one connection; its present key stays where it is), a
 paid search is authorized at dispatch bound to the resolved provider, and
 DuckDuckGo stays free only. `web_fetch` is unchanged.
 
@@ -31,14 +31,13 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
   and its wire binding, added or edited through the existing add-provider and
   editor paths; the credential lives in the secret owner as an instance
   credential. One connection, one credential, no per-ability key.
-- **Key carried over once and safely:** read the existing `serper_api_key`
-  where it lives today, store it through the secret owner, verify the stored
-  credential before marking the carry complete; idempotent, no duplicate
-  connection, no second copy, secret never in logs or snapshots. A failed carry
-  leaves today's key path working so search never breaks; the original value
-  stays readable so an old Agent and a downgrade keep working. A nonempty
-  process environment override stays externally managed and is not copied
-  silently.
+- **No automatic carry (decision, card 816):** the one-time copy of the old key
+  into a connection was dropped. It needed durable phases, a retired state and a
+  lock around the generic provider edits, and every one of three review rounds
+  was rejected on those states. The old `.env` key stays where it is, is never
+  copied, moved or deleted by the connection, and is used while no Serper
+  connection supplies a key. A nonempty process override stays externally
+  managed and wins.
 - **DuckDuckGo free only:** keyless, no connection to add, no permission ask;
   chosen DuckDuckGo never falls through to Serper.
 - **Authorization at dispatch:** one call-local route resolves first; the tool
@@ -65,8 +64,8 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
 ## Invariants
 
 - No paid request leaves before an allow; denial or cancel sends none.
-- The carried key is stored once, verified, never logged, and never lost on
-  failure.
+- A key is never logged, and adding, failing to edit or deleting the connection
+  never changes the old key.
 - A free search never becomes a paid call inside the service.
 - `web_fetch` behavior and outputs are byte-identical to today.
 
@@ -74,21 +73,21 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
 
 ### G0 — Discovery
 
-- [ ] Read `web_tools.dart`, `web_search_service.dart`, the MCP wrapper's
+- [x] Read `web_tools.dart`, `web_search_service.dart`, the MCP wrapper's
       `ensureAuthorized` call, `permission_manager.dart` (`_requiresApproval`,
       `_computeCallIdentity`, `_useAnsweredAsk`), the `web_search_provider`
       and `serper_api_key` config path, the secret owner and the
       headless/scheduled turn paths.
 
-### G1 — Search provider and key carry-over
+### G1 — Search provider and key order
 
-- [ ] Serper is a curated connection with the search ability and wire binding,
+- [x] Serper is a curated connection with the search ability and wire binding,
       added and edited through the existing paths; the page's search row offers
       DuckDuckGo free and that connection.
-- [ ] The existing key carries over once and safely: verify before marking
-      complete, idempotent, no duplicate; failure keeps today's path working;
-      old Agent and downgrade still read the original; no key in logs or
-      snapshots.
+- [x] One resolver decides the key per search: process override, then the key
+      of the Serper connection, then the old `.env` key; an old key alone works
+      as before, counts again after the connection is removed, and never appears
+      in logs or snapshots.
 
 ### G2 — Dispatch-time authorization
 
@@ -115,17 +114,17 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
       `web_fetch` unchanged; full access never prompts; workspace deny wins;
       session and replayed decisions apply; scheduled/headless no-answer
       fixtures; hook veto fixture.
-- [ ] Carry-over fixtures: success stores once; failure keeps today's path and
-      no key in any log or snapshot; rerun is idempotent.
-- [ ] `docs/technical/web_search_runtime.md` and `docs/technical/provider_protocol.md`
-      updated; the old path marked deprecated after carry.
+- [x] Key-order fixtures: connection set, cleared and deleted; old key alone;
+      process override; a failed edit restores the connection key.
+- [x] `docs/technical/web_search_runtime.md` and `docs/technical/provider_protocol.md`
+      updated.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Success test scenario
 
-1. Upgraded Home with `serper_api_key` set: the key carries once into the
-   Serper connection, verified, with no duplicate and no log exposure; the old
-   Agent still starts and reads the original.
+1. Upgraded Home with `serper_api_key` set: search works as before with no new
+   connection; adding a Serper connection makes its key win, and deleting it
+   makes the old key count again.
 2. Fresh Home: DuckDuckGo is free, a call asks nothing and matches today's
    results; DuckDuckGo chosen with Serper configured sends no Serper request.
 3. Search set to Serper: the call resolves the route, the existing request
@@ -133,8 +132,8 @@ DuckDuckGo stays free only. `web_fetch` is unchanged.
    denying sends nothing.
 4. Allow for the session, then change the provider during a second ask: the
    call refuses or replans and never sends to the new provider.
-5. Break the stored credential write: carry fails visibly, today's search keeps
-   working, and nothing is lost.
+5. Break an edit of the Serper connection: the edit fails visibly, the previous
+   key is restored, and the old key is untouched.
 
 ## Definition of Done
 

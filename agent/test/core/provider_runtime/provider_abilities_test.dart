@@ -51,10 +51,14 @@ void main() {
       );
     });
 
-    test('only chat has an execution path today', () {
+    test('only chat and search have an execution path today', () {
       expect(ProviderAbility.chat.executable, isTrue);
+      expect(ProviderAbility.search.executable, isTrue);
       for (final ability in ProviderAbility.values) {
-        if (ability == ProviderAbility.chat) continue;
+        if (ability == ProviderAbility.chat ||
+            ability == ProviderAbility.search) {
+          continue;
+        }
         expect(ability.executable, isFalse, reason: ability.wireName);
       }
     });
@@ -134,8 +138,9 @@ void main() {
         final chat = profile.abilityDeclarations
             .where((d) => d.ability == ProviderAbility.chat)
             .toList();
-        // Task 1277: Deepgram is the one transcription-only template.
-        if (profile.name == 'deepgram') {
+        // Task 1277: Deepgram is transcription-only; Plan 746d: Serper is the
+        // one search-only template.
+        if (profile.name == 'deepgram' || profile.name == 'serper') {
           expect(chat, isEmpty, reason: profile.name);
           continue;
         }
@@ -159,6 +164,20 @@ void main() {
         custom.abilityDeclarations.map((d) => d.ability).toList(),
         [ProviderAbility.chat],
       );
+    });
+
+    test('serper declares the search ability with its wire binding only', () {
+      final serper = ProviderRegistry.findByNameOrAlias('serper')!;
+      expect(serper.declaresChat, isFalse);
+      expect(serper.abilities, [ProviderAbility.search]);
+      final declaration = serper.abilityDeclarations.single;
+      expect(declaration.ability, ProviderAbility.search);
+      expect(declaration.wire, isNotNull);
+      expect(declaration.wire, isNotEmpty);
+      expect(serper.supportsModelFetch, isFalse);
+      expect(serper.place, ProviderPlace.cloud);
+      expect(serper.supportsMultipleInstances, isFalse);
+      expect(ProviderRegistry.profiles.last.name, 'serper');
     });
 
     test('the public template map carries the declarations additively', () {
