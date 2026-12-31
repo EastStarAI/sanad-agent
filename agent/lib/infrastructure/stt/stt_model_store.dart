@@ -84,11 +84,13 @@ class SttModelStore {
     required this.sanadHome,
     HttpClient Function()? httpClient,
     SttModelFile sharedVadAsset = kSileroVadFile,
+    SttModelFile sharedWhisperVadAsset = kSileroWhisperVadFile,
     SttFreeSpaceProbe freeSpaceProbe = defaultSttFreeSpace,
     SttWritePipelineFactory createPipeline = IsolateWritePipeline.open,
     SttDigestFactory createDigest = createSttDigest,
   }) : _httpClient = httpClient ?? HttpClient.new,
        _sharedVadAsset = sharedVadAsset,
+       _sharedWhisperVadAsset = sharedWhisperVadAsset,
        _freeSpaceProbe = freeSpaceProbe,
        _createPipeline = createPipeline,
        _createDigest = createDigest;
@@ -132,6 +134,10 @@ class SttModelStore {
   /// configurable — the path stays `<sharedDir>/<name>`.
   final SttModelFile _sharedVadAsset;
 
+  /// The shared Silero ggml VAD descriptor whisper.cpp entries download. Same
+  /// injectable seam as the sherpa asset: tests never reach the live host.
+  final SttModelFile _sharedWhisperVadAsset;
+
   static const String _partialSuffix = '.partial';
 
   /// How many times one artifact may be requested again after a transient
@@ -147,6 +153,7 @@ class SttModelStore {
   String get sharedDir => '$modelsRoot/_shared';
   String modelDir(String id) => '$modelsRoot/$id';
   String get vadPath => '$sharedDir/${_sharedVadAsset.name}';
+  String get whisperVadPath => '$sharedDir/${_sharedWhisperVadAsset.name}';
 
   /// The persisted per-device model choice, beside the models it names.
   String get selectionPath => '$modelsRoot/selection.json';
@@ -193,7 +200,8 @@ class SttModelStore {
       }
       bytes += file.sizeBytes;
     }
-    // Only the sherpa runtime needs the shared silero VAD asset.
+    // Only the sherpa runtime needs its shared silero VAD asset; the whisper
+    // VAD is an optional capability (missing model falls back to batch).
     if (entry.engine == SttEngineKind.sherpa && !File(vadPath).existsSync()) {
       installed = false;
     }
@@ -238,7 +246,10 @@ class SttModelStore {
     // backwards on its own resume, against this method's own contract.
     final needsVad =
         entry.engine == SttEngineKind.sherpa && !File(vadPath).existsSync();
-    if (pending.isEmpty && !needsVad) {
+    final needsWhisperVad =
+        entry.engine == SttEngineKind.whisperCpp &&
+        !File(whisperVadPath).existsSync();
+    if (pending.isEmpty && !needsVad && !needsWhisperVad) {
       _logger.info('dictation model already installed: ${entry.id}');
       return;
     }
@@ -246,9 +257,10 @@ class SttModelStore {
       0,
       (sum, file) => sum + file.sizeBytes,
     );
-    final fetchBytes = needsVad
+    var fetchBytes = needsVad
         ? pendingBytes + _sharedVadAsset.sizeBytes
         : pendingBytes;
+    if (needsWhisperVad) fetchBytes += _sharedWhisperVadAsset.sizeBytes;
     final total = plan.completeBytes + fetchBytes;
     // Only what this run writes is charged against the volume: the artifacts it
     // already holds are not requested again.
@@ -266,6 +278,19 @@ class SttModelStore {
         grandTotal: total,
       );
       offset += _sharedVadAsset.sizeBytes;
+    }
+    if (needsWhisperVad) {
+      await _downloadFile(
+        _sharedWhisperVadAsset,
+        whisperVadPath,
+        id: entry.id,
+        onProgress: onProgress,
+        onPhase: onPhase,
+        isCancelled: isCancelled,
+        offsetBase: offset,
+        grandTotal: total,
+      );
+      offset += _sharedWhisperVadAsset.sizeBytes;
     }
     for (final file in pending) {
       await _downloadFile(
@@ -429,7 +454,10 @@ class SttModelStore {
     final plan = _installPlan(entry);
     final needsVad =
         entry.engine == SttEngineKind.sherpa && !File(vadPath).existsSync();
-    if (plan.pending.isEmpty && !needsVad) {
+    final needsWhisperVad =
+        entry.engine == SttEngineKind.whisperCpp &&
+        !File(whisperVadPath).existsSync();
+    if (plan.pending.isEmpty && !needsVad && !needsWhisperVad) {
       // Nothing is fetched, so there is no install to project: the run settles
       // as already-installed. A 100 % row here would be a flash, not progress.
       return (received: 0, total: 0);
@@ -446,6 +474,13 @@ class SttModelStore {
         _sharedVadAsset.sizeBytes,
       );
       total += _sharedVadAsset.sizeBytes;
+    }
+    if (needsWhisperVad) {
+      received += _resumableLength(
+        File('$whisperVadPath$_partialSuffix'),
+        _sharedWhisperVadAsset.sizeBytes,
+      );
+      total += _sharedWhisperVadAsset.sizeBytes;
     }
     for (final file in plan.pending) {
       received += _resumableLength(
@@ -673,7 +708,7 @@ class SttModelStore {
         encoder: '',
         decoder: '',
         tokens: '',
-        vad: '',
+        vad: File(whisperVadPath).existsSync() ? whisperVadPath : '',
         // A catalog row decodes the language it declares. `stt.language`
         // describes a `stt.model_path` override, which carries no catalog
         // metadata: handing it to a catalog row mistranslated every non-Arabic
@@ -730,7 +765,7 @@ class SttModelStore {
             encoder: '',
             decoder: '',
             tokens: '',
-            vad: '',
+            vad: File(whisperVadPath).existsSync() ? whisperVadPath : '',
             language: language,
             engine: SttEngineKind.whisperCpp,
             model: '${dir.path}/$name',

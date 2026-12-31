@@ -169,3 +169,62 @@ cleanup:
 SANAD_WHISPER_EXPORT const char* sanad_whisper_system_info(void) {
   return whisper_print_system_info();
 }
+
+// --- Silero VAD surface (whisper.cpp v1.9.5 built-in VAD) ---
+//
+// The VAD is a tiny encoder+LSTM over the ggml Silero v6.2.0 model. It is an
+// optional capability: an older shim without these exports still loads, and
+// the daemon falls back to its batch path. `sanad_whisper_vad_detect` feeds one
+// or more full 512-sample windows through the streaming entry point (LSTM state
+// kept between calls) and copies the per-window probabilities out.
+
+SANAD_WHISPER_EXPORT void* sanad_whisper_vad_load(const char* path_model,
+                          int n_threads,
+                          int use_gpu,
+                          char* err,
+                          int err_cap) {
+  whisper_log_set(sanad_whisper_quiet_log, NULL);
+  struct whisper_vad_context_params params = whisper_vad_default_context_params();
+  params.n_threads = n_threads > 0 ? n_threads : 1;
+  params.use_gpu = use_gpu != 0;
+  struct whisper_vad_context* vctx =
+      whisper_vad_init_from_file_with_params(path_model, params);
+  if (vctx == NULL) {
+    if (err != NULL && err_cap > 0) {
+      snprintf(err, (size_t)err_cap, "whisper_vad_init_from_file_with_params failed");
+    }
+    return NULL;
+  }
+  return vctx;
+}
+
+SANAD_WHISPER_EXPORT void sanad_whisper_vad_free(void* handle) {
+  if (handle == NULL) return;
+  whisper_vad_free((struct whisper_vad_context*)handle);
+}
+
+SANAD_WHISPER_EXPORT void sanad_whisper_vad_reset(void* handle) {
+  if (handle == NULL) return;
+  whisper_vad_reset_state((struct whisper_vad_context*)handle);
+}
+
+// Returns the number of probabilities copied into `out_probs`, or -1 on
+// failure or when the caller's buffer cannot hold them.
+SANAD_WHISPER_EXPORT int sanad_whisper_vad_detect(void* handle,
+                          const float* samples,
+                          int n_samples,
+                          float* out_probs,
+                          int out_cap) {
+  if (handle == NULL || samples == NULL || n_samples <= 0 ||
+      out_probs == NULL || out_cap <= 0) {
+    return -1;
+  }
+  struct whisper_vad_context* vctx = (struct whisper_vad_context*)handle;
+  if (!whisper_vad_detect_speech_no_reset(vctx, samples, n_samples)) return -1;
+  const int n = whisper_vad_n_probs(vctx);
+  if (n < 0 || n > out_cap) return -1;
+  const float* probs = whisper_vad_probs(vctx);
+  if (probs == NULL) return -1;
+  memcpy(out_probs, probs, (size_t)n * sizeof(float));
+  return n;
+}

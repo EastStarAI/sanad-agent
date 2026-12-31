@@ -5,13 +5,13 @@
   "artifacts": {
     "macos-arm64": {
       "_status": "locally-built",
-      "libsanad_whisper.dylib": "0131e2dc5d02ad0db0d4e5e4b816153580a88e55cf9fa2b9f9a58fd22568c088",
-      "libwhisper.1.dylib": "bfaf31f52b0827df7b7ca08796d93d621141bdd6e5ad457b535a832f3ad5b020",
-      "libggml.0.dylib": "4570854c075cdfe0ed58fd208ed3d457868943f6eefe667ac9e8259fe908dab8",
-      "libggml-base.0.dylib": "a7a148da6404dac456dd2da28c37e231b098ddd63cf7c4b1119decd5a8bfc113",
-      "libggml-cpu.0.dylib": "3608d334b978c0cb744f464093a281bb8d558c6ec99418b552a02cd587df1025",
-      "libggml-blas.0.dylib": "2f9724c041157cc8eff0d3a57dc4580e7cbf6dc62ba16b07fc794eab2b982e8a",
-      "libggml-metal.0.dylib": "80f8532030d9f01a60d9454913818fae9b93246876f1fdf0029dbedcd07322af"
+      "libsanad_whisper.dylib": "f210e4db7218d1d4861f7da504e15a4425db429c2a03c0952ea4bc48ef7ff329",
+      "libwhisper.1.dylib": "00f2414f4136a500fac59e2a539f6a1dd31570d25fe5596dd30977468cd8bc5d",
+      "libggml.0.dylib": "2d377e772e8520fb37e7150a6630e685ee4ef7630805abbe6798cc5c82c8469a",
+      "libggml-base.0.dylib": "24879c21292cd76be1fe3a47315a712bacab6c11ecc5435612738e944fcf4d06",
+      "libggml-cpu.0.dylib": "37f191331088edba0eedbe51c07566a8bd734a786e6a3352cd3a9a769e7122cc",
+      "libggml-blas.0.dylib": "ea67bbfe3ebc4f61218a484b9522bb01ab133dd94af86eb8c0723149f5bff3d9",
+      "libggml-metal.0.dylib": "a5b567ab1683aaf762dad8de26a9d5dd6f6cc7fdb59f93557b01457212070728"
     },
     "macos-x64": {
       "_status": "unpinned"

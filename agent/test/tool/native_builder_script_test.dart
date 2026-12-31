@@ -506,6 +506,10 @@ void main() {
       'sanad_whisper_audio_ctx',
       'sanad_whisper_run',
       'sanad_whisper_system_info',
+      'sanad_whisper_vad_load',
+      'sanad_whisper_vad_free',
+      'sanad_whisper_vad_reset',
+      'sanad_whisper_vad_detect',
     ]) {
       expect(
         RegExp('SANAD_WHISPER_EXPORT[^;]*\\b$symbol\\b').hasMatch(source),
