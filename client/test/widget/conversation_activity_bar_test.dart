@@ -383,10 +383,10 @@ void main() {
         expect(barSurface.color, composerSurface.color);
         expect(barSurface.color, ComposerSurface.fill(scheme));
 
-        // Top corners take the composer's radius; the bottom stays square.
-        final topRadius = BorderRadius.only(
-          topLeft: ComposerSurface.radius.topLeft,
-          topRight: ComposerSurface.radius.topRight,
+        // Top corners take the composer's top radius; the bottom stays square.
+        const topRadius = BorderRadius.only(
+          topLeft: Radius.circular(26),
+          topRight: Radius.circular(26),
         );
         expect(barSurface.borderRadius, topRadius);
         expect(

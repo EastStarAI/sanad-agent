@@ -4,6 +4,7 @@
 // extraction is only a move when these lists stay identical (113b C5).
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
@@ -31,6 +32,7 @@ import '../helpers/pump_app.dart';
 const _composerSurface = <String>[
   'key: chat_input',
   'key: composer_add_attachment',
+  'key: composer_bottom_row',
   'key: composer_focus_surface',
   'key: model_selector_btn',
   'key: route_thinking_mode_unavailable',
@@ -40,9 +42,9 @@ const _composerSurface = <String>[
   'semantics-tooltip: Thinking mode selection is not available for this device.',
   'semantics: Add attachments',
   'semantics: Send message',
+  'semantics: Unavailable',
   'text: Ask Sanad anything',
   'text: Provider 1',
-  'text: Unavailable',
   'text: gpt-4o',
   'tooltip: Add attachments',
   'tooltip: Send message',
@@ -269,10 +271,31 @@ void main() {
         );
         await tester.pump();
         expect(tester.takeException(), isNull, reason: 'no RenderFlex overflow at $width in a 1200px window');
-        if (sessionId == null) {
-          final model = tester.getRect(find.byKey(const Key('model_selector_btn')));
-          final thinking = tester.getRect(find.byKey(const Key('route_thinking_mode_unavailable')));
-          expect(locale.languageCode == 'ar' ? model.left - thinking.right : thinking.left - model.right, 8);
+        final row = find.byKey(const Key('composer_bottom_row'));
+        expect(tester.getSize(row).height, 48);
+        final thinking = find.byKey(const Key('route_thinking_mode_unavailable'));
+        final thinkingSize = tester.getSize(thinking);
+        if (width < 600) {
+          // Narrow rows keep the selectors icon-only at a touch-sized 36 pt.
+          expect(thinkingSize, const Size(36, 36));
+          expect(find.descendant(of: thinking, matching: find.byType(Text)), findsNothing);
+        } else {
+          // A wide pane keeps the words.
+          expect(thinkingSize.width, greaterThan(36));
+          final label = lookupAppLocalizations(locale).thinkingModeUnavailableLabel;
+          expect(find.descendant(of: thinking, matching: find.text(label)), findsOneWidget);
+        }
+        final model = find.byKey(const Key('model_selector_btn'));
+        expect(tester.getSize(model).height, 36);
+        final rowRect = tester.getRect(row);
+        final modelRect = tester.getRect(model);
+        expect(modelRect.left, greaterThanOrEqualTo(rowRect.left));
+        expect(modelRect.right, lessThanOrEqualTo(rowRect.right));
+        if (locale.languageCode == 'ar') {
+          final modelText = find.descendant(of: model, matching: find.text('a-very-long-model-name-for-overflow-test'));
+          if (modelText.evaluate().isNotEmpty) {
+            expect(tester.renderObject<RenderParagraph>(modelText).textDirection, TextDirection.ltr);
+          }
         }
       });
     }

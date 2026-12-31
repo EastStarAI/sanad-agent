@@ -1267,7 +1267,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
-      expect(find.text('P1 | model-narrow'), findsOneWidget);
+      expect(find.text('model-narrow'), findsOneWidget);
+      expect(find.text('P1'), findsOneWidget);
       expect(providerClient.modelSnapshotCalls, 1);
 
       final selector = find.byKey(const Key('route_thinking_mode_selector_button'));
@@ -1275,17 +1276,17 @@ void main() {
         tester.view.physicalSize = const Size(520, 800);
         await tester.pumpAndSettle();
         expect(
-          find.ancestor(of: selector, matching: find.byType(Wrap)),
-          findsOneWidget,
-          reason: 'compact composer branch mounts the thinking control inside Wrap (cycle $i)',
+          tester.getSize(selector),
+          const Size(36, 36),
+          reason: 'compact composer branch is icon-only (cycle $i)',
         );
 
         tester.view.physicalSize = const Size(900, 800);
         await tester.pumpAndSettle();
         expect(
-          find.ancestor(of: selector, matching: find.byType(Wrap)),
-          findsNothing,
-          reason: 'wide composer branch mounts the thinking control inside Row (cycle $i)',
+          tester.getSize(selector).width,
+          greaterThan(36),
+          reason: 'wide composer branch keeps the label words (cycle $i)',
         );
       }
 
@@ -1302,7 +1303,7 @@ void main() {
         expect(selector, findsOneWidget, reason: 'dictation end remounts the control (cycle $i)');
       }
 
-      expect(find.text('P1 | model-narrow'), findsOneWidget);
+      expect(find.text('model-narrow'), findsOneWidget);
       expect(
         providerClient.modelSnapshotCalls,
         1,

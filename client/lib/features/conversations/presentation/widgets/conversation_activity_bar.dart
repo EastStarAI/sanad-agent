@@ -243,8 +243,8 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     // edge is the seam where the two meet. Its height follows its content.
     final showComposerBlur = widget.showComposerBlur;
     final topRadius = BorderRadius.only(
-      topLeft: ComposerSurface.radius.topLeft,
-      topRight: ComposerSurface.radius.topRight,
+      topLeft: Radius.circular(ComposerSurface.topRadius),
+      topRight: Radius.circular(ComposerSurface.topRadius),
     );
     final outline = BorderSide(color: colors.outline.withValues(alpha: ComposerSurface.outlineAlpha), width: 1.0);
 

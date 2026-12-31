@@ -16,8 +16,6 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
-import '../sidebar/sidebar_composition.dart';
-
 /// Model selector chip: the selected model label, its usage fill, and the
 /// picker.
 ///
@@ -271,16 +269,23 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
     final provider = parts.length > 1 ? parts[0] : null;
     final model = parts.length > 1 ? parts[1] : text;
 
-    final useTwoLineLayout = provider != null && SidebarBreakpoints.isCompact(context);
+    final modelStyle = AppTypography.text(
+      context,
+      color: widget.dimTextColor,
+      fontSize: 11,
+      fontWeight: FontWeight.w500,
+    );
 
     return Container(
+      constraints: const BoxConstraints(minHeight: 36),
+      padding: const EdgeInsets.symmetric(horizontal: 7),
       decoration: BoxDecoration(
         color: widget.chipBgColor.withValues(alpha: 0.50),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: widget.borderColor),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         child: Stack(
           alignment: Alignment.centerLeft,
           children: [
@@ -296,60 +301,56 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
                   ),
                 ),
               ),
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: useTwoLineLayout ? 2 : 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (contextUsage?.usageFraction != null) ...[
-                    ContextUsageIndicator(usage: contextUsage!),
-                    const SizedBox(width: 6),
-                  ],
-                  if (useTwoLineLayout)
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            model,
-                            style: AppTypography.text(context,
-                              color: widget.dimTextColor,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            provider,
-                            style: AppTypography.text(context,
-                              color: widget.dimTextColor.withValues(alpha: 0.7),
-                              fontSize: 9,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    // The always-available picker must stay horizontally bounded
-                    // in a narrow composer: the label shrinks instead of
-                    // overflowing the row.
-                    Flexible(
-                      child: Text(
-                        text,
-                        style: AppTypography.text(context, color: widget.dimTextColor, fontSize: 11),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.keyboard_arrow_down, size: 12, color: widget.dimTextColor),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (contextUsage?.usageFraction != null) ...[
+                  ContextUsageIndicator(usage: contextUsage!),
+                  const SizedBox(width: 5),
                 ],
-              ),
+                // Model names stay left to right even in an RTL composer, and
+                // are cut at their end rather than at their start.
+                Flexible(
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: provider != null
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Text(
+                                model,
+                                textAlign: TextAlign.center,
+                                style: modelStyle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                provider,
+                                textAlign: TextAlign.center,
+                                style: AppTypography.text(
+                                  context,
+                                  color: widget.dimTextColor.withValues(alpha: 0.7),
+                                  fontSize: 9.5,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          )
+                        : Text(
+                            model,
+                            textAlign: TextAlign.center,
+                            style: modelStyle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Icon(Icons.keyboard_arrow_down, size: 14, color: widget.dimTextColor),
+              ],
             ),
           ],
         ),

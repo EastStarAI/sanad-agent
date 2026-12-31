@@ -242,6 +242,49 @@ void main() {
       WorkspacePermissionMode.defaultMode,
     );
   });
+
+  testWidgets('compact chip is icon-only with a labelled tooltip and the menu keeps its words', (tester) async {
+    await tester.pumpWidget(
+      BlocProvider<ConversationInputCubit>.value(
+        value: inputCubit,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: kSupportedLocales,
+          home: Scaffold(
+            body: Center(
+              child: ComposerPermissionModeChip(
+                permissionMode: WorkspacePermissionMode.fullAccess,
+                isLoadingPermissionMode: false,
+                iconOnly: true,
+                dimTextColor: Colors.black54,
+                chipBgColor: Colors.grey.shade200,
+                borderColor: Colors.grey,
+                workspacePath: '/work/root',
+                onConfirmFullAccess: () async => true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(Text), findsNothing);
+    expect(
+      tester.getSize(find.byKey(const Key('permission_mode_selector_button'))),
+      const Size(36, 36),
+    );
+    expect(find.bySemanticsLabel(RegExp('/work/root')), findsOneWidget);
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.shield_outlined)).color,
+      Theme.of(tester.element(find.byType(ComposerPermissionModeChip))).colorScheme.tertiary,
+    );
+
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Full Access'), findsWidgets);
+    expect(find.text('Default'), findsWidgets);
+  });
 }
 
 class _RecordingInputCubit extends ConversationInputCubit {

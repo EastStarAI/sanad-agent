@@ -36,7 +36,6 @@ import 'package:sanad_client/features/dictation/presentation/widgets/dictation_m
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
-import '../sidebar/sidebar_composition.dart';
 import 'attachment_source_sheet.dart';
 import 'composer_attachment_rail.dart';
 import 'composer_helpers.dart';
@@ -104,18 +103,10 @@ class ComposerContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final innerBg = Colors.transparent;
-
-    final composerCard = Container(
-      decoration: BoxDecoration(
-        color: innerBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    final composerCard = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
           if (inputSlice.requiresWorkspace && inputSlice.selectedWorkspace == null) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -126,7 +117,7 @@ class ComposerContainer extends StatelessWidget {
           ],
           _buildAttachmentRail(context),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: MultilineSubmissionShortcuts(
               controller: chatController,
               onSubmit: () {
@@ -221,17 +212,13 @@ class ComposerContainer extends StatelessWidget {
           ),
           _buildBottomRow(context),
         ],
-      ),
     );
 
     final focusSurface = GestureDetector(
       key: const Key('composer_focus_surface'),
       behavior: HitTestBehavior.opaque,
       onTap: chatFocusNode.requestFocus,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: composerCard,
-      ),
+      child: composerCard,
     );
     final surface = AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
     return _ComposerDeviceOnlineEdge(
@@ -387,19 +374,6 @@ class ComposerContainer extends StatelessWidget {
       borderColor: borderColor,
     );
 
-    final thinkingModeChip = RouteThinkingModeSelector(
-      capabilities: capabilities,
-      inputSlice: inputSlice,
-      activeAgent: agentSlice.activeAgent,
-      chipBuilder: (context, label, {required enabled}) {
-        return _buildThinkingModeChipShell(
-          context,
-          label: label,
-          enabled: enabled,
-        );
-      },
-    );
-
     final sendStopButton = ValueListenableBuilder<TextEditingValue>(
       valueListenable: chatController,
       builder: (context, value, _) {
@@ -435,78 +409,73 @@ class ComposerContainer extends StatelessWidget {
           )
         : null;
 
-    // The trailing controls are one slot in every layout, so the element that
-    // owns an in-flight action survives the row changing shape underneath it.
-    // Only the middle slot swaps (the meter while listening, the selectors
-    // otherwise); the mic and the Send/Stop control never move between branches.
-    // Moving them did move them: the send continuation resumed on a context the
-    // rebuild had already unmounted, and the transcript was never dispatched.
-    final isCompact = SidebarBreakpoints.isCompact(context);
-    final trailingGap = isCompact ? 4.0 : 8.0;
-    final trailingControls = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(width: trailingGap),
-        if (dictationMicButton != null) ...[
-          dictationMicButton,
-          SizedBox(width: trailingGap),
-        ],
-        sendStopButton,
-      ],
-    );
-
-    // Compactness follows the pane, not the window: a wide window with the
-    // right panel docked leaves a narrow conversation pane, and the bottom
-    // row must take the Wrap branch there instead of overflowing.
+    // One row for every width: the row's own width decides the selector shape,
+    // and the model chip is the only flexible child, so nothing ever wraps.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final rowCompact = isCompact || (sessionId != null && constraints.maxWidth < 600);
-        return Container(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: borderColor),
-            ),
+        final rowCompact = AppPlatform.isMobile || constraints.maxWidth < 600;
+        final thinkingModeChip = RouteThinkingModeSelector(
+          capabilities: capabilities,
+          inputSlice: inputSlice,
+          activeAgent: agentSlice.activeAgent,
+          chipBuilder: (context, label, {required enabled}) => _buildThinkingModeChipShell(
+            context,
+            label: label,
+            enabled: enabled,
+            compact: rowCompact,
           ),
+        );
+        final showPermission =
+            !dictationActive &&
+            ComposerPermissionGate.shouldShow(
+              hasPendingRequest: hasPendingRequest,
+              capabilities: capabilities,
+              inputSlice: inputSlice,
+            );
+        const gap = SizedBox(width: 5);
+        return Container(
+          key: const Key('composer_bottom_row'),
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Semantics(
-                    label: AppLocalizations.of(context)!.attachmentAdd,
-                    button: true,
-                    child: IconButton(
-                      key: const Key('composer_add_attachment'),
-                      tooltip: AppLocalizations.of(context)!.attachmentAdd,
-                      icon: Icon(Symbols.add, size: 20, color: dimTextColor),
-                      onPressed: () => _handleAddAttachment(context),
-                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                      padding: EdgeInsets.zero,
-                    ),
+              Semantics(
+                label: AppLocalizations.of(context)!.attachmentAdd,
+                button: true,
+                child: SizedBox(
+                  width: 30,
+                  height: 36,
+                  child: IconButton(
+                    key: const Key('composer_add_attachment'),
+                    tooltip: AppLocalizations.of(context)!.attachmentAdd,
+                    icon: Icon(Symbols.add, size: 22, color: dimTextColor),
+                    onPressed: () => _handleAddAttachment(context),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 30, height: 36),
                   ),
-                  const SizedBox(width: 8),
-                  // The permission picker steps aside while dictation is active: the
-                  // row shows the live meter instead, and the value is unchanged.
-                  if (!dictationActive &&
-                      ComposerPermissionGate.shouldShow(
-                        hasPendingRequest: hasPendingRequest,
-                        capabilities: capabilities,
-                        inputSlice: inputSlice,
-                      )) ...[
-                    ComposerPermissionModeChip(
-                      permissionMode: inputSlice.permissionMode,
-                      isLoadingPermissionMode: inputSlice.isLoadingPermissionMode,
-                      dimTextColor: dimTextColor,
-                      chipBgColor: chipBgColor,
-                      borderColor: borderColor,
-                      onConfirmFullAccess: onConfirmFullAccess,
-                      workspacePath: inputSlice.selectedWorkspace?.path,
-                    ),
-                  ],
-                ],
+                ),
               ),
+              // The permission picker steps aside while dictation is active: the
+              // row shows the live meter instead, and the value is unchanged.
+              if (showPermission) ...[
+                gap,
+                ComposerPermissionModeChip(
+                  permissionMode: inputSlice.permissionMode,
+                  isLoadingPermissionMode: inputSlice.isLoadingPermissionMode,
+                  iconOnly: rowCompact,
+                  dimTextColor: dimTextColor,
+                  chipBgColor: chipBgColor,
+                  borderColor: borderColor,
+                  onConfirmFullAccess: onConfirmFullAccess,
+                  workspacePath: inputSlice.selectedWorkspace?.path,
+                ),
+              ],
+              if (!dictationActive) ...[
+                gap,
+                thinkingModeChip,
+              ],
+              gap,
               // The middle slot is the only one that swaps. While listening, the
               // model and thinking selectors give it to the meter, which fills the
               // space they had; nothing about their state changes, so they return
@@ -514,40 +483,20 @@ class ComposerContainer extends StatelessWidget {
               Expanded(
                 child: dictationActive
                     ? const Padding(
-                        padding: EdgeInsetsDirectional.only(start: 8),
+                        padding: EdgeInsetsDirectional.only(start: 5),
                         child: DictationComposerBackdrop(),
                       )
-                    : rowCompact
-                    ? Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        mainAxisSize: MainAxisSize.max,
-                        children: [
-                          Flexible(
-                            child: Wrap(
-                              direction: Axis.horizontal,
-                              alignment: WrapAlignment.center,
-                              spacing: 4,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                modelChip,
-                                thinkingModeChip,
-                              ],
-                            ),
-                          ),
-                        ],
-                      )
-                    : Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        mainAxisSize: MainAxisSize.max,
-                        children: [
-                          modelChip,
-                          const SizedBox(width: 8),
-                          thinkingModeChip,
-                        ],
+                    : Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: modelChip,
                       ),
               ),
-              trailingControls,
+              gap,
+              if (dictationMicButton != null) ...[
+                dictationMicButton,
+                gap,
+              ],
+              sendStopButton,
             ],
           ),
         );
@@ -559,22 +508,37 @@ class ComposerContainer extends StatelessWidget {
     BuildContext context, {
     required String label,
     required bool enabled,
+    required bool compact,
   }) {
-    final isCompact = SidebarBreakpoints.isCompact(context);
+    final decoration = BoxDecoration(
+      color: chipBgColor.withValues(alpha: 0.50),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: borderColor),
+    );
+    if (compact) {
+      final iconOnly = Container(
+        width: 36,
+        height: 36,
+        decoration: decoration,
+        alignment: Alignment.center,
+        child: Icon(Symbols.neurology, size: 20, color: dimTextColor),
+      );
+      return Opacity(
+        opacity: enabled ? 1 : 0.55,
+        child: Semantics(label: label, button: enabled, child: iconOnly),
+      );
+    }
     return Opacity(
       opacity: enabled ? 1 : 0.55,
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: isCompact ? 4 : 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: chipBgColor.withValues(alpha: 0.50),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: borderColor),
-        ),
+        constraints: const BoxConstraints(minHeight: 32),
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        decoration: decoration,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Symbols.neurology, size: 16, color: dimTextColor),
-            const SizedBox(width: 4),
+            const SizedBox(width: 5),
             // The always-visible control must stay horizontally bounded in a
             // narrow composer: the label shrinks instead of overflowing the row.
             Flexible(
@@ -586,8 +550,8 @@ class ComposerContainer extends StatelessWidget {
               ),
             ),
             if (enabled) ...[
-              const SizedBox(width: 4),
-              Icon(Icons.keyboard_arrow_down, size: 12, color: dimTextColor),
+              const SizedBox(width: 5),
+              Icon(Icons.keyboard_arrow_down, size: 13, color: dimTextColor),
             ],
           ],
         ),
