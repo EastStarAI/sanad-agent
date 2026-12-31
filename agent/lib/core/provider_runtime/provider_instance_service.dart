@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../engine/adapters/provider_profile.dart';
 import '../../engine/adapters/provider_registry.dart';
+import '../../evolution/db/sqlite_transaction.dart';
 import 'provider_abilities.dart';
 import 'provider_discovery_error.dart';
 import 'provider_discovery_projection.dart';
@@ -467,7 +468,7 @@ class ProviderInstanceService {
 
   // ── Default ──────────────────────────────────────────────────────────
 
-  void setDefault(String id) {
+  void setDefault(String id, {String? defaultModel}) {
     final existing = _repo.findById(id);
     if (existing == null) {
       throw StateError('Provider instance not found: $id');
@@ -475,7 +476,16 @@ class ProviderInstanceService {
     if (existing.status != InstanceStatus.ready) {
       throw StateError('Only ready provider instances can become default.');
     }
-    _repo.setDefault(id);
+    if (defaultModel == null) {
+      _repo.setDefault(id);
+      return;
+    }
+    // The provider and its default model land together or not at all: a
+    // rejected model leaves the previous default untouched.
+    SqliteTransaction.joinOrRun<void>(_repo.db, () {
+      updateMetadata(id, defaultModel: defaultModel);
+      _repo.setDefault(id);
+    });
   }
 
   void clearDefault() => _repo.clearDefault();

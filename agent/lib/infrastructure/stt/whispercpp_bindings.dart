@@ -60,15 +60,65 @@ typedef _RunDart =
       Pointer<Int32>,
     );
 
+typedef _InitLogNative = Void Function();
+typedef _InitLogDart = void Function();
+
+/// Window length of the pinned Silero v6.2.0 ggml VAD model (512 samples =
+/// 32 ms at 16 kHz, read from the model header's `n_window`).
+const int kWhisperVadWindowSamples = 512;
+
+typedef _VadLoadNative =
+    Pointer<Void> Function(Pointer<Utf8>, Int32, Int32, Pointer<Uint8>, Int32);
+typedef _VadLoadDart =
+    Pointer<Void> Function(Pointer<Utf8>, int, int, Pointer<Uint8>, int);
+
+typedef _VadFreeNative = Void Function(Pointer<Void>);
+typedef _VadFreeDart = void Function(Pointer<Void>);
+
+typedef _VadResetNative = Void Function(Pointer<Void>);
+typedef _VadResetDart = void Function(Pointer<Void>);
+
+typedef _VadDetectNative =
+    Int32 Function(Pointer<Void>, Pointer<Float>, Int32, Pointer<Float>, Int32);
+typedef _VadDetectDart =
+    int Function(Pointer<Void>, Pointer<Float>, int, Pointer<Float>, int);
+
 /// Loads the shim once per process and exposes the two calls the worker needs.
 class WhisperCppLibrary {
-  WhisperCppLibrary._(this._lib, this._load, this._free, this._audioCtx, this._run);
+  WhisperCppLibrary._(
+    this._lib,
+    this._load,
+    this._free,
+    this._audioCtx,
+    this._run, {
+    _InitLogDart? initLog,
+    _VadLoadDart? vadLoad,
+    _VadFreeDart? vadFree,
+    _VadResetDart? vadReset,
+    _VadDetectDart? vadDetect,
+  }) : _initLog = initLog,
+       _vadLoad = vadLoad,
+       _vadFree = vadFree,
+       _vadReset = vadReset,
+       _vadDetect = vadDetect;
 
   final DynamicLibrary _lib;
   final _LoadDart _load;
   final _FreeDart _free;
   final _AudioCtxDart _audioCtx;
   final _RunDart _run;
+  final _InitLogDart? _initLog;
+  final _VadLoadDart? _vadLoad;
+  final _VadFreeDart? _vadFree;
+  final _VadResetDart? _vadReset;
+  final _VadDetectDart? _vadDetect;
+
+  /// True when this shim exports the whole optional Silero VAD surface.
+  bool get supportsVad =>
+      _vadLoad != null &&
+      _vadFree != null &&
+      _vadReset != null &&
+      _vadDetect != null;
 
   /// Kept alive so the underlying handle is never closed while in use.
   DynamicLibrary get library => _lib;
@@ -230,14 +280,65 @@ class WhisperCppLibrary {
   /// runtime is older than the Agent, was lost on every press.
   static WhisperCppLibrary _bind(DynamicLibrary lib) {
     try {
+      final load = lib.lookupFunction<_LoadNative, _LoadDart>(
+        'sanad_whisper_load',
+      );
+      final free = lib.lookupFunction<_FreeNative, _FreeDart>(
+        'sanad_whisper_free',
+      );
+      final audioCtx = lib.lookupFunction<_AudioCtxNative, _AudioCtxDart>(
+        'sanad_whisper_audio_ctx',
+      );
+      final run = lib.lookupFunction<_RunNative, _RunDart>(
+        'sanad_whisper_run',
+      );
+      _InitLogDart? initLog;
+      try {
+        initLog = lib.lookupFunction<_InitLogNative, _InitLogDart>(
+          'sanad_whisper_init_log',
+        );
+      } on ArgumentError {
+        // An older shim initializes the quiet logger inside its own loads.
+        initLog = null;
+      }
+      // Must complete before any worker calls into whisper/ggml.
+      initLog?.call();
+      _VadLoadDart? vadLoad;
+      _VadFreeDart? vadFree;
+      _VadResetDart? vadReset;
+      _VadDetectDart? vadDetect;
+      try {
+        vadLoad = lib.lookupFunction<_VadLoadNative, _VadLoadDart>(
+          'sanad_whisper_vad_load',
+        );
+        vadFree = lib.lookupFunction<_VadFreeNative, _VadFreeDart>(
+          'sanad_whisper_vad_free',
+        );
+        vadReset = lib.lookupFunction<_VadResetNative, _VadResetDart>(
+          'sanad_whisper_vad_reset',
+        );
+        vadDetect = lib.lookupFunction<_VadDetectNative, _VadDetectDart>(
+          'sanad_whisper_vad_detect',
+        );
+      } on ArgumentError {
+        // A shim older than the VAD surface still loads; the worker runs
+        // today's batch path unchanged (capability-gated fallback).
+        vadLoad = null;
+        vadFree = null;
+        vadReset = null;
+        vadDetect = null;
+      }
       return WhisperCppLibrary._(
         lib,
-        lib.lookupFunction<_LoadNative, _LoadDart>('sanad_whisper_load'),
-        lib.lookupFunction<_FreeNative, _FreeDart>('sanad_whisper_free'),
-        lib.lookupFunction<_AudioCtxNative, _AudioCtxDart>(
-          'sanad_whisper_audio_ctx',
-        ),
-        lib.lookupFunction<_RunNative, _RunDart>('sanad_whisper_run'),
+        load,
+        free,
+        audioCtx,
+        run,
+        initLog: initLog,
+        vadLoad: vadLoad,
+        vadFree: vadFree,
+        vadReset: vadReset,
+        vadDetect: vadDetect,
       );
     } on ArgumentError catch (error) {
       throw SttException(
@@ -304,6 +405,7 @@ class WhisperCppLibrary {
   /// [useGpu] selects Metal; whisper.cpp binds the backend when the model is
   /// created, so a CPU fallback means reopening the model with this flag off.
   Pointer<Void> loadModel(String path, {bool useGpu = true}) {
+    _initLog?.call();
     final pathPtr = path.toNativeUtf8();
     final error = calloc<Uint8>(256);
     try {
@@ -377,6 +479,74 @@ class WhisperCppLibrary {
       calloc.free(out);
       calloc.free(audioMs);
       calloc.free(decodeMs);
+    }
+  }
+
+  /// Loads the ggml Silero VAD model; requires [supportsVad].
+  Pointer<Void> loadVadModel(
+    String path, {
+    int threads = 1,
+    bool useGpu = false,
+  }) {
+    _initLog?.call();
+    final load = _vadLoad;
+    if (load == null) {
+      throw const SttException(
+        'engine_load_failed',
+        'the whisper shim has no VAD exports',
+      );
+    }
+    final pathPtr = path.toNativeUtf8();
+    final error = calloc<Uint8>(256);
+    try {
+      final handle = load(
+        pathPtr,
+        threads,
+        useGpu ? 1 : 0,
+        error,
+        256,
+      );
+      if (handle == nullptr) {
+        throw SttException('vad_load_failed', _readCString(error, 256));
+      }
+      return handle;
+    } finally {
+      calloc.free(pathPtr);
+      calloc.free(error);
+    }
+  }
+
+  void freeVadModel(Pointer<Void> handle) => _vadFree?.call(handle);
+
+  void resetVadModel(Pointer<Void> handle) => _vadReset?.call(handle);
+
+  /// Runs streaming VAD over [samples] (complete 512-sample windows, or a
+  /// final shorter remainder) and returns one probability per window.
+  Float32List vadDetect(Pointer<Void> handle, Float32List samples) {
+    final detect = _vadDetect;
+    if (detect == null) {
+      throw const SttException(
+        'engine_load_failed',
+        'the whisper shim has no VAD exports',
+      );
+    }
+    final expected =
+        (samples.length + kWhisperVadWindowSamples - 1) ~/
+        kWhisperVadWindowSamples;
+    final input = calloc<Float>(samples.length);
+    final out = calloc<Float>(expected);
+    try {
+      input.asTypedList(samples.length).setAll(0, samples);
+      final count = detect(handle, input, samples.length, out, expected);
+      if (count < 0) {
+        throw const SttException('decode_failed', 'vad detection failed');
+      }
+      final probs = Float32List(count);
+      probs.setAll(0, out.asTypedList(count));
+      return probs;
+    } finally {
+      calloc.free(input);
+      calloc.free(out);
     }
   }
 

@@ -35,6 +35,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_catalog.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:test/test.dart';
@@ -162,6 +163,15 @@ void main() {
 
   setUpAll(() {
     home = Directory.systemTemp.createTempSync('stt-bound-');
+    // The whisper.cpp entries used here also fetch the shared VAD: keep the
+    // declared-size file local so no unit test reaches the pinned host.
+    final shared = Directory('${home.path}/models/stt/_shared')
+      ..createSync(recursive: true);
+    final vad = File(
+      '${shared.path}/${kSileroWhisperVadFile.name}',
+    ).openSync(mode: FileMode.write)
+      ..truncateSync(kSileroWhisperVadFile.sizeBytes);
+    vad.closeSync();
     artifact = File('${home.path}/served.bin');
     final sink = artifact.openSync(mode: FileMode.write);
     final block = Uint8List(_blockBytes);

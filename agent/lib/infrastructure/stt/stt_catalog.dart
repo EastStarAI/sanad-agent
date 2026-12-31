@@ -7,7 +7,7 @@ library;
 
 import 'stt_types.dart';
 
-/// Silero VAD model shared by every batch entry. Downloaded once into
+/// Silero VAD model shared by every sherpa batch entry. Downloaded once into
 /// `Sanad Home/models/stt/_shared/`.
 const SttModelFile kSileroVadFile = SttModelFile(
   name: 'silero_vad.onnx',
@@ -15,6 +15,19 @@ const SttModelFile kSileroVadFile = SttModelFile(
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx',
   sizeBytes: 643854,
   sha256: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
+);
+
+/// Silero VAD model for whisper.cpp's built-in VAD (ggml, 885098 B = 885 KB).
+///
+/// Pinned from the upstream whisper.cpp VAD host (`ggml-org/whisper-vad`) where
+/// the v6.2.0 artifact's LFS oid matches this digest. Stored once in
+/// `Sanad Home/models/stt/_shared/`; a missing file is a capability fallback,
+/// never a dictation failure.
+const SttModelFile kSileroWhisperVadFile = SttModelFile(
+  name: 'ggml-silero-v6.2.0.bin',
+  url: 'https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin',
+  sizeBytes: 885098,
+  sha256: '2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987',
 );
 
 /// The two v1 entries. Both are whisper-family batch models because no

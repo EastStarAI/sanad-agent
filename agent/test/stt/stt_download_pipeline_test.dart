@@ -33,11 +33,24 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_catalog.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:test/test.dart';
 
 const int _chunk = 64 * 1024;
+
+/// A whisper.cpp install also fetches the shared VAD; materialise it so the
+/// test never reaches the pinned third-party host.
+void _writeSharedWhisperVad(String homePath) {
+  final directory = Directory('$homePath/models/stt/_shared')
+    ..createSync(recursive: true);
+  final handle = File(
+    '${directory.path}/${kSileroWhisperVadFile.name}',
+  ).openSync(mode: FileMode.write)
+    ..truncateSync(kSileroWhisperVadFile.sizeBytes);
+  handle.closeSync();
+}
 
 Uint8List _block(int seed) {
   final bytes = Uint8List(_chunk);
@@ -712,6 +725,7 @@ void main() {
       // A typed failure here would be an install that never completes at all.
       final root = Directory.systemTemp.createTempSync('stt-degraded-install-');
       addTearDown(() => root.deleteSync(recursive: true));
+      _writeSharedWhisperVad(root.path);
       final body = Uint8List(384 * 1024);
       for (var i = 0; i < body.length; i++) {
         body[i] = (i * 11) & 0xFF;
@@ -824,6 +838,7 @@ void main() {
       // `download_failed` and spend the retry budget on a full volume.
       final dir = Directory.systemTemp.createTempSync('stt-typed-');
       addTearDown(() => dir.deleteSync(recursive: true));
+      _writeSharedWhisperVad(dir.path);
       final body = Uint8List(256 * 1024);
       for (var i = 0; i < body.length; i++) {
         body[i] = (i * 7) & 0xFF;

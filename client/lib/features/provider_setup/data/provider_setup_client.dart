@@ -125,6 +125,33 @@ abstract class ProviderSetupClient {
     DeviceConfig? agent,
   });
 
+  /// Sets the chat default provider and model together, or neither.
+  ///
+  /// The pair only ever lands through the single atomic
+  /// `provider.instance.set_default` write carrying `default_model`.
+  /// [ProviderSetupClientImpl] probes readiness for
+  /// `supports_atomic_chat_default` BEFORE sending that write; on an Agent
+  /// without the advertisement it refuses without writing anything, because
+  /// the older handler would commit the provider alone and silently keep
+  /// the provider's previous model. The base implementation has no atomic
+  /// path at all, so it refuses the same way and writes nothing. A missing
+  /// model keeps the provider-only meaning of [setInstanceDefault].
+  Future<void> setChatDefault({
+    required String providerInstanceId,
+    String? defaultModel,
+    DeviceConfig? agent,
+  }) async {
+    final model = defaultModel?.trim();
+    if (model == null || model.isEmpty) {
+      await setInstanceDefault(
+        providerInstanceId: providerInstanceId,
+        agent: agent,
+      );
+      return;
+    }
+    throw const ProviderDefaultError('atomic_chat_default_unsupported');
+  }
+
   /// Verifies a provider instance's connection.
   ///
   /// [probe] runs the optional generation check against the instance's selected
@@ -254,6 +281,16 @@ abstract class ProviderSetupClient {
   }) async => ProviderUsageSupportDto(
     support: {for (final id in providerInstanceIds) id: false},
   );
+}
+
+/// A provider default write the Agent refused with a typed code.
+class ProviderDefaultError implements Exception {
+  const ProviderDefaultError(this.code);
+
+  final String code;
+
+  @override
+  String toString() => 'ProviderDefaultError($code)';
 }
 
 /// One accepted `model.snapshot` read together with its transport provenance.

@@ -33,6 +33,32 @@ void main() {
     );
   });
 
+  testWidgets('joined top squares the top and drops the seam edge', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ComposerSurface(joinedTop: true, blur: false, child: SizedBox(height: 40)),
+        ),
+      ),
+    );
+    final container = tester.widget<Container>(
+      find.descendant(of: find.byType(ComposerSurface), matching: find.byType(Container)).first,
+    );
+    final decoration = container.decoration! as BoxDecoration;
+    expect(
+      decoration.borderRadius,
+      const BorderRadius.only(
+        bottomLeft: Radius.circular(26),
+        bottomRight: Radius.circular(26),
+      ),
+    );
+    final border = decoration.border! as Border;
+    expect(border.top, BorderSide.none);
+    expect(border.left.width, 1.0);
+    expect(border.right.width, 1.0);
+    expect(border.bottom.width, 1.0);
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'the shared surface stays translucent and readable in ${brightness.name}',

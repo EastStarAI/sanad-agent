@@ -137,7 +137,7 @@ class _ConversationBottomActionsState extends State<ConversationBottomActions> {
             capabilities: capabilities,
             inputSlice: inputSlice,
             activeAgent: widget.activeAgent,
-            chipBuilder: (context, label, {required enabled}) {
+            chipBuilder: (context, label, {required enabled, levelColor}) {
               return Opacity(
                 opacity: enabled ? 1 : 0.55,
                 child: _buildActionText(label),

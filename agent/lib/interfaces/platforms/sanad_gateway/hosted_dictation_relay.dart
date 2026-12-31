@@ -71,6 +71,7 @@ class HostedDictationRelay {
     'install',
     'cancelInstall',
     'select',
+    'deleteModel',
     'prepareRuntime',
   };
 
@@ -210,6 +211,7 @@ class HostedDictationRelay {
       'install' => DictationCommand.install,
       'cancelInstall' => DictationCommand.cancelInstall,
       'select' => DictationCommand.select,
+      'deleteModel' => DictationCommand.deleteModel,
       _ => DictationCommand.prepareRuntime,
     };
     final message = DictationMessage(command, {

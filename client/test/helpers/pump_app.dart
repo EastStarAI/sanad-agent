@@ -33,6 +33,7 @@ Future<void> pumpTestApp(
   DeviceCapabilitiesCubit? deviceCapabilitiesCubit,
   VoiceStreamCubit? voiceStreamCubit,
   DictationCubit? dictationCubit,
+  ThemeData? theme,
   ConversationCacheRepository? conversationCacheRepository,
   ConversationRepository? conversationRepository,
   bool wrapWithToastification = false,
@@ -45,6 +46,7 @@ Future<void> pumpTestApp(
           supportedLocales: kSupportedLocales,
         )
       : MaterialApp(
+          theme: theme,
           home: Scaffold(body: child),
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -59,8 +61,7 @@ Future<void> pumpTestApp(
     BlocProvider<VoiceStreamCubit>.value(value: voiceStreamCubit ?? FakeVoiceStreamCubit()),
     // Only mounted when a test needs it: the dictation sheet is the one surface
     // that reads the cubit from context.
-    if (dictationCubit != null)
-      BlocProvider<DictationCubit>.value(value: dictationCubit),
+    if (dictationCubit != null) BlocProvider<DictationCubit>.value(value: dictationCubit),
     if (agentCubit != null) BlocProvider<DeviceCubit>.value(value: agentCubit),
     if (deviceCapabilitiesCubit != null)
       BlocProvider<DeviceCapabilitiesCubit>.value(value: deviceCapabilitiesCubit)

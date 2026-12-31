@@ -63,6 +63,9 @@ String dictationReasonLabel(AppLocalizations l10n, String reason) {
     // A model install the volume cannot hold. It is the daemon's typed refusal,
     // not a generic download failure, because the remedy is different.
     'storage_full' => l10n.dictationStorageFull,
+    // The daemon refuses to delete the selected model; the Sanad models page
+    // names that refusal instead of a generic failure.
+    'model_in_use' => l10n.modelsSanadDeleteInUse,
     _ => l10n.dictationUnavailable,
   };
 }

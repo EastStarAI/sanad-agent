@@ -349,7 +349,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(focusNode.hasFocus, isFalse, reason: 'cancelling the native picker attaches nothing');
 
-    files = [XFile.fromData(Uint8List.fromList(const [1, 2, 3]), name: 'note.txt')];
+    files = [
+      XFile.fromData(Uint8List.fromList(const [1, 2, 3]), name: 'note.txt'),
+    ];
     await tester.tap(find.byKey(const Key('composer_add_attachment')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attachment_source_files')));
@@ -634,9 +636,16 @@ void main() {
     await tester.enterText(find.byKey(const Key('chat_input')), 'follow up');
     await tester.pump();
 
-    expect(find.byTooltip('Enter: steer the reply\n${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue\nShift+Enter: new line'), findsOneWidget);
     expect(
-      find.bySemanticsLabel('Enter: steer the reply, ${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue, Shift+Enter: new line'),
+      find.byTooltip(
+        'Enter: steer the reply\n${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue\nShift+Enter: new line',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(
+        'Enter: steer the reply, ${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue, Shift+Enter: new line',
+      ),
       findsOneWidget,
     );
   });
@@ -950,7 +959,7 @@ void main() {
     expect(find.byTooltip('Stopping response'), findsOneWidget);
   });
 
-  testWidgets('voice and send buttons expose 32x32 targets', (tester) async {
+  testWidgets('voice and send buttons expose 32x32 and 36x36 targets', (tester) async {
     // Voice button: empty input, agent online
     await pumpComposer(
       tester,
@@ -982,12 +991,12 @@ void main() {
           )
           .first,
     );
-    expect(sendSize.width, 32);
-    expect(sendSize.height, 32);
+    expect(sendSize.width, 36);
+    expect(sendSize.height, 36);
     expect(find.byTooltip('Enter: send message\nShift+Enter: new line'), findsOneWidget);
   });
 
-  testWidgets('send button keeps its 32x32 target when stop is supported', (tester) async {
+  testWidgets('send button keeps its 36x36 target when stop is supported', (tester) async {
     // Send button: input has content
     await pumpComposer(
       tester,
@@ -1006,8 +1015,8 @@ void main() {
           )
           .first,
     );
-    expect(sendSize.width, 32);
-    expect(sendSize.height, 32);
+    expect(sendSize.width, 36);
+    expect(sendSize.height, 36);
   });
 
   testWidgets('bottom controls do not overflow on a narrow mobile width', (
@@ -1296,14 +1305,21 @@ void main() {
         // pumpAndSettle here (the ticker would keep scheduling frames).
         await tester.pump();
         await tester.pump();
+        expect(selector, findsOneWidget);
         expect(
-          selector,
+          selector.hitTestable(),
+          findsOneWidget,
+          reason: 'the chip is still fully visible at the fade start (cycle $i)',
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          selector.hitTestable(),
           findsNothing,
-          reason: 'dictation owns the middle slot and unmounts the control (cycle $i)',
+          reason: 'dictation owns the middle slot once the chip has faded out (cycle $i)',
         );
         dictation.setListening(false);
         await tester.pumpAndSettle();
-        expect(selector, findsOneWidget, reason: 'dictation end remounts the control (cycle $i)');
+        expect(selector.hitTestable(), findsOneWidget, reason: 'dictation end restores the control (cycle $i)');
       }
 
       expect(find.text('model-narrow'), findsOneWidget);
