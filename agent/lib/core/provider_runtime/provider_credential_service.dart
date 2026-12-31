@@ -42,6 +42,21 @@ class ProviderCredentialService {
   /// result MUST NOT be forwarded to clients, CLI, logs, or DTOs.
   SecretRecord? rawForResolver(String instanceId) => _secrets.read(instanceId);
 
+  /// Snapshot of the stored record for one combined-update rollback. The
+  /// result stays inside the Agent and is never forwarded or logged.
+  SecretRecord? secretSnapshot(String instanceId) => _secrets.read(instanceId);
+
+  /// Restores a [secretSnapshot] verbatim (or removes the record when the
+  /// snapshot is null) without bumping the credential revision. Rollback
+  /// only, paired with `ProviderInstanceService.restoreInstance`.
+  Future<void> restoreSecret(String instanceId, SecretRecord? record) async {
+    if (record == null) {
+      await _secrets.remove(instanceId);
+    } else {
+      await _secrets.write(instanceId, record);
+    }
+  }
+
   // ── API key: keep / replace / remove ──────────────────────────────────
 
   /// Applies a credential edit action for an API-key instance. Returns the

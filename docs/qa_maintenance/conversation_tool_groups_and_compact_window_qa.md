@@ -67,7 +67,7 @@ Run the client analyzer and these focused suites through FVM:
 - `client/test/unit/presentation/conversation_timeline_projection_test.dart`
 - `client/test/unit/presentation/composer_text_editing_test.dart`
 - `client/test/unit/stores/session_execution_registry_test.dart`
-- `client/test/widget/conversation_activity_tile_test.dart`
+- `client/test/widget/conversation_activity_bar_test.dart`
 - `client/test/widget/tool_group_tile_test.dart`
 - `client/test/widget/brain_activity_view_scroll_test.dart`
 - `client/test/unit/services/device_conversation_commands_test.dart`

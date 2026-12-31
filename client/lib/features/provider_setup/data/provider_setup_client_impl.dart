@@ -9,6 +9,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_readin
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_set_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -243,6 +244,56 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
       throw StateError(error);
     }
     return ProviderInstanceDto.fromJson(payload['instance'] as Map<String, dynamic>);
+  }
+
+  @override
+  Future<ProviderInstanceDto> updateInstanceWithCredential({
+    required String providerInstanceId,
+    String? baseUrl,
+    String? apiKey,
+    String? credentialAction,
+    DeviceConfig? agent,
+  }) async {
+    final payload = await _request(
+      command: 'provider.instance.update',
+      payload: {
+        'provider_instance_id': providerInstanceId,
+        if (baseUrl != null) 'base_url': baseUrl,
+        if (apiKey != null) 'api_key': apiKey,
+        if (credentialAction != null) 'credential_action': credentialAction,
+      },
+      expectedEvent: 'provider.instance.updated',
+      agent: agent,
+    );
+    final error =
+        payload['error']?.toString() ?? payload['error_code']?.toString();
+    if (error != null && error.isNotEmpty) {
+      throw StateError(error);
+    }
+    return ProviderInstanceDto.fromJson(payload['instance'] as Map<String, dynamic>);
+  }
+
+  @override
+  Future<ProviderAbilitySetResultDto> setAbility({
+    required String providerInstanceId,
+    required String ability,
+    required bool enabled,
+    String? replacementInstanceId,
+    DeviceConfig? agent,
+  }) async {
+    final payload = await _request(
+      command: 'provider.ability.set',
+      payload: {
+        'provider_instance_id': providerInstanceId,
+        'ability': ability,
+        'enabled': enabled,
+        if (replacementInstanceId != null)
+          'replacement_instance_id': replacementInstanceId,
+      },
+      expectedEvent: 'provider.ability.result',
+      agent: agent,
+    );
+    return ProviderAbilitySetResultDto.fromJson(payload);
   }
 
   @override

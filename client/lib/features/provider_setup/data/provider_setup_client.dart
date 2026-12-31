@@ -5,6 +5,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_readin
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_set_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 
@@ -80,6 +81,33 @@ abstract class ProviderSetupClient {
     bool? allowAutoFailover,
     DeviceConfig? agent,
   });
+
+  /// Updates the server address together with its key answer in one
+  /// `provider.instance.update`: [apiKey] replaces the stored key in the same
+  /// command, [credentialAction] `remove` drops it with the address change.
+  Future<ProviderInstanceDto> updateInstanceWithCredential({
+    required String providerInstanceId,
+    String? baseUrl,
+    String? apiKey,
+    String? credentialAction,
+    DeviceConfig? agent,
+  }) {
+    throw UnimplementedError('updateInstanceWithCredential');
+  }
+
+  /// Sets one ability's enabled state (`provider.ability.set`).
+  ///
+  /// [replacementInstanceId] carries the chat replacement when turning chat off
+  /// on the present default; leaving it null leaves chat unassigned.
+  Future<ProviderAbilitySetResultDto> setAbility({
+    required String providerInstanceId,
+    required String ability,
+    required bool enabled,
+    String? replacementInstanceId,
+    DeviceConfig? agent,
+  }) {
+    throw UnimplementedError('setAbility');
+  }
 
   Future<ProviderInstanceDto> renameInstance({
     required String providerInstanceId,
