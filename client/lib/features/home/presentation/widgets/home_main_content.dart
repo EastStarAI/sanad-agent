@@ -26,6 +26,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/history_transition_overlay.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_scope.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
@@ -303,7 +304,11 @@ class HomeMainContent extends StatelessWidget {
       openBackgroundTasks: rightPanelController == null || !backgroundTasksAvailable
           ? null
           : () => rightPanelController!.open(const RightPanelTab.backgroundTasks()),
-      child: conversation,
+      child: ReadAloudScope(
+        deviceId: presentedDeviceId,
+        sessionId: composerSessionId,
+        child: conversation,
+      ),
     );
   }
 }

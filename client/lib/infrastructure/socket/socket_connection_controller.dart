@@ -802,8 +802,9 @@ class SocketConnectionController {
 
   /// A dictation install is progress; logging every frame produced 150-250
   /// INFO lines/s during a model download. It logs once per run, and any
-  /// non-stream event ends that run.
-  static const Set<String> _rateLimitedEventNames = {'dictation_event'};
+  /// non-stream event ends that run. Read-aloud audio follows the same rule, so
+  /// one spoken sentence logs one line.
+  static const Set<String> _rateLimitedEventNames = {'dictation_event', 'read_aloud.audio'};
 
   /// Upper bound for remembered stream steps so a long-lived Client does not
   /// grow this set without limit.

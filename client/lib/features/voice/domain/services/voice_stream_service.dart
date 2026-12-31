@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'package:record/record.dart' hide IosAudioCategory;
 import 'package:audio_session/audio_session.dart';
 import 'package:mp_audio_stream/mp_audio_stream.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_client/utils/pcm16.dart';
 
 class VoiceStreamService {
   final _logger = Logger('VoiceStreamService');
@@ -161,19 +161,8 @@ class VoiceStreamService {
   }
 
   void _playRawChunk(List<int> pcmChunk) {
-    // Convert 16-bit signed PCM to Float32List (-1.0 to 1.0)
-    final buffer = pcmChunk is Uint8List ? pcmChunk : Uint8List.fromList(pcmChunk);
-    final byteData = ByteData.sublistView(buffer);
-    final count = pcmChunk.length ~/ 2;
-    if (count == 0) return;
-
-    final floatList = Float32List(count);
-    for (int i = 0; i < count; i++) {
-      final int16Sample = byteData.getInt16(i * 2, Endian.little);
-      floatList[i] = int16Sample / 32768.0;
-    }
-
-    _audioStream.push(floatList);
+    final samples = pcm16ToFloat32(pcmChunk);
+    if (samples.isNotEmpty) _audioStream.push(samples);
   }
 
   /// Stops speaker playback

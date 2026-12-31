@@ -451,6 +451,16 @@ While the agent is working:
 The interface never treats a temporary disconnect as proof that a remote run
 has stopped.
 
+## Reading an answer aloud
+
+When the connected device can read aloud, a finished answer shows a speaker
+icon beside Copy. Pressing it reads the answer sentence by sentence and
+highlights the present sentence. The icon then pauses, and resumes from the
+start of the paused sentence. Only one answer is read at a time, and changing
+the conversation or the device, losing the connection, or starting a voice call
+stops the reading; the speaker is hidden while offline or during a call.
+Nothing is read without a press. Details: [Read Aloud](../technical/read_aloud.md).
+
 ## Questions and permissions
 
 When the agent calls the user-question tool, the composer area displays an
