@@ -319,6 +319,7 @@ Map<String, dynamic> providerJson({
 Map<String, dynamic> pageJson({
   bool chatOff = false,
   bool chatChosen = true,
+  String chatModel = 'kimi-k2.7-code',
   bool transcriptionChosen = true,
   String? transcriptionNotReadyReason,
   bool decisionsUsed = false,
@@ -344,7 +345,7 @@ Map<String, dynamic> pageJson({
         'provider_instance_id': 'go',
         'provider_name': 'OpenCode Go',
         'place': 'cloud',
-        'model': 'kimi-k2.7-code',
+        'model': chatModel,
       },
     if (transcriptionNotReadyReason != null)
       {

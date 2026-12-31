@@ -143,7 +143,11 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
               )
               .toList(growable: false);
           if (models.isEmpty && query.isNotEmpty) continue;
-          groups.add((provider, models));
+          if (provider.id == widget.currentProviderId) {
+            groups.insert(0, (provider, models));
+          } else {
+            groups.add((provider, models));
+          }
         }
 
         final Widget body;

@@ -45,7 +45,7 @@ Future<void> captureModelsChangeSurface(
     isOnline: true,
   );
   final commands = FakeModelsCommands(
-    response: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+    response: modelsPayload(page: pageJson(chatModel: _currentChatModel)),
   );
   final settings = FakeModelsSettings();
   final setup = FakeProviderSetup(
@@ -97,6 +97,7 @@ Future<void> captureModelsChangeSurface(
     case 'chat':
       await tapFinder(find.byKey(ModelsPageKeys.taskAction('chat')));
       expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
     case 'transcription':
       await tapFinder(find.byKey(ModelsPageKeys.taskAction('transcription')));
       dictation.transport.controller.add(_captureSttStatus());
@@ -156,6 +157,8 @@ Future<void> _loadFonts() async {
   await symbolLoader.load();
 }
 
+const _currentChatModel = 'deepseek-v4.1-flash';
+
 ModelCacheSnapshotDto _captureSnapshot() => ModelCacheSnapshotDto.fromJson(
   const {
     'instances': [
@@ -166,7 +169,7 @@ ModelCacheSnapshotDto _captureSnapshot() => ModelCacheSnapshotDto.fromJson(
         'is_default': true,
         'cache_status': 'fetched',
         'models': [
-          {'id': 'deepseek-v4.1-flash'},
+          {'id': _currentChatModel},
           {'id': 'muse-ember-1.1'},
         ],
       },

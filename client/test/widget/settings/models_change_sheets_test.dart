@@ -148,6 +148,25 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
     });
 
+    testWidgets('current provider comes first without reordering others', (tester) async {
+      final page = pageJson();
+      final providers = page['providers'] as List<Map<String, dynamic>>;
+      final openai = providers.removeLast();
+      providers.insert(1, {...openai, 'state': 'ready'});
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(tester, payload: modelsPayload(page: page), setup: setup);
+      await _openChat(tester);
+
+      double top(String provider) =>
+          tester.getTopLeft(find.byKey(ModelsChangeKeys.group(provider))).dy;
+      expect(top('go'), lessThan(top('openai')));
+      expect(top('openai'), lessThan(top('ollama')));
+    });
+
     testWidgets('desktop opens a 480 wide centered window', (tester) async {
       final setup = FakeProviderSetup(
         templates: providerTemplates(),
