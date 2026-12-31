@@ -576,6 +576,9 @@ void setupDI() {
       getIt<ProviderInstanceRepository>(),
       getIt<ProviderRateLimiter>(),
       autoFailoverEnabled: getIt<Config>().providerAutoFailover,
+      modelWireLookup: getIt.isRegistered<ModelsDevService>()
+          ? getIt<ModelsDevService>().modelEntrySync
+          : null,
     )..attachPersistedState(getIt<PersistedRuntimeStateRepository>()),
   );
   getIt.registerLazySingleton<DaemonRestartCoordinator>(

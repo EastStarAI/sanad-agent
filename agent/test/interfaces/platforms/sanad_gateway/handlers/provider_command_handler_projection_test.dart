@@ -251,6 +251,76 @@ void main() {
       },
     );
 
+    test('Zen snapshot filters models, default_model and recent together', () async {
+      final instance = h.createInstance(
+        templateId: 'opencode-zen',
+        displayName: 'Zen Work',
+        defaultModel: 'deepseek-v4.1-flash',
+      );
+      h.repo.upsertModelCache(
+        instanceId: instance.id,
+        cacheKey: 'models',
+        models: const [
+          {
+            'value': 'deepseek-v4.1-flash',
+            'model_metadata': {
+              'type': 'chat',
+              'recommended_api': 'chat-completions',
+            },
+          },
+          {
+            'value': 'deepseek-v4.1-flash-free',
+            'model_metadata': {
+              'type': 'chat',
+              'recommended_api': 'chat-completions',
+            },
+          },
+          {
+            'value': 'some-image',
+            'model_metadata': {'type': 'image'},
+          },
+        ],
+        fetchedAt: DateTime.utc(2026, 3, 1),
+        source: 'live',
+        configRevision: instance.configRevision,
+        credentialRevision: instance.credentialRevision,
+      );
+      final old = h.repo.findById(instance.id)!;
+      h.repo.update(
+        old.copyWith(
+          status: InstanceStatus.ready,
+          defaultModel: 'deepseek-v4.1-flash-free',
+        ),
+      );
+      h.repo.setDefault(instance.id);
+      final recent = RecentModelSelectionService(h.repo);
+      recent.selectModel(
+        instanceId: instance.id,
+        modelId: 'deepseek-v4.1-flash',
+        selectedAt: DateTime.utc(2026, 3, 2),
+      );
+      recent.selectModel(
+        instanceId: instance.id,
+        modelId: 'deepseek-v4.1-flash-free',
+        selectedAt: DateTime.utc(2026, 3, 3),
+      );
+
+      final payload = h.payloadOf(await h.snapshot());
+      final row = (payload['instances'] as List).single as Map;
+      expect(row['default_model'], isNull);
+      expect(
+        (row['models'] as List)
+            .map((entry) => (entry as Map)['value'])
+            .toList(),
+        ['deepseek-v4.1-flash'],
+      );
+      expect(payload['default_instance_id'], isNull);
+      final recentIds = (payload['recent'] as List)
+          .map((entry) => (entry as Map)['model_id'])
+          .toList();
+      expect(recentIds, ['deepseek-v4.1-flash']);
+    });
+
     test('a default instance is projected as default_instance_id', () async {
       final instance = h.createInstance();
       h.repo.setDefault(instance.id);

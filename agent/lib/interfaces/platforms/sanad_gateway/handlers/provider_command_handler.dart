@@ -16,6 +16,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
@@ -491,6 +492,7 @@ class ProviderCommandHandler {
 
   /// Whether [modelId] matches a cached catalog entry the shared rule says is
   /// not a chat choice; an id absent from the cache is kept (Plan 746a).
+  /// Zen asks the one Zen decision even when no row is cached.
   bool _isCachedNonChatModel(ProviderInstance instance, String? modelId) {
     if (modelId == null || modelId.isEmpty) return false;
     final cache =
@@ -498,6 +500,32 @@ class ProviderCommandHandler {
         _repository.readModelCache(instance.id, 'all') ??
         _repository.readModelCache(instance.id, 'default');
     final models = cache?['models'];
+    final profile = ProviderRegistry.findByNameOrAlias(instance.templateId);
+    if (ProviderZenPolicy.isZenProfile(profile)) {
+      Map<String, dynamic>? matched;
+      if (models is List) {
+        for (final entry in models) {
+          if (entry is! Map) continue;
+          final rawId = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
+              .toString();
+          if (rawId.trim().isEmpty) continue;
+          final normalized = ProviderModelProjection.normalizeModelId(
+            instance.templateId,
+            instance.protocol,
+            rawId,
+          );
+          if (normalized != modelId) continue;
+          matched = Map<String, dynamic>.from(entry);
+          break;
+        }
+      }
+      return !ProviderZenPolicy.decide(
+        template: profile,
+        modelId: modelId,
+        cachedEntry: matched,
+        lookup: _effectiveWireLookup,
+      ).allowed;
+    }
     if (models is! List) return false;
     for (final entry in models) {
       if (entry is! Map) continue;
@@ -510,20 +538,7 @@ class ProviderCommandHandler {
         rawId,
       );
       if (normalized != modelId) continue;
-      // Round 2: a strict template's rows are judged by the Zen rule.
-      final profile = ProviderRegistry.findByNameOrAlias(instance.templateId);
-      final offered =
-          profile != null && profile.strictChatEligibility
-          ? ProviderAbility.mayOfferZenForChat(
-              entry,
-              presetModelIds: profile.fallbackModels.toSet(),
-              hasWireEvidence: ProviderModelWire.wireEvidenceFor(
-                profile,
-                _effectiveWireLookup,
-              ),
-            )
-          : ProviderAbility.mayOfferForChat(entry);
-      if (!offered) {
+      if (!ProviderAbility.mayOfferForChat(entry)) {
         return true;
       }
     }

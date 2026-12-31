@@ -1,27 +1,40 @@
-/// Task 1301 (card 765), round 2 (review 1305) — OpenCode Zen as a chat
-/// provider. Everything special stays with the Zen template; every other
-/// provider behaves exactly as on main. Synthetic fixtures only; no key,
-/// sign-in or paid request. Fixture shapes mirror the public models.dev
-/// `opencode` entry and the saved live Zen catalog (2026-12-31).
+/// Task 1301 (card 765), round 3 (review 1305) — OpenCode Zen is an
+/// instance-only provider with one model-eligibility decision. Synthetic
+/// fixtures only; no key, sign-in or paid request.
 library;
 
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
-import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
+import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_config_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_credential_resolver.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
-import 'package:sanad_agent/core/provider_thinking/thinking_wire_dialect.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_base.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
+import 'package:sanad_agent/core/setup/provider_setup.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/opencode_session_affinity.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/provider_model_projection.dart';
 import 'package:test/test.dart';
 
+import '../../support/memory_provider_secret_store.dart';
+
 const _zenBaseUrl = 'https://opencode.ai/inference/openai/v1';
 const _zenAnthropicApi = 'https://opencode.ai/inference/anthropic/v1';
+const _goBaseUrl = 'https://opencode.ai/inference/go/openai/v1';
 
 ModelsDevService _zenCatalog() {
   final path = p.join(
@@ -35,31 +48,49 @@ ModelsDevService _zenCatalog() {
   return ModelsDevService(cacheFilePathOverride: path);
 }
 
-Map<String, dynamic> _liveZenRow(
+Map<String, dynamic> _row(
   String id, {
-  required String type,
-  String? recommendedApi,
+  String? type = 'chat',
+  String? recommendedApi = 'chat-completions',
+  String apiBase = _zenBaseUrl,
 }) => {
   'value': id,
   'model_metadata': {
     'id': id,
-    'type': type,
-    'recommended_api': recommendedApi,
-    'api': {?recommendedApi: {'base_url': _zenBaseUrl}},
-    
+    'type': ?type,
+    'recommended_api': ?recommendedApi,
+    'api': {
+      ?recommendedApi: {'base_url': apiBase},
+    },
+  },
+};
+
+Map<String, dynamic> _catalogEntry({
+  String? npm,
+  String? api = _zenBaseUrl,
+}) => {
+  'id': 'm',
+  'provider': {
+    'npm': ?npm,
+    'api': ?api,
   },
 };
 
 void main() {
+  final zen = ProviderRegistry.findByNameOrAlias('opencode-zen')!;
+  final go = ProviderRegistry.findByNameOrAlias('opencode-go')!;
+
   group('OpenCode Zen template (task 1301)', () {
-    test('is its own key template beside Go, pay per use', () {
-      final zen = ProviderRegistry.findByNameOrAlias('opencode-zen');
-      expect(zen, isNotNull);
-      expect(zen!.name, 'opencode-zen');
+    test('is an instance-only key template beside Go, pay per use', () {
+      expect(zen.name, 'opencode-zen');
       expect(zen.displayName, 'OpenCode Zen');
       expect(zen.description, contains('Pay per use'));
       expect(zen.defaultBaseUrl, _zenBaseUrl);
-      expect(zen.envApiKeyName, 'OPENCODE_API_KEY');
+      // Round 3: no environment or legacy field names exist on Zen at all.
+      expect(zen.envApiKeyName, isNull);
+      expect(zen.envBaseUrlName, isNull);
+      expect(zen.envModelName, isNull);
+      expect(zen.genericEnvFallback, isFalse);
       expect(zen.authType, 'api_key');
       expect(zen.requiresApiKey, isTrue);
       expect(zen.effectiveAuthMethods, [ProviderAuthMethod.apiKey]);
@@ -68,257 +99,390 @@ void main() {
       expect(zen.catalogModelWire, isTrue);
       expect(zen.thinkingPolicyId, 'openai_chat_effort');
       expect(zen.aliases, containsAll(['opencode_zen', 'zen']));
-      expect(zen.aliases, isNot(contains('go')));
       expect(zen.abilities, [ProviderAbility.chat]);
-      expect(ProviderRegistry.findByNameOrAlias('zen')!.name, 'opencode-zen');
-      // Round 2: the strict template properties live on the Zen profile.
-      expect(zen.genericEnvFallback, isFalse);
-      expect(zen.exactStoredBaseMatch, isTrue);
-      expect(zen.strictChatEligibility, isTrue);
+      expect(
+        zen.fallbackModels,
+        ['deepseek-v4.1-flash', 'kimi-k3', 'minimax-m3'],
+      );
     });
 
-    test('built-in presets are chat-completions models only', () {
-      final zen = ProviderRegistry.findByNameOrAlias('opencode-zen')!;
-      // Cold catalog cannot offer a Responses/Messages model on the wrong
-      // wire: presets carry the configured chat-completions wire only.
-      expect(zen.fallbackModels, [
-        'deepseek-v4.1-flash',
-        'kimi-k3',
-        'minimax-m3',
-      ]);
-      expect(zen.fallbackModels.first, 'deepseek-v4.1-flash');
-    });
-
-    test('Go template keeps main behaviour and defaults', () {
-      final go = ProviderRegistry.findByNameOrAlias('opencode-go')!;
+    test('Go template keeps main behaviour and env fields', () {
       expect(go.name, 'opencode-go');
-      expect(go.displayName, 'OpenCode Go');
       expect(go.description, '\$10/month subscription for open coding models');
-      expect(go.defaultBaseUrl, 'https://opencode.ai/inference/go/openai/v1');
+      expect(go.defaultBaseUrl, _goBaseUrl);
       expect(go.legacyBaseUrls, ['https://opencode.ai/zen/go/v1']);
       expect(go.envApiKeyName, 'OPENCODE_GO_API_KEY');
+      expect(go.envModelName, 'OPENCODE_GO_MODEL');
+      expect(go.envBaseUrlName, 'OPENCODE_GO_BASE_URL');
       expect(go.aliases, ['opencode_go', 'go', 'opencode-go-sub']);
       expect(go.fallbackModels.first, 'kimi-k3');
       expect(go.abilities, [ProviderAbility.chat, ProviderAbility.decisions]);
       expect(go.catalogModelWire, isTrue);
       expect(go.genericEnvFallback, isTrue);
-      expect(go.exactStoredBaseMatch, isFalse);
-      expect(go.strictChatEligibility, isFalse);
-    });
-
-    test('stored-address recognition: Zen exact full base only, Go as main', () {
-      final zen = ProviderRegistry.findByNameOrAlias('opencode-zen')!;
-      final go = ProviderRegistry.findByNameOrAlias('opencode-go')!;
-      // Zen: only its own full base on the exact host.
-      expect(zen.baseUrlMatches(_zenBaseUrl), isTrue);
-      expect(zen.baseUrlMatches('$_zenBaseUrl/'), isTrue);
-      expect(zen.baseUrlMatches('https://opencode.ai/inference'), isFalse);
-      expect(zen.baseUrlMatches('$_zenBaseUrl/chat/completions'), isFalse);
-      expect(
-        zen.baseUrlMatches('https://opencode.ai/inference/go/openai/v1'),
-        isFalse,
-      );
-      expect(
-        zen.baseUrlMatches('https://evil.example.com/inference/openai/v1'),
-        isFalse,
-      );
-      expect(zen.baseUrlMatches(''), isFalse);
-      // Go recognition is unchanged from main, including the short root.
-      expect(go.baseUrlMatches('https://opencode.ai/inference'), isTrue);
-      expect(
-        go.baseUrlMatches('https://opencode.ai/inference/go/openai/v1'),
-        isTrue,
-      );
-      expect(go.baseUrlMatches('https://opencode.ai/zen/go/v1'), isTrue);
-      expect(go.baseUrlMatches('https://opencode.ai/zen/v1'), isFalse);
     });
   });
 
-  group('Zen-only chat eligibility (round 2)', () {
-    final presets = {'deepseek-v4.1-flash', 'kimi-k3', 'minimax-m3'};
+  group('one Zen eligibility function', () {
+    final lookup = _zenCatalog().modelEntrySync;
 
-    test('declared chat + wired family + not free-tier', () {
-      bool offered(Object? raw, {bool evidence = false}) =>
-          ProviderAbility.mayOfferZenForChat(
-            raw,
-            presetModelIds: presets,
-            hasWireEvidence: evidence ? (_, _) => true : null,
-          );
+    ZenModelDecision decide(
+      String id, {
+      Map<String, dynamic>? row,
+      ModelWireEntryLookup? wireLookup,
+    }) => ProviderZenPolicy.decide(
+      template: zen,
+      modelId: id,
+      cachedEntry: row,
+      lookup: wireLookup,
+    );
 
+    test('uses dispatch evidence for presets, rows and models.dev', () {
+      // Presets work cold; unknown/free/unsupported never do.
+      expect(decide('deepseek-v4.1-flash').allowed, isTrue);
+      expect(decide('unknown-model').allowed, isFalse);
+      expect(decide('deepseek-v4.1-flash-free').allowed, isFalse);
+      // Chat-completions row needs chat type and a valid Zen base.
       expect(
-        offered(_liveZenRow('deepseek-v4.1-flash', type: 'chat', recommendedApi: 'chat-completions')),
+        decide(
+          'deepseek-v4.1-flash',
+          row: _row('deepseek-v4.1-flash'),
+        ).allowed,
         isTrue,
       );
-      // Responses/Messages need catalog wire evidence (cold: not offered).
       expect(
-        offered(_liveZenRow('gpt-6-luna', type: 'chat', recommendedApi: 'responses')),
+        decide('some-image', row: _row('some-image', type: 'image')).allowed,
         isFalse,
       );
       expect(
-        offered(
-          _liveZenRow('gpt-6-luna', type: 'chat', recommendedApi: 'responses'),
-          evidence: true,
-        ),
+        decide(
+          'some-model',
+          row: _row('some-model', apiBase: _goBaseUrl),
+        ).allowed,
+        isFalse,
+      );
+      expect(
+        decide(
+          'some-model',
+          row: _row('some-model', apiBase: 'https://evil.example/v1'),
+        ).allowed,
+        isFalse,
+      );
+      // Responses/Messages require the same models.dev evidence dispatch uses.
+      final luna = _row('gpt-6-luna', recommendedApi: 'responses');
+      final haiku = _row('claude-haiku-5-5', recommendedApi: 'messages');
+      expect(decide('gpt-6-luna', row: luna).allowed, isFalse);
+      expect(decide('claude-haiku-5-5', row: haiku).allowed, isFalse);
+      expect(
+        decide('gpt-6-luna', row: luna, wireLookup: lookup).allowed,
         isTrue,
       );
       expect(
-        offered(_liveZenRow('claude-haiku-5-5', type: 'chat', recommendedApi: 'messages')),
-        isFalse,
-      );
-      expect(
-        offered(
-          _liveZenRow('claude-haiku-5-5', type: 'chat', recommendedApi: 'messages'),
-          evidence: true,
-        ),
+        decide('claude-haiku-5-5', row: haiku, wireLookup: lookup).allowed,
         isTrue,
       );
-      // Unwired family is never offered, evidence or not.
+      // Typed ids use lookup evidence directly, not names or guesses.
+      expect(decide('gpt-6-luna', wireLookup: lookup).allowed, isTrue);
+      expect(decide('claude-haiku-5-5', wireLookup: lookup).allowed, isTrue);
+      expect(decide('gemini-4-argon', wireLookup: lookup).allowed, isFalse);
+      expect(decide('gpt-image-2.5-sunburst', wireLookup: lookup).allowed, isFalse);
+      // A catalog entry on another host or the Go path is refused.
       expect(
-        offered(
-          _liveZenRow('gemini-3.7-flash', type: 'chat', recommendedApi: 'interactions'),
-          evidence: true,
-        ),
+        ProviderZenPolicy.decide(
+          template: zen,
+          modelId: 'gpt-6-luna',
+          lookup: (_, _) => _catalogEntry(npm: '@ai-sdk/openai', api: _goBaseUrl),
+        ).allowed,
         isFalse,
       );
-      // Non-chat types and free-tier models (403 for outside programs per
-      // OpenCode docs; ids carry the documented `-free` suffix) excluded.
-      for (final type in [
-        'decision',
-        'embedding',
-        'image',
-        'video',
-        'speech',
-        'transcription',
-        'realtime',
-      ]) {
-        expect(
-          offered(_liveZenRow('some-model', type: type, recommendedApi: 'chat-completions')),
-          isFalse,
-          reason: type,
-        );
-      }
       expect(
-        offered(_liveZenRow('deepseek-v4.1-flash-free', type: 'chat', recommendedApi: 'chat-completions')),
+        ProviderZenPolicy.decide(
+          template: zen,
+          modelId: 'gpt-6-luna',
+          lookup: (_, _) => _catalogEntry(
+            npm: '@ai-sdk/openai',
+            api: 'https://evil.example/v1',
+          ),
+        ).allowed,
         isFalse,
       );
-      // Preset rows carry no declared type; only presets pass untyped.
-      expect(offered(const {'value': 'deepseek-v4.1-flash'}), isTrue);
-      expect(offered(const {'value': 'gpt-6-luna'}), isFalse);
-      expect(offered(const {'value': 'unknown-model'}), isFalse);
-    });
-  });
-
-  group('picker projection (round 2)', () {
-    List<String> offeredIds(
-      String templateId,
-      List<dynamic> rows, {
-      bool withLookup = false,
-    }) {
-      final projected = ProviderModelProjection.normalizeCachedModels(
-        rows,
-        templateId: templateId,
-        protocol: ProviderProtocol.openaiCompatible,
-        modelWireLookup: withLookup ? _zenCatalog().modelEntrySync : null,
-      );
-      return [
-        for (final row in projected)
-          (row as Map)['value'].toString(),
-      ];
-    }
-
-    test('Zen rows: chat offered, unwired/free/non-chat excluded', () {
-      final rows = [
-        _liveZenRow('deepseek-v4.1-flash', type: 'chat', recommendedApi: 'chat-completions'),
-        _liveZenRow('gpt-6-luna', type: 'chat', recommendedApi: 'responses'),
-        _liveZenRow('gemini-3.7-flash', type: 'chat', recommendedApi: 'interactions'),
-        _liveZenRow('deepseek-v4.1-flash-free', type: 'chat', recommendedApi: 'chat-completions'),
-        _liveZenRow('some-image-model', type: 'image', recommendedApi: 'images'),
-        const {'value': 'kimi-k3'},
-      ];
-      // Cold catalog: no Responses offer without models.dev evidence.
-      expect(offeredIds('opencode-zen', rows), [
-        'deepseek-v4.1-flash',
-        'kimi-k3',
-      ]);
-      // Hydrated catalog: the Responses model appears with its evidence.
-      expect(offeredIds('opencode-zen', rows, withLookup: true), [
-        'deepseek-v4.1-flash',
-        'gpt-6-luna',
-        'kimi-k3',
-      ]);
     });
 
-    test('other templates keep main offers (Go gemini, Anthropic model)', () {
+    test('other templates keep main classification exactly', () {
       expect(
-        offeredIds('opencode-go', [
-          _liveZenRow('gemini-4-argon', type: 'chat', recommendedApi: 'interactions'),
-        ]),
-        ['gemini-4-argon'],
+        ProviderModelProjection.normalizeCachedModels(
+          [
+            _row('gemini-4-argon', recommendedApi: 'interactions'),
+          ],
+          templateId: 'opencode-go',
+          protocol: ProviderProtocol.openaiCompatible,
+        ),
+        hasLength(1),
       );
       expect(
-        offeredIds('anthropic', [
-          {'value': 'claude-sonnet-5-6', 'model_metadata': {'type': 'model'}},
-        ]),
-        ['claude-sonnet-5-6'],
+        ProviderModelProjection.normalizeCachedModels(
+          [
+            {
+              'value': 'claude-sonnet-5-6',
+              'model_metadata': {'type': 'model'},
+            },
+          ],
+          templateId: 'anthropic',
+          protocol: ProviderProtocol.anthropicCompatible,
+        ),
+        hasLength(1),
       );
     });
   });
 
-  group('generic env isolation (round 2)', () {
-    late Directory home;
+  group('Zen instance base is fixed', () {
+    late AgentStateDatabase state;
+    late ProviderInstanceRepository repo;
+    late ProviderInstanceService service;
 
     setUp(() {
-      home = Directory.systemTemp.createTempSync('sanad_zen_env_');
-      setSanadHomeOverride(home.path);
+      state = AgentStateDatabase.inMemory();
+      repo = ProviderInstanceRepository.fromDatabase(state.db);
+      service = ProviderInstanceService(
+        repo,
+        modelWireLookup: _zenCatalog().modelEntrySync,
+      );
+    });
+
+    tearDown(() => state.dispose());
+
+    test('refuses another host, Go path, or short root before storing', () {
+      for (final base in [
+        _goBaseUrl,
+        'https://opencode.ai/zen/go/v1',
+        'https://opencode.ai/inference',
+        'https://evil.example/inference/openai/v1',
+      ]) {
+        expect(
+          () => service.create(
+            templateId: 'opencode-zen',
+            displayName: 'Zen bad base',
+            authMethod: ProviderAuthMethod.apiKey,
+            baseUrl: base,
+            defaultModel: 'deepseek-v4.1-flash',
+          ),
+          throwsA(isA<ArgumentError>()),
+          reason: base,
+        );
+      }
+      expect(repo.findAll(), isEmpty);
+      // The fixed base and trailing slash are accepted.
+      final ok = service.create(
+        templateId: 'opencode-zen',
+        displayName: 'Zen fixed',
+        authMethod: ProviderAuthMethod.apiKey,
+        baseUrl: '$_zenBaseUrl/',
+        defaultModel: 'deepseek-v4.1-flash',
+      );
+      expect(ProviderZenBase.isFixedInstanceBase(ok.baseUrl), isTrue);
+    });
+
+    test('update refuses invalid base and model before any write', () {
+      final created = service.create(
+        templateId: 'opencode-zen',
+        displayName: 'Zen edit',
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'deepseek-v4.1-flash',
+      );
+      expect(
+        () => service.validateMetadataEdit(
+          created.id,
+          baseUrl: _goBaseUrl,
+          defaultModel: 'deepseek-v4.1-flash-free',
+        ),
+        throwsA(anything),
+      );
+      expect(
+        () => service.updateMetadata(
+          created.id,
+          defaultModel: 'deepseek-v4.1-flash-free',
+        ),
+        throwsA(isA<ProviderAbilityException>()),
+      );
+      expect(repo.findById(created.id)!.defaultModel, 'deepseek-v4.1-flash');
+      expect(repo.findById(created.id)!.baseUrl, _zenBaseUrl);
+    });
+
+    test('attaching a key to an invalid Zen base is refused first', () async {
+      final created = service.create(
+        templateId: 'opencode-zen',
+        displayName: 'Zen key',
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'deepseek-v4.1-flash',
+      );
+      repo.update(created.copyWith(baseUrl: _goBaseUrl));
+      final secrets = MemoryProviderSecretStore();
+      final credentials = ProviderCredentialService(repo, secrets);
+      await expectLater(
+        credentials.applyApiKeyEdit(
+          created.id,
+          action: CredentialAction.replace,
+          newApiKey: 'sk-must-not-store',
+        ),
+        throwsStateError,
+      );
+      expect(secrets.listIds(), isEmpty);
+    });
+
+    test('create refuses ineligible defaults; warm evidence accepts routed model', () {
+      expect(
+        () => service.create(
+          templateId: 'opencode-zen',
+          displayName: 'Zen free',
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'deepseek-v4.1-flash-free',
+        ),
+        throwsA(isA<ProviderAbilityException>()),
+      );
+      // Cold catalog refuses a Responses model.
+      final cold = ProviderInstanceService(repo);
+      expect(
+        () => cold.create(
+          templateId: 'opencode-zen',
+          displayName: 'Zen cold',
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-6-luna',
+        ),
+        throwsA(isA<ProviderAbilityException>()),
+      );
+      final warm = service.create(
+        templateId: 'opencode-zen',
+        displayName: 'Zen warm',
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'gpt-6-luna',
+      );
+      expect(warm.defaultModel, 'gpt-6-luna');
+    });
+  });
+
+  group('no environment or legacy path at all', () {
+    late Directory home;
+    late EnvFileService env;
+
+    setUp(() {
+      home = Directory.systemTemp.createTempSync('sanad_zen_round3_');
+      env = EnvFileService(envPath: p.join(home.path, '.env'));
     });
 
     tearDown(() {
-      setSanadHomeOverride(null);
       if (home.existsSync()) home.deleteSync(recursive: true);
     });
 
-    test('Zen never falls back to generic LLM key or base', () {
-      final zen = ProviderRegistry.findByNameOrAlias('opencode-zen')!;
-      final go = ProviderRegistry.findByNameOrAlias('opencode-go')!;
+    test('Config ignores OPENCODE_* and generic LLM_* for Zen', () {
       final config = Config(
         environment: const {
+          'ACTIVE_PROVIDER': 'opencode-zen',
+          'OPENCODE_API_KEY': 'zen-env-key',
+          'OPENCODE_ZEN_BASE_URL': _goBaseUrl,
+          'OPENCODE_ZEN_MODEL': 'gpt-image-2.5-sunburst',
           'LLM_API_KEY': 'generic-go-key',
-          'LLM_BASE_URL': 'https://opencode.ai/inference/go/openai/v1',
+          'LLM_BASE_URL': _goBaseUrl,
+          'LLM_MODEL': 'gpt-image-2.5-sunburst',
         },
       );
-      // No Zen-specific values: nothing borrowed from the generic Go env.
       expect(config.apiKeyFor(zen), '');
       expect(config.baseUrlFor(zen), _zenBaseUrl);
-      // Go keeps main generic fallback behaviour.
+      expect(config.llmApiKey, '');
+      expect(config.llmBaseUrl, _zenBaseUrl);
+      expect(config.llmModel, 'deepseek-v4.1-flash');
+      // Go keeps the main generic fallback.
       expect(config.apiKeyFor(go), 'generic-go-key');
-      expect(
-        config.baseUrlFor(go),
-        'https://opencode.ai/inference/go/openai/v1',
-      );
+      expect(config.baseUrlFor(go), _goBaseUrl);
     });
 
-    test('Zen-specific values win over generic ones', () {
-      final zen = ProviderRegistry.findByNameOrAlias('opencode-zen')!;
-      final config = Config(
-        environment: const {
-          'LLM_API_KEY': 'generic-go-key',
-          'LLM_BASE_URL': 'https://opencode.ai/inference/go/openai/v1',
-          'OPENCODE_API_KEY': 'zen-key',
-          'OPENCODE_ZEN_BASE_URL': _zenBaseUrl,
-        },
+    test('credential resolver, state and legacy writes never use env', () async {
+      await env.upsert({
+        'ACTIVE_PROVIDER': 'opencode-zen',
+        'OPENCODE_API_KEY': 'zen-env-key',
+        'OPENCODE_ZEN_BASE_URL': _goBaseUrl,
+        'OPENCODE_ZEN_MODEL': 'gpt-image-2.5-sunburst',
+        'LLM_API_KEY': 'generic-go-key',
+        'LLM_BASE_URL': _goBaseUrl,
+        'LLM_MODEL': 'gpt-image-2.5-sunburst',
+      });
+      final credStore = ProviderCredentialStore(
+        storePath: p.join(home.path, 'provider_auth.json'),
       );
-      expect(config.apiKeyFor(zen), 'zen-key');
-      expect(config.baseUrlFor(zen), _zenBaseUrl);
+      final resolver = ProviderCredentialResolver(env, credStore);
+      expect(resolver.resolve('opencode-zen').isReady, isFalse);
+
+      final stateService = ProviderStateService(env, credStore);
+      final zenState = stateService.allStates().firstWhere(
+        (s) => s.id == 'opencode-zen',
+      );
+      expect(zenState.configured, isFalse);
+      expect(zenState.authenticated, isFalse);
+      expect(zenState.isCurrent, isFalse);
+      expect(zenState.selectedModel, isNull);
+      expect(zenState.keyEnv, isNull);
+
+      final selection = ModelSelectionService(env);
+      expect(selection.recommendedDefault('opencode-zen'), 'deepseek-v4.1-flash');
+      await expectLater(
+        selection.setDefault(
+          providerId: 'opencode-zen',
+          model: 'gpt-6-luna',
+          apiKey: 'sk-must-not-write',
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      final configService = ProviderConfigService(env, credStore);
+      await expectLater(
+        configService.saveApiKey(
+          providerId: 'opencode-zen',
+          apiKey: 'sk-must-not-write',
+          baseUrl: _goBaseUrl,
+          model: 'gpt-6-luna',
+          makeActive: true,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      await expectLater(
+        configService.saveCustomEndpoint(
+          baseUrl: _zenBaseUrl,
+          model: 'gpt-6-luna',
+          apiKey: 'sk-must-not-write',
+          providerId: 'opencode-zen',
+          makeActive: true,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      expect(env.get('LLM_API_KEY'), 'generic-go-key');
+      expect(env.get('LLM_BASE_URL'), _goBaseUrl);
+      expect(env.get('LLM_MODEL'), 'gpt-image-2.5-sunburst');
+      expect(env.get('ACTIVE_PROVIDER'), 'opencode-zen');
+      expect(env.get('OPENCODE_ZEN_BASE_URL'), _goBaseUrl);
+
+      final setup = ProviderSetupManager({
+        'ACTIVE_PROVIDER': 'opencode-zen',
+        'LLM_BASE_URL': _zenBaseUrl,
+        'LLM_API_KEY': 'generic-go-key',
+      });
+      expect(setup.isActiveProvider('opencode-zen', _zenBaseUrl), isFalse);
+      expect(
+        setup.activeModelForProvider('opencode-zen', 'deepseek-v4.1-flash'),
+        isNull,
+      );
     });
   });
 
-  group('per-model wire through the routing Go uses', () {
-    test('maps Zen catalog packages to responses and messages', () {
-      final zen = ProviderRegistry.findByNameOrAlias('opencode-zen')!;
+  group('per-model wire and catalog reads', () {
+    test('maps Zen catalog packages and refuses foreign/Go catalog hosts', () {
       final catalog = _zenCatalog();
-      ProviderModelWire? wireFor(String model) => ProviderModelWire.fromCatalog(
+      ProviderModelWire? wireFor(
+        String model, {
+        ModelWireEntryLookup? lookup,
+      }) => ProviderModelWire.fromCatalog(
         template: zen,
-        entry: catalog.modelEntrySync('opencode-zen', model),
+        entry: lookup != null
+            ? lookup('opencode-zen', model)
+            : catalog.modelEntrySync('opencode-zen', model),
       );
 
       final responses = wireFor('gpt-6-luna')!;
@@ -334,13 +498,157 @@ void main() {
       expect(wireFor('deepseek-v4.1-flash'), isNull);
       expect(wireFor('gemini-3.7-flash'), isNull);
       expect(wireFor('absent-model'), isNull);
+      expect(
+        wireFor(
+          'gpt-6-luna',
+          lookup: (_, _) => _catalogEntry(
+            npm: '@ai-sdk/openai',
+            api: _goBaseUrl,
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        wireFor(
+          'gpt-6-luna',
+          lookup: (_, _) => _catalogEntry(
+            npm: '@ai-sdk/openai',
+            api: 'https://evil.example/v1',
+          ),
+        ),
+        isNull,
+      );
+      expect(ModelsDevService.providerToModelsDev['opencode-zen'], 'opencode');
     });
 
-    test('models.dev id maps opencode-zen to the opencode vendor', () {
-      expect(ModelsDevService.providerToModelsDev['opencode-zen'], 'opencode');
+    test('catalog signature works before a model is chosen or with bad default', () {
+      final state = AgentStateDatabase.inMemory();
+      addTearDown(state.dispose);
+      final repo = ProviderInstanceRepository.fromDatabase(state.db);
+      final instances = ProviderInstanceService(repo);
+      final runtime = AgentRuntimeService(
+        Config(),
+        repo,
+        modelsDevService: _zenCatalog(),
+      );
+      // Repo insert through service is refused for free default, so insert a
+      // valid instance then point it at the bad default, as old state might.
+      final created = instances.create(
+        templateId: 'opencode-zen',
+        displayName: 'Zen Catalog',
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'deepseek-v4.1-flash',
+      );
+      repo.update(created.copyWith(defaultModel: 'deepseek-v4.1-flash-free'));
+      final signature = runtime.resolveCatalogSignature(providerId: created.id);
+      expect(signature.templateId, 'opencode-zen');
+      expect(signature.normalizedBaseUrl, _zenBaseUrl);
+      expect(signature.modelId, 'deepseek-v4.1-flash-free');
+      // A chat route with the bad default is refused before transport.
       expect(
-        _zenCatalog().modelEntrySync('opencode-zen', 'gpt-6-luna'),
-        isNotNull,
+        () => runtime.resolveSignature(providerId: created.id),
+        throwsA(isA<ProviderAbilityException>()),
+      );
+    });
+  });
+
+  group('turn admission uses the one Zen decision', () {
+    late AgentStateDatabase state;
+    late ProviderInstanceRepository repo;
+    late ProviderInstanceService instances;
+
+    setUp(() {
+      state = AgentStateDatabase.inMemory();
+      repo = ProviderInstanceRepository.fromDatabase(state.db);
+      instances = ProviderInstanceService(
+        repo,
+        modelWireLookup: _zenCatalog().modelEntrySync,
+      );
+    });
+
+    tearDown(() => state.dispose());
+
+    test('refuses free/unknown/cold-routed/foreign ids; routes warm wires', () async {
+      final warm = AgentRuntimeService(
+        Config(),
+        repo,
+        modelsDevService: _zenCatalog(),
+        credService: ProviderCredentialService(
+          repo,
+          MemoryProviderSecretStore(),
+        ),
+      );
+      final cold = AgentRuntimeService(Config(), repo);
+      final instance = instances.create(
+        templateId: 'opencode-zen',
+        displayName: 'Zen Route',
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'deepseek-v4.1-flash',
+        makeDefault: true,
+      );
+      for (final bad in [
+        'deepseek-v4.1-flash-free',
+        'gpt-image-2.5-sunburst',
+        'unknown-model',
+      ]) {
+        expect(
+          () => warm.resolveSignature(providerId: instance.id, modelId: bad),
+          throwsA(isA<ProviderAbilityException>()),
+          reason: bad,
+        );
+      }
+      expect(
+        () => cold.resolveSignature(
+          providerId: instance.id,
+          modelId: 'gpt-6-luna',
+        ),
+        throwsA(isA<ProviderAbilityException>()),
+      );
+      expect(
+        () => warm.resolveSignature(
+          providerId: instance.id,
+          modelId: 'gemini-4-argon',
+        ),
+        throwsA(isA<ProviderAbilityException>()),
+      );
+      final luna = warm.resolveSignature(
+        providerId: instance.id,
+        modelId: 'gpt-6-luna',
+      );
+      expect(luna.apiMode, 'codex_responses');
+      expect(luna.normalizedBaseUrl, _zenBaseUrl);
+      final haiku = warm.resolveSignature(
+        providerId: instance.id,
+        modelId: 'claude-haiku-5-5',
+      );
+      expect(haiku.apiMode, 'anthropic_messages');
+      expect(haiku.protocol, ProviderProtocol.anthropicCompatible);
+      expect(haiku.normalizedBaseUrl, _zenAnthropicApi);
+    });
+
+    test('refuses a stored Go base before adapter or secret resolution', () {
+      final runtime = AgentRuntimeService(
+        Config(),
+        repo,
+        credService: ProviderCredentialService(
+          repo,
+          MemoryProviderSecretStore(),
+        ),
+      );
+      final created = instances.create(
+        templateId: 'opencode-zen',
+        displayName: 'Zen Old Base',
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'deepseek-v4.1-flash',
+      );
+      repo.update(created.copyWith(baseUrl: _goBaseUrl));
+      expect(
+        () => runtime.resolveSignature(providerId: created.id),
+        throwsStateError,
+      );
+      expect(
+        () => runtime.resolveCatalogSignature(providerId: created.id),
+        throwsStateError,
       );
     });
   });
@@ -354,23 +662,6 @@ void main() {
         sessionId: 'ses_zen',
       );
       expect(headers[openCodeSessionHeader], 'ses_zen');
-    });
-
-    test('thinking dialect stays fail-closed compatible chat for Zen', () {
-      expect(
-        ThinkingWireDialectFacts.forTemplate(
-          'opencode-zen',
-          apiMode: 'chat_completions',
-        ),
-        ThinkingWireDialect.compatibleChat,
-      );
-      expect(
-        ThinkingWireDialectFacts.forTemplate(
-          'opencode-go',
-          apiMode: 'chat_completions',
-        ),
-        ThinkingWireDialect.nativePartner,
-      );
     });
   });
 }

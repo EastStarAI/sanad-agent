@@ -182,9 +182,8 @@ ANTHROPIC_API_KEY=sk-anthropic-test
     },
   );
 
-  // Task 1301 round 2 (review 1305): Zen never borrows the generic env
-  // credential or address, in either direction, and its live list follows
-  // the Zen eligibility rule. Intercepted requests assert what was sent.
+  // Task 1301 round 3: Zen has no env path at all; both directions are
+  // proven through intercepted requests, and non-Zen parsing stays main's.
   group('OpenCode Zen env isolation and live eligibility', () {
     List<http.BaseRequest> captured = [];
 
@@ -252,21 +251,58 @@ LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
       expect(result.models, ['deepseek-v4.1-flash']);
     });
 
-    test('Zen key with stale Go generic base: request stays on Zen base', () async {
+    test('Zen env fields are ignored; Zen key is never sent to Go', () async {
       final env = envWith('''
-ACTIVE_PROVIDER=opencode-go
-LLM_API_KEY=go-secret
+ACTIVE_PROVIDER=opencode-zen
 LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
 OPENCODE_API_KEY=zen-secret
+OPENCODE_ZEN_BASE_URL=https://opencode.ai/inference/go/openai/v1
+OPENCODE_ZEN_MODEL=gpt-image-2.5-sunburst
 ''');
-      await zenService(env).optionsFor('opencode-zen', fetchLive: true);
-
+      final result = await zenService(env).optionsFor(
+        'opencode-zen',
+        fetchLive: true,
+      );
       expect(captured, hasLength(1));
       expect(
         captured.single.url.toString(),
         'https://opencode.ai/inference/openai/v1/models',
       );
-      expect(captured.single.headers['Authorization'], 'Bearer zen-secret');
+      expect(captured.single.headers.containsKey('Authorization'), isFalse);
+      expect(result.selectedModel, isNull);
+      expect(result.models, ['deepseek-v4.1-flash']);
+
+      // Direction two: the Zen key from env never reaches a Go request.
+      final goEnv = envWith('''
+OPENCODE_API_KEY=zen-secret
+OPENCODE_ZEN_BASE_URL=https://opencode.ai/inference/go/openai/v1
+OPENCODE_ZEN_MODEL=gpt-image-2.5-sunburst
+LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
+''');
+      captured = [];
+      final goService = ModelOptionsService(
+        goEnv,
+        ProviderCredentialResolver(
+          goEnv,
+          ProviderCredentialStore(
+            storePath: '${tempSanadHome.path}/provider_auth.json',
+          ),
+        ),
+        clientFactory: () => _MockClient((request) async {
+          captured.add(request);
+          return http.Response(
+            jsonEncode({'data': [{'id': 'kimi-k3'}]}),
+            200,
+          );
+        }),
+      );
+      await goService.optionsFor('opencode-go', fetchLive: true);
+      expect(captured, hasLength(1));
+      expect(
+        captured.single.url.toString(),
+        'https://opencode.ai/inference/go/openai/v1/models',
+      );
+      expect(captured.single.headers.containsKey('Authorization'), isFalse);
     });
 
     test('presets are chat-completions only when live fetch is off', () async {
@@ -280,6 +316,30 @@ OPENCODE_API_KEY=zen-secret
         'kimi-k3',
         'minimax-m3',
       ]);
+    });
+
+    test('malformed non-Zen live list keeps main parse and fallback', () async {
+      final env = envWith('ANTHROPIC_API_KEY=sk-anthropic-test\n');
+      final service = ModelOptionsService(
+        env,
+        ProviderCredentialResolver(
+          env,
+          ProviderCredentialStore(
+            storePath: '${tempSanadHome.path}/provider_auth.json',
+          ),
+        ),
+        clientFactory: () => _MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'data': [null, {'id': 'valid'}],
+            }),
+            200,
+          );
+        }),
+      );
+      final result = await service.optionsFor('anthropic', fetchLive: true);
+      expect(result.source, 'fallback');
+      expect(result.models, isNot(contains('valid')));
     });
   });
 }

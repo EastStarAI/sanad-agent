@@ -27,6 +27,7 @@ import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
@@ -192,8 +193,6 @@ class CliProviderServices {
 /// Decision and embedding entries are never recommended or listed, and a saved
 /// route is unaffected — it keeps running, it is just not offered as a new
 /// choice (Plan 746a).
-/// Offer context for one setup template (round 2): its profile and, when
-/// registered, the catalog lookup strict templates need as wire evidence.
 ProviderProfile? _offerProfile(String templateId) =>
     ProviderRegistry.findByNameOrAlias(templateId);
 
@@ -201,18 +200,25 @@ ModelWireEntryLookup? _offerLookup() => getIt.isRegistered<ModelsDevService>()
     ? getIt<ModelsDevService>().modelEntrySync
     : null;
 
-/// Whether [entry] may be offered for chat under [profile]'s rule.
 bool _offeredForChat(
   Object? entry,
   ProviderProfile? profile,
   ModelWireEntryLookup? lookup,
-) => profile != null && profile.strictChatEligibility
-    ? ProviderAbility.mayOfferZenForChat(
-        entry,
-        presetModelIds: profile.fallbackModels.toSet(),
-        hasWireEvidence: ProviderModelWire.wireEvidenceFor(profile, lookup),
-      )
-    : ProviderAbility.mayOfferForChat(entry);
+) {
+  if (!ProviderZenPolicy.isZenProfile(profile)) {
+    return ProviderAbility.mayOfferForChat(entry);
+  }
+  final map = entry is Map ? Map<String, dynamic>.from(entry) : null;
+  final id = map != null
+      ? (map['value'] ?? map['id'] ?? map['name'] ?? '').toString()
+      : entry?.toString();
+  return ProviderZenPolicy.decide(
+    template: profile,
+    modelId: id,
+    cachedEntry: map,
+    lookup: lookup,
+  ).allowed;
+}
 
 @visibleForTesting
 List<String> chatChoiceModelIds(

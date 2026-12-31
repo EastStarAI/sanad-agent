@@ -12,6 +12,7 @@ import '../../../evolution/db/agent_state_database.dart';
 import '../client/local_gateway_cli_client.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
 import '../models/model_provider_resolver.dart';
@@ -557,16 +558,20 @@ Shortcuts:
           for (final m in cache['models'] as List) {
             // Plan 746a: the one shared chat-choice rule; decision and
             // embedding entries are never offered as new chat choices.
-            // Round 2 (task 1301): a strict template (Zen) follows its own
-            // rule; without catalog evidence here its Responses/Messages
-            // models are not offered in this list.
+            // Zen asks its one decision; cold here means chat-completions
+            // rows and presets only.
             final profile = ProviderRegistry.findByNameOrAlias(inst.templateId);
-            final offered =
-                profile != null && profile.strictChatEligibility
-                ? ProviderAbility.mayOfferZenForChat(
-                    m,
-                    presetModelIds: profile.fallbackModels.toSet(),
-                  )
+            final map = m is Map ? Map<String, dynamic>.from(m) : null;
+            final rawValue = map != null
+                ? (map['value'] ?? map['id'] ?? map['name'] ?? '').toString()
+                : m.toString();
+            final offered = ProviderZenPolicy.isZenProfile(profile)
+                ? ProviderZenPolicy.decide(
+                    template: profile,
+                    modelId: rawValue,
+                    cachedEntry: map,
+                    lookup: null,
+                  ).allowed
                 : ProviderAbility.mayOfferForChat(m);
             if (!offered) continue;
             final raw = (m is Map ? (m['value'] ?? m['id'] ?? m['name']) : m)

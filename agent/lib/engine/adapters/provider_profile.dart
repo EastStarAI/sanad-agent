@@ -102,23 +102,12 @@ class ProviderProfile {
   /// template carries no fixed place (its address decides at runtime).
   final ProviderPlace? place;
 
-  /// Round 2 (task 1301): whether this template may fall back to the generic
-  /// `LLM_API_KEY` / `LLM_BASE_URL` env values. True (main behaviour) for
-  /// every template except OpenCode Zen, which has no legacy and must never
-  /// borrow another service's generic credential or address. Read this
-  /// property at each generic-env consumer; never name-check the template.
+  /// Whether this template may use any environment/legacy setup path.
+  ///
+  /// True (main behaviour) for every template except OpenCode Zen, which is
+  /// instance-only: its key lives in the secret store and it has no `.env`,
+  /// `ACTIVE_PROVIDER`, generic `LLM_*`, or legacy save path.
   final bool genericEnvFallback;
-
-  /// Round 2 (task 1301): whether a stored address recognises this template
-  /// only as its own full base (exact host and path). False keeps the
-  /// original either-direction prefix rule. OpenCode Zen sets this: the
-  /// short `/inference` root belongs to no new provider.
-  final bool exactStoredBaseMatch;
-
-  /// Round 2 (task 1301): whether chat offers for this template use the
-  /// stricter Zen eligibility rule (`ProviderAbility.mayOfferZenForChat`)
-  /// instead of the shared main rule. Only OpenCode Zen sets this.
-  final bool strictChatEligibility;
 
   const ProviderProfile({
     required this.name,
@@ -149,8 +138,6 @@ class ProviderProfile {
     this.transcriptionWire,
     this.place = ProviderPlace.cloud,
     this.genericEnvFallback = true,
-    this.exactStoredBaseMatch = false,
-    this.strictChatEligibility = false,
   });
 
   /// Whether this template declares a chat ability at all. A template with
@@ -182,11 +169,6 @@ class ProviderProfile {
   bool baseUrlMatches(String? candidate) {
     if (candidate == null) return false;
     final current = defaultBaseUrl;
-    // Round 2 (task 1301): an exact-match template (Zen) is recognised from
-    // a stored address only by its own full base on the exact host.
-    if (exactStoredBaseMatch) {
-      return current != null && _sameHostAndPath(candidate, current);
-    }
     if (current != null &&
         (candidate.startsWith(current) || current.startsWith(candidate))) {
       return true;
@@ -240,8 +222,6 @@ class ProviderProfile {
     transcriptionWire: transcriptionWire,
     place: place,
     genericEnvFallback: genericEnvFallback,
-    exactStoredBaseMatch: exactStoredBaseMatch,
-    strictChatEligibility: strictChatEligibility,
   );
 
   /// Resolves the effective auth flow, deriving from authType when authFlow

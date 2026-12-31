@@ -11,6 +11,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_base.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
@@ -137,8 +139,7 @@ class AgentRuntimeService {
        _abilityServiceOverride = abilityService;
   ProviderCredentialService? get credentialService => _credService;
 
-  /// Catalog entry lookup for offer surfaces (task 1301 round 2): the same
-  /// evidence dispatch reads in [resolveSignature].
+  /// The catalog lookup dispatch reads; Zen decisions use the same evidence.
   ModelWireEntryLookup? get modelWireLookup => _modelsDevService?.modelEntrySync;
 
   /// Resolves the signature for a given provider instance (by UUID) and model.
@@ -209,6 +210,45 @@ class AgentRuntimeService {
       rawModelId: effModel,
     );
 
+    final zen = ProviderZenPolicy.isZenProfile(instance.template);
+    if (zen) {
+      final instanceBase = instance.effectiveBaseUrl ?? '';
+      if (!ProviderZenBase.isFixedInstanceBase(instanceBase)) {
+        throw StateError(
+          'OpenCode Zen uses the fixed base URL ${ProviderZenBase.baseUrl}; '
+          'configure that address on the instance.',
+        );
+      }
+      if (!chatOn) {
+        // Catalog reads work before any model is chosen and never route
+        // through a catalog wire or the one chat eligibility decision.
+        return RouteSignature(
+          providerInstanceId: instance.id,
+          templateId: instance.templateId,
+          protocol: instance.protocol,
+          normalizedBaseUrl: ProviderEndpointResolver.normalizeBaseUrl(
+            instanceBase,
+          ),
+          modelId: normalizedModel,
+          configRevision: instance.configRevision,
+          credentialRevision: instance.credentialRevision,
+        );
+      }
+      final decision = ProviderZenPolicy.decide(
+        template: instance.template,
+        modelId: normalizedModel,
+        lookup: _modelsDevService?.modelEntrySync,
+      );
+      if (!decision.allowed) {
+        throw ProviderAbilityException(
+          code: 'model_not_chat',
+          message:
+              'Model "$normalizedModel" cannot be used on OpenCode Zen: '
+              '${decision.reason}.',
+        );
+      }
+    }
+
     // Task 120: a model the catalog serves on another wire is frozen onto
     // that wire here; every other route keeps the configured wire and base.
     final wire = ProviderModelWire.resolve(
@@ -216,6 +256,11 @@ class AgentRuntimeService {
       normalizedModel,
       lookup: _modelsDevService?.modelEntrySync,
     );
+    if (zen && wire != null && !ProviderZenBase.isAllowedCatalogApi(wire.baseUrl)) {
+      throw StateError(
+        'OpenCode Zen refused a catalog base outside its fixed host.',
+      );
+    }
     final effBaseUrl = wire?.baseUrl ?? instance.effectiveBaseUrl ?? '';
     final normalizedUrl = ProviderEndpointResolver.normalizeBaseUrl(effBaseUrl);
 

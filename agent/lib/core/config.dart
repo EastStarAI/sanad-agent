@@ -141,7 +141,7 @@ class Config {
         return specKey;
       }
     }
-    // Round 2 (task 1301): Zen never borrows the generic key.
+    // Instance-only templates (Zen) never borrow the generic key.
     return profile.genericEnvFallback ? _readString('LLM_API_KEY') : '';
   }
 
@@ -156,7 +156,7 @@ class Config {
         return specBaseUrl;
       }
     }
-    // Round 2 (task 1301): Zen never borrows the generic base.
+    // Instance-only templates (Zen) never borrow the generic base.
     if (profile.genericEnvFallback) {
       final envBaseUrl = _readString('LLM_BASE_URL');
       if (envBaseUrl.trim().isNotEmpty) {
@@ -192,7 +192,6 @@ class Config {
         return specKey;
       }
     }
-    // Round 2 (task 1301): an explicit Zen profile never falls back generic.
     if (profile != null && !profile.genericEnvFallback) return '';
     return _readString('LLM_API_KEY');
   }
@@ -207,7 +206,6 @@ class Config {
         return specBaseUrl;
       }
     }
-    // Round 2 (task 1301): an explicit Zen profile never falls back generic.
     if (profile == null || profile.genericEnvFallback) {
       final envBaseUrl = _readString('LLM_BASE_URL');
       if (envBaseUrl.trim().isNotEmpty) {
@@ -230,9 +228,11 @@ class Config {
         return specModel;
       }
     }
-    final genericModel = _readString('LLM_MODEL');
-    if (genericModel.trim().isNotEmpty) {
-      return genericModel;
+    if (profile == null || profile.genericEnvFallback) {
+      final genericModel = _readString('LLM_MODEL');
+      if (genericModel.trim().isNotEmpty) {
+        return genericModel;
+      }
     }
     if (profile != null && profile.fallbackModels.isNotEmpty) {
       return profile.fallbackModels.first;

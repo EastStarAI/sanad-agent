@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -243,17 +244,24 @@ class ModelsCommand extends SanadCommand {
 
     final rawModels = cache?['models'];
     if (rawModels is List) {
-      // Round 2 (task 1301): a strict template (Zen) follows its own rule;
-      // this CLI surface has no catalog evidence, so Zen Responses/Messages
-      // models are not offered here. All others keep the shared main rule.
+      // Zen asks its one decision; cold here means chat-completions rows and
+      // presets only. All others keep the shared main rule.
       final profile = ProviderRegistry.findByNameOrAlias(instance.templateId);
-      bool offered(Object? raw) =>
-          profile != null && profile.strictChatEligibility
-          ? ProviderAbility.mayOfferZenForChat(
-              raw,
-              presetModelIds: profile.fallbackModels.toSet(),
-            )
-          : ProviderAbility.mayOfferForChat(raw);
+      bool offered(Object? raw) {
+        if (!ProviderZenPolicy.isZenProfile(profile)) {
+          return ProviderAbility.mayOfferForChat(raw);
+        }
+        final map = raw is Map ? Map<String, dynamic>.from(raw) : null;
+        final id = map != null
+            ? (map['value'] ?? map['id'] ?? map['name'] ?? '').toString()
+            : raw?.toString();
+        return ProviderZenPolicy.decide(
+          template: profile,
+          modelId: id,
+          cachedEntry: map,
+          lookup: null,
+        ).allowed;
+      }
       return _ProviderCatalog(
         instance: instance,
         models: [
