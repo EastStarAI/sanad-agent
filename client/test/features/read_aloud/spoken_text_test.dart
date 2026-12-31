@@ -41,35 +41,10 @@ List<List<md.Node>> _blocksOf(String markdown) {
 
 List<SpokenSentence> _sentencesOf(String markdown) => spokenSentencesFromBlocks(_blocksOf(markdown));
 
-List<String> _textNodesOf(List<md.Node> ast) {
-  final texts = <String>[];
-  final pending = <md.Node>[...ast.reversed];
-  while (pending.isNotEmpty) {
-    final node = pending.removeLast();
-    if (node is md.Text) {
-      texts.add(node.text);
-    } else if (node is md.Element) {
-      final children = node.children ?? const <md.Node>[];
-      for (var i = children.length - 1; i >= 0; i--) {
-        pending.add(children[i]);
-      }
-    }
-  }
-  return texts;
-}
-
-List<String> _pieceSlices(List<List<md.Node>> blocks, SpokenSentence sentence) {
-  final nodes = blocks.map(_textNodesOf).toList();
-  return <String>[
-    for (final piece in sentence.pieces) nodes[piece.blockIndex][piece.textNodeIndex].substring(piece.start, piece.end),
-  ];
-}
-
-/// The words of a sentence read back from the parsed tree through its
-/// pieces, whitespace-collapsed for comparison with the spoken text.
-String _wordsOf(List<List<md.Node>> blocks, SpokenSentence sentence) {
-  return _pieceSlices(blocks, sentence).join('').replaceAll(RegExp(r'\s+'), ' ').trim();
-}
+/// The sentence's slice of its block string: skipped ranges still occupy
+/// offsets there, so the slice shows what was dropped from speech.
+String _sliceOf(List<List<md.Node>> blocks, SpokenSentence sentence) =>
+    spokenTextOfBlock(blocks[sentence.blockIndex]).text.substring(sentence.start, sentence.end);
 
 void main() {
   group('spokenSentencesFromBlocks', () {
@@ -96,47 +71,37 @@ void main() {
       ]);
       expect(sentences.first.pauseAfter, isTrue);
       expect(sentences[1].pauseAfter, isFalse);
-      expect(sentences.first.pieces, [
-        (blockIndex: 0, textNodeIndex: 0, start: 0, end: 13),
-      ]);
-      for (final sentence in sentences.take(3)) {
-        expect(_wordsOf(blocks, sentence), sentence.text);
-      }
-      expect(_pieceSlices(blocks, sentences.last), ['Name', 'Value']);
+      expect(_sliceOf(blocks, sentences.first), startsWith('Release notes'));
+      expect(_sliceOf(blocks, sentences[1]), 'Check the documentation for details.');
       expect(_texts(sentences).join(' '), isNot(contains('secret')));
       expect(_texts(sentences).join(' '), isNot(contains('alpha')));
     });
 
-    test('pieces over bold and a link give the words of the sentence', () {
+    test('bold and link words stay intact, addresses stay out of speech', () {
       const source =
           'Check the **[documentation](https://example.com/docs)** for details. '
           'Open client/lib/x.dart now.\n';
-      final blocks = _blocksOf(source);
-      final sentences = spokenSentencesFromBlocks(blocks);
+      final sentences = _sentencesOf(source);
       expect(_texts(sentences), [
         'Check the documentation for details.',
         'Open now.',
       ]);
-      for (final sentence in sentences) {
-        expect(_wordsOf(blocks, sentence), sentence.text);
-      }
-      final everything = sentences.expand((s) => _pieceSlices(blocks, s)).join(' ');
+      final everything = _texts(sentences).join(' ');
       expect(everything, isNot(contains('example.com')));
       expect(everything, isNot(contains('x.dart')));
     });
 
-    test('pieces over an entity give the decoded spoken words', () {
+    test('entity offsets slice the decoded block string', () {
       const source = 'Fish &amp; chips &lt;3 today.\n';
       final blocks = _blocksOf(source);
       final sentences = spokenSentencesFromBlocks(blocks);
       expect(_texts(sentences), ['Fish & chips <3 today.']);
-      expect(_pieceSlices(blocks, sentences.single), ['Fish & chips <3 today.']);
-      expect(sentences.single.pieces, [
-        (blockIndex: 0, textNodeIndex: 0, start: 0, end: 22),
-      ]);
+      expect(sentences.single.start, 0);
+      expect(sentences.single.end, 22);
+      expect(_sliceOf(blocks, sentences.single), 'Fish & chips <3 today.');
     });
 
-    test('pieces span two blocks of the splitter', () {
+    test('sentences span two blocks of the splitter', () {
       const source =
           '# Head words\n'
           '\n'
@@ -153,22 +118,29 @@ void main() {
         'item one',
         'item two',
       ]);
-      final blockIndexes = sentences.expand((s) => s.pieces).map((p) => p.blockIndex).toSet();
+      final blockIndexes = sentences.map((s) => s.blockIndex).toSet();
       expect(blockIndexes.length, greaterThanOrEqualTo(2));
-      for (final sentence in sentences) {
-        expect(_wordsOf(blocks, sentence), sentence.text);
-      }
-      expect(sentences[1].pieces.first.blockIndex, 1);
+      expect(sentences[1].blockIndex, 1);
+      expect(_sliceOf(blocks, sentences[1]), 'First para sentence.');
     });
 
-    test('skipped inline code still counts as a text node', () {
+    test('skipped code is a range inside the sentence slice', () {
       const source = 'Use `x.py` and **bold** now.\n';
       final blocks = _blocksOf(source);
       final sentences = spokenSentencesFromBlocks(blocks);
       expect(_texts(sentences), ['Use and bold now.']);
-      // Text nodes: "Use ", `x.py` code, " and ", "bold", " now.".
-      expect(sentences.single.pieces.map((p) => p.textNodeIndex), containsAll(<int>[0, 2, 3, 4]));
-      expect(_wordsOf(blocks, sentences.single), 'Use and bold now.');
+      expect(_sliceOf(blocks, sentences.single), 'Use x.py and bold now.');
+    });
+
+    test('an empty text node moves no offsets', () {
+      final block = spokenTextOfBlock([
+        md.Element.text('p', 'Column A'),
+        md.Text(''),
+        md.Element.text('blockquote', 'Last sentence.'),
+      ]);
+      final sentences = cutBlockText(0, block);
+      final last = sentences.lastWhere((s) => s.text == 'Last sentence.');
+      expect(block.text.substring(last.start, last.end), 'Last sentence.');
     });
 
     test('Arabic text, Arabic question mark, and Arabic table comma', () {
@@ -188,31 +160,21 @@ void main() {
         '${_ar(_arabicName)}، ${_ar(_arabicValue)}',
       ]);
       expect(sentences.first.pauseAfter, isTrue);
-      for (final sentence in sentences.take(3)) {
-        expect(_wordsOf(blocks, sentence), sentence.text);
-      }
-      expect(_pieceSlices(blocks, sentences.last), [_ar(_arabicName), _ar(_arabicValue)]);
+      expect(_sliceOf(blocks, sentences.last), contains(_ar(_arabicName)));
+      expect(_sliceOf(blocks, sentences.last), contains(_ar(_arabicValue)));
     });
 
     test('mixed Arabic sentence with a file name inside stays one sentence', () {
       final source = '${_ar(_arabicMixedFile)} Next step follows.\n';
-      final blocks = _blocksOf(source);
-      final sentences = spokenSentencesFromBlocks(blocks);
-      expect(_texts(sentences), [_ar(_arabicMixedFile), 'Next step follows.']);
-      expect(_wordsOf(blocks, sentences.first), _ar(_arabicMixedFile));
+      expect(_texts(_sentencesOf(source)), [_ar(_arabicMixedFile), 'Next step follows.']);
     });
 
     test('protected dots: decimal, version, time, abbreviation, file name', () {
       const source = 'The value is 3.5 in v2.0.1 at 12:30, e.g. see notes.txt today. Done now!\n';
-      final blocks = _blocksOf(source);
-      final sentences = spokenSentencesFromBlocks(blocks);
-      expect(_texts(sentences), [
+      expect(_texts(_sentencesOf(source)), [
         'The value is 3.5 in v2.0.1 at 12:30, e.g. see notes.txt today.',
         'Done now!',
       ]);
-      for (final sentence in sentences) {
-        expect(_wordsOf(blocks, sentence), sentence.text);
-      }
     });
 
     test('ellipsis and question marks end sentences', () {
@@ -267,16 +229,29 @@ void main() {
         _texts(_sentencesOf('[build/cache](https://example.com) folder.\n')),
         ['folder.'],
       );
+      expect(
+        _texts(_sentencesOf('See [Example.de](https://redirect.example.com) today.\n')),
+        ['See today.'],
+      );
+      expect(
+        _texts(_sentencesOf('Visit example.co today. File.py and notes.md stay.\n')),
+        ['Visit today.', 'File.py and notes.md stay.'],
+      );
     });
 
-    test('stray empty brackets left by a removal disappear', () {
-      const source = 'Empty () brackets and (https://example.com) disappear.\n';
-      expect(_texts(_sentencesOf(source)), ['Empty brackets and disappear.']);
+    test('brackets holding only a removal disappear, intact ones stay', () {
+      expect(
+        _texts(_sentencesOf('Empty (https://example.com) brackets and (with `x`) disappear.\n')),
+        ['Empty brackets and disappear.'],
+      );
+      expect(_texts(_sentencesOf('Do (not) enable it.\n')), ['Do (not) enable it.']);
     });
 
-    test('removal glue, short bracket remains and keycaps', () {
+    test('removals glue once, formatting joins, underscores and keycaps', () {
       expect(_texts(_sentencesOf('Turn on`code`now and go.\n')), ['Turn on now and go.']);
       expect(_texts(_sentencesOf('Open (with `x`) before continuing.\n')), ['Open before continuing.']);
+      expect(_texts(_sentencesOf('un**marked** word.\n')), ['unmarked word.']);
+      expect(_texts(_sentencesOf('Use snake_case_names here.\n')), ['Use snake_case_names here.']);
       expect(_texts(_sentencesOf('Press 1️⃣ or 42 now.\n')), ['Press or 42 now.']);
     });
 
@@ -320,6 +295,16 @@ void main() {
       final groupedSentences = _sentencesOf(grouped);
       expect(groupedSentences.map((s) => s.text).join(' '), grouped.trim());
       expect(groupedSentences.first.text, endsWith('1,000'));
+
+      final commaAtLimit = "${'word ' * 49}1,000 people attended the meeting today.\n";
+      final commaSentences = _sentencesOf(commaAtLimit);
+      expect(commaSentences.map((s) => s.text).join(' '), commaAtLimit.trim());
+      expect(commaSentences[1].text, startsWith('1,000'));
+
+      final spaceGrouped = "${'word ' * 49}1 000 people attended the meeting today.\n";
+      final spaceSentences = _sentencesOf(spaceGrouped);
+      expect(spaceSentences.map((s) => s.text).join(' '), spaceGrouped.trim());
+      expect(spaceSentences[1].text, startsWith('1 000'));
     });
 
     test('empty reply and reply that is only code or emoji', () {
@@ -336,8 +321,9 @@ void main() {
         [md.Element.text('p', '() ' * 66666)],
       ];
       var stopwatch = Stopwatch()..start();
-      expect(spokenSentencesFromBlocks(brackets), isEmpty);
+      final bracketSentences = spokenSentencesFromBlocks(brackets);
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)), reason: 'brackets');
+      expect(bracketSentences, isEmpty); // Punctuation alone is never spoken.
 
       final token = <List<md.Node>>[
         [md.Element.text('p', 'a' * 200000)],
@@ -356,6 +342,30 @@ void main() {
       stopwatch = Stopwatch()..start();
       expect(_texts(spokenSentencesFromBlocks(spaces)), ['a b.']);
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)), reason: 'spaces');
+    });
+
+    test('trailing punctuation run and tag-like runs finish under one second', () {
+      final dots = <List<md.Node>>[
+        [md.Element.text('p', '${'.' * 199999}a')],
+      ];
+      var stopwatch = Stopwatch()..start();
+      expect(_texts(spokenSentencesFromBlocks(dots)), ['a']);
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)), reason: 'dots');
+
+      final tags = <List<md.Node>>[
+        [md.Element.text('p', '<b ' * 40000)],
+      ];
+      stopwatch = Stopwatch()..start();
+      final tagSentences = spokenSentencesFromBlocks(tags);
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)), reason: 'tags without closer');
+      expect(tagSentences.first.text, startsWith('<b'));
+
+      final tagWithCloser = <List<md.Node>>[
+        [md.Element.text('p', '${'<b ' * 20000}x>y done.')],
+      ];
+      stopwatch = Stopwatch()..start();
+      expect(_texts(spokenSentencesFromBlocks(tagWithCloser)), ['y done.']);
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)), reason: 'tag with closer');
     });
 
     test('untrusted input stays fast and never throws', () {
@@ -377,7 +387,7 @@ void main() {
       expect(cut.first.text.length, lessThanOrEqualTo(252));
     }, timeout: const Timeout(Duration(seconds: 30)));
 
-    testWidgets('settled streamed reply: pieces address the drawn fallback block', (tester) async {
+    testWidgets('settled streamed reply: offsets address the drawn fallback block', (tester) async {
       final key = GlobalKey<MarkdownBlockBodyState>();
       final probe = MarkdownRenderProbe();
       final accumulator = StreamTextAccumulator();
@@ -414,7 +424,9 @@ void main() {
       final sentences = spokenSentencesFromBlocks(drawn);
       expect(_texts(sentences), contains('Last sentence.'));
       final last = sentences.lastWhere((s) => s.text == 'Last sentence.');
-      expect(last.pieces.first.blockIndex, 0);
+      expect(last.blockIndex, 0);
+      final drawnText = spokenTextOfBlock(drawn[0]).text;
+      expect(drawnText.substring(last.start, last.end), 'Last sentence.');
     });
   });
 }

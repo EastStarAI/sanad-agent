@@ -1,214 +1,201 @@
-typedef SpokenPiece = ({int blockIndex, int textNodeIndex, int start, int end}); // Offsets in md.Text.text[start..end].
+typedef SpokenRange = ({int start, int end}); // Offsets in UTF-16 units.
+
+enum SpokenUnitKind { paragraph, heading, tableHeader }
+
+typedef SpokenUnitRange = ({SpokenUnitKind kind, int start, int end});
+
+typedef BlockSpokenText = ({
+  String text,
+  List<SpokenRange> skipped,
+  List<SpokenUnitRange> units,
+});
 
 class SpokenSentence {
-  SpokenSentence(this.text, this.pieces, this.pauseAfter);
+  SpokenSentence(this.blockIndex, this.start, this.end, this.text, this.pauseAfter);
+  final int blockIndex;
+  final int start;
+  final int end;
   final String text;
-  final List<SpokenPiece> pieces;
   bool pauseAfter;
 }
 
-class SpokenChar {
-  SpokenChar(
-    this.ch, [
-    this.blockIndex = -1,
-    this.textNodeIndex = -1,
-    this.start = -1,
-    this.end = -1,
-    this.synthetic = false,
-    this.joiner = false,
+List<SpokenSentence> cutBlockText(int blockIndex, BlockSpokenText block) {
+  final text = block.text;
+  final skipped = _mergeRanges(<SpokenRange>[
+    ...block.skipped,
+    ..._bracketRanges(text, block.units, block.skipped),
   ]);
-
-  String ch;
-  final int blockIndex;
-  final int textNodeIndex;
-  final int start;
-  final int end;
-  final bool synthetic;
-  final bool joiner;
-}
-
-SpokenChar syntheticSpace([String ch = ' ', bool joiner = false]) => SpokenChar(ch, -1, -1, -1, -1, true, joiner);
-
-enum SpokenUnitKind { paragraph, heading, listItem, tableHeader }
-
-typedef SpokenUnit = ({SpokenUnitKind kind, List<SpokenChar> chars});
-
-List<SpokenSentence> cutSpokenUnit(SpokenUnit unit) {
-  // Rules: docs/technical/read_aloud.md.
-  final chars = _clean(unit.chars);
-  if (chars.isEmpty) return const <SpokenSentence>[];
-  final joiner = _arabicPattern.hasMatch(chars.map((c) => c.ch).join()) ? '،' : ',';
-  for (final c in chars) {
-    if (c.joiner) c.ch = joiner;
-  }
-
   final sentences = <SpokenSentence>[];
-  void addSentence(int a, int b) {
-    while (b > a && chars[b - 1].ch == ' ') {
-      b--;
-    }
-    if (a >= b) return;
-    final text = chars.sublist(a, b).map((c) => c.ch).join();
-    if (!_letterOrDigitPattern.hasMatch(text)) return;
-    final pieces = <SpokenPiece>[];
-    for (var i = a; i < b; i++) {
-      final c = chars[i];
-      if (c.synthetic) continue;
-      final last = pieces.isEmpty ? null : pieces.last;
-      if (last != null &&
-          last.blockIndex == c.blockIndex &&
-          last.textNodeIndex == c.textNodeIndex &&
-          c.start <= last.end) {
-        if (c.end > last.end) pieces[pieces.length - 1] = _piece(c, last.start, c.end);
-      } else {
-        pieces.add(_piece(c, c.start, c.end));
-      }
-    }
-    sentences.add(SpokenSentence(text, List.unmodifiable(pieces), false));
-  }
+  bool digitBetween(int i) =>
+      i > 0 && i + 1 < text.length && _digitPattern.hasMatch(text[i - 1]) && _digitPattern.hasMatch(text[i + 1]);
 
-  void emitRange(int a, int b) {
-    var pos = a;
+  void emitRange(int pos, int b) {
     while (pos < b) {
-      while (pos < b && chars[pos].ch == ' ') {
+      while (pos < b && _spaces.contains(text[pos])) {
         pos++;
       }
       if (pos >= b) return;
-      var len = 0, end = b;
-      for (var i = pos; i < b; i++) {
-        len += chars[i].ch.length;
-        if (len > 250) {
-          end = i;
-          break;
+      var end = b;
+      if (b - pos > 250) {
+        end = pos + 250;
+        if (end < b && text.codeUnitAt(end) >= 0xDC00 && text.codeUnitAt(end) <= 0xDFFF) end--;
+        var cut = -1, fallback = -1;
+        for (var j = end - 1; j > pos; j--) {
+          if ('،؛,;:'.contains(text[j]) && !digitBetween(j)) {
+            cut = j + 1;
+            break;
+          }
+          if (fallback < 0 && _spaces.contains(text[j]) && !digitBetween(j)) fallback = j;
+        }
+        end = cut >= 0 ? cut : (fallback >= 0 ? fallback : end);
+        if (cut < 0 && fallback >= 0) {
+          var rest = end;
+          while (rest < b && _spaces.contains(text[rest])) {
+            rest++;
+          }
+          if (rest > end + 1 && b - rest <= 250) end = b;
         }
       }
-      if (end == b) {
-        addSentence(pos, b);
-        return;
+      var s = pos, e2 = end;
+      while (e2 > s && _spaces.contains(text[e2 - 1])) {
+        e2--;
       }
-      var cut = -1;
-      var lastSpace = -1;
-      for (var j = end - 1; j > pos && cut < 0; j--) {
-        if (chars[j].ch == ' ') {
-          if (lastSpace < 0) lastSpace = j;
-        } else if (_isPreferredCut(chars, j)) {
-          cut = j + 1;
-        }
+      if (s < e2) {
+        final spoken = _spokenText(text, skipped, s, e2);
+        if (_letterOrDigitPattern.hasMatch(spoken)) sentences.add(SpokenSentence(blockIndex, s, e2, spoken, false));
       }
-      if (cut < 0) cut = lastSpace >= 0 ? lastSpace : end;
-      addSentence(pos, cut);
-      pos = cut;
+      pos = end;
     }
   }
 
-  var start = 0;
-  for (var i = 0; i < chars.length; i++) {
-    final end = _terminatorEnd(chars, i);
-    if (end != null) {
-      emitRange(start, end);
-      start = end;
-      i = end - 1;
+  for (final unit in block.units) {
+    var pos = unit.start, i = unit.start;
+    while (i < unit.end) {
+      final end = _terminatorEnd(text, i, unit.end);
+      if (end != null) {
+        emitRange(pos, end);
+        pos = end;
+        i = end;
+      } else {
+        i++;
+      }
+    }
+    if (pos < unit.end) emitRange(pos, unit.end);
+    if (unit.kind == SpokenUnitKind.heading && sentences.isNotEmpty && sentences.last.start >= unit.start) {
+      sentences.last.pauseAfter = true;
     }
   }
-  if (start < chars.length) emitRange(start, chars.length);
-  if (unit.kind == SpokenUnitKind.heading && sentences.isNotEmpty) sentences.last.pauseAfter = true;
   return sentences;
 }
 
-bool _isPreferredCut(List<SpokenChar> chars, int i) {
-  // Never split times/numbers.
-  if (!'،؛,;:'.contains(chars[i].ch)) return false;
-  return !(i > 0 &&
-      i + 1 < chars.length &&
-      _digitPattern.hasMatch(chars[i - 1].ch) &&
-      _digitPattern.hasMatch(chars[i + 1].ch));
+String _spokenText(String text, List<SpokenRange> skipped, int s, int e) {
+  // One space where a removal fell between words.
+  final buf = StringBuffer();
+  var lastChar = '';
+  void addPart(String part) {
+    if (part.isEmpty) return;
+    if (lastChar.isNotEmpty && _letterOrDigitPattern.hasMatch(lastChar) && _letterOrDigitPattern.hasMatch(part[0])) {
+      buf.write(' ');
+    }
+    buf.write(part);
+    lastChar = part[part.length - 1];
+  }
+
+  for (final r in skipped) {
+    if (r.end <= s) continue;
+    if (r.start >= e) break;
+    addPart(text.substring(s, r.start < s ? s : r.start));
+    s = r.end < e ? r.end : e;
+  }
+  addPart(text.substring(s, e));
+  return buf.toString().replaceAll(_spaceRun, ' ').replaceAll(_tightRun, r'$1').trim();
 }
 
-SpokenPiece _piece(SpokenChar c, int start, int end) => (
-  blockIndex: c.blockIndex,
-  textNodeIndex: c.textNodeIndex,
-  start: start,
-  end: end,
-);
+List<SpokenRange> _bracketRanges(String text, List<SpokenUnitRange> units, List<SpokenRange> merged) {
+  final ranges = <SpokenRange>[];
+  var ri = 0;
+  for (final unit in units) {
+    final pos = <int>[], letters = <int>[], hasSkip = <bool>[];
+    for (var i = unit.start; i < unit.end; i++) {
+      while (ri < merged.length && merged[ri].end <= i) {
+        ri++;
+      }
+      final skippedHere = ri < merged.length && merged[ri].start <= i;
+      final ch = text[i];
+      if ('([{'.contains(ch)) {
+        pos.add(i);
+        letters.add(0);
+        hasSkip.add(false);
+        continue;
+      }
+      if (pos.isNotEmpty && _openForCloser[ch] == text[pos.last]) {
+        final openPos = pos.removeLast();
+        final childLetters = letters.removeLast();
+        final childSkip = hasSkip.removeLast();
+        final qualifies = childSkip && childLetters <= 5;
+        if (qualifies) ranges.add((start: openPos, end: i + 1));
+        if (pos.isNotEmpty) {
+          hasSkip[hasSkip.length - 1] = hasSkip.last || childSkip;
+          if (!qualifies) letters[letters.length - 1] += childLetters;
+        }
+        continue;
+      }
+      if (pos.isEmpty) continue;
+      if (skippedHere) {
+        hasSkip[hasSkip.length - 1] = true;
+      } else {
+        final cu = ch.codeUnitAt(0);
+        if (cu >= 0x80 ? _letterPattern.hasMatch(ch) : (cu >= 0x41 && cu <= 0x5A) || (cu >= 0x61 && cu <= 0x7A)) {
+          letters[letters.length - 1]++;
+        }
+      }
+    }
+  }
+  return ranges;
+}
 
-int? _terminatorEnd(List<SpokenChar> chars, int i) {
-  final c = chars[i].ch;
+List<SpokenRange> _mergeRanges(List<SpokenRange> ranges) {
+  final sorted = <SpokenRange>[...ranges]..sort((a, b) => a.start - b.start);
+  final out = <SpokenRange>[];
+  for (final r in sorted) {
+    if (out.isNotEmpty && r.start <= out.last.end) {
+      if (r.end > out.last.end) out[out.length - 1] = (start: out.last.start, end: r.end);
+    } else {
+      out.add(r);
+    }
+  }
+  return out;
+}
+
+int? _terminatorEnd(String text, int i, int limit) {
+  final c = text[i];
   var end = -1;
-  if ('!؟?…'.contains(c) || (c == '.' && i + 1 < chars.length && chars[i + 1].ch == '.')) {
+  if ('!؟?…'.contains(c) || (c == '.' && i + 1 < limit && text[i + 1] == '.')) {
     end = i + 1;
-    while (end < chars.length && (c == '.' ? chars[end].ch == '.' : '!؟?…'.contains(chars[end].ch))) {
+    while (end < limit && (c == '.' ? text[end] == '.' : '!؟?…'.contains(text[end]))) {
       end++;
     }
-  } else if (c == '.' && !_isProtectedDot(chars, i)) {
-    end = i + 1;
+  } else if (c == '.') {
+    // Protected: numbers, versions, file names, abbreviations.
+    final prev = i > 0 ? text[i - 1] : '';
+    final next = i + 1 < text.length ? text[i + 1] : '';
+    final protectedDot =
+        (_letterOrDigitPattern.hasMatch(prev) && _letterOrDigitPattern.hasMatch(next)) ||
+        (_letterPattern.hasMatch(prev) && (i < 2 || !_letterOrDigitPattern.hasMatch(text[i - 2])));
+    if (!protectedDot) end = i + 1;
   }
   if (end < 0) return null;
-  while (end < chars.length && _isCloser(chars[end].ch)) {
+  while (end < limit && _openForCloser.containsKey(text[end])) {
     end++;
   }
   return end;
 }
 
-bool _isCloser(String c) => ')]}"\'»›”’'.contains(c);
+const _spaces = ' \t\n\r\u00A0';
+const _openForCloser = {')': '(', ']': '[', '}': '{'};
 
-bool _isProtectedDot(List<SpokenChar> chars, int i) {
-  final prev = i > 0 ? chars[i - 1].ch : '';
-  final next = i + 1 < chars.length ? chars[i + 1].ch : '';
-  if (_letterOrDigitPattern.hasMatch(prev) && _letterOrDigitPattern.hasMatch(next)) return true; // 3.5, notes.txt
-  if (!_letterPattern.hasMatch(prev)) return false;
-  // One-letter abbreviation/initial: e.g., J. Smith.
-  var j = i - 1;
-  while (j >= 0 && _letterOrDigitPattern.hasMatch(chars[j].ch)) {
-    j--;
-  }
-  return i - 1 - j == 1;
-}
-
-List<SpokenChar> _clean(List<SpokenChar> chars) {
-  // Bracket lookback ≤6 chars: linear.
-  const closers = {')': '(', ']': '[', '}': '{'};
-  final result = <SpokenChar>[];
-  for (var i = 0; i < chars.length; i++) {
-    final c = chars[i];
-    if (' \t\n\r\u00A0'.contains(c.ch)) {
-      if (result.isEmpty || result.last.ch == ' ') continue;
-      c.ch = ' '; // Keep the original space so its piece origin survives.
-      result.add(c);
-      continue;
-    }
-    if (_isTightPunct(c.ch) && result.isNotEmpty && result.last.ch == ' ') {
-      result.removeLast();
-    }
-    // Glue guard: a removal between word characters leaves one space.
-    final separated =
-        result.isNotEmpty &&
-        !c.synthetic &&
-        (c.textNodeIndex != result.last.textNodeIndex || c.start > result.last.end);
-    if (separated && _letterOrDigitPattern.hasMatch(result.last.ch) && _letterOrDigitPattern.hasMatch(c.ch)) {
-      result.add(syntheticSpace());
-    }
-    final opener = closers[c.ch];
-    if (opener != null) {
-      final from = result.length > 6 ? result.length - 6 : 0;
-      final tail = result.sublist(from).map((x) => x.ch).join();
-      final match = _bracketTailPattern.firstMatch(tail);
-      if (match != null && match.group(1) == opener) {
-        result.removeRange(from + match.start, result.length);
-        continue;
-      }
-    }
-    result.add(c);
-  }
-  while (result.isNotEmpty && result.last.ch == ' ') {
-    result.removeLast();
-  }
-  return result;
-}
-
-bool _isTightPunct(String c) => '.,!?؟…،؛:;%)]}»'.contains(c);
-
-final RegExp _bracketTailPattern = RegExp(r'([(\[{])[\p{L}]{0,5}$', unicode: true);
+final RegExp _spaceRun = RegExp(r'[ \t\n\r\u00A0]+');
+final RegExp _tightRun = RegExp(r' +([.,!?؟…،؛:;%\)\]}»])');
 final RegExp _letterOrDigitPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
 final RegExp _letterPattern = RegExp(r'\p{L}', unicode: true);
 final RegExp _digitPattern = RegExp(r'[0-9\u0660-\u0669\u06F0-\u06F9]');
-final RegExp _arabicPattern = RegExp(r'[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]');

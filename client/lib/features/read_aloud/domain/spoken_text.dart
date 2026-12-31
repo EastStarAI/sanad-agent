@@ -2,76 +2,103 @@ import 'package:markdown/markdown.dart' as md;
 
 import 'sentence_cutter.dart';
 
-export 'sentence_cutter.dart' show SpokenPiece, SpokenSentence;
+export 'sentence_cutter.dart'
+    show BlockSpokenText, SpokenRange, SpokenSentence, SpokenUnitKind, SpokenUnitRange, cutBlockText;
 
-/// Spoken sentences from the caller's drawn blocks (the renderer's own
-/// partition, sticky fallback included), so pieces address drawn nodes.
 List<SpokenSentence> spokenSentencesFromBlocks(List<List<md.Node>> blocks) => [
-  for (var i = 0; i < blocks.length; i++) ..._sentencesFromBlock(blocks[i], i),
+  for (var i = 0; i < blocks.length; i++) ...cutBlockText(i, spokenTextOfBlock(blocks[i])),
 ];
 
-List<SpokenSentence> _sentencesFromBlock(List<md.Node> ast, int blockIndex) {
-  final units = <SpokenUnit>[];
-  SpokenUnit? current;
-  var textNodeIndex = 0;
+BlockSpokenText spokenTextOfBlock(List<md.Node> ast) {
+  final buf = StringBuffer();
+  final skipped = <SpokenRange>[];
+  final units = <SpokenUnitRange>[];
   final stack = <void Function()>[];
+  SpokenUnitKind? openKind;
+  var openStart = 0;
 
-  SpokenUnit newUnit(SpokenUnitKind kind) {
-    current = (kind: kind, chars: <SpokenChar>[]);
-    units.add(current!);
-    return current!;
+  void setUnit(SpokenUnitKind? kind) {
+    if (openKind != null) units.add((kind: openKind!, start: openStart, end: buf.length));
+    openKind = kind;
+    openStart = buf.length;
+  }
+
+  void appendTracked(String seg, bool markSkipped) {
+    buf.write(seg);
+    if (markSkipped) skipped.add((start: buf.length - seg.length, end: buf.length));
+  }
+
+  void appendText(String raw, bool markSkipped) {
+    var i = 0;
+    while (i < raw.length) {
+      final space = ' \t\n\r\u00A0'.contains(raw[i]);
+      var j = i + 1;
+      while (j < raw.length && ' \t\n\r\u00A0'.contains(raw[j]) == space) {
+        j++;
+      }
+      if (space) {
+        appendTracked(raw.substring(i, j), markSkipped);
+        i = j;
+        continue;
+      }
+      final token = raw.substring(i, j);
+      if (markSkipped) {
+        appendTracked(token, true);
+      } else {
+        appendTracked(token, false);
+        var cs = 0;
+        while (cs < token.length && '([{<"\'`«“‘#*_~'.contains(String.fromCharCode(token.codeUnitAt(cs)))) {
+          cs++;
+        }
+        var ce = token.length;
+        while (ce > cs && '.,;:!?)]}>"\'”’*_~…'.contains(String.fromCharCode(token.codeUnitAt(ce - 1)))) {
+          ce--;
+        }
+        final tokenStart = buf.length - token.length;
+        if (cs < ce && _isDroppedAddressOrPath(token.substring(cs, ce))) {
+          skipped.add((start: tokenStart + cs, end: tokenStart + ce));
+        } else {
+          _markEmoji(token, tokenStart, skipped);
+        }
+      }
+      i = j;
+    }
+  }
+
+  SpokenUnitKind? enterKind(String tag, bool inHead) {
+    if (tag == 'p' || tag == 'li') return SpokenUnitKind.paragraph;
+    if (tag == 'tr' && inHead) return SpokenUnitKind.tableHeader;
+    if (tag.length == 2 && tag[0] == 'h' && '123456'.contains(tag[1])) return SpokenUnitKind.heading;
+    return null;
   }
 
   void visit(md.Node node, bool inHead, bool skip, int level) {
-    final tag = node is md.Element ? node.tag : '';
-    final skipped =
-        skip ||
-        tag == 'tbody' ||
-        tag == 'td' ||
-        ' code pre img input hr script style section '.contains(' $tag ') ||
-        (node is md.Element &&
-            ((node.attributes['class'] ?? '').contains('footnote') || (tag == 'a' && _isAddressLink(node))));
     if (node is md.Text) {
-      final index = textNodeIndex++;
-      // Raw top-level text is counted, not read.
-      final unit = current ?? (level > 0 ? newUnit(SpokenUnitKind.paragraph) : null);
-      if (!skipped && unit != null) {
-        _appendText(unit, node.text, blockIndex, index);
-      }
+      final textSkip = skip || level == 0;
+      if (!textSkip && openKind == null) setUnit(SpokenUnitKind.paragraph);
+      appendText(skip ? node.text : _cleanRaw(node.text), textSkip);
       return;
     }
     if (node is! md.Element) return;
-    if (tag == 'br' && !skipped) {
-      current?.chars.add(syntheticSpace());
-      return;
-    }
-
-    SpokenUnitKind? enter;
-    if (!skipped) {
-      if (tag.length == 2 && tag[0] == 'h' && '123456'.contains(tag[1])) {
-        enter = SpokenUnitKind.heading;
-      } else if (tag == 'tr' && inHead) {
-        enter = SpokenUnitKind.tableHeader;
-      } else if (tag == 'p') {
-        enter = SpokenUnitKind.paragraph;
-      } else if (tag == 'li') {
-        enter = SpokenUnitKind.listItem;
+    final tag = node.tag;
+    final forcedSkip =
+        skip ||
+        ' tbody td code pre img input hr script style section '.contains(' $tag ') ||
+        (node.attributes['class'] ?? '').contains('footnote');
+    if (tag == 'br' && !forcedSkip) buf.write(' ');
+    if (!forcedSkip) {
+      if (tag == 'th' && inHead && openKind == SpokenUnitKind.tableHeader) {
+        final soFar = buf.toString().substring(openStart);
+        if (soFar.trim().isNotEmpty) buf.write(_arabicPattern.hasMatch(soFar) ? '، ' : ', ');
       }
-      if (tag == 'th' && inHead) {
-        final unit = current;
-        if (unit != null && unit.kind == SpokenUnitKind.tableHeader && unit.chars.any((c) => c.ch != ' ')) {
-          unit.chars.add(syntheticSpace(',', true));
-          unit.chars.add(syntheticSpace());
-        }
-      }
+      final enter = enterKind(tag, inHead);
       if (enter != null) {
-        newUnit(enter);
-        stack.add(() => current = null);
+        setUnit(enter);
+        stack.add(() => setUnit(null));
       }
     }
-    final childInHead = inHead || tag == 'thead';
     for (final child in (node.children ?? const <md.Node>[]).reversed) {
-      stack.add(() => visit(child, childInHead, skipped, level + 1));
+      stack.add(() => visit(child, inHead || tag == 'thead', forcedSkip, level + 1));
     }
   }
 
@@ -81,88 +108,82 @@ List<SpokenSentence> _sentencesFromBlock(List<md.Node> ast, int blockIndex) {
   while (stack.isNotEmpty) {
     stack.removeLast()();
   }
-  return <SpokenSentence>[for (final unit in units) ...cutSpokenUnit(unit)];
+  setUnit(null);
+  return (text: buf.toString(), skipped: skipped, units: units);
 }
 
-// By visible label alone: address-like labels skipped, others read.
-bool _isAddressLink(md.Element node) {
-  final tokens = node.textContent.trim().split(RegExp(r'\s+'));
-  if (tokens.length == 1 && tokens.single.isEmpty) return true;
-  return tokens.every((token) {
-    final (s, e) = _tokenCore(token);
-    return s < e && _isDroppedAddressOrPath(token.substring(s, e));
-  });
+String _cleanRaw(String raw) {
+  // Tags stripped in one linear scan; a missing `>` is charged once.
+  final buf = StringBuffer();
+  var i = 0;
+  while (i < raw.length) {
+    final lt = raw.indexOf('<', i);
+    if (lt < 0) {
+      buf.write(raw.substring(i));
+      break;
+    }
+    buf.write(raw.substring(i, lt));
+    i = lt;
+    var p = i + 1;
+    if (p < raw.length && raw.codeUnitAt(p) == 0x2F) p++;
+    final cu = p < raw.length ? raw.codeUnitAt(p) : 0;
+    if (p >= raw.length ||
+        !((cu >= 0x30 && cu <= 0x39) ||
+            (cu >= 0x41 && cu <= 0x5A) ||
+            (cu >= 0x61 && cu <= 0x7A) ||
+            cu == 0x21 ||
+            cu == 0x3F)) {
+      buf.write('<');
+      i++;
+      continue;
+    }
+    final gt = raw.indexOf('>', i + 1);
+    if (gt < 0) {
+      buf.write(raw.substring(i));
+      break;
+    }
+    i = gt + 1;
+  }
+  return buf.toString();
 }
 
-void _appendText(SpokenUnit unit, String raw, int blockIndex, int nodeIndex) {
-  void appendRun(int start, int end) {
-    final codes = raw.substring(start, end).runes.toList();
-    var offset = start;
-    for (var i = 0; i < codes.length; i++) {
-      final code = codes[i];
-      final at = offset;
-      offset += code > 0xFFFF ? 2 : 1;
-      final ch = code == 0xA0 ? ' ' : String.fromCharCode(code);
-      if (_pictographPattern.hasMatch(ch)) continue;
-      if (code == 0x2A || code == 0x5F || code == 0x60 || code == 0x7E) continue; // * _ ` ~
-      unit.chars.add(SpokenChar(ch, blockIndex, nodeIndex, at, offset));
+void _markEmoji(String token, int tokenStart, List<SpokenRange> skipped) {
+  if (!token.runes.any((r) => r >= 0x80)) return;
+  void add(Pattern p) {
+    for (final m in p.allMatches(token)) {
+      skipped.add((start: tokenStart + m.start, end: tokenStart + m.end));
     }
   }
 
-  void keepRun(int start, int end) {
-    var at = start;
-    for (final match in _tokenPattern.allMatches(raw.substring(start, end))) {
-      final tokenStart = start + match.start;
-      if (tokenStart > at) appendRun(at, tokenStart);
-      final token = match.group(0)!;
-      final (coreStart, coreEnd) = _tokenCore(token);
-      if (coreStart < coreEnd && _isDroppedAddressOrPath(token.substring(coreStart, coreEnd))) {
-        if (coreStart > 0) appendRun(tokenStart, tokenStart + coreStart);
-        if (coreEnd < token.length) {
-          appendRun(tokenStart + coreEnd, tokenStart + token.length);
-        }
-      } else {
-        appendRun(tokenStart, tokenStart + token.length);
-      }
-      at = tokenStart + token.length;
-    }
-    if (at < end) appendRun(at, end);
-  }
-
-  var runStart = 0;
-  for (final match in _htmlPattern.allMatches(raw)) {
-    if (match.start > runStart) keepRun(runStart, match.start);
-    if (match.end > runStart) runStart = match.end;
-  }
-  if (runStart < raw.length) keepRun(runStart, raw.length);
+  add(RegExp(r'[0-9#*](?:\uFE0F)?\u20E3'));
+  add(_pictographPattern);
 }
 
-(int, int) _tokenCore(String token) {
-  final first = _leadingPunctPattern.matchAsPrefix(token)?.end ?? 0;
-  final tail = _trailingPunctPattern.firstMatch(token.substring(first));
-  return (first, tail == null ? token.length : first + tail.start);
-}
-
-final RegExp _htmlPattern = RegExp(
-  r'(?s:<(script|style)\b[^>]*>.*?</\1\s*>)|<!--.*?-->|</?[A-Za-z][^>]*>|<![^>]*>|<\?[^>]*\?>|[0-9#*](?:\uFE0F)?\u20E3',
-  caseSensitive: false,
-);
-final RegExp _leadingPunctPattern = RegExp(r"""[([{<"'`«“‘#*_~]+""");
-final RegExp _trailingPunctPattern = RegExp(r"""[.,;:!?)\]}>"'”’*_~…]+$""");
 final RegExp _pictographPattern = RegExp(
-  r'[\p{Extended_Pictographic}\u200D\u20E3\u2190-\u21FF\uFE00-\uFE0F]',
+  r'[\p{Extended_Pictographic}\u200D\u20E3\u2190-\u21FF\uFE00-\uFE0F]+',
   unicode: true,
 );
-final RegExp _tokenPattern = RegExp(r'\S+');
 final RegExp _letterOrDigitPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
+final RegExp _arabicPattern = RegExp(r'[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]');
 
 bool _isDroppedAddressOrPath(String core) {
-  if (core.isEmpty) return false;
   final lower = core.toLowerCase();
   if (lower.contains('://') || lower.startsWith('www.')) return true;
   if (lower.startsWith('http:') || lower.startsWith('https:')) return true;
   if (core.contains('@') && core.contains('.')) return true;
-  if (RegExp(r'^[A-Za-z]:[\\/]').hasMatch(core) || _isBareDomain(core)) return true;
+  if (RegExp(r'^[A-Za-z]:[\\/]').hasMatch(core)) return true;
+  final parts = core.split('.');
+  if (parts.length >= 2) {
+    final tld = parts.last.toLowerCase();
+    const fileExts =
+        ' txt md py js ts sh go rs dart png jpg jpeg gif pdf json yaml yml doc docx csv html htm mp3 mp4 zip gz tar ';
+    const tlds = ' com org net io dev ai app co me edu gov info xyz site online tech store blog cloud ';
+    final alpha = tld.length >= 2 && tld.codeUnits.every((u) => u >= 0x61 && u <= 0x7A);
+    if (!fileExts.contains(' $tld ') &&
+        (tlds.contains(' $tld ') || (alpha && (tld.length == 2 || parts.length >= 3)))) {
+      return true;
+    }
+  }
   if (core.startsWith('/') && core.length > 1 && _letterOrDigitPattern.hasMatch(core)) return true;
   if (core.startsWith('~/') || core.startsWith('./') || core.startsWith('../')) return true;
   if (core.contains('\\')) return _letterOrDigitPattern.hasMatch(core);
@@ -171,16 +192,4 @@ bool _isDroppedAddressOrPath(String core) {
     return !core.split('/').every((s) => RegExp(r'^\d+$').hasMatch(s));
   }
   return false;
-}
-
-bool _isBareDomain(String core) {
-  // Dotted host; file names are not domains.
-  final parts = core.split('.');
-  if (parts.length < 2) return false;
-  final tld = parts.last.toLowerCase();
-  const fileExts = ' txt md dart png jpg jpeg gif pdf json yaml yml doc docx csv html htm mp3 mp4 zip gz tar ';
-  if (fileExts.contains(' $tld ')) return false;
-  const tlds = ' com org net io dev ai app co me edu gov info xyz site online tech store blog cloud ';
-  if (tlds.contains(' $tld ')) return true;
-  return parts.length >= 3 && tld.length >= 2 && tld.codeUnits.every((u) => u >= 0x61 && u <= 0x7A);
 }

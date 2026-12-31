@@ -484,7 +484,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
           );
         }
         _syncPins(ordered);
-        _drawnEntries = List<_BlockEntry>.of(ordered);
+        _drawnEntries = ordered;
 
         final flat = <Widget>[];
         for (final entry in ordered) {
