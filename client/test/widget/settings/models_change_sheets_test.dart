@@ -1,0 +1,764 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+
+import 'support/models_page_fixtures.dart';
+
+ModelCacheSnapshotDto _chatSnapshot() => ModelCacheSnapshotDto.fromJson(const {
+  'instances': [
+    {
+      'id': 'go',
+      'display_name': 'OpenCode Go',
+      'status': 'ready',
+      'is_default': true,
+      'cache_status': 'fetched',
+      'models': [
+        {'id': 'kimi-k2.7-code'},
+        {'id': 'glm-5'},
+      ],
+    },
+    {
+      'id': 'ollama',
+      'display_name': 'Ollama',
+      'status': 'ready',
+      'cache_status': 'fetched',
+      'models': [
+        {'id': 'llama3.1'},
+      ],
+    },
+    {
+      'id': 'openai',
+      'display_name': 'OpenAI',
+      'status': 'ready',
+      'cache_status': 'fetched',
+      'models': [
+        {'id': 'gpt-6.2-sol'},
+      ],
+    },
+  ],
+  'recent': [],
+});
+
+Map<String, dynamic> _sttStatus({
+  String? selected,
+  List<Map<String, dynamic>> models = const [],
+  Map<String, dynamic>? install,
+}) => {
+  'event': 'stt_status',
+  'selected': selected,
+  'models': models,
+  if (install != null) 'install': install,
+};
+
+Map<String, dynamic> _model({
+  required String id,
+  required String name,
+  bool installed = false,
+  bool hosted = true,
+  int sizeBytes = 100 * 1024 * 1024,
+  String? badge,
+}) => {
+  'id': id,
+  'name': name,
+  'installed': installed,
+  'hosted': hosted,
+  'size_bytes': sizeBytes,
+  if (badge != null) 'badge': badge,
+};
+
+Future<void> _frames(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump();
+}
+
+Future<void> _openChat(WidgetTester tester, {double width = 390}) async {
+  final action = find.byKey(ModelsPageKeys.taskAction('chat'));
+  await tester.ensureVisible(action);
+  await tester.pump();
+  await tester.tap(action);
+  await _frames(tester);
+}
+
+Future<void> _openTranscription(WidgetTester tester, {double width = 390}) async {
+  final action = find.byKey(ModelsPageKeys.taskAction('transcription'));
+  await tester.ensureVisible(action);
+  await tester.pump();
+  await tester.tap(action);
+  await _frames(tester);
+}
+
+Future<void> _openSearch(WidgetTester tester, {double width = 390}) async {
+  final action = find.byKey(ModelsPageKeys.taskAction('search'));
+  await tester.ensureVisible(action);
+  await tester.pump();
+  await tester.tap(action);
+  await _frames(tester);
+}
+
+AppLocalizations _l10n(WidgetTester tester) =>
+    AppLocalizations.of(tester.element(find.byType(ProvidersPage)))!;
+
+void main() {
+  group('chat Change sheet', () {
+    testWidgets('phone opens bottom sheet, lists ready providers only, saves provider and model together', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        setup: setup,
+      );
+      await _openChat(tester);
+
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.group('ollama')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.group('openai')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.option('go', 'kimi-k2.7-code')),
+          matching: find.text(_l10n(tester).modelsChangeUsedNow),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(ModelsChangeKeys.option('go', 'glm-5')));
+      await _frames(tester);
+
+      expect(setup.chatDefaults, [
+        (providerInstanceId: 'go', defaultModel: 'glm-5'),
+      ]);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+    });
+
+    testWidgets('desktop opens a 480 wide centered window', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(tester, setup: setup);
+      await _openChat(tester, width: 1400);
+
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(ModelsChangeKeys.chatSheet)).width,
+        480,
+      );
+
+      await tester.tap(find.byKey(ModelsChangeKeys.option('ollama', 'llama3.1')));
+      await _frames(tester);
+      expect(setup.chatDefaults.single, (
+        providerInstanceId: 'ollama',
+        defaultModel: 'llama3.1',
+      ));
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+    });
+
+    testWidgets('a second tap during a pending save starts nothing', (tester) async {
+      final gate = Completer<void>();
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+        chatDefaultGate: gate,
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.option('go', 'glm-5')));
+      await tester.pump();
+      await tester.tap(find.byKey(ModelsChangeKeys.option('ollama', 'llama3.1')));
+      await tester.pump();
+
+      expect(setup.chatDefaults, hasLength(1));
+      expect(setup.chatDefaults.single.defaultModel, 'glm-5');
+
+      gate.complete();
+      await _frames(tester);
+      expect(setup.chatDefaults, hasLength(1));
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+    });
+
+    testWidgets('chat_disabled failure keeps the sheet open with the mapped reason', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+        chatDefaultError: const ProviderDefaultError('chat_disabled'),
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.option('go', 'glm-5')));
+      await _frames(tester);
+
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsChangeChatDisabled), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.option('go', 'kimi-k2.7-code')),
+          matching: find.text(_l10n(tester).modelsChangeUsedNow),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('generic save failure keeps the sheet open with save failed copy', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+        chatDefaultError: StateError('offline'),
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.option('go', 'glm-5')));
+      await _frames(tester);
+
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsChangeSaveFailed), findsOneWidget);
+    });
+
+    testWidgets('chat-off and signed-out providers are never offered', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(chatOff: true, chatChosen: false)),
+        setup: setup,
+      );
+      await _openChat(tester);
+
+      expect(find.byKey(ModelsChangeKeys.group('ollama')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.group('openai')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.option('go', 'kimi-k2.7-code')), findsNothing);
+    });
+
+    testWidgets('loading stays visible until the snapshot resolves', (tester) async {
+      final gate = Completer<ModelCacheSnapshotDto>();
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshotGate: gate,
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+
+      expect(find.byType(ModelsChangeLoading), findsOneWidget);
+      gate.complete(_chatSnapshot());
+      await _frames(tester);
+      expect(find.byType(ModelsChangeLoading), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+    });
+
+    testWidgets('load failure keeps the sheet visible and Retry reloads models', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+        snapshotError: StateError('offline'),
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsChangeLoadError), findsOneWidget);
+
+      setup.snapshotError = null;
+      await tester.tap(find.byKey(ModelsChangeKeys.retry));
+      await _frames(tester);
+
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+    });
+
+    testWidgets('old Agent chat-only surface opens the chat sheet', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(instances: oldInstanceJsons()),
+        setup: setup,
+      );
+      await _openChat(tester);
+
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.group('ollama')), findsNothing);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.option('go', 'glm-5')));
+      await _frames(tester);
+      expect(setup.chatDefaults.single, (
+        providerInstanceId: 'go',
+        defaultModel: 'glm-5',
+      ));
+    });
+  });
+
+  group('transcription Change sheet', () {
+    testWidgets('shows installed and downloadable models and no with-your-key section', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester);
+
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      expect(find.byType(ModelsChangeLoading), findsOneWidget);
+
+      dictation.transport.controller.add(
+        _sttStatus(
+          selected: 'whisper-ar',
+          models: [
+            _model(
+              id: 'whisper-ar',
+              name: 'Whisper Arabic',
+              installed: true,
+              sizeBytes: 874000000,
+            ),
+            _model(
+              id: 'whisper-en',
+              name: 'Whisper English',
+              installed: true,
+              sizeBytes: 264241152,
+            ),
+            _model(
+              id: 'whisper-small',
+              name: 'Whisper Arabic Small',
+              installed: false,
+              sizeBytes: 574000000,
+            ),
+          ],
+        ),
+      );
+      await _frames(tester);
+
+      expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-ar')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-en')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-small')), findsOneWidget);
+      expect(find.byType(ModelsChangeBox), findsOneWidget);
+      expect(find.byKey(const Key('dictation_download_whisper-en')), findsNothing);
+      expect(find.byKey(const Key('dictation_download_whisper-small')), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsChangeAudioNeverLeaves), findsOneWidget);
+      expect(find.textContaining('with your key'), findsNothing);
+    });
+
+    testWidgets('select sends one command while pending and closes when the status confirms it', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester);
+      dictation.transport.controller.add(
+        _sttStatus(
+          selected: 'whisper-ar',
+          models: [
+            _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+            _model(id: 'whisper-en', name: 'Whisper English', installed: true),
+          ],
+        ),
+      );
+      await _frames(tester);
+
+      final row = find.byKey(ModelsChangeKeys.transcriptionOption('whisper-en'));
+      await tester.tap(row);
+      await tester.pump();
+      await tester.tap(row);
+      await tester.pump();
+
+      final selects = [
+        for (var i = 0; i < dictation.transport.commands.length; i++)
+          if (dictation.transport.commands[i] == 'select')
+            dictation.transport.commandPayloads[i],
+      ];
+      expect(selects, [
+        {'model_id': 'whisper-en'},
+      ]);
+
+      dictation.transport.controller.add(
+        _sttStatus(
+          selected: 'whisper-en',
+          models: [
+            _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+            _model(id: 'whisper-en', name: 'Whisper English', installed: true),
+          ],
+        ),
+      );
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+    });
+
+    testWidgets('download starts install and Cancel sends cancelInstall', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester);
+      dictation.transport.controller.add(
+        _sttStatus(
+          selected: 'whisper-ar',
+          models: [
+            _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+            _model(id: 'whisper-small', name: 'Whisper Arabic Small'),
+          ],
+        ),
+      );
+      await _frames(tester);
+
+      await tester.tap(find.byKey(const Key('dictation_download_whisper-small')));
+      await tester.pump();
+      expect(dictation.transport.commands, contains('install'));
+      final installIndex = dictation.transport.commands.indexOf('install');
+      expect(dictation.transport.commandPayloads[installIndex], {
+        'model_id': 'whisper-small',
+      });
+
+      dictation.transport.controller.add(
+        _sttStatus(
+          selected: 'whisper-ar',
+          models: [
+            _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+            _model(id: 'whisper-small', name: 'Whisper Arabic Small'),
+          ],
+          install: {
+            'model_id': 'whisper-small',
+            'received_bytes': 50,
+            'total_bytes': 100,
+            'bytes_per_second': 10,
+            'phase': 'downloading',
+          },
+        ),
+      );
+      await _frames(tester);
+
+      expect(find.byKey(const Key('dictation_download_progress')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('dictation_cancel_download_whisper-small')));
+      await tester.pump();
+      expect(dictation.transport.commands, contains('cancelInstall'));
+    });
+
+    testWidgets('failure keeps the sheet visible and Retry re-asks the daemon', (tester) async {
+      final dictation = modelsDictation();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        dictation: dictation.cubit,
+      );
+      await _openTranscription(tester);
+
+      dictation.transport.controller.add(_sttStatus(selected: null, models: const []));
+      await _frames(tester);
+      dictation.transport.controller.add({
+        'event': 'dictation_error',
+        'code': 'relay_unavailable',
+      });
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsOneWidget);
+
+      final beforeStatus = dictation.transport.commands.where((c) => c == 'status').length;
+      await tester.tap(find.byKey(ModelsChangeKeys.retry));
+      await _frames(tester);
+      final afterStatus = dictation.transport.commands.where((c) => c == 'status').length;
+      expect(afterStatus, beforeStatus + 1);
+
+      dictation.transport.controller.add(
+        _sttStatus(
+          selected: 'whisper-ar',
+          models: [
+            _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+          ],
+        ),
+      );
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-ar')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+    });
+  });
+
+  group('search Change sheet', () {
+    testWidgets('choosing Serper saves the provider and closes', (tester) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: settings,
+      );
+      await _openSearch(tester);
+
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(ModelsChangeKeys.searchOptionDdg),
+                matching: find.text(_l10n(tester).modelsChangeSearchDdgUsedNoKey),
+              ),
+            )
+            .data,
+        _l10n(tester).modelsChangeSearchDdgUsedNoKey,
+      );
+      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsOneWidget);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.searchOptionSerper));
+      await _frames(tester);
+
+      expect(settings.updates, [
+        {'web_search_provider': 'serper'},
+      ]);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+    });
+
+    testWidgets('Serper key entry is hidden, eye toggles it, saved key is not read back', (tester) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: settings,
+      );
+      await _openSearch(tester);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.serperAddKey));
+      await tester.pump();
+      expect(find.byKey(ModelsChangeKeys.serperKeyField), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byKey(ModelsChangeKeys.serperKeyField)).obscureText,
+        isTrue,
+      );
+
+      await tester.tap(find.byKey(ModelsChangeKeys.serperKeyEye));
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(find.byKey(ModelsChangeKeys.serperKeyField)).obscureText,
+        isFalse,
+      );
+
+      const secret = 'serper-secret-key-123';
+      await tester.enterText(
+        find.byKey(ModelsChangeKeys.serperKeyField),
+        secret,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(ModelsChangeKeys.serperKeySave));
+      await _frames(tester);
+
+      expect(settings.updates, [
+        {'serper_api_key': secret},
+      ]);
+      expect(find.byKey(ModelsChangeKeys.serperKeyField), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsNothing);
+      expect(find.textContaining(secret), findsNothing);
+      expect(
+        find.text(_l10n(tester).modelsChangeSearchSerperHasKey),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(ModelsChangeKeys.searchOptionSerper),
+                matching: find.text(_l10n(tester).modelsChangeSearchSerperHasKey),
+              ),
+            )
+            .data,
+        _l10n(tester).modelsChangeSearchSerperHasKey,
+      );
+    });
+
+    testWidgets('saving Serper already configured shows key saved without Add key', (tester) async {
+      final settings = FakeModelsSettings(
+        webSearchProvider: 'serper',
+        serperConfigured: true,
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(
+          page: pageJson(searchProvider: 'serper', searchHasKey: true),
+        ),
+        settings: settings,
+      );
+      await _openSearch(tester);
+
+      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsNothing);
+      expect(
+        find.text(_l10n(tester).modelsChangeSearchSerperHasKey),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.searchOptionSerper),
+          matching: find.byType(ModelsChangeCheckMark),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('load failure keeps the sheet visible and Retry reloads settings', (tester) async {
+      final settings = FakeModelsSettings()..failLoad = true;
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        settings: settings,
+      );
+      await _openSearch(tester);
+
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsChangeLoadError), findsOneWidget);
+
+      settings.failLoad = false;
+      await tester.tap(find.byKey(ModelsChangeKeys.retry));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+    });
+
+    testWidgets('save failure keeps the sheet open with an error', (tester) async {
+      final settings = FakeModelsSettings()..updateError = StateError('offline');
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        settings: settings,
+      );
+      await _openSearch(tester);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.searchOptionSerper));
+      await _frames(tester);
+
+      expect(settings.updates, [
+        {'web_search_provider': 'serper'},
+      ]);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsChangeSaveFailed), findsOneWidget);
+    });
+  });
+
+  group('phone widths and locales', () {
+    for (final width in [360.0, 390.0, 402.0]) {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        testWidgets('${width.toInt()}px $locale renders every Change sheet without overflow', (tester) async {
+          final setup = FakeProviderSetup(
+            templates: providerTemplates(),
+            instances: instanceJsons(),
+            snapshot: _chatSnapshot(),
+          );
+          final dictation = modelsDictation();
+          await pumpModelsPage(
+            tester,
+            size: Size(width, 844),
+            locale: locale,
+            setup: setup,
+            dictation: dictation.cubit,
+          );
+
+          await _openChat(tester, width: width);
+          expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.byKey(const Key('models_change_close')));
+          await _frames(tester);
+
+          await _openTranscription(tester, width: width);
+          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+          dictation.transport.controller.add(
+            _sttStatus(
+              selected: 'whisper-ar',
+              models: [
+                _model(
+                  id: 'whisper-ar',
+                  name: 'Whisper Arabic',
+                  installed: true,
+                  sizeBytes: 874000000,
+                ),
+                _model(
+                  id: 'whisper-small',
+                  name: 'Whisper Arabic Small',
+                  sizeBytes: 574000000,
+                ),
+              ],
+            ),
+          );
+          await _frames(tester);
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.byKey(const Key('models_change_close')));
+          await _frames(tester);
+
+          await _openSearch(tester, width: width);
+          expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.byKey(const Key('models_change_close')));
+          await _frames(tester);
+
+          final sanad = find.byKey(ModelsPageKeys.providerAction('sanad'));
+          await tester.ensureVisible(sanad);
+          await tester.pump();
+          await tester.tap(sanad);
+          await _frames(tester);
+          expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+          dictation.transport.controller.add(
+            _sttStatus(
+              selected: 'whisper-ar',
+              models: [
+                _model(
+                  id: 'whisper-ar',
+                  name: 'Whisper Arabic',
+                  installed: true,
+                  sizeBytes: 874000000,
+                ),
+                _model(
+                  id: 'whisper-en',
+                  name: 'Whisper English',
+                  installed: true,
+                  sizeBytes: 264241152,
+                ),
+                _model(
+                  id: 'whisper-small',
+                  name: 'Whisper Arabic Small',
+                  sizeBytes: 574000000,
+                ),
+              ],
+            ),
+          );
+          await _frames(tester);
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+          await _frames(tester);
+        });
+      }
+    }
+  });
+}

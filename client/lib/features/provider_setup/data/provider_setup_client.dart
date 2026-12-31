@@ -97,6 +97,32 @@ abstract class ProviderSetupClient {
     DeviceConfig? agent,
   });
 
+  /// Sets the chat default provider and model together.
+  ///
+  /// [ProviderSetupClientImpl] sends the single `provider.instance.set_default`
+  /// write carrying `default_model`, which the Agent applies in one
+  /// transaction. The base implementation is the older-Agent fallback: the
+  /// model is written first, then the provider, so a refused model leaves the
+  /// previous default untouched.
+  Future<void> setChatDefault({
+    required String providerInstanceId,
+    String? defaultModel,
+    DeviceConfig? agent,
+  }) async {
+    final model = defaultModel?.trim();
+    if (model != null && model.isNotEmpty) {
+      await updateInstance(
+        providerInstanceId: providerInstanceId,
+        defaultModel: model,
+        agent: agent,
+      );
+    }
+    await setInstanceDefault(
+      providerInstanceId: providerInstanceId,
+      agent: agent,
+    );
+  }
+
   /// Verifies a provider instance's connection.
   ///
   /// [probe] runs the optional generation check against the instance's selected
@@ -226,6 +252,16 @@ abstract class ProviderSetupClient {
   }) async => ProviderUsageSupportDto(
     support: {for (final id in providerInstanceIds) id: false},
   );
+}
+
+/// A provider default write the Agent refused with a typed code.
+class ProviderDefaultError implements Exception {
+  const ProviderDefaultError(this.code);
+
+  final String code;
+
+  @override
+  String toString() => 'ProviderDefaultError($code)';
 }
 
 /// One accepted `model.snapshot` read together with its transport provenance.

@@ -280,13 +280,39 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
   Future<void> setInstanceDefault({
     required String providerInstanceId,
     DeviceConfig? agent,
+  }) => _setDefault(providerInstanceId: providerInstanceId, agent: agent);
+
+  @override
+  Future<void> setChatDefault({
+    required String providerInstanceId,
+    String? defaultModel,
+    DeviceConfig? agent,
+  }) => _setDefault(
+    providerInstanceId: providerInstanceId,
+    defaultModel: defaultModel,
+    agent: agent,
+  );
+
+  Future<void> _setDefault({
+    required String providerInstanceId,
+    String? defaultModel,
+    DeviceConfig? agent,
   }) async {
-    await _request(
+    final payload = await _request(
       command: 'provider.instance.set_default',
-      payload: {'provider_instance_id': providerInstanceId},
+      payload: {
+        'provider_instance_id': providerInstanceId,
+        if (defaultModel != null) 'default_model': defaultModel,
+      },
       expectedEvent: 'provider.instance.default_changed',
       agent: agent,
     );
+    final error = payload['error']?.toString();
+    if (error != null && error.isNotEmpty) {
+      throw ProviderDefaultError(
+        payload['error_code']?.toString() ?? 'default_changed_refused',
+      );
+    }
   }
 
   @override

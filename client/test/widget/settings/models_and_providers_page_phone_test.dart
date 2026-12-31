@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_form_view.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instances_list_view.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_picker_view.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 
 import 'support/models_page_fixtures.dart';
@@ -49,14 +49,12 @@ void main() {
           instances: instances,
         );
         final settings = FakeModelsSettings(failover: true);
-        var searchOpened = 0;
         await pumpModelsPage(
           tester,
           size: Size(width, 844),
           locale: locale,
           setup: setup,
           settings: settings,
-          onOpenWebSearch: () => searchOpened++,
         );
 
         Future<Finder> reveal(Key key) async {
@@ -81,13 +79,12 @@ void main() {
         await reveal(ModelsPageKeys.taskAction('chat'));
         await tester.tap(find.byKey(ModelsPageKeys.taskAction('chat')));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+        await reveal(const Key('models_change_close'));
+        await tester.tap(find.byKey(const Key('models_change_close')));
         await tester.pump();
-        expect(find.byType(ProviderInstancesListView), findsOneWidget);
-        await reveal(const Key('provider_instance_make_default_ollama'));
-        await reveal(const Key('models_provider_flow_close'));
-        await tester.tap(find.byKey(const Key('models_provider_flow_close')));
-        await tester.pump();
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
         for (final providerId in ['sanad', 'ollama', 'go', 'openai']) {
           await reveal(ModelsPageKeys.providerAction(providerId));
@@ -129,7 +126,12 @@ void main() {
         await reveal(ModelsPageKeys.taskAction('search'));
         await tester.tap(find.byKey(ModelsPageKeys.taskAction('search')));
         await tester.pump();
-        expect(searchOpened, 1);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+        await reveal(const Key('models_change_close'));
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         await reveal(ModelsPageKeys.taskAction('transcription'));
 
         const failoverKey = Key('models_auto_failover_switch');

@@ -34,7 +34,7 @@ The client opens `ws://127.0.0.1:<port>/ws?type=dictation` on the local gateway
 mono PCM16 little-endian audio; text frames are JSON commands.
 
 Commands (client → daemon): `start`, `stop`, `cancel`, `status`, `install`,
-`cancelInstall`, `select`.
+`cancelInstall`, `select`, `deleteModel`.
 
 Events (daemon → client):
 
@@ -425,6 +425,19 @@ finals only, and the missing rows simply are not there.
 The catalog is data, not code: adding a model is an entry with pinned URL, size
 and SHA-256. A model is installed through the same hosted download path,
 verified against its SHA-256, and activated atomically.
+
+### Deleting a non-used model
+
+`deleteModel` (`{"model_id": id}`) removes one installed catalog model from the
+device. The daemon refuses the selected model with `model_in_use`, an unknown
+model with `model_unknown`, and a model whose install is running with
+`install_in_progress`; malformed requests are `invalid_request`. On success it
+removes only that model's directory (the shared VAD asset stays) and answers
+with a fresh `stt_status` so every attached Client rebuilds from the daemon's
+truth. The Client's Sanad models page offers delete only for hosted installed
+models that are not in use and confirms before sending the command; a refusal
+`dictation_error` maps `model_in_use` to the localized "choose another model
+first" reason and keeps the current list visible.
 
 ### The install belongs to the daemon
 

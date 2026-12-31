@@ -3174,6 +3174,36 @@
   },
   "modelsLoadError": "Could not load models and providers.",
   "modelsFailoverLoadError": "Could not load provider settings.",
+  "modelsChangeChatTitle": "Chat model",
+  "modelsChangeSearchHint": "Search for a model",
+  "modelsChangeUsedNow": "Used now",
+  "modelsChangeAudioNeverLeaves": "Audio never leaves the device.",
+  "modelsChangeLoadError": "Could not load this section.",
+  "modelsChangeSaveFailed": "Could not save the choice. Try again.",
+  "modelsChangeChatDisabled": "Chat is turned off for this provider.",
+  "modelsChangeNoUsableProviders": "No provider is ready for chat.",
+  "modelsChangeSearchDdgUsedNoKey": "Used now \u00b7 without a key",
+  "modelsChangeSearchDdgNoKey": "Without a key",
+  "modelsChangeSearchSerperNeedsKey": "Google results \u00b7 needs a key",
+  "modelsChangeSearchSerperHasKey": "Google results \u00b7 key saved",
+  "modelsChangeSearchAddKey": "Add key",
+  "modelsChangeSearchKeyLabel": "Serper API key",
+  "modelsChangeSearchKeyHint": "Enter the key",
+  "modelsSanadPageTitle": "Sanad models",
+  "modelsSanadInstalled": "Transcription: installed",
+  "modelsSanadAvailable": "Available to download",
+  "modelsSanadNote": "They run on this device without internet, and audio never leaves it. To delete the used model, choose another first.",
+  "modelsSanadDeleteTitle": "Delete model",
+  "modelsSanadDeleteConfirm": "Delete \"{name}\" from this device?",
+  "@modelsSanadDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsSanadDeleteFailed": "Could not delete the model.",
+  "modelsSanadDeleteInUse": "Choose another model before deleting this one.",
   "skillsNoneFound": "No skills found.",
   "skillsNoDescription": "No description",
   "skillsShadowedBy": "Shadowed by {name}",
