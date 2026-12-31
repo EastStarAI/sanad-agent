@@ -206,13 +206,16 @@ void main() {
     final l10n = _l10n(tester);
     await tester.tap(find.byKey(ModelsChangeKeys.sanadDelete('whisper-en')));
     await _frames(tester);
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+    final alertSize = tester.getSize(find.byType(GlassDialogSurface));
+    expect(alertSize.width, lessThan(390));
+    expect(alertSize.height, lessThan(844));
     expect(find.text(l10n.modelsSanadDeleteTitle), findsOneWidget);
     expect(find.text(l10n.modelsSanadDeleteConfirm('Whisper English')), findsOneWidget);
 
     await tester.tap(find.text(l10n.cancel));
     await _frames(tester);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(GlassAlertDialog), findsNothing);
     expect(dictation.transport.commands, isNot(contains('deleteModel')));
     expect(find.byKey(ModelsChangeKeys.sanadRow('whisper-en')), findsOneWidget);
 

@@ -210,6 +210,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
             borderRadius: BorderRadius.circular(16),
             child: GlassBackdropFilter(
               filter: AppGlass.dialogFilter,
+              grouped: false,
               child: Container(
                 decoration: BoxDecoration(
                   color: AppGlass.dialogSurface(context),

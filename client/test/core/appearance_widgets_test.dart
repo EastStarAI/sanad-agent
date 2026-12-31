@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.dart';
@@ -31,6 +34,58 @@ void main() {
       ),
     );
   }
+
+  testWidgets('window over a card captures its own backdrop under the shell BackdropGroup', (tester) async {
+    tester.view.physicalSize = const Size(400, 400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final boundaryKey = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        builder: (context, child) => BackdropGroup(
+          child: RepaintBoundary(key: boundaryKey, child: child!),
+        ),
+        home: Scaffold(
+          backgroundColor: Colors.white,
+          body: Stack(
+            children: [
+              const Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 200,
+                child: ColoredBox(color: Color(0xFFFF0000)),
+              ),
+              Center(
+                child: GlassDialogSurface(
+                  borderRadius: BorderRadius.circular(16),
+                  child: const SizedBox(width: 200, height: 120),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundaryKey));
+    await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 1.0);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final bytes = data!.buffer.asUint8List();
+      // Just right of the red card's edge, inside the window: a grouped
+      // capture (background only, no card) stays neutral there, while
+      // the window's own blurred capture bleeds the card's red in.
+      const x = 212;
+      const y = 200;
+      final i = (y * 400 + x) * 4;
+      expect(bytes[i], greaterThan(bytes[i + 1] + 12));
+    });
+  });
 
   testWidgets('AppBackgroundWrapper renders defaultTheme scaffoldBackgroundColor', (tester) async {
     await tester.pumpWidget(

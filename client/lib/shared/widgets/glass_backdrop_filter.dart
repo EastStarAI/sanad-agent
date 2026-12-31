@@ -19,15 +19,22 @@ class GlassBackdropFilter extends StatelessWidget {
     super.key,
     required this.filter,
     required this.child,
+    this.grouped = true,
   });
 
   final ImageFilter filter;
   final Widget child;
 
+  /// Whether to join the enclosing [BackdropGroup]'s shared capture.
+  /// Page cards group (they never overlap); windows pass false so a
+  /// window over a card captures its own backdrop, card included,
+  /// instead of the group's background-only capture.
+  final bool grouped;
+
   @override
   Widget build(BuildContext context) {
-    final grouped = context.dependOnInheritedWidgetOfExactType<BackdropGroup>() != null;
-    if (!grouped) {
+    final hasGroup = context.dependOnInheritedWidgetOfExactType<BackdropGroup>() != null;
+    if (!grouped || !hasGroup) {
       return BackdropFilter(filter: filter, child: child);
     }
     return BackdropFilter.grouped(filter: filter, child: child);
@@ -134,6 +141,24 @@ class AppGlass {
   /// The faint edge of an inner layer.
   static Color innerBorder(BuildContext context) =>
       Theme.of(context).colorScheme.onSurface.withValues(alpha: innerBorderAlpha);
+
+  /// Muted text ink on glass. In light themes the sheet composites
+  /// over the dimmed page, so the plain `onSurfaceVariant` role falls
+  /// to ~4.0:1 on the sheet and ~3.5:1 on a selected row; glass-owned
+  /// muted text instead darkens halfway toward `onSurface`, keeping
+  /// the sheet's transparency (measured >= 6:1 on the composited
+  /// surfaces over the three wallpapers, see the contrast test).
+  /// Dark themes keep the scheme role unchanged.
+  static Color mutedInk(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (scheme.brightness != Brightness.light) return scheme.onSurfaceVariant;
+    return Color.lerp(scheme.onSurfaceVariant, scheme.onSurface, 0.5)!;
+  }
+
+  /// Placeholder (hint) ink on glass fields: the same glass-owned
+  /// muted ink at full strength, since a translucent role over the
+  /// composited field surface cannot reach 4.5:1.
+  static Color placeholderInk(BuildContext context) => mutedInk(context);
 }
 
 /// A window surface with the dialog glass: one blur, the translucent
@@ -150,6 +175,7 @@ class GlassDialogSurface extends StatelessWidget {
       borderRadius: borderRadius,
       child: GlassBackdropFilter(
         filter: AppGlass.dialogFilter,
+        grouped: false,
         child: Container(
           decoration: BoxDecoration(
             color: AppGlass.dialogSurface(context),
@@ -162,6 +188,79 @@ class GlassDialogSurface extends StatelessWidget {
             border: Border.all(color: AppGlass.dialogBorder(context)),
           ),
           child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// The one shared confirmation alert, on the window glass.
+///
+/// The glass sits inside a bounded [Dialog]: wrapping an [AlertDialog]
+/// in the surface instead lets the alert's alignment wall expand the
+/// glass to the whole viewport. Callers keep the usual `showDialog`
+/// barrier (route-level [AppGlass.barrier]) and dismissal behaviour;
+/// the [Dialog] applies the standard inset padding and keyboard
+/// avoidance around this surface.
+class GlassAlertDialog extends StatelessWidget {
+  const GlassAlertDialog({
+    super.key,
+    this.title,
+    this.content,
+    this.actions = const <Widget>[],
+  });
+
+  final Widget? title;
+  final Widget? content;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Dialog(
+      elevation: 0,
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      child: GlassDialogSurface(
+        borderRadius: BorderRadius.circular(16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title != null)
+                  DefaultTextStyle(
+                    style: (theme.textTheme.headlineSmall ?? const TextStyle()).copyWith(
+                      color: scheme.onSurface,
+                    ),
+                    child: title!,
+                  ),
+                if (title != null && content != null) const SizedBox(height: 16),
+                if (content != null)
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: DefaultTextStyle(
+                      style: (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      child: content!,
+                    ),
+                  ),
+                if (actions.isNotEmpty) const SizedBox(height: 16),
+                if (actions.isNotEmpty)
+                  OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    spacing: 8,
+                    overflowSpacing: 8,
+                    children: actions,
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

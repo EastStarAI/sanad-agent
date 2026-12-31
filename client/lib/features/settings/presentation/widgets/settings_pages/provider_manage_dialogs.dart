@@ -17,31 +17,6 @@ import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'provider_manage_widgets.dart' show manageWarningColor;
 
-/// A Manage dialog on the shared window glass: one blur keeps the page
-/// behind unreadable, so no dialog here paints an opaque surface.
-class _GlassAlertDialog extends StatelessWidget {
-  const _GlassAlertDialog({this.title, this.content, this.actions = const []});
-
-  final Widget? title;
-  final Widget? content;
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassDialogSurface(
-      borderRadius: BorderRadius.circular(16),
-      child: AlertDialog(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: title,
-        content: content,
-        actions: actions,
-      ),
-    );
-  }
-}
-
 /// The faint inner layer for a field inside a glass dialog.
 InputDecoration _glassFieldDecoration(
   BuildContext context, {
@@ -99,7 +74,7 @@ Future<String?> showProviderRenameDialog(
   return showDialog<String>(
     context: context,
     barrierColor: AppGlass.barrier,
-    builder: (dialogContext) => _GlassAlertDialog(
+    builder: (dialogContext) => GlassAlertDialog(
       title: Text(l10n.providerManageRenameTitle),
       content: TextField(
         key: const Key('provider_manage_rename_field'),
@@ -142,7 +117,7 @@ Future<ProviderKeyDialogResult?> showProviderKeyDialog(
     context: context,
     barrierColor: AppGlass.barrier,
     builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setState) => _GlassAlertDialog(
+      builder: (dialogContext, setState) => GlassAlertDialog(
         title: Text(l10n.providerManageKeyTitle),
         content: SizedBox(
           width: 360,
@@ -181,7 +156,7 @@ Future<ProviderKeyDialogResult?> showProviderKeyDialog(
                 final confirmed = await showDialog<bool>(
                   context: dialogContext,
                   barrierColor: AppGlass.barrier,
-                  builder: (confirmContext) => _GlassAlertDialog(
+                  builder: (confirmContext) => GlassAlertDialog(
                     title: Text(l10n.providerSetupRemoveApiKeyTitle),
                     content: Text(l10n.providerSetupRemoveApiKeyBody),
                     actions: [
@@ -335,7 +310,7 @@ class _ProviderAddressDialogState extends State<_ProviderAddressDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final needsQuestion = _needsKeyQuestion;
-    return _GlassAlertDialog(
+    return GlassAlertDialog(
       title: Text(l10n.providerManageAddressField),
       content: SizedBox(
         width: 380,
@@ -436,7 +411,7 @@ Future<ChatReplacementChoice?> showChatReplacementDialog(
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setState) {
         final theme = Theme.of(dialogContext);
-        return _GlassAlertDialog(
+        return GlassAlertDialog(
           title: Text(l10n.providerManageChatReplacementTitle),
           content: SizedBox(
             width: 380,

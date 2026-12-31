@@ -555,7 +555,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 fontSize: 12.5,
-                color: context.ap.muted,
+                color: context.glassMuted,
               ),
             ),
           ],

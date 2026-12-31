@@ -607,6 +607,51 @@ void main() {
     }
   });
 
+  testWidgets('delete confirmation glass is bounded to the alert, centered on screen', (tester) async {
+    await pumpManagePage(tester, size: const Size(402, 900));
+    final l10n = l10nOf(tester);
+
+    await tester.tap(find.byKey(ProviderManageKeys.deleteButton));
+    await _pump(tester, 6);
+
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+    expect(find.text(l10n.providerSetupDeleteProviderTitle), findsOneWidget);
+    final surface = find.byType(GlassDialogSurface);
+    final size = tester.getSize(surface);
+    expect(size.width, lessThan(402));
+    expect(size.height, lessThan(900));
+    final center = tester.getCenter(surface);
+    expect(center.dx, closeTo(201, 2));
+    expect(center.dy, closeTo(450, 2));
+  });
+
+  testWidgets('tapping outside the delete confirmation dismisses it without deleting', (tester) async {
+    final result = await pumpManagePage(tester, size: const Size(402, 900));
+    await tester.tap(find.byKey(ProviderManageKeys.deleteButton));
+    await _pump(tester, 6);
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+
+    await tester.tapAt(const Offset(16, 16));
+    await _pump(tester, 6);
+
+    expect(find.byType(GlassAlertDialog), findsNothing);
+    expect(result.client.removed, isEmpty);
+  });
+
+  testWidgets('rename dialog stays on screen above the keyboard inset', (tester) async {
+    await pumpManagePage(tester, size: const Size(402, 900));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+
+    await tester.tap(find.byKey(ProviderManageKeys.rename));
+    await _pump(tester, 6);
+
+    expect(find.byType(GlassAlertDialog), findsOneWidget);
+    final rect = tester.getRect(find.byType(GlassDialogSurface));
+    expect(rect.bottom, lessThanOrEqualTo(900 - 300 + 24));
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Arabic Manage mirrors navigation and uses approved usage copy', (tester) async {
     await pumpManagePage(
       tester,

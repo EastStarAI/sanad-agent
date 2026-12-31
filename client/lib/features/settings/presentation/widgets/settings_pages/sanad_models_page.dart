@@ -129,26 +129,20 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: AppGlass.barrier,
-      builder: (dialogContext) => GlassDialogSurface(
-        borderRadius: BorderRadius.circular(16),
-        child: AlertDialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(l10n.modelsSanadDeleteTitle),
-          content: Text(l10n.modelsSanadDeleteConfirm(title)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(l10n.cancel),
-            ),
-            TextButton(
-              key: ModelsChangeKeys.sanadConfirmDelete,
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(l10n.delete),
-            ),
-          ],
-        ),
+      builder: (dialogContext) => GlassAlertDialog(
+        title: Text(l10n.modelsSanadDeleteTitle),
+        content: Text(l10n.modelsSanadDeleteConfirm(title)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          TextButton(
+            key: ModelsChangeKeys.sanadConfirmDelete,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.delete),
+          ),
+        ],
       ),
     );
     if (confirmed != true || !mounted) return;

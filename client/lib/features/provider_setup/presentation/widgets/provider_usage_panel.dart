@@ -630,25 +630,19 @@ class _ResetCredits extends StatelessWidget {
       final approved = await showDialog<bool>(
         context: context,
         barrierColor: AppGlass.barrier,
-        builder: (dialogContext) => GlassDialogSurface(
-          borderRadius: BorderRadius.circular(16),
-          child: AlertDialog(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: Text(AppLocalizations.of(context)!.providerUsageResetDialogTitle),
-            content: Text(AppLocalizations.of(context)!.providerUsageResetDialogBody),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: Text(AppLocalizations.of(context)!.providerUsageCancel),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: Text(AppLocalizations.of(context)!.providerUsageResetLimits),
-              ),
-            ],
-          ),
+        builder: (dialogContext) => GlassAlertDialog(
+          title: Text(AppLocalizations.of(context)!.providerUsageResetDialogTitle),
+          content: Text(AppLocalizations.of(context)!.providerUsageResetDialogBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(AppLocalizations.of(context)!.providerUsageCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(AppLocalizations.of(context)!.providerUsageResetLimits),
+            ),
+          ],
         ),
       );
       if (approved != true || !context.mounted) return;
@@ -664,31 +658,25 @@ class _ResetCredits extends StatelessWidget {
     final force = await showDialog<bool>(
       context: context,
       barrierColor: AppGlass.barrier,
-      builder: (dialogContext) => GlassDialogSurface(
-        borderRadius: BorderRadius.circular(16),
-        child: AlertDialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(
-            AppLocalizations.of(context)!.providerUsageResetExhaustedTitle,
-          ),
-          content: Text(
-            AppLocalizations.of(context)!.providerUsageResetExhaustedBody(
-              result.message,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(AppLocalizations.of(context)!.providerUsageCancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(AppLocalizations.of(context)!.providerUsageResetAnyway),
-            ),
-          ],
+      builder: (dialogContext) => GlassAlertDialog(
+        title: Text(
+          AppLocalizations.of(context)!.providerUsageResetExhaustedTitle,
         ),
+        content: Text(
+          AppLocalizations.of(context)!.providerUsageResetExhaustedBody(
+            result.message,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(AppLocalizations.of(context)!.providerUsageCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(AppLocalizations.of(context)!.providerUsageResetAnyway),
+          ),
+        ],
       ),
     );
     if (force == true && context.mounted) {

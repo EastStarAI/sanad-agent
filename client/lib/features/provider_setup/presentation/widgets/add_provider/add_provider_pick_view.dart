@@ -180,7 +180,7 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
               Icon(
                 Icons.search,
                 size: 19,
-                color: context.ap.muted,
+                color: context.glassMuted,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -199,7 +199,7 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
                     hintText: l10n.addProviderSearchHint,
                     hintStyle: theme.textTheme.bodyMedium?.copyWith(
                       fontSize: 14,
-                      color: context.ap.muted,
+                      color: context.glassMuted,
                     ),
                   ),
                 ),
@@ -234,7 +234,7 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 13,
                 height: 1.5,
-                color: context.ap.muted,
+                color: context.glassMuted,
               ),
             ),
           ),

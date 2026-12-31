@@ -1782,6 +1782,92 @@ void main() {
       );
       await expectGlassSheet(tester, theme);
     });
+
+    testWidgets('muted and placeholder inks reach 4.5:1 on the composited glass in every theme and wallpaper', (
+      tester,
+    ) async {
+      // Representative wallpaper colours recorded from the three nature
+      // wallpapers: the mean and the darkest 5% by luminance.
+      const wallpapers = {
+        'forest': (mean: Color(0xFF64776A), dark5: Color(0xFF080F06)),
+        'lake': (mean: Color(0xFF13443D), dark5: Color(0xFF010502)),
+        'mountain': (mean: Color(0xFF706D6D), dark5: Color(0xFF050C07)),
+      };
+      const scrims = {
+        AppThemeStyle.light: Color(0xBFFFFFFF),
+        AppThemeStyle.sepia: Color(0xC2FBF0D9),
+        AppThemeStyle.dark: Color(0xC7181818),
+        AppThemeStyle.midnight: Color(0xD1000000),
+      };
+
+      Color blend(Color fg, Color bg) {
+        final a = fg.a;
+        int ch(double f, double b) => (f * a + b * (1 - a)).round();
+        return Color.fromARGB(
+          255,
+          ch(fg.r * 255, bg.r * 255),
+          ch(fg.g * 255, bg.g * 255),
+          ch(fg.b * 255, bg.b * 255),
+        );
+      }
+
+      double ratio(Color a, Color b) => (a.computeLuminance() + .05) / (b.computeLuminance() + .05) >= 1
+          ? (a.computeLuminance() + .05) / (b.computeLuminance() + .05)
+          : (b.computeLuminance() + .05) / (a.computeLuminance() + .05);
+
+      final failures = <String>[];
+      for (final style in AppThemeStyle.values) {
+        final theme = AppThemes.themeForStyle(style, fontFamily: AppFontFamily.cairo);
+        late ModelsChangeColors colors;
+        late Color cardSurface;
+        late Color sheetSurface;
+        late Color inner;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Builder(
+              builder: (context) {
+                // Resolve theme-owned values during this build; a
+                // context captured across pumps keeps the old theme.
+                final scheme = Theme.of(context).colorScheme;
+                colors = ModelsChangeColors.of(context);
+                cardSurface = scheme.surface.withValues(alpha: AppGlass.cardAlphaFor(context));
+                sheetSurface = scheme.surface.withValues(alpha: AppGlass.dialogSurfaceAlphaFor(context));
+                inner = AppGlass.innerSurface(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        for (final entry in wallpapers.entries) {
+          for (final rep in [entry.value.mean, entry.value.dark5]) {
+            final scrimmed = blend(scrims[style]!, rep);
+            final card = blend(cardSurface, scrimmed);
+            final behindSheet = blend(AppGlass.barrier, card);
+            final sheet = blend(sheetSurface, behindSheet);
+            final selected = blend(colors.rowSelected, sheet);
+            final box = blend(inner, sheet);
+            final surfaces = {'sheet': sheet, 'selected row': selected, 'box': box};
+            for (final surface in surfaces.entries) {
+              for (final (name, ink) in [
+                ('muted', colors.muted),
+                ('text', colors.text),
+              ]) {
+                final value = ratio(ink, surface.value);
+                if (value < 4.5) {
+                  failures.add('$style ${entry.key} $name on ${surface.key}: ${value.toStringAsFixed(2)}');
+                }
+              }
+            }
+            final fieldValue = ratio(colors.placeholder, surfaces['box']!);
+            if (fieldValue < 4.5) {
+              failures.add('$style ${entry.key} placeholder on box: ${fieldValue.toStringAsFixed(2)}');
+            }
+          }
+        }
+      }
+      expect(failures, isEmpty, reason: failures.join('\n'));
+    });
   });
 
   group('phone widths and locales', () {

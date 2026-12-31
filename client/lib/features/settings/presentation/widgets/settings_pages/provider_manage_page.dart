@@ -449,32 +449,26 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: AppGlass.barrier,
-      builder: (dialogContext) => GlassDialogSurface(
-        borderRadius: BorderRadius.circular(16),
-        child: AlertDialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(l10n.providerSetupDeleteProviderTitle),
-          content: Text(
-            _instances.length == 1
-                ? l10n.providerManageDeleteLastOnlyBody(instance.displayName)
-                : instance.isDefault
-                ? l10n.providerSetupDeleteDefaultBody
-                : l10n.providerSetupDeleteNamedBody(instance.displayName),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(l10n.cancel),
-            ),
-            FilledButton(
-              key: ProviderManageKeys.deleteConfirm,
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(l10n.delete),
-            ),
-          ],
+      builder: (dialogContext) => GlassAlertDialog(
+        title: Text(l10n.providerSetupDeleteProviderTitle),
+        content: Text(
+          _instances.length == 1
+              ? l10n.providerManageDeleteLastOnlyBody(instance.displayName)
+              : instance.isDefault
+              ? l10n.providerSetupDeleteDefaultBody
+              : l10n.providerSetupDeleteNamedBody(instance.displayName),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            key: ProviderManageKeys.deleteConfirm,
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(l10n.delete),
+          ),
+        ],
       ),
     );
     if (confirmed != true || !mounted) return;
