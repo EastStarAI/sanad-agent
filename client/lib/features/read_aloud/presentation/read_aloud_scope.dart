@@ -54,11 +54,17 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
 
   late final StreamSubscription<void> _connectionChanges;
 
+  /// The Agent's `read_aloud.state` answers, by device id. The capability
+  /// projection drops `read_aloud`, so a phone over the cloud relay asks.
+  final Map<String, bool> _stateAvailable = {};
+  String? _scheduledAskDeviceId;
+  int _askGeneration = 0;
+
   @override
   void initState() {
     super.initState();
-    _syncAvailability();
-    _connectionChanges = _cubit.connectionChanges.listen((_) => _syncAvailability());
+    _syncAvailability(askState: true);
+    _connectionChanges = _cubit.connectionChanges.listen((_) => _syncAvailability(askState: true));
   }
 
   @override
@@ -66,7 +72,7 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
     super.didUpdateWidget(oldWidget);
     final changedDevice = oldWidget.deviceId != widget.deviceId;
     if (changedDevice || oldWidget.sessionId != widget.sessionId) _cubit.stop();
-    if (changedDevice) scheduleMicrotask(_syncAvailability);
+    if (changedDevice) scheduleMicrotask(() => _syncAvailability(askState: true));
   }
 
   @override
@@ -85,7 +91,7 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
     });
   }
 
-  void _syncAvailability() {
+  void _syncAvailability({bool askState = false}) {
     if (!mounted) return;
     final deviceId = widget.deviceId ?? '';
     final agents = switch (context.read<DeviceCubit>().state) {
@@ -94,9 +100,34 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
       _ => const <DeviceConfig>[],
     };
     final device = agents.where((agent) => agent.representsDeviceId(deviceId)).firstOrNull;
-    final capable = context.read<DeviceCapabilitiesCubit>().state.getForAgent(deviceId).supportsReadAloud;
+    final declared = context.read<DeviceCapabilitiesCubit>().state.getForAgent(deviceId).supportsReadAloud;
     final inCall = context.read<VoiceStreamCubit>().state.isSessionActive;
-    _cubit.setDevice(device, capable: capable && !inCall);
+    _cubit.setDevice(device, capable: (declared || _stateAvailable[deviceId] == true) && !inCall);
+    if (askState && device != null && !declared && _cubit.isLive(device)) {
+      _askState(deviceId, device);
+    }
+  }
+
+  /// Asks the Agent whether it can read aloud now. The triggers of one turn
+  /// share one question; only the current device's latest answer is kept, and
+  /// an old Agent leaves it unknown and shows no error.
+  void _askState(String deviceId, DeviceConfig device) {
+    if (_scheduledAskDeviceId == deviceId) return;
+    _scheduledAskDeviceId = deviceId;
+    scheduleMicrotask(() {
+      _scheduledAskDeviceId = null;
+      unawaited(_runStateAsk(deviceId, device));
+    });
+  }
+
+  Future<void> _runStateAsk(String deviceId, DeviceConfig device) async {
+    if (!mounted || widget.deviceId != deviceId) return;
+    final generation = ++_askGeneration;
+    final available = await _cubit.askState(device);
+    if (!mounted || generation != _askGeneration || widget.deviceId != deviceId) return;
+    if (available == null || _stateAvailable[deviceId] == available) return;
+    _stateAvailable[deviceId] = available;
+    _syncAvailability();
   }
 
   @override
@@ -108,8 +139,10 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
           listenWhen: (_, state) => state.error != null,
           listener: _showError,
         ),
-        BlocListener<DeviceCubit, DeviceState>(listener: (_, _) => _syncAvailability()),
-        BlocListener<DeviceCapabilitiesCubit, DeviceCapabilitiesState>(listener: (_, _) => _syncAvailability()),
+        BlocListener<DeviceCubit, DeviceState>(listener: (_, _) => _syncAvailability(askState: true)),
+        BlocListener<DeviceCapabilitiesCubit, DeviceCapabilitiesState>(
+          listener: (_, _) => _syncAvailability(askState: true),
+        ),
         // Release the output and disable admission before the call opens it, not on the next frame.
         BlocListener<VoiceStreamCubit, VoiceStreamState>(
           listenWhen: (previous, state) => previous.isSessionActive != state.isSessionActive,

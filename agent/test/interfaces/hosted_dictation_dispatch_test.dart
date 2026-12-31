@@ -439,6 +439,7 @@ stt:
       getIt.registerSingleton(
         ReadAloudCommandHandler(
           sessions: ReadAloudSessionOwner(engine: () => voice),
+          available: () => true,
         ),
       );
     });
@@ -509,6 +510,21 @@ stt:
       await settle();
 
       expect(voice.cancelled, [voice.spoken.single.id]);
+    });
+
+    test('read_aloud.state is answered back to the hosted client that asked', () async {
+      await socket.trigger('execute_command', {
+        'device_id': 'test-device-id',
+        'command': 'read_aloud.state',
+        'origin_client': {'version': 1, 'client_instance_id': first},
+        'payload': {'request_id': 'state-1'},
+      });
+      await settle();
+
+      final event = dictationEvents().single;
+      expect(event['event'], 'read_aloud.state_result');
+      expect(event['payload'], {'request_id': 'state-1', 'available': true});
+      expect(event['delivery'], {'scope': 'origin', 'request_id': 'state-1'});
     });
   });
 }
