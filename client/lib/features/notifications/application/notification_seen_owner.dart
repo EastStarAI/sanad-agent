@@ -46,7 +46,7 @@ class NotificationSeenOwner {
     bool isPhone = false,
     DateTime Function()? clock,
     void Function(NotificationSeenItem item, bool seen)? onSeenChanged,
-    void Function()? onDeviceUsed,
+    void Function(String? deviceId)? onDeviceUsed,
   }) : _presence = presence,
        _isPhone = isPhone,
        _clock = clock ?? DateTime.now,
@@ -54,7 +54,7 @@ class NotificationSeenOwner {
        _onDeviceUsed = onDeviceUsed {
     _presenceSubscription = presence.changes.listen((_) => refresh());
     _deviceUsedSubscription = presence.deviceUsedRequests.listen(
-      (_) => recordDeviceUsed(),
+      (deviceId) => recordDeviceUsed(deviceId: deviceId),
     );
   }
 
@@ -62,7 +62,7 @@ class NotificationSeenOwner {
   final bool _isPhone;
   final DateTime Function() _clock;
   final void Function(NotificationSeenItem item, bool seen)? _onSeenChanged;
-  final void Function()? _onDeviceUsed;
+  final void Function(String? deviceId)? _onDeviceUsed;
 
   StreamSubscription<NotificationPresence>? _presenceSubscription;
   StreamSubscription<void>? _deviceUsedSubscription;
@@ -80,6 +80,36 @@ class NotificationSeenOwner {
     final item = NotificationSeenItem.fromPayload(payload);
     _items[item.identity] = item;
     _reportedSeen.putIfAbsent(item.identity, () => false);
+    _evaluate();
+  }
+
+  /// Registers an ask a silent visibility query confirmed on screen.
+  ///
+  /// The visibility answer already reported the seen state, so this keeps the
+  /// item tracked for a later leaving report without repeating that transition.
+  void registerQueryItem({
+    required String sessionId,
+    required NotificationKind kind,
+    String? requestId,
+    String? eventId,
+  }) {
+    if (_disposed) return;
+    final item = NotificationSeenItem(
+      sessionId: sessionId,
+      kind: kind,
+      requestId: requestId,
+      eventId: eventId,
+    );
+    _items[item.identity] = item;
+    _reportedSeen[item.identity] = true;
+    _evaluate();
+  }
+
+  /// Clears the reported mark after a stale seen report was dropped so that
+  /// returning to the item reports again.
+  void markUnreported(NotificationSeenItem item) {
+    if (_disposed || !_items.containsKey(item.identity)) return;
+    _reportedSeen[item.identity] = false;
     _evaluate();
   }
 
@@ -168,12 +198,12 @@ class NotificationSeenOwner {
 
   /// Explicit use: opening a conversation, sending a message, or returning via
   /// a notification. Always refreshes last-used and present state.
-  void recordDeviceUsed() {
+  void recordDeviceUsed({String? deviceId}) {
     if (_disposed) return;
     final now = _clock();
     _lastDeviceUsedAt = now;
     _lastInteractionAt = now;
-    _onDeviceUsed?.call();
+    _onDeviceUsed?.call(deviceId);
     _schedulePresenceExpiry(now);
     _evaluate();
   }
@@ -196,7 +226,7 @@ class NotificationSeenOwner {
     final lastUsed = _lastDeviceUsedAt;
     if (lastUsed == null || now.difference(lastUsed) >= NotificationPolicyConstants.presenceProof) {
       _lastDeviceUsedAt = now;
-      _onDeviceUsed?.call();
+      _onDeviceUsed?.call(null);
     }
     if (!_isPhone) {
       _lastInteractionAt = now;

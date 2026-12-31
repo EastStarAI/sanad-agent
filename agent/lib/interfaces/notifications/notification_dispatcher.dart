@@ -182,6 +182,13 @@ class NotificationDispatcher {
   bool supportsNotificationPolicy(String? clientInstanceId) =>
       _profiles.supportsNotificationPolicy(clientInstanceId);
 
+  /// Whether [clientInstanceId] is a peer known to be an older Client; an
+  /// unknown or modern peer never takes the legacy withdrawal path.
+  bool isKnownLegacyClient(String? clientInstanceId) {
+    final profile = _profiles.profileFor(clientInstanceId);
+    return profile != null && !profile.notificationPolicy;
+  }
+
   /// Applies one Client's silent answer to the pre-alert visibility question.
   ///
   /// The first `seen: true` stops the alert before anything is dispatched.
@@ -194,8 +201,7 @@ class NotificationDispatcher {
   }) {
     if (queryId.trim().isEmpty) return;
     final normalized = clientInstanceId?.trim().toLowerCase() ?? '';
-    final validId = isValidClientInstanceId(normalized);
-    if (validId) _profiles.markNotificationPolicyCapable(normalized);
+    if (!isValidClientInstanceId(normalized)) return;
     for (final key in _pending.keys.toList(growable: false)) {
       final pending = _pending[key];
       if (pending == null ||
@@ -203,9 +209,10 @@ class NotificationDispatcher {
           pending.visibilityQueryId != queryId) {
         continue;
       }
-      if (validId) pending.awaitingVisibility.remove(normalized);
+      if (!pending.awaitingVisibility.remove(normalized)) continue;
+      _profiles.markNotificationPolicyCapable(normalized);
       if (seen) {
-        _stopForSeenBeforeFirstAlert(pending, key, validId ? normalized : null);
+        _stopForSeenBeforeFirstAlert(pending, key, normalized);
         continue;
       }
       if (pending.awaitingVisibility.isEmpty) {

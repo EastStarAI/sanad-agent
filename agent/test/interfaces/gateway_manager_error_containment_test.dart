@@ -222,7 +222,7 @@ void _seenReplyTests() {
   test('a Client user message cancels the result timer and withdraws', () async {
     expect(harness.timers.started, hasLength(1));
 
-    await sendFrom(PlatformFamily.sanadClient);
+    await sendFrom(PlatformFamily.sanadClient, clientInstanceId: desktop);
 
     expect(harness.timers.started.single.cancelled, isTrue);
     expect(harness.dispatcher.pendingCount, 0);
@@ -256,6 +256,28 @@ void _seenReplyTests() {
     expect(modern.timers.started.single.cancelled, isFalse);
     expect(modern.dispatcher.pendingCount, 1);
     expect(modern.withdrawals, isEmpty);
+  });
+
+  test('an unlearned Client user message does not legacy-withdraw a result', () async {
+    final unknown = _SeenHarness(desktop, registerProfile: false);
+    await GetIt.I.unregister<NotificationDispatcher>();
+    GetIt.I.registerSingleton<NotificationDispatcher>(unknown.dispatcher);
+    unknown.dispatcher.onResultCreated(
+      result: const NotificationAsk(
+        sessionId: 'session-seen',
+        requestId: 'turn-1',
+        eventId: 'evt-turn-1',
+        kind: NotificationKind.completed,
+        excerpt: 'done',
+      ),
+      origin: origin,
+    );
+    expect(unknown.dispatches, hasLength(1));
+
+    await sendFrom(PlatformFamily.sanadClient, clientInstanceId: desktop);
+
+    expect(unknown.dispatcher.pendingCount, 1);
+    expect(unknown.withdrawals, isEmpty);
   });
 
   test('a non-Client message leaves the result to escalate', () async {
@@ -304,15 +326,22 @@ final class _SeenPresence implements NotificationTargetPresence {
 }
 
 final class _SeenHarness {
-  _SeenHarness(String desktop, {bool policyCapable = false}) {
+  _SeenHarness(
+    String desktop, {
+    bool policyCapable = false,
+    bool registerProfile = true,
+  }) {
+    final profiles = ClientInstanceProfiles();
+    if (registerProfile) {
+      profiles.register(
+        clientInstanceId: desktop,
+        capabilities: policyCapable ? const ['notification_policy_v1'] : const [],
+      );
+    }
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _SeenPresence(desktop),
-      profiles: ClientInstanceProfiles()
-        ..register(
-          clientInstanceId: desktop,
-          capabilities: policyCapable ? const ['notification_policy_v1'] : const [],
-        ),
+      profiles: profiles,
       timerFactory: timers.create,
       now: () => DateTime.utc(2026, 11, 13, 10),
     );

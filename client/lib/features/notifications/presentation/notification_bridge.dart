@@ -110,6 +110,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   MobilePushTokenRegistrar? _pushRegistrar;
   MobilePushService? _mobilePushService;
   final List<StreamSubscription<SocketLifecycleState>> _lifecycleSubscriptions = [];
+  final Set<SanadSocketService> _announcedConnections = <SanadSocketService>{};
   final List<StreamSubscription<Object?>> _pushSubscriptions = [];
   StreamSubscription<NotificationPresence>? _presenceSubscription;
   StreamSubscription<WebPushInteraction>? _interactionSubscription;
@@ -152,7 +153,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       presence: _presence,
       isPhone: AppPlatform.isMobile,
       onSeenChanged: _onSeenChanged,
-      onDeviceUsed: () => unawaited(_policyReporter.reportDeviceUsed()),
+      onDeviceUsed: (deviceId) =>
+          unawaited(_policyReporter.reportDeviceUsed(deviceId: deviceId)),
     );
     _policyReporter.isStillSeen = (item) => _owner.seesItem(
       sessionId: item.sessionId,
@@ -160,6 +162,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       requestId: item.requestId,
       eventId: item.eventId,
     );
+    _policyReporter.onSeenReportDropped = _owner.markUnreported;
 
     _opener = NotificationSessionOpener(
       readDevices: _readDevices,
@@ -686,10 +689,15 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     ]) {
       _lifecycleSubscriptions.add(
         socket.lifecycleStateStream.listen((state) {
-          if (state != SocketLifecycleState.ready) return;
+          if (state != SocketLifecycleState.ready) {
+            _announcedConnections.remove(socket);
+            return;
+          }
+          if (!_announcedConnections.add(socket)) return;
           // Every connect re-delivers parked state; the quiet window keeps that
           // replay from becoming a new OS interruption.
           _service?.onTransportConnected();
+          unawaited(_policyReporter.reportDeviceUsed());
         }),
       );
     }

@@ -610,8 +610,12 @@ class SocketConversationClient
   /// Legacy conversation-open markers only exist for older Agents. A policy
   /// Agent owns seen proof from explicit item reports, so a scrolled-up open
   /// must not cancel its unseen result.
-  bool get _usesLegacyConversationOpened =>
-      !_capabilitiesStore.getForAgent(_config.id).supportsNotificationPolicy;
+  bool get _usesLegacyConversationOpened {
+    if (!_capabilitiesStore.capabilitiesByAgentId.containsKey(_config.id)) {
+      return false;
+    }
+    return !_capabilitiesStore.getForAgent(_config.id).supportsNotificationPolicy;
+  }
 
   @override
   Future<List<CanonicalEvent>> openSessionHistory(String sessionId) {

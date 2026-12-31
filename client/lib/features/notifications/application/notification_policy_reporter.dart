@@ -57,6 +57,10 @@ class NotificationPolicyReporter {
   /// the user already left must not ring the Agent's state later.
   bool Function(NotificationSeenItem item)? isStillSeen;
 
+  /// Called when a report is dropped because the user already left (or
+  /// returned), so the seen owner can report again on the next transition.
+  void Function(NotificationSeenItem item)? onSeenReportDropped;
+
   Future<void> reportItemSeen(NotificationSeenItem item, bool seen) async {
     if (!_isMounted() || _disposed) return;
     final requestId = item.requestId ?? '';
@@ -96,6 +100,7 @@ class NotificationPolicyReporter {
         final still = isStillSeen?.call(item);
         if (still != true) {
           _pendingSeen.remove(entry.key);
+          onSeenReportDropped?.call(item);
           continue;
         }
         final agent = _agentForSession(item.sessionId);
@@ -115,13 +120,26 @@ class NotificationPolicyReporter {
   }
 
   void _queueSeen(NotificationSeenItem item) {
-    if (isStillSeen?.call(item) == false) return;
+    if (isStillSeen?.call(item) == false) {
+      onSeenReportDropped?.call(item);
+      return;
+    }
     _pendingSeen[item.identity] = item;
+  }
+
+  bool _isStale(NotificationSeenItem item, bool seen) {
+    final still = isStillSeen?.call(item);
+    return still != null && still != seen;
   }
 
   Future<void> _sendSeen(DeviceConfig agent, NotificationSeenItem item, bool seen) async {
     final requestId = item.requestId ?? '';
     if (requestId.isEmpty) return;
+    if (_isStale(item, seen)) {
+      if (seen) _pendingSeen.remove(item.identity);
+      onSeenReportDropped?.call(item);
+      return;
+    }
     try {
       await _conversations.reportNotificationItemSeen(
         agent,
@@ -163,9 +181,11 @@ class NotificationPolicyReporter {
     _pendingSeen.clear();
   }
 
-  Future<void> reportDeviceUsed() async {
+  Future<void> reportDeviceUsed({String? deviceId}) async {
     if (!_isMounted()) return;
-    final agent = _agentForUsage();
+    final agent = deviceId != null && deviceId.isNotEmpty
+        ? _agentById(deviceId)
+        : _agentForUsage();
     if (agent == null) return;
     if (!await _supportsNotificationPolicy(agent)) return;
     if (!_isMounted()) return;
@@ -228,6 +248,13 @@ class NotificationPolicyReporter {
     final activeId = _activeDeviceId();
     for (final device in devices) {
       if (device.id == activeId) return device;
+    }
+    return null;
+  }
+
+  DeviceConfig? _agentById(String id) {
+    for (final device in _readDevices()) {
+      if (device.id == id || device.representsDeviceId(id)) return device;
     }
     return null;
   }

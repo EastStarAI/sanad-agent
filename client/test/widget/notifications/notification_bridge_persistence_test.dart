@@ -5,6 +5,7 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart';
 import 'package:sanad_client/features/auth/domain/auth_repository.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
+import 'package:sanad_client/features/conversations/data/clients/socket_conversation_client.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -31,6 +32,7 @@ import 'package:sanad_client/features/notifications/infrastructure/mobile_push_t
 import 'package:sanad_client/features/notifications/presentation/bloc/notification_settings_cubit.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_bridge.dart';
 import 'package:sanad_client/infrastructure/platform/desktop_lifecycle_manager.dart';
+import 'package:sanad_client/infrastructure/socket/socket_connection_controller.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -140,6 +142,20 @@ class _PolicyCapabilities extends DeviceCapabilitiesStore {
 
   @override
   Future<Capability> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async => capability;
+}
+
+class _ColdCapabilities extends DeviceCapabilitiesStore {
+  _ColdCapabilities(super.coordinator);
+
+  @override
+  Map<String, Capability> get capabilitiesByAgentId => const {};
+
+  @override
+  Capability getForAgent(String deviceId) => const Capability();
+
+  @override
+  Future<Capability> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async =>
+      const Capability();
 }
 
 Map<String, dynamic> _dispatch({
@@ -429,6 +445,82 @@ void main() {
       presence.clearConversationSurface();
       await tester.pumpAndSettle();
 
+      expect(conversations.reportedSeenItems, isEmpty);
+    });
+
+    testWidgets('a capable Client announces itself once per connection', (tester) async {
+      final active = agent();
+      device.currentState = DeviceActive(activeAgent: active, agents: [active]);
+      cache.setActiveDevice(active.id);
+      await mountBridge(tester);
+
+      cloud.setLifecycleState(SocketLifecycleState.ready);
+      await tester.pumpAndSettle();
+      expect(conversations.reportedDeviceUsedAgentIds, [active.id]);
+
+      cloud.setLifecycleState(SocketLifecycleState.ready);
+      await tester.pumpAndSettle();
+      expect(
+        conversations.reportedDeviceUsedAgentIds,
+        [active.id],
+        reason: 'one announcement per connection',
+      );
+    });
+
+    testWidgets('a cold capability cache open keeps a real owner unseen result alive', (tester) async {
+      final active = agent();
+      getIt.unregister<DeviceCapabilitiesStore>();
+      final cold = _ColdCapabilities(coordinator);
+      getIt.registerSingleton<DeviceCapabilitiesStore>(cold);
+      addTearDown(cold.dispose);
+      device.currentState = DeviceActive(activeAgent: active, agents: [active]);
+      cache.setActiveDevice(active.id);
+      local.setConnected(true);
+      await mountBridge(tester, child: const SizedBox.expand());
+      presence
+        ..setWindowVisible(true)
+        ..reportConversationSurface(deviceId: 'device-a', sessionId: 's1')
+        ..reportConversationTail(false);
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pumpAndSettle();
+
+      local.debugEmitEvent(
+        _dispatch(eventId: 'result-1', kind: 'completed', step: 'origin'),
+      );
+      await tester.pumpAndSettle();
+      expect(adapter.shown, hasLength(1));
+      expect(conversations.reportedSeenItems, isEmpty);
+
+      final opened = SocketConversationClient(
+        config: active,
+        socketService: local,
+        capabilitiesStore: cold,
+      );
+      addTearDown(opened.dispose);
+      final open = opened.openAnchoredSessionHistory('s1', 'anchor-1');
+      await tester.pump();
+      final command = local.capturedCommands.lastWhere(
+        (entry) => entry['command'] == 'get_session_history',
+      );
+      final requestId =
+          (command['payload'] as Map<String, dynamic>)['request_id'] as String;
+      local.eventRouter.routeEvent({
+        'device_id': 'device-a',
+        'event': 'session_history',
+        'request_id': requestId,
+        'payload': {
+          'request_id': requestId,
+          'messages': const [],
+          'has_more': false,
+          'has_newer': false,
+          'displayed_history_generation': 0,
+        },
+      });
+      await tester.pump();
+      await open;
+
+      expect((command['payload'] as Map)['conversation_opened'], isNull);
       expect(conversations.reportedSeenItems, isEmpty);
     });
   });

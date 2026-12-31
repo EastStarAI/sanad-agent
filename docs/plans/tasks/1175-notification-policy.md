@@ -35,14 +35,14 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 - [x] Red-first tests cover both phones; focused tests pass — display matrix and mobile push tests pass, all notification suites (412) pass, guard suites pass; analyzer clean.
 
 ### G4 — Compatibility and docs
-- [x] Additive capability-gated fields/commands; an older Client or Agent keeps section 10 behavior without showing an error.
+- [x] Additive capability-gated fields/commands; an older Client or Agent known to be older keeps section 10 behavior without showing an error.
 - [x] Protocol §7, `mobile_push_delivery.md`, feature `AGENTS.md`, `settings_hub.md` and policy links/Status updated; both analyzers, focused tests and both guard suites pass.
 
 ### Round 2 review fixes
 - [x] Hover counts as desktop interaction; explicit open/send always report device used; passive interaction reports again after another device's last-used handoff (`notification_interaction_reporter.dart`, `notification_seen_owner.dart`, `notification_dispatcher.dart`).
 - [x] Legacy `conversation_opened` and user-message admission apply only to known older peers (`socket_conversation_client.dart`, `session_query_handler.dart`, `gateway_manager.dart`).
 - [x] Silent pre-alert visibility question to connected policy-capable Clients (1 s alongside title wait), first seen stops the alert, Client displays nothing (`notification_dispatcher.dart`, `notification_service.dart`, `notification_visibility_query.dart`).
-- [x] Temporary seen withdrawal keeps ask identity reusable; seen set resumes only when last seeing device leaves/disconnects; timeline end starts unknown and unsent seen reports retry once when ready (`notification_seen_owner.dart`, `notification_policy_reporter.dart`).
+- [x] Only an ask's temporary seen withdrawal keeps identity reusable (a result's seen withdrawal retires it); seen set resumes only when last seeing device leaves/disconnects; timeline end starts unknown and unsent seen reports retry once when ready (`notification_seen_owner.dart`, `notification_policy_reporter.dart`).
 - [x] Unknown/unreported origin fans out immediately while known older origin keeps origin-first; secrets redact before sentence split and underscore identifiers survive emphasis stripping (`notification_dispatcher.dart`, `notification_reply_excerpt.dart`).
 
 ## Acceptance Criteria
@@ -55,4 +55,4 @@ estimate_rationale: "Wire-additive Client/Agent reports, dispatcher timing, Clie
 ## Definition of Done
 
 - [x] G1–G4 implemented and committed locally; analyzers, focused tests, guards and plan checks green.
-- [x] Policy text unchanged except Status and links plus the requested round-2 visibility constant/reason and restart known-limit line; docs match the shipped behavior.
+- [x] Policy text unchanged except Status and links, the requested round-2 visibility constant/reason and restart known-limit line, and the round-3 older-peer/cold-cache clarification; docs match the shipped behavior.

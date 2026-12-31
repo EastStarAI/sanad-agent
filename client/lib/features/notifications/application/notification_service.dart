@@ -318,6 +318,14 @@ class NotificationService {
               eventId: query.eventId,
             ) ??
             false;
+        if (seen && query.kind.isAsk) {
+          _seenOwner?.registerQueryItem(
+            sessionId: query.sessionId,
+            kind: query.kind,
+            requestId: query.requestId,
+            eventId: query.eventId,
+          );
+        }
         _onVisibilityCheck?.call(query, seen);
       }
       return null;
@@ -363,13 +371,17 @@ class NotificationService {
         final deviceId = (event['device_id'] ?? block['device_id'])?.toString().trim();
         final withdrawEventId = _withdrawEventId(event);
         final reason = block['reason']?.toString().trim();
-        final temporarySeenWithdrawal = reason == 'seen';
-        _seenOwner?.removeItem(
-          sessionId: sessionId,
-          requestId: (requestId?.isEmpty ?? true) ? null : requestId,
-          eventId: withdrawEventId,
-          kind: (kind?.isEmpty ?? true) ? null : kind,
-        );
+        final parsedKind = NotificationKind.fromWire(kind);
+        final temporarySeenWithdrawal =
+            reason == 'seen' && (parsedKind?.isAsk ?? false);
+        if (!temporarySeenWithdrawal) {
+          _seenOwner?.removeItem(
+            sessionId: sessionId,
+            requestId: (requestId?.isEmpty ?? true) ? null : requestId,
+            eventId: withdrawEventId,
+            kind: (kind?.isEmpty ?? true) ? null : kind,
+          );
+        }
         if (temporarySeenWithdrawal) {
           // A seen ask is only temporarily withdrawn: the Agent resumes the
           // same identity when the user leaves, so it must be able to show
@@ -382,7 +394,7 @@ class NotificationService {
           // ask keeps its own identity.
           _retireIdentity(
             withdrawEventId,
-            kind: NotificationKind.fromWire(kind),
+            kind: parsedKind,
           );
         }
         await _withdrawAsk(
@@ -392,6 +404,7 @@ class NotificationService {
           requestId: (requestId?.isEmpty ?? true) ? null : requestId,
           deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
           asksOnly: false,
+          keepSeenOwner: temporarySeenWithdrawal,
         );
       }
       return null;
@@ -838,13 +851,16 @@ class NotificationService {
     String? deviceId,
     bool allowWholeSession = false,
     bool asksOnly = true,
+    bool keepSeenOwner = false,
   }) async {
-    _seenOwner?.removeAskItem(
-      sessionId: sessionId,
-      requestId: requestId,
-      eventId: eventId,
-      kind: kind,
-    );
+    if (!keepSeenOwner) {
+      _seenOwner?.removeAskItem(
+        sessionId: sessionId,
+        requestId: requestId,
+        eventId: eventId,
+        kind: kind,
+      );
+    }
     final prefix = 'ask\u0000$sessionId\u0000';
     bool matchesKey(String key, String? storedEventId, String? storedRequestId, String? storedDeviceId) {
       if (!key.startsWith(prefix)) return false;

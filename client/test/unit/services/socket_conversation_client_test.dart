@@ -22,7 +22,7 @@ void main() {
     client = SocketConversationClient(
       config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
       socketService: socket,
-      capabilitiesStore: DeviceCapabilitiesStore(resolver),
+      capabilitiesStore: _LegacyCapabilities(resolver),
     );
     client.activateSession('session-1');
   });
@@ -970,6 +970,34 @@ void main() {
     );
   });
 
+  test('a cold capability cache treats an unknown Agent as modern and omits the legacy marker', () async {
+    socket.autoCapabilitiesPayload = null;
+    final coldClient = SocketConversationClient(
+      config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
+      socketService: socket,
+      capabilitiesStore: DeviceCapabilitiesStore(
+        createTestResolver(cloudSocket: socket, localSocket: socket),
+      ),
+    );
+    addTearDown(coldClient.dispose);
+    socket.clearCaptured();
+
+    final open = coldClient.openAnchoredSessionHistory('session-a', 'evt-1');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await open;
+
+    final report = coldClient.reportConversationOpened('session-a');
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await report;
+
+    expect(commandsNamed('get_session_history'), hasLength(2));
+    for (final command in commandsNamed('get_session_history')) {
+      expect((command['payload'] as Map)['conversation_opened'], isNull);
+    }
+  });
+
   test('a policy-capable Agent open omits the legacy conversation_opened marker', () async {
     final policyClient = SocketConversationClient(
       config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
@@ -1848,6 +1876,23 @@ void main() {
     expect(commandsNamed('get_session_history'), hasLength(2));
     expect(client.currentPendingSuspendedRequest?.requestId, 'req-open');
   });
+}
+
+class _LegacyCapabilities extends DeviceCapabilitiesStore {
+  _LegacyCapabilities(super.coordinator);
+
+  static const _capability = Capability(supportsNotificationPolicy: false);
+  static const _cache = {'agent-1': _capability};
+
+  @override
+  Map<String, Capability> get capabilitiesByAgentId =>
+      Map.unmodifiable(_cache);
+
+  @override
+  Capability getForAgent(String deviceId) => _capability;
+
+  @override
+  Future<Capability> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async => _capability;
 }
 
 class _PolicyCapabilities extends DeviceCapabilitiesStore {

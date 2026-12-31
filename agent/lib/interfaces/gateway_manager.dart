@@ -520,7 +520,7 @@ class GatewayManager {
         (event.type == 'message' || event.type == 'steer') &&
         getIt.isRegistered<NotificationDispatcher>()) {
       final notifications = getIt<NotificationDispatcher>();
-      if (!notifications.supportsNotificationPolicy(origin.clientInstanceId)) {
+      if (notifications.isKnownLegacyClient(origin.clientInstanceId)) {
         notifications.onConversationOpened(event.sessionId);
       }
     }

@@ -50,14 +50,19 @@ This contract applies to `client/lib/features/notifications/`.
   arrival. A result ends when seen; an ask seen holds silently while still seen
   and resumes the normal path when the user leaves or the last seeing device
   disconnects. Explicit use (opening a conversation, sending a message, or a
-  notification tap) always reports device used; passive interaction stays
+  notification tap) always reports device used to the selected Agent that owns
+  the action, not the previous viewport's Agent; passive interaction stays
   throttled but reports again after another device's coarse `last_used`
-  handoff. `NotificationPolicyReporter` reports only `seen: true` /
-  `seen: false` changes and last-used device to the owning Agent, only after it
-  advertises `notification_policy_v1`, never raw pointer/scroll/key activity;
-  an unsent `seen: true` is retried once when transport and capability become
-  ready if the item is still seen, and an older Agent receives nothing and keeps
-  the earlier behavior without an error.
+  handoff. A capable Client sends that same `notification.device_used` report
+  once per connection when a transport becomes ready, so a restarted Agent
+  learns a connected watcher before any item report. `NotificationPolicyReporter`
+  reports only `seen: true` / `seen: false` changes and last-used device to the
+  owning Agent, only after it advertises `notification_policy_v1`, never raw
+  pointer/scroll/key activity; an unsent `seen: true` is retried once when
+  transport and capability become ready if the item is still seen, a stale
+  report is rechecked and dropped immediately before sending, and a dropped
+  report clears the owner's reported mark so returning reports again. An older
+  Agent receives nothing and keeps the earlier behavior without an error.
 - `NotificationService` owns the single path both transports feed. It dedupes by
   canonical `event_id` through a private `EventDeduplicator` called without a
   payload fingerprint: the transport-shared instance keys on `event_id` plus a
@@ -70,10 +75,15 @@ This contract applies to `client/lib/features/notifications/`.
   retired ask cannot ring, a newer ask keeps its own identity and stays
   eligible, and the durable ask record is the same claim across a restart on
   every platform. A temporary `notification.withdraw` with reason `seen` is
-  not a retirement: its identity and seen record are forgotten so the Agent's
-  resumed dispatch can display again. A silent `notification.visibility_check`
-  is answered through the owner without displaying anything, and the Client
-  never shows the query. It also drops a dispatch the Agent
+  not a retirement only for an ask: its identity and seen record are forgotten
+  so the Agent's resumed dispatch can display again, and the ask stays tracked
+  in the owner until answered or ended so leaving still reports
+  `seen: false`. The same `seen` withdrawal for a finished-work result retires
+  its identity so a late copy cannot ring. A silent
+  `notification.visibility_check` is answered through the owner without
+  displaying anything, and the Client never shows the query; a positive answer
+  for an ask registers it in the owner as already reported so leaving still
+  reports `seen: false`.
   addressed to another Client instance (`NotificationPayload.isAddressedTo`);
   an unreadable, absent, or unknown target is kept so an older Agent never
   loses a notification. A one-shot `escalation` or `immediate` step bypasses the

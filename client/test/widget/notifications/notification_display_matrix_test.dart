@@ -158,6 +158,7 @@ Map<String, dynamic> _withdraw({
   String sessionId = 's1',
   String requestId = 'r1',
   String kind = 'permission_request',
+  String reason = 'resolved',
 }) {
   return <String, dynamic>{
     'type': 'device_event',
@@ -170,7 +171,7 @@ Map<String, dynamic> _withdraw({
         'event_id': eventId,
         'request_id': requestId,
         'kind': kind,
-        'reason': 'resolved',
+        'reason': reason,
       },
     },
   };
@@ -546,6 +547,35 @@ void main() {
         reason: 'a temporary seen withdrawal must not retire the ask identity',
       );
       expect(adapter.shown, hasLength(2));
+    });
+
+    testWidgets('a seen withdrawal retires a result so a late copy cannot ring', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      final shown = await service.handleEvent(
+        _ask(eventId: 'result-1', kind: 'completed', target: _toAccount),
+      );
+      expect(shown!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+
+      await service.handleEvent(
+        _withdraw(
+          eventId: 'result-1',
+          requestId: 'r1',
+          kind: 'completed',
+          reason: 'seen',
+        ),
+      );
+      final lateCopy = await service.handleEvent(
+        _ask(
+          eventId: 'result-1',
+          kind: 'completed',
+          target: _toAccount,
+          step: 'escalation',
+        ),
+      );
+
+      expect(lateCopy!.outcome, NotificationDisplayOutcome.dropDuplicate);
+      expect(adapter.shown, hasLength(1), reason: 'the result is finished once seen');
     });
 
     testWidgets('a withdrawal for another ask never cancels the newer ask of the session', (tester) async {

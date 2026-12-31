@@ -60,7 +60,7 @@ void main() {
         isPhone: isPhone,
         clock: clock.call,
         onSeenChanged: (item, seen) => seenReports.add((item, seen)),
-        onDeviceUsed: () => deviceUsedReports += 1,
+        onDeviceUsed: (_) => deviceUsedReports += 1,
       );
     }
 

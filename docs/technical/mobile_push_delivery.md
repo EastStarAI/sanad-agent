@@ -578,10 +578,10 @@ reason it was not executed, and the platform owner.
   snapshot). A result ends when it is seen on any device; the Client reports
   that state through the policy report commands (communication_protocols.md
   §7.14). Opening a conversation never removes an unanswered ask. Compatibility
-  remains for older peers: explicit navigation still marks its history request
-  with `conversation_opened` (communication_protocols.md §7.1) so an older
-  Agent withdraws completed, failed, scheduled-result, and background-task-done
-  notifications.
+  remains for known older Agents: explicit navigation marks its history request
+  with `conversation_opened` (communication_protocols.md §7.1) only after the
+  Client has learned the Agent is older, so that Agent withdraws completed,
+  failed, scheduled-result, and background-task-done notifications.
   Apple does not guarantee silent-push delivery (throttling, Low Power Mode, or
   a force-quit app), so authoritative reconciliation on open/resume is the
   fallback, not the push alone.

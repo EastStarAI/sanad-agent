@@ -199,7 +199,7 @@ class SessionQueryHandler {
     if (event.payload['conversation_opened'] != true) return;
     final dispatcher = _notifications;
     if (dispatcher == null) return;
-    if (dispatcher.supportsNotificationPolicy(
+    if (!dispatcher.isKnownLegacyClient(
       event.payload['client_instance_id']?.toString(),
     )) {
       return;

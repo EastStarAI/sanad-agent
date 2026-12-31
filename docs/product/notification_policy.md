@@ -136,7 +136,8 @@ disconnects, the user counts as having left.
 ## 10. Boundaries
 
 The Agent decides; the Client reports what is seen and displays; the cloud relay only
-forwards and needs no change. An older Client or Agent that does not know these reports keeps
-the earlier behavior: the sending device first, the others after 90 seconds, and a reply
-counts as seen when its conversation is opened. Per-kind and per-conversation notification
-switches apply before this policy.
+forwards and needs no change. A Client or Agent known to be older and without these reports
+keeps the earlier behavior: the sending device first, the others after 90 seconds, and a reply
+counts as seen when its conversation is opened. A Client with a cold capability cache treats
+an unlearned Agent as current and sends no legacy conversation-opened marker. Per-kind and
+per-conversation notification switches apply before this policy.

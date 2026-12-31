@@ -18,8 +18,8 @@ class NotificationPresenceStore {
 
   final StreamController<NotificationPresence> _changes =
       StreamController<NotificationPresence>.broadcast();
-  final StreamController<void> _deviceUsedRequests =
-      StreamController<void>.broadcast();
+  final StreamController<String?> _deviceUsedRequests =
+      StreamController<String?>.broadcast();
 
   NotificationPresence get presence => _presence;
 
@@ -29,10 +29,10 @@ class NotificationPresenceStore {
   /// Explicit "the user used Sanad here" requests from real navigation and
   /// message sends. The seen owner listens here so every explicit action
   /// reports last-used at once, never behind the passive interaction throttle.
-  Stream<void> get deviceUsedRequests => _deviceUsedRequests.stream;
+  Stream<String?> get deviceUsedRequests => _deviceUsedRequests.stream;
 
-  void requestDeviceUsed() {
-    if (!_deviceUsedRequests.isClosed) _deviceUsedRequests.add(null);
+  void requestDeviceUsed({String? deviceId}) {
+    if (!_deviceUsedRequests.isClosed) _deviceUsedRequests.add(deviceId);
   }
 
   /// Records window visibility. Hiding the window clears presence, because a

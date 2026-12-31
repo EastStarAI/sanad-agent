@@ -43,7 +43,7 @@ class SessionMessageSubmissionCoordinator {
   final String? Function(DeviceConfig? agent, String? sessionId) effectiveProviderFor;
   final String? Function(DeviceConfig? agent, String? sessionId) effectiveModelFor;
   final Set<String> freshSessionIdsAwaitingFirstTurn;
-  final void Function()? onDeviceUsed;
+  final void Function(String? deviceId)? onDeviceUsed;
 
   /// The typed draft each first send started from, until its created session
   /// is promoted. Keyed by the created session id.
@@ -71,7 +71,7 @@ class SessionMessageSubmissionCoordinator {
   }) async {
     final agent = getCurrentAgent();
     if (agent == null) return false;
-    (onDeviceUsed ?? sessionCubit.onDeviceUsed)?.call();
+    (onDeviceUsed ?? sessionCubit.onDeviceUsed)?.call(agent.id);
     // The typed draft this send starts from, carried across every await.
     final draft = sessionCubit.historyController.snapshot.current;
     final thinkingForTurn = omitThinkingMode ? null : nextMessageThinkingByAgentId[agent.id];

@@ -54,7 +54,8 @@ class ConversationSidebarScope extends StatelessWidget {
             historyController: getIt<ConversationHistoryController>(),
             conversationCacheRepository: conversationCacheRepository,
             connectionCoordinator: getIt<DeviceConnectionCoordinator>(),
-            onDeviceUsed: notificationPresence?.requestDeviceUsed,
+            onDeviceUsed: (deviceId) =>
+                notificationPresence?.requestDeviceUsed(deviceId: deviceId),
           ),
         ),
       ],

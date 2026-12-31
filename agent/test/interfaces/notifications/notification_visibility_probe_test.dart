@@ -197,6 +197,47 @@ void main() {
       expect(h.dispatches, hasLength(1));
     });
 
+    test('answers from invalid or non-awaited instances are ignored', () {
+      final h = _Harness();
+      h.dispatcher.onResultCreated(result: _result(), origin: _origin);
+      final queryId = h.checks.single.payload['query_id']!.toString();
+
+      h.dispatcher.onVisibilityAnswer(
+        queryId: queryId,
+        clientInstanceId: 'not-a-valid-instance',
+        seen: true,
+      );
+      expect(h.dispatcher.pendingCount, 1);
+      expect(h.dispatches, isEmpty);
+
+      const outsider = '33333333-3333-4333-8333-333333333333';
+      h.dispatcher.onVisibilityAnswer(
+        queryId: queryId,
+        clientInstanceId: outsider,
+        seen: true,
+      );
+      expect(h.dispatcher.pendingCount, 1);
+      expect(h.dispatches, isEmpty);
+
+      h.dispatcher.onVisibilityAnswer(queryId: queryId, seen: true);
+      expect(h.dispatcher.pendingCount, 1);
+      expect(h.dispatches, isEmpty);
+
+      h.dispatcher.onVisibilityAnswer(
+        queryId: queryId,
+        clientInstanceId: _phone,
+        seen: false,
+      );
+      expect(h.dispatches, isEmpty, reason: 'desktop has not answered');
+
+      h.dispatcher.onVisibilityAnswer(
+        queryId: queryId,
+        clientInstanceId: _desktop,
+        seen: false,
+      );
+      expect(h.dispatches, hasLength(1));
+    });
+
     test('the wait ends at one second and dispatches when nobody answers', () {
       final h = _Harness();
       h.dispatcher.onResultCreated(result: _result(), origin: _origin);
