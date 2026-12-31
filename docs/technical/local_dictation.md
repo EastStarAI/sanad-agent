@@ -141,6 +141,30 @@ route is already gone, and a Client sends it at most once per session.
 | `batchVad` (default, Arabic) | whisper.cpp through `dart:ffi` | Audio is buffered and decoded once at stop: exactly one `final`, no partials |
 | `streaming` | sherpa-onnx `OnlineRecognizer` | Text grows while the user speaks; a segment closes on real silence and its `final` replaces the partial |
 
+### Streaming take isolation
+
+A warm streaming worker keeps one `OnlineRecognizer`, but every take gets a
+fresh native `OnlineStream` after `finish`, `cancel`, and warm `reset`; the
+previous stream is freed. Sherpa's `OnlineRecognizer.reset(stream)` exists for
+closing a segment **inside** one take: it keeps the feature extractor's audio
+buffer and encoder context, so reusing that stream across takes prefixes the
+next transcript with the previous take's tail and can drop the first take's
+last phoneme. An endpoint inside one take still calls `reset(stream)` and keeps
+the existing segment behaviour.
+
+At `finish`, the worker appends 1.5 s of trailing silence and calls
+`inputFinished()` before decoding every ready chunk. The Kroko streaming model
+declares a 141-frame encoder window (1.41 s at 10 ms per feature frame) stepped
+by 128 frames, so the final speech chunk can need up to 1.4 s of trailing audio;
+the older 0.5 s tail left the final "g" of "dog" undecoded. Upstream's streaming
+examples show the same `inputFinished()` pattern (their 0.66 s tail is shorter
+than this model's window). The real-model regression
+`agent/test/stt/streaming_warm_take_test.dart` runs three full takes plus a
+cut-in-the-middle take and a cancelled take on one warm worker using Test Home
+3's installed Kroko model and the committed
+`client/test/fixtures/dictation/en_streaming_quick_brown_fox.pcm`; it skips when
+that model is not present.
+
 Batch decoding uses a silence-aligned VAD: silence is trimmed, groups stay under
 the decoder's 30 s ceiling, and the groups are joined into one transcript. A
 half-second of trailing silence is appended before decoding, because a segment
