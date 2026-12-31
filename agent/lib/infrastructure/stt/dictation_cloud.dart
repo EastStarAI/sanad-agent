@@ -39,6 +39,42 @@ enum CloudDictationMode {
   }
 }
 
+/// Cancellation handle for the recognizer one take is still acquiring.
+///
+/// The press creates one handle and lends it to the acquisition; a cancel
+/// (×) or a vanished channel cancels it, and the armed abort runs at once —
+/// an in-flight connection is torn down instead of being waited out, and a
+/// socket that wins the race is closed by the engine's own cancel. Arming
+/// after the cancel invokes the abort immediately, so an engine created
+/// late for an abandoned take still aborts. One handle serves every cloud
+/// engine; it knows no vendor by name.
+class DictationTakeCancel {
+  bool _cancelled = false;
+  void Function()? _abort;
+
+  /// True once the take was cancelled.
+  bool get isCancelled => _cancelled;
+
+  /// Arms [abort] for the take being acquired; runs it at once when the take
+  /// was already cancelled.
+  void arm(void Function() abort) {
+    if (_cancelled) {
+      abort();
+      return;
+    }
+    _abort = abort;
+  }
+
+  /// Cancels the take; the armed abort runs exactly once.
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final abort = _abort;
+    _abort = null;
+    abort?.call();
+  }
+}
+
 /// Where one cloud dictation source sends audio, and in which language.
 ///
 /// It names a provider connection (instance id, template id, display name) and

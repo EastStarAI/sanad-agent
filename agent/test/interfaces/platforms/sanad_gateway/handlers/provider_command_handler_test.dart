@@ -886,8 +886,21 @@ void main() {
 
       expect(envelope['event'], CanonicalEventTypes.providerCredentialUpdated);
       expect(credential['configured'], isTrue);
-      expect(credential['masked_key_hint'], maskApiKey(harnessApiKey));
+      // A mutation response carries no account detail or key hint; those
+      // stay on the provider list projection only.
+      expect(credential.containsKey('masked_key_hint'), isFalse);
+      expect(credential.containsKey('account_label'), isFalse);
+      expect(credential.containsKey('account_name'), isFalse);
       expect(envelope.toString(), isNot(contains(harnessApiKey)));
+      expect(envelope.toString(), isNot(contains(maskApiKey(harnessApiKey))));
+
+      final listEnvelope = await h.instancesList();
+      final listed =
+          (h.payloadOf(listEnvelope)['instances'] as List).single as Map;
+      final listedCredential = Map<String, dynamic>.from(
+        listed['credential'] as Map,
+      );
+      expect(listedCredential['masked_key_hint'], maskApiKey(harnessApiKey));
       expect(h.repo.findById(instance.id)!.status, InstanceStatus.draft);
       expect(h.runtime.invalidations, 1);
     });

@@ -51,6 +51,24 @@ class ProviderEndpointResolver {
     return uri;
   }
 
+  /// Write-boundary gate for a provider address about to be persisted.
+  ///
+  /// Embedded userinfo is a credential in the address, so a *new* write
+  /// carrying it is refused. Reads never call this: an address stored by an
+  /// older build keeps parsing and resolving exactly as it did before, with
+  /// no migration and no silent change to its authentication.
+  static void assertWritableBaseUrl(
+    String baseUrl, {
+    String context = 'provider base URL',
+  }) {
+    final uri = parseHttpBaseUrl(baseUrl, context: context);
+    if (uri.userInfo.isNotEmpty) {
+      throw FormatException(
+        'Invalid $context: embedded credentials are not accepted.',
+      );
+    }
+  }
+
   /// Resolves the models endpoint for the given base URL and protocol.
   /// - OpenAI-compatible: appends `/models` to the normalized base.
   /// - Anthropic-compatible: appends `/models` if ending in `/v1`, else `/v1/models`.

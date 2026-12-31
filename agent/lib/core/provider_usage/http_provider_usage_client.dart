@@ -7,10 +7,13 @@ library;
 
 import 'package:http/http.dart' as http;
 
+import '../provider_runtime/credential_redirect_client.dart';
 import 'provider_usage_adapter.dart';
 
 class HttpProviderUsageHttpClient implements ProviderUsageHttpClient {
-  final http.Client _client = http.Client();
+  // Usage reads carry the account credential too, so they take the same
+  // cross-origin redirect refusal as discovery and runtime requests.
+  final http.Client _client = CredentialRedirectClient.wrap(http.Client());
 
   @override
   Future<ProviderUsageHttpResponse> get(

@@ -99,6 +99,13 @@ class ProviderInstanceUpdateCommand {
       throw ArgumentError('replace requires a non-empty API key.');
     }
     final removesKey = credentialAction == CredentialAction.remove;
+    // A supplied address is about to be persisted below (alone or with its
+    // replacement key), so embedded credentials are refused at this write
+    // boundary before anything is snapshotted or written. This mirrors the
+    // create/metadata guards in ProviderInstanceService._normalizeBaseUrl.
+    if (baseUrl != null && baseUrl.trim().isNotEmpty) {
+      ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
+    }
     final newBaseUri = baseUrl == null
         ? null
         : ProviderEndpointResolver.parseHttpBaseUrl(baseUrl);

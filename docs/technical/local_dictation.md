@@ -157,7 +157,11 @@ A session is bounded from both ends, and each bound answers a different question
 - **No audio ever arrived:** `start()` arms `firstAudioTimeout` (15 seconds, a
   named constant beside `maxSessionDuration`) and the first frame disarms it.
   On expiry the daemon logs `audio_ms=0` and the model it was loading, then calls
-  `_stop(drain: false)`.
+  `_stop(drain: false)`. A streaming cloud take additionally reports the typed
+  `first_audio_timeout` cause to the user (the connection opts in from the
+  snapshotted streaming target); local and batch takes keep the silent
+  closure. The bound is injectable through the service/connection so the
+  real channel path can prove it without waiting out 15 seconds.
 
 The second bound exists because the dictation lease is daemon-wide: a producer
 that vanished between the claim command and its first packet held the only engine
@@ -213,16 +217,33 @@ stops before the next take opens.
 
 ## Batch and streaming
 
-`DeepgramSttEngine` is a single-press adapter, not yet a selectable source.
-The caller supplies credential, model and language and disposes the engine
-rather than warming it. `start` opens Listen v1; `is_final` advances the
-same segment index as local streaming. Provider duration supplies `audio_ms`;
-`decode_ms` is zero because the provider reports no decode time. Stop sends
-`CloseStream` and waits up to ten seconds for remaining results, Metadata
-and normal close. Cancel interrupts even that wait without flushing.
-A terminal Deepgram error closes the session. The caller opts in to
-`reportFirstAudioTimeout` for Deepgram; local sessions still close silently
-when no audio arrives.
+`DeepgramSttEngine` is a single-press streaming adapter bound as the
+`deepgram` template's wire (`nova-3`, Plan 746i). The engine choice lives in
+`cloud_dictation_engines.dart`: on the press it reads the credential from the
+provider directory (the secret owner) and starts the engine with the stored
+choice's language unchanged (`ar-EG`, `en` — unlike Groq, there is no
+primary-tag reduction). Audio streams straight to Listen v1: no silence
+segmenter splits it on top of the vendor's finals, and partials/finals ride
+the same transcript events and segment index as local streaming. Provider
+duration supplies `audio_ms`; `decode_ms` is zero because the provider
+reports no decode time. Stop sends `CloseStream` and waits up to ten seconds
+for remaining results, Metadata and normal close. Cancel interrupts even
+that wait without flushing. A terminal Deepgram error closes the session.
+The connection enables `reportFirstAudioTimeout` for a streaming cloud take;
+local and batch sessions still close silently when no audio arrives. A
+cancel (×) before Ready aborts the still-opening connection at once through
+the take's `DictationTakeCancel`: the HTTP transport is torn down, a socket
+that wins the race is closed by the engine's cancel, the lease returns only
+after that cleanup, and no late startup error is published for the
+abandoned take — Stop's flush-on-ready latch and the connect timeout for a
+take nobody cancelled are unchanged. The socket opens only on the
+press, through `DeepgramSttEngine.openSocket`, which refuses redirects
+instead of following them, so a 3xx can never open a second connection. A
+refused credential or an unreachable endpoint answers `auth_refused` /
+`offline` on the press, a missing key answers `missing_key` without
+connecting, and every failure leaves the chosen source intact — there is no
+fallback to another source. The engine is never in the warm pool: Stop,
+cancel and the duration/byte caps release the lease and leave no socket.
 
 | Mode | Runtime | Behaviour |
 |---|---|---|
@@ -836,8 +857,10 @@ mode:, language:)` and `selectInternalTranscriptionSource()`. Selection
 validates before writing: the connection must exist and its template must be
 bound to the requested mode in `cloud_transcription_bindings.dart`, otherwise
 `source_not_found` / `unsupported_source` is thrown and nothing is written.
-Only the Groq batch slice is bound; a custom or OpenAI connection and a
-streaming mode on Groq stay unselectable. Choosing a source or switching back
+Two wires are bound: the Groq batch slice and the Deepgram streaming slice
+(a `deepgram` template connection, model `nova-3`); a custom or OpenAI
+connection and a streaming mode on Groq stay unselectable. Choosing a source
+or switching back
 unloads the warm local recognizer and leaves every installed model untouched.
 The existing `select` command (a local model) also clears any stored cloud
 choice, so an existing Client that only knows `select` switches the next take
@@ -866,8 +889,9 @@ commands on both channels (local text frame, hosted `dictation` op):
   Client's origin; this broadcast never widens that.
 - Refusals answer the caller only, as `dictation_error`: `source_not_found`
   (unknown connection, or cloud without `provider_id`) and
-  `unsupported_source` (custom/OpenAI, or streaming mode — only the Groq batch
-  slice is bound). Nothing is written and nothing is broadcast.
+  `unsupported_source` (custom/OpenAI, a streaming mode on a batch-only
+  template, or a batch mode on the Deepgram template). Nothing is written
+  and nothing is broadcast.
 - The Agent announces support positively before any send: capability
   `supports_dictation_source_selection: true` (absent on an older Agent).
 

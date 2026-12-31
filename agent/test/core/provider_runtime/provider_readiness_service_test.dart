@@ -330,4 +330,40 @@ void main() {
     expect(readiness.activeProvider, 'inst-chat-off');
     expect(ProviderReadinessService.newConversationRoute(repo), isNull);
   });
+
+  test('needs-auth reason carries no account label or name', () async {
+    repo.createInstance(
+      ProviderInstance(
+        id: 'inst-needs-auth',
+        templateId: 'openai-codex',
+        displayName: 'Codex',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.deviceCode,
+        defaultModel: 'gpt-5-codex',
+        status: InstanceStatus.needsAuth,
+        isDefault: true,
+        configRevision: 1,
+        credentialRevision: 1,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    await secretStore.write(
+      'inst-needs-auth',
+      SecretRecord(
+        instanceId: 'inst-needs-auth',
+        accessToken: 'oauth-fixture-token',
+        authMethod: ProviderAuthMethod.deviceCode,
+        status: 'relogin_required',
+        accountLabel: 'owner@example.com',
+        accountName: 'Fixture Owner',
+      ),
+    );
+
+    final result = service.setupStatus();
+    expect(result.runtimeReady, isFalse);
+    expect(result.reason, isNotNull);
+    expect(result.reason, isNot(contains('owner@example.com')));
+    expect(result.reason, isNot(contains('Fixture Owner')));
+  });
 }

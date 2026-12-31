@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/core/utils/terminal_prompts.dart';
 import 'package:sanad_agent/core/utils/credential_sanitizer.dart';
+import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
 
 /// Warn and strip non-ASCII characters from credential values.
 /// This prevents http encoding crashes when keys are copy-pasted with hidden spaces/lookalikes.
@@ -54,7 +55,7 @@ Future<String?> runCodexDeviceCodeFlow({
   print('\n[Device Authentication] Requesting device authorization code...');
 
   try {
-    final client = clientOverride ?? http.Client();
+    final client = CredentialRedirectClient.wrap(clientOverride ?? http.Client());
     final usercodeUrl = Uri.parse('$issuer/api/accounts/deviceauth/usercode');
     final resp = await client.post(
       usercodeUrl,
@@ -182,7 +183,7 @@ Future<List<String>> fetchModelsFromApi({
   required String llmApiKey,
   http.Client? clientOverride,
 }) async {
-  final client = clientOverride ?? http.Client();
+  final client = CredentialRedirectClient.wrap(clientOverride ?? http.Client());
   try {
     if (provider == 'ollama') {
       final response = await client
@@ -340,7 +341,7 @@ Future<bool> testProviderConnection({
   required String llmApiKey,
   http.Client? clientOverride,
 }) async {
-  final client = clientOverride ?? http.Client();
+  final client = CredentialRedirectClient.wrap(clientOverride ?? http.Client());
   try {
     print('\n[Connection Test] Testing connection to $provider ($llmModel)...');
 

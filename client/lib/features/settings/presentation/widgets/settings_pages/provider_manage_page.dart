@@ -429,7 +429,11 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
         _testing = false;
         _testResult = result;
       });
-      if (result.instance != null) await _refreshInstance();
+      // The test result carries no instance projection, so always refresh
+      // from the provider list: that is what brings back the account line
+      // (and connection status) after the test. Refreshing does not clear
+      // the test result shown above.
+      await _refreshInstance();
     } catch (_) {
       if (mounted) {
         setState(() {
