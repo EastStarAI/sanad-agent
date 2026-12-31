@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/media_failure_surface.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -21,16 +22,11 @@ class ViewImageToolCard extends StatefulWidget {
     required this.event,
     this.loader,
     this.minWidth = 160,
-    this.lightboxGroup,
   });
 
   final CanonicalEvent event;
   final ViewImageMediaLoader? loader;
   final double? minWidth;
-
-  /// The gallery this card belongs to; the lightbox then navigates the
-  /// whole group. `null` opens a single-image lightbox.
-  final LightboxGroup? lightboxGroup;
 
   @override
   State<ViewImageToolCard> createState() => _ViewImageToolCardState();
@@ -38,7 +34,6 @@ class ViewImageToolCard extends StatefulWidget {
 
 class _ViewImageToolCardState extends State<ViewImageToolCard> {
   ViewImageMediaLoad? _load;
-  LightboxImage? _lightboxImage;
 
   /// Why this row has no load at all, so a permanent condition is stated as
   /// such instead of being reported like a transport failure.
@@ -58,18 +53,13 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
         oldWidget.event.sessionId != widget.event.sessionId ||
         oldWidget.event.status != widget.event.status ||
         oldWidget.event.isError != widget.event.isError) {
-      _unregister(oldWidget.lightboxGroup, oldWidget.event.id);
       _load?.cancel();
       _startLoad();
-    } else if (oldWidget.lightboxGroup != widget.lightboxGroup || oldWidget.event.id != widget.event.id) {
-      _unregister(oldWidget.lightboxGroup, oldWidget.event.id);
-      _register();
     }
   }
 
   void _startLoad() {
     _load = null;
-    _lightboxImage = null;
     _blocked = null;
     final media = widget.event.viewImageMedia;
     final sessionId = widget.event.sessionId ?? '';
@@ -83,21 +73,13 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
       return;
     }
     final loader = widget.loader ?? ViewImageMediaRepository.local();
-    final load = loader.load(media: media, sessionId: sessionId);
-    _load = load;
-    _lightboxImage = LightboxImage(
-      bytes: load.bytes,
-      cachedBytes: load.cachedBytes,
-      semanticLabel: 'View Image full-size preview',
-    );
-    _register();
+    _load = loader.load(media: media, sessionId: sessionId);
   }
 
   /// Re-runs hydration after a temporary failure. The retry is user-initiated
   /// and goes through the same loader, so it is admitted like any other load.
   void _retry() {
     if (!mounted) return;
-    _unregister(widget.lightboxGroup, widget.event.id);
     _load?.cancel();
     setState(_startLoad);
   }
@@ -112,19 +94,8 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
     MediaLoadFailure.unavailable => const UnavailableViewImage(),
   };
 
-  void _register() {
-    final image = _lightboxImage;
-    if (image != null) widget.lightboxGroup?.register(widget.event.id, image);
-  }
-
-  void _unregister(LightboxGroup? group, String id) {
-    final image = _lightboxImage;
-    if (image != null) group?.unregister(id, image);
-  }
-
   @override
   void dispose() {
-    _unregister(widget.lightboxGroup, widget.event.id);
     _load?.cancel();
     super.dispose();
   }
@@ -269,17 +240,13 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
   }
 
   Future<void> _showLightbox(BuildContext context, Uint8List bytes) {
-    final group = widget.lightboxGroup;
-    final self = LightboxImage(
-      bytes: Future<Uint8List>.value(bytes),
-      cachedBytes: bytes,
-      semanticLabel: 'View Image full-size preview',
-    );
-    final opening = openLightboxGroup(group, widget.event.id, self);
-    return showImageLightbox(
+    return showConversationImageLightbox(
       context,
-      images: opening.images,
-      initialIndex: opening.index,
+      imageId: ConversationImageCatalog.mediaImageId(widget.event.id),
+      self: LightboxImage(
+        semanticLabel: viewImageLightboxLabel,
+        cachedBytes: bytes,
+      ),
       dialogKey: const Key('view_image_lightbox'),
       closeKey: const Key('view_image_lightbox_close'),
     );

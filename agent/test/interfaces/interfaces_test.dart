@@ -8233,9 +8233,9 @@ class _SpyRuntimeContextBuilder extends RuntimeContextBuilder {
   }
 
   @override
-  String buildWithoutWorkspace() {
+  String buildWithoutWorkspace({bool hasAttachmentTools = false}) {
     buildWithoutWorkspaceCalls++;
-    return super.buildWithoutWorkspace();
+    return super.buildWithoutWorkspace(hasAttachmentTools: hasAttachmentTools);
   }
 }
 

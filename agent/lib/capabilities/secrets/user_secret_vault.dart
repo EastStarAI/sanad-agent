@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:sanad_agent/capabilities/permissions/child_process_security_contract.dart';
 import 'package:sanad_agent/core/auth/agent_secret_namespaces.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
@@ -111,11 +113,114 @@ class SecretOutputRedactor {
 
   bool get isEmpty => _entries.isEmpty;
 
+  /// A redactor for one output stream that arrives in pieces.
+  SecretOutputStream stream() => SecretOutputStream._(_entries);
+
   String redact(String text) {
     var out = text;
     for (final entry in _entries) {
       out = out.replaceAll(entry.value, '[REDACTED:${entry.name}]');
     }
     return out;
+  }
+}
+
+/// Redacts text piece by piece. It holds back only an ending that could still
+/// become a value, so what it returns never contains part of one. One
+/// Knuth-Morris-Pratt matcher per value keeps the time linear and the held text
+/// shorter than the longest value.
+class SecretOutputStream {
+  SecretOutputStream._(this._entries)
+    : _fallbacks = [for (final e in _entries) _fallbackTable(e.value)],
+      _matched = List.filled(_entries.length, 0),
+      _markers = [for (final e in _entries) _safeMarker(e.name, _entries)];
+
+  final List<({String name, String value})> _entries;
+  final List<List<int>> _fallbacks;
+
+  /// Per value: how much of its beginning the text currently ends with.
+  final List<int> _matched;
+  final List<String> _markers;
+
+  /// Complete values not yet returned, by start position in the stream.
+  final _found = <int, ({int end, String marker})>{};
+
+  final _held = ListQueue<int>();
+  int _heldStart = 0;
+  int _redactedUntil = 0;
+
+  /// The redacted text that is safe to show after [piece] arrived.
+  String add(String piece) {
+    if (_entries.isEmpty) return piece;
+    var position = _heldStart + _held.length;
+    final out = StringBuffer();
+    for (final unit in piece.codeUnits) {
+      _held.addLast(unit);
+      position++;
+      var keep = 0;
+      for (var i = 0; i < _entries.length; i++) {
+        final value = _entries[i].value;
+        var length = _matched[i];
+        while (length > 0 && value.codeUnitAt(length) != unit) {
+          length = _fallbacks[i][length - 1];
+        }
+        if (value.codeUnitAt(length) == unit) length++;
+        if (length == value.length) {
+          final start = position - length;
+          // The longest value wins when two begin at the same place.
+          if (position > (_found[start]?.end ?? 0)) {
+            _found[start] = (end: position, marker: _markers[i]);
+          }
+          length = _fallbacks[i].last;
+        }
+        _matched[i] = length;
+        if (length > keep) keep = length;
+      }
+      _release(position - keep, out);
+    }
+    return out.toString();
+  }
+
+  /// The rest, once no more text can arrive.
+  String close() {
+    final out = StringBuffer();
+    _release(_heldStart + _held.length, out);
+    return out.toString();
+  }
+
+  void _release(int until, StringBuffer out) {
+    for (; _heldStart < until; _heldStart++) {
+      final unit = _held.removeFirst();
+      final found = _found.remove(_heldStart);
+      // An overlapping value that reaches further gets its own marker.
+      if (found != null && found.end > _redactedUntil) {
+        out.write(found.marker);
+        _redactedUntil = found.end;
+      }
+      if (_heldStart >= _redactedUntil) out.writeCharCode(unit);
+    }
+  }
+
+  static String _safeMarker(
+    String name,
+    List<({String name, String value})> entries,
+  ) {
+    // A name or the marker itself can coincidentally be another stored value.
+    for (final marker in ['[REDACTED:$name]', '[REDACTED]']) {
+      if (!entries.any((entry) => marker.contains(entry.value))) return marker;
+    }
+    return '';
+  }
+
+  static List<int> _fallbackTable(String value) {
+    final table = List.filled(value.length, 0);
+    for (var i = 1, length = 0; i < value.length; i++) {
+      while (length > 0 && value.codeUnitAt(i) != value.codeUnitAt(length)) {
+        length = table[length - 1];
+      }
+      if (value.codeUnitAt(i) == value.codeUnitAt(length)) length++;
+      table[i] = length;
+    }
+    return table;
   }
 }

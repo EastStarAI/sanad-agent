@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 
 /// Responsive gallery that lays out consecutive runs of media-bearing tool
@@ -12,8 +11,8 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/v
 /// itemWidth = (availableWidth - spacing * (columns - 1)) / columns
 /// where minItem = 160 and spacing = 8.
 ///
-/// The gallery owns one [LightboxGroup] so opening any card's lightbox
-/// navigates the whole run in display order.
+/// The gallery owns no viewer list of its own: opening a card's viewer
+/// navigates every picture of the conversation it sits in.
 class ResponsiveMediaGallery extends StatefulWidget {
   const ResponsiveMediaGallery({
     super.key,
@@ -51,20 +50,6 @@ class ResponsiveMediaGallery extends StatefulWidget {
 }
 
 class _ResponsiveMediaGalleryState extends State<ResponsiveMediaGallery> {
-  final LightboxGroup _lightboxGroup = LightboxGroup();
-
-  @override
-  void initState() {
-    super.initState();
-    _lightboxGroup.setOrder([for (final event in widget.events) event.id]);
-  }
-
-  @override
-  void didUpdateWidget(covariant ResponsiveMediaGallery oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _lightboxGroup.setOrder([for (final event in widget.events) event.id]);
-  }
-
   @override
   Widget build(BuildContext context) {
     final events = widget.events;
@@ -93,7 +78,6 @@ class _ResponsiveMediaGalleryState extends State<ResponsiveMediaGallery> {
                     event: event,
                     loader: widget.viewImageMediaLoader,
                     minWidth: 0,
-                    lightboxGroup: _lightboxGroup,
                   ),
                 ),
             ],

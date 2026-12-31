@@ -8,6 +8,8 @@ import 'package:sanad_client/features/conversations/data/repositories/view_image
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/responsive_media_gallery.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -329,6 +331,173 @@ void main() {
     });
   });
 
+  group('Tool group picture thumbnails', () {
+    testWidgets('stay under the group closed and open, in order at 72', (tester) async {
+      final loader = _FakeLoader.completed(onePixelPng);
+      final item = projectConversationTimeline([
+        _viewImageEvent('img-1', mediaChar: 'a'),
+        _nonMediaTool('sh-1', 'shell_execute'),
+        _viewImageEvent('img-2', mediaChar: 'b'),
+      ]).single;
+
+      await tester.pumpWidget(
+        _appWithHarness(item, width: 390, loader: loader, isExpanded: false),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('view_image_thumbnail')), findsNothing);
+      final first = find.byKey(const Key('tool_group_thumbnail_img-1'));
+      final second = find.byKey(const Key('tool_group_thumbnail_img-2'));
+      expect(first, findsOneWidget);
+      expect(second, findsOneWidget);
+      expect(tester.getSize(first), const Size(72, 72));
+      expect(tester.getSize(second), const Size(72, 72));
+      final clip = tester.widget<ClipRRect>(find.descendant(of: first, matching: find.byType(ClipRRect)));
+      expect(clip.borderRadius, BorderRadius.circular(12));
+      final image = tester.widget<Image>(find.descendant(of: first, matching: find.byType(Image)));
+      final pixels = (72 * tester.view.devicePixelRatio).ceil();
+      expect(
+        image.image,
+        isA<ResizeImage>()
+            .having((image) => image.width, 'decode width', pixels)
+            .having((image) => image.height, 'decode height', pixels),
+      );
+      final firstOrigin = tester.getTopLeft(first);
+      final secondOrigin = tester.getTopLeft(second);
+      expect(secondOrigin.dy, firstOrigin.dy);
+      expect(secondOrigin.dx, greaterThan(firstOrigin.dx));
+
+      await tester.tap(find.byKey(const Key('tool_group_header_img-1')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('tool_group_body_img-1')), findsOneWidget);
+      expect(find.byKey(const Key('view_image_thumbnail')), findsNWidgets(2));
+      expect(first, findsOneWidget);
+      expect(second, findsOneWidget);
+    });
+
+    testWidgets('a running view shows a 72 loading tile that the picture replaces in place', (tester) async {
+      final bytes = Completer<Uint8List>();
+      final loader = _CompleterLoader(bytes);
+      final shell = _nonMediaTool('sh-1', 'shell_execute');
+      final runningItem = projectConversationTimeline([
+        shell,
+        _viewImageRunning('img-1'),
+      ]).single;
+
+      await tester.pumpWidget(
+        _appWithHarness(runningItem, width: 390, loader: loader, isExpanded: false),
+      );
+      await tester.pump();
+
+      final loading = find.byKey(const Key('tool_group_thumbnail_loading_img-1'));
+      expect(loading, findsOneWidget);
+      expect(tester.getSize(loading), const Size(72, 72));
+      expect(find.descendant(of: loading, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+      final origin = tester.getTopLeft(loading);
+
+      final doneItem = projectConversationTimeline(
+        [
+          shell,
+          _viewImageEvent('img-1'),
+        ],
+        previousItems: [runningItem],
+      ).single;
+      await tester.pumpWidget(
+        _appWithHarness(doneItem, width: 390, loader: loader, isExpanded: false),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('tool_group_thumbnail_loading_img-1')), findsOneWidget);
+      expect(find.byKey(const Key('tool_group_thumbnail_img-1')), findsNothing);
+
+      bytes.complete(onePixelPng);
+      await tester.pumpAndSettle();
+
+      final picture = find.byKey(const Key('tool_group_thumbnail_img-1'));
+      expect(picture, findsOneWidget);
+      expect(tester.getSize(picture), const Size(72, 72));
+      expect(tester.getTopLeft(picture), origin);
+      expect(find.byKey(const Key('tool_group_thumbnail_loading_img-1')), findsNothing);
+    });
+
+    testWidgets('a failed view has no tile and states its error only inside the open group', (tester) async {
+      final loader = _FakeLoader.completed(onePixelPng);
+      final item = projectConversationTimeline([
+        _viewImageEvent('img-1', mediaChar: 'a'),
+        _nonMediaTool('sh-1', 'shell_execute'),
+        _errorViewImageEvent('img-error'),
+      ]).single;
+
+      await tester.pumpWidget(
+        _appWithHarness(item, width: 390, loader: loader, isExpanded: false),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('tool_group_thumbnail_img-1')), findsOneWidget);
+      expect(find.byKey(const Key('tool_group_thumbnail_img-error')), findsNothing);
+      expect(find.byKey(const Key('tool_group_thumbnail_loading_img-error')), findsNothing);
+      expect(find.byKey(const Key('view_image_error')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('tool_group_header_img-1')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('view_image_error')), findsOneWidget);
+    });
+
+    testWidgets('a tap opens the conversation viewer at that picture', (tester) async {
+      final loader = _FakeLoader.completed(onePixelPng);
+      final item = projectConversationTimeline([
+        _viewImageEvent('img-1', mediaChar: 'a'),
+        _nonMediaTool('sh-1', 'shell_execute'),
+        _viewImageEvent('img-2', mediaChar: 'b'),
+      ]).single;
+
+      await tester.pumpWidget(
+        _appWithHarness(item, width: 390, loader: loader, isExpanded: false),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('tool_group_thumbnail_img-2')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('view_image_lightbox')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(ImageLightbox.counterKey)).data, '2 / 2');
+      await tester.tap(find.byKey(const Key('view_image_lightbox_close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('view_image_lightbox')), findsNothing);
+    });
+
+    testWidgets('a streaming update of the group does not load a picture again', (tester) async {
+      final loader = _CountingLoader(onePixelPng);
+      final shell = _nonMediaTool('sh-1', 'shell_execute');
+      final first = projectConversationTimeline([
+        _viewImageEvent('img-1', mediaChar: 'a'),
+        shell,
+      ]).single;
+
+      await tester.pumpWidget(
+        _appWithHarness(first, width: 390, loader: loader, isExpanded: false),
+      );
+      await tester.pumpAndSettle();
+      expect(loader.loads, 1);
+
+      final updated = projectConversationTimeline(
+        [
+          _viewImageEvent('img-1', mediaChar: 'a'),
+          shell,
+          _nonMediaTool('sh-2', 'shell_execute'),
+        ],
+        previousItems: [first],
+      ).single;
+      await tester.pumpWidget(
+        _appWithHarness(updated, width: 390, loader: loader, isExpanded: false),
+      );
+      await tester.pumpAndSettle();
+      expect(loader.loads, 1, reason: 'a rebuilt group never requests the same picture twice');
+    });
+  });
+
   group('Interleaved tools and media runs inside ToolGroupTile', () {
     testWidgets('groups only consecutive media events and preserves non-media tools', (tester) async {
       final loader = _FakeLoader.completed(onePixelPng);
@@ -425,7 +594,7 @@ void main() {
       await tester.pumpWidget(_appWithHarness(item, width: 800, loader: second));
       await tester.pumpAndSettle();
 
-      expect(first.loads, 2);
+      expect(first.loads, 4, reason: 'two group thumbnails and two gallery cards each ask once');
       expect(second.loads, 0);
     });
   });
@@ -437,35 +606,45 @@ Widget _appWithHarness(
   ConversationTimelineItem item, {
   required double width,
   required ViewImageMediaLoader loader,
+  bool isExpanded = true,
 }) => MaterialApp(
   localizationsDelegates: AppLocalizations.localizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
   home: Scaffold(
-    body: SizedBox(
-      width: width,
-      height: 700,
-      child: _Harness(item: item, loader: loader),
+    body: SingleChildScrollView(
+      child: SizedBox(
+        width: width,
+        child: ConversationImageCatalogHost(
+          events: item.events,
+          sessionId: 'session-1',
+          viewImageMediaLoader: loader,
+          userAttachmentMediaLoader: null,
+          child: _Harness(item: item, loader: loader, isExpanded: isExpanded),
+        ),
+      ),
     ),
   ),
 );
 
 class _Harness extends StatefulWidget {
-  const _Harness({required this.item, required this.loader});
+  const _Harness({required this.item, required this.loader, this.isExpanded = true});
 
   final ConversationTimelineItem item;
   final ViewImageMediaLoader loader;
+  final bool isExpanded;
 
   @override
   State<_Harness> createState() => _HarnessState();
 }
 
 class _HarnessState extends State<_Harness> {
-  bool _isExpanded = true;
+  late bool _isExpanded;
   late final Set<String> _expandedChildren;
 
   @override
   void initState() {
     super.initState();
+    _isExpanded = widget.isExpanded;
     _expandedChildren = {for (final e in widget.item.events) e.id};
   }
 
@@ -514,6 +693,18 @@ CanonicalEvent _viewImageEvent(
   timestamp: DateTime.utc(2026, 9, 15),
 );
 
+CanonicalEvent _viewImageRunning(String id) => CanonicalEvent(
+  id: id,
+  kind: EventKind.toolCall,
+  status: EventStatus.running,
+  sessionId: 'session-1',
+  tool: {
+    'name': 'view_image',
+    'input': {'path': 'photo.png'},
+  },
+  timestamp: DateTime.utc(2026, 9, 15),
+);
+
 CanonicalEvent _errorViewImageEvent(String id) => CanonicalEvent(
   id: id,
   kind: EventKind.toolCall,
@@ -551,6 +742,21 @@ class _FakeLoader implements ViewImageMediaLoader {
   }) => ViewImageMediaLoad(
     bytes: _completer.future,
     cancel: () => cancelled = true,
+  );
+}
+
+class _CompleterLoader implements ViewImageMediaLoader {
+  _CompleterLoader(this.completer);
+
+  final Completer<Uint8List> completer;
+
+  @override
+  ViewImageMediaLoad load({
+    required ViewImageMedia media,
+    required String sessionId,
+  }) => ViewImageMediaLoad(
+    bytes: completer.future,
+    cancel: () {},
   );
 }
 

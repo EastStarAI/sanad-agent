@@ -25,7 +25,7 @@ This contract applies to `agent/lib/capabilities/runtime/`.
 - Omit tool inventories and per-turn timestamps from workspace context.
 - Skill summaries and workspace instructions come from daemon-owned registries/files, never client discovery.
 - Instruction file text is cached only when path, size, mode, microsecond modification time, and changed time are unchanged, in a bounded entry/character cache. Instruction candidates are checked directly side by side; `TurnDirectorySnapshot` lists each confirmed skill root at most once per turn and never lists ancestor directories, `HOME`, or `SANAD_HOME`. Discovery keeps the existing prompt bytes and order and sees changes, mode changes, replacements, additions, and removals on the next message.
-- When no valid workspace is attached, emit one concise context sentence stating that file and terminal tools are unavailable and direct workspace-dependent requests to the upper-left workspace control.
+- When no valid workspace is attached, emit one concise context sentence: the file-and-terminal-tools-unavailable sentence, or—only when the turn's catalog really registered attachment tools (`RuntimeContextBuilder.hasAttachmentTools` over the built registry)—the attachment-limited sentence directing project-file and terminal requests to the upper-left workspace control.
 
 ## Workspace Services
 - Use focused handlers for read, write, edit, glob, grep, and tree operations; do not recreate a monolithic workspace service. Migrated handlers own typed `executeResult` output and retain `execute` only as an exact text projection while the runtime catalog callback boundary remains textual.

@@ -228,6 +228,7 @@ class LocalRuntimeCatalog {
           permissionManager: _permissionManager,
           workspacePolicyStore: _workspacePolicyStore,
           userSecrets: _userSecrets,
+          admittedAttachmentPaths: admittedAttachmentPaths,
         ),
       );
       final hostWatch = trace?.begin();
@@ -242,6 +243,21 @@ class LocalRuntimeCatalog {
         fields: {'included': discovery != null},
       );
       if (discovery != null) tools.add(discovery);
+    } else if (admittedAttachmentPaths.isNotEmpty) {
+      // No project folder: the read/search tools exist for this conversation's
+      // admitted attachments only, so the guidance sentence sent with every
+      // disclosed file is true. Writing tools stay absent.
+      tools.addAll(
+        buildWorkspaceFileTools(
+          workspacePath: null,
+          request: request,
+          pathResolver: _pathResolver,
+          permissionManager: _permissionManager,
+          workspacePolicyStore: _workspacePolicyStore,
+          userSecrets: _userSecrets,
+          admittedAttachmentPaths: admittedAttachmentPaths,
+        ),
+      );
     }
     if ((workspacePath != null && workspacePath.isNotEmpty) ||
         admittedAttachmentPaths.isNotEmpty) {

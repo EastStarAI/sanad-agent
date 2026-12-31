@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/models/tool_execution_result.dart';
 import '../workspace_path_resolver.dart';
 import 'workspace_tools_utils.dart';
+import 'local_file_link.dart';
 import 'project_env_redactor.dart';
 import 'workspace_file_content_policy.dart';
 
@@ -30,7 +31,10 @@ class FileReadHandler {
     String workspacePath, {
     String? authorizedExternalRoot,
   }) async {
-    final path = arguments['path']?.toString() ?? '';
+    final path = plainToolPath(arguments['path']?.toString() ?? '');
+    if (path == null) {
+      throw const FormatException('file_read accepts local file paths only.');
+    }
     final offset =
         WorkspaceToolsUtils.asNonNegativeInt(arguments['offset']) ?? 0;
     final limit = WorkspaceToolsUtils.asPositiveInt(arguments['limit']);
@@ -158,11 +162,8 @@ class FileReadHandler {
         : rawContent;
     final result = content.length > 65536
         ? await Isolate.run(
-            () => WorkspaceFileContentPolicy.extractLines(
-              content,
-              offset,
-              limit,
-            ),
+            () =>
+                WorkspaceFileContentPolicy.extractLines(content, offset, limit),
           )
         : WorkspaceFileContentPolicy.extractLines(content, offset, limit);
 
@@ -184,5 +185,4 @@ class FileReadHandler {
       }),
     );
   }
-
 }

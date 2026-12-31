@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show kDoubleTapMinTime;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/media/image_download_saver.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/responsive_media_gallery.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
@@ -17,6 +19,12 @@ import 'package:sanad_client/utils/app_platform.dart';
 
 final Uint8List _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+);
+
+/// A 400x300 picture, so a gesture lands on a picture that is fitted to the
+/// test window rather than on a single pixel.
+final Uint8List _fittedPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAZAAAAEsCAIAAABi1XKVAAAC90lEQVR42u3UQQ0AAAjEsPOEJ/w7AB2QJlWwx1I9ACdEAsCwAAwLMCwAwwIwLMCwAAwLwLAAwwIwLADDAgwLwLAADAswLADDAjAswLAADAvAsADDAjAsAMMCDAvAsAAMCzAsAMMCDEsFwLAADAswLADDAjAswLAADAvAsADDAjAsAMMCDAvAsAAMCzAsAMMCMCzAsAAMC8CwAMMCMCwAwwIMC8CwAAwLMCwAwwIMSwXAsAAMCzAsAMMCMCzAsAAMC8CwAMMCMCwAwwIMC8CwAAwLMCwAwwIwLMCwAAwLwLAAwwIwLADDAgwLwLAADAswLADDAgwLwLAADAswLADDAjAswLAADAvAsADDAjAsAMMCDAvAsAAMCzAsAMMCMCzAsAAMC8CwAMMCMCwAwwIMC8CwAAwLMCwAwwIMC8CwAAwLMCwAwwIwLMCwAAwLwLAAwwIwLADDAgwLwLAADAswLADDAjAswLAADAvAsADDAjAsAMMCDAvAsAAMCzAsAMMCDAvAsAAMCzAsAMMCMCzAsAAMC8CwAMMCMCwAwwIMC8CwAAwLMCwAwwIwLMCwAAwLwLAAwwIwLADDAgwLwLAADAswLADDAgwLwLAADAswLADDAjAswLAADAvAsADDAjAsAMMCDAvAsAAMCzAsAMMCMCzAsAAMC8CwAMMCMCwAwwIMC8CwAAwLMCwAwwIMC8CwAAwLMCwAwwIwLMCwAAwLwLAAwwIwLADDAgwLwLAADAswLADDAjAswLAADAvAsADDAjAsAMMCDAvAsAAMCzAsAMMCDAvAsAAMCzAsAMMCMCzAsAAMC8CwAMMCMCwAwwIMC8CwAAwLMCwAwwIwLMCwAAwLwLAAwwIwLADDAgwLwLAAw5IAMCwAwwIMC8CwAAwLMCwAwwIwLMCwAAwLwLAAwwIwLADDAgwLwLAADAswLADDAjAswLAADAvAsADDAjAsAMMCDAvAsADDUgEwLADDAgwLwLAADAswLADDAjAswLAADAvAsIDPFrllPcZIy615AAAAAElFTkSuQmCC',
 );
 
 void main() {
@@ -52,7 +60,7 @@ void main() {
         direction: direction,
         saver: saver,
         provideSaver: provideSaver,
-        child: ResponsiveMediaGallery(events: events, viewImageMediaLoader: loader),
+        child: _conversation(events, loader, ResponsiveMediaGallery(events: events, viewImageMediaLoader: loader)),
       ),
     );
     await tester.pumpAndSettle();
@@ -86,8 +94,9 @@ void main() {
       expect(shownBytes(tester), same(loader.bytesFor('a')));
       expect(enabled(tester, prev), isFalse, reason: 'stops at the first image (no wrap)');
 
-      // Navigation reuses the cards' own loads: one load per image.
-      expect(loader.loads, {'a': 1, 'b': 1, 'c': 1});
+      // The pressed card's own load is reused; a neighbour the viewer has to
+      // show loads once more through the same loader, and never again.
+      expect(loader.loads, {'a': 2, 'b': 1, 'c': 2});
     });
 
     testWidgets('a single image shows no arrows and no counter', (tester) async {
@@ -139,8 +148,8 @@ void main() {
         lessThan(tester.getCenter(find.byKey(prev)).dx),
         reason: 'next is on the left in Arabic',
       );
-      final nextIcon = tester.widget<Icon>(find.descendant(of: find.byKey(next), matching: find.byType(Icon)));
-      expect(nextIcon.icon, Icons.chevron_left);
+      expect(_pointsLeft(tester, next), isTrue, reason: 'the left edge arrow points left');
+      expect(_pointsLeft(tester, prev), isFalse, reason: 'the right edge arrow points right');
 
       await tester.tap(find.byKey(next));
       await tester.pumpAndSettle();
@@ -173,9 +182,15 @@ void main() {
       await tester.pumpWidget(
         _app(
           saver: _FakeSaver(),
-          child: SizedBox(
-            width: 600,
-            child: UserMessageTile(event: event, attachmentMediaLoader: loader),
+          child: ConversationImageCatalogHost(
+            events: [event],
+            sessionId: 'session-1',
+            viewImageMediaLoader: null,
+            userAttachmentMediaLoader: loader,
+            child: SizedBox(
+              width: 600,
+              child: UserMessageTile(event: event, attachmentMediaLoader: loader),
+            ),
           ),
         ),
       );
@@ -188,7 +203,9 @@ void main() {
       await tester.tap(find.byKey(prev));
       await tester.pumpAndSettle();
       expect(counterText(tester), '1 / 2');
-      expect(loader.loads, {'image-1': 1, 'image-2': 1});
+      // The pressed card's own load is reused; the neighbour the viewer started
+      // loads once more through the same loader.
+      expect(loader.loads, {'image-1': 2, 'image-2': 1});
     });
   });
 
@@ -233,7 +250,7 @@ void main() {
       );
       expect(names!..sort(), ['$base (1).png', '$base.png']);
       expect(tester.widget<Text>(find.byKey(message)).data, 'Saved $base (1).png to Downloads');
-      expect(loader.loads, {'a': 1, 'b': 1, 'c': 1}, reason: 'download reuses the lightbox bytes');
+      expect(loader.loads, {'a': 2, 'b': 1, 'c': 2}, reason: 'download reuses the lightbox bytes');
     });
 
     testWidgets('an attachment downloads under its safe name hint', (tester) async {
@@ -425,6 +442,279 @@ void main() {
       expect(ImageDownloadSaver.forPlatform(), isNull);
     });
   });
+
+  group('lightbox viewer', () {
+    Future<_GalleryLoader> pumpViewer(
+      WidgetTester tester, {
+      int count = 3,
+      TextDirection direction = TextDirection.ltr,
+      Uint8List? image,
+      Size? window,
+      FakeViewPadding? padding,
+    }) async {
+      if (window != null) {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = window;
+      }
+      if (padding != null) tester.view.padding = padding;
+      addTearDown(tester.view.reset);
+      final loader = _GalleryLoader(source: image);
+      final events = [for (var i = 0; i < count; i++) _viewImageEvent('img-$i', String.fromCharCode(0x61 + i))];
+      await tester.pumpWidget(
+        _app(
+          direction: direction,
+          saver: _FakeSaver(),
+          child: _conversation(events, loader, ResponsiveMediaGallery(events: events, viewImageMediaLoader: loader)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return loader;
+    }
+
+    /// Lets the real PNG decode finish outside fake time so the picture has a
+    /// fitted hit area.
+    Future<void> settlePicture(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+    }
+
+    double zoomScale(WidgetTester tester) => tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
+
+    Uint8List shown(WidgetTester tester, [Key dialog = lightbox]) {
+      final image = tester.widget<Image>(find.descendant(of: find.byKey(dialog), matching: find.byType(Image)));
+      return (image.image as MemoryImage).bytes;
+    }
+
+    Future<void> openAt(WidgetTester tester, int index, {Key dialog = lightbox}) async {
+      await tester.tap(find.byKey(const Key('view_image_thumbnail')).at(index));
+      await tester.pumpAndSettle();
+      expect(find.byKey(dialog), findsOneWidget);
+    }
+
+    for (final direction in const [TextDirection.ltr, TextDirection.rtl]) {
+      final rtl = direction == TextDirection.rtl;
+      testWidgets(
+        'in ${direction.name} the left edge arrow points left, the right edge arrow points right, '
+        'and each arrow key does what the arrow on its side does',
+        (tester) async {
+          await pumpViewer(tester, direction: direction);
+          await openAt(tester, 1);
+
+          final prevOnLeft = !rtl;
+          final left = prevOnLeft ? prev : next;
+          final right = prevOnLeft ? next : prev;
+          expect(
+            tester.getCenter(find.byKey(prev)).dx < tester.getCenter(find.byKey(next)).dx,
+            prevOnLeft,
+            reason: 'previous sits at the reading-direction start',
+          );
+          expect(_pointsLeft(tester, left), isTrue, reason: 'the left edge arrow points left');
+          expect(_pointsLeft(tester, right), isFalse, reason: 'the right edge arrow points right');
+
+          await tester.tap(find.byKey(left));
+          await tester.pumpAndSettle();
+          expect(counterText(tester), prevOnLeft ? '1 / 3' : '3 / 3');
+          await tester.tap(find.byKey(right));
+          await tester.pumpAndSettle();
+          expect(counterText(tester), '2 / 3');
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await tester.pumpAndSettle();
+          expect(counterText(tester), prevOnLeft ? '1 / 3' : '3 / 3', reason: 'ArrowLeft matches the left arrow');
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await tester.pumpAndSettle();
+          expect(counterText(tester), '2 / 3', reason: 'ArrowRight matches the right arrow');
+        },
+      );
+    }
+
+    testWidgets('the viewer covers the whole window and its controls stay inside the safe area', (tester) async {
+      await pumpViewer(
+        tester,
+        image: _fittedPng,
+        window: const Size(360, 640),
+        padding: const FakeViewPadding(top: 44, bottom: 34),
+      );
+      await openAt(tester, 0);
+      await settlePicture(tester);
+
+      expect(tester.getRect(find.byKey(lightbox)), const Rect.fromLTWH(0, 0, 360, 640));
+      for (final control in const [prev, next, download, Key('view_image_lightbox_close')]) {
+        final rect = tester.getRect(find.byKey(control));
+        expect(rect.top, greaterThanOrEqualTo(44), reason: '$control stays below the notch');
+        expect(rect.left, greaterThanOrEqualTo(0), reason: '$control stays on screen');
+        expect(rect.right, lessThanOrEqualTo(360), reason: '$control stays on screen');
+        expect(rect.bottom, lessThanOrEqualTo(640), reason: '$control stays on screen');
+      }
+
+      // A tap on the picture keeps it open; a tap beside the picture closes it.
+      await tester.tapAt(const Offset(180, 320));
+      await tester.pumpAndSettle();
+      expect(find.byKey(lightbox), findsOneWidget, reason: 'a tap on the picture keeps it open');
+      await tester.tapAt(const Offset(20, 620));
+      await tester.pumpAndSettle();
+      expect(find.byKey(lightbox), findsNothing, reason: 'a tap beside the picture closes it');
+
+      await openAt(tester, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(lightbox), findsNothing, reason: 'Escape closes the viewer');
+
+      await openAt(tester, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(lightbox), findsNothing, reason: 'the system back gesture closes the viewer');
+    });
+
+    testWidgets('swipe changes the picture in the reading direction and stops at the ends', (tester) async {
+      final loader = await pumpViewer(tester);
+      await openAt(tester, 1);
+
+      await tester.dragFrom(const Offset(400, 300), const Offset(-200, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '3 / 3', reason: 'dragging left reveals the next picture in LTR');
+      expect(shown(tester), same(loader.bytesFor('c')));
+
+      await tester.dragFrom(const Offset(400, 300), const Offset(40, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '3 / 3', reason: 'a short drag changes nothing');
+
+      await tester.dragFrom(const Offset(400, 300), const Offset(200, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '2 / 3');
+      await tester.dragFrom(const Offset(400, 300), const Offset(200, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '1 / 3');
+      await tester.dragFrom(const Offset(400, 300), const Offset(200, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '1 / 3', reason: 'the first picture has no previous');
+    });
+
+    testWidgets('swipe respects the Arabic reading direction', (tester) async {
+      final loader = await pumpViewer(tester, direction: TextDirection.rtl);
+      await openAt(tester, 1);
+      expect(
+        tester.widget<Text>(find.byKey(counter)).textDirection,
+        TextDirection.ltr,
+        reason: 'the counter keeps position first and total second in Arabic too',
+      );
+
+      await tester.dragFrom(const Offset(400, 300), const Offset(-200, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '1 / 3', reason: 'the next picture sits to the left in Arabic');
+      expect(shown(tester), same(loader.bytesFor('a')));
+      await tester.dragFrom(const Offset(400, 300), const Offset(200, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '2 / 3');
+      await tester.dragFrom(const Offset(400, 300), const Offset(200, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '3 / 3');
+    });
+
+    testWidgets('double tap zoom and pinch zoom hold the picture: a drag moves it and resets on change', (tester) async {
+      final loader = await pumpViewer(tester, image: _fittedPng);
+      await openAt(tester, 0);
+      await settlePicture(tester);
+      const center = Offset(400, 300);
+
+      await tester.tapAt(center);
+      await tester.pump(kDoubleTapMinTime);
+      await tester.tapAt(center);
+      await tester.pumpAndSettle();
+      expect(zoomScale(tester), greaterThan(1), reason: 'double tap zooms in');
+      expect(counterText(tester), '1 / 3');
+
+      final before = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!.value.getTranslation().x;
+      await tester.dragFrom(center, const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '1 / 3', reason: 'a drag while zoomed never changes the picture');
+      expect(shown(tester), same(loader.bytesFor('a')));
+      final moved = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!.value.getTranslation().x;
+      expect(moved, isNot(before), reason: 'the drag moves the zoomed picture');
+
+      await tester.tap(find.byKey(next));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '2 / 3');
+      expect(zoomScale(tester), 1.0, reason: 'the zoom resets when the picture changes');
+
+      final first = await tester.startGesture(center - const Offset(40, 0), pointer: 1);
+      final second = await tester.startGesture(center + const Offset(40, 0), pointer: 2);
+      await first.moveBy(const Offset(-80, 0));
+      await second.moveBy(const Offset(80, 0));
+      await tester.pump();
+      await first.up();
+      await second.up();
+      await tester.pumpAndSettle();
+      expect(zoomScale(tester), greaterThan(1), reason: 'pinching zooms in');
+      expect(counterText(tester), '2 / 3', reason: 'the pinch never changes the picture');
+      await tester.dragFrom(center, const Offset(120, 0));
+      await tester.pumpAndSettle();
+      expect(counterText(tester), '2 / 3', reason: 'a drag while pinch-zoomed never changes the picture');
+    });
+
+    testWidgets('a small phone and a wide window render the viewer without overflow', (tester) async {
+      for (final window in const [Size(320, 568), Size(568, 320), Size(1600, 900)]) {
+        await pumpViewer(
+          tester,
+          image: _fittedPng,
+          window: window,
+          padding: const FakeViewPadding(top: 20, bottom: 16),
+        );
+        await openAt(tester, 1);
+        await settlePicture(tester);
+        expect(tester.takeException(), isNull, reason: '$window');
+        expect(tester.getRect(find.byKey(lightbox)), Offset.zero & window);
+        final closeRect = tester.getRect(find.byKey(const Key('view_image_lightbox_close')));
+        expect(closeRect.top, greaterThanOrEqualTo(20), reason: '$window');
+        expect(closeRect.right, lessThanOrEqualTo(window.width), reason: '$window');
+        expect(tester.getRect(find.byKey(prev)).top, greaterThanOrEqualTo(20), reason: '$window');
+        expect(tester.getRect(find.byKey(next)).bottom, lessThanOrEqualTo(window.height - 16), reason: '$window');
+        expect(find.byKey(counter), findsOneWidget, reason: '$window');
+        await tester.tap(find.byKey(const Key('view_image_lightbox_close')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(lightbox), findsNothing, reason: '$window');
+      }
+    });
+  });
+}
+
+/// The conversation's events published around [child], so the viewer lists
+/// every picture those events hold.
+Widget _conversation(List<CanonicalEvent> events, _GalleryLoader loader, Widget child) =>
+    ConversationImageCatalogHost(
+      events: events,
+      sessionId: 'session-1',
+      viewImageMediaLoader: loader,
+      userAttachmentMediaLoader: null,
+      child: child,
+    );
+
+/// Whether the arrow inside [button] paints pointing left, read from the
+/// painted glyph and any horizontal flip the icon applies, never from the
+/// icon's name.
+bool _pointsLeft(WidgetTester tester, Key button) {
+  final icon = find.descendant(of: find.byKey(button), matching: find.byType(Icon));
+  final glyph = tester
+      .widget<RichText>(find.descendant(of: icon, matching: find.byType(RichText)))
+      .text
+      .toPlainText();
+  final codePoint = glyph.runes.single;
+  final nativeLeft = codePoint == Icons.chevron_left.codePoint;
+  expect(
+    nativeLeft || codePoint == Icons.chevron_right.codePoint,
+    isTrue,
+    reason: 'the button paints a chevron glyph',
+  );
+  final flipped = tester
+      .widgetList<Transform>(find.descendant(of: icon, matching: find.byType(Transform)))
+      .any((transform) => transform.transform.storage[0] < 0);
+  return nativeLeft != flipped;
 }
 
 Widget _app({
@@ -488,10 +778,13 @@ Map<String, dynamic> _attachmentJson({
 
 /// Distinct byte instances per media so the shown image is identifiable.
 class _GalleryLoader implements ViewImageMediaLoader {
+  _GalleryLoader({Uint8List? source}) : _source = source ?? _png;
+
+  final Uint8List _source;
   final Map<String, Uint8List> _bytes = {};
   final Map<String, int> loads = {};
 
-  Uint8List bytesFor(String mediaChar) => _bytes.putIfAbsent(mediaChar, () => Uint8List.fromList(_png));
+  Uint8List bytesFor(String mediaChar) => _bytes.putIfAbsent(mediaChar, () => Uint8List.fromList(_source));
 
   @override
   ViewImageMediaLoad load({required ViewImageMedia media, required String sessionId}) {
