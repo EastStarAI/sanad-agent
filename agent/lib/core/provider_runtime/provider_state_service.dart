@@ -87,7 +87,10 @@ class ProviderStateService {
     final explicit = _activeProviderRaw;
     if (explicit.isNotEmpty) {
       final match = ProviderRegistry.findByNameOrAlias(explicit);
-      if (match != null) return match.name;
+      if (match != null) {
+        // Instance-only templates have no ACTIVE_PROVIDER selection.
+        return match.genericEnvFallback ? match.name : '';
+      }
       return explicit;
     }
     final baseUrl = _env.get('LLM_BASE_URL').toLowerCase();
@@ -116,6 +119,7 @@ class ProviderStateService {
   }
 
   String? _selectedModelFor(ProviderProfile profile) {
+    if (!profile.genericEnvFallback) return null;
     if (profile.envModelName != null) {
       final v = _env.get(profile.envModelName!);
       if (v.trim().isNotEmpty) return v;
@@ -128,6 +132,7 @@ class ProviderStateService {
   }
 
   bool _isActiveProvider(ProviderProfile profile) {
+    if (!profile.genericEnvFallback) return false;
     final active = _activeProviderRaw;
     if (active.isNotEmpty) {
       return active == profile.name.toLowerCase();
@@ -214,7 +219,10 @@ class ProviderStateService {
     final hasBaseUrl =
         profile.envBaseUrlName != null &&
         _env.get(profile.envBaseUrlName!).trim().isNotEmpty;
-    final hasGenericKey = _env.get('LLM_API_KEY').trim().isNotEmpty;
+    // Instance-only templates never read the generic key.
+    final hasGenericKey =
+        profile.genericEnvFallback &&
+        _env.get('LLM_API_KEY').trim().isNotEmpty;
     final isLocal =
         profile.name == 'ollama' ||
         profile.name == 'lm-studio' ||
@@ -253,7 +261,7 @@ class ProviderStateService {
   Map<String, dynamic> providersPayload() {
     final states = allStates();
     final activeId = resolveActiveProviderId();
-    final activeModel = _env.get('LLM_MODEL');
+    final activeModel = activeId.isEmpty ? '' : _env.get('LLM_MODEL');
     return {
       'providers': states.map((s) => s.toMap()).toList(),
       'active_provider': activeId,

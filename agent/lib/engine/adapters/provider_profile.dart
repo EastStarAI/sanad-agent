@@ -106,6 +106,13 @@ class ProviderProfile {
   /// template carries no fixed place (its address decides at runtime).
   final ProviderPlace? place;
 
+  /// Whether this template may use any environment/legacy setup path.
+  ///
+  /// True (main behaviour) for every template except OpenCode Zen, which is
+  /// instance-only: its key lives in the secret store and it has no `.env`,
+  /// `ACTIVE_PROVIDER`, generic `LLM_*`, or legacy save path.
+  final bool genericEnvFallback;
+
   const ProviderProfile({
     required this.name,
     this.displayName = '',
@@ -135,6 +142,7 @@ class ProviderProfile {
     this.transcriptionWire,
     this.searchWire,
     this.place = ProviderPlace.cloud,
+    this.genericEnvFallback = true,
   });
 
   /// Whether this template declares a chat ability at all. A template with
@@ -221,6 +229,7 @@ class ProviderProfile {
     transcriptionWire: transcriptionWire,
     searchWire: searchWire,
     place: place,
+    genericEnvFallback: genericEnvFallback,
   );
 
   /// Resolves the effective auth flow, deriving from authType when authFlow

@@ -16,6 +16,7 @@ void main() {
   const expectedOrder = [
     kCustomProviderTemplateId,
     'opencode-go',
+    'opencode-zen',
     'openai-codex',
     'kimi',
     'anthropic',

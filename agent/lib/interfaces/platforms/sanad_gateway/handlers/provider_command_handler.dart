@@ -76,7 +76,8 @@ class ProviderCommandHandler {
   late final ProviderAbilityService _abilities = ProviderAbilityService(
     _repository,
     chatRunnable: (instance) =>
-        _readiness.runtimeReadinessOf(instance).runtimeReady,
+        _readiness.runtimeReadinessOf(instance).runtimeReady &&
+        _instanceService.zen.decide(instance, instance.defaultModel).allowed,
   );
 
   /// Plan 746a: the ability wire command and the model-snapshot projection,
@@ -486,6 +487,7 @@ class ProviderCommandHandler {
   /// not a chat choice; an id absent from the cache is kept (Plan 746a).
   bool _isCachedNonChatModel(ProviderInstance instance, String? modelId) {
     if (modelId == null || modelId.isEmpty) return false;
+    if (!_instanceService.zen.decide(instance, modelId).allowed) return true;
     final cache =
         _repository.readModelCache(instance.id, 'models') ??
         _repository.readModelCache(instance.id, 'all') ??

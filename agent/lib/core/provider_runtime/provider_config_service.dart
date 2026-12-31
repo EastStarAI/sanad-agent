@@ -4,6 +4,7 @@ import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_endpoint_resolver.dart';
 import 'package:sanad_agent/core/utils/credential_sanitizer.dart';
+import 'package:sanad_agent/engine/adapters/provider_profile.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 
 /// Handles writes that add or remove provider setup data in `.env` and the
@@ -30,10 +31,11 @@ class ProviderConfigService {
     String? model,
     bool makeActive = false,
   }) async {
+    final profile = ProviderRegistry.findByNameOrAlias(providerId);
+    _refuseInstanceOnly(profile);
     if (baseUrl != null && baseUrl.trim().isNotEmpty) {
       ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
     }
-    final profile = ProviderRegistry.findByNameOrAlias(providerId);
     final sanitizedKey = sanitizeCredential(apiKey);
 
     final updates = <String, String>{};
@@ -83,10 +85,11 @@ class ProviderConfigService {
     String? providerId,
     bool makeActive = false,
   }) async {
-    ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
     final profile = providerId != null
         ? ProviderRegistry.findByNameOrAlias(providerId)
         : null;
+    if (providerId != null) _refuseInstanceOnly(profile);
+    ProviderEndpointResolver.assertWritableBaseUrl(baseUrl);
     final updates = <String, String>{
       'LLM_BASE_URL': baseUrl,
       'LLM_MODEL': model,
@@ -130,6 +133,7 @@ class ProviderConfigService {
     bool deactivate = true,
   }) async {
     final profile = ProviderRegistry.findByNameOrAlias(providerId);
+    _refuseInstanceOnly(profile);
     final keysToRemove = <String>{};
 
     if (profile != null) {
@@ -157,5 +161,14 @@ class ProviderConfigService {
       }
     }
     _logger.fine('Removed provider ${profile?.name ?? providerId}');
+  }
+
+  void _refuseInstanceOnly(ProviderProfile? profile) {
+    if (profile != null && !profile.genericEnvFallback) {
+      throw ArgumentError(
+        '${profile.displayName} is configured only as a provider instance; '
+        "its key is stored by the provider credential owner, not in .env.",
+      );
+    }
   }
 }
