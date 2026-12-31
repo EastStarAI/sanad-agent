@@ -93,7 +93,12 @@ void main() {
         'claude-sonnet-5-6',
         'claude-haiku-5-5',
       ]);
-      expect(profile('nvidia').fallbackModels.first, 'z-ai/glm5.1');
+      // The hosted NIM endpoint lists only this GLM today (repair round 1).
+      expect(profile('nvidia').fallbackModels.first, 'z-ai/glm-5.3-flash');
+      expect(
+        profile('kimi').docsUrl,
+        'https://platform.kimi.ai/docs/get-your-api-key.md',
+      );
       expect(profile('openai').fallbackModels, ['gpt-6-luna']);
       expect(profile('gemini').fallbackModels, [
         'gemini-4-carbon',
@@ -115,30 +120,42 @@ void main() {
       expect(profile('llama-cpp').fallbackModels, isEmpty);
     });
 
-    test('legacy addresses still match their template', () {
+    test('legacy addresses match only as a full address (repair round 1)', () {
+      // Full old host+path: recognized for the three corrected templates.
       expect(
-        profile('opencode-go').baseUrlMatches('https://opencode.ai/zen/go/v1'),
+        profile('opencode-go').baseUrlMatches(
+          'https://opencode.ai/zen/go/v1',
+        ),
         isTrue,
       );
       expect(
         profile('kimi').baseUrlMatches('https://api.moonshot.cn/v1'),
         isTrue,
       );
+      expect(profile('xai').baseUrlMatches('https://api.x.ai/v1'), isTrue);
+      // New defaults still match by the original prefix rule.
+      expect(profile('kimi').baseUrlMatches('https://api.moonshot.ai/v1'), isTrue);
       expect(
-        profile('kimi').baseUrlMatches('https://api.moonshot.ai/v1'),
+        profile('opencode-go').baseUrlMatches(
+          'https://opencode.ai/inference/go/openai/v1',
+        ),
         isTrue,
       );
-      expect(profile('xai').baseUrlMatches('https://api.x.ai/v1'), isTrue);
+      // Sibling or longer paths under a legacy address never match.
+      expect(profile('xai').baseUrlMatches('https://api.x.ai/v10'), isFalse);
+      expect(
+        profile('opencode-go').baseUrlMatches(
+          'https://opencode.ai/zen/go/v1/chat',
+        ),
+        isFalse,
+      );
+      // No legacy acceptance for llama-cpp: 8080 stays unmatched.
       expect(
         profile('llama-cpp').baseUrlMatches('http://localhost:8080/v1'),
-        isTrue,
+        isFalse,
       );
-      expect(
-        profile(
-          'opencode-go',
-        ).baseUrlMatches('https://opencode.ai/inference/go/openai/v1'),
-        isTrue,
-      );
+      // Empty candidate behaves exactly as the plan-branch prefix rule.
+      expect(profile('xai').baseUrlMatches(''), isTrue);
     });
   });
 }

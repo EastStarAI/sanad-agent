@@ -58,6 +58,67 @@ LLM_MODEL=gemma:2b
     expect(config.localGatewayUrl, equals('http://127.0.0.1:59123'));
   });
 
+  // Repair round 1: env inference must resolve exactly as on the plan
+  // branch, competing provider-specific values included. This table fails
+  // if any card-1209 inference branch returns. The only allowed difference
+  // is the removed dead xai-oauth branch (x.com now falls through to xai).
+  test('resolveProviderName matches the plan branch address for address', () async {
+    const planValues = <String, String>{
+      'https://api.z.ai/api/anthropic': 'anthropic',
+      'https://api.z.ai/api/paas/v4': 'openai',
+      'https://opencode.ai/inference/go/anthropic': 'anthropic',
+      'https://api.moonshot.ai/anthropic': 'anthropic',
+      'https://api.z.ai/api/coding/paas/v4': 'openai',
+      'http://localhost:8080/v1': 'openai',
+      'http://localhost:9931/v1': 'openai',
+      'https://gateway.example/v1/team1234': 'openai',
+      'https://nvidia.example/v1/1234': 'nvidia',
+      'https://api.x.ai/v1': 'xai',
+      'https://api.grok.com/v1': 'xai',
+      'https://api.moonshot.cn/v1': 'openai',
+      'https://api.moonshot.ai/v1': 'openai',
+      'https://opencode.ai/zen/go/v1': 'openai',
+      'https://opencode.ai/inference/go/openai/v1': 'openai',
+      'https://x.com/i/api/v1/grok': 'xai',
+    };
+
+    final envFile = File('${tempSanadHome.path}/.env');
+    for (final entry in planValues.entries) {
+      await envFile.writeAsString('''
+LLM_BASE_URL=${entry.key}
+LLM_MODEL=neutral-model
+ZAI_API_KEY=sk-zai-test
+ZAI_MODEL=glm-neutral
+KIMI_API_KEY=sk-kimi-test
+OPENCODE_GO_API_KEY=sk-go-test
+''');
+      final config = Config(environment: const {});
+      expect(config.resolveProviderName(), entry.value, reason: entry.key);
+    }
+  });
+
+  test('effective values stay anthropic for a z.ai anthropic address', () async {
+    final envFile = File('${tempSanadHome.path}/.env');
+    await envFile.writeAsString('''
+LLM_BASE_URL=https://api.z.ai/api/anthropic
+LLM_MODEL=generic-model
+LLM_API_KEY=generic-key
+ANTHROPIC_API_KEY=anth-key
+ANTHROPIC_MODEL=claude-test-model
+ANTHROPIC_API_BASE=https://api.anthropic.com
+ZAI_API_KEY=zai-key
+ZAI_MODEL=glm-test-model
+ZAI_API_BASE=https://api.z.ai/api/paas/v4
+''');
+
+    final config = Config(environment: const {});
+
+    expect(config.resolveProviderName(), 'anthropic');
+    expect(config.llmApiKey, 'anth-key');
+    expect(config.llmModel, 'claude-test-model');
+    expect(config.llmBaseUrl, 'https://api.anthropic.com');
+  });
+
   test('runtime state home defaults to Sanad home and supports isolation', () {
     expect(getSanadStateHome(), tempSanadHome.path);
 

@@ -210,18 +210,35 @@ List<String> presetChatChoices(
   ];
 }
 
-/// Asks for a model id until one is entered; only EOF ([readLine] returning
-/// null) ends the ask, with an empty id. Pressing Enter never supplies a
-/// hard-coded model (card 1209, item 8).
+/// Asks for a model id until one is entered; EOF ([readLine] returning null)
+/// cancels by returning null. Pressing Enter re-asks and never supplies a
+/// hard-coded model (card 1209, item 8; repair round 1).
 @visibleForTesting
-String promptForModelId(String? Function() readLine) {
+String? promptForModelId(String? Function() readLine) {
   while (true) {
     stdout.write('Enter default model name: ');
     final input = readLine();
-    if (input == null) return '';
+    if (input == null) return null;
     final trimmed = input.trim();
     if (trimmed.isNotEmpty) return trimmed;
     print('Please enter a model id.');
+  }
+}
+
+/// Piped-input template choice: an explicit number is required, an empty
+/// answer asks again (no default selection), and EOF cancels by returning
+/// null. TTY arrow selection stays in `selectInteractive` unchanged.
+@visibleForTesting
+int? promptForTemplateIndex(int count, String? Function() readLine) {
+  while (true) {
+    stdout.write('Select [1-$count]: ');
+    final input = readLine();
+    if (input == null) return null;
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) continue;
+    final parsed = int.tryParse(trimmed);
+    if (parsed != null && parsed >= 1 && parsed <= count) return parsed - 1;
+    print('Invalid choice.');
   }
 }
 
@@ -280,7 +297,24 @@ class CliProviderSetup {
     final profiles = _s.catalog.visibleProfiles;
     final options = profiles.map((p) => p.displayName).toList();
 
-    final selectedIdx = selectInteractive('Choose a template:', options);
+    final int selectedIdx;
+    if (stdin.hasTerminal) {
+      selectedIdx = selectInteractive('Choose a template:', options);
+    } else {
+      print('Choose a template:');
+      for (var i = 0; i < options.length; i++) {
+        print('  ${i + 1}. ${options[i]}');
+      }
+      final picked = promptForTemplateIndex(
+        options.length,
+        () => stdin.readLineSync(),
+      );
+      if (picked == null) {
+        print('\nSetup cancelled.');
+        return;
+      }
+      selectedIdx = picked;
+    }
     final profile = profiles[selectedIdx];
     final isCustom = profile.isCustom;
     final templateId = profile.name;
@@ -377,9 +411,16 @@ class CliProviderSetup {
       }
     }
 
-    // Prompt for default model
+    // Prompt for default model; EOF cancels the wizard and the draft just
+    // created is removed again, so nothing is written.
     final resolvedInst = _s.instanceService.findById(inst.id)!;
     final model = await _promptModelForInstance(resolvedInst);
+    if (model == null) {
+      await _s.credentialService.applyApiKeyEdit(inst.id, action: 'remove');
+      _s.instanceService.delete(inst.id);
+      print('\nSetup cancelled.');
+      return;
+    }
     _s.instanceService.updateMetadata(inst.id, defaultModel: model);
     final configured = _s.credentialService.summary(inst.id).configured;
     _s.instanceService.markReadyIfComplete(
@@ -599,7 +640,7 @@ class CliProviderSetup {
     }
   }
 
-  Future<String> _promptModelForInstance(ProviderInstance instance) async {
+  Future<String?> _promptModelForInstance(ProviderInstance instance) async {
     final template = ProviderRegistry.findByNameOrAlias(instance.templateId);
     final fallbackModels = template?.fallbackModels ?? const <String>[];
 

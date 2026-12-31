@@ -94,14 +94,6 @@ class ProviderStateService {
     final model = _env.get('LLM_MODEL').toLowerCase();
     if (baseUrl.contains('chatgpt.com') || baseUrl.contains('openai-codex')) {
       return 'openai-codex';
-    } else if (baseUrl.contains('opencode.ai')) {
-      return 'opencode-go';
-    } else if (baseUrl.contains('moonshot')) {
-      return 'kimi';
-    } else if (baseUrl.contains('/coding/paas')) {
-      return 'zai-coding';
-    } else if (baseUrl.contains('z.ai')) {
-      return 'zai';
     } else if (baseUrl.contains('anthropic') || model.startsWith('claude')) {
       return 'anthropic';
     } else if (baseUrl.contains('openrouter')) {
@@ -115,14 +107,6 @@ class ProviderStateService {
       return 'xai';
     } else if (baseUrl.contains('11434') || baseUrl.contains('ollama')) {
       return 'ollama';
-    } else if (baseUrl.contains('1234') ||
-        baseUrl.contains('lm-studio') ||
-        baseUrl.contains('lmstudio')) {
-      return 'lm-studio';
-    } else if (baseUrl.contains('9931') ||
-        baseUrl.contains('llama-cpp') ||
-        baseUrl.contains('llamacpp')) {
-      return 'llama-cpp';
     } else if (baseUrl.contains('nvidia')) {
       return 'nvidia';
     } else if (baseUrl.isNotEmpty) {

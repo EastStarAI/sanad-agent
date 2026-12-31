@@ -134,59 +134,51 @@ CHATGPT_SESSION_TOKEN=legacy-token
     expect(codex.warning, isNotNull);
   });
 
-  test('old template addresses still resolve to their provider (1209)', () {
-    ProviderStateService serviceFor(String baseUrl) {
+  // Repair round 1: env inference must resolve exactly as on the plan
+  // branch. This table fails if any card-1209 inference branch returns.
+  // Values are the plan-branch results (no ACTIVE_PROVIDER, neutral model);
+  // the only allowed difference is the removed dead xai-oauth branch.
+  test('env inference matches the plan branch address for address', () {
+    const planValues = <String, String>{
+      'https://api.z.ai/api/anthropic': 'anthropic',
+      'https://api.z.ai/api/paas/v4': 'custom',
+      'https://opencode.ai/inference/go/anthropic': 'anthropic',
+      'https://api.moonshot.ai/anthropic': 'anthropic',
+      'https://api.z.ai/api/coding/paas/v4': 'custom',
+      'http://localhost:8080/v1': 'custom',
+      'http://localhost:9931/v1': 'custom',
+      'https://gateway.example/v1/team1234': 'custom',
+      'https://nvidia.example/v1/1234': 'nvidia',
+      'https://api.x.ai/v1': 'xai',
+      'https://api.grok.com/v1': 'xai',
+      'https://api.moonshot.cn/v1': 'custom',
+      'https://api.moonshot.ai/v1': 'custom',
+      'https://opencode.ai/zen/go/v1': 'custom',
+      'https://opencode.ai/inference/go/openai/v1': 'custom',
+      'https://x.com/i/api/v1/grok': 'xai',
+    };
+
+    for (final entry in planValues.entries) {
+      // A competing provider-specific key is present on purpose: inference
+      // must ignore it, exactly as on the plan branch.
       final env = envWith('''
-LLM_BASE_URL=$baseUrl
-LLM_MODEL=some-model
+LLM_BASE_URL=${entry.key}
+LLM_MODEL=neutral-model
+ZAI_API_KEY=sk-zai-test
+ZAI_CODING_API_KEY=sk-zai-coding-test
+KIMI_API_KEY=sk-kimi-test
+OPENCODE_GO_API_KEY=sk-go-test
 ''');
       final credStore = ProviderCredentialStore(
         storePath: '${tempSanadHome.path}/provider_auth.json',
       );
-      return ProviderStateService(env, credStore);
+      final service = ProviderStateService(env, credStore);
+      expect(
+        service.resolveActiveProviderId(),
+        entry.value,
+        reason: entry.key,
+      );
     }
-
-    expect(
-      serviceFor('https://opencode.ai/zen/go/v1').resolveActiveProviderId(),
-      'opencode-go',
-    );
-    expect(
-      serviceFor(
-        'https://opencode.ai/inference/go/openai/v1',
-      ).resolveActiveProviderId(),
-      'opencode-go',
-    );
-    expect(
-      serviceFor('https://api.moonshot.cn/v1').resolveActiveProviderId(),
-      'kimi',
-    );
-    expect(
-      serviceFor('https://api.moonshot.ai/v1').resolveActiveProviderId(),
-      'kimi',
-    );
-    expect(serviceFor('https://api.x.ai/v1').resolveActiveProviderId(), 'xai');
-    expect(
-      serviceFor('https://api.grok.com/v1').resolveActiveProviderId(),
-      'xai',
-    );
-    expect(
-      serviceFor('http://localhost:9931/v1').resolveActiveProviderId(),
-      'llama-cpp',
-    );
-    expect(
-      serviceFor('http://localhost:1234/v1').resolveActiveProviderId(),
-      'lm-studio',
-    );
-    expect(
-      serviceFor('https://api.z.ai/api/paas/v4').resolveActiveProviderId(),
-      'zai',
-    );
-    expect(
-      serviceFor(
-        'https://api.z.ai/api/coding/paas/v4',
-      ).resolveActiveProviderId(),
-      'zai-coding',
-    );
   });
 
   test('stored old opencode-go address counts as current (1209)', () {

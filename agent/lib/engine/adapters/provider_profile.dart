@@ -20,9 +20,10 @@ class ProviderProfile {
   final String description;
   final String? defaultBaseUrl;
 
-  /// Addresses this template used before a correction (card 1209). Stored
-  /// connections keep the address they were created with; these legacy values
-  /// let comparisons against the template still recognize a stored row.
+  /// Addresses this template used before a correction (card 1209), accepted
+  /// only as a full address (host and path equal) by [baseUrlMatches].
+  /// Declared only where a corrected template must still recognize rows
+  /// stored under its old address: opencode-go, kimi and xai.
   final List<String> legacyBaseUrls;
   final String? envApiKeyName;
   final String? envModelName;
@@ -130,13 +131,32 @@ class ProviderProfile {
       ),
   ];
 
-  /// Whether [candidate] is this template's address — its current default or
-  /// a legacy pre-correction address — using the same either-direction prefix
-  /// rule the setup surfaces used for the default alone.
+  /// Whether [candidate] is this template's address. The current default
+  /// uses the original either-direction prefix rule unchanged (empty
+  /// candidate included, exactly as before card 1209); a legacy
+  /// pre-correction address matches only as a full address — host and path
+  /// equal, never by prefix — so an old stored row is recognized without
+  /// claiming sibling paths or making a second provider current.
   bool baseUrlMatches(String? candidate) {
     if (candidate == null) return false;
-    final urls = [?defaultBaseUrl, ...legacyBaseUrls];
-    return urls.any((u) => candidate.startsWith(u) || u.startsWith(candidate));
+    final current = defaultBaseUrl;
+    if (current != null &&
+        (candidate.startsWith(current) || current.startsWith(candidate))) {
+      return true;
+    }
+    return legacyBaseUrls.any((u) => _sameHostAndPath(candidate, u));
+  }
+
+  static bool _sameHostAndPath(String a, String b) {
+    final ua = Uri.tryParse(a.trim());
+    final ub = Uri.tryParse(b.trim());
+    if (ua == null || ub == null) return false;
+    String path(Uri u) =>
+        u.path.endsWith('/') && u.path.length > 1
+            ? u.path.substring(0, u.path.length - 1)
+            : u.path;
+    return ua.host.toLowerCase() == ub.host.toLowerCase() &&
+        path(ua) == path(ub);
   }
 
   /// This template re-pointed at one model's catalog-declared wire (Task 120).

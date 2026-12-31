@@ -119,7 +119,7 @@ class ProviderRegistry {
       thinkingPolicyId: 'kimi_thinking',
       aliases: ['moonshot'],
       fallbackModels: ['kimi-k3.2-flash', 'kimi-k3.1-pro'],
-      docsUrl: 'https://platform.moonshot.cn/console/api-keys',
+      docsUrl: 'https://platform.kimi.ai/docs/get-your-api-key.md',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
     ),
@@ -157,8 +157,11 @@ class ProviderRegistry {
       docsUrl: 'https://build.nvidia.com',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
+      // First preset is the GLM the hosted endpoint actually lists today
+      // (integrate.api.nvidia.com/v1/models); the 5.1 NIM spelling is not
+      // served there (repair round 1).
       fallbackModels: [
-        'z-ai/glm5.1',
+        'z-ai/glm-5.3-flash',
         'moonshotai/kimi-k2.6',
         'minimaxai/minimax-m3',
         'nex-agi/nex-n2-pro:free',
@@ -314,7 +317,6 @@ class ProviderRegistry {
       displayName: 'llama.cpp (Local)',
       description: 'Local models run via llama.cpp server',
       defaultBaseUrl: 'http://localhost:9931/v1',
-      legacyBaseUrls: ['http://localhost:8080/v1'],
       envModelName: 'LLAMA_CPP_MODEL',
       envBaseUrlName: 'LLAMA_CPP_BASE_URL',
       authType: 'api_key',
