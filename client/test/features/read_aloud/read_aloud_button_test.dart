@@ -1,0 +1,413 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_player.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_highlight.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_scope.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
+
+import '../../mocks/mock_socket_service.dart';
+
+const _deviceId = 'agent-1';
+const _threeSentences = 'First one. Second one. Third one.';
+
+/// The Agent side of the wire: reads the captured commands, answers events.
+class _FakeAgent {
+  final cloud = FakeSanadSocketService(hardwareId: 'client')..setConnected(true);
+  final local = FakeSanadSocketService(hardwareId: 'client', isLocalTransport: true);
+  late final coordinator = DeviceConnectionCoordinator(
+    cloudSocketService: cloud,
+    localSocketService: local,
+    currentDeviceId: 'client',
+  );
+
+  List<Map<String, dynamic>> _payloads(String command) => [
+    for (final sent in cloud.capturedCommands)
+      if (sent['command'] == command) sent['payload'] as Map<String, dynamic>,
+  ];
+
+  List<Map<String, dynamic>> get speaks => _payloads('read_aloud.speak');
+  List<Object?> get asked => [for (final speak in speaks) speak['text']];
+  List<Object?> get cancelled => [for (final cancel in _payloads('read_aloud.cancel')) cancel['request_id']];
+
+  void _answer(String event, int request, Map<String, dynamic> fields) => cloud.debugEmitEvent({
+    'event': event,
+    'device_id': _deviceId,
+    'payload': {'request_id': speaks[request]['request_id'], ...fields},
+  });
+
+  void audio(int request, {int seq = 0, int milliseconds = 1000}) => _answer('read_aloud.audio', request, {
+    'seq': seq,
+    'sample_rate': 1000,
+    'pcm': base64Encode(Uint8List(milliseconds * 2)..[0] = request + 1),
+  });
+
+  void done(int request, {bool cancelled = false}) =>
+      _answer('read_aloud.done', request, {'cancelled': cancelled});
+
+  void error(int request, String code) => _answer('read_aloud.error', request, {'code': code});
+
+  void sentence(int request) {
+    audio(request);
+    done(request);
+  }
+}
+
+class _FakePlayer implements ReadAloudPlayer {
+  /// Request numbers (from 1) in the order their sound was queued.
+  final played = <int>[];
+  bool silent = true;
+
+  @override
+  bool push(Uint8List pcm, int sampleRate) {
+    played.add(pcm[0]);
+    silent = false;
+    return true;
+  }
+
+  @override
+  void stop() => silent = true;
+}
+
+class _FakeDevices extends Cubit<DeviceState> implements DeviceCubit {
+  _FakeDevices(DeviceConfig device) : super(DeviceActive(activeAgent: device, agents: [device]));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeCapabilities extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
+  _FakeCapabilities(Map<String, dynamic> declared)
+    : super(DeviceCapabilitiesState(capabilitiesByAgentId: {_deviceId: Capability.fromJson(declared)}));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+CanonicalEvent _answerEvent(String id, String text) => CanonicalEvent(
+  id: id,
+  kind: EventKind.finalAnswer,
+  status: EventStatus.done,
+  text: text,
+  timestamp: DateTime.utc(2026, 12, 31),
+);
+
+void main() {
+  late _FakeAgent agent;
+  late _FakePlayer player;
+  late ReadAloudCubit cubit;
+  late MarkdownRenderProbe probe;
+  var created = false;
+
+  /// Created inside the test body, so streams and timers use the test clock.
+  void create(WidgetTester tester) {
+    if (created) return;
+    created = true;
+    agent = _FakeAgent();
+    player = _FakePlayer();
+    probe = MarkdownRenderProbe();
+    cubit = ReadAloudCubit(
+      client: ReadAloudClient(agent.coordinator),
+      player: player,
+      now: () => tester.binding.clock.now(),
+    );
+  }
+
+  Future<void> pump(
+    WidgetTester tester, {
+    List<String> answers = const [_threeSentences],
+    Map<String, dynamic> declared = const {'read_aloud': true},
+    String sessionId = 's1',
+  }) {
+    create(tester);
+    final device = DeviceConfig(id: _deviceId, name: 'Agent', isOnline: true);
+    return tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider<DeviceCubit>(create: (_) => _FakeDevices(device)),
+          BlocProvider<DeviceCapabilitiesCubit>(create: (_) => _FakeCapabilities(declared)),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ReadAloudScope(
+              deviceId: _deviceId,
+              sessionId: sessionId,
+              cubit: cubit,
+              child: MarkdownRenderScope(
+                scopeKey: 'scope',
+                probe: probe,
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      for (final (index, text) in answers.indexed) EventTile(event: _answerEvent('a$index', text)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Delivers pending events and draws the frame they ask for.
+  Future<void> settle(WidgetTester tester) => tester.pump(Duration.zero);
+
+  final button = find.byKey(const Key('read_aloud_button'));
+
+  String tooltip(WidgetTester tester, [int index = 0]) => tester.widget<IconButton>(button.at(index)).tooltip!;
+
+  Future<void> tap(WidgetTester tester, [int index = 0]) async {
+    await tester.ensureVisible(button.at(index));
+    await settle(tester);
+    await tester.tap(button.at(index));
+    await settle(tester);
+  }
+
+  /// The highlighted text, one entry per painted paragraph.
+  List<String> highlighted(WidgetTester tester, [int index = 0]) {
+    final render = tester.renderObject<RenderReadAloudHighlight>(
+      find
+          .descendant(
+            of: find.byType(ReadAloudHighlight).at(index),
+            matching: find.byWidgetPredicate((widget) => widget is SingleChildRenderObjectWidget),
+          )
+          .first,
+    );
+    if (render.highlightRanges().isNotEmpty) expect(render.highlightRects(), isNotEmpty);
+    return [
+      for (final MapEntry(key: paragraph, value: range) in render.highlightRanges().entries)
+        paragraph.text.toPlainText(includeSemanticsLabels: false).substring(range.start, range.end),
+    ];
+  }
+
+  setUp(() => created = false);
+
+  tearDown(() {
+    ToastUtils.debugOnShowError = null;
+    agent.coordinator.dispose();
+    agent.cloud.dispose();
+    agent.local.dispose();
+  });
+
+  testWidgets('no button without the read_aloud flag', (tester) async {
+    await pump(tester, declared: const {});
+    expect(button, findsNothing);
+  });
+
+  testWidgets('speaker, loading, pause, resume and the speaker again', (tester) async {
+    await pump(tester, answers: ['Only one.']);
+    expect(tooltip(tester), 'Read aloud');
+
+    await tap(tester);
+    expect(tooltip(tester), 'Preparing the voice');
+    expect(find.descendant(of: button, matching: find.byType(AppProgressIndicator)), findsOneWidget);
+    expect(agent.speaks.single, {'request_id': isNotEmpty, 'text': 'Only one.', 'voice': 'male'});
+
+    agent.audio(0);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+
+    await tap(tester);
+    expect(tooltip(tester), 'Resume reading');
+    expect(player.silent, isTrue);
+
+    await tap(tester);
+    agent.sentence(1);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+
+    await tester.pump(const Duration(milliseconds: 999));
+    expect(tooltip(tester), 'Pause reading');
+    await tester.pump(const Duration(milliseconds: 1));
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+    expect(highlighted(tester), isEmpty);
+  });
+
+  testWidgets('sentences sound in order, asked one ahead, and the highlight follows without a rebuild', (
+    tester,
+  ) async {
+    await pump(tester);
+    final parsed = probe.parseCalls;
+    final built = probe.buildCalls;
+    await tap(tester);
+    expect(agent.asked, ['First one.']);
+
+    agent.sentence(0);
+    await settle(tester);
+    expect(agent.asked, ['First one.', 'Second one.']);
+    expect(highlighted(tester), ['First one.']);
+
+    // The next sentence arrives early: it waits and nothing further is asked.
+    agent.sentence(1);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(player.played, [1]);
+    expect(agent.asked, hasLength(2));
+
+    await tester.pump(const Duration(milliseconds: 500));
+    await settle(tester);
+    expect(player.played, [1, 2]);
+    expect(agent.asked, ['First one.', 'Second one.', 'Third one.']);
+    expect(highlighted(tester), ['Second one.']);
+
+    // The last sentence is late: loading until its sound arrives.
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(tooltip(tester), 'Preparing the voice');
+    agent.sentence(2);
+    await settle(tester);
+    expect(highlighted(tester), ['Third one.']);
+    expect((probe.parseCalls, probe.buildCalls), (parsed, built));
+
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('pause cancels what was not played and resume repeats the sentence', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.sentence(0);
+    await tester.pump(const Duration(seconds: 1));
+    agent.audio(1);
+    await settle(tester);
+    expect(agent.asked.last, 'Third one.');
+
+    await tap(tester);
+    expect(agent.cancelled, [agent.speaks[1]['request_id'], agent.speaks[2]['request_id']]);
+    expect(highlighted(tester), ['Second one.']);
+    agent.audio(1, seq: 1);
+    await tester.pump(const Duration(seconds: 5));
+    expect(player.played, [1, 2], reason: 'late sound of a cancelled request is dropped');
+
+    await tap(tester);
+    expect(agent.asked, ['First one.', 'Second one.', 'Third one.', 'Second one.']);
+  });
+
+  testWidgets('a second answer stops the first', (tester) async {
+    await pump(tester, answers: ['Answer a.', 'Answer b.']);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+
+    await tap(tester, 1);
+    expect(agent.cancelled, [agent.speaks[0]['request_id']]);
+    expect(player.silent, isTrue);
+    expect([tooltip(tester), tooltip(tester, 1)], ['Read aloud', 'Preparing the voice']);
+    agent.audio(1);
+    await settle(tester);
+    expect((highlighted(tester), highlighted(tester, 1)), (<String>[], ['Answer b.']));
+  });
+
+  testWidgets('each error code shows its message and the speaker comes back', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester);
+    for (final (index, code) in ['not_installed', 'unsupported_language', 'failed'].indexed) {
+      await tap(tester);
+      agent.error(index, code);
+      await settle(tester);
+      await settle(tester);
+      expect(tooltip(tester), 'Read aloud');
+    }
+    expect(shown, [
+      'The voice is not installed on this device.',
+      'The voice cannot read this language.',
+      'Reading aloud failed.',
+    ]);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('another conversation, a disconnect and leaving each stop the reading', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    await pump(tester, sessionId: 's2');
+    await settle(tester);
+    expect((tooltip(tester), player.silent), ('Read aloud', true));
+    expect(agent.cancelled, hasLength(2));
+
+    await tap(tester);
+    agent.audio(2);
+    await settle(tester);
+    agent.cloud.setConnected(false);
+    await settle(tester);
+    await settle(tester);
+    expect((tooltip(tester), player.silent), ('Read aloud', true));
+
+    agent.cloud.setConnected(true);
+    await settle(tester);
+    await tap(tester);
+    agent.audio(4);
+    await settle(tester);
+    expect(player.silent, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    expect(player.silent, isTrue);
+  });
+
+  testWidgets('the highlight finds sentences across lists, code, links, tables and repeats', (tester) async {
+    const markdown =
+        '# Title\n\n'
+        '1. ok\n2. no\n3. ok\n\n'
+        '```dart\nprint(ok);\n```\n\n'
+        'Run `ok` and **bo**ld [link text](https://example.com). Then ok.\n\n'
+        'Line <b>tag</b> here.\n\n'
+        '| Name | Size |\n|---|---|\n| ok | 1 |\n\n'
+        'Last ok.';
+    await pump(tester, answers: [markdown]);
+    await tap(tester);
+    final seen = <String>[];
+    for (var request = 0; request < agent.speaks.length; request++) {
+      agent.sentence(request);
+      await settle(tester);
+      seen.add(highlighted(tester).join('|'));
+      await tester.pump(const Duration(milliseconds: 1400));
+      await settle(tester);
+    }
+    expect(seen, [
+      'Title',
+      'ok',
+      'no',
+      'ok',
+      contains('link text.'),
+      'Then ok.',
+      'Line <b>tag</b> here.',
+      'Name|Size',
+      'Last ok.',
+    ]);
+  });
+
+  testWidgets('a restored tile highlights the sentence that is being read', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    await pump(tester, answers: const []);
+    await pump(tester);
+    expect(highlighted(tester), ['First one.']);
+  });
+}
