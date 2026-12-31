@@ -155,7 +155,12 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
                         child: AppProgressIndicator(strokeWidth: 2),
                       ),
                       const SizedBox(width: 10),
-                      Text(l10n.providerSetupWaitingForAuthorization),
+                      Flexible(
+                        child: Text(
+                          l10n.providerSetupWaitingForAuthorization,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     ],
                   )
                 else if (pollStatus == AuthPollStatus.expired)

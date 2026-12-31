@@ -19,7 +19,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   ProviderSetupCubit({
     required ProviderSetupClient client,
     this.agent,
-    this.showReadyState = true,
     this.addFlow = false,
   }) : _client = client,
        super(const ProviderSetupState()) {
@@ -34,7 +33,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     _snapshot = ProviderSetupSnapshotCoordinator(
       client: _client,
       agent: agent,
-      showReadyState: showReadyState,
       readState: () => state,
       emit: emit,
       stopPolling: _stopPolling,
@@ -52,7 +50,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   final ProviderSetupClient _client;
   final DeviceConfig? agent;
-  final bool showReadyState;
 
   /// Plan 746c: the three-step Add provider flow owns a provisional instance
   /// only until Done; failures, expiry and dismissal leave nothing behind.
@@ -72,9 +69,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   }
 
   void clearVerificationError() {
-    if (state.error != null ||
-        state.verificationFailure != null ||
-        state.modelDiscoveryError != null) {
+    if (state.error != null || state.verificationFailure != null || state.modelDiscoveryError != null) {
       emit(
         state.copyWith(
           error: null,
@@ -128,7 +123,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         instances: snapshot.instances,
         readiness: snapshot.readiness,
         forcePicker: forcePicker,
-        showReadyState: showReadyState,
       );
       _snapshot.emitSnapshot(
         templates: snapshot.templates,
@@ -256,9 +250,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       // The add flow never sets the default at create; only Use, or Done on a
       // slot empty on this device at that moment, may assign it (746c repair).
       final shouldMakeDefault =
-          !addFlow &&
-          (makeDefault ??
-              (!wasEditingExisting && !isResumingProvisional && state.instances.isEmpty));
+          !addFlow && (makeDefault ?? (!wasEditingExisting && !isResumingProvisional && state.instances.isEmpty));
       final createdNew = selected == null;
       ProviderInstanceDto instance;
       if (selected != null) {
@@ -374,13 +366,15 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           if (cleanupProvisionalOnFailure && state.error != null && _attempts.isCurrentFor(token)) {
             final removed = await _removeProvisionalAttempt(instance.id, token: token);
             if (!isClosed && removed && _attempts.isCurrentFor(token)) {
-              emit(state.copyWith(
-                selectedInstance: null,
-                provisionalInstanceId: null,
-                provisionalDeleteFailed: false,
-                operation: null,
-                loadingMessage: null,
-              ));
+              emit(
+                state.copyWith(
+                  selectedInstance: null,
+                  provisionalInstanceId: null,
+                  provisionalDeleteFailed: false,
+                  operation: null,
+                  loadingMessage: null,
+                ),
+              );
             }
           }
         }
@@ -449,12 +443,14 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       _attempts.noteDeleteFailed(instanceId);
       if (!isClosed) {
         final current = _attempts.isCurrentFor(token);
-        emit(state.copyWith(
-          provisionalDeleteFailed: true,
-          operation: current ? null : state.operation,
-          loadingMessage: current ? null : state.loadingMessage,
-          error: current ? 'Could not delete the incomplete provider.' : state.error,
-        ));
+        emit(
+          state.copyWith(
+            provisionalDeleteFailed: true,
+            operation: current ? null : state.operation,
+            loadingMessage: current ? null : state.loadingMessage,
+            error: current ? 'Could not delete the incomplete provider.' : state.error,
+          ),
+        );
       }
       return false;
     }
@@ -609,7 +605,6 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     if (!_attempts.isCurrentFor(token)) return;
     emit(
       state.copyWith(
-        instanceTests: {...state.instanceTests, instanceId: result},
         verificationFailure: result.success ? null : result.failure,
       ),
     );
@@ -627,8 +622,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   // ── OAuth Login Actions ────────────────────────────────────────────────
 
-  Future<void> reconnectInstance(ProviderInstanceDto instance) =>
-      _instanceOps.reconnect(instance);
+  Future<void> reconnectInstance(ProviderInstanceDto instance) => _instanceOps.reconnect(instance);
 
   Future<void> startOAuthAuth({
     required String templateId,
@@ -851,15 +845,12 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   Future<void> refreshModels() => _modelSelection.refresh(token: _attempts.capture());
 
-  Future<void> changeSelectedInstanceModel() =>
-      _modelSelection.change(token: _attempts.capture());
+  Future<void> changeSelectedInstanceModel() => _modelSelection.change(token: _attempts.capture());
 
-  Future<bool> confirmModel({bool finishSetup = true}) async {
-    final saved = await _modelSelection.confirm(token: _attempts.capture());
-    if (saved && finishSetup) {
-      await _snapshot.finishSetup();
-    }
-    return saved;
+  /// Saves the selected model on the instance. Finishing (leaving the
+  /// steps) is the host's call, never the confirm's (1283).
+  Future<bool> confirmModel() async {
+    return _modelSelection.confirm(token: _attempts.capture());
   }
 
   @override
@@ -868,6 +859,5 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     return super.close();
   }
 
-  String _friendlyError(Object error, String fallback) =>
-      friendlySetupError(error, fallback);
+  String _friendlyError(Object error, String fallback) => friendlySetupError(error, fallback);
 }

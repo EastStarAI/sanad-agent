@@ -253,7 +253,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
       _useError = null;
     });
     widget.cubit.selectModel(name);
-    final saved = await widget.cubit.confirmModel(finishSetup: false);
+    final saved = await widget.cubit.confirmModel();
     if (!mounted) return;
     if (saved) {
       widget.onManualModelSaved();

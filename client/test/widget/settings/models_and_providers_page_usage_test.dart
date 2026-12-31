@@ -772,10 +772,9 @@ void main() {
     await _settle(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('provider_manage_setup_dialog')), findsNothing);
-    // The setup dialog's usage-section header rows overflow at phone
-    // width under the square test font (pre-existing section layout, not
-    // this path); drain those rendering exceptions now the dialog is gone.
-    while (tester.takeException() != null) {}
+    // 1283: zero unexpected errors — the relink dialog renders clean at
+    // phone width; nothing may be drained silently here.
+    expect(tester.takeException(), isNull);
     expect(
       find.descendant(
         of: find.byType(ProviderManagePage),

@@ -57,8 +57,11 @@ class AddProviderFlow extends StatefulWidget {
   /// closing there would lead nowhere).
   final bool hidePickClose;
 
-  /// Replaces the header close on every shown header (the gate's skip).
-  final VoidCallback? onHeaderClose;
+  /// Replaces the header close on every shown header. The flow first
+  /// waits for any pending commit to settle, then calls this with whether
+  /// the attempt committed (the gate routes committed chat through
+  /// readiness and everything else through its skip).
+  final Future<void> Function(bool committed)? onHeaderClose;
 
   /// Reports pick-step transitions so a host can swap its own header.
   final ValueChanged<bool>? onPickStepChanged;
@@ -199,6 +202,21 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
   }
 
+  Future<void> _headerClose() async {
+    final handler = widget.onHeaderClose;
+    if (handler == null) {
+      await _close();
+      return;
+    }
+    if (_closing) return;
+    _closing = true;
+    final commit = _commitInFlight;
+    if (commit != null) await commit;
+    _closing = false;
+    if (!mounted) return;
+    await handler(_completed || _usedChat || _usedTranscription);
+  }
+
   void _leave() {
     if (!mounted) return;
     final onClose = widget.onClose;
@@ -236,7 +254,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     if (instance == null) return false;
     final selected = state.selectedModel?.trim();
     if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
-      final saved = await cubit.confirmModel(finishSetup: false);
+      final saved = await cubit.confirmModel();
       if (!saved) return false;
     }
     final ok = await cubit.assignChatDefault(instance.id);
@@ -319,7 +337,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     }
     final selected = state.selectedModel?.trim();
     if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
-      final saved = await cubit.confirmModel(finishSetup: false);
+      final saved = await cubit.confirmModel();
       if (!saved) return;
     }
     if (!_usedChat) {
@@ -407,7 +425,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
                     title: headerTitle,
                     success: inModelStep,
                     onBack: template == null || inModelStep ? null : _backToPick,
-                    onClose: widget.onHeaderClose ?? () => unawaited(_close()),
+                    onClose: () => unawaited(_headerClose()),
                     showClose: !(template == null && widget.hidePickClose),
                   ),
                   const SizedBox(height: 10),
@@ -552,13 +570,32 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 }
 
-/// Task 1282 first-start completion: the authoritative readiness answer
-/// plus, when the Agent declares abilities, a ready chat connection.
-/// An older Agent declares none and its `runtime_ready` verdict stands, so
-/// first start can never dead-end on an Agent that predates abilities; a
-/// transcription-only connection never satisfies it. A failed instance
-/// list falls back to that same verdict rather than trapping the user.
-Future<ProviderReadinessDto?> firstStartChatReadiness(
+/// Task 1282 first-start completion, three answers (1283 review): ready,
+/// authoritatively not ready, or no answer at all. Only the middle one may
+/// restart the steps; no answer keeps the finished step so a brief
+/// disconnect after saving can never strand a new user on the picker.
+enum FirstStartChatOutcome { ready, notReady, noAnswer }
+
+class FirstStartChatVerdict {
+  const FirstStartChatVerdict(this.outcome, [this.readiness]);
+  const FirstStartChatVerdict.ready(this.readiness) : outcome = FirstStartChatOutcome.ready;
+  const FirstStartChatVerdict.notReady() : outcome = FirstStartChatOutcome.notReady, readiness = null;
+  const FirstStartChatVerdict.noAnswer() : outcome = FirstStartChatOutcome.noAnswer, readiness = null;
+
+  final FirstStartChatOutcome outcome;
+
+  /// The authoritative readiness answer; present only when ready.
+  final ProviderReadinessDto? readiness;
+}
+
+/// The authoritative readiness answer plus, when the Agent declares
+/// abilities, a ready chat connection. An older Agent declares none and
+/// its `runtime_ready` verdict stands, so first start can never dead-end
+/// on an Agent that predates abilities; a transcription-only connection
+/// never satisfies it. A failed instance list falls back to that same
+/// verdict rather than trapping the user. A failed readiness request is
+/// `noAnswer`, never conflated with an authoritative not-ready.
+Future<FirstStartChatVerdict> firstStartChatReadiness(
   ProviderSetupClient client, {
   DeviceConfig? agent,
 }) async {
@@ -566,22 +603,59 @@ Future<ProviderReadinessDto?> firstStartChatReadiness(
   try {
     readiness = await client.runtimeCheck(agent: agent);
   } catch (_) {
-    return null;
+    return const FirstStartChatVerdict.noAnswer();
   }
-  if (!readiness.runtimeReady) return null;
+  if (!readiness.runtimeReady) return const FirstStartChatVerdict.notReady();
   final List<ProviderInstanceDto> instances;
   try {
     instances = await client.listInstances(agent: agent);
   } catch (_) {
-    return readiness;
+    return FirstStartChatVerdict.ready(readiness);
   }
   if (!instances.any((instance) => instance.supportsAbilities)) {
-    return readiness;
+    return FirstStartChatVerdict.ready(readiness);
   }
   final chatReady = instances.any(
     (instance) => instance.status == 'ready' && instance.chatEnabled,
   );
-  return chatReady ? readiness : null;
+  return chatReady ? FirstStartChatVerdict.ready(readiness) : const FirstStartChatVerdict.notReady();
+}
+
+/// The single owner of first-start completion for both hosts (desktop
+/// onboarding, phone gate): one verification in flight at a time, and a
+/// finished step that got no answer stays pending until the reconnect or
+/// the step's own Done button asks again — never a second connection.
+class FirstStartCompletionOwner {
+  FirstStartCompletionOwner({required this.client, this.agent});
+
+  final ProviderSetupClient client;
+  final DeviceConfig? agent;
+  bool _verifying = false;
+  bool _awaitingAnswer = false;
+
+  bool get hasUnansweredStep => _awaitingAnswer;
+
+  Future<FirstStartChatVerdict> verify() async {
+    if (_verifying) {
+      _awaitingAnswer = true;
+      return const FirstStartChatVerdict.noAnswer();
+    }
+    _verifying = true;
+    try {
+      final verdict = await firstStartChatReadiness(client, agent: agent);
+      _awaitingAnswer = verdict.outcome == FirstStartChatOutcome.noAnswer;
+      return verdict;
+    } finally {
+      _verifying = false;
+    }
+  }
+
+  /// After a reconnect: re-ask only when a finished step is still waiting
+  /// for an answer; otherwise there is nothing to do.
+  Future<FirstStartChatVerdict?> retryIfAwaitingAnswer() async {
+    if (!_awaitingAnswer || _verifying) return null;
+    return verify();
+  }
 }
 
 /// Opens the three-step Add provider surface: a phone bottom sheet or a small

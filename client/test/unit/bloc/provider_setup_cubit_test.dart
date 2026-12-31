@@ -477,7 +477,7 @@ void main() {
       },
     );
 
-    test('load without forcePicker and ready runtime reaches ready', () async {
+    test('load without forcePicker and ready runtime opens configured list', () async {
       final fake = _FakeProviderSetupClient(
         providers: [_apiKeyProvider(configured: true)],
         instances: [
@@ -497,7 +497,8 @@ void main() {
       );
       final cubit = ProviderSetupCubit(client: fake);
       await cubit.load(forcePicker: false);
-      expect(cubit.state.status, ProviderSetupStatus.ready);
+      expect(cubit.state.status, ProviderSetupStatus.instancesList);
+      expect(cubit.state.readiness?.runtimeReady, isTrue);
       await cubit.close();
     });
 
@@ -727,7 +728,7 @@ void main() {
     );
 
     test(
-      'confirmModel sets default and reaches ready when runtime ready',
+      'confirmModel saves the chosen model and stays on model selection',
       () async {
         final fake = _FakeProviderSetupClient(
           providers: [_apiKeyProvider(configured: true)],
@@ -767,13 +768,14 @@ void main() {
         );
         cubit.selectModel('gpt-4o');
         await cubit.confirmModel();
-        expect(cubit.state.status, ProviderSetupStatus.ready);
+        expect(cubit.state.status, ProviderSetupStatus.modelSelection);
+        expect(cubit.state.selectedInstance?.defaultModel, 'gpt-4o');
         await cubit.close();
       },
     );
 
     test(
-      'confirmModel refreshes configured providers list when ready screen is disabled',
+      'confirmModel saves without finishing; hosts own leaving',
       () async {
         final fake = _FakeProviderSetupClient(
           providers: [_apiKeyProvider(configured: true)],
@@ -787,7 +789,7 @@ void main() {
           ),
           runtimeReady: true,
         );
-        final cubit = ProviderSetupCubit(client: fake, showReadyState: false);
+        final cubit = ProviderSetupCubit(client: fake);
         await cubit.load(forcePicker: true);
         cubit.selectTemplate(
           const ProviderTemplateDto(
@@ -814,9 +816,9 @@ void main() {
         cubit.selectModel('gpt-4o');
         await cubit.confirmModel();
 
-        expect(cubit.state.status, ProviderSetupStatus.instancesList);
-        expect(cubit.state.instances, hasLength(1));
-        expect(cubit.state.instances.single.displayName, 'OpenAI Work');
+        expect(cubit.state.status, ProviderSetupStatus.modelSelection);
+        expect(cubit.state.selectedInstance?.defaultModel, 'gpt-4o');
+        expect(cubit.state.selectedInstance?.displayName, 'OpenAI Work');
         await cubit.close();
       },
     );
@@ -1054,7 +1056,8 @@ void main() {
       );
       cubit.selectModel('llama3.1');
       await cubit.confirmModel();
-      expect(cubit.state.status, ProviderSetupStatus.ready);
+      expect(cubit.state.status, ProviderSetupStatus.modelSelection);
+      expect(cubit.state.selectedInstance?.defaultModel, 'llama3.1');
       expect(
         fake.createInstanceCalls.single['protocol'],
         equals('anthropic_compatible'),
@@ -1311,7 +1314,7 @@ void main() {
         });
         expect(fake.testConnectionCalls, ['inst-openai']);
         expect(cubit.state.status, ProviderSetupStatus.instancesList);
-          await cubit.close();
+        await cubit.close();
       },
     );
 
@@ -1587,20 +1590,21 @@ void main() {
       await cubit.close();
     });
 
-    test('a new instance cannot reach model selection with a rejected key',
-        () async {
-      final fake = _FakeProviderSetupClient(
-        providers: [_apiKeyProvider(id: 'opencode-go')],
-      )..testConnectionResult = const {
-          'success': false,
-          'models_count': 0,
-          'failure': {
-            'kind': 'invalid_credential',
-            'status_code': 401,
-            'message': 'Invalid credential (HTTP 401)',
-            'endpoint': 'https://opencode.ai/zen/go/v1/models',
-          },
-        };
+    test('a new instance cannot reach model selection with a rejected key', () async {
+      final fake =
+          _FakeProviderSetupClient(
+              providers: [_apiKeyProvider(id: 'opencode-go')],
+            )
+            ..testConnectionResult = const {
+              'success': false,
+              'models_count': 0,
+              'failure': {
+                'kind': 'invalid_credential',
+                'status_code': 401,
+                'message': 'Invalid credential (HTTP 401)',
+                'endpoint': 'https://opencode.ai/zen/go/v1/models',
+              },
+            };
       final cubit = ProviderSetupCubit(client: fake);
       await cubit.load(forcePicker: true);
       final template = cubit.state.templates.firstWhere(
@@ -1625,23 +1629,24 @@ void main() {
       await cubit.close();
     });
 
-    test('a non-definitive discovery failure still advances to model selection',
-        () async {
+    test('a non-definitive discovery failure still advances to model selection', () async {
       // A rate limit or a provider outage says nothing about the credential, so
       // the setup gate must not reject a possibly valid key (issue 339 review).
-      final fake = _FakeProviderSetupClient(
-        providers: [_apiKeyProvider(id: 'opencode-go')],
-      )..testConnectionResult = const {
-          'success': false,
-          'models_count': 0,
-          'probe_state': 'not_run',
-          'failure': {
-            'kind': 'rate_limited',
-            'status_code': 429,
-            'message': 'Rate limited (HTTP 429)',
-            'definitive': false,
-          },
-        };
+      final fake =
+          _FakeProviderSetupClient(
+              providers: [_apiKeyProvider(id: 'opencode-go')],
+            )
+            ..testConnectionResult = const {
+              'success': false,
+              'models_count': 0,
+              'probe_state': 'not_run',
+              'failure': {
+                'kind': 'rate_limited',
+                'status_code': 429,
+                'message': 'Rate limited (HTTP 429)',
+                'definitive': false,
+              },
+            };
       final cubit = ProviderSetupCubit(client: fake);
       await cubit.load(forcePicker: true);
       final template = cubit.state.templates.firstWhere(
@@ -1658,26 +1663,29 @@ void main() {
 
       expect(cubit.state.status, ProviderSetupStatus.modelSelection);
       expect(cubit.state.verificationFailure, isNotNull);
-      expect(cubit.state.instanceTests.values.single.failure!.definitive, isFalse);
+      expect(cubit.state.verificationFailure!.definitive, isFalse);
+      expect(cubit.state.verificationFailure!.kind, 'rate_limited');
       expect(fake.testConnectionProbeFlags, [false]);
       await cubit.close();
     });
 
     test('a probe 401 from the setup gate blocks with needs-auth copy', () async {
-      final fake = _FakeProviderSetupClient(
-        providers: [_apiKeyProvider(id: 'opencode-go')],
-      )..testConnectionResult = const {
-          'success': false,
-          'models_count': 0,
-          'probe_state': 'failed',
-          'failure': {
-            'kind': 'invalid_credential',
-            'status_code': 401,
-            'message': 'Invalid credential (HTTP 401)',
-            'endpoint': 'https://opencode.ai/zen/go/v1/chat/completions',
-            'definitive': true,
-          },
-        };
+      final fake =
+          _FakeProviderSetupClient(
+              providers: [_apiKeyProvider(id: 'opencode-go')],
+            )
+            ..testConnectionResult = const {
+              'success': false,
+              'models_count': 0,
+              'probe_state': 'failed',
+              'failure': {
+                'kind': 'invalid_credential',
+                'status_code': 401,
+                'message': 'Invalid credential (HTTP 401)',
+                'endpoint': 'https://opencode.ai/zen/go/v1/chat/completions',
+                'definitive': true,
+              },
+            };
       final cubit = ProviderSetupCubit(client: fake);
       await cubit.load(forcePicker: true);
       final template = cubit.state.templates.firstWhere(

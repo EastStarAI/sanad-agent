@@ -446,67 +446,86 @@ Future<ChatReplacementChoice?> showChatReplacementDialog(
 
 /// Task 1282 relink: the device-code (or loopback) view inside a dialog
 /// over this same connection. Approval closes it at once — the instance
-/// keeps its id, its order and its default; no model step runs. Closing
-/// by hand cancels the running sign-in first.
+/// keeps its id, its order and its default; no model step runs.
+///
+/// 1283: every other way out — the view's buttons, the X, an outside tap
+/// (the barrier does not dismiss) and system Back — cancels exactly this
+/// sign-in session once and waits for the answer before the route pops,
+/// so the caller can close the cubit only after cancellation landed. A
+/// finished relink is never cancelled.
 Future<void> showProviderRelinkDialog(BuildContext context, ProviderSetupCubit cubit) {
   return showDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (dialogContext) {
       final l10n = AppLocalizations.of(dialogContext)!;
+      var closing = false;
       void pop() {
         if (Navigator.of(dialogContext).canPop()) {
           Navigator.pop(dialogContext);
         }
       }
 
-      void close() {
-        unawaited(cubit.cancelAuth());
-        pop();
+      Future<void> close() async {
+        if (closing) return;
+        closing = true;
+        if (cubit.state.authPollStatus != AuthPollStatus.approved) {
+          await cubit.cancelAuth();
+        }
+        if (dialogContext.mounted) pop();
       }
 
-      return Dialog(
-        key: const Key('provider_manage_setup_dialog'),
-        // 1282 review: the theme dialog surface is translucent; this window
-        // rides over the manage page and must be opaque like other windows.
-        backgroundColor: Theme.of(dialogContext).colorScheme.surfaceContainerHigh,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: BlocProvider<ProviderSetupCubit>.value(
-              value: cubit,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: IconButton(
-                      key: const Key('provider_manage_setup_close'),
-                      tooltip: l10n.close,
-                      icon: const Icon(Icons.close),
-                      onPressed: close,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: BlocListener<ProviderSetupCubit, ProviderSetupState>(
-                      bloc: cubit,
-                      listenWhen: (previous, next) =>
-                          previous.authPollStatus != AuthPollStatus.approved &&
-                          next.authPollStatus == AuthPollStatus.approved,
-                      listener: (_, _) => pop(),
-                      child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
-                        bloc: cubit,
-                        builder: (context, state) {
-                          if (state.status == ProviderSetupStatus.loopback) {
-                            return LoopbackAuthView(onClose: close);
-                          }
-                          return DeviceCodeAuthView(onClose: close);
-                        },
+      void closePressed() => unawaited(close());
+
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) closePressed();
+        },
+        child: Dialog(
+          key: const Key('provider_manage_setup_dialog'),
+          // 1282 review: the theme dialog surface is translucent; this window
+          // rides over the manage page and must be opaque like other windows.
+          backgroundColor: Theme.of(dialogContext).colorScheme.surfaceContainerHigh,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: BlocProvider<ProviderSetupCubit>.value(
+                value: cubit,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: IconButton(
+                        key: const Key('provider_manage_setup_close'),
+                        tooltip: l10n.close,
+                        icon: const Icon(Icons.close),
+                        onPressed: closePressed,
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: BlocListener<ProviderSetupCubit, ProviderSetupState>(
+                        bloc: cubit,
+                        listenWhen: (previous, next) =>
+                            previous.authPollStatus != AuthPollStatus.approved &&
+                            next.authPollStatus == AuthPollStatus.approved,
+                        listener: (_, _) => pop(),
+                        child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
+                          bloc: cubit,
+                          builder: (context, state) {
+                            if (state.status == ProviderSetupStatus.loopback) {
+                              return LoopbackAuthView(onClose: closePressed);
+                            }
+                            return DeviceCodeAuthView(onClose: closePressed);
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -552,7 +571,7 @@ Future<void> showProviderModelDialog(
                     if (selected != null &&
                         selected.isNotEmpty &&
                         current.defaultModel?.trim() != selected &&
-                        !await cubit.confirmModel(finishSetup: false)) {
+                        !await cubit.confirmModel()) {
                       return false;
                     }
                     return cubit.assignChatDefault(current.id);
@@ -605,9 +624,7 @@ Future<void> showProviderModelDialog(
                                       if (selected != null &&
                                           selected.isNotEmpty &&
                                           instance.defaultModel?.trim() != selected &&
-                                          !await cubit.confirmModel(
-                                            finishSetup: false,
-                                          )) {
+                                          !await cubit.confirmModel()) {
                                         return;
                                       }
                                     }

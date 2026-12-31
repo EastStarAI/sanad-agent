@@ -40,8 +40,8 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
   bool _checkingProvider = false;
   String? _error;
   ProviderSetupCubit? _providerCubit;
+  FirstStartCompletionOwner? _completer;
   int _providerFlowGeneration = 0;
-  bool _verifyingChat = false;
   late final String _targetVersion; // The pinned release version tag
 
   @override
@@ -81,21 +81,35 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
 
   /// The steps leave only through here: Done, Use-then-close and plain
   /// close all land alike, and home opens only once a chat provider is
-  /// ready. Anything else restarts the steps at the pick step — closing
-  /// them can neither enter the app without a provider nor dead-end.
+  /// ready. An authoritative not-ready restarts the steps at the pick
+  /// step — closing them can neither enter the app without a provider
+  /// nor dead-end. No answer (1283) keeps the finished step instead: the
+  /// reconnect or its Done button asks again, never a second connection.
   Future<void> _onProviderStepsClosed() async {
-    if (_verifyingChat || !mounted) return;
-    _verifyingChat = true;
-    final ready = await firstStartChatReadiness(
-      getIt<ProviderSetupClient>(),
-    );
-    _verifyingChat = false;
+    final completer = _completer;
+    if (completer == null || !mounted) return;
+    _applyVerdict(await completer.verify());
+  }
+
+  Future<void> _retryPendingAnswer() async {
+    final verdict = await _completer?.retryIfAwaitingAnswer();
+    if (verdict != null) _applyVerdict(verdict);
+  }
+
+  void _applyVerdict(FirstStartChatVerdict verdict) {
     if (!mounted) return;
-    if (ready != null && _isTopRoute()) {
-      context.go(AppRoutes.home);
-      return;
+    switch (verdict.outcome) {
+      case FirstStartChatOutcome.ready:
+        if (_isTopRoute()) {
+          context.go(AppRoutes.home);
+          return;
+        }
+        setState(() => _providerFlowGeneration++);
+      case FirstStartChatOutcome.notReady:
+        setState(() => _providerFlowGeneration++);
+      case FirstStartChatOutcome.noAnswer:
+        break;
     }
-    setState(() => _providerFlowGeneration++);
   }
 
   String _providerDeviceName(BuildContext context) {
@@ -131,8 +145,10 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
       } else {
         _providerCubit ??= ProviderSetupCubit(
           client: getIt<ProviderSetupClient>(),
-          showReadyState: false,
           addFlow: true,
+        );
+        _completer ??= FirstStartCompletionOwner(
+          client: getIt<ProviderSetupClient>(),
         );
         setState(() => _showProviderSetup = true);
       }
@@ -164,8 +180,15 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
       ),
       BlocListener<GatewayConnectionCubit, GatewayConnectionStatus>(
         listener: (context, status) {
-          if (status.isDesktop && status.localGateway == LocalGatewayStatus.connected && !_showProviderSetup) {
+          if (!status.isDesktop || status.localGateway != LocalGatewayStatus.connected) {
+            return;
+          }
+          if (!_showProviderSetup) {
             unawaited(_checkProviderReadiness());
+          } else {
+            // A finished step waiting for a readiness answer asks again
+            // now that the connection is back (1283).
+            unawaited(_retryPendingAnswer());
           }
         },
       ),

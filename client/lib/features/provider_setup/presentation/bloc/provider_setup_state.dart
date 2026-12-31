@@ -3,7 +3,6 @@ import 'package:sanad_client/features/provider_setup/data/models/auth_session_dt
 import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_discovery_error_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/models/provider_instance_test_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 
@@ -56,9 +55,6 @@ class ProviderSetupState extends Equatable {
   final bool polling;
   final ProviderSetupOperation? operation;
 
-  /// Latest connection-test outcome per instance id, rendered locally.
-  final Map<String, ProviderInstanceTestResultDto> instanceTests;
-
   /// Typed, sanitized cause of a failed setup verification. Kept beside
   /// [error] because only a typed value can be localized with its cause.
   final ProviderDiscoveryErrorDto? verificationFailure;
@@ -88,7 +84,6 @@ class ProviderSetupState extends Equatable {
     this.loadingMessage,
     this.polling = false,
     this.operation,
-    this.instanceTests = const {},
     this.verificationFailure,
     this.provisionalDeleteFailed = false,
     this.verificationLaunchAttempted = false,
@@ -97,8 +92,6 @@ class ProviderSetupState extends Equatable {
   });
 
   bool get isLoading => status == ProviderSetupStatus.loading;
-
-  bool get isReady => status == ProviderSetupStatus.ready;
 
   ProviderSetupState copyWith({
     ProviderSetupStatus? status,
@@ -121,7 +114,6 @@ class ProviderSetupState extends Equatable {
     Object? loadingMessage = _unset,
     bool? polling,
     Object? operation = _unset,
-    Map<String, ProviderInstanceTestResultDto>? instanceTests,
     Object? verificationFailure = _unset,
     bool? provisionalDeleteFailed,
     bool? verificationLaunchAttempted,
@@ -151,14 +143,15 @@ class ProviderSetupState extends Equatable {
       loadingMessage: loadingMessage == _unset ? this.loadingMessage : loadingMessage as String?,
       polling: polling ?? this.polling,
       operation: operation == _unset ? this.operation : operation as ProviderSetupOperation?,
-      instanceTests: instanceTests ?? this.instanceTests,
       verificationFailure: verificationFailure == _unset
           ? this.verificationFailure
           : verificationFailure as ProviderDiscoveryErrorDto?,
       provisionalDeleteFailed: provisionalDeleteFailed ?? this.provisionalDeleteFailed,
       verificationLaunchAttempted: verificationLaunchAttempted ?? this.verificationLaunchAttempted,
       verificationPageOpened: verificationPageOpened ?? this.verificationPageOpened,
-      verificationLaunchError: verificationLaunchError == _unset ? this.verificationLaunchError : verificationLaunchError as String?,
+      verificationLaunchError: verificationLaunchError == _unset
+          ? this.verificationLaunchError
+          : verificationLaunchError as String?,
     );
   }
 
@@ -184,7 +177,6 @@ class ProviderSetupState extends Equatable {
     loadingMessage,
     polling,
     operation,
-    instanceTests,
     verificationFailure,
     provisionalDeleteFailed,
     verificationLaunchAttempted,

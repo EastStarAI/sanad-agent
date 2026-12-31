@@ -7,8 +7,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 /// Copy reported when a credential was stored but its connection could not be
 /// proven. The typed cause travels beside it in
 /// `ProviderSetupState.verificationFailure` and is what the user actually reads.
-const String unverifiedApiKeyMessage =
-    'The API key was saved, but its connection could not be verified.';
+const String unverifiedApiKeyMessage = 'The API key was saved, but its connection could not be verified.';
 
 /// Flattens a transport/setup failure into a bounded setup message.
 ///
@@ -29,18 +28,14 @@ String friendlySetupError(Object error, String fallback) {
 
 /// Landing step for a fresh provider snapshot.
 ///
-/// A picker is forced when nothing is configured yet; otherwise readiness decides
-/// between the terminal ready screen (only when the host shows it) and the
-/// configured list.
+/// A picker is forced when nothing is configured yet; otherwise the
+/// configured list is the landing step — no host shows a terminal ready
+/// screen anymore (1283).
 ProviderSetupStatus providerSetupStatusFor({
   required List<ProviderInstanceDto> instances,
   required ProviderReadinessDto readiness,
   required bool forcePicker,
-  required bool showReadyState,
 }) {
   if (instances.isEmpty || forcePicker) return ProviderSetupStatus.picker;
-  if (readiness.runtimeReady && showReadyState) {
-    return ProviderSetupStatus.ready;
-  }
   return ProviderSetupStatus.instancesList;
 }

@@ -493,7 +493,6 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final cubit = ProviderSetupCubit(
       client: _client,
       agent: widget.device,
-      showReadyState: false,
     );
     try {
       await cubit.load();
@@ -521,7 +520,6 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final cubit = ProviderSetupCubit(
       client: _client,
       agent: widget.device,
-      showReadyState: false,
     );
     try {
       await cubit.load();
