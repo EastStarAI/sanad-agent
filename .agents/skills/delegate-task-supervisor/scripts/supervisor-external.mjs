@@ -406,13 +406,12 @@ export function createExternalEvents({
     },
 
     /**
-     * Side-effect-free look: true while a new line (any level) already stands in
-     * the source or its queue and no poll has read it yet. A partial trailing
-     * line is not a line until a newline completes it.
+     * Side-effect-free look for input or an entry already held by D49.
+     * A partial trailing line is not a line until a newline completes it.
      */
     hasPending() {
       if (stopped) return false;
-      if (lineQueue.length > 0) return true;
+      if (pending.length > 0 || lineQueue.length > 0) return true;
       if (spec.kind !== 'file') return false;
       let stat;
       try {

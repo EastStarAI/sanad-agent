@@ -27,11 +27,12 @@ lines, and report path, a `!!!` failed card hook, and one closing `now:` line.
 look at the journals: an actionable task event after the cursor is not printed
 yet, and the watch waits until that event's time plus `gatherSec`, then runs the
 one ordinary cycle that prints everything that arrived in between as one batch
-(one `EVENTS` header, one `now:` line, one `after` run). Nothing is read, held,
-or marked while waiting: the cursor, reminders, hooks, and the manifest snapshot
-are touched only by that cycle. The wait ends at once — and the cycle runs with
-`forceExternal` — when any new line stands in an external source, at every D49
-level, so a person's comment joins the same print. It also ends at once, without
+(one `EVENTS` header, one `now:` line, one `after` run). Gathering is best effort:
+a task event appended after the journal look can print in the ordinary cycle
+without opening a window. The wait consumes no events and advances no cursor.
+The wait ends at once — and the cycle runs with `forceExternal` — when a line
+stands in an external source or is already held by D49, so a person's comment
+joins the same print. It also ends at once, without
 `forceExternal`, when a queued health alert is waiting, or when a fresh manifest
 look (read before the journal look) finds no task running, queued, or held in
 any watched run (an unreadable manifest keeps waiting). A trigger other than a
