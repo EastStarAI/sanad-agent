@@ -59,6 +59,11 @@ enum ImageGenerationFailureKind {
   rateLimited,
   redirectRefused,
   upstreamError,
+  /// The provider documented a refusal of the subject. Only set when the
+  /// provider's own answer carries that documented signal.
+  contentRefused,
+  /// The provider reported the image request as failed or incomplete.
+  providerFailed,
   emptyData,
   malformedImage,
   tooLarge,
