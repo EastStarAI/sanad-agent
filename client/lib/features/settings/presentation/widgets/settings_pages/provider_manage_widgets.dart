@@ -18,6 +18,11 @@ Color manageWarningColor(BuildContext context) =>
         ? const Color(0xFFF0B95A)
         : const Color(0xFFB45309);
 
+Color manageErrorColor(BuildContext context) {
+  final theme = Theme.of(context);
+  return theme.brightness == Brightness.dark ? const Color(0xFFFB7185) : theme.colorScheme.error;
+}
+
 ButtonStyle manageSmallButtonStyle(
   BuildContext context, {
   Color? foreground,
@@ -209,7 +214,7 @@ class ManageConnectionCard extends StatelessWidget {
                   size: 22,
                   color: ready
                       ? manageSuccessColor(context)
-                      : theme.colorScheme.error,
+                      : manageErrorColor(context),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -527,10 +532,8 @@ class ManageActionButtons extends StatelessWidget {
             onPressed: onDelete,
             style: manageFullButtonStyle(
               context,
-              foreground: Theme.of(context).colorScheme.error,
-              side: Theme.of(
-                context,
-              ).colorScheme.error.withValues(alpha: 0.4),
+              foreground: manageErrorColor(context),
+              side: manageErrorColor(context).withValues(alpha: 0.4),
             ),
             icon: const Icon(Icons.delete_outline, size: 18),
             label: Text(l10n.providerSetupDeleteProvider),

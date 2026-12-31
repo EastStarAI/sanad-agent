@@ -1113,6 +1113,8 @@ void main() {
     await tester.tap(find.byKey(const Key('provider_manage_rename_save')));
     await _pump(tester);
     expect(setup.client.renameCalls, ['Renamed Go']);
+    expect(setup.client.addressCalls, isEmpty);
+    expect(setup.client.updateCalls, isEmpty);
     expect(find.text('Renamed Go'), findsOneWidget);
   });
 
@@ -1356,7 +1358,15 @@ void main() {
       find.text(l10n.providerManageAddressEditUnavailable),
       findsOneWidget,
     );
+    await tester.tap(find.byKey(ProviderManageKeys.rename));
+    await _pump(tester);
+    await tester.enterText(find.byKey(ProviderManageKeys.renameField), 'Office');
+    await tester.tap(find.byKey(const Key('provider_manage_rename_save')));
+    await _pump(tester);
+    expect(find.text('Office'), findsOneWidget);
+    expect(result.client.renameCalls, ['Office']);
     expect(result.client.addressCalls, isEmpty);
+    expect(result.client.updateCalls, isEmpty);
   });
 
   testWidgets(
@@ -1459,47 +1469,55 @@ void main() {
     );
   });
 
-  testWidgets('manage page renders in the light theme', (tester) async {
-    tester.view.physicalSize = const Size(402, 1400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    final client = _FakeManageClient(
-      instances: [_instanceJson()],
-      templates: _templates(),
-    );
-    final usage = ProviderUsageCubit(client: client, localDeviceId: _device.id);
-    addTearDown(usage.close);
-    final theme = AppThemes.themeForStyle(
-      AppThemeStyle.light,
-      fontFamily: AppFontFamily.cairo,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        debugShowCheckedModeBanner: false,
-        theme: theme,
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: const [Locale('en'), Locale('ar')],
-        home: ProviderManagePage(
-          device: _device,
-          providerId: 'go',
-          initialName: 'OpenCode Go',
-          setupClient: client,
-          usageCubit: usage,
+  for (final style in [AppThemeStyle.light, AppThemeStyle.dark]) {
+    testWidgets('Manage status and delete colors in ${style.name}', (tester) async {
+      tester.view.physicalSize = const Size(402, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final client = _FakeManageClient(
+        instances: [_instanceJson(status: 'error')],
+        templates: _templates(),
+      );
+      final usage = ProviderUsageCubit(client: client, localDeviceId: _device.id);
+      addTearDown(usage.close);
+      final theme = AppThemes.themeForStyle(
+        style,
+        fontFamily: AppFontFamily.cairo,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: theme,
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          home: ProviderManagePage(
+            device: _device,
+            providerId: 'go',
+            initialName: 'OpenCode Go',
+            setupClient: client,
+            usageCubit: usage,
+          ),
         ),
-      ),
-    );
-    await _pump(tester);
-    expect(find.byKey(ProviderManageKeys.connectionCard), findsOneWidget);
-    final statusIcon = tester.widget<Icon>(
-      find.descendant(
-        of: find.byKey(ProviderManageKeys.connectionCard),
-        matching: find.byIcon(Icons.check_circle_outline),
-      ),
-    );
-    expect(statusIcon.color, const Color(0xFF15803D));
-    expect(tester.takeException(), isNull);
-  });
+      );
+      await _pump(tester);
+      expect(find.byKey(ProviderManageKeys.connectionCard), findsOneWidget);
+      final statusIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(ProviderManageKeys.connectionCard),
+          matching: find.byIcon(Icons.error_outline),
+        ),
+      );
+      final expected = style == AppThemeStyle.dark ? const Color(0xFFFB7185) : theme.colorScheme.error;
+      expect(statusIcon.color, expected);
+      final delete = tester.widget<OutlinedButton>(
+        find.byKey(ProviderManageKeys.deleteButton),
+      );
+      expect(delete.style!.foregroundColor!.resolve({}), expected);
+      expect(delete.style!.side!.resolve({})!.color, expected.withValues(alpha: 0.4));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   // Review captures for the manage page, folded into this widget test so no
   // file exists only to skip. Each capture runs only when
@@ -1520,6 +1538,7 @@ void main() {
         baseUrl: null,
         defaultModel: 'gpt-6.2-sol',
         isDefault: false,
+        chatEnabled: false,
         accountLabel: 'work@example.com',
       ),
     ];
@@ -1533,6 +1552,7 @@ void main() {
         status: 'error',
         isDefault: false,
         chatEnabled: false,
+        allowAutoFailover: false,
         discoveryKind: 'network',
       ),
     ];

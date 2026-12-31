@@ -391,16 +391,17 @@ class _UsageWindowRow extends StatelessWidget {
   }
 
   Color _barColor(BuildContext context, double remaining) {
-    final scheme = Theme.of(context).colorScheme;
-    if (remaining <= 5) return scheme.error;
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    if (remaining <= 5) {
+      return dark ? const Color(0xFFFB7185) : theme.colorScheme.error;
+    }
     if (remaining <= 20) {
       // No theme role carries the approved warning amber; keep it readable
       // on both brightnesses instead of fixing the dark value.
-      return Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFFF0B95A)
-          : const Color(0xFFB45309);
+      return dark ? const Color(0xFFF0B95A) : const Color(0xFFB45309);
     }
-    return scheme.primary;
+    return dark ? const Color(0xFF60A5FA) : theme.colorScheme.primary;
   }
 
   String _resetLabel(BuildContext context, AppLocalizations l10n, DateTime at) {

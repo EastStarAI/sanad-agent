@@ -801,7 +801,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
               key: ProviderManageKeys.saveError,
               style: TextStyle(
                 fontSize: 12.5,
-                color: Theme.of(context).colorScheme.error,
+                color: manageErrorColor(context),
               ),
             ),
           ),
@@ -831,7 +831,7 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
               key: ProviderManageKeys.testError,
               style: TextStyle(
                 fontSize: 12.5,
-                color: Theme.of(context).colorScheme.error,
+                color: manageErrorColor(context),
               ),
             ),
           )
