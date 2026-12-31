@@ -200,14 +200,24 @@ Future<int> superviseSharedTestRunnerWorkload({
     } on Object {
       // The group may already be gone.
     }
+    var leaderExited = false;
     try {
       rawExit = await exitFuture.timeout(sharedTestRunnerIdleStopGrace);
+      leaderExited = true;
     } on TimeoutException {
+      rawExit = sharedTestRunnerIdleStopExit;
+    }
+    // A leader that exits on SIGTERM can leave a group member that ignores it
+    // holding the pipes and the marker, so the rest of the group is killed
+    // too; an already absent group is never signalled.
+    if (await sampleSharedTestRunnerGroupCpu(groupId) != null) {
       try {
         Process.killPid(-groupId, ProcessSignal.sigkill);
       } on Object {
         // The group may already be gone.
       }
+    }
+    if (!leaderExited) {
       try {
         rawExit = await exitFuture.timeout(sharedTestRunnerIdleStopGrace);
       } on TimeoutException {

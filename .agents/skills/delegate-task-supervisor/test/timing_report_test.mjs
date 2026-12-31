@@ -447,6 +447,71 @@ test('run matching keeps branch first, worktree fallback and the attempts window
   }
 });
 
+test('a review task whose workspace is a plain out-dir matches the writer branch', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    // The live supervisor gives a reviewer an out-dir workspace (not a Git
+    // checkout) while its tests run in the writer's worktree and branch.
+    const workspace = path.join(fixture.root, 'worktree');
+    fs.mkdirSync(workspace, { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', 'feat/demo'], { cwd: workspace });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], {
+      cwd: workspace,
+    });
+    const outDir = path.join(fixture.root, 'review-200-demo');
+    fs.mkdirSync(outDir, { recursive: true });
+    const manifestPath = path.join(fixture.runDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.tasks['write-100-demo'].workspace = workspace;
+    const review = manifest.tasks['review-100-demo'];
+    review.workspace = outDir;
+    review.startedAt = '2026-01-01T10:31:00.000Z';
+    review.finishedAt = '2026-01-01T10:35:00.000Z';
+    review.attempts = [
+      {
+        attempt: 1,
+        startedAt: '2026-01-01T10:31:00.000Z',
+        finishedAt: '2026-01-01T10:35:00.000Z',
+        status: 'completed',
+      },
+    ];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    fs.rmSync(fixture.runsFile, { force: true });
+    // The reviewer's run happens after the writer's last attempt finished and
+    // lies only inside the review window.
+    writeRunRecord(fixture.runsFile, {
+      ts_start: '2026-01-01T10:32:00.000Z',
+      ts_slot: '2026-01-01T10:32:05.000Z',
+      ts_end: '2026-01-01T10:33:00.000Z',
+      wait_ms: 5000,
+      duration_ms: 55000,
+      worktree: workspace,
+      branch: 'feat/demo',
+      tests: 'test/developer/reviewer_test.dart',
+    });
+    const args = [
+      'task',
+      '--run',
+      fixture.runDir,
+      '--task',
+      'write-100-demo',
+      '--task',
+      'review-100-demo',
+      '--runs-file',
+      fixture.runsFile,
+      '--json',
+    ];
+    const row = JSON.parse(run(args)).rows.find((entry) => entry.role === 'test queue');
+    assert.equal(row.count, 1);
+    assert.equal(row.runningMs, 55000);
+    assert.equal(row.waitingMs, 5000);
+    assert.equal(row.slowestTest, 'test/developer/reviewer_test.dart');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('task mode reports a task with no records instead of inventing one', () => {
   const root = tempRoot();
   try {

@@ -214,9 +214,10 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   the group's output and summed CPU. A group that writes no output and uses no
   CPU for 5 minutes (diagnostic env overrides
   `SANAD_DEV_TEST_RUNNER_IDLE_TIMEOUT_MS` / `SANAD_DEV_TEST_RUNNER_IDLE_POLL_MS`)
-  is stopped with SIGTERM then SIGKILL after 5 s, exits nonzero (`124`
-  fallback), frees the slot, and writes a final log line naming the test and
-  the reason. The idle clock starts only once the group exists, an unreadable
+  is stopped with SIGTERM then SIGKILL after 5 s (a remaining group member
+  that ignores SIGTERM is still killed after the leader exits), exits nonzero
+  (`124` fallback), frees the slot, and writes a final log line naming the
+  test and the reason. The idle clock starts only once the group exists, an unreadable
   or vanished probe never proves idleness, and a long computing or writing
   test is untouched.
 - Output and records: the last five lines plus one summary line naming the

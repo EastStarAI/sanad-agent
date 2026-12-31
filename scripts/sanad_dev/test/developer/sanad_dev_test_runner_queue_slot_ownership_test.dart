@@ -117,6 +117,117 @@ void main() {
       expect(await holderPidFor(fixture.stateRoot), isNull);
     }, skip: Platform.isWindows);
 
+    test('a holder killed with SIGKILL frees its slot and reservation',
+        () async {
+      await writeRunnerProbeSettings(fixture.stateRoot, {
+        'queue': 'on',
+        'limit': 1,
+      });
+      final groupFile = File(p.join(repo, 'slow-group.txt'));
+      await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+printf '%s %s\\n' "\$\$" "\$(ps -o pgid= -p \$\$ | tr -d ' ')" > "${groupFile.path}"
+case "\$*" in
+  *slow*) sleep 30 ;;
+  *) exit 0 ;;
+esac
+''');
+      final ledgerPath = p.join(
+        fixture.home.path,
+        '.sanad',
+        'dev',
+        'test-admission',
+        'ledger.json',
+      );
+      final slot = File(p.join(fixture.stateRoot, 'slots', '0.lock'));
+      final first = await Process.start(
+        fixture.dartExecutable,
+        [fixture.cliPath, 'test', 'test/slow_test.dart'],
+        workingDirectory: agentDir,
+        environment: {
+          ...fixture.environment(),
+          'SANAD_DEV_CALLER_DIR': agentDir,
+        },
+      );
+      final firstOut = first.stdout.drain<void>();
+      final firstErr = first.stderr.drain<void>();
+      int? holderPid;
+      int? workloadGroup;
+      try {
+        await waitForRunnerStatus(fixture.stateRoot, 'running');
+        holderPid = await holderPidFor(fixture.stateRoot);
+        expect(holderPid, isNotNull, reason: 'the holder must be running');
+        expect(await isTestQueueOsLockHeld(slot), isTrue);
+        final deadline = DateTime.now().add(const Duration(seconds: 20));
+        var reserved = false;
+        while (DateTime.now().isBefore(deadline)) {
+          if (await File(ledgerPath).exists()) {
+            final decoded = jsonDecode(await File(ledgerPath).readAsString());
+            final reservations = (decoded as Map)['reservations'] as List;
+            if (reservations.any(
+              (entry) => '${(entry as Map)['run_id']}'.startsWith(
+                'shared-test-runner-',
+              ),
+            )) {
+              reserved = true;
+              break;
+            }
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(
+          reserved,
+          isTrue,
+          reason: 'the running holder must own a reservation',
+        );
+        final workloadDeadline = DateTime.now().add(const Duration(seconds: 20));
+        while (DateTime.now().isBefore(workloadDeadline) &&
+            !await groupFile.exists()) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(await groupFile.exists(), isTrue);
+        final groupParts = (await groupFile.readAsString()).trim().split(' ');
+        workloadGroup = int.parse(groupParts.last);
+
+        // Kill only the holder: the kernel releases the slot lock and the
+        // dead owner's reservation is reclaimed by the next request.
+        Process.killPid(holderPid!, ProcessSignal.sigkill);
+        final released = DateTime.now().add(const Duration(seconds: 3));
+        var slotFree = false;
+        while (DateTime.now().isBefore(released)) {
+          if (!await isTestQueueOsLockHeld(slot)) {
+            slotFree = true;
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(slotFree, isTrue, reason: 'the dead holder must free its slot');
+        final second = await cli(['test/a_test.dart']);
+        expect(second.exitCode, 0, reason: '${second.stdout}\n${second.stderr}');
+        final decoded = jsonDecode(await File(ledgerPath).readAsString());
+        final ids = [
+          for (final entry in (decoded as Map)['reservations'] as List)
+            '${(entry as Map)['run_id']}',
+        ];
+        expect(
+          ids,
+          isEmpty,
+          reason: 'the dead holder reservation must be reclaimed',
+        );
+      } finally {
+        if (holderPid != null) {
+          Process.killPid(holderPid, ProcessSignal.sigkill);
+        }
+        if (workloadGroup != null) {
+          Process.runSync('kill', ['-KILL', '-$workloadGroup']);
+        }
+        await killRunnerHoldersFor(fixture.stateRoot);
+        first.kill();
+        await Future.wait([firstOut, firstErr]);
+        await first.exitCode.timeout(const Duration(seconds: 10));
+      }
+    }, skip: Platform.isWindows);
+
     test('a request waiting for admission holds no slot', () async {
       await writeRunnerProbeSettings(fixture.stateRoot, {
         'queue': 'on',

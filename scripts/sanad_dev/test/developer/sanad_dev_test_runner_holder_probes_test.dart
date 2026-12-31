@@ -504,6 +504,30 @@ exit 0
       expect(await _ledgerRunIds(fixture), isEmpty);
     });
 
+    test('an idle group member that ignores SIGTERM is still ended', () async {
+      await fixture.fakeTestScript.writeAsString(
+        '#!/bin/sh\ntrap \'\' TERM\nsleep 30\nexit 0\n',
+      );
+      await writeRunnerProbeSettings(fixture.stateRoot, {
+        'queue': 'on',
+        'limit': 1,
+      });
+      final clock = Stopwatch()..start();
+      final result = await cli(
+        ['test/a_test.dart'],
+        environment: {
+          sharedTestRunnerIdleTimeoutVariable: '1500',
+          sharedTestRunnerIdlePollVariable: '200',
+        },
+      ).timeout(const Duration(seconds: 25));
+      clock.stop();
+      expect(result.exitCode, isNot(0));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 20)));
+      expect(result.stdout, contains('test idle stop'));
+      expect(await _slotReleased(fixture.stateRoot), isTrue);
+      expect(await _ledgerRunIds(fixture), isEmpty);
+    });
+
     test('a computing test outlives the idle timeout', () async {
       await fixture.fakeTestScript.writeAsString(
         '#!/bin/sh\n'
