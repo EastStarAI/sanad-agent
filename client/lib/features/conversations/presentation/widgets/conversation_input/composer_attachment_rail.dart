@@ -22,7 +22,7 @@ class ComposerAttachmentRail extends StatelessWidget {
   });
 
   static const double tileSize = 72;
-  static const double tileRadius = 16;
+  static const double tileRadius = 12;
 
   final List<DraftAttachment> attachments;
   final DraftAttachmentError? error;

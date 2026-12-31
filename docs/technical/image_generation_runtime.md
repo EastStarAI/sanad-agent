@@ -57,8 +57,11 @@ missing, disconnected, relogin-required, or expired (within 60 seconds of
 expiry) sign-in returns a safe authentication failure asking to sign in to
 ChatGPT again before any HTTP request; a disconnect before that read wins and
 sends nothing. Unknown body fields, empty `data`, malformed/empty base64,
-non-image bytes, and responses over the bounded body or 4 MiB image limit are
-typed safe failures. HTTP 401, 402, 403, and 429 map to fixed safe messages;
+non-image bytes, and responses over the bounded body or image limit are
+typed safe failures. The image limit is the shared preparation input limit
+(`ImagePolicy.maxInputBytes`, 20 MiB decoded), and the base64 and body caps are
+derived from it; preparation then brings an accepted picture under the 4 MiB
+base64 ceiling before it is stored. HTTP 401, 402, 403, and 429 map to fixed safe messages;
 other non-200 statuses report only the status code. No raw provider body, token,
 account id, or prompt enters errors or logs.
 
@@ -117,8 +120,13 @@ The image call is non-idempotent and has no server idempotency key. After the
 request is marked sent, a timeout, cancellation, transport failure before a
 response, crash, or restart ends with the shared wording "The image request
 outcome is unknown, may have been generated. It will not be retried
-automatically." The same wording is used by interrupted-tool resolution,
-history healing, ambiguous checkpoint resume, and terminalization when a persisted progress record says
+automatically." followed by the sent notice "The request was already sent and
+may be charged. Do not call this tool again unless the user asks." The handler
+also uses the notice when the response is unusable, oversized, or fails
+preparation. For definitive refusals (401, 402, 403, 429), the result instead
+asks the model to have the user resolve the issue, without suggesting a charge.
+The unknown-outcome wording is shared by interrupted-tool resolution, history
+healing, ambiguous checkpoint resume, and terminalization when persisted progress says
 `request_sent: true`, and the execution coordinator. Cancellation before send
 and permission denial send nothing and report plain cancellation or denial.
 Provider failover and resumed history never re-dispatch `generate_image`; a
