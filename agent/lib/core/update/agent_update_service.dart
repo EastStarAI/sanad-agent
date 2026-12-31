@@ -138,21 +138,22 @@ class AgentUpdateService {
        _windowsReplacementStarter = windowsReplacementStarter,
        _sanadHome = sanadHome,
        _serviceInstance = serviceInstance,
-       _runtimeBundle =
-           runtimeBundle ??
-           AgentRuntimeBundle(
-             client: client,
-             artifactMirrorUri: artifactMirrorUri,
-             platformVerifier: platformVerifier,
-             detailedPlatformVerifier: detailedPlatformVerifier,
-             operatingSystem: operatingSystem,
-             architecture: architecture,
-           ),
        _artifactMirrorUri =
            artifactMirrorUri ??
            (_defaultReleaseArtifactMirrorUrl.trim().isEmpty
                ? null
-               : Uri.parse(_defaultReleaseArtifactMirrorUrl));
+               : Uri.parse(_defaultReleaseArtifactMirrorUrl)) {
+    _runtimeBundle =
+        runtimeBundle ??
+        AgentRuntimeBundle(
+          client: client,
+          artifactMirrorUri: _artifactMirrorUri,
+          platformVerifier: platformVerifier,
+          detailedPlatformVerifier: detailedPlatformVerifier,
+          operatingSystem: operatingSystem,
+          architecture: architecture,
+        );
+  }
 
   final String currentVersion;
   final String executablePath;
@@ -168,7 +169,7 @@ class AgentUpdateService {
       _windowsReplacementStarter;
   final String? _sanadHome;
   final String? _serviceInstance;
-  final AgentRuntimeBundle _runtimeBundle;
+  late final AgentRuntimeBundle _runtimeBundle;
   final Uri? _artifactMirrorUri;
 
   Future<AgentUpdateResult> check({String? targetVersion}) async {
@@ -718,11 +719,17 @@ class AgentUpdateService {
         'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden '
         '-ExecutionPolicy Bypass -File '
         '${_quoteWindowsCommandLineArgument(scriptPath)}';
+    // ShowWindow 0 hides the console from creation; -WindowStyle Hidden
+    // alone only applies after the window was already shown.
     return
         '\$ErrorActionPreference = \'Stop\'\n'
+        '\$startupInformation = New-CimInstance '
+        '-ClassName Win32_ProcessStartup -ClientOnly '
+        '-Property @{ ShowWindow = [uint16]0 }\n'
         '\$created = Invoke-CimMethod -ClassName Win32_Process '
         '-MethodName Create -Arguments '
-        '@{CommandLine=${_powerShellSingleQuoted(commandLine)}}\n'
+        '@{CommandLine=${_powerShellSingleQuoted(commandLine)}; '
+        'ProcessStartupInformation=\$startupInformation}\n'
         'if (\$created.ReturnValue -ne 0) '
         '{ exit [int]\$created.ReturnValue }\n';
   }
