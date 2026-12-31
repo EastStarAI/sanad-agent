@@ -194,7 +194,10 @@ class LocalRuntimeCatalog {
       },
     );
     final tools = <BaseTool>[
-      buildWebSearchTool(webSearchService: _webSearchService),
+      buildWebSearchTool(
+        webSearchService: _webSearchService,
+        permissionManager: _permissionManager,
+      ),
       buildWebFetchTool(webFetchService: _webFetchService),
       _buildSkillLoadTool(workspacePath, toolGroupPolicy),
       BackgroundTaskTool(

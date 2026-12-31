@@ -1,79 +1,519 @@
-import 'package:sanad_agent/capabilities/runtime/web_search/web_search_provider.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
+import 'package:sanad_agent/capabilities/runtime/tool_builders/web_tools.dart';
 import 'package:sanad_agent/capabilities/runtime/web_search/web_search_service.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:test/test.dart';
 
-class _RecordingProvider implements WebSearchProvider {
-  _RecordingProvider(this.name, this.calls, {this.configured = true});
+import '../support/image_generation_test_support.dart';
+import '../support/memory_workspace_policy_store.dart';
+
+const String _oldKey = 'word-like-old-key';
+const String _connectionKey = 'word-like-connection-key';
+const String _overrideKey = 'word-like-override-key';
+const String _publicResultUrl = 'https://93.184.216.34/result';
+
+class _PermissionBridge extends PlatformRuntimeBridge {
+  final List<Map<String, dynamic>> payloads = [];
+  final List<Completer<Map<String, dynamic>>> _pending = [];
+  Map<String, dynamic> decision = const {'allowed': true, 'scope': 'once'};
+  bool hold = false;
 
   @override
-  final String name;
-  final List<String> calls;
-  final bool configured;
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
+  }) {
+    payloads.add(Map<String, dynamic>.from(payload));
+    if (!hold) return Future.value(decision);
+    final completer = Completer<Map<String, dynamic>>();
+    _pending.add(completer);
+    return completer.future;
+  }
 
-  @override
-  bool get isConfigured => configured;
-
-  @override
-  Future<WebSearchResult> search(
-    String query, {
-    List<String>? allowedDomains,
-    int? limit,
-  }) async {
-    calls.add(name);
-    throw StateError('Continue to fallback');
+  void answer([Map<String, dynamic>? value]) {
+    _pending.removeAt(0).complete(value ?? decision);
   }
 }
 
+class _SearchTransport {
+  final List<Uri> requests = [];
+  bool duckDuckGoFails = false;
+  bool duckDuckGoHasHits = true;
+
+  http.Client get client => MockClient((request) async {
+    requests.add(request.url);
+    if (request.url.host == 'google.serper.dev') {
+      return http.Response(
+        jsonEncode({
+          'organic': [
+            {
+              'title': 'Paid result',
+              'link': _publicResultUrl,
+              'snippet': 'paid snippet',
+            },
+          ],
+        }),
+        200,
+      );
+    }
+    if (request.url.host == 'html.duckduckgo.com') {
+      if (duckDuckGoFails) return http.Response('rate limited', 500);
+      if (!duckDuckGoHasHits) {
+        return http.Response('<html><body>No results</body></html>', 200);
+      }
+      return http.Response(
+        '<div class="result">'
+        '<a class="result__a" href="$_publicResultUrl">Free result</a>'
+        '<a class="result__snippet">free snippet</a>'
+        '</div>',
+        200,
+      );
+    }
+    return http.Response('unexpected host', 404);
+  });
+
+  int get serperRequests =>
+      requests.where((uri) => uri.host == 'google.serper.dev').length;
+  int get duckDuckGoRequests =>
+      requests.where((uri) => uri.host == 'html.duckduckgo.com').length;
+}
+
+Future<void> waitFor(bool Function() condition) async {
+  for (var i = 0; i < 200 && !condition(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  expect(condition(), isTrue);
+}
+
+ProviderInstance _connection({String id = 'conn-1', String name = 'Work'}) =>
+    ProviderInstance(
+      id: id,
+      templateId: 'serper',
+      displayName: name,
+      protocol: ProviderProtocol.openaiCompatible,
+      authMethod: ProviderAuthMethod.apiKey,
+      createdAt: DateTime.utc(2026, 12, 31),
+      updatedAt: DateTime.utc(2026, 12, 31),
+    );
+
 void main() {
-  test('resolves the preferred provider for every search call', () async {
-    final calls = <String>[];
-    var preferred = 'ddg';
-    final service = WebSearchService(
-      providers: [
-        _RecordingProvider('serper', calls),
-        _RecordingProvider('ddg', calls),
-      ],
+  group('web search route resolution', () {
+    late _SearchTransport transport;
+    late String preferred;
+    late SerperKeyResolution serperKey;
+
+    WebSearchService service() => WebSearchService(
+      client: transport.client,
       preferredProviderResolver: () => preferred,
+      serperKeyResolver: () => serperKey,
     );
 
-    // Plan 746d: DuckDuckGo is free only; a free default never falls through
-    // to a paid provider.
-    await service.search('first');
-    expect(calls, ['ddg']);
+    setUp(() {
+      transport = _SearchTransport();
+      preferred = 'ddg';
+      serperKey = (
+        key: _oldKey,
+        connection: null,
+        origin: SerperKeyOrigin.settings,
+      );
+    });
 
-    calls.clear();
-    preferred = 'serper';
-    await service.search('second');
-    expect(calls, ['serper', 'ddg']);
+    test('resolves the preferred provider for every search call', () async {
+      final search = service();
+      await search.search('first');
+      expect(transport.duckDuckGoRequests, 1);
+      expect(transport.serperRequests, 0);
+
+      preferred = 'serper';
+      await search.search('second');
+      expect(transport.serperRequests, 1);
+      expect(transport.duckDuckGoRequests, 1);
+    });
+
+    test('Serper without a key or an unknown preference stays DuckDuckGo', () async {
+      final search = service();
+      preferred = 'serper';
+      serperKey = (
+        key: '',
+        connection: null,
+        origin: SerperKeyOrigin.settings,
+      );
+      expect(search.resolveRoute().identity, 'ddg:free');
+
+      preferred = 'brave';
+      serperKey = (
+        key: _oldKey,
+        connection: null,
+        origin: SerperKeyOrigin.settings,
+      );
+      expect(search.resolveRoute().identity, 'ddg:free');
+
+      await search.search('free query');
+      expect(transport.serperRequests, 0);
+      expect(transport.duckDuckGoRequests, 1);
+    });
+
+    test('identifies the key source and names the connection', () {
+      preferred = 'serper';
+      final search = service();
+      expect(search.resolveRoute().identity, 'serper:settings');
+
+      serperKey = (
+        key: _overrideKey,
+        connection: null,
+        origin: SerperKeyOrigin.environment,
+      );
+      expect(search.resolveRoute().identity, 'serper:environment');
+
+      serperKey = (
+        key: _connectionKey,
+        connection: _connection(),
+        origin: SerperKeyOrigin.connection,
+      );
+      final route = search.resolveRoute();
+      expect(route.identity, 'serper:connection:conn-1');
+      expect(route.providerName, 'Work');
+      expect(route.place, 'cloud');
+    });
   });
 
-  test('a keyless Serper leaves DuckDuckGo effective', () async {
-    final calls = <String>[];
-    final service = WebSearchService(
-      providers: [
-        _RecordingProvider('serper', calls, configured: false),
-        _RecordingProvider('ddg', calls),
-      ],
-      preferredProviderResolver: () => 'serper',
+  group('web_search dispatch-time authorization', () {
+    late Directory tempDir;
+    late Directory workspaceDir;
+    late MemoryWorkspacePolicyStore policyStore;
+    late _PermissionBridge bridge;
+    late PermissionManager permissionManager;
+    late _SearchTransport transport;
+    late String preferred;
+    late SerperKeyResolution serperKey;
+
+    WebSearchService service() => WebSearchService(
+      client: transport.client,
+      preferredProviderResolver: () => preferred,
+      serperKeyResolver: () => serperKey,
     );
 
-    await service.search('query');
-
-    expect(calls, ['ddg']);
-  });
-
-  test('an unknown preference never reaches the paid provider', () async {
-    final calls = <String>[];
-    final service = WebSearchService(
-      providers: [
-        _RecordingProvider('serper', calls),
-        _RecordingProvider('ddg', calls),
-      ],
-      preferredProviderResolver: () => 'brave',
+    BaseTool tool({
+      WebSearchService? search,
+      PermissionManager? permissions,
+    }) => buildWebSearchTool(
+      webSearchService: search ?? service(),
+      permissionManager: permissions ?? permissionManager,
     );
 
-    await service.search('query');
+    ToolContext context({
+      String sessionId = 'session-search',
+      String callId = 'call-search',
+      Map<String, dynamic> metadata = const {},
+    }) => ToolContext(
+      sessionId: sessionId,
+      toolCallId: callId,
+      metadata: metadata,
+    );
 
-    expect(calls, ['ddg']);
+    Map<String, dynamic> workspaceMetadata() => {
+      'workspace': {
+        'id': workspaceDir.path,
+        'name': 'workspace',
+        'path': workspaceDir.path,
+      },
+    };
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('web-search-auth-');
+      workspaceDir = Directory('${tempDir.path}/workspace')..createSync();
+      policyStore = MemoryWorkspacePolicyStore(
+        paths: {workspaceDir.path: workspaceDir.path},
+      );
+      bridge = _PermissionBridge();
+      permissionManager = PermissionManager(
+        policyStore: policyStore,
+        platformRuntimeBridge: bridge,
+        checkpointStore: NoopSuspendedCheckpointStore(),
+      );
+      transport = _SearchTransport();
+      preferred = 'serper';
+      serperKey = (
+        key: _oldKey,
+        connection: null,
+        origin: SerperKeyOrigin.settings,
+      );
+    });
+
+    tearDown(() {
+      policyStore.dispose();
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    test('no paid request leaves before the answer and the card shows provider and place', () async {
+      bridge.hold = true;
+      final searchTool = tool();
+      final resultFuture = searchTool.executeResult(
+        {'query': 'paid query', 'limit': 3},
+        context: context(),
+      );
+      await waitFor(() => bridge.payloads.length == 1);
+
+      expect(transport.requests, isEmpty);
+      final payload = bridge.payloads.single;
+      expect(payload['tool_name'], 'web_search');
+      expect(payload['permission_class'], 'web');
+      expect(payload['approval_key'], 'web_search::serper:settings');
+      final display = payload['tool_input'] as Map<String, dynamic>;
+      expect(display['query'], 'paid query');
+      expect(display['provider'], 'Serper');
+      expect(display['place'], 'cloud');
+      expect(payload.toString(), isNot(contains(_oldKey)));
+
+      bridge.answer({'allowed': true, 'scope': 'once'});
+      final result = await resultFuture;
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      expect(result.displayText, contains('Paid result'));
+      expect(transport.serperRequests, 1);
+      expect(transport.duckDuckGoRequests, 0);
+    });
+
+    test('deny and cancel send no paid request', () async {
+      final cases = <(String, Map<String, dynamic>)>[
+        ('deny', {'allowed': false, 'scope': 'once'}),
+        ('cancel', {'cancelled': true, 'allowed': false, 'outcome': 'cancelled'}),
+      ];
+      for (final (label, decision) in cases) {
+        transport = _SearchTransport();
+        bridge = _PermissionBridge()..decision = decision;
+        permissionManager = PermissionManager(
+          policyStore: policyStore,
+          platformRuntimeBridge: bridge,
+          checkpointStore: NoopSuspendedCheckpointStore(),
+        );
+        await expectLater(
+          tool().executeResult({'query': 'blocked query'}, context: context()),
+          throwsA(isA<ToolPermissionDeniedException>()),
+          reason: label,
+        );
+        expect(bridge.payloads, hasLength(1), reason: label);
+        expect(transport.requests, isEmpty, reason: label);
+      }
+    });
+
+    test('a provider or connection change during the ask sends nothing', () async {
+      final cases = <(String, void Function())>[
+        ('provider', () => preferred = 'ddg'),
+        (
+          'connection',
+          () => serperKey = (
+            key: _connectionKey,
+            connection: _connection(),
+            origin: SerperKeyOrigin.connection,
+          ),
+        ),
+      ];
+      for (final (label, change) in cases) {
+        transport = _SearchTransport();
+        bridge = _PermissionBridge()..hold = true;
+        preferred = 'serper';
+        serperKey = (
+          key: _oldKey,
+          connection: null,
+          origin: SerperKeyOrigin.settings,
+        );
+        permissionManager = PermissionManager(
+          policyStore: policyStore,
+          platformRuntimeBridge: bridge,
+          checkpointStore: NoopSuspendedCheckpointStore(),
+        );
+        final resultFuture = tool().executeResult(
+          {'query': 'changing query'},
+          context: context(),
+        );
+        await waitFor(() => bridge.payloads.length == 1);
+        change();
+        bridge.answer({'allowed': true, 'scope': 'once'});
+        await expectLater(
+          resultFuture,
+          throwsA(
+            isA<ToolPermissionDeniedException>().having(
+              (error) => error.message,
+              'message',
+              contains('changed after approval'),
+            ),
+          ),
+          reason: label,
+        );
+        expect(transport.requests, isEmpty, reason: label);
+      }
+    });
+
+    test('DuckDuckGo answers, misses and failures never become a Serper request', () async {
+      preferred = 'ddg';
+      for (final (label, hasHits, fails) in [
+        ('hit', true, false),
+        ('miss', false, false),
+        ('failure', true, true),
+      ]) {
+        transport = _SearchTransport()
+          ..duckDuckGoHasHits = hasHits
+          ..duckDuckGoFails = fails;
+        bridge = _PermissionBridge();
+        permissionManager = PermissionManager(
+          policyStore: policyStore,
+          platformRuntimeBridge: bridge,
+          checkpointStore: NoopSuspendedCheckpointStore(),
+        );
+        final result = await tool().executeResult(
+          {'query': 'free query'},
+          context: context(),
+        );
+        expect(result.isError, isFalse, reason: label);
+        if (label == 'hit') {
+          expect(result.displayText, contains('Free result'), reason: label);
+        } else {
+          expect(result.displayText, contains('No web search results'), reason: label);
+        }
+        expect(transport.serperRequests, 0, reason: label);
+        expect(transport.duckDuckGoRequests, 1, reason: label);
+        expect(bridge.payloads, isEmpty, reason: label);
+      }
+    });
+
+    test('full access never prompts and still sends the paid request', () async {
+      await policyStore.seed(
+        workspaceDir.path,
+        const WorkspacePolicy(
+          permissionMode: WorkspacePermissionMode.fullAccess,
+        ),
+      );
+      final result = await tool().executeResult(
+        {'query': 'full access query'},
+        context: context(metadata: workspaceMetadata()),
+      );
+      expect(result.isError, isFalse, reason: result.displayText);
+      expect(result.displayText, contains('Paid result'));
+      expect(bridge.payloads, isEmpty);
+      expect(transport.serperRequests, 1);
+    });
+
+    test('workspace deny wins over full access and sends nothing', () async {
+      await policyStore.seed(
+        workspaceDir.path,
+        const WorkspacePolicy(
+          permissionMode: WorkspacePermissionMode.fullAccess,
+          permissions: WorkspaceToolPermissions(
+            deny: ['web_search::serper:settings'],
+          ),
+        ),
+      );
+      await expectLater(
+        tool().executeResult(
+          {'query': 'denied query'},
+          context: context(metadata: workspaceMetadata()),
+        ),
+        throwsA(
+          isA<ToolPermissionDeniedException>().having(
+            (error) => error.message,
+            'message',
+            contains('denied by workspace policy'),
+          ),
+        ),
+      );
+      expect(bridge.payloads, isEmpty);
+      expect(transport.requests, isEmpty);
+    });
+
+    test('a session decision applies to later calls on the same route', () async {
+      final searchTool = tool();
+      bridge.decision = const {'allowed': true, 'scope': 'session'};
+      final first = await searchTool.executeResult(
+        {'query': 'first query'},
+        context: context(callId: 'call-1'),
+      );
+      expect(first.isError, isFalse, reason: first.displayText);
+      final second = await searchTool.executeResult(
+        {'query': 'second query'},
+        context: context(callId: 'call-2'),
+      );
+      expect(second.isError, isFalse, reason: second.displayText);
+      expect(bridge.payloads, hasLength(1));
+      expect(transport.serperRequests, 2);
+    });
+
+    test('a replayed answer applies only to the route it was granted for', () async {
+      bridge.decision = const {'allowed': false, 'scope': 'once'};
+      await expectLater(
+        tool().executeResult(
+          {'query': 'replay query'},
+          context: context(callId: 'call-replay'),
+        ),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      final payload = bridge.payloads.single;
+      expect(payload['approval_key'], 'web_search::serper:settings');
+
+      // Same route after a restart: the stored answer is spent without a new ask.
+      final sameRouteBridge = _PermissionBridge()
+        ..decision = const {'allowed': false};
+      final sameRouteManager = PermissionManager(
+        policyStore: policyStore,
+        platformRuntimeBridge: sameRouteBridge,
+        checkpointStore: NoopSuspendedCheckpointStore(),
+      );
+      transport = _SearchTransport();
+      await sameRouteManager.applyResolvedDecision(
+        permissionPayload: payload,
+        decision: const {'allowed': true, 'scope': 'once'},
+      );
+      final sameResult = await tool(permissions: sameRouteManager).executeResult(
+        {'query': 'replay query'},
+        context: context(callId: 'call-replay'),
+      );
+      expect(sameResult.isError, isFalse, reason: sameResult.displayText);
+      expect(sameRouteBridge.payloads, isEmpty);
+      expect(transport.serperRequests, 1);
+
+      // A different connection cannot reuse the old route's answer.
+      serperKey = (
+        key: _connectionKey,
+        connection: _connection(),
+        origin: SerperKeyOrigin.connection,
+      );
+      final changedBridge = _PermissionBridge()
+        ..decision = const {'allowed': false};
+      final changedManager = PermissionManager(
+        policyStore: policyStore,
+        platformRuntimeBridge: changedBridge,
+        checkpointStore: NoopSuspendedCheckpointStore(),
+      );
+      transport = _SearchTransport();
+      await changedManager.applyResolvedDecision(
+        permissionPayload: payload,
+        decision: const {'allowed': true, 'scope': 'once'},
+      );
+      await expectLater(
+        tool(permissions: changedManager).executeResult(
+          {'query': 'replay query'},
+          context: context(callId: 'call-replay'),
+        ),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      expect(changedBridge.payloads, hasLength(1));
+      expect(
+        changedBridge.payloads.single['approval_key'],
+        'web_search::serper:connection:conn-1',
+      );
+      expect(transport.requests, isEmpty);
+    });
   });
 }

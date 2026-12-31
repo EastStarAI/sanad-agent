@@ -1,6 +1,6 @@
 ---
 title: "Web Search Runtime"
-description: "Daemon-owned web search providers, the Serper connection and its key order, DuckDuckGo redirect normalization, fallback behavior, and SSRF filtering."
+description: "Daemon-owned web search providers, the Serper connection and its key order, dispatch-time search authorization, DuckDuckGo redirect normalization, fallback behavior, and SSRF filtering."
 ---
 
 # Web Search Runtime
@@ -12,12 +12,52 @@ settings changes apply without rebuilding the service.
 ## Providers
 
 The default provider is the keyless DuckDuckGo HTML provider (`ddg`). Serper
-(`serper`) is the paid option and runs only when `WEB_SEARCH_PROVIDER=serper`;
-a free or unknown selection never falls through to Serper inside the service.
-The chosen Serper is tried first and falls back to the free DuckDuckGo provider
-when it is unavailable or returns no usable hits. A chosen Serper behaves as a
-configured provider today: no permission ask exists on this base (part 2 owns
-it).
+(`serper`) is the paid option and runs only when `WEB_SEARCH_PROVIDER=serper`
+and a key resolves; a free or unknown selection never becomes Serper inside
+the service. One route is resolved before any request: a chosen Serper with a
+key is the paid route, otherwise the free DuckDuckGo route is used. A paid
+route sends at most one Serper request and then falls back to the free
+DuckDuckGo provider when it is unavailable or returns no usable hits; a free
+route never falls through to Serper, including on a miss or failure.
+
+## Route identity and dispatch-time authorization
+
+Before any request, `web_search` resolves one call-local route
+(`WebSearchService.resolveRoute`): the provider (`serper` or `ddg`) and a
+nonsecret identity of the key source:
+
+- `serper:connection:<instance id>`: the key comes from that Serper connection;
+- `serper:environment`: a nonempty process environment override;
+- `serper:settings`: the `.env` key of the device settings;
+- `ddg:free`: the free keyless provider.
+
+The key itself never appears in the identity, approval key, replay arguments,
+permission card, checkpoint, log or error.
+
+The free route sends no permission request. A paid route calls the shared
+`PermissionManager.ensureAuthorized` path, as the MCP wrapper does, with the
+name `web_search` and the existing `web` permission class (`mode: ask`,
+`sensitive: true`, `scope: once`). The approval key is
+`web_search::<route identity>` and the same identity is carried in the replay
+arguments as `provider_identity`, so a stored or replayed answer binds to the
+route it was granted for. The permission card shows `provider` (the connection
+display name while that connection supplies the key, otherwise `Serper`) and
+`place` (`cloud`), beside the query, never the key.
+
+The shared permission order applies: a workspace deny entry for
+`web_search::<route identity>` wins, then a full-access workspace or an allow
+entry, then an owner-stamped turn with `allow_all_tools`; session and replayed
+decisions apply to a matching route. A denial, a cancel, a timeout or a hook
+refusal sends no request. After the answer the tool resolves the route again;
+when the provider or connection is no longer the same it refuses with one
+clear sentence and sends nothing, and dispatch uses only the resolved route.
+Headless and scheduled turns keep the gated-tool behavior: a one-shot records
+`needs_permission`, a scheduled turn gets no owner bypass, `PreToolUse` hooks
+can only refuse, and `PermissionRequest` and `Notification` hooks stay
+fire-and-forget.
+
+`web_fetch` sends no permission request: it only GETs supplied URLs through
+`WebFetchService` and carries no key or spend.
 
 ## Serper connection and key order
 
