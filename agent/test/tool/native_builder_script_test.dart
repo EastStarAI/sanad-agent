@@ -501,6 +501,7 @@ void main() {
     final source = File('native/whispercpp/sanad_whisper.c').readAsStringSync();
     expect(source, contains('__declspec(dllexport)'));
     for (final symbol in [
+      'sanad_whisper_init_log',
       'sanad_whisper_load',
       'sanad_whisper_free',
       'sanad_whisper_audio_ctx',
@@ -516,6 +517,24 @@ void main() {
         isTrue,
         reason: '$symbol must be exported explicitly',
       );
+    }
+  });
+
+  test('the quiet logger is set once through a portable once-guard', () {
+    final source = File('native/whispercpp/sanad_whisper.c').readAsStringSync();
+    expect(source, contains('pthread_once'));
+    expect(source, contains('InitOnceExecuteOnce'));
+    expect(
+      RegExp(r'whisper_log_set\(').allMatches(source).length,
+      2,
+      reason: 'only the two platform once-callbacks set the process logger',
+    );
+    for (final function in ['sanad_whisper_load(', 'sanad_whisper_vad_load(']) {
+      final start = source.indexOf(function);
+      final next = source.indexOf('SANAD_WHISPER_EXPORT', start + function.length);
+      final body = source.substring(start, next < 0 ? source.length : next);
+      expect(body, contains('sanad_whisper_ensure_quiet_log()'));
+      expect(body, isNot(contains('whisper_log_set(')));
     }
   });
 

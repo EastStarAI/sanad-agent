@@ -5,7 +5,7 @@
   "artifacts": {
     "macos-arm64": {
       "_status": "locally-built",
-      "libsanad_whisper.dylib": "f210e4db7218d1d4861f7da504e15a4425db429c2a03c0952ea4bc48ef7ff329",
+      "libsanad_whisper.dylib": "6e1e5960e9a19a4365f5b8145e358350145c6894bccffe1404803bc1ee45216a",
       "libwhisper.1.dylib": "00f2414f4136a500fac59e2a539f6a1dd31570d25fe5596dd30977468cd8bc5d",
       "libggml.0.dylib": "2d377e772e8520fb37e7150a6630e685ee4ef7630805abbe6798cc5c82c8469a",
       "libggml-base.0.dylib": "24879c21292cd76be1fe3a47315a712bacab6c11ecc5435612738e944fcf4d06",

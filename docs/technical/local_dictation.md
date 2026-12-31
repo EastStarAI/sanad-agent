@@ -246,12 +246,17 @@ frame/probability input:
   `F` the cost guard wins: the segment flushes only when the dropped pause
   (pause − `B`) can repay `F`, otherwise it merges forward. Leading and trailing
   silence is dropped; the 0.5 s tail pad is appended to every decoded segment.
-- Continuous speech is never split by the VAD; reaching `G` emits one group
-  live and carries the remainder into the next group with no overlap or gap.
-  Each emitted segment (and the finish flush) uses the existing crest gate,
-  gain normalisation, tail pad, `audio_ctx` floor, and repetition guard, then
-  sends `dictation_final` with the next `seq`. `finish()` stays session end and
-  flushes the remaining open segment; the wire contract is unchanged.
+- Continuous speech is never split by the VAD; reaching `G` cuts after the
+  quietest VAD frame ending in the last 3 s before the ceiling (ties take the
+  latest boundary, preserving exact 24 s groups for uniform speech), emits one
+  group live, and carries the remainder into the next group with no overlap or
+  gap. Each VAD-admitted segment (and the finish flush) applies gain
+  normalisation, tail pad, `audio_ctx` floor, and repetition guard but **no**
+  separate crest veto, so a short voiced Stop tail survives; the whole-take
+  fallback keeps the silence gate. Finals carry the next `seq`; `finish()`
+  stays session end and flushes the remaining open segment; the wire contract
+  is unchanged. Short hesitations stay in one segment; a long pause flushes,
+  and live words/punctuation match the batch path (no invented sentence end).
 - A missing VAD model, missing shim exports, or a VAD load failure logs one line
   and leaves today's path intact: whole take buffered, 24 s groups joined into
   one final at stop, no trim, no live segments.
@@ -271,8 +276,10 @@ fixture (M4 Mac, Metal, RTF = decode ms / audio ms):
 | bursty 2 s speech × 5 with 2 s pauses | 1 final, 18.0 s, RTF 0.050 | 2 finals (12.1 s + 2.0 s), RTF 0.049 |
 
 The repeated-identical fixture is collapsed by whisper's own decoding within a
-group, so the table compares decode cost and grouping, not word counts; live
-word-boundary verification remains a manual `sanad-dev ui` gate.
+group, so the table compares decode cost and grouping, not word counts; the
+regressions cover distinct words across the 24 s cut, a 24.1 s voiced tail,
+and hesitation word/punctuation parity, while broader Arabic/English
+word-boundary verification in the composer remains a manual `sanad-dev ui` gate.
 
 ### The decode window
 
@@ -713,9 +720,18 @@ injectable (`SttModelStore(sharedVadAsset: …, sharedWhisperVadAsset: …)`), s
 unit test of `install` can serve each asset from its own loopback server instead
 of depending on a live third-party release host. Nothing else about the assets
 is configurable, and the on-disk path stays `<sharedDir>/<name>`. A whisperCpp
-install fetches the ggml VAD alongside the model; resolution passes it to the
-worker only when the file exists, so an already-installed model without that
-file still runs the capability fallback instead of failing.
+install fetches the recognizer first and the ggml VAD afterward;
+if the optional VAD download fails (other than a cancel), the checkpoint stays
+installed and usable while the daemon logs one warning. An older Home whose
+recognizer is already installed starts one detached background fetch for the
+VAD; a take never waits for it, a failed fetch is one-shot (no retry loop), and
+the next take resolves the new file and replaces a warm recognizer whose
+resolved VAD path differs; resolution passes the VAD only when present, so a
+device without it keeps the batch fallback. The whisper shim sets its quiet
+whisper/ggml logger
+once through `pthread_once`/`InitOnceExecuteOnce`, and Dart calls
+`sanad_whisper_init_log` before a worker enters native code, so VAD loads and
+overlapping retiring workers never rewrite the global logger.
 
 ## Platform gate
 

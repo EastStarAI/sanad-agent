@@ -13,6 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include "whisper.h"
 
 // The daemon loads this shim through dart:ffi, so its five entry points must be
@@ -33,6 +39,39 @@ static void sanad_whisper_quiet_log(enum ggml_log_level level, const char* text,
   (void)user_data;
 }
 
+#if defined(_WIN32)
+static INIT_ONCE sanad_whisper_log_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK sanad_whisper_init_log_callback(PINIT_ONCE once, PVOID parameter, PVOID* context) {
+  (void)once;
+  (void)parameter;
+  (void)context;
+  whisper_log_set(sanad_whisper_quiet_log, NULL);
+  return TRUE;
+}
+
+static void sanad_whisper_ensure_quiet_log(void) {
+  InitOnceExecuteOnce(&sanad_whisper_log_once, sanad_whisper_init_log_callback, NULL, NULL);
+}
+#else
+static pthread_once_t sanad_whisper_log_once = PTHREAD_ONCE_INIT;
+
+static void sanad_whisper_init_log_callback(void) {
+  whisper_log_set(sanad_whisper_quiet_log, NULL);
+}
+
+static void sanad_whisper_ensure_quiet_log(void) {
+  (void)pthread_once(&sanad_whisper_log_once, sanad_whisper_init_log_callback);
+}
+#endif
+
+// Installs the quiet whisper/ggml logger exactly once per process. Dart calls
+// this before a worker's first native call; the once-guards also make a
+// second worker's VAD load safe while a retiring worker is still decoding.
+SANAD_WHISPER_EXPORT void sanad_whisper_init_log(void) {
+  sanad_whisper_ensure_quiet_log();
+}
+
 // Loads the ggml model with mmap and returns an opaque context.
 // Returns NULL on failure and writes a short reason into `err`.
 //
@@ -40,7 +79,7 @@ static void sanad_whisper_quiet_log(enum ggml_log_level level, const char* text,
 // at load time because whisper.cpp binds the backend when the model is
 // created; a caller that loses the GPU falls back by reopening on the CPU.
 SANAD_WHISPER_EXPORT void* sanad_whisper_load(const char* path_model, int use_gpu, char* err, int err_cap) {
-  whisper_log_set(sanad_whisper_quiet_log, NULL);
+  sanad_whisper_ensure_quiet_log();
   struct whisper_context_params cparams = whisper_context_default_params();
   cparams.use_gpu = use_gpu != 0;
   cparams.flash_attn = use_gpu != 0;
@@ -183,7 +222,7 @@ SANAD_WHISPER_EXPORT void* sanad_whisper_vad_load(const char* path_model,
                           int use_gpu,
                           char* err,
                           int err_cap) {
-  whisper_log_set(sanad_whisper_quiet_log, NULL);
+  sanad_whisper_ensure_quiet_log();
   struct whisper_vad_context_params params = whisper_vad_default_context_params();
   params.n_threads = n_threads > 0 ? n_threads : 1;
   params.use_gpu = use_gpu != 0;

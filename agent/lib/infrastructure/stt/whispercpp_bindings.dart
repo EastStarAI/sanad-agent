@@ -60,6 +60,9 @@ typedef _RunDart =
       Pointer<Int32>,
     );
 
+typedef _InitLogNative = Void Function();
+typedef _InitLogDart = void Function();
+
 /// Window length of the pinned Silero v6.2.0 ggml VAD model (512 samples =
 /// 32 ms at 16 kHz, read from the model header's `n_window`).
 const int kWhisperVadWindowSamples = 512;
@@ -88,11 +91,13 @@ class WhisperCppLibrary {
     this._free,
     this._audioCtx,
     this._run, {
+    _InitLogDart? initLog,
     _VadLoadDart? vadLoad,
     _VadFreeDart? vadFree,
     _VadResetDart? vadReset,
     _VadDetectDart? vadDetect,
-  }) : _vadLoad = vadLoad,
+  }) : _initLog = initLog,
+       _vadLoad = vadLoad,
        _vadFree = vadFree,
        _vadReset = vadReset,
        _vadDetect = vadDetect;
@@ -102,6 +107,7 @@ class WhisperCppLibrary {
   final _FreeDart _free;
   final _AudioCtxDart _audioCtx;
   final _RunDart _run;
+  final _InitLogDart? _initLog;
   final _VadLoadDart? _vadLoad;
   final _VadFreeDart? _vadFree;
   final _VadResetDart? _vadReset;
@@ -286,6 +292,17 @@ class WhisperCppLibrary {
       final run = lib.lookupFunction<_RunNative, _RunDart>(
         'sanad_whisper_run',
       );
+      _InitLogDart? initLog;
+      try {
+        initLog = lib.lookupFunction<_InitLogNative, _InitLogDart>(
+          'sanad_whisper_init_log',
+        );
+      } on ArgumentError {
+        // An older shim initializes the quiet logger inside its own loads.
+        initLog = null;
+      }
+      // Must complete before any worker calls into whisper/ggml.
+      initLog?.call();
       _VadLoadDart? vadLoad;
       _VadFreeDart? vadFree;
       _VadResetDart? vadReset;
@@ -317,6 +334,7 @@ class WhisperCppLibrary {
         free,
         audioCtx,
         run,
+        initLog: initLog,
         vadLoad: vadLoad,
         vadFree: vadFree,
         vadReset: vadReset,
@@ -387,6 +405,7 @@ class WhisperCppLibrary {
   /// [useGpu] selects Metal; whisper.cpp binds the backend when the model is
   /// created, so a CPU fallback means reopening the model with this flag off.
   Pointer<Void> loadModel(String path, {bool useGpu = true}) {
+    _initLog?.call();
     final pathPtr = path.toNativeUtf8();
     final error = calloc<Uint8>(256);
     try {
@@ -469,6 +488,7 @@ class WhisperCppLibrary {
     int threads = 1,
     bool useGpu = false,
   }) {
+    _initLog?.call();
     final load = _vadLoad;
     if (load == null) {
       throw const SttException(
