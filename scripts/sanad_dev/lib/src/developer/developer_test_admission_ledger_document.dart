@@ -146,6 +146,8 @@ class TestAdmissionLedgerPending {
     required this.minMemoryBytes,
     required this.requestedAt,
     this.singleFileRun = false,
+    this.ownerPid,
+    this.ownerIdentity,
   });
 
   final int ticket;
@@ -154,6 +156,11 @@ class TestAdmissionLedgerPending {
   final int minCores;
   final int minMemoryBytes;
   final DateTime requestedAt;
+
+  /// The admitting process; a ticket whose owner is gone (or whose pid now
+  /// names another process) is dropped at once instead of waiting out the TTL.
+  final int? ownerPid;
+  final String? ownerIdentity;
 
   /// True when the request is one existing test file, the only shape that may
   /// use the focused memory exception.
@@ -167,6 +174,8 @@ class TestAdmissionLedgerPending {
     'min_memory_bytes': minMemoryBytes,
     'requested_at': requestedAt.toUtc().toIso8601String(),
     if (singleFileRun) 'single_file': true,
+    if (ownerPid != null) 'pid': ownerPid,
+    if (ownerIdentity != null) 'pid_identity': ownerIdentity,
   };
 
   static TestAdmissionLedgerPending? fromJson(Object? raw) {
@@ -177,6 +186,8 @@ class TestAdmissionLedgerPending {
     final minCores = raw['min_cores'];
     final minMemory = raw['min_memory_bytes'];
     final requestedAt = DateTime.tryParse('${raw['requested_at'] ?? ''}');
+    final ownerPid = raw['pid'];
+    final ownerIdentity = raw['pid_identity'];
     if (ticket is! int || ticket < 0) return null;
     if (runId is! String || runId.isEmpty) return null;
     if (kind is! String || kind.isEmpty) return null;
@@ -191,6 +202,10 @@ class TestAdmissionLedgerPending {
       minMemoryBytes: minMemory,
       requestedAt: requestedAt,
       singleFileRun: raw['single_file'] == true,
+      ownerPid: ownerPid is int && ownerPid > 0 ? ownerPid : null,
+      ownerIdentity: ownerIdentity is String && ownerIdentity.isNotEmpty
+          ? ownerIdentity
+          : null,
     );
   }
 }
