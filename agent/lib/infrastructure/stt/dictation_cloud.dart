@@ -350,3 +350,22 @@ abstract class CloudTranscriptionEngine implements SttEngine {
     if (!_events.isClosed) _events.add(event);
   }
 }
+
+/// A cloud source that cannot start on this build or whose connection is gone:
+/// the typed cause is published when the take ends, and nothing is sent
+/// anywhere — never a fallback to the internal model or another provider.
+class UnavailableCloudEngine extends CloudTranscriptionEngine {
+  UnavailableCloudEngine({
+    required this.failure,
+    required super.modelId,
+    required super.language,
+  });
+
+  final SttException failure;
+
+  @override
+  void onAudio(Uint8List pcm16) {}
+
+  @override
+  Future<void> drain() async => fail(failure);
+}

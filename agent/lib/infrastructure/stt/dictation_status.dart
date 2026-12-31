@@ -33,6 +33,7 @@ Map<String, dynamic> dictationStatusPayload({
   required bool hasOverridePath,
   required bool overrideReady,
   Map<String, dynamic>? install,
+  Map<String, dynamic>? source,
 }) {
   return {
     'supported': readiness.isSupported,
@@ -41,6 +42,9 @@ Map<String, dynamic> dictationStatusPayload({
     'busy': busy,
     'selected': selectedModelId,
     'install': ?install,
+    // Where dictation sends audio, readable before the press: provider, place,
+    // mode and language. Never a credential.
+    'source': ?source,
     // Host filesystem layout is never part of a status payload. A local or
     // hosted reader only needs to know that an override exists.
     'has_model_path': hasOverridePath,
@@ -67,6 +71,7 @@ Map<String, dynamic> dictationSettingsPayload({
   required bool busy,
   required bool hasOverridePath,
   required bool overrideReady,
+  Map<String, dynamic>? source,
 }) {
   return {
     'enabled': settings.enabled,
@@ -77,6 +82,7 @@ Map<String, dynamic> dictationSettingsPayload({
     if (readiness.reason != null) 'reason': readiness.reason,
     'busy': busy,
     'has_model_path': hasOverridePath,
+    'source': ?source,
     'models': dictationModelRows(
       settings: settings,
       store: store,
