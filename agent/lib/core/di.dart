@@ -104,6 +104,8 @@ import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_key_carry_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
@@ -401,6 +403,18 @@ void setupDI() {
     () => ProviderCredentialService(
       getIt<ProviderInstanceRepository>(),
       getIt<SecretStore>(),
+    ),
+  );
+  // Plan 746d: the one-time carry of the legacy `.env` Serper key into a
+  // Serper connection through the secret owner.
+  getIt.registerLazySingleton<SerperKeyCarryService>(
+    () => SerperKeyCarryService(
+      config: getIt<Config>(),
+      envFile: getIt<EnvFileService>(),
+      repository: getIt<ProviderInstanceRepository>(),
+      instances: getIt<ProviderInstanceService>(),
+      credentials: getIt<ProviderCredentialService>(),
+      secrets: getIt<SecretStore>(),
     ),
   );
   // Plan 29: instance CRUD + name suggestion + draft/ready lifecycle.
@@ -898,7 +912,13 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebSearchService>(
     () => WebSearchService(
-      serperApiKeyResolver: () => getIt<Config>().serperApiKey,
+      // Plan 746d: a Serper connection's stored credential wins; a Home with
+      // no connection keeps today's `.env` path.
+      serperApiKeyResolver: () => resolveSerperSearchApiKey(
+        repository: getIt<ProviderInstanceRepository>(),
+        secrets: getIt<SecretStore>(),
+        config: getIt<Config>(),
+      ),
       preferredProviderResolver: () => getIt<Config>().webSearchProvider,
     ),
   );

@@ -426,6 +426,24 @@ class ProviderRegistry {
       abilities: [ProviderAbility.transcription],
       transcriptionWire: 'streaming',
     ),
+    // serper — plan 746d: web search as one connection. Search ability only,
+    // bound to its own wire; no chat protocol and no model list. Declared last
+    // so every earlier template keeps its relative order.
+    ProviderProfile(
+      name: 'serper',
+      displayName: 'Serper',
+      description: 'Google web results through Serper',
+      defaultBaseUrl: 'https://google.serper.dev',
+      envApiKeyName: 'SERPER_API_KEY',
+      authType: 'api_key',
+      apiMode: 'search_serper',
+      docsUrl: 'https://serper.dev/dashboard',
+      apiKeyRequirement: ApiKeyRequirement.required,
+      authMethods: [ProviderAuthMethod.apiKey],
+      supportsModelFetch: false,
+      abilities: [ProviderAbility.search],
+      searchWire: 'serper_search',
+    ),
   ];
 
   static ProviderProfile? findByNameOrAlias(String identifier) {

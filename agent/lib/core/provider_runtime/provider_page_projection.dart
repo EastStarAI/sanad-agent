@@ -3,6 +3,8 @@ import 'provider_abilities.dart';
 import 'provider_ability_service.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
+import 'provider_protocol_constants.dart';
+import 'serper_search_key.dart';
 import '../config.dart';
 
 /// Plan 746b G1: the one read projection behind the Models and Providers page.
@@ -81,7 +83,7 @@ class ProviderPageProjection {
         'state': 'not_ready',
         'executable': false,
       },
-      _searchTask(),
+      _searchTask(instances),
       {
         'ability': ProviderAbility.imageGeneration.wireName,
         'state': 'not_ready',
@@ -107,7 +109,7 @@ class ProviderPageProjection {
         'provider_name': hasSearchProvider
             ? _searchProviderNames[searchProvider]
             : null,
-        'has_key': _config?.serperApiKey.isNotEmpty ?? false,
+        'has_key': _searchHasKey(instances),
       },
     };
   }
@@ -207,7 +209,7 @@ class ProviderPageProjection {
     'reason': reason,
   };
 
-  Map<String, dynamic> _searchTask() {
+  Map<String, dynamic> _searchTask(List<ProviderInstance> instances) {
     final provider = _searchProvider();
     if (!_searchProviderNames.containsKey(provider)) {
       return const {
@@ -223,9 +225,20 @@ class ProviderPageProjection {
       'provider_kind': 'search',
       'provider_name': _searchProviderNames[provider],
       'search_provider': provider,
-      'has_key': _config?.serperApiKey.isNotEmpty ?? false,
-      'place': ProviderPlace.cloud.wireName,
+      'has_key': _searchHasKey(instances),
+      'place': 'cloud',
     };
+  }
+
+  /// Plan 746d: a ready Serper connection carries the key even when the legacy
+  /// `.env` value was never set (a fresh Home that added the connection).
+  bool _searchHasKey(List<ProviderInstance> instances) {
+    if (_config?.serperApiKey.isNotEmpty ?? false) return true;
+    return instances.any(
+      (instance) =>
+          instance.templateId == serperSearchTemplateId &&
+          instance.status == InstanceStatus.ready,
+    );
   }
 
   List<Map<String, dynamic>> _decisionsTask(

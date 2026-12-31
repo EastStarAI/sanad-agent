@@ -97,6 +97,10 @@ class ProviderProfile {
   /// transcription wire for this template (task 1277).
   final String? transcriptionWire;
 
+  /// The web search wire this template is bound to, declared with its binding
+  /// (Plan 746d); null when Sanad binds no search wire for this template.
+  final String? searchWire;
+
   /// Plan 746c: where this template runs. Local engine templates are `local`,
   /// official cloud templates are `cloud`, and the user-defined `custom`
   /// template carries no fixed place (its address decides at runtime).
@@ -129,6 +133,7 @@ class ProviderProfile {
     this.catalogModelWire = false,
     this.abilities = const [ProviderAbility.chat],
     this.transcriptionWire,
+    this.searchWire,
     this.place = ProviderPlace.cloud,
   });
 
@@ -138,8 +143,8 @@ class ProviderProfile {
   bool get declaresChat => abilities.contains(ProviderAbility.chat);
 
   /// This template's declared abilities with their wire binding: chat is
-  /// bound to the template's present [apiMode], every other ability carries
-  /// no wire until its own task ships one.
+  /// bound to the template's present [apiMode], transcription to
+  /// [transcriptionWire] and search to [searchWire].
   List<ProviderAbilityDeclaration> get abilityDeclarations => [
     for (final ability in abilities)
       ProviderAbilityDeclaration(
@@ -148,6 +153,8 @@ class ProviderProfile {
             ? apiMode
             : ability == ProviderAbility.transcription
             ? transcriptionWire
+            : ability == ProviderAbility.search
+            ? searchWire
             : null,
       ),
   ];
@@ -212,6 +219,7 @@ class ProviderProfile {
     defaultRequestsPerMinute: defaultRequestsPerMinute,
     abilities: abilities,
     transcriptionWire: transcriptionWire,
+    searchWire: searchWire,
     place: place,
   );
 

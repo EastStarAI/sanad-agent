@@ -60,12 +60,24 @@ class WebSearchService {
             DuckDuckGoProvider(client: _client),
           ],
     );
-    if (preferredProvider.isNotEmpty) {
+    if (preferredProvider == 'serper') {
+      // A chosen Serper is tried first, then the free provider as fallback.
       orderedProviders.sort((a, b) {
-        if (a.name == preferredProvider) return -1;
-        if (b.name == preferredProvider) return 1;
+        if (a.name == 'serper') return -1;
+        if (b.name == 'serper') return 1;
         return 0;
       });
+    } else {
+      // DuckDuckGo is free only: a free (or unknown) default never falls
+      // through to the paid provider inside the service (Plan 746d).
+      orderedProviders.removeWhere((provider) => provider.name == 'serper');
+      if (preferredProvider.isNotEmpty) {
+        orderedProviders.sort((a, b) {
+          if (a.name == preferredProvider) return -1;
+          if (b.name == preferredProvider) return 1;
+          return 0;
+        });
+      }
     }
 
     for (final provider in orderedProviders) {

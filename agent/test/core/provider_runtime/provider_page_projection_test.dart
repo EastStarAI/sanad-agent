@@ -1,6 +1,9 @@
 // Plan 746b G1: the one read projection behind the Models and Providers page.
 
+import 'dart:io';
+
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_capability_settings_repository.dart';
@@ -201,6 +204,40 @@ void main() {
       expect(searchBlock['provider_name'], 'Serper');
       expect(searchBlock['has_key'], isTrue);
       expect(page.toString(), isNot(contains('super-secret-serper-key')));
+    },
+  );
+
+  test(
+    'a ready Serper connection reports the search key without a legacy key',
+    () {
+      final home = Directory.systemTemp.createTempSync('sanad-projection-');
+      setSanadHomeOverride(home.path);
+      addTearDown(() {
+        setSanadHomeOverride(null);
+        home.deleteSync(recursive: true);
+      });
+      final serper = _create(
+        repo,
+        instances,
+        templateId: 'serper',
+        name: 'Serper',
+      );
+      final page = projection(
+        config: Config(environment: const {'WEB_SEARCH_PROVIDER': 'serper'}),
+      ).build();
+
+      final search = (page['tasks'] as List).cast<Map>().firstWhere(
+        (t) => t['ability'] == 'search',
+      );
+      expect(search['state'], 'chosen');
+      expect(search['provider_name'], 'Serper');
+      expect(search['has_key'], isTrue);
+      final providers = (page['providers'] as List).cast<Map>();
+      final row = providers.firstWhere((p) => p['id'] == serper.id);
+      final ability = (row['abilities'] as List).cast<Map>().single;
+      expect(ability['ability'], 'search');
+      expect(ability['executable'], isTrue);
+      expect(ability['wire'], isNotNull);
     },
   );
 
