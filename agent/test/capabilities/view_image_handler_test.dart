@@ -40,6 +40,7 @@ void main() {
     late File internalImage;
     late File externalImage;
     late int reads;
+    late List<String> readPaths;
 
     setUp(() async {
       root = await Directory.systemTemp.createTemp('view-image-handler-test');
@@ -54,6 +55,7 @@ void main() {
       externalImage = File('${external.path}/outside.bin')
         ..writeAsBytesSync(imageBytes);
       reads = 0;
+      readPaths = [];
     });
 
     tearDown(() => root.delete(recursive: true));
@@ -63,6 +65,7 @@ void main() {
       imageWorker: worker ?? _FakeImageWorker(),
       readBytes: (path) async {
         reads++;
+        readPaths.add(path);
         return File(path).readAsBytes();
       },
     );
@@ -172,6 +175,78 @@ void main() {
         }
       });
 
+      test('reach exactly the target of the once-decoded plain path', () async {
+        final bytes = internalImage.readAsBytesSync();
+        // Same-named files, so a wrong target still opens and is caught.
+        for (final path in [
+          '${root.path}/same.png',
+          '${workspace.path}/same.png',
+          '${workspace.path}/nested/same.png',
+          '${workspace.path}/a%20b.png',
+          '${workspace.path}/a b.png',
+          '${external.path}/same.png',
+        ]) {
+          File(path)
+            ..createSync(recursive: true)
+            ..writeAsBytesSync(bytes);
+        }
+        Directory('${workspace.path}/nested/deep').createSync();
+        Link('${workspace.path}/linked').createSync(external.path);
+        final w = workspace.path;
+        for (final (link, plain, target, asks) in [
+          // An encoded separator before a parent segment.
+          (
+            'file://$w/nested%2Fdeep/../same.png',
+            '$w/nested/deep/../same.png',
+            '$w/nested/same.png',
+            false,
+          ),
+          (
+            'file://${root.path}/workspace%2Fnested/../same.png',
+            '${root.path}/workspace/nested/../same.png',
+            '$w/same.png',
+            false,
+          ),
+          (
+            'file://$w/nested%2F..%2F../external%2fsame.png',
+            '$w/nested/../../external/same.png',
+            '${external.path}/same.png',
+            true,
+          ),
+          // A percent escape in the name itself is decoded only once.
+          ('file://$w/a%2520b.png', '$w/a%20b.png', '$w/a%20b.png', false),
+          // Symlinks, directly and through parent segments.
+          (
+            'file://$w/linked%2Fsame.png',
+            '$w/linked/same.png',
+            '${external.path}/same.png',
+            true,
+          ),
+          (
+            'file://$w/linked%2Fx/../../same.png',
+            '$w/linked/x/../../same.png',
+            '$w/same.png',
+            false,
+          ),
+        ]) {
+          final canonical = File(target).resolveSymbolicLinksSync();
+          for (final deny in [false, true]) {
+            for (final input in [link, plain]) {
+              readPaths = [];
+              final (result, asked) = await view(input, deny: deny);
+              final refused = asks && deny;
+              expect(asked, asks ? [canonical] : isEmpty, reason: input);
+              expect(
+                result.errorCode,
+                refused ? ToolResultErrorCode.permissionDenied : isNull,
+                reason: input,
+              );
+              expect(readPaths, refused ? isEmpty : [canonical], reason: input);
+            }
+          }
+        }
+      });
+
       test('honor exactly the attachment grant', () async {
         Future<ToolExecutionResult> viewGranted(String link) =>
             handler().executeResult(
@@ -194,6 +269,8 @@ void main() {
           'file://user@localhost${internalImage.path}',
           'file://localhost:80${internalImage.path}',
           'file://',
+          'file://localhost',
+          'file://localhost.example${internalImage.path}',
           'file://${internalImage.path}?x=1',
           'file://${internalImage.path}#part',
           'file://${internalImage.path}%00',
@@ -217,6 +294,10 @@ void main() {
             ViewImageHandler.localPathFromFileLink(link, windows: true);
         expect(windowsPath('file:///C:/My%20Pics/a.png'), 'C:/My Pics/a.png');
         expect(windowsPath('file://localhost/c%3A/a.png'), 'c:/a.png');
+        expect(
+          windowsPath('file:///C:/a%5Cb/../c.png'),
+          r'C:/a\b/../c.png',
+        );
         expect(windowsPath('file:////server/share/a.png'), isNull);
         expect(windowsPath('file:///%5C%5Cserver/share/a.png'), isNull);
         expect(windowsPath('file://server/share/a.png'), isNull);

@@ -150,40 +150,50 @@ abstract final class UserAttachmentWireDiscloser {
   /// user message content for [nonSafeAttachments], normally
   /// [UserAttachmentPartition.disclosedFiles].
   ///
-  /// Files and pictures form separate blocks, each in message order, so the
-  /// instruction to read a file never applies to a picture already on the wire.
-  /// Without any resolvable reference, returns [originalContent] or an empty
-  /// string.
+  /// All lines form one list in message order. When it mixes files and
+  /// pictures, the guidance names each kind by its position in that list, so
+  /// the instruction to read a file never applies to a picture already on the
+  /// wire. Without any resolvable reference, returns [originalContent] or an
+  /// empty string.
   static String discloseContent({
     required String? originalContent,
     required List<UserAttachment> nonSafeAttachments,
     AttachmentStore? attachmentStore,
   }) {
-    final fileLines = <String>[];
-    final pictureLines = <String>[];
+    final lines = <String>[];
+    final files = <int>[];
+    final pictures = <int>[];
     for (final att in nonSafeAttachments) {
       final line = formatReferenceLine(att, attachmentStore: attachmentStore);
       // Never emit guidance for a reference that could not be resolved to an
       // agent-side store path.
       if (line == null) continue;
-      (isProviderSafeImage(att) ? pictureLines : fileLines).add(line);
+      lines.add(line);
+      (isProviderSafeImage(att) ? pictures : files).add(lines.length);
     }
-    if (fileLines.isEmpty && pictureLines.isEmpty) {
-      return originalContent ?? '';
-    }
+    if (lines.isEmpty) return originalContent ?? '';
 
     final trimmedContent = originalContent?.trim() ?? '';
     return [
       if (trimmedContent.isNotEmpty) trimmedContent,
-      if (fileLines.isNotEmpty) ...[
-        fileLines.join('\n'),
-        fileLines.length == 1 ? guidanceSentence : pluralGuidanceSentence,
-      ],
-      if (pictureLines.isNotEmpty) ...[
-        pictureLines.join('\n'),
-        pictureLines.length == 1
+      lines.join('\n'),
+      if (pictures.isEmpty)
+        files.length == 1 ? guidanceSentence : pluralGuidanceSentence
+      else if (files.isEmpty)
+        pictures.length == 1
             ? pictureGuidanceSentence
-            : pluralPictureGuidanceSentence,
+            : pluralPictureGuidanceSentence
+      else ...[
+        files.length == 1
+            ? 'Attachment ${files.single} is a file; '
+                  'use your tools to read it, it is available on disk.'
+            : 'Attachments ${files.join(', ')} are files; '
+                  'use your tools to read them, they are available on disk.',
+        pictures.length == 1
+            ? 'Attachment ${pictures.single} is the attached picture; '
+                  'use its path only to copy or move it.'
+            : 'Attachments ${pictures.join(', ')} are the attached pictures; '
+                  'use their paths only to copy or move them.',
       ],
     ].join('\n\n');
   }

@@ -245,34 +245,42 @@ class ViewImageHandler {
         lower.startsWith('data:');
   }
 
+  static const String _fileLinkPrefix = 'file://';
+  static final RegExp _localFileLinkHost = RegExp(
+    r'^localhost(?=/)',
+    caseSensitive: false,
+  );
+  static final RegExp _percentEscapes = RegExp(r'(?:%[0-9a-fA-F]{2})+');
+
   static bool _isFileLink(String path) =>
-      path.toLowerCase().startsWith('file://');
+      path.toLowerCase().startsWith(_fileLinkPrefix);
 
   /// Converts a local `file://` link to the plain path it names, or null when
   /// the link names another host or no usable path.
   ///
-  /// The result carries no authority: it goes through the same scope check as a
-  /// path the model typed, so `..` segments, encoded or not, gain nothing.
+  /// Works on the text as written, never on [Uri]: Uri removes `..` segments
+  /// before an encoded separator is decoded and so names another file. Escapes
+  /// are decoded exactly once, and the result carries no authority: it goes
+  /// through the same resolver and scope check as a path the model typed.
   static String? localPathFromFileLink(String link, {bool? windows}) {
-    final uri = Uri.tryParse(link);
-    if (uri == null ||
-        (uri.authority.isNotEmpty && uri.authority != 'localhost') ||
-        uri.hasQuery ||
-        uri.hasFragment) {
+    final encoded = link
+        .substring(_fileLinkPrefix.length)
+        .replaceFirst(_localFileLinkHost, '');
+    if (!encoded.startsWith('/') || encoded.contains(RegExp('[?#]'))) {
       return null;
     }
     final String path;
     try {
-      // Not Uri.toFilePath: it throws on an encoded separator, which must reach
-      // the ordinary scope check instead.
-      path = Uri.decodeComponent(uri.path);
+      // Only whole escapes are decoded: raw non-ASCII letters and a lone `%`
+      // are already literal.
+      path = encoded.replaceAllMapped(
+        _percentEscapes,
+        (match) => Uri.decodeComponent(match[0]!),
+      );
     } on FormatException {
       return null;
-    } on ArgumentError {
-      return null;
     }
-    // Uri parses a bare `file://` as the root directory, never an image.
-    if (path == '/' || path.contains('\x00')) return null;
+    if (path.contains('\x00')) return null;
     if (!(windows ?? Platform.isWindows)) return path;
     // `//server/share` is a network host written without an authority.
     if (RegExp(r'^[/\\]{2}').hasMatch(path)) return null;

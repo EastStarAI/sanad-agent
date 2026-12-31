@@ -12,6 +12,7 @@ import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/codex_responses_adapter.dart';
+import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/ollama_adapter.dart';
@@ -159,6 +160,69 @@ void main() {
   String pictureText(String content, String name, String id) =>
       '$content\n\n[$name](${payloadUri(id)})\n\n'
       '${UserAttachmentWireDiscloser.pictureGuidanceSentence}';
+
+  /// Sends picture, PDF, picture through [adapter] and checks the one wire text
+  /// and the pictures, whatever shape the provider gives them.
+  Future<void> expectMixedWire(
+    LLMAdapter adapter,
+    List<Map<String, dynamic>> requests,
+  ) async {
+    UserAttachment attachment(String name, {required bool picture}) =>
+        createAttachment(
+          id: 'mixed-$name',
+          safeName: name,
+          mimeType: picture ? 'image/png' : 'application/pdf',
+          bytes: picture ? validPngBytes : validPdfBytes,
+          kind: picture ? UserAttachmentKind.image : UserAttachmentKind.file,
+        );
+    await adapter.generateResponse(
+      [
+        Message(
+          role: MessageRole.user,
+          content: 'Review all',
+          attachments: [
+            attachment('a.png', picture: true),
+            attachment('specs.pdf', picture: false),
+            attachment('b.png', picture: true),
+          ],
+        ),
+      ],
+      options: LLMRequestOptions(
+        attachmentStore: store,
+        routeCapabilitySnapshot: const ModelCapabilityOverride(
+          supportsImageInput: true,
+        ),
+      ),
+    );
+
+    Iterable<String> strings(Object? node) => switch (node) {
+      final String text => [text],
+      final List<dynamic> items => items.expand(strings),
+      final Map<dynamic, dynamic> map => map.values.expand(strings),
+      _ => const [],
+    };
+    final wire = strings(requests.single).toList();
+    expect(
+      wire.where((text) => text.contains('Review all')).single,
+      'Review all\n\n'
+      '[a.png](${payloadUri('mixed-a.png')})\n'
+      '[specs.pdf](${payloadUri('mixed-specs.pdf')})\n'
+      '[b.png](${payloadUri('mixed-b.png')})\n\n'
+      'Attachment 2 is a file; '
+      'use your tools to read it, it is available on disk.\n\n'
+      'Attachments 1, 3 are the attached pictures; '
+      'use their paths only to copy or move them.',
+    );
+    expect(
+      wire.where((text) => text.endsWith(base64Encode(validPngBytes))),
+      hasLength(2),
+    );
+    expect(
+      jsonEncode(requests.single),
+      isNot(contains(base64Encode(validPdfBytes))),
+      reason: 'A PDF never leaves as a file.',
+    );
+  }
 
   group('UserAttachmentWireDiscloser Unit Tests', () {
     test('identifies provider-safe images vs files/unsafe image formats', () {
@@ -327,7 +391,7 @@ void main() {
       },
     );
 
-    test('discloses files and pictures as separate blocks in order', () {
+    test('discloses mixed attachments as one list in message order', () {
       UserAttachment picture(String id) => createAttachment(
         id: id,
         safeName: '$id.png',
@@ -354,8 +418,26 @@ void main() {
       expect(
         disclose('look', [picture('b'), pdf('doc'), picture('a')]),
         'look\n\n'
-        '[doc.pdf](${payloadUri('doc')})\n\n'
-        'Use your tools to read this file; it is available on disk.\n\n'
+        '[b.png](${payloadUri('b')})\n'
+        '[doc.pdf](${payloadUri('doc')})\n'
+        '[a.png](${payloadUri('a')})\n\n'
+        'Attachment 2 is a file; '
+        'use your tools to read it, it is available on disk.\n\n'
+        'Attachments 1, 3 are the attached pictures; '
+        'use their paths only to copy or move them.',
+      );
+      expect(
+        disclose(null, [pdf('one'), picture('p'), pdf('two')]),
+        endsWith(
+          'Attachments 1, 3 are files; '
+          'use your tools to read them, they are available on disk.\n\n'
+          'Attachment 2 is the attached picture; '
+          'use its path only to copy or move it.',
+        ),
+      );
+      expect(
+        disclose('look', [picture('b'), picture('a')]),
+        'look\n\n'
         '[b.png](${payloadUri('b')})\n[a.png](${payloadUri('a')})\n\n'
         'The attached pictures are also these files on disk; '
         'use the paths to copy or move them.',
@@ -861,79 +943,9 @@ void main() {
       },
     );
 
-    test(
-      'mixed safe image + non-image -> safe image part + file reference in text part',
-      () async {
-        final png = createAttachment(
-          id: 'openai-mix-png',
-          safeName: 'diagram.png',
-          mimeType: 'image/png',
-          bytes: validPngBytes,
-          kind: UserAttachmentKind.image,
-        );
-        final pdf = createAttachment(
-          id: 'openai-mix-pdf',
-          safeName: 'specs.pdf',
-          mimeType: 'application/pdf',
-          bytes: validPdfBytes,
-          kind: UserAttachmentKind.file,
-        );
-
-        final message = Message(
-          role: MessageRole.user,
-          content: 'Review both files',
-          attachments: [png, pdf],
-        );
-
-        await adapter.generateResponse(
-          [message],
-          options: LLMRequestOptions(
-            attachmentStore: store,
-            routeCapabilitySnapshot: const ModelCapabilityOverride(
-              supportsImageInput: true,
-            ),
-          ),
-        );
-
-        expect(requests, hasLength(1));
-        final wireUserMsg = (requests.single['messages'] as List).firstWhere(
-          (m) => m['role'] == 'user',
-        );
-        final parts = wireUserMsg['content'] as List<dynamic>;
-
-        final textPart = parts.firstWhere((p) => p['type'] == 'text');
-        final text = textPart['text'] as String;
-        final expectedPdfPath = p.normalize(
-          '${scratch.path}/attachments/openai-mix-pdf/payload',
-        );
-        expect(text, contains('Review both files'));
-        expect(text, contains('[specs.pdf](${Uri.file(expectedPdfPath)})'));
-        expect(text, contains(UserAttachmentWireDiscloser.guidanceSentence));
-        expect(
-          UserAttachmentWireDiscloser.guidanceSentence.allMatches(text),
-          hasLength(1),
-        );
-        expect(
-          text,
-          contains('[diagram.png](${payloadUri('openai-mix-png')})'),
-        );
-        expect(
-          UserAttachmentWireDiscloser.pictureGuidanceSentence.allMatches(text),
-          hasLength(1),
-        );
-        expect(
-          jsonEncode(requests.single),
-          isNot(contains(base64Encode(validPdfBytes))),
-          reason: 'A PDF never leaves as a file.',
-        );
-
-        final imagePart = parts.firstWhere((p) => p['type'] == 'image_url');
-        expect(
-          imagePart['image_url']['url'],
-          startsWith('data:image/png;base64,'),
-        );
-      },
-    );
+    test('mixed attachments keep their order and both pictures', () async {
+      await expectMixedWire(adapter, requests);
+    });
   });
 
   test('a picture of an old conversation gets its link line on replay', () {
@@ -1055,6 +1067,10 @@ void main() {
         expect(rawPayload, isNot(contains(fakeClientPath1)));
       },
     );
+
+    test('mixed attachments keep their order and both pictures', () async {
+      await expectMixedWire(adapter, requests);
+    });
 
     test('safe image -> image block with base64 AND its link line', () async {
       final png = createAttachment(
@@ -1233,6 +1249,10 @@ void main() {
         expect(rawPayload, isNot(contains(fakeClientPath1)));
       },
     );
+
+    test('mixed attachments keep their order and both pictures', () async {
+      await expectMixedWire(adapter, requests);
+    });
 
     test(
       'safe image -> input_image with base64 AND its link line in input_text',
@@ -1417,6 +1437,10 @@ void main() {
         expect(rawPayload, isNot(contains(fakeClientPath1)));
       },
     );
+
+    test('mixed attachments keep their order and both pictures', () async {
+      await expectMixedWire(adapter, requests);
+    });
 
     test(
       'safe image -> base64 in images array AND its link line in content',
