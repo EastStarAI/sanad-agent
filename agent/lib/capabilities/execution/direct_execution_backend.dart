@@ -451,6 +451,7 @@ class DirectExecutionBackend implements ExecutionBackend {
 
     // Secrets are redacted here, before anything is cut or saved.
     void collect(String chunk) {
+      if (chunk.isEmpty) return;
       totalChars += chunk.length;
       var remainingChunk = chunk;
       final availableHead = headLimit - head.length;

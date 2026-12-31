@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,7 @@ import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
@@ -125,28 +127,43 @@ void main() {
     const short = 'fake-twin';
     const long = 'fake-twin-longer-1347';
 
-    Future<({String output, List<String> progress})> run(String command) async {
+    Future<({String output, List<String> progress})> run(
+      String command, {
+      int? timeoutMs,
+      RunCancellationScope? scope,
+      String? terminalReason,
+      bool killed = false,
+    }) async {
       await vaults.put(vaults.custom, {
         'DEMO_CUT': value,
         'DEMO_SHORT': short,
         'DEMO_LONG': long,
       });
       final progress = <String>[];
-      final result = await shell().executeResult(
+      final running = shell().executeResult(
         {
           'command': command,
           'description': 'print',
+          'timeout_ms': ?timeoutMs,
           'secrets': ['DEMO_CUT', 'DEMO_SHORT', 'DEMO_LONG'],
         },
         context: ToolContext(
           sessionId: 'shell-secrets',
           metadata: {CommandAuthority.payloadKey: CommandAuthority.owner.value},
-          onExecutionProgress: (p) =>
-              progress.add('${p['stdout']}|${p['stderr']}'),
+          cancellationScope: scope,
+          onExecutionProgress: (p) {
+            progress.add('${p['stdout']}|${p['stderr']}');
+            if (scope != null && p['stderr'] == 'err ') {
+              unawaited(scope.cancel());
+            }
+          },
         ),
       );
-      expect(result.isError, isFalse, reason: result.displayText);
-      return (output: decode(result)['output'] as String, progress: progress);
+      final result = await running;
+      final payload = decode(result);
+      expect(result.isError, killed || terminalReason != null);
+      expect(payload['terminal_reason'], terminalReason);
+      return (output: payload['output'] as String, progress: progress);
     }
 
     test('split over two pieces, on stdout and stderr', () async {
@@ -185,6 +202,43 @@ void main() {
       expect(r.progress.join(), isNot(contains('longer')));
       expect(r.progress.join(), isNot(contains('fake-')));
     });
+
+    test(
+      'pipe closure flushes pending text on timeout, stop and kill',
+      () async {
+        const command =
+            r'printf "out %s" "$DEMO_SHORT"; sleep 0.2; '
+            r'printf "err %s" "${DEMO_CUT%??????????}" >&2; ';
+        final scope = RunCancellationScope(
+          sessionId: 'shell-secrets',
+          runId: 'secret-stop',
+          workItemId: null,
+          generation: 1,
+        );
+        for (final r in [
+          await run(
+            '${command}sleep 30',
+            timeoutMs: 1000,
+            terminalReason: 'timed_out',
+          ),
+          await run(
+            '${command}sleep 30',
+            scope: scope,
+            terminalReason: 'cancelled_by_user',
+            timeoutMs: 3000,
+          ),
+          await run(command + r'kill -KILL $$', killed: true),
+        ]) {
+          expect(
+            r.output,
+            startsWith(
+              'out [REDACTED:DEMO_SHORT]\nSTDERR:\nerr fake-cut-value-1347-',
+            ),
+          );
+          expect(r.output, isNot(contains(short)));
+        }
+      },
+    );
 
     test('output without a value is unchanged, partial ending too', () async {
       const text = 'fake-cut-valuX fake-twi é fake-cut-val';
