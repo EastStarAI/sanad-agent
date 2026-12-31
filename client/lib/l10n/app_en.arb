@@ -3100,7 +3100,7 @@
   "modelsChangeSearchHint": "Search for a model",
   "modelsChangeUsedNow": "Used now",
   "modelsChangeAudioNeverLeaves": "Audio never leaves the device.",
-  "modelsChangeChatNewConversationNote": "A new conversation starts with the model you last used in one. This choice applies when you have not used any yet, and to what Sanad runs on its own.",
+  "modelsChangeChatNewConversationNote": "A new conversation starts with the model you last used. This choice is for what Sanad runs on its own.",
   "modelsChangeLoadError": "Could not load this section.",
   "modelsChangeSaveFailed": "Could not save the choice. Try again.",
   "modelsChangeChatDisabled": "Chat is turned off for this provider.",

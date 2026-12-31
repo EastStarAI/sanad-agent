@@ -487,9 +487,10 @@ For transcription the chosen row shows the source in use: the local model
 from Sanad as before, or the connected provider's name when audio goes to
 the cloud, and an invalid or vanished source says a source must be chosen.
 Change/Choose opens that task's dedicated change sheet (chat, transcription,
-or web search). The chat sheet ends its list with a quiet note that a new
-conversation starts with the model last used in one, and that this choice
-applies when none has been used yet and to what Sanad runs on its own. The transcription sheet lists the Sanad models first (audio
+or web search). The chat sheet notes that a new conversation starts with the
+last-used model (including the one saved during setup), and that this choice
+sets the Agent's default for implicit model routing.
+The transcription sheet lists the Sanad models first (audio
 never leaves the device) and then, on an Agent that can choose the source,
 a **With your key** section: every connected provider usable for
 transcription with how the text arrives and a **Connected** mark, the check

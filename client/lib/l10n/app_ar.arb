@@ -1710,7 +1710,7 @@
   "modelsChangeSearchHint": "ابحث عن نموذج",
   "modelsChangeUsedNow": "المستخدم الآن",
   "modelsChangeAudioNeverLeaves": "الصوت لا يغادر الجهاز.",
-  "modelsChangeChatNewConversationNote": "المحادثة الجديدة تبدأ بآخر نموذج استخدمته في محادثة. هذا الاختيار لمن لم يستخدم نموذجاً بعد، ولما يشغله سند وحده.",
+  "modelsChangeChatNewConversationNote": "المحادثة الجديدة تبدأ بآخر نموذج استخدمته. هذا الاختيار لما يشغله سند وحده.",
   "modelsChangeLoadError": "تعذر تحميل هذا القسم.",
   "modelsChangeSaveFailed": "تعذر حفظ الاختيار. حاول مرة أخرى.",
   "modelsChangeChatDisabled": "المحادثة متوقفة لهذا المزود.",

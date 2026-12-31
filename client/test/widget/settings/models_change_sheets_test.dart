@@ -245,7 +245,11 @@ void main() {
         await _openChat(tester);
         expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
         final l10n = _l10n(tester);
-        final note = find.text(l10n.modelsChangeChatNewConversationNote);
+        final note = find.text(
+          locale.languageCode == 'ar'
+              ? 'المحادثة الجديدة تبدأ بآخر نموذج استخدمته. هذا الاختيار لما يشغله سند وحده.'
+              : 'A new conversation starts with the model you last used. This choice is for what Sanad runs on its own.',
+        );
         expect(find.byType(ModelsChangeLoading), findsOneWidget);
         expect(note.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -281,20 +285,14 @@ void main() {
         );
         await _frames(tester);
         expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
-        expect(
-          find.text(_l10n(tester).modelsChangeChatNewConversationNote),
-          findsNothing,
-        );
+        expect(note, findsNothing);
         expect(tester.takeException(), isNull);
         await tester.tap(find.byKey(const Key('models_change_close')));
         await _frames(tester);
 
         await _openSearch(tester);
         expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
-        expect(
-          find.text(_l10n(tester).modelsChangeChatNewConversationNote),
-          findsNothing,
-        );
+        expect(note, findsNothing);
         expect(tester.takeException(), isNull);
         await tester.tap(find.byKey(const Key('models_change_close')));
         await _frames(tester);
