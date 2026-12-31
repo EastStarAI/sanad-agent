@@ -102,8 +102,25 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   /// Replays a write that was deferred while the IME composition was live.
   void _onControllerChanged() {
     if (_insertion.hasPending && !widget.chatController.value.composing.isValid) {
-      _insertion.flushPending(widget.chatController);
+      _insertion.flushPending(widget.chatController, reduceMotion: _reduceMotion());
+      _transferWordFade();
     }
+  }
+
+  bool _reduceMotion() =>
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+      WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+
+  /// Hands the last dictation write’s fade to the composer controller.
+  void _transferWordFade() {
+    final fade = _insertion.takePendingWordFade();
+    if (fade == null) return;
+    widget.chatController.noteDictationWordFade(
+      start: fade.start,
+      end: fade.end,
+      bornAt: fade.bornAt,
+      reduceMotion: fade.reduceMotion,
+    );
   }
 
   /// One first-use sheet per session-ending refusal, not one per rebuild.
@@ -120,6 +137,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
       // Cancel/discard is one step: the whole session range leaves the
       // composer, and user edits outside it are untouched.
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     } else {
       // `previous` is what this session already wrote: if the range was lost,
       // the new text replaces it instead of being appended to it.
@@ -127,7 +145,9 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         widget.chatController,
         text,
         previous: previous,
+        reduceMotion: _reduceMotion(),
       );
+      _transferWordFade();
     }
   }
 
@@ -143,6 +163,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
   void _settle(DictationState state) {
     if (state.discardText) {
       _insertion.removeOwned(widget.chatController);
+      widget.chatController.clearDictationWordFade();
     }
   }
 

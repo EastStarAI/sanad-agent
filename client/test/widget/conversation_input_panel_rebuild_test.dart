@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
@@ -208,6 +209,53 @@ void main() {
       isEmpty,
       reason: 'Slash command queries should be driven by explicit composer intent, not widget mount.',
     );
+  });
+
+  testWidgets('word-fade repaints keep the draft deadline and slash menu responsive', (tester) async {
+    conversationRepository.slashCommandResults = const [
+      SlashCommandEntry(sourceId: 'abc', command: '/abc', insertText: '/abc'),
+    ];
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
+    );
+
+    await tester.enterText(find.byKey(const Key('chat_input')), '/ab');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    final searchesAfterTyping = conversationRepository.slashCommandSearchRequests.length;
+    expect(searchesAfterTyping, greaterThan(0), reason: 'typing a slash query searches once');
+
+    // The dictation word fade repaints by notifying the same controller with
+    // an unchanged value; the panel must ignore those notifications instead
+    // of re-running the slash query (and rescheduling the draft save).
+    final controller =
+        tester.widget<TextField>(find.byKey(const Key('chat_input'))).controller as SlashCommandTextController;
+    controller.noteDictationWordFade(start: 0, end: 3, bornAt: DateTime.now());
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(cacheRepository.newConversationDraft(agent.id).text, '/ab');
+
+    expect(
+      conversationRepository.slashCommandSearchRequests.length,
+      searchesAfterTyping,
+      reason: 'an unchanged value is a repaint, not a composer change',
+    );
+
+    await tester.enterText(find.byKey(const Key('chat_input')), '/abc');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(conversationRepository.slashCommandSearchRequests.last['query'], 'abc');
+    expect(find.byKey(const ValueKey('slash_suggestion_skill_/abc')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cacheRepository.newConversationDraft(agent.id).text, '/abc');
   });
 
   testWidgets('unrelated cache snapshots do not erase text before debounce', (tester) async {
