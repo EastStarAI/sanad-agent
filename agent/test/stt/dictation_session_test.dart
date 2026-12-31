@@ -68,12 +68,16 @@ class _FakeChannel implements DictationChannel {
   final sent = <(String, Map<String, dynamic>)>[];
   bool closed = false;
   int dropped = 0;
+  int lost = 0;
 
   @override
   Stream<Uint8List> get audio => _audio.stream;
 
   @override
   int get droppedFrames => dropped;
+
+  @override
+  int get lostChunks => lost;
 
   @override
   Stream<DictationMessage> get commands => _commands.stream;
@@ -335,8 +339,22 @@ void main() {
       await session.close();
     });
 
-    test('dropped audio from the engine queue and the channel reaches done', () async {
+    test('duplicate relay frames are counted but not reported as lost audio', () async {
       channel.dropped = 3;
+      final session = sessionWith();
+      await session.start();
+      engine.emit(const SttDoneEvent(droppedChunks: 0));
+      await Future<void>.delayed(Duration.zero);
+
+      final done = channel.eventsOf('dictation_done').single;
+      expect(done['dropped_chunks'], 3);
+      expect(done['lost_chunks'], 0);
+      await session.close();
+    });
+
+    test('engine queue drops and pre-session loss both reach done as lost chunks', () async {
+      channel.dropped = 3;
+      channel.lost = 4;
       final session = sessionWith();
       await session.start();
       engine.emit(const SttDoneEvent(droppedChunks: 2));
@@ -344,6 +362,7 @@ void main() {
 
       final done = channel.eventsOf('dictation_done').single;
       expect(done['dropped_chunks'], 5);
+      expect(done['lost_chunks'], 6);
       await session.close();
     });
   });

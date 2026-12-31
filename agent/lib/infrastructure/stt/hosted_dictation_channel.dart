@@ -129,6 +129,9 @@ class HostedDictationChannel implements DictationChannel {
   @override
   int get droppedFrames => _droppedFrames;
 
+  @override
+  int get lostChunks => 0;
+
   bool get isClosed => _closed;
 
   /// True once the hosted producer has asked this channel to start a session.

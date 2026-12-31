@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:sanad_agent/infrastructure/stt/dictation_audio_buffer.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
@@ -206,17 +207,7 @@ stt:
       );
       expect(service.isBusy, isFalse, reason: 'the failed load releases the lease');
       expect(engine.disposed, isTrue);
-
-      // The connection is still serving: a status request is answered instead of
-      // the process being gone.
-      final before = channel.eventsOf('stt_status').length;
-      channel.sendCommand(DictationCommand.status);
-      await until(
-        () => channel.eventsOf('stt_status').length > before,
-        reason: 'status answered after the failure',
-      );
-
-      await channel.close();
+      await until(() => channel.closed, reason: 'failed start closes the transport');
       await run;
     });
 
@@ -316,7 +307,8 @@ stt:
       );
       await until(() => !service.isBusy, reason: 'lease released after drain');
 
-      expect(engine.callOrder, ['audio:4', 'audio:2', 'finish']);
+      expect(engine.callOrder, ['audio:6', 'finish']);
+      expect(engine.audioChunks.single, [1, 2, 3, 4, 5, 6]);
       expect(engine.finishCalls, 1, reason: 'duplicate stops drain once');
       expect(engine.cancelCalls, 0);
       expect(engine.disposeCalls, 1);
@@ -354,7 +346,57 @@ stt:
       await run;
     });
 
-    test('pre-session overflow reports its bound and releases the lease', () async {
+    test('a pre-session flush over 200 chunks reaches the engine completely in order', () async {
+      final engine = FakeSttEngine(maxQueuedChunks: 200);
+      final gate = Completer<void>();
+      engine.startGate = gate;
+      final service = serviceWithEngine(engine);
+      final channel = FakeDictationChannel();
+      final run = service.handleChannel(channel);
+
+      channel.sendCommand(DictationCommand.start);
+      await until(() => engine.started, reason: 'load started');
+
+      const chunkBytes = 1024; // 32 ms of 16 kHz mono PCM16
+      const chunkCount = 300;
+      final expected = <int>[];
+      for (var i = 0; i < chunkCount; i++) {
+        final chunk = Uint8List(chunkBytes);
+        chunk[0] = i & 0xff;
+        chunk[1] = (i >> 8) & 0xff;
+        for (var j = 2; j < chunkBytes; j++) {
+          chunk[j] = i & 0xff;
+        }
+        expected.addAll(chunk);
+        channel.addAudio(chunk);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      gate.complete();
+      await until(() => engine.audioLengths.isNotEmpty, reason: 'flush');
+
+      const live = [0x2a, 0x2b, 0x2c, 0x2d];
+      channel.addAudio(live);
+      await until(
+        () => engine.audioLengths.fold<int>(0, (a, b) => a + b) >=
+            expected.length + live.length,
+        reason: 'live audio after the flush',
+      );
+
+      final received = <int>[];
+      for (final chunk in engine.audioChunks) {
+        received.addAll(chunk);
+      }
+      expect(engine.droppedChunks, 0);
+      expect(received.sublist(0, expected.length), expected);
+      expect(received.sublist(expected.length), live);
+
+      channel.sendCommand(DictationCommand.stop);
+      await channel.awaitEvent('dictation_done');
+      await channel.close();
+      await run;
+    });
+
+    test('pre-session overflow keeps the buffered take and reports lost chunks', () async {
       final engine = FakeSttEngine();
       final gate = Completer<void>();
       engine.startGate = gate;
@@ -368,19 +410,29 @@ stt:
       final limit = DictationAudioBuffer().maxBytes;
       channel.addAudio(List<int>.filled(limit, 7));
       channel.addAudio(const [9]);
-      final error = await channel.awaitEvent('dictation_error');
-      expect(error['code'], 'audio_overflow');
-      expect('${error['message']}', contains('$limit'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        channel.eventsOf('dictation_error'),
+        isEmpty,
+        reason: 'a full pre-session buffer keeps the buffered take',
+      );
       expect(service.isBusy, isTrue, reason: 'the engine load is still in flight');
 
       gate.complete();
       await until(
-        () => engine.disposed && !service.isBusy,
-        reason: 'overflow abandoned the load and released the lease',
+        () => engine.audioLengths.isNotEmpty,
+        reason: 'buffered audio flushed after the load',
       );
-      expect(engine.finishCalls, 0);
+      expect(engine.audioLengths.fold<int>(0, (a, b) => a + b), limit);
+      expect(service.isBusy, isTrue);
+
+      channel.sendCommand(DictationCommand.stop);
+      final done = await channel.awaitEvent('dictation_done');
+      expect(done['lost_chunks'], 1);
+      expect(done['dropped_chunks'], 0);
+      await until(() => engine.disposed && !service.isBusy, reason: 'released');
+      expect(engine.finishCalls, 1);
       expect(engine.disposeCalls, 1);
-      expect(channel.eventsOf('dictation_ready'), isEmpty);
 
       await channel.close();
       await run;
