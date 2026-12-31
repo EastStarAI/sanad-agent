@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sanad_agent/infrastructure/stt/dictation_cloud.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_session.dart';
+import 'package:sanad_agent/infrastructure/stt/dictation_source.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_catalog.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/hosted_dictation_relay.dart';
 import 'package:test/test.dart';
@@ -68,6 +71,8 @@ stt:
     String deviceId = 'device-1',
     String version = 'v1',
     String? modelId,
+    String? source,
+    String? providerId,
   }) {
     return {
       'device_id': deviceId,
@@ -79,9 +84,26 @@ stt:
         'request_id': requestId ?? dictationId,
         'op': op,
         'model_id': ?modelId,
+        'source': ?source,
+        'provider_id': ?providerId,
       },
     };
   }
+
+  Future<void> chooseCloud() => DictationSourceStore(
+    sanadHome: home.path,
+  ).write(
+    const DictationSourceChoice(
+      providerId: 'g1',
+      mode: CloudDictationMode.batch,
+      language: 'ar',
+    ),
+  );
+
+  List<Map<String, dynamic>> statusEnvelopes() => [
+    for (final entry in envelopes)
+      if ((entry.$1['payload'] as Map)['type'] == 'stt_status') entry.$1,
+  ];
 
   List<Map<String, dynamic>> payloadsOf(String type) => [
     for (final entry in envelopes)
@@ -164,6 +186,184 @@ stt:
       expect(payloadsOf('dictation_error').single['code'], 'model_unknown');
       expect(relay.hasSession, isFalse);
     });
+  });
+
+  group('hosted source selection answers', () {
+    test(
+      'a local model switch does not reuse a hosted status request',
+      () async {
+        await chooseCloud();
+        final local = FakeDictationChannel();
+        final run = service.handleChannel(local);
+        addTearDown(() async {
+          await local.close();
+          await run;
+        });
+        await local.awaitEvent('stt_status');
+        await relay.handleCommand(
+          command(op: 'status', dictationId: 'dict-a'),
+          clientTag: 'client#a',
+        );
+        local.sendCommand(
+          DictationCommand.select,
+          modelId: defaultUsableSttEntry(SttEngineAvailability.build())!.id,
+        );
+        await until(() => local.eventsOf('stt_status').length == 2);
+        expect(service.transcriptionSourceChoice, isNull);
+        expect(statusEnvelopes(), hasLength(1));
+      },
+    );
+
+    test(
+      'two overlapping switch-backs are each answered on their own request',
+      () async {
+        await chooseCloud();
+        final first = relay.handleCommand(
+          command(
+            op: 'selectTranscriptionSource',
+            dictationId: 'dict-a',
+            source: 'internal',
+          ),
+          clientTag: 'client#a',
+        );
+        final second = relay.handleCommand(
+          command(
+            op: 'selectTranscriptionSource',
+            dictationId: 'dict-b',
+            source: 'internal',
+          ),
+          clientTag: 'client#b',
+        );
+        await Future.wait([first, second]);
+
+        final answers = statusEnvelopes();
+        expect(envelopes, hasLength(2), reason: 'one reply per request');
+        expect(answers, hasLength(2), reason: 'both switches succeed');
+        expect(
+          envelopes.map((entry) => (entry.$1['request_id'], entry.$2)),
+          unorderedEquals([('dict-a', 'client#a'), ('dict-b', 'client#b')]),
+        );
+        expect(
+          answers.map((e) => e['request_id']),
+          unorderedEquals(['dict-a', 'dict-b']),
+        );
+        for (final envelope in answers) {
+          final payload = Map<String, dynamic>.from(
+            envelope['payload'] as Map,
+          );
+          expect(payload['dictation_id'], envelope['request_id']);
+          expect(
+            (payload['source'] as Map<String, dynamic>)['source'],
+            'internal',
+          );
+        }
+        expect(service.transcriptionSourceChoice, isNull);
+      },
+    );
+
+    test(
+      'a hosted switch answers its origin, broadcasts locally, and another hosted origin re-reads on ask (origin-only delivery)',
+      () async {
+        await chooseCloud();
+        final local = FakeDictationChannel();
+        final localRun = service.handleChannel(local);
+        await local.awaitEvent('stt_status');
+
+        // Hosted origin A asks while Groq is chosen.
+        await relay.handleCommand(
+          command(op: 'status', dictationId: 'dict-a'),
+          clientTag: 'client#a',
+        );
+        final aAnswers = statusEnvelopes().length;
+
+        // Hosted origin B switches back to the internal model.
+        await relay.handleCommand(
+          command(
+            op: 'selectTranscriptionSource',
+            dictationId: 'dict-b',
+            source: 'internal',
+          ),
+          clientTag: 'client#b',
+        );
+
+        expect(statusEnvelopes(), hasLength(aAnswers + 1));
+        final bAnswer = statusEnvelopes().last;
+        expect(bAnswer['request_id'], 'dict-b');
+        expect(
+          ((bAnswer['payload'] as Map)['source']
+              as Map<String, dynamic>)['source'],
+          'internal',
+        );
+        // The local channel of the same device converges by broadcast.
+        await until(
+          () =>
+              local.eventsOf('stt_status').isNotEmpty &&
+              (local.eventsOf('stt_status').last['source']
+                      as Map<String, dynamic>)['source'] ==
+                  'internal',
+          reason: 'local broadcast of the hosted switch',
+        );
+
+        // Origin-only delivery: A got no announcement, but its next ask
+        // reads the new truth from disk.
+        expect(
+          statusEnvelopes().where((e) => e['request_id'] == 'dict-a'),
+          hasLength(1),
+        );
+        await relay.handleCommand(
+          command(op: 'status', dictationId: 'dict-a'),
+          clientTag: 'client#a',
+        );
+        final aNow = statusEnvelopes().last;
+        expect(aNow['request_id'], 'dict-a');
+        expect(
+          ((aNow['payload'] as Map)['source']
+              as Map<String, dynamic>)['source'],
+          'internal',
+          reason: 'last observed status agrees with disk',
+        );
+
+        await local.close();
+        await localRun;
+      },
+    );
+
+    test(
+      'selecting a local model over hosted clears the cloud choice and broadcasts it locally',
+      () async {
+        await chooseCloud();
+        final local = FakeDictationChannel();
+        final localRun = service.handleChannel(local);
+        await local.awaitEvent('stt_status');
+        final modelId = defaultUsableSttEntry(
+          SttEngineAvailability.build(),
+        )!.id;
+
+        await relay.handleCommand(
+          command(op: 'select', dictationId: 'dict-b', modelId: modelId),
+          clientTag: 'client#b',
+        );
+
+        expect(service.transcriptionSourceChoice, isNull);
+        final answer = statusEnvelopes().single;
+        expect(answer['request_id'], 'dict-b');
+        expect(
+          ((answer['payload'] as Map)['source']
+              as Map<String, dynamic>)['source'],
+          'internal',
+        );
+        await until(
+          () =>
+              (local.eventsOf('stt_status').last['source']
+                      as Map<String, dynamic>)['source'] ==
+                  'internal',
+          reason: 'local broadcast of the cloud-clearing select',
+        );
+
+        await local.close();
+        await localRun;
+      },
+    );
   });
 
   group('hosted dictation session lifecycle', () {

@@ -94,7 +94,7 @@ rate limits (a 429 is surfaced as its own cause, never retried).
 - [ ] Choosing a cloud transcription provider sets the transcription task's
       current provider and shows provider and place before the press; switching
       back restores the internal model with no reinstall.
-- [ ] Only the Groq slice is offered; custom/OpenAI batch stays unselectable.
+- [x] Only the Groq slice is offered; custom/OpenAI batch stays unselectable.
 
 > Agent part landed (2026-12-31, branch `feat/1231-groq-dictation`):
 > `DictationSourceStore` owns `<Sanad Home>/models/stt/dictation-source.json`;
@@ -123,6 +123,21 @@ rate limits (a 429 is surfaced as its own cause, never retried).
 > Client page (card 759): showing the source before the press and requiring
 > `start` to match the source the caller saw belongs to that card, so a stale
 > or unaware Client cannot start a cloud take from a local-only view.
+>
+> Wire landed (2026-12-31, branch `feat/1264-source-choice`, card 762): the
+> dictation command `selectTranscriptionSource` calls the two `select*`
+> methods — fields `source` (`cloud`|`internal`), `provider_id` (cloud),
+> optional `mode`/`language` — answers `stt_status` (new `source` projection)
+> and broadcasts it to every attached channel of the device; refusals keep
+> `source_not_found` / `unsupported_source` (a missing key still surfaces on
+> the take as `missing_key`). Support is announced positively as capability
+> `supports_dictation_source_selection: true`. `start` carries the additive
+> optional `source` + `provider_id`: under a cloud source a missing or
+> different pair is refused `source_changed` with the current projection in
+> the error's `source`, sending nothing; internal without the fields works
+> as before. A cloud failure is terminal. Remaining for card 801: the row
+> showing the six fields before the press and sending those two fields on
+> `start`.
 
 ### G3 — Evidence and close
 

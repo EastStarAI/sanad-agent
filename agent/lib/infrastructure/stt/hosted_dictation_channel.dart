@@ -144,12 +144,17 @@ class HostedDictationChannel implements DictationChannel {
   /// starts the engine only from [DictationCommand.start]. The command is buffered
   /// until the service subscribes, so a start issued during attachment is never
   /// lost.
-  void beginSession() {
+  void beginSession({String? source, String? providerId}) {
     if (_closed || _started) return;
     _started = true;
     _armDeadline();
     if (!_commands.isClosed) {
-      _commands.add(const DictationMessage(DictationCommand.start, {}));
+      _commands.add(
+        DictationMessage(DictationCommand.start, {
+          'source': ?source,
+          'provider_id': ?providerId,
+        }),
+      );
     }
   }
 

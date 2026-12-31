@@ -340,8 +340,17 @@ never reaches the next take. `custom`, `openai` and any other
 template stay refused with `unsupported_source`; an unknown connection id
 throws `source_not_found`. The Agent-side write surface is
 `DictationService.selectCloudTranscriptionSource` /
-`selectInternalTranscriptionSource`; the socket command and the Models and
-Providers row are the Client card that follows.
+`selectInternalTranscriptionSource`, exposed on the dictation wire as
+`selectTranscriptionSource` (`source` + `provider_id`, optional `mode`/
+`language`): the answer is `stt_status` with the new `source` projection,
+broadcast to every attached channel of the device. Support is announced
+positively as capability `supports_dictation_source_selection: true`. A cloud
+`start` must name the source it saw (`source` + `provider_id`); missing or
+different is refused `source_changed` with the current projection in the
+error's `source`, sending nothing. The Models and Providers row that shows
+those fields before the press is the Client card that follows (801); the full
+wire contract lives in `local_dictation.md` ("Choosing and naming the source
+on the wire") and `dictation_transport_protocol.md` §3.
 
 ### Client Provider Catalog Freshness & Composer Synchronization
 
