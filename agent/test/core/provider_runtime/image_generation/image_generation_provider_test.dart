@@ -89,6 +89,7 @@ void main() {
         instances: repo,
         credentials: credentials,
         clientFactory: () => MockClient((_) async => http.Response('{}', 500)),
+        now: () => fixedNow,
       );
 
   ImageGenerationBinding? resolved({String stored = ''}) =>
@@ -101,6 +102,7 @@ void main() {
         ),
         instances: repo,
         credentials: credentials,
+        now: () => fixedNow,
       );
 
   Map<dynamic, dynamic> imageRow(
@@ -125,51 +127,60 @@ void main() {
     abilities = ProviderAbilityService(repo);
   });
 
-  test('stored OpenAI choice wins over the signed-in ChatGPT connection', () async {
-    addCodex();
-    addOpenAi();
-    await signInCodex();
-    await addOpenAiKey();
-    final pick = selection(stored: openAiId);
-    final choice = pick.resolve();
-    expect(choice?.instance.id, openAiId);
-    expect(choice?.model, openAiImageModel);
-    expect(choice?.ready, isTrue);
-    expect(choice?.isPaidApiKey, isTrue);
-    final binding = resolved(stored: openAiId);
-    expect(binding, isA<OpenAiImageBinding>());
-    expect(
-      (binding! as ImageGenerationProviderInfo).providerIdentity,
-      'openai:$openAiId',
-    );
-  });
+  test(
+    'stored OpenAI choice wins over the signed-in ChatGPT connection',
+    () async {
+      addCodex();
+      addOpenAi();
+      await signInCodex();
+      await addOpenAiKey();
+      final pick = selection(stored: openAiId);
+      final choice = pick.resolve();
+      expect(choice?.instance.id, openAiId);
+      expect(choice?.model, openAiImageModel);
+      expect(choice?.ready, isTrue);
+      expect(choice?.isPaidApiKey, isTrue);
+      final binding = resolved(stored: openAiId);
+      expect(binding, isA<OpenAiImageBinding>());
+      expect(
+        (binding! as ImageGenerationProviderInfo).providerIdentity,
+        'openai:$openAiId',
+      );
+    },
+  );
 
-  test('a stored choice that cannot run never switches to the other provider', () async {
-    addCodex();
-    addOpenAi();
-    await signInCodex();
-    final pick = selection(stored: openAiId);
-    final choice = pick.resolve();
-    expect(choice?.instance.id, openAiId);
-    expect(choice?.ready, isFalse);
-    expect(pick.binding(), isNull);
-    expect(resolved(stored: openAiId), isNull);
-  });
+  test(
+    'a stored choice that cannot run never switches to the other provider',
+    () async {
+      addCodex();
+      addOpenAi();
+      await signInCodex();
+      final pick = selection(stored: openAiId);
+      final choice = pick.resolve();
+      expect(choice?.instance.id, openAiId);
+      expect(choice?.ready, isFalse);
+      expect(pick.binding(), isNull);
+      expect(resolved(stored: openAiId), isNull);
+    },
+  );
 
-  test('without a stored choice: signed-in ChatGPT, else the OpenAI connection', () async {
-    addCodex();
-    addOpenAi();
-    await addOpenAiKey();
-    expect(selection().resolve()?.instance.id, openAiId);
-    expect(resolved(), isA<OpenAiImageBinding>());
-    await signInCodex();
-    expect(selection().resolve()?.instance.id, codexId);
-    expect(resolved(), isNotNull);
-    expect(
-      (resolved()! as ImageGenerationProviderInfo).providerIdentity,
-      'openai-codex:$codexId',
-    );
-  });
+  test(
+    'without a stored choice: signed-in ChatGPT, else the OpenAI connection',
+    () async {
+      addCodex();
+      addOpenAi();
+      await addOpenAiKey();
+      expect(selection().resolve()?.instance.id, openAiId);
+      expect(resolved(), isA<OpenAiImageBinding>());
+      await signInCodex();
+      expect(selection().resolve()?.instance.id, codexId);
+      expect(resolved(), isNotNull);
+      expect(
+        (resolved()! as ImageGenerationProviderInfo).providerIdentity,
+        'openai-codex:$codexId',
+      );
+    },
+  );
 
   test('an address edited after selection is refused at send time', () async {
     addOpenAi();
@@ -236,4 +247,80 @@ void main() {
     expect(row['state'], 'not_chosen');
     expect(row['executable'], isTrue);
   });
+
+  test(
+    'an expired ChatGPT sign-in is not ready and never switches to paid OpenAI',
+    () async {
+      addCodex();
+      addOpenAi();
+      await addOpenAiKey();
+      await secrets.write(
+        codexId,
+        SecretRecord(
+          instanceId: codexId,
+          accessToken: fakeCodexAccessToken(),
+          expiresAt: fixedNow
+              .add(const Duration(seconds: 30))
+              .millisecondsSinceEpoch,
+          status: 'authenticated',
+          authMethod: ProviderAuthMethod.deviceCode,
+        ),
+      );
+      final pick = selection(stored: codexId);
+      final choice = pick.resolve();
+      expect(choice?.instance.id, codexId);
+      expect(choice?.ready, isFalse);
+      expect(choice?.reason, ImageGenerationNotReadyReason.signInExpired);
+      expect(pick.binding(), isNull);
+      expect(resolved(stored: codexId), isNull);
+
+      final candidates = pick.candidates();
+      final codex = candidates.firstWhere((c) => c.instance.id == codexId);
+      final openAi = candidates.firstWhere((c) => c.instance.id == openAiId);
+      expect(codex.ready, isFalse);
+      expect(codex.reason, ImageGenerationNotReadyReason.signInExpired);
+      expect(codex.selected, isTrue);
+      expect(openAi.ready, isTrue);
+      expect(openAi.selected, isFalse);
+
+      final row = imageRow(pick);
+      expect(row['state'], 'not_ready');
+      expect(row['executable'], isTrue);
+      expect(row['provider_instance_id'], codexId);
+      expect(row['reason'], ImageGenerationNotReadyReason.signInExpired);
+      final rowCandidates = (row['candidates'] as List).cast<Map>();
+      expect(rowCandidates, hasLength(2));
+      expect(rowCandidates[0]['provider_instance_id'], codexId);
+      expect(rowCandidates[0]['template_id'], 'openai-codex');
+      expect(rowCandidates[0]['ready'], isFalse);
+      expect(
+        rowCandidates[0]['reason'],
+        ImageGenerationNotReadyReason.signInExpired,
+      );
+      expect(rowCandidates[0]['selected'], isTrue);
+      expect(rowCandidates[1]['provider_instance_id'], openAiId);
+      expect(rowCandidates[1]['template_id'], 'openai');
+      expect(rowCandidates[1]['ready'], isTrue);
+      expect(rowCandidates[1]['selected'], isFalse);
+    },
+  );
+
+  test(
+    'candidate list reports readiness reasons for missing key and address',
+    () async {
+      addCodex();
+      addOpenAi(baseUrl: 'https://proxy.example.com/v1');
+      final pick = selection();
+      final candidates = pick.candidates();
+      final openAi = candidates.firstWhere((c) => c.instance.id == openAiId);
+      expect(openAi.ready, isFalse);
+      expect(openAi.reason, ImageGenerationNotReadyReason.keyMissing);
+      await addOpenAiKey();
+      final stillBlocked = selection().candidates().firstWhere(
+        (c) => c.instance.id == openAiId,
+      );
+      expect(stillBlocked.ready, isFalse);
+      expect(stillBlocked.reason, ImageGenerationNotReadyReason.addressChanged);
+    },
+  );
 }

@@ -256,6 +256,19 @@ class ProviderPageProjection {
       };
     }
     final choice = selection.resolve();
+    final candidates = [
+      for (final candidate in selection.candidates())
+        {
+          'provider_instance_id': candidate.instance.id,
+          'provider_name': candidate.instance.displayName,
+          'template_id': candidate.instance.templateId,
+          'place': placeOf(candidate.instance),
+          'model': candidate.model,
+          'ready': candidate.ready,
+          if (candidate.reason != null) 'reason': candidate.reason,
+          'selected': candidate.selected,
+        },
+    ];
     if (choice != null && choice.ready) {
       return {
         'ability': ProviderAbility.imageGeneration.wireName,
@@ -265,6 +278,7 @@ class ProviderPageProjection {
         'provider_name': choice.instance.displayName,
         'place': placeOf(choice.instance),
         'model': choice.model,
+        'candidates': candidates,
       };
     }
     if (selection.hasStoredChoice) {
@@ -275,12 +289,15 @@ class ProviderPageProjection {
         if (choice != null) 'provider_instance_id': choice.instance.id,
         if (choice != null) 'provider_name': choice.instance.displayName,
         'place': ProviderPlace.cloud.wireName,
+        if (choice != null) 'reason': choice.reason,
+        'candidates': candidates,
       };
     }
     return {
       'ability': ProviderAbility.imageGeneration.wireName,
       'state': 'not_chosen',
       'executable': true,
+      'candidates': candidates,
     };
   }
 

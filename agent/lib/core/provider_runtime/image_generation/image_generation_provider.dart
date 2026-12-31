@@ -15,12 +15,28 @@ const String codexImageTemplateId = 'openai-codex';
 /// Template of the OpenAI API-key connection that can make pictures.
 const String openAiImageTemplateId = 'openai';
 
-/// One connection chosen to make pictures, and whether it can run now.
+/// Why a capable connection cannot make pictures right now.
+class ImageGenerationNotReadyReason {
+  /// No usable sign-in: missing, disconnected, or requires signing in again.
+  static const String signInRequired = 'sign_in_required';
+
+  /// The ChatGPT access token is expired; the binding's preflight refuses it.
+  static const String signInExpired = 'sign_in_expired';
+
+  /// The OpenAI connection has no API key.
+  static const String keyMissing = 'key_missing';
+
+  /// The OpenAI connection address is not the fixed OpenAI address.
+  static const String addressChanged = 'address_changed';
+}
+
+/// One connection that can make pictures, and whether it can run now.
 class ImageGenerationProviderChoice {
   const ImageGenerationProviderChoice({
     required this.instance,
     required this.model,
-    required this.ready,
+    required this.reason,
+    this.selected = false,
   });
 
   final ProviderInstance instance;
@@ -28,8 +44,15 @@ class ImageGenerationProviderChoice {
   /// Wire model the chosen connection's binding sends.
   final String model;
 
+  /// Null when the credential and address pass the binding's own preflight;
+  /// otherwise the safe reason the connection cannot run now.
+  final String? reason;
+
+  /// True for the selected connection in a candidate list.
+  final bool selected;
+
   /// True when the connection's credential and address can serve a request.
-  final bool ready;
+  bool get ready => reason == null;
 
   /// True when one picture spends paid credit on the user's own API key.
   bool get isPaidApiKey => instance.templateId == openAiImageTemplateId;
@@ -69,6 +92,8 @@ class ImageGenerationProviderSelection {
   /// True when the user stored an explicit image provider connection.
   bool get hasStoredChoice => _config.imageGenerationProvider.isNotEmpty;
 
+  DateTime _nowTime() => (_now ?? DateTime.now)();
+
   /// The connection that serves image generation, or null when none can.
   ImageGenerationProviderChoice? resolve() {
     final stored = _config.imageGenerationProvider;
@@ -85,6 +110,26 @@ class ImageGenerationProviderSelection {
       if (choice != null && choice.ready) return choice;
     }
     return null;
+  }
+
+  /// Every connected provider that can make pictures, in repository order,
+  /// with its readiness and whether it is the selected connection.
+  List<ImageGenerationProviderChoice> candidates() {
+    final selectedId = resolve()?.instance.id;
+    final result = <ImageGenerationProviderChoice>[];
+    for (final instance in _instances.findAll()) {
+      final choice = _choiceFor(instance);
+      if (choice == null) continue;
+      result.add(
+        ImageGenerationProviderChoice(
+          instance: choice.instance,
+          model: choice.model,
+          reason: choice.reason,
+          selected: choice.instance.id == selectedId,
+        ),
+      );
+    }
+    return result;
   }
 
   /// Builds the binding for the resolved connection, or null when it cannot
@@ -120,31 +165,53 @@ class ImageGenerationProviderSelection {
       return ImageGenerationProviderChoice(
         instance: instance,
         model: codexImageModel,
-        ready: _codexReady(instance),
+        reason: _codexNotReadyReason(instance),
       );
     }
     if (instance.templateId == openAiImageTemplateId) {
       return ImageGenerationProviderChoice(
         instance: instance,
         model: openAiImageModel,
-        ready: _openAiReady(instance),
+        reason: _openAiNotReadyReason(instance),
       );
     }
     return null;
   }
 
-  bool _codexReady(ProviderInstance instance) {
-    if (!ProviderAuthMethod.isAccountMethod(instance.authMethod)) return false;
+  /// The same credential preflight the Codex binding runs before sending:
+  /// a missing, disconnected, relogin-required, or expired (within 60
+  /// seconds of expiry) sign-in cannot make pictures.
+  String? _codexNotReadyReason(ProviderInstance instance) {
+    if (!ProviderAuthMethod.isAccountMethod(instance.authMethod)) {
+      return ImageGenerationNotReadyReason.signInRequired;
+    }
     final record = _credentials.rawForResolver(instance.id);
-    if (record == null || !record.isOAuth) return false;
-    if (record.status == 'relogin_required') return false;
-    return (record.accessToken?.trim() ?? '').isNotEmpty;
+    if (record == null || !record.isOAuth) {
+      return ImageGenerationNotReadyReason.signInRequired;
+    }
+    if (record.status == 'relogin_required') {
+      return ImageGenerationNotReadyReason.signInRequired;
+    }
+    if ((record.accessToken?.trim() ?? '').isEmpty) {
+      return ImageGenerationNotReadyReason.signInRequired;
+    }
+    final expiresAt = record.expiresAt;
+    if (expiresAt != null &&
+        _nowTime().millisecondsSinceEpoch >= expiresAt - 60000) {
+      return ImageGenerationNotReadyReason.signInExpired;
+    }
+    return null;
   }
 
-  bool _openAiReady(ProviderInstance instance) {
+  String? _openAiNotReadyReason(ProviderInstance instance) {
     final record = _credentials.rawForResolver(instance.id);
-    if (record == null || (record.apiKey?.trim() ?? '').isEmpty) return false;
-    return isOpenAiImageAddress(instance.effectiveBaseUrl ?? '');
+    if (record == null || (record.apiKey?.trim() ?? '').isEmpty) {
+      return ImageGenerationNotReadyReason.keyMissing;
+    }
+    if (!isOpenAiImageAddress(instance.effectiveBaseUrl ?? '')) {
+      return ImageGenerationNotReadyReason.addressChanged;
+    }
+    return null;
   }
 }
 
