@@ -865,10 +865,8 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
   }
 
   bool _handleScrollNotification(Notification notification) {
-    if (notification is! ScrollNotification && notification is! ScrollMetricsNotification) {
-      return false;
-    }
-    NotificationPresenceProjection.reportTailFrom(context, atEnd: _tailFollow.isAtBottom);
+    final atEnd = _tailFollow.measuredAtBottomFromNotification(notification);
+    if (atEnd != null) NotificationPresenceProjection.reportTailFrom(context, atEnd: atEnd);
     if (notification is ScrollMetricsNotification) {
       if (!AppPlatform.isMobile) return false;
       final shouldPin = notification.depth == 0 && _scrollMetrics.record(notification.metrics);

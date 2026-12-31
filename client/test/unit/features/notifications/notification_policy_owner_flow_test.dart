@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -22,6 +24,7 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 import 'package:sanad_client/features/notifications/domain/services/notification_quiet_window.dart';
+import 'package:sanad_client/features/notifications/presentation/notification_ask_card_presence.dart';
 
 import '../../../helpers/fake_conversation_repository.dart';
 
@@ -397,5 +400,87 @@ void main() {
       hasLength(1),
       reason: 'returning to the reply must report seen again',
     );
+  });
+
+  testWidgets('a visible question card scrolled out of view counts as seen then left', (
+    tester,
+  ) async {
+    final flow = _Flow()..configureCapable();
+    addTearDown(flow.dispose);
+    flow.show(atEnd: false);
+    const request = DeviceSuspendedRequest(
+      requestId: 'r1',
+      sessionId: 's1',
+      toolName: 'system_ask_user',
+      permissionClass: 'clarification',
+      scope: 'session',
+      workspaceId: 'ws-1',
+      workspaceName: 'repo',
+      workspacePath: '/repo',
+      toolInput: {'question': 'Which mode?'},
+      tool: {'name': 'system_ask_user'},
+    );
+    final cardKey = GlobalKey();
+    final scrollController = ScrollController(initialScrollOffset: 1000);
+    addTearDown(scrollController.dispose);
+    await tester.pumpWidget(
+      Provider<NotificationPresenceStore>.value(
+        value: flow.store,
+        child: MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              controller: scrollController,
+              children: [
+                const SizedBox(height: 1000),
+                NotificationAskCardPresenceReporter(
+                  requests: const [request],
+                  cardKeys: {'r1': cardKey},
+                  child: SizedBox(key: cardKey, height: 100),
+                ),
+                const SizedBox(height: 1000),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(flow.store.presence.atEnd, isFalse);
+    expect(flow.store.presence.visibleAskRequestIds, contains('r1'));
+
+    await flow.service.handleEvent(
+      _dispatchEvent(eventId: 'ask-question', kind: 'user_question'),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(flow.adapter.shown, isEmpty, reason: 'the visible card is already seen');
+    expect(
+      flow.conversations.reportedSeenItems.where(
+        (report) =>
+            report.requestId == 'r1' &&
+            report.kind == 'user_question' &&
+            report.eventId == 'ask-question' &&
+            report.seen,
+      ),
+      isNotEmpty,
+    );
+
+    scrollController.jumpTo(0);
+    await tester.pump();
+    await tester.pump();
+    expect(flow.store.presence.visibleAskRequestIds, isEmpty);
+    expect(
+      flow.conversations.reportedSeenItems.where(
+        (report) =>
+            report.requestId == 'r1' &&
+            report.kind == 'user_question' &&
+            report.eventId == 'ask-question' &&
+            !report.seen,
+      ),
+      isNotEmpty,
+      reason: 'scrolling the card out of view must report leaving',
+    );
+    flow.owner.dispose();
   });
 }
