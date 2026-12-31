@@ -142,7 +142,10 @@ void main() {
             .toList();
         // Task 1277: Deepgram is transcription-only; Plan 746d: Serper is the
         // one search-only template.
-        if (profile.name == 'deepgram' || profile.name == 'serper') {
+        if (profile.name == 'deepgram' ||
+            profile.name == 'serper' ||
+            profile.name == 'elevenlabs' ||
+            profile.name == 'cartesia') {
           expect(chat, isEmpty, reason: profile.name);
           continue;
         }
@@ -179,7 +182,26 @@ void main() {
       expect(serper.supportsModelFetch, isFalse);
       expect(serper.place, ProviderPlace.cloud);
       expect(serper.supportsMultipleInstances, isFalse);
-      expect(ProviderRegistry.profiles.last.name, 'serper');
+      expect(ProviderRegistry.profiles.last.name, 'cartesia');
+    });
+
+    test('ElevenLabs and Cartesia declare read-aloud only (task 1383)', () {
+      for (final entry in <String, String>{
+        'elevenlabs': 'https://api.elevenlabs.io',
+        'cartesia': 'https://api.cartesia.ai',
+      }.entries) {
+        final profile = ProviderRegistry.findByNameOrAlias(entry.key)!;
+        expect(profile.declaresChat, isFalse, reason: entry.key);
+        expect(profile.abilities, [ProviderAbility.readAloud], reason: entry.key);
+        expect(profile.supportsModelFetch, isFalse, reason: entry.key);
+        expect(profile.defaultBaseUrl, entry.value, reason: entry.key);
+        expect(profile.docsUrl, isNotNull, reason: entry.key);
+        expect(profile.place, ProviderPlace.cloud, reason: entry.key);
+        final declaration = profile.abilityDeclarations.single;
+        expect(declaration.ability, ProviderAbility.readAloud, reason: entry.key);
+        expect(declaration.wire, isNotNull, reason: entry.key);
+        expect(declaration.wire, isNotEmpty, reason: entry.key);
+      }
     });
 
     test('the public template map carries the declarations additively', () {

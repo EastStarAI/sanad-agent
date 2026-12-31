@@ -36,11 +36,16 @@ class CloudTtsCall {
     required this.uri,
     required this.headers,
     required this.body,
+    this.requiresCompleteHttpFrame = false,
   });
 
   final Uri uri;
   final Map<String, String> headers;
   final List<int> body;
+
+  /// Raw answers need a complete HTTP frame (Content-Length reached or the
+  /// chunked encoding ended); a close-delimited end is ambiguous.
+  final bool requiresCompleteHttpFrame;
 }
 
 /// One open answer: raw response bytes in arrival order and abort.
@@ -89,6 +94,8 @@ class CloudTtsEngine implements TtsEngine {
     String? model,
     String? voice,
     CloudTtsTransport? transport,
+    this.voiceListGet,
+    this.now,
     this.maxAnswerBytes = kMaxCloudTtsAnswerBytes,
     this.answerDeadline = kCloudTtsAnswerDeadline,
   }) : model = model ?? binding.defaultModel,
@@ -107,6 +114,13 @@ class CloudTtsEngine implements TtsEngine {
   /// Voice id of the chosen voice: the stored choice's, or the binding default.
   final String voiceId;
 
+  /// Test seam for the one account-voice list GET; null uses the production
+  /// transport. The key never leaves a header.
+  final CloudTtsGet? voiceListGet;
+
+  /// Test seam for the short account-voice cache clock.
+  final DateTime Function()? now;
+
   /// Largest answer accepted; beyond it the sentence fails, never retried.
   final int maxAnswerBytes;
 
@@ -116,6 +130,8 @@ class CloudTtsEngine implements TtsEngine {
   final CloudProviderDirectory _providers;
   final CloudTtsTransport _transport;
   final Map<String, _ActiveTts> _active = <String, _ActiveTts>{};
+  final Set<String> _starting = <String>{};
+  final Set<String> _cancelledStarting = <String>{};
 
   /// The wire voices the read-aloud owner can ask for; the chosen cloud voice
   /// ([voiceId]) is what speaks.
@@ -131,31 +147,9 @@ class CloudTtsEngine implements TtsEngine {
   }) {
     late final StreamController<Uint8List> controller;
     controller = StreamController<Uint8List>(onCancel: () => _cancel(id));
+    _starting.add(id);
     unawaited(_start(id, text, controller));
     return controller.stream;
-  }
-
-  /// The one URI of [spec] on the binding's pinned HTTPS origin; a path or
-  /// query that could leave that origin is refused.
-  Uri _pinnedUri(CloudTtsBinding binding, CloudTtsRequestSpec spec) {
-    final origin = Uri.tryParse(binding.origin);
-    if (origin == null ||
-        origin.scheme != 'https' ||
-        origin.host.isEmpty ||
-        origin.path.isNotEmpty ||
-        origin.hasQuery ||
-        origin.hasFragment) {
-      throw const TtsException('failed', 'voice origin is not pinned https');
-    }
-    if (!spec.path.startsWith('/') ||
-        spec.path.startsWith('//') ||
-        spec.path.contains('://')) {
-      throw const TtsException('failed', 'voice path is not origin-relative');
-    }
-    return origin.replace(
-      path: spec.path,
-      queryParameters: spec.query.isEmpty ? null : spec.query,
-    );
   }
 
   Future<void> _start(
@@ -168,6 +162,13 @@ class CloudTtsEngine implements TtsEngine {
       controller.addError(error);
       unawaited(controller.close());
     }
+
+    void closeSilently() {
+      if (!controller.isClosed) unawaited(controller.close());
+    }
+
+    bool aborted() =>
+        controller.isClosed || _cancelledStarting.contains(id);
 
     final CloudTtsStream stream;
     final CloudTtsDecoder decoder;
@@ -182,17 +183,45 @@ class CloudTtsEngine implements TtsEngine {
           key == null) {
         throw const TtsException('missing_key', 'The voice needs a stored key');
       }
+      // The binding validates the voice id and builds the headers before any
+      // provider request, so a malformed id sends nothing at all.
       final spec = binding.request(
         apiKey: key,
         model: model,
         voice: voiceId,
         text: text,
       );
+      if (aborted()) {
+        closeSilently();
+        return;
+      }
+      // A voice list kept on the provider account is one bounded cached GET,
+      // asked only here (a sentence must prove its voice) or by the list
+      // command; a voice it does not list is refused before the paid POST.
+      if (binding.listsAccountVoices) {
+        final voices = await binding.voices(
+          apiKey: key,
+          providerId: providerId,
+          get: voiceListGet,
+          now: now,
+        );
+        if (aborted()) {
+          closeSilently();
+          return;
+        }
+        if (!voices.any((offered) => offered.id == voiceId)) {
+          throw const TtsException(
+            'failed',
+            'voice is not offered by this provider',
+          );
+        }
+      }
       stream = _transport.open(
         CloudTtsCall(
-          uri: _pinnedUri(binding, spec),
+          uri: pinnedCloudTtsUri(binding.origin, spec.path, spec.query),
           headers: spec.headers,
           body: utf8.encode(jsonEncode(spec.body)),
+          requiresCompleteHttpFrame: binding.requiresCompleteHttpFrame,
         ),
       );
       decoder = binding.decoder();
@@ -202,6 +231,9 @@ class CloudTtsEngine implements TtsEngine {
     } on Object {
       failNow(const TtsException('failed', 'voice request failed'));
       return;
+    } finally {
+      _starting.remove(id);
+      _cancelledStarting.remove(id);
     }
 
     final active = _ActiveTts(stream, controller);
@@ -271,7 +303,12 @@ class CloudTtsEngine implements TtsEngine {
   }
 
   void _cancel(String id) {
-    _active.remove(id)?.stop();
+    final active = _active.remove(id);
+    if (active != null) {
+      active.stop();
+      return;
+    }
+    if (_starting.contains(id)) _cancelledStarting.add(id);
   }
 
   @override
@@ -368,6 +405,12 @@ class _HttpCloudTtsStream implements CloudTtsStream {
         }
         return;
       }
+      if (_call.requiresCompleteHttpFrame &&
+          response.contentLength < 0 &&
+          !response.headers.chunkedTransferEncoding) {
+        throw const TtsException('failed', 'voice answer has an unclear end');
+      }
+      // HttpClient validates wire framing before decompressing the body.
       await for (final chunk in response) {
         if (_aborted || _bytes.isClosed) return;
         _bytes.add(chunk);
