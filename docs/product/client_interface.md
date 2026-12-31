@@ -192,6 +192,24 @@ inventing one. A budget is never presented as a vendor effort level, and boolean
 native controls keep their `On`/`Off` labels. The menu, not the Client, owns the
 level set: the Client adds no Tier, alias, or inferred budget.
 
+When a return or reconnect moves the transport binding, the composer keeps the
+last accepted thinking level, provider display name, model, permission mode and
+usage fill visible only for the same conversation on screen and only while the
+replacement snapshot reload is running. That kept display is display-only: it
+never admits a route default and never changes what a send carries. Opening
+another conversation, changing device, provider or model, or the reload failing
+ends it: another conversation starts from its own values or the loading
+placeholder, even when it is the one that starts the reload first, and a failed
+reload shows the existing failure state with Retry at the same height. The kept
+display belongs to the conversation that showed the accepted contents, not to
+the conversation that requested the reload. The composer retries automatically
+on the Agent's next Online
+transition; Retry is also available. An accepted replacement snapshot applies in
+one step. A never-known loading route shows a
+fixed-size placeholder whose loading copy lives only in the tooltip and semantic
+label, never as visible chip text. A pending permission reload keeps the
+previous mode visible, styled and disabled until the new mode arrives.
+
 Composer suggestions have distinct interaction types. A no-argument runtime
 action is available only from a leading slash and executes as soon as the user
 chooses it with Enter or the pointer. A skill can be inserted at any slash
@@ -265,7 +283,8 @@ submission and re-dispatches the full retained submission (text and all retained
 attachments) once with the original delivery intent, Enter/Send stays blocked
 while failed, and nothing resends automatically. When more than one draft
 attachment is retained, the status bar names the count at its row end even while
-the Agent is idle; a new chat with no status bar shows no count. New-conversation, existing-conversation, and
+the Agent is idle; a new chat with no status bar shows no count. Drafted
+attachments stay mounted and visible while dictation owns the bottom row. New-conversation, existing-conversation, and
 steer image sends keep the same retained progress and immediate sending state.
 On a remote device, the client never sends its local path as runtime input: the
 file must be admitted on the agent first. Missing hosted attachment capability
@@ -573,12 +592,27 @@ composer card is one 8 pt frame from the conversation edges with a 26 pt top
 radius and a bottom radius of `max(26, displayCorner - 8)`; with the keyboard
 closed its bottom gap is 8 pt plus the bottom safe-area inset, and with the
 keyboard open it sits 8 pt above the keyboard. The text field and controls share
-one composer surface border. Its bottom row is a single 48 pt-tall row with 5 pt
-gaps and no wrapping: add, optional permission chip, thinking control, flexible
-model/provider chip, optional dictation control, and send/stop. When the row is
-narrower than 600 pt or the platform is mobile, the permission and thinking
-controls collapse to 36x36 icon-only buttons that keep their tooltips and
-semantic labels; wide desktop rows keep word labels. The model/provider chip
+one composer surface border. Its bottom row is a single fixed 48 pt-tall row in
+every state and through every animation frame, with 5 pt gaps and no wrapping:
+add, optional permission chip, thinking control, flexible model/provider chip,
+optional dictation control, and send/stop. Entering or leaving dictation never
+changes the row height: the add button rotates into an x (which aborts the
+session and keeps the typed text), the typing chips stay mounted while they
+fade, sink and scale out in place, and the live dictation meter grows in the
+same middle space. A press during the change reverses from the current
+position; reduced motion changes at once. While dictation owns the row the
+typing chips follow the painted fade: at half opacity or above they stay
+tappable, focusable and screen-reader visible, and once faded past it they
+cannot be tapped, focused or read in either direction of the change. The mic and
+Send/Stop controls are 36 pt circles in both modes and keep their keys, taps and
+semantics. When the row is narrower than 600 pt or the platform is mobile, the
+permission and thinking controls collapse to 36x36 icon-only buttons that keep
+their tooltips and semantic labels; wide desktop rows keep word labels.
+While the conversation status bar shows above the composer (activity, a waiting
+indicator, or more than one drafted attachment), the bar and composer frame
+share one width and one continuous outline: the bar rounds the top corners, the
+composer squares its top corners and drops its top seam edge, and the outer
+outline runs unbroken around both. The model/provider chip
 stays flexible, shows the model over the provider when both lines fit at the
 system text size, and keeps the model name LTR with end ellipsis. At larger
 sizes the chip gives its space to the model; the full model and provider remain

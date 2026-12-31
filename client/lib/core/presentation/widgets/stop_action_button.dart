@@ -49,8 +49,8 @@ class StopActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final error = Theme.of(context).colorScheme.error;
     return SizedBox(
-      width: 32,
-      height: 32,
+      width: 36,
+      height: 36,
       child: Tooltip(
         message: tooltip,
         textAlign: TextAlign.center,
@@ -58,10 +58,11 @@ class StopActionButton extends StatelessWidget {
           key: buttonKey,
           onPressed: onPressed,
           onLongPress: onLongPress,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
           style: IconButton.styleFrom(
-            backgroundColor: error.withValues(alpha: 0.1),
-            side: BorderSide(color: error.withValues(alpha: 0.2)),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            backgroundColor: error.withValues(alpha: 0.12),
+            side: BorderSide(color: error.withValues(alpha: 0.4)),
+            shape: const CircleBorder(),
             padding: EdgeInsets.zero,
           ),
           icon: busy
@@ -71,7 +72,7 @@ class StopActionButton extends StatelessWidget {
                   height: 16,
                   child: AppProgressIndicator(strokeWidth: 2, color: error),
                 )
-              : Icon(Icons.stop_circle_outlined, size: 16, color: error),
+              : Icon(Icons.stop_circle_outlined, size: 20, color: error),
         ),
       ),
     );

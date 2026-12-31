@@ -43,6 +43,10 @@ class ComposerModelChip extends StatefulWidget {
   /// Conversation context usage, when the caller has a live transcript.
   final LlmUsageSnapshot? contextUsage;
 
+  /// Owner key for the display-only retained provider names while a binding
+  /// refresh runs; omitted callers never render retained names.
+  final String? displayOwnerKey;
+
   /// The bound session, used only as a provider display-name fallback while
   /// the daemon-owned display metadata is still loading.
   final Session? session;
@@ -70,6 +74,7 @@ class ComposerModelChip extends StatefulWidget {
     required this.modelId,
     required this.contextUsage,
     required this.session,
+    this.displayOwnerKey,
     required this.dimTextColor,
     required this.chipBgColor,
     required this.borderColor,
@@ -151,7 +156,12 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
     final activeProviderId = widget.providerId?.trim();
     if (activeProviderId == null || activeProviderId.isEmpty) return;
     final cubit = getIt<ProviderUsageCubit>();
-    unawaited(cubit.ensureProviderDisplayNames(agent: widget.activeAgent));
+    unawaited(
+      cubit.ensureProviderDisplayNames(
+        agent: widget.activeAgent,
+        displayOwnerKey: widget.displayOwnerKey,
+      ),
+    );
     unawaited(
       cubit.ensureInstanceUsage(
         agent: widget.activeAgent,
@@ -189,7 +199,10 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
               final deviceId = widget.activeAgent?.id ?? getIt<ProviderUsageCubit>().localDeviceId;
               final logicalDeviceKey =
                   widget.activeAgent?.canonicalDeviceKey ?? getIt<ProviderUsageCubit>().localDeviceId;
-              final providerDisplayNames = usageState.displayNamesFor(logicalDeviceKey);
+              final providerDisplayNames = usageState.displayNamesFor(
+                logicalDeviceKey,
+                ownerKey: widget.displayOwnerKey,
+              );
               final activeProviderId = widget.providerId?.trim();
               double? progress;
               Color? progressColor;

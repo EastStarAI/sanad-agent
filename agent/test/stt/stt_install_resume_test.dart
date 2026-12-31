@@ -12,6 +12,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_catalog.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:test/test.dart';
@@ -120,6 +121,12 @@ void main() {
     );
     digest = sha256.convert(payload).toString();
     source = _RangeServer(payload);
+    // These resume cases measure only the catalog artifacts; keep the optional
+    // shared whisper VAD already present so it never joins their totals.
+    Directory('${home.path}/models/stt/_shared').createSync(recursive: true);
+    File(
+      '${home.path}/models/stt/_shared/${kSileroWhisperVadFile.name}',
+    ).writeAsBytesSync(const [1]);
   });
 
   tearDown(() async {
