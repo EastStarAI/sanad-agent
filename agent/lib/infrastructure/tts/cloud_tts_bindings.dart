@@ -188,13 +188,16 @@ String? decodeGeminiTtsAudio(Map<String, dynamic> event) {
   return data is String && data.isNotEmpty ? data : null;
 }
 
-/// The binding for [templateId] offering [model], or null when this build
-/// binds no such provider and model.
+/// The binding offering [model] and, if supplied, [voice] for [templateId].
 CloudTtsBinding? boundCloudTtsBinding({
   required String templateId,
   required String model,
+  String? voice,
 }) {
-  if (kGeminiTts.templateId != templateId) return null;
+  if (kGeminiTts.templateId != templateId ||
+      (voice != null && !kGeminiTts.voices.any((entry) => entry.id == voice))) {
+    return null;
+  }
   for (final offered in kGeminiTts.models) {
     if (offered.id == model) return kGeminiTts;
   }

@@ -79,8 +79,8 @@ Future<AgentCapabilities> loadSanadCapabilities({
 }
 
 /// The advertised read-aloud capability follows the chosen voice: the local
-/// helper is installed, or the chosen cloud connection has a key and a bound
-/// model. Nothing here switches or falls back to another voice.
+/// helper is installed, or the chosen cloud connection has a key and offers
+/// the selected model and voice. Nothing switches or falls back.
 bool _readAloudReady() {
   final localInstalled =
       getIt.isRegistered<EgyptianTtsWorker>() &&

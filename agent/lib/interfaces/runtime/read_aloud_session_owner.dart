@@ -163,8 +163,10 @@ class ReadAloudSessionOwner {
     request.flush?.cancel();
     request.flush = null;
     final pcm = request.sound.takeBytes();
-    for (var start = 0; start < pcm.length; start += kReadAloudMaxPcmBytes) {
-      final end = min(start + kReadAloudMaxPcmBytes, pcm.length);
+    final completeBytes = pcm.length - pcm.length % 2;
+    if (pcm.length.isOdd) request.sound.addByte(pcm.last);
+    for (var start = 0; start < completeBytes; start += kReadAloudMaxPcmBytes) {
+      final end = min(start + kReadAloudMaxPcmBytes, completeBytes);
       _emit(request, CanonicalEventTypes.readAloudAudio, {
         'seq': request.seq++,
         'sample_rate': kTtsSampleRate,
@@ -176,6 +178,10 @@ class ReadAloudSessionOwner {
   void _finish(_Request request) {
     if (request.ended.isCompleted) return;
     _flush(request);
+    if (request.sound.isNotEmpty) {
+      _failWith(request, const TtsException('failed', 'incomplete PCM sample'));
+      return;
+    }
     _emit(request, CanonicalEventTypes.readAloudDone, {'cancelled': false});
     request.ended.complete(false);
   }
@@ -215,6 +221,7 @@ class ReadAloudSessionOwner {
   void _fail(_Request request, String code) {
     if (request.ended.isCompleted) return;
     _flush(request);
+    request.sound.clear();
     _emit(request, CanonicalEventTypes.readAloudError, {'code': code});
     request.ended.complete(false);
   }

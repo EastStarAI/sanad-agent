@@ -340,4 +340,4 @@ error state. Nothing switches the voice on its own: a missing or failed local
 helper never becomes a cloud voice, and a cloud failure never becomes the local
 voice. The `read_aloud` capability is true when the chosen voice can work: the
 local helper is installed, or the chosen connection exists with a key and a
-bound model.
+bound model and voice. Unknown stored voices fail before a request is sent.

@@ -347,7 +347,7 @@ Read Aloud is released only for Clients connected directly to the local Agent. T
 only to the requesting Client. Nothing is stored in the conversation and no text is logged.
 Agent-side ownership: see [Read-Aloud](read_aloud.md).
 `capabilities.read_aloud` is a boolean and is true when the chosen voice can work: the installed local
-voice helper, or the chosen cloud connection with a key and a bound model (task 1374).
+voice helper, or the chosen cloud connection with a key and a bound model and voice (task 1374).
 
 The hosted path is not released: the Gateway drops the capability, so hosted Clients do not show the
 button or send these commands. The “read aloud from the phone” card must:

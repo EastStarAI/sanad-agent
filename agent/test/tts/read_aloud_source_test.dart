@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
 import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
+import 'package:sanad_agent/infrastructure/tts/cloud_tts_engine.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
 import 'package:sanad_agent/infrastructure/tts/tts_engine.dart';
 import 'package:test/test.dart';
@@ -32,6 +33,16 @@ class _Directory implements CloudProviderDirectory {
 
   @override
   String? apiKey(String providerId) => providerId == 'conn-1' ? key : null;
+}
+
+class _CountingTransport implements CloudTtsTransport {
+  int calls = 0;
+
+  @override
+  CloudTtsStream open(CloudTtsCall call) {
+    calls++;
+    throw StateError('Unexpected provider request');
+  }
 }
 
 class _LocalEngine implements TtsEngine {
@@ -157,6 +168,38 @@ void main() {
     );
     expect(await _errorCode(invalid), 'failed');
     expect(local.speaks, localSpeaks);
+  });
+
+  test('an unknown saved voice is unavailable and makes no request', () async {
+    final source = store();
+    await source.write(
+      const ReadAloudChoice.cloud(
+        providerId: 'conn-1',
+        model: kGeminiFlashLiteTtsModel,
+        voice: 'retired-voice',
+      ),
+    );
+    final state = source.readState();
+    final providers = _Directory();
+    final local = _LocalEngine();
+    final transport = _CountingTransport();
+    final engine = readAloudEngineFor(
+      state: state,
+      local: local,
+      providers: providers,
+      transport: transport,
+    );
+    expect(await _errorCode(engine), 'failed');
+    expect(transport.calls, 0);
+    expect(local.speaks, 0);
+    expect(
+      readAloudVoiceReady(
+        state: state,
+        localInstalled: true,
+        providers: providers,
+      ),
+      isFalse,
+    );
   });
 
   test('the capability follows the chosen voice, never the other one', () {

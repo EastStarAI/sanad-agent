@@ -174,13 +174,13 @@ void main() {
         'sample_rate': kTtsSampleRate,
       });
 
-      // Three deltas of odd sizes arrive together: the engine emits them as they
-      // came and the owner cuts across them at its own event border.
+      // The network pauses after splitting a sample. The first owner flush
+      // must play complete samples without losing the first byte of the next.
       final stream = transport.streams.single;
-      stream.controller
-        ..add(_audioEvent(pcm.sublist(0, 17001)))
-        ..add(_audioEvent(pcm.sublist(17001, 39023)))
-        ..add(_audioEvent(pcm.sublist(39023)));
+      stream.controller.add(_audioEvent(pcm.sublist(0, 17001)));
+      await settle();
+      expect(soundOf(pcm), pcm.sublist(0, 17000));
+      stream.controller.add(_audioEvent(pcm.sublist(17001)));
       await stream.controller.close();
       await settle();
 
@@ -188,6 +188,23 @@ void main() {
       expect(soundOf(pcm), pcm);
     },
   );
+
+  test('a truncated final PCM sample ends in failure', () async {
+    final transport = _FakeTransport();
+    final engine = CloudTtsEngine(
+      binding: kGeminiTts,
+      providers: _Directory(),
+      providerId: 'conn-1',
+      transport: transport,
+    );
+    speak(ReadAloudSessionOwner(engine: () => engine), 'one');
+    final stream = transport.streams.single;
+    stream.controller.add(_audioEvent([1, 2, 3]));
+    await stream.controller.close();
+    await settle();
+    expect(log(), ['audio 0', 'error failed']);
+    expect(soundOf(const []), [1, 2]);
+  });
 
   test('the key is never in a log, URL, body or error', () async {
     final previousLevel = Logger.root.level;
@@ -241,7 +258,7 @@ void main() {
     server.listen((incoming) async {
       hits.add(incoming.uri.path);
       incoming.response
-        ..statusCode = HttpStatus.found
+        ..statusCode = HttpStatus.seeOther
         ..headers.set(HttpHeaders.locationHeader, '/elsewhere')
         ..write('{"error":{"code":"moved"}}');
       await incoming.response.close();

@@ -124,7 +124,7 @@ class ReadAloudSourceStore {
 }
 
 /// Whether the chosen voice can work now: the local helper is installed, or
-/// the chosen cloud connection exists with a key and a bound model.
+/// the chosen connection has a key and offers the selected model and voice.
 bool readAloudVoiceReady({
   required ReadAloudSourceState state,
   required bool localInstalled,
@@ -139,6 +139,7 @@ bool readAloudVoiceReady({
       boundCloudTtsBinding(
             templateId: instance.templateId,
             model: choice.model!,
+            voice: choice.voice!,
           ) !=
           null;
 }
@@ -158,6 +159,7 @@ TtsEngine readAloudEngineFor({
   final binding = boundCloudTtsBinding(
     templateId: instance.templateId,
     model: choice.model!,
+    voice: choice.voice!,
   );
   if (binding == null) return const UnavailableTtsEngine('failed');
   return CloudTtsEngine(
