@@ -120,6 +120,82 @@ void main() {
     skip: Platform.isWindows ? 'uses the POSIX env command' : false,
   );
 
+  group('a value is hidden before the output is cut or saved', () {
+    const value = 'fake-cut-value-1347-abcdefghij';
+    const short = 'fake-twin';
+    const long = 'fake-twin-longer-1347';
+
+    Future<({String output, List<String> progress})> run(String command) async {
+      await vaults.put(vaults.custom, {
+        'DEMO_CUT': value,
+        'DEMO_SHORT': short,
+        'DEMO_LONG': long,
+      });
+      final progress = <String>[];
+      final result = await shell().executeResult(
+        {
+          'command': command,
+          'description': 'print',
+          'secrets': ['DEMO_CUT', 'DEMO_SHORT', 'DEMO_LONG'],
+        },
+        context: ToolContext(
+          sessionId: 'shell-secrets',
+          metadata: {CommandAuthority.payloadKey: CommandAuthority.owner.value},
+          onExecutionProgress: (p) =>
+              progress.add('${p['stdout']}|${p['stderr']}'),
+        ),
+      );
+      expect(result.isError, isFalse, reason: result.displayText);
+      return (output: decode(result)['output'] as String, progress: progress);
+    }
+
+    test('split over two pieces, on stdout and stderr', () async {
+      final r = await run(
+        r'a=${DEMO_CUT%??????????}; b=${DEMO_CUT#"$a"}; '
+        r'printf "out $a"; printf "err $a" >&2; sleep 0.6; '
+        r'printf "$b."; printf "$b." >&2',
+      );
+      expect(
+        r.output,
+        'out [REDACTED:DEMO_CUT].\nSTDERR:\nerr [REDACTED:DEMO_CUT].',
+      );
+      // A snapshot taken between the two pieces shows no part of the value.
+      expect(r.progress.join(), contains('out '));
+      expect(r.progress.join(), isNot(contains('fake-')));
+    });
+
+    test('lying across the head and the tail of the shortening', () async {
+      // Per stream: head 10000 characters, tail 15000.
+      final r = await run(
+        r'pad() { head -c $1 /dev/zero | tr "\0" .; }; '
+        r'pad 9990; printf %s "$DEMO_CUT"; pad 30000; '
+        r'printf %s "$DEMO_CUT"; pad 14990',
+      );
+      expect(r.output, contains('OUTPUT TRUNCATED'));
+      expect(r.output, isNot(contains('fake-')));
+      expect(r.output, isNot(contains('abcdefghij')));
+    });
+
+    test('one value beginning like the other', () async {
+      final r = await run(
+        r'printf %s "$DEMO_SHORT"; sleep 0.6; '
+        r'printf "%s %s." "${DEMO_LONG#"$DEMO_SHORT"}" "$DEMO_SHORT"',
+      );
+      expect(r.output, '[REDACTED:DEMO_LONG] [REDACTED:DEMO_SHORT].');
+      expect(r.progress.join(), isNot(contains('longer')));
+      expect(r.progress.join(), isNot(contains('fake-')));
+    });
+
+    test('output without a value is unchanged, partial ending too', () async {
+      const text = 'fake-cut-valuX fake-twi é fake-cut-val';
+      final r = await run(
+        "printf 'fake-cut-valuX fake-t'; sleep 0.3; "
+        "printf 'wi é fake-cut-val'",
+      );
+      expect(r.output, text);
+    });
+  }, skip: Platform.isWindows ? 'uses POSIX shell syntax' : false);
+
   test('an unknown secret name fails before the command runs', () async {
     final marker = File('${workspace.path}/ran.txt');
     final result = await shell().executeResult({

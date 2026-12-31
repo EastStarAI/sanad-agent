@@ -103,7 +103,7 @@ class SecretOutputRedactor {
     : _entries = [
         for (final entry in secrets.entries)
           if (entry.value.isNotEmpty) (name: entry.key, value: entry.value),
-      ]..sort((a, b) => b.value.length.compareTo(a.value.length));
+      ];
 
   const SecretOutputRedactor.none() : _entries = const [];
 
@@ -111,11 +111,102 @@ class SecretOutputRedactor {
 
   bool get isEmpty => _entries.isEmpty;
 
+  /// A redactor for one output stream that arrives in pieces.
+  SecretOutputStream stream() => SecretOutputStream._(_entries);
+
   String redact(String text) {
-    var out = text;
-    for (final entry in _entries) {
-      out = out.replaceAll(entry.value, '[REDACTED:${entry.name}]');
+    final whole = stream();
+    return whole.add(text) + whole.close();
+  }
+}
+
+/// Redacts text piece by piece. It holds back only an ending that could still
+/// become a value, so what it returns never contains part of one. One
+/// Knuth-Morris-Pratt matcher per value keeps the time linear and the held text
+/// shorter than the longest value.
+class SecretOutputStream {
+  SecretOutputStream._(this._entries)
+    : _fallbacks = [for (final e in _entries) _fallbackTable(e.value)],
+      _matched = List.filled(_entries.length, 0);
+
+  final List<({String name, String value})> _entries;
+  final List<List<int>> _fallbacks;
+
+  /// Per value: how much of its beginning the text currently ends with.
+  final List<int> _matched;
+
+  /// Complete values not yet returned, by start position in the stream.
+  final _found = <int, ({int end, String name})>{};
+
+  String _held = '';
+  int _heldStart = 0;
+  int _redactedUntil = 0;
+
+  /// The redacted text that is safe to show after [piece] arrived.
+  String add(String piece) {
+    if (_entries.isEmpty) return piece;
+    var position = _heldStart + _held.length;
+    _held += piece;
+    for (final unit in piece.codeUnits) {
+      position++;
+      for (var i = 0; i < _entries.length; i++) {
+        final value = _entries[i].value;
+        var length = _matched[i];
+        while (length > 0 &&
+            (length == value.length || value.codeUnitAt(length) != unit)) {
+          length = _fallbacks[i][length - 1];
+        }
+        if (value.codeUnitAt(length) == unit) length++;
+        _matched[i] = length;
+        if (length == value.length) {
+          final start = position - length;
+          // The longest value wins when two begin at the same place.
+          if (position > (_found[start]?.end ?? 0)) {
+            _found[start] = (end: position, name: _entries[i].name);
+          }
+        }
+      }
     }
-    return out;
+    var keep = 0;
+    for (var i = 0; i < _entries.length; i++) {
+      final length = _matched[i] == _entries[i].value.length
+          ? _fallbacks[i].last
+          : _matched[i];
+      if (length > keep) keep = length;
+    }
+    return _release(position - keep);
+  }
+
+  /// The rest, once no more text can arrive.
+  String close() => _release(_heldStart + _held.length);
+
+  String _release(int until) {
+    final out = StringBuffer();
+    for (var at = _heldStart; at < until; at++) {
+      final found = _found.remove(at);
+      // An overlapping value that reaches further gets its own marker.
+      if (found != null && found.end > _redactedUntil) {
+        out.write('[REDACTED:${found.name}]');
+        _redactedUntil = found.end;
+      }
+      if (at >= _redactedUntil) {
+        out.writeCharCode(_held.codeUnitAt(at - _heldStart));
+      }
+    }
+    _held = _held.substring(until - _heldStart);
+    _heldStart = until;
+    return out.toString();
+  }
+
+  static List<int> _fallbackTable(String value) {
+    final table = List.filled(value.length, 0);
+    for (var i = 1, length = 0; i < value.length; i++) {
+      while (length > 0 && value.codeUnitAt(i) != value.codeUnitAt(length)) {
+        length = table[length - 1];
+      }
+      if (value.codeUnitAt(i) == value.codeUnitAt(length)) length++;
+      table[i] = length;
+    }
+    return table;
   }
 }

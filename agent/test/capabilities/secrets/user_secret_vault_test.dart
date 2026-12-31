@@ -179,4 +179,44 @@ void main() {
     );
     expect(const SecretOutputRedactor.none().redact('dummy-abc'), 'dummy-abc');
   });
+
+  test('streamed output never shows part of a value, at any split', () {
+    final redactor = SecretOutputRedactor({
+      'SHORT': 'fake-twin',
+      'LONG': 'fake-twin-longer',
+      // Overlaps the end of LONG.
+      'NEXT': 'longer-fake-next',
+      'LOOP': 'zqzq',
+    });
+    const cases = {
+      'a fake-twin-longer b fake-twin c':
+          'a [REDACTED:LONG] b [REDACTED:SHORT] c',
+      'fake-twin-longer-fake-next.': '[REDACTED:LONG][REDACTED:NEXT].',
+      'zqzqzq.': '[REDACTED:LOOP][REDACTED:LOOP].',
+      // No value: unchanged, including a partial one at the end.
+      'é fake-twiX zqz fake-tw': 'é fake-twiX zqz fake-tw',
+    };
+    for (final MapEntry(key: input, value: expected) in cases.entries) {
+      for (var cut = 0; cut <= input.length; cut++) {
+        final stream = redactor.stream();
+        final first = stream.add(input.substring(0, cut));
+        expect(expected, startsWith(first), reason: '$input @$cut');
+        expect(
+          first + stream.add(input.substring(cut)) + stream.close(),
+          expected,
+          reason: '$input @$cut',
+        );
+      }
+      final stream = redactor.stream();
+      final byUnit = [for (final unit in input.split('')) stream.add(unit)];
+      expect(byUnit.join() + stream.close(), expected, reason: input);
+    }
+  });
+
+  test('streamed output holds back only a possible beginning of a value', () {
+    final stream = SecretOutputRedactor({'DEMO': 'fake-value'}).stream();
+    expect(stream.add('line one\nfake-va'), 'line one\n');
+    expect(stream.add('nish\n'), 'fake-vanish\n');
+    expect(stream.close(), isEmpty);
+  });
 }

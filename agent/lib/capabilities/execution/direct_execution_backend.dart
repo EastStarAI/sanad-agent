@@ -76,8 +76,6 @@ class DirectExecutionBackend implements ExecutionBackend {
     final redactor = request.secretEnvironment.isEmpty
         ? const SecretOutputRedactor.none()
         : SecretOutputRedactor(request.secretEnvironment);
-    String render(({String text, int totalChars, bool truncated}) result) =>
-        redactor.redact(_renderBoundedOutput(result));
     Process? process;
     ProcessTreeHandle? tree;
     RunCancellationResourceHandle? cancellationHandle;
@@ -107,8 +105,8 @@ class DirectExecutionBackend implements ExecutionBackend {
       callback({
         'tool_name': 'shell_execute',
         'status': 'running',
-        'stdout': render(stdoutSnapshot),
-        'stderr': render(stderrSnapshot),
+        'stdout': _renderBoundedOutput(stdoutSnapshot),
+        'stderr': _renderBoundedOutput(stderrSnapshot),
         'stdout_total_chars': stdoutSnapshot.totalChars,
         'stderr_total_chars': stderrSnapshot.totalChars,
         'updated_at': now.toIso8601String(),
@@ -215,6 +213,7 @@ class DirectExecutionBackend implements ExecutionBackend {
       stdoutFuture = _collectBoundedOutput(
         process.stdout,
         _maxStreamChars,
+        redactor.stream(),
         onSnapshot: (snapshot) {
           stdoutSnapshot = snapshot;
           persistProgress();
@@ -223,6 +222,7 @@ class DirectExecutionBackend implements ExecutionBackend {
       stderrFuture = _collectBoundedOutput(
         process.stderr,
         _maxStreamChars,
+        redactor.stream(),
         onSnapshot: (snapshot) {
           stderrSnapshot = snapshot;
           persistProgress();
@@ -244,8 +244,8 @@ class DirectExecutionBackend implements ExecutionBackend {
           final stdoutResult = await stdoutFuture;
           final stderrResult = await stderrFuture;
           cancellationHandle?.release();
-          final stdoutStr = render(stdoutResult);
-          final stderrStr = render(stderrResult);
+          final stdoutStr = _renderBoundedOutput(stdoutResult);
+          final stderrStr = _renderBoundedOutput(stderrResult);
           var output = stdoutStr;
           if (stderrStr.isNotEmpty) {
             if (output.isNotEmpty) {
@@ -438,7 +438,8 @@ class DirectExecutionBackend implements ExecutionBackend {
 
   Future<({String text, int totalChars, bool truncated})> _collectBoundedOutput(
     Stream<List<int>> stream,
-    int maxChars, {
+    int maxChars,
+    SecretOutputStream secrets, {
     void Function(({String text, int totalChars, bool truncated}) snapshot)?
     onSnapshot,
   }) async {
@@ -448,9 +449,8 @@ class DirectExecutionBackend implements ExecutionBackend {
     var tail = '';
     var totalChars = 0;
 
-    await for (final chunk in stream.transform(
-      const Utf8Decoder(allowMalformed: true),
-    )) {
+    // Secrets are redacted here, before anything is cut or saved.
+    void collect(String chunk) {
       totalChars += chunk.length;
       var remainingChunk = chunk;
       final availableHead = headLimit - head.length;
@@ -473,6 +473,13 @@ class DirectExecutionBackend implements ExecutionBackend {
         truncated: totalChars > maxChars,
       ));
     }
+
+    await for (final chunk in stream.transform(
+      const Utf8Decoder(allowMalformed: true),
+    )) {
+      collect(secrets.add(chunk));
+    }
+    collect(secrets.close());
 
     return (
       text: '${head.toString()}$tail',
