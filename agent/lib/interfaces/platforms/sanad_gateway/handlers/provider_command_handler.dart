@@ -581,10 +581,17 @@ class ProviderCommandHandler {
     CanonicalEvent event,
   ) async {
     final requestId = event.payload['request_id'] as String?;
+    // Plan 746a: a connection with chat off is left out of the recents
+    // projection (never deleted from storage), so the picker cannot offer its
+    // models again; they return as soon as chat is on.
     final recent = ProviderModelProjection.normalizeRecentSelections(
       recent: _recentService.getRecentSelections(),
       findInstance: _instanceService.findById,
-    ).toList();
+    ).where((entry) {
+      final instanceId = entry['instance_id']?.toString() ?? '';
+      if (_instanceService.findById(instanceId) == null) return true;
+      return _abilities.chatEnabled(instanceId);
+    }).toList();
 
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
