@@ -340,6 +340,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('elapsed label advances from the authoritative running baseline', (tester) async {
+    final baseline = DateTime.utc(2026, 1, 1, 12);
+    final clock = ValueNotifier(baseline);
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationActivityBar(
+            clock: clock,
+            executionSnapshot: SessionExecutionSnapshot(
+              sessionId: 's1',
+              state: SessionExecutionState.running,
+              workItemId: 'w1',
+              requestId: null,
+              revision: 1,
+              updatedAt: null,
+              elapsedMs: 98000,
+              baselineReceivedAt: baseline,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final label = find.byKey(const Key('conversation_activity_elapsed'));
+    expect(tester.widget<Text>(label).data, '1m 38s');
+    clock.value = baseline.add(const Duration(seconds: 1));
+    await tester.pump();
+    expect(tester.widget<Text>(label).data, '1m 39s');
+  });
+
   test('formatElapsed keeps seconds visible across seconds, minutes, and hours', () {
     expect(ConversationActivityBar.formatElapsed(const Duration(seconds: 1)), '1s');
     expect(ConversationActivityBar.formatElapsed(const Duration(minutes: 1, seconds: 1)), '1m 1s');

@@ -24,7 +24,6 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_model_chip.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
@@ -672,51 +671,24 @@ void main() {
       ),
     );
 
-    Widget actions(ConversationInputSlice slice) {
-      final selectedSession = sessionCubit.state.selectedSession;
-      return ComposerModelChip(
-        activeAgent: agent,
-        providerId: ComposerModelChip.resolveProviderId(
-          nextMessageProviderId: slice.nextMessageProviderId,
-          session: selectedSession,
-        ),
-        modelId: ComposerModelChip.resolveModelId(
-          nextMessageModel: slice.nextMessageModel,
-          session: selectedSession,
-        ),
-        contextUsage: null,
-        session: selectedSession,
-        dimTextColor: Colors.black,
-        chipBgColor: Colors.white,
-        borderColor: Colors.black12,
-        onModelSelected: (_, _) {},
-      );
-    }
-
-    const base = ConversationInputSlice(
-      isProcessing: false,
-      nextMessageModel: 'old-model',
-      nextMessageProviderId: 'provider-old',
-      nextMessageThinkingMode: null,
-      availableWorkspaces: [],
-      selectedWorkspace: null,
-      isLoadingWorkspaces: false,
-      requiresWorkspace: false,
-      permissionMode: WorkspacePermissionMode.defaultMode,
-      isLoadingPermissionMode: false,
-      pendingSuspendedRequest: null,
-      runtimeNotice: null,
-      queuedMessages: [],
-    );
     await pumpTestApp(
       tester,
+      agentCubit: agentCubit,
       sessionCubit: sessionCubit,
-      child: actions(base),
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('NVIDIA NIM | old-model'), findsOneWidget);
 
-    expect(find.text('NVIDIA NIM | old-model'), findsOneWidget);
-    expect(find.textContaining('glm-5.2-exact'), findsNothing);
+    sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(activeSessionId: 'session-1'));
+    sessionMessagesCubit.stagePendingRouteSelection(providerId: 'provider-new', model: 'glm-5.2-requested');
+    expect(sessionMessagesCubit.state.pendingNextMessageModel, 'glm-5.2-requested');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('NVIDIA NIM | old-model'), findsOneWidget);
+    expect(find.textContaining('glm-5.2-requested'), findsNothing);
 
     await sessionCubit.selectSession(
       Session(
@@ -731,30 +703,10 @@ void main() {
         metadata: const {'provider_display_name': 'Z.ai'},
       ),
     );
-    await pumpTestApp(
-      tester,
-      sessionCubit: sessionCubit,
-      child: actions(
-        const ConversationInputSlice(
-          isProcessing: false,
-          nextMessageModel: 'glm-5.2-exact',
-          nextMessageProviderId: 'provider-new',
-          nextMessageThinkingMode: null,
-          availableWorkspaces: [],
-          selectedWorkspace: null,
-          isLoadingWorkspaces: false,
-          requiresWorkspace: false,
-          permissionMode: WorkspacePermissionMode.defaultMode,
-          isLoadingPermissionMode: false,
-          pendingSuspendedRequest: null,
-          runtimeNotice: null,
-          queuedMessages: [],
-        ),
-      ),
-    );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.text('Z.ai | glm-5.2-exact'), findsOneWidget);
+    expect(find.byTooltip('Z.ai | glm-5.2-exact'), findsOneWidget);
+    expect(find.textContaining('glm-5.2-requested'), findsNothing);
   });
 
   testWidgets('keeps draft composer visible and does not mount permission card inside it', (tester) async {
