@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -65,44 +66,171 @@ void main() {
         userAgent: 'SanadAgent/9.9.9-test',
       );
 
-  test('posts the fixed endpoint shape with the API key in the header only', () async {
-    late http.Request sent;
+  test(
+    'posts the fixed endpoint shape with the API key in the header only',
+    () async {
+      late http.Request sent;
+      final client = MockClient((request) async {
+        sent = request;
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {'b64_json': fakeGeneratedPngBase64},
+            ],
+            'quality': 'low',
+            'size': '1024x1024',
+          }),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      });
+      final outcome = await binding(client).generateImage(
+        const ImageGenerationRequest(
+          prompt: 'A red circle on a white background',
+          quality: ImageGenerationQuality.low,
+          size: ImageGenerationSize.portrait,
+        ),
+      );
+      expect(outcome, isA<ImageGenerationSuccess>());
+      expect(sent.method, 'POST');
+      expect(sent.url.toString(), openAiImageEndpoint);
+      expect(sent.followRedirects, isFalse);
+      expect(sent.maxRedirects, 0);
+      final headers = lowerHeaders(sent);
+      expect(headers['authorization'], 'Bearer $apiKey');
+      expect(headers['content-type'], 'application/json');
+      expect(headers['accept'], 'application/json');
+      expect(headers['user-agent'], 'SanadAgent/9.9.9-test');
+      final body = jsonDecode(sent.body) as Map<String, dynamic>;
+      expect(body['model'], openAiImageModel);
+      expect(body['n'], 1);
+      expect(body['prompt'], 'A red circle on a white background');
+      expect(body['quality'], 'low');
+      expect(body['size'], '1024x1536');
+    },
+  );
+
+  test('a changed connection address is refused before sending', () async {
+    var requests = 0;
     final client = MockClient((request) async {
-      sent = request;
+      requests++;
+      return http.Response('{}', 200);
+    });
+    final outcome = await binding(
+      client,
+      baseUrl: 'https://proxy.example.com/v1',
+    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+    expect(requests, 0);
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.invalidRequest);
+    expect(failure.message, isNot(contains(apiKey)));
+  });
+
+  test('redirects are refused and never followed', () async {
+    var requests = 0;
+    final client = MockClient((request) async {
+      requests++;
       return http.Response(
+        'RAW_REDIRECT_BODY_MARKER',
+        302,
+        headers: const {'location': 'https://elsewhere.example/image'},
+      );
+    });
+    final outcome = await binding(
+      client,
+    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+    expect(requests, 1);
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.redirectRefused);
+    expect(failure.message, isNot(contains('RAW_REDIRECT_BODY_MARKER')));
+  });
+
+  test('timeout is unknown outcome and sends one request only', () async {
+    var requests = 0;
+    final pending = Completer<http.Response>();
+    final client = MockClient((request) async {
+      requests++;
+      return pending.future;
+    });
+    final outcome =
+        await OpenAiImageBinding(
+              instanceId: instanceId,
+              credentials: credentials,
+              clientFactory: () => client,
+              timeout: const Duration(milliseconds: 25),
+            )
+            .generateImage(const ImageGenerationRequest(prompt: 'A cat'))
+            .timeout(const Duration(seconds: 2));
+    expect(requests, 1);
+    final failure = outcome as ImageGenerationFailure;
+    expect(failure.kind, ImageGenerationFailureKind.timedOut);
+    expect(failure.unknownOutcome, isTrue);
+    expect(failure.message, contains('unknown, may have been generated'));
+  });
+
+  test('an oversized response or image is refused as too large', () async {
+    final client = MockClient(
+      (request) async => http.Response(
         jsonEncode({
           'data': [
             {'b64_json': fakeGeneratedPngBase64},
           ],
-          'quality': 'low',
-          'size': '1024x1024',
         }),
         200,
-        headers: const {'content-type': 'application/json'},
-      );
-    });
-    final outcome = await binding(client).generateImage(
-      const ImageGenerationRequest(
-        prompt: 'A red circle on a white background',
-        quality: ImageGenerationQuality.low,
-        size: ImageGenerationSize.portrait,
       ),
     );
-    expect(outcome, isA<ImageGenerationSuccess>());
-    expect(sent.method, 'POST');
-    expect(sent.url.toString(), openAiImageEndpoint);
-    expect(sent.followRedirects, isFalse);
-    expect(sent.maxRedirects, 0);
-    final headers = lowerHeaders(sent);
-    expect(headers['authorization'], 'Bearer $apiKey');
-    expect(headers['content-type'], 'application/json');
-    expect(headers['accept'], 'application/json');
-    expect(headers['user-agent'], 'SanadAgent/9.9.9-test');
-    final body = jsonDecode(sent.body) as Map<String, dynamic>;
-    expect(body['model'], openAiImageModel);
-    expect(body['n'], 1);
-    expect(body['prompt'], 'A red circle on a white background');
-    expect(body['quality'], 'low');
-    expect(body['size'], '1024x1536');
+    final small = await OpenAiImageBinding(
+      instanceId: instanceId,
+      credentials: credentials,
+      clientFactory: () => client,
+      maxBase64Chars: 8,
+    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+    expect(
+      (small as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.tooLarge,
+    );
+    final bigBody = await OpenAiImageBinding(
+      instanceId: instanceId,
+      credentials: credentials,
+      clientFactory: () => client,
+      maxResponseBodyBytes: 16,
+    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+    expect(
+      (bigBody as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.tooLarge,
+    );
+  });
+
+  test('a missing key or rejected key never appears in the failure', () async {
+    await secrets.remove(instanceId);
+    var requests = 0;
+    final client = MockClient((request) async {
+      requests++;
+      return http.Response('{}', 401);
+    });
+    final missing = await binding(
+      client,
+    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+    expect(requests, 0);
+    final missingFailure = missing as ImageGenerationFailure;
+    expect(missingFailure.kind, ImageGenerationFailureKind.authentication);
+    expect(missingFailure.message, contains('OpenAI'));
+
+    await secrets.write(
+      instanceId,
+      SecretRecord(
+        instanceId: instanceId,
+        apiKey: apiKey,
+        authMethod: ProviderAuthMethod.apiKey,
+        status: 'configured',
+      ),
+    );
+    final rejected = await binding(
+      client,
+    ).generateImage(const ImageGenerationRequest(prompt: 'A cat'));
+    expect(requests, 1);
+    final rejectedFailure = rejected as ImageGenerationFailure;
+    expect(rejectedFailure.kind, ImageGenerationFailureKind.unauthorized);
+    expect(rejectedFailure.message, isNot(contains(apiKey)));
   });
 }

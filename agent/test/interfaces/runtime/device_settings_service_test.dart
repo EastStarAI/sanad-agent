@@ -76,6 +76,31 @@ void main() {
   );
 
   test(
+    'stores and clears the chosen image generation connection id',
+    () async {
+      final env = File('${home.path}/.env');
+      await env.writeAsString('');
+      final service = createService();
+
+      await service.update({
+        'image_generation_provider': '  openai-instance-1  ',
+      });
+      expect(
+        await env.readAsString(),
+        contains('IMAGE_GENERATION_PROVIDER=openai-instance-1'),
+      );
+
+      await expectLater(
+        service.update({'image_generation_provider': 7}),
+        throwsA(isA<FormatException>()),
+      );
+
+      await service.update({'image_generation_provider': ''});
+      expect(await env.readAsString(), isNot(contains('openai-instance-1')));
+    },
+  );
+
+  test(
     'validates every change before writing and marks gateway restart',
     () async {
       final env = File('${home.path}/.env');
