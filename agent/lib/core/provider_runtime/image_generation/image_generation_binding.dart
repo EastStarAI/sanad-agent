@@ -125,6 +125,23 @@ abstract interface class ImageGenerationBinding {
   });
 }
 
+/// Non-secret provider facts a real binding adds to the permission card and
+/// binds into the approval key, so an approval for one provider never covers
+/// another. A binding without this interface keeps the provider-neutral ask.
+abstract interface class ImageGenerationProviderInfo {
+  /// Nonsecret provider identity bound into the approval key.
+  String get providerIdentity;
+
+  /// Provider display name shown in the permission card.
+  String get providerName;
+
+  /// Place shown in the permission card.
+  String get providerPlace;
+
+  /// True when one call spends paid credit on the user's own API key.
+  bool get isPaid;
+}
+
 /// Resolves the active image binding for the current turn, or null when the
 /// trial switch is off or no signed-in instance supports image generation.
 typedef ImageGenerationBindingResolver = ImageGenerationBinding? Function();
