@@ -1,6 +1,6 @@
 ---
 title: "Read Aloud Spoken Text"
-description: "Pure-Dart conversion of a reply's Markdown into spoken sentences with source ranges for highlighting: what is read or skipped, sentence boundaries, the exact/enclosing range fallback, and untrusted-input limits."
+description: "Pure-Dart conversion of a reply's Markdown into spoken sentences pointing into the parsed tree for highlighting: what is read or skipped, sentence boundaries, and untrusted-input limits."
 ---
 
 # Read Aloud Spoken Text
@@ -26,24 +26,25 @@ Sentences longer than about 250 characters are cut at `، ؛ , ; :` or, failing
 that, at a space, so the first sound comes early. Numbers, percent signs,
 and currency stay as written; the voice engine speaks them.
 
-Each `SpokenSentence` carries the text to speak, the ranges of the original
-Markdown it came from (so the app can highlight it), `pauseAfter` (true for
-the last sentence of a heading), and `rangesAreExact`. Exact ranges are
-recovered by locating text nodes in a normalized copy of the source that
-maps back to original offsets. Paragraphs, headings, list items, quotes,
-link names, and table headers align exactly; parser-normalized text that
-cannot be located in the source (for example text produced by entity
-decoding the normalizer does not know) falls back to the smallest enclosing
-range — its block's range — with `rangesAreExact: false`.
+## Pieces, not source ranges
+
+Each `SpokenSentence` carries `pauseAfter` (true for the last sentence of a
+heading) and its `pieces`: `(blockIndex, textNodeIndex, start, end)` with
+offsets inside `md.Text.text`. The indexes count splitter blocks and, inside
+each block, every text node in document order (skipped ones included) — the
+same parsed tree the app draws each reply block from, so highlighting later
+uses exactly these positions. Reading the pieces back from that tree gives
+the words of the sentence.
 
 ## Ownership and limits
 
-The read-aloud domain owns this conversion. It reuses the message
-renderer's parser settings (`ExtensionSet.gitHubFlavored`,
-`encodeHtml: false`), so both see the same structure, but it does not import
-presentation code. Sentences are handed to the voice one by one by the
-future caller; this layer only produces them.
+`spoken_text.dart` owns splitting and collecting a block's spoken text;
+`sentence_cutter.dart` owns cleaning and cutting it into sentences. The
+input is split by the same `MarkdownBlockSplitter` and parsed with the same
+`parseMarkdownSource` settings as a final reply, including the splitter's
+whole-document fallback, so both see the same structure. Sentences are
+handed to the voice one by one by the future caller; this layer only
+produces them.
 
-The input is untrusted: at most the first 200,000 code units are processed,
-traversal is iterative, pathological nesting falls back to plain-text
-extraction, and the function never throws.
+The input is untrusted: traversal is iterative, a parser failure returns an
+empty list, and the function never throws.

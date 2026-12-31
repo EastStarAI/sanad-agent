@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+// ignore: depend_on_referenced_packages
+import 'package:markdown/markdown.dart' as md;
+import 'package:sanad_client/features/conversations/domain/markdown_block_splitter.dart';
 import 'package:sanad_client/features/read_aloud/domain/spoken_text.dart';
 
 /// Arabic fixtures are base64-encoded, following
@@ -17,15 +20,48 @@ const _arabicValue = '2KfZhNmC2YrZhdip';
 
 List<String> _texts(List<SpokenSentence> sentences) => sentences.map((s) => s.text).toList();
 
-String _sourceAtRanges(String source, SpokenSentence sentence) =>
-    sentence.ranges.map((r) => source.substring(r.start, r.end)).join(' ');
+/// The text nodes of every splitter block of [markdown], in document
+/// order — the same tree the pieces point into.
+List<List<String>> _blockTextNodes(String markdown) {
+  final split = MarkdownBlockSplitter().consume(markdown, append: false);
+  final sources = <String>[
+    for (final block in split.blocks) block.parseSource,
+    if (split.tailSource.isNotEmpty) split.tailParseSource,
+  ];
+  return <List<String>>[
+    for (final source in sources) _textNodesOf(parseMarkdownSource(source)),
+  ];
+}
 
-String _normalizedCut(String source, SpokenSentence sentence) {
-  final cut = _sourceAtRanges(
-    source,
-    sentence,
-  ).replaceAll(RegExp(r'[*`#\[\]()_~|>]'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
-  return cut;
+List<String> _textNodesOf(List<md.Node> ast) {
+  final texts = <String>[];
+  final pending = <md.Node>[...ast.reversed];
+  while (pending.isNotEmpty) {
+    final node = pending.removeLast();
+    if (node is md.Text) {
+      texts.add(node.text);
+    } else if (node is md.Element) {
+      final children = node.children ?? const <md.Node>[];
+      for (var i = children.length - 1; i >= 0; i--) {
+        pending.add(children[i]);
+      }
+    }
+  }
+  return texts;
+}
+
+List<String> _pieceSlices(String markdown, SpokenSentence sentence) {
+  final blocks = _blockTextNodes(markdown);
+  return <String>[
+    for (final piece in sentence.pieces)
+      blocks[piece.blockIndex][piece.textNodeIndex].substring(piece.start, piece.end),
+  ];
+}
+
+/// The words of a sentence read back from the parsed tree through its
+/// pieces, whitespace-collapsed for comparison with the spoken text.
+String _wordsOf(String markdown, SpokenSentence sentence) {
+  return _pieceSlices(markdown, sentence).join('').replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
 void main() {
@@ -52,28 +88,75 @@ void main() {
       ]);
       expect(sentences.first.pauseAfter, isTrue);
       expect(sentences[1].pauseAfter, isFalse);
-      // The code block and the table body are never read.
+      expect(sentences.first.pieces, [
+        (blockIndex: 0, textNodeIndex: 0, start: 0, end: 13),
+      ]);
+      for (final sentence in sentences.take(3)) {
+        expect(_wordsOf(source, sentence), sentence.text);
+      }
+      expect(_pieceSlices(source, sentences.last), ['Name', 'Value']);
       expect(_texts(sentences).join(' '), isNot(contains('secret')));
       expect(_texts(sentences).join(' '), isNot(contains('alpha')));
     });
 
-    test('ranges cut the source into the words of each sentence', () {
+    test('pieces over bold and a link give the words of the sentence', () {
       const source =
-          '# Release notes 🎉\n'
           'Check the **[documentation](https://example.com/docs)** for details. '
-          'Open client/lib/features/read_aloud/domain/spoken_text.dart now.\n';
+          'Open client/lib/x.dart now.\n';
       final sentences = spokenSentencesFromMarkdown(source);
-      expect(sentences, hasLength(3));
+      expect(_texts(sentences), [
+        'Check the documentation for details.',
+        'Open now.',
+      ]);
       for (final sentence in sentences) {
-        expect(sentence.rangesAreExact, isTrue, reason: sentence.text);
+        expect(_wordsOf(source, sentence), sentence.text);
       }
-      expect(_sourceAtRanges(source, sentences[0]), 'Release notes');
-      expect(_normalizedCut(source, sentences[1]), 'Check the documentation for details.');
-      expect(_normalizedCut(source, sentences[2]), 'Open now.');
-      // Web addresses and the dropped path stay out of every range.
-      final everything = sentences.map((s) => _sourceAtRanges(source, s)).join(' ');
+      final everything = sentences.expand((s) => _pieceSlices(source, s)).join(' ');
       expect(everything, isNot(contains('example.com')));
-      expect(everything, isNot(contains('spoken_text.dart')));
+      expect(everything, isNot(contains('x.dart')));
+    });
+
+    test('pieces over an entity give the decoded spoken words', () {
+      const source = 'Fish &amp; chips &lt;3 today.\n';
+      final sentences = spokenSentencesFromMarkdown(source);
+      expect(_texts(sentences), ['Fish & chips <3 today.']);
+      expect(_pieceSlices(source, sentences.single), ['Fish & chips <3 today.']);
+      expect(sentences.single.pieces, [
+        (blockIndex: 0, textNodeIndex: 0, start: 0, end: 22),
+      ]);
+    });
+
+    test('pieces span two blocks of the splitter', () {
+      const source =
+          '# Head words\n'
+          '\n'
+          'First para sentence. Second one here.\n'
+          '\n'
+          '- item one\n'
+          '- item two\n';
+      final sentences = spokenSentencesFromMarkdown(source);
+      expect(_texts(sentences), [
+        'Head words',
+        'First para sentence.',
+        'Second one here.',
+        'item one',
+        'item two',
+      ]);
+      final blockIndexes = sentences.expand((s) => s.pieces).map((p) => p.blockIndex).toSet();
+      expect(blockIndexes.length, greaterThanOrEqualTo(2));
+      for (final sentence in sentences) {
+        expect(_wordsOf(source, sentence), sentence.text);
+      }
+      expect(sentences[1].pieces.first.blockIndex, 1);
+    });
+
+    test('skipped inline code still counts as a text node', () {
+      const source = 'Use `x.py` and **bold** now.\n';
+      final sentences = spokenSentencesFromMarkdown(source);
+      expect(_texts(sentences), ['Use and bold now.']);
+      // Text nodes: "Use ", `x.py` code, " and ", "bold", " now.".
+      expect(sentences.single.pieces.map((p) => p.textNodeIndex), containsAll(<int>[0, 2, 3, 4]));
+      expect(_wordsOf(source, sentences.single), 'Use and bold now.');
     });
 
     test('Arabic text, Arabic question mark, and Arabic table comma', () {
@@ -92,20 +175,17 @@ void main() {
         '${_ar(_arabicName)}، ${_ar(_arabicValue)}',
       ]);
       expect(sentences.first.pauseAfter, isTrue);
-      for (final sentence in sentences) {
-        expect(sentence.rangesAreExact, isTrue, reason: sentence.text);
-        expect(
-          _sourceAtRanges(source, sentence).replaceAll(RegExp(r'\s+'), ' ').trim(),
-          contains(sentence.text.split('،').first.split(',').first.trim()),
-        );
+      for (final sentence in sentences.take(3)) {
+        expect(_wordsOf(source, sentence), sentence.text);
       }
+      expect(_pieceSlices(source, sentences.last), [_ar(_arabicName), _ar(_arabicValue)]);
     });
 
     test('mixed Arabic sentence with a file name inside stays one sentence', () {
       final source = '${_ar(_arabicMixedFile)} Next step follows.\n';
       final sentences = spokenSentencesFromMarkdown(source);
       expect(_texts(sentences), [_ar(_arabicMixedFile), 'Next step follows.']);
-      expect(_normalizedCut(source, sentences.first), _ar(_arabicMixedFile));
+      expect(_wordsOf(source, sentences.first), _ar(_arabicMixedFile));
     });
 
     test('protected dots: decimal, version, time, abbreviation, file name', () {
@@ -115,6 +195,9 @@ void main() {
         'The value is 3.5 in v2.0.1 at 12:30, e.g. see notes.txt today.',
         'Done now!',
       ]);
+      for (final sentence in sentences) {
+        expect(_wordsOf(source, sentence), sentence.text);
+      }
     });
 
     test('ellipsis and question marks end sentences', () {
@@ -181,17 +264,6 @@ void main() {
       }
     });
 
-    test('entities decode and keep exact ranges', () {
-      const source = 'Fish &amp; chips &lt;3 today.\n';
-      final sentences = spokenSentencesFromMarkdown(source);
-      expect(_texts(sentences), ['Fish & chips <3 today.']);
-      expect(sentences.single.rangesAreExact, isTrue);
-      expect(
-        sentences.single.ranges.map((r) => source.substring(r.start, r.end)).join(' '),
-        contains('&amp;'),
-      );
-    });
-
     test('empty reply and reply that is only code or emoji', () {
       expect(spokenSentencesFromMarkdown(''), isEmpty);
       expect(spokenSentencesFromMarkdown('  \n\n'), isEmpty);
@@ -201,11 +273,10 @@ void main() {
     });
 
     test('untrusted input stays fast and never throws', () {
-      final big = List.filled(7000, 'Some sentence with details.').join(' ');
-      expect(big.length, lessThanOrEqualTo(200000));
+      final big = List.filled(20000, 'Some sentence with details.').join(' ');
       final stopwatch = Stopwatch()..start();
       final sentences = spokenSentencesFromMarkdown(big);
-      expect(sentences.length, 7000);
+      expect(sentences.length, 20000);
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
 
       final deep = "${'> ' * 500}deep text here.\n";
