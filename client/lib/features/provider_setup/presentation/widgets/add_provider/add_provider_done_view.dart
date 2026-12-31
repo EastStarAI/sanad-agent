@@ -269,7 +269,12 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
               AddProviderGroupLabel(l10n.addProviderUseNowQuestion),
               AddProviderCard(children: rows),
             ],
-            AddProviderNote(l10n.addProviderDoneNote(_providerLabel), top: 8),
+            AddProviderNote(
+              abilities.contains('transcription')
+                  ? l10n.addProviderDoneNoteTranscription(_providerLabel)
+                  : l10n.addProviderDoneNote,
+              top: 8,
+            ),
             if (_useError != null || state.error != null)
               AddProviderMessageRow(
                 icon: Icons.error_outline,

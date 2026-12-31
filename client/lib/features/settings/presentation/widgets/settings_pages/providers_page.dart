@@ -51,6 +51,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   bool _settingsError = false;
   bool _savingFailover = false;
   String _activeFilter = 'all';
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -68,7 +69,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
     }
   }
 
+  bool _isCurrentLoad(int generation, DeviceConfig device) =>
+      mounted && generation == _loadGeneration && widget.device.id == device.id;
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    final device = widget.device;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -77,10 +83,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _settingsError = false;
       });
     }
-    final pageFuture = _readPage();
-    final settingsFuture = _readSettings();
+    final pageFuture = _readPage(device);
+    final settingsFuture = _readSettings(device);
     final snapshot = await pageFuture;
-    if (!mounted) return;
+    if (!_isCurrentLoad(generation, device)) return;
     setState(() {
       _loading = false;
       _offline = snapshot == null;
@@ -92,7 +98,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _activeFilter = 'all';
     });
     final settings = await settingsFuture;
-    if (!mounted) return;
+    if (!_isCurrentLoad(generation, device)) return;
     setState(() {
       _settingsLoading = false;
       _settingsError = settings == null;
@@ -100,17 +106,17 @@ class _ProvidersPageState extends State<ProvidersPage> {
     });
   }
 
-  Future<ProviderPageSnapshot?> _readPage() async {
+  Future<ProviderPageSnapshot?> _readPage(DeviceConfig device) async {
     try {
-      return await _pageClient.load(widget.device);
+      return await _pageClient.load(device);
     } catch (_) {
       return null;
     }
   }
 
-  Future<DeviceSettingsSnapshot?> _readSettings() async {
+  Future<DeviceSettingsSnapshot?> _readSettings(DeviceConfig device) async {
     try {
-      return await _settingsClient.load(widget.device);
+      return await _settingsClient.load(device);
     } catch (_) {
       return null;
     }
@@ -118,21 +124,23 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   Future<void> _toggleFailover(bool enabled) async {
     if (_savingFailover) return;
+    final device = widget.device;
+    final generation = _loadGeneration;
     setState(() => _savingFailover = true);
     try {
-      final value = await _settingsClient.update(widget.device, {
+      final value = await _settingsClient.update(device, {
         'provider_auto_failover_enabled': enabled,
       });
-      if (mounted) {
+      if (_isCurrentLoad(generation, device)) {
         setState(() {
           _settings = value;
           _settingsError = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _settingsError = true);
+      if (_isCurrentLoad(generation, device)) setState(() => _settingsError = true);
     } finally {
-      if (mounted) setState(() => _savingFailover = false);
+      if (_isCurrentLoad(generation, device)) setState(() => _savingFailover = false);
     }
   }
 
@@ -216,15 +224,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   Future<void> _openAddProviderSheet() async {
     final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
+    final device = widget.device;
     final tasks = _page?.tasks ?? const <ProviderPageTaskDto>[];
-    final chatTask = tasks.where((task) => task.ability == 'chat').firstOrNull;
-    final chatEmpty =
-        chatTask == null ||
-        !chatTask.isChosen ||
-        (chatTask.providerInstanceId ?? '').trim().isEmpty;
     final cubit = ProviderSetupCubit(
       client: client,
-      agent: widget.device,
+      agent: device,
       showReadyState: false,
       addFlow: true,
     );
@@ -233,8 +237,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       await showAddProviderSheet(
         context: context,
         cubit: cubit,
-        deviceName: widget.device.name,
-        makeDefault: chatEmpty,
+        deviceName: device.name,
         tasks: tasks,
       );
     } finally {

@@ -15,23 +15,26 @@ class ProviderModelSelection {
     required ProviderSetupState Function() readState,
     required void Function(ProviderSetupState) emit,
     required bool Function() isClosed,
+    required bool Function(int? token) attemptCurrent,
   }) : _client = client,
        _agent = agent,
        _readState = readState,
        _emit = emit,
-       _isClosed = isClosed;
+       _isClosed = isClosed,
+       _attemptCurrent = attemptCurrent;
 
   final ProviderSetupClient _client;
   final DeviceConfig? _agent;
   final ProviderSetupState Function() _readState;
   final void Function(ProviderSetupState) _emit;
   final bool Function() _isClosed;
+  final bool Function(int? token) _attemptCurrent;
 
   int _generation = 0;
 
   void invalidate() => _generation++;
 
-  Future<void> enter(ProviderInstanceDto instance) async {
+  Future<void> enter(ProviderInstanceDto instance, {int? token}) async {
     final generation = ++_generation;
     _emit(
       _readState().copyWith(
@@ -50,9 +53,9 @@ class ProviderModelSelection {
         manual: false,
         agent: _agent,
       );
-      if (!_isCurrent(generation, instance.id)) return;
+      if (!_isCurrent(generation, instance.id) || !_attemptCurrent(token)) return;
       final snapshot = await _client.modelSnapshot(agent: _agent);
-      if (!_isCurrent(generation, instance.id)) return;
+      if (!_isCurrent(generation, instance.id) || !_attemptCurrent(token)) return;
       final cachedInstance = snapshot.instances.where((candidate) => candidate.id == instance.id).firstOrNull;
       final modelIds = cachedInstance?.models.map((model) => model.id).toList() ?? const <String>[];
       if (cachedInstance == null || modelIds.isEmpty) {
@@ -77,7 +80,7 @@ class ProviderModelSelection {
         ),
       );
     } catch (error) {
-      if (!_isCurrent(generation, instance.id)) return;
+      if (!_isCurrent(generation, instance.id) || !_attemptCurrent(token)) return;
       final suggestions = _readState().selectedTemplate?.fallbackModels ?? const <String>[];
       _emit(
         _readState().copyWith(
@@ -125,22 +128,22 @@ class ProviderModelSelection {
     );
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({int? token}) async {
     final state = _readState();
     final instance = state.selectedInstance;
     if (instance == null || state.modelDiscoveryStatus == ModelDiscoveryStatus.loading) {
       return;
     }
-    await enter(instance);
+    await enter(instance, token: token);
   }
 
-  Future<void> change() async {
+  Future<void> change({int? token}) async {
     final instance = _readState().selectedInstance;
     if (instance == null) return;
-    await enter(instance);
+    await enter(instance, token: token);
   }
 
-  Future<bool> confirm() async {
+  Future<bool> confirm({int? token}) async {
     final initialState = _readState();
     final instance = initialState.selectedInstance;
     final model = initialState.selectedModel?.trim();
@@ -161,11 +164,13 @@ class ProviderModelSelection {
         defaultModel: model,
         agent: _agent,
       );
+      if (!_attemptCurrent(token)) return false;
       await _client.modelRecentRecord(
         providerInstanceId: instance.id,
         modelId: model,
         agent: _agent,
       );
+      if (!_attemptCurrent(token)) return false;
       _emit(
         _readState().copyWith(
           operation: null,
@@ -175,6 +180,7 @@ class ProviderModelSelection {
       );
       return true;
     } catch (error) {
+      if (!_attemptCurrent(token)) return false;
       _emit(
         _readState().copyWith(
           status: ProviderSetupStatus.modelSelection,

@@ -39,6 +39,13 @@ class _AddFakeClient extends ProviderSetupClient {
   final List<String> authCancelSessions = [];
   Object? templatesError;
   Completer<void>? templatesGate;
+  Completer<void>? createGate;
+  Completer<void>? testGate;
+  Completer<void>? authStartGate;
+  Completer<void>? setDefaultGate;
+  Object? removeError;
+  final List<String> renameCalls = [];
+  final List<String> modelRefreshCalls = [];
   bool refuseKey = false;
   bool modelListUnavailable = false;
   Completer<void>? modelRefreshGate;
@@ -79,6 +86,8 @@ class _AddFakeClient extends ProviderSetupClient {
     Map<String, bool>? abilities,
     DeviceConfig? agent,
   }) async {
+    final gate = createGate;
+    if (gate != null) await gate.future;
     createCalls.add({
       'templateId': templateId,
       'displayName': displayName,
@@ -161,6 +170,7 @@ class _AddFakeClient extends ProviderSetupClient {
     required String displayName,
     DeviceConfig? agent,
   }) async {
+    renameCalls.add('$providerInstanceId:$displayName');
     final index = instances.indexWhere((i) => i.id == providerInstanceId);
     final updated = _copy(instances[index], displayName: displayName);
     instances[index] = updated;
@@ -173,6 +183,7 @@ class _AddFakeClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     removedIds.add(providerInstanceId);
+    if (removeError case final error?) throw error;
     secrets.remove(providerInstanceId);
     instances.removeWhere((i) => i.id == providerInstanceId);
   }
@@ -183,6 +194,8 @@ class _AddFakeClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     setDefaultIds.add(providerInstanceId);
+    final gate = setDefaultGate;
+    if (gate != null) await gate.future;
     for (var i = 0; i < instances.length; i++) {
       instances[i] = _copy(
         instances[i],
@@ -197,6 +210,8 @@ class _AddFakeClient extends ProviderSetupClient {
     DeviceConfig? agent,
     bool probe = true,
   }) async {
+    final gate = testGate;
+    if (gate != null) await gate.future;
     if (refuseKey) {
       return const {
         'success': false,
@@ -236,8 +251,11 @@ class _AddFakeClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     authStartTemplateIds.add('$templateId:${authMethod ?? ''}');
+    final sessionId = 'sess-${++_session}';
+    final gate = authStartGate;
+    if (gate != null) await gate.future;
     return AuthSessionDto(
-      sessionId: 'sess-${++_session}',
+      sessionId: sessionId,
       flow: authMethod == 'loopback' ? 'loopback' : 'deviceCode',
       userCode: 'KDTM-4821',
       verificationUri: 'https://example.com/device',
@@ -326,6 +344,7 @@ class _AddFakeClient extends ProviderSetupClient {
     bool manual = false,
     DeviceConfig? agent,
   }) async {
+    modelRefreshCalls.add(providerInstanceId);
     final gate = modelRefreshGate;
     if (gate != null) await gate.future;
   }
@@ -497,11 +516,11 @@ Future<void> _wait(WidgetTester tester, {int steps = 6}) async {
 Future<void> _openSheet(
   WidgetTester tester, {
   required _AddFakeClient fake,
-  bool makeDefault = false,
   List<ProviderPageTaskDto> tasks = const [],
   String locale = 'en',
   double width = 402,
   double height = 874,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
@@ -517,7 +536,7 @@ Future<void> _openSheet(
   await tester.pumpWidget(
     ToastificationWrapper(
       child: MaterialApp(
-        theme: AppThemes.dark,
+        theme: theme ?? AppThemes.dark,
         locale: Locale(locale),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: const [Locale('en'), Locale('ar')],
@@ -529,7 +548,6 @@ Future<void> _openSheet(
                 context: context,
                 cubit: cubit,
                 deviceName: 'Mac',
-                makeDefault: makeDefault,
                 tasks: tasks,
               ),
               child: const Text('open'),
@@ -657,7 +675,8 @@ void main() {
     expect(find.byKey(const Key('add_provider_connected_icon')), findsOneWidget);
     await _tap(tester, find.byKey(const Key('add_provider_done_button')));
     expect(fake.updateCalls.last['defaultModel'], 'llama-4-maverick');
-    expect(fake.setDefaultIds, isEmpty);
+    // The chat slot was empty, so Done (never create) assigns the default.
+    expect(fake.setDefaultIds, ['inst-1']);
   });
 
   testWidgets('custom address form sends protocol, address and manual model recovery', (tester) async {
@@ -742,6 +761,8 @@ void main() {
     );
     expect(find.text('Chat'), findsOneWidget);
     expect(find.text('Whisper'), findsNothing);
+    expect(find.text('Nothing changes unless you press.'), findsOneWidget);
+    expect(find.textContaining('transcription'), findsNothing);
     await _tap(tester, find.byKey(const Key('add_provider_done_button')));
     expect(fake.updateCalls.last['defaultModel'], 'llama-4-maverick');
     expect(fake.setDefaultIds, isEmpty);
@@ -787,12 +808,11 @@ void main() {
     expect(fake.setDefaultIds, ['inst-1']);
   });
 
-  testWidgets('empty chat task takes the new provider and its row says in use', (tester) async {
+  testWidgets('empty chat slot is taken only when Done is pressed', (tester) async {
     final fake = _AddFakeClient();
     await _openSheet(
       tester,
       fake: fake,
-      makeDefault: true,
       tasks: [_task('chat', chosen: false)],
     );
     await _openPick(tester, 'groq');
@@ -801,10 +821,13 @@ void main() {
       'good-key',
     );
     await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
-    expect(fake.createCalls.single['isDefault'], isTrue);
-    expect(find.text('In use'), findsOneWidget);
-    expect(find.byKey(const Key('add_provider_use_chat')), findsNothing);
+    expect(fake.createCalls.single['isDefault'], isFalse);
+    expect(fake.setDefaultIds, isEmpty);
+    expect(find.byKey(const Key('add_provider_use_chat')), findsOneWidget);
     await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+    expect(fake.setDefaultIds, ['inst-1']);
+    expect(fake.instances.single.isDefault, isTrue);
+    expect(fake.removedIds, isEmpty);
   });
 
   testWidgets('model list failure keeps typed name, reload recovers', (tester) async {
@@ -914,6 +937,213 @@ void main() {
     expect(fake.removedIds, ['inst-1']);
     expect(fake.instances, isEmpty);
     expect(fake.authCancelSessions, hasLength(1));
+  });
+
+  testWidgets('Use followed by X keeps provider, key and chat default', (tester) async {
+    final fake = _AddFakeClient(
+      instances: [
+        _instance(
+          id: 'default',
+          templateId: 'openrouter',
+          displayName: 'OpenRouter',
+          isDefault: true,
+        ),
+      ],
+    );
+    await _openSheet(
+      tester,
+      fake: fake,
+      tasks: [
+        _task('chat', providerId: 'default', providerName: 'OpenRouter', model: 'm-now'),
+      ],
+    );
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+    expect(find.text('In use'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    expect(fake.removedIds, isEmpty);
+    expect(fake.secrets['inst-1'], 'good-key');
+    expect(fake.instances.firstWhere((i) => i.id == 'inst-1').isDefault, isTrue);
+    expect(fake.instances.firstWhere((i) => i.id == 'default').isDefault, isFalse);
+  });
+
+  testWidgets('closing waits for a running Use commit and then keeps it', (tester) async {
+    final fake = _AddFakeClient(
+      instances: [
+        _instance(
+          id: 'default',
+          templateId: 'openrouter',
+          displayName: 'OpenRouter',
+          isDefault: true,
+        ),
+      ],
+    );
+    await _openSheet(
+      tester,
+      fake: fake,
+      tasks: [
+        _task('chat', providerId: 'default', providerName: 'OpenRouter', model: 'm-now'),
+      ],
+    );
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    final gate = Completer<void>();
+    fake.setDefaultGate = gate;
+    await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+    await tester.tap(find.byKey(const Key('add_provider_close')));
+    await _wait(tester);
+    expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+    gate.complete();
+    await _wait(tester, steps: 12);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    expect(fake.removedIds, isEmpty);
+    expect(fake.instances.firstWhere((i) => i.id == 'inst-1').isDefault, isTrue);
+    expect(fake.secrets['inst-1'], 'good-key');
+  });
+
+  testWidgets('late create answer after Back deletes only that late instance', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'late-key');
+    final gate = Completer<void>();
+    fake.createGate = gate;
+    final connecting = tester.tap(find.byKey(const Key('add_provider_connect_button')));
+    await connecting;
+    await _wait(tester);
+    await _tap(tester, find.byKey(const Key('add_provider_back')));
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    gate.complete();
+    fake.createGate = null;
+    await _wait(tester, steps: 12);
+    expect(fake.removedIds, contains('inst-1'));
+    expect(fake.credentialCalls, isEmpty);
+    expect(fake.secrets, isEmpty);
+    expect(fake.instances, isEmpty);
+    expect(fake.modelRefreshCalls, isEmpty);
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(find.byKey(const Key('add_provider_connected_icon')), findsOneWidget);
+    expect(fake.secrets['inst-2'], 'good-key');
+    await _tap(tester, find.byKey(const Key('add_provider_done_button')));
+  });
+
+  testWidgets('late credential test after X never enters model selection', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    final gate = Completer<void>();
+    fake.testGate = gate;
+    await tester.tap(find.byKey(const Key('add_provider_connect_button')));
+    await _wait(tester, steps: 12);
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    expect(fake.instances, isEmpty);
+    gate.complete();
+    fake.testGate = null;
+    await _wait(tester, steps: 12);
+    expect(fake.modelRefreshCalls, isEmpty);
+    expect(fake.instances, isEmpty);
+    expect(fake.secrets, isEmpty);
+  });
+
+  testWidgets('late sign-in start after Back is cancelled and never touches the next choice', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    final gate = Completer<void>();
+    fake.authStartGate = gate;
+    await _openPick(tester, 'openai-codex');
+    await _wait(tester);
+    await _tap(tester, find.byKey(const Key('add_provider_back')));
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    await _openPick(tester, 'groq');
+    expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
+    gate.complete();
+    fake.authStartGate = null;
+    await _wait(tester, steps: 12);
+    expect(fake.authCancelSessions, contains('sess-1'));
+    expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_device_code')), findsNothing);
+    expect(fake.instances, isEmpty);
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+  });
+
+  testWidgets('failed delete on close shows a localized line and keeps the entry', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    expect(find.byKey(const Key('add_provider_done_button')), findsOneWidget);
+    fake.removeError = StateError('offline');
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    expect(find.text('Could not remove the incomplete provider. Try again.'), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+    expect(fake.instances.map((i) => i.id), contains('inst-1'));
+    fake.removeError = null;
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    expect(fake.instances, isEmpty);
+  });
+
+  testWidgets('expired sign-in code with a failed delete keeps the entry and says why', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'openai-codex');
+    fake.removeError = StateError('offline');
+    fake.authPollStatus = AuthPollStatus.expired;
+    await tester.pump(const Duration(seconds: 1));
+    await _wait(tester, steps: 12);
+    expect(find.text('Could not remove the incomplete provider. Try again.'), findsOneWidget);
+    expect(fake.instances.map((i) => i.id), contains('inst-1'));
+    expect(find.byKey(const Key('add_provider_new_code_button')), findsOneWidget);
+    fake.removeError = null;
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    expect(fake.instances, isEmpty);
+  });
+
+  testWidgets('typed sign-in name is carried by opening the page without a keyboard submit', (tester) async {
+    final fake = _AddFakeClient(
+      instances: [_instance(id: 'c1', templateId: 'openai-codex', displayName: 'ChatGPT')],
+    );
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'openai-codex');
+    await tester.enterText(find.byKey(const Key('add_provider_name_field')), 'ChatGPT Freelance');
+    await _tap(tester, find.byKey(const Key('add_provider_open_sign_in_button')));
+    await _wait(tester, steps: 12);
+    expect(fake.renameCalls, contains('inst-1:ChatGPT Freelance'));
+    expect(
+      fake.instances.firstWhere((i) => i.id == 'inst-1').displayName,
+      'ChatGPT Freelance',
+    );
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+  });
+
+  testWidgets('light theme search field uses the scheme surface role', (tester) async {
+    final fake = _AddFakeClient();
+    await _openSheet(tester, fake: fake, theme: AppThemes.light);
+    final container = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.byKey(const Key('add_provider_search_field')),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    final decoration = container.decoration! as BoxDecoration;
+    expect(decoration.color, AppThemes.light.colorScheme.surfaceContainer);
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
   });
 
   testWidgets('older Agent templates without place or abilities still complete the flow', (tester) async {

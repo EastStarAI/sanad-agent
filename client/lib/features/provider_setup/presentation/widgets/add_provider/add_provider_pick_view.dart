@@ -163,16 +163,16 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
           height: 42,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            color: const Color(0xFF2B2B2B),
+            color: context.ap.field,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0x883B3B3B)),
+            border: Border.all(color: context.ap.fieldBorder),
           ),
           child: Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.search,
                 size: 19,
-                color: Color(0xFF8D8D8D),
+                color: context.ap.muted,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -191,7 +191,7 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
                     hintText: l10n.addProviderSearchHint,
                     hintStyle: theme.textTheme.bodyMedium?.copyWith(
                       fontSize: 14,
-                      color: const Color(0xFF8D8D8D),
+                      color: context.ap.muted,
                     ),
                   ),
                 ),

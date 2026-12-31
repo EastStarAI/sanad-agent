@@ -78,6 +78,33 @@ class ProviderSetupSnapshotCoordinator {
     );
   }
 
+  void emitInstancesList(
+    ProviderSnapshot snapshot, {
+    required Map<String, String> feedback,
+  }) {
+    _emit(
+      _readState().copyWith(
+        status: ProviderSetupStatus.instancesList,
+        snapshotGeneration: _nextSnapshotGeneration(),
+        templates: snapshot.templates,
+        instances: snapshot.instances,
+        providers: mapProvidersToCatalog(snapshot.templates, snapshot.instances),
+        activeProvider: snapshot.readiness.activeProvider,
+        activeModel: snapshot.readiness.activeModel,
+        readiness: snapshot.readiness,
+        selectedTemplate: null,
+        selectedInstance: null,
+        provisionalInstanceId: null,
+        provisionalDeleteFailed: false,
+        operation: null,
+        loadingMessage: null,
+        instanceOperations: const {},
+        instanceFeedback: feedback,
+        error: null,
+      ),
+    );
+  }
+
   Future<void> finishSetup() async {
     _emit(
       _readState().copyWith(

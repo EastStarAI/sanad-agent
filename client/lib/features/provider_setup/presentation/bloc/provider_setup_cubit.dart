@@ -7,6 +7,8 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_test_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_attempt_owner.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_instance_operations.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_selection.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_mappers.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_snapshot.dart';
@@ -27,6 +29,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       readState: () => state,
       emit: emit,
       isClosed: () => isClosed,
+      attemptCurrent: _attempts.isCurrentFor,
     );
     _snapshot = ProviderSetupSnapshotCoordinator(
       client: _client,
@@ -37,6 +40,15 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       clearDraft: _clearDraft,
       nextSnapshotGeneration: () => ++_snapshotGeneration,
     );
+    _instanceOps = ProviderInstanceOperations(
+      client: _client,
+      agent: agent,
+      snapshots: _snapshot,
+      readState: () => state,
+      emit: emit,
+      startPolling: _startPolling,
+      isClosed: () => isClosed,
+    );
   }
 
   final ProviderSetupClient _client;
@@ -46,8 +58,10 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   /// Plan 746c: the three-step Add provider flow owns a provisional instance
   /// only until Done; failures, expiry and dismissal leave nothing behind.
   final bool addFlow;
+  final ProviderAttemptOwner _attempts = ProviderAttemptOwner();
   late final ProviderModelSelection _modelSelection;
   late final ProviderSetupSnapshotCoordinator _snapshot;
+  late final ProviderInstanceOperations _instanceOps;
   Timer? _pollTimer;
   int _pollGeneration = 0;
   int? _activePollGeneration;
@@ -105,6 +119,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   /// add flow. Failure keeps the agent's previous name and stays silent.
   Future<void> renameSelectedInstance(String displayName) async {
     final instance = state.selectedInstance;
+    final token = _attempts.capture();
     final trimmed = displayName.trim();
     if (instance == null || trimmed.isEmpty || trimmed == instance.displayName) {
       return;
@@ -115,7 +130,9 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         displayName: trimmed,
         agent: agent,
       );
-      if (!isClosed) emit(state.copyWith(selectedInstance: updated));
+      if (!isClosed && _attempts.isCurrentFor(token) && state.selectedInstance?.id == instance.id) {
+        emit(state.copyWith(selectedInstance: updated));
+      }
     } catch (_) {}
   }
 
@@ -276,6 +293,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   }
 
   void selectTemplate(ProviderTemplateDto template) {
+    if (addFlow) _attempts.begin();
     _clearDraft();
     emit(
       state.copyWith(
@@ -283,6 +301,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         selectedTemplate: template,
         selectedInstance: null,
         provisionalInstanceId: null,
+        provisionalDeleteFailed: false,
         error: null,
       ),
     );
@@ -449,6 +468,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     bool cleanupProvisionalOnFailure = false,
   }) async {
     final selected = state.selectedInstance;
+    final token = addFlow ? _attempts.begin() : null;
     final wasEditingExisting = selected != null && state.provisionalInstanceId != selected.id;
     final isResumingProvisional = selected != null && state.provisionalInstanceId == selected.id;
     emit(
@@ -465,9 +485,12 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       // automatically; otherwise readiness fails with "no default provider
       // instance is set" and the user is stuck on the providers page
       // (Plan 29 §7.2 / criterion 25). Subsequent instances are not default.
+      // The add flow never sets the default at create; only Use, or Done on a
+      // slot empty on this device at that moment, may assign it (746c repair).
       final shouldMakeDefault =
-          makeDefault ??
-          (!wasEditingExisting && !isResumingProvisional && state.instances.isEmpty);
+          !addFlow &&
+          (makeDefault ??
+              (!wasEditingExisting && !isResumingProvisional && state.instances.isEmpty));
       final createdNew = selected == null;
       ProviderInstanceDto instance;
       if (selected != null) {
@@ -480,6 +503,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           allowAutoFailover: allowAutoFailover,
           agent: agent,
         );
+        if (!_attempts.isCurrentFor(token)) return;
       } else {
         final template = state.selectedTemplate;
         if (template == null) {
@@ -497,9 +521,14 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           abilities: abilities,
           agent: agent,
         );
+        if (!_attempts.isCurrentFor(token)) {
+          await _removeProvisionalAttempt(instance.id);
+          return;
+        }
         createdProvisional = instance;
       }
 
+      if (!wasEditingExisting) _attempts.registerProvisional(instance.id);
       emit(
         state.copyWith(
           selectedInstance: instance,
@@ -514,10 +543,13 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           apiKey: newApiKey!.trim(),
           agent: agent,
         );
+        if (!_attempts.isCurrentFor(token)) return;
         // A new instance may not reach model selection with a rejected key
         // (issue 339): the canonical verification runs first, and a failure
         // keeps the key form visible with its sanitized cause.
-        if (await _verifyConnection(instance)) {
+        final credentialRejected = await _verifyConnection(instance, token: token);
+        if (!_attempts.isCurrentFor(token)) return;
+        if (credentialRejected) {
           if (cleanupProvisionalOnFailure) {
             await _discardAfterFailedCredential(instance);
             return;
@@ -541,7 +573,9 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         // reports its sanitized cause instead of a generic sentence.
         if (credentialAction == 'replace') {
           emit(state.copyWith(loadingMessage: 'Verifying API key...'));
-          if (await _verifyConnection(instance)) {
+          final rejected = await _verifyConnection(instance, token: token);
+          if (!_attempts.isCurrentFor(token)) return;
+          if (rejected) {
             return _stayOnFormForVerification(instance);
           }
         }
@@ -553,6 +587,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           providerInstanceId: instance.id,
           agent: agent,
         );
+        if (!_attempts.isCurrentFor(token)) return;
         emit(state.copyWith(selectedInstance: instance));
         if (credentialAction == 'replace' && instance.status != 'ready') {
           return _stayOnFormForVerification(instance);
@@ -566,7 +601,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             feedback: {instance.id: 'Changes saved.'},
           );
         } else {
-          await _enterModelSelection(instance);
+          await _enterModelSelection(instance, token: token);
         }
       } else if (authMethod == 'external' || authMethod == 'device_code' || authMethod == 'loopback') {
         if (wasEditingExisting) {
@@ -580,12 +615,13 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             templateId: instance.templateId,
             authMethod: authMethod,
           );
-          if (cleanupProvisionalOnFailure && state.error != null) {
-            await _removeProvisionalBestEffort(instance.id);
-            if (!isClosed) {
+          if (cleanupProvisionalOnFailure && state.error != null && _attempts.isCurrentFor(token)) {
+            final removed = await _removeProvisionalAttempt(instance.id);
+            if (!isClosed && removed) {
               emit(state.copyWith(
                 selectedInstance: null,
                 provisionalInstanceId: null,
+                provisionalDeleteFailed: false,
                 operation: null,
                 loadingMessage: null,
               ));
@@ -593,13 +629,13 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           }
         }
       } else {
-        await _enterModelSelection(instance);
+        await _enterModelSelection(instance, token: token);
       }
     } catch (e) {
+      if (!_attempts.isCurrentFor(token)) return;
       if (cleanupProvisionalOnFailure && createdProvisional != null) {
-        await _removeProvisionalBestEffort(createdProvisional.id);
-        _clearDraft();
-        if (isClosed) return;
+        final removed = await _removeProvisionalAttempt(createdProvisional.id);
+        if (!removed || isClosed) return;
         emit(
           state.copyWith(
             status: ProviderSetupStatus.instanceForm,
@@ -607,6 +643,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             loadingMessage: null,
             selectedInstance: null,
             provisionalInstanceId: null,
+            provisionalDeleteFailed: false,
             error: _friendlyError(e, 'Could not save provider details.'),
           ),
         );
@@ -623,16 +660,32 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     }
   }
 
-  Future<void> _removeProvisionalBestEffort(String instanceId) async {
+  /// Deletes one provisional instance. A failure is recorded and published
+  /// ([ProviderSetupState.provisionalDeleteFailed]) instead of swallowed, and
+  /// the entry stays in place for a retry.
+  Future<bool> _removeProvisionalAttempt(String instanceId) async {
     try {
       await _client.removeInstance(providerInstanceId: instanceId, agent: agent);
-    } catch (_) {}
-    _clearDraft();
+      _attempts.noteDeleted(instanceId);
+      _clearDraft();
+      return true;
+    } catch (_) {
+      _attempts.noteDeleteFailed(instanceId);
+      if (!isClosed) {
+        emit(state.copyWith(
+          provisionalDeleteFailed: true,
+          operation: null,
+          loadingMessage: null,
+          error: 'Could not delete the incomplete provider.',
+        ));
+      }
+      return false;
+    }
   }
 
   Future<void> _discardAfterFailedCredential(ProviderInstanceDto instance) async {
-    await _removeProvisionalBestEffort(instance.id);
-    if (isClosed) return;
+    final removed = await _removeProvisionalAttempt(instance.id);
+    if (isClosed || !removed) return;
     emit(
       state.copyWith(
         status: ProviderSetupStatus.instanceForm,
@@ -640,25 +693,35 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         loadingMessage: null,
         selectedInstance: null,
         provisionalInstanceId: null,
+        provisionalDeleteFailed: false,
         error: null,
       ),
     );
   }
 
-  /// Plan 746c: removes this add attempt's provisional instance and pending
-  /// sign-in session. Never touches an existing configured instance.
-  Future<void> cleanupProvisional() async {
+  /// Plan 746c: ends the current attempt first (every late answer becomes
+  /// inert), then removes its provisional instance and pending sign-in
+  /// session. Returns false when the delete failed; the entry is kept.
+  Future<bool> cleanupProvisional() async {
+    _attempts.end();
     _stopPolling();
+    _modelSelection.invalidate();
     await _cancelAuthSessionIfAny();
-    final id = state.provisionalInstanceId;
-    if (id != null) {
-      await _removeProvisionalBestEffort(id);
+    final id = state.provisionalInstanceId ?? _attempts.provisionalId;
+    var ok = true;
+    if (id != null && !_attempts.isCommitted) {
+      ok = await _removeProvisionalAttempt(id);
     }
-    if (isClosed) return;
+    if (isClosed) return ok;
+    if (!ok) {
+      emit(state.copyWith(provisionalDeleteFailed: true));
+      return false;
+    }
     emit(
       state.copyWith(
         selectedInstance: null,
         provisionalInstanceId: null,
+        provisionalDeleteFailed: false,
         authSession: null,
         authPollStatus: null,
         operation: null,
@@ -666,52 +729,51 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         error: null,
       ),
     );
+    return true;
   }
 
-  /// Plan 746c: makes [instanceId] the chat default from the done step.
+  /// Plan 746c: makes [instanceId] the chat default from the done step. A
+  /// successful assignment commits the attempt.
   Future<bool> assignChatDefault(String instanceId) async {
+    final token = _attempts.capture();
     try {
       await _client.setInstanceDefault(
         providerInstanceId: instanceId,
         agent: agent,
       );
+      if (!_attempts.isCurrentFor(token)) return false;
+      _attempts.markCommitted(instanceId);
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  Future<void> testInstance(String instanceId) async {
-    if (state.instanceOperations.containsKey(instanceId)) return;
-    _setInstanceOperation(instanceId, 'Testing...');
+  /// Done with no pressed Use: assigns the default only when this device
+  /// currently has none. Returns null on failure (error already published).
+  Future<bool?> assignChatDefaultIfSlotEmpty(String instanceId) async {
+    final token = _attempts.capture();
     try {
-      final payload = await _client.testInstanceConnection(
-        providerInstanceId: instanceId, agent: agent,
-      );
-      final result = ProviderInstanceTestResultDto.fromJson(payload);
-      final updated = result.instance;
-      if (updated == null || updated.id != instanceId) {
-        _recordInstanceTest(instanceId, result);
-        await _refreshInstances(feedback: const {}); // Older daemon.
-        return;
+      final instances = await _client.listInstances(agent: agent);
+      if (isClosed || !_attempts.isCurrentFor(token)) return null;
+      if (instances.any((entry) => entry.isDefault && entry.id != instanceId)) {
+        return false;
       }
-      final instances = [
-        for (final entry in state.instances) entry.id == instanceId ? updated : entry,
-      ];
-      emit(state.copyWith(
-        instances: instances,
-        providers: mapProvidersToCatalog(state.templates, instances),
-        instanceTests: {...state.instanceTests, instanceId: result},
-        instanceOperations: {...state.instanceOperations}..remove(instanceId),
-        verificationFailure: result.failure,
-      ));
+      final already = instances.any((entry) => entry.id == instanceId && entry.isDefault);
+      if (already) {
+        _attempts.markCommitted(instanceId);
+        return true;
+      }
+      return await assignChatDefault(instanceId) ? true : null;
     } catch (error) {
-      _finishInstanceOperation(
-        instanceId,
-        _friendlyError(error, 'Connection test failed.'),
-      );
+      if (!isClosed && _attempts.isCurrentFor(token)) {
+        emit(state.copyWith(error: _friendlyError(error, 'Could not save the provider.')));
+      }
+      return null;
     }
   }
+
+  Future<void> testInstance(String instanceId) => _instanceOps.test(instanceId);
 
   /// Keeps the credential form visible with the localized verification error.
   void _stayOnFormForVerification(
@@ -732,7 +794,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   /// Setup-gate verification: discovery only, blocking exclusively on a
   /// definitive failure. A probe cannot prove a credential, so it never runs
   /// here and can never reject a valid key (issue 339 review).
-  Future<bool> _verifyConnection(ProviderInstanceDto instance) async {
+  Future<bool> _verifyConnection(ProviderInstanceDto instance, {int? token}) async {
     final result = ProviderInstanceTestResultDto.fromJson(
       await _client.testInstanceConnection(
         providerInstanceId: instance.id,
@@ -740,142 +802,47 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         probe: false,
       ),
     );
-    _recordInstanceTest(instance.id, result);
+    _recordInstanceTest(instance.id, result, token: token);
     return result.failure?.definitive ?? false;
   }
 
   void _recordInstanceTest(
     String instanceId,
-    ProviderInstanceTestResultDto result,
-  ) => emit(
-    state.copyWith(
-      instanceTests: {...state.instanceTests, instanceId: result},
-      verificationFailure: result.success ? null : result.failure,
-    ),
-  );
-
-  Future<void> removeInstance(String instanceId) async {
-    if (state.instanceOperations.containsKey(instanceId)) return;
-    _setInstanceOperation(instanceId, 'Deleting...');
-    try {
-      await _client.removeInstance(
-        providerInstanceId: instanceId,
-        agent: agent,
-      );
-      await _refreshInstances(feedback: const {});
-    } catch (error) {
-      _finishInstanceOperation(
-        instanceId,
-        _friendlyError(error, 'Could not delete this provider.'),
-      );
-    }
-  }
-
-  Future<void> setInstanceDefault(String instanceId) async {
-    if (state.instanceOperations.containsKey(instanceId)) return;
-    _setInstanceOperation(instanceId, 'Setting default...');
-    try {
-      await _client.setInstanceDefault(
-        providerInstanceId: instanceId,
-        agent: agent,
-      );
-      await _refreshInstances(
-        feedback: {instanceId: 'Default provider updated.'},
-      );
-    } catch (error) {
-      _finishInstanceOperation(
-        instanceId,
-        _friendlyError(error, 'Could not change the default provider.'),
-      );
-    }
-  }
-
-  void _setInstanceOperation(String instanceId, String label) {
+    ProviderInstanceTestResultDto result, {
+    int? token,
+  }) {
+    if (!_attempts.isCurrentFor(token)) return;
     emit(
       state.copyWith(
-        instanceOperations: {...state.instanceOperations, instanceId: label},
-        instanceFeedback: {...state.instanceFeedback}..remove(instanceId),
-        error: null,
+        instanceTests: {...state.instanceTests, instanceId: result},
+        verificationFailure: result.success ? null : result.failure,
       ),
     );
   }
 
-  void _finishInstanceOperation(String instanceId, String feedback) {
-    final operations = {...state.instanceOperations}..remove(instanceId);
-    emit(
-      state.copyWith(
-        instanceOperations: operations,
-        instanceFeedback: {...state.instanceFeedback, instanceId: feedback},
-      ),
-    );
-  }
+  Future<void> removeInstance(String instanceId) => _instanceOps.remove(instanceId);
+
+  Future<void> setInstanceDefault(String instanceId) =>
+      _instanceOps.setDefault(instanceId);
 
   Future<void> _refreshInstances({
     required Map<String, String> feedback,
   }) async {
     final snapshot = await _snapshot.load();
-    final mappedProviders = mapProvidersToCatalog(snapshot.templates, snapshot.instances);
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.instancesList,
-        snapshotGeneration: ++_snapshotGeneration,
-        templates: snapshot.templates,
-        instances: snapshot.instances,
-        providers: mappedProviders,
-        activeProvider: snapshot.readiness.activeProvider,
-        activeModel: snapshot.readiness.activeModel,
-        readiness: snapshot.readiness,
-        selectedTemplate: null,
-        selectedInstance: null,
-        provisionalInstanceId: null,
-        operation: null,
-        loadingMessage: null,
-        instanceOperations: const {},
-        instanceFeedback: feedback,
-        error: null,
-      ),
-    );
+    _snapshot.emitInstancesList(snapshot, feedback: feedback);
   }
 
   // ── OAuth Login Actions ────────────────────────────────────────────────
 
-  Future<void> reconnectInstance(ProviderInstanceDto instance) async {
-    emit(
-      state.copyWith(
-        status: instance.authMethod == 'loopback' ? ProviderSetupStatus.loopback : ProviderSetupStatus.deviceCode,
-        selectedInstance: instance,
-        provisionalInstanceId: null,
-        authSession: null,
-        authPollStatus: null,
-        error: null,
-        verificationLaunchAttempted: false,
-        verificationPageOpened: false,
-        verificationLaunchError: null,
-      ),
-    );
-    try {
-      final session = await _client.authReconnect(
-        providerInstanceId: instance.id,
-        agent: agent,
-      );
-      emit(state.copyWith(authSession: session));
-      if (!session.hasError) {
-        _startPolling(session.interval ?? 5);
-      }
-    } catch (error) {
-      emit(
-        state.copyWith(
-          error: _friendlyError(error, 'Could not start account sign-in.'),
-        ),
-      );
-    }
-  }
+  Future<void> reconnectInstance(ProviderInstanceDto instance) =>
+      _instanceOps.reconnect(instance);
 
   Future<void> startOAuthAuth({
     required String templateId,
     required String authMethod,
     String? providerInstanceId,
   }) async {
+    final token = _attempts.capture();
     emit(
       state.copyWith(
         status: authMethod == 'loopback' ? ProviderSetupStatus.loopback : ProviderSetupStatus.deviceCode,
@@ -895,6 +862,17 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         authMethod: authMethod,
         agent: agent,
       );
+      if (!_attempts.isCurrentFor(token)) {
+        // The attempt ended while sign-in started: cancel only this late
+        // session and publish nothing into the newer attempt.
+        final lateId = session.sessionId;
+        if (lateId != null) {
+          try {
+            await _client.authCancel(sessionId: lateId, agent: agent);
+          } catch (_) {}
+        }
+        return;
+      }
       if (session.hasError) {
         emit(
           state.copyWith(
@@ -915,6 +893,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       );
       _startPolling(session.interval ?? 5);
     } catch (error) {
+      if (!_attempts.isCurrentFor(token)) return;
       emit(
         state.copyWith(
           error: _friendlyError(error, 'Could not start account sign-in.'),
@@ -929,6 +908,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     final session = state.authSession;
     final sessionId = session?.sessionId;
     if (sessionId == null) return;
+    final token = _attempts.capture();
     final generation = _pollGeneration;
     if (_activePollGeneration == generation) return;
     _activePollGeneration = generation;
@@ -937,7 +917,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         sessionId: sessionId,
         agent: agent,
       );
-      if (!_isCurrentAuthFlow(generation, sessionId)) return;
+      if (!_isCurrentAuthFlow(generation, sessionId, token)) return;
       emit(state.copyWith(authPollStatus: poll.status));
       if (poll.status == AuthPollStatus.approved && poll.authenticated) {
         _stopPolling();
@@ -947,9 +927,9 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             providerInstanceId: instance.id,
             agent: agent,
           );
-          if (isClosed || state.authSession?.sessionId != sessionId) return;
+          if (isClosed || state.authSession?.sessionId != sessionId || !_attempts.isCurrentFor(token)) return;
           emit(state.copyWith(selectedInstance: refreshed));
-          await _enterModelSelection(refreshed);
+          await _enterModelSelection(refreshed, token: token);
         } else {
           await load();
         }
@@ -958,15 +938,20 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           poll.status == AuthPollStatus.cancelled) {
         _stopPolling();
         if (addFlow) {
-          final provisionalId = state.provisionalInstanceId;
-          if (provisionalId != null) {
-            await _removeProvisionalBestEffort(provisionalId);
+          final provisionalId = state.provisionalInstanceId ?? _attempts.provisionalId;
+          final removed = provisionalId == null || !_attempts.isCurrentFor(token)
+              ? true
+              : await _removeProvisionalAttempt(provisionalId);
+          if (isClosed || !_attempts.isCurrentFor(token)) return;
+          if (!removed) {
+            emit(state.copyWith(authPollStatus: poll.status, provisionalDeleteFailed: true));
+            return;
           }
-          if (isClosed) return;
           emit(
             state.copyWith(
               provisionalInstanceId: null,
               selectedInstance: null,
+              provisionalDeleteFailed: false,
               authPollStatus: poll.status,
               error: null,
             ),
@@ -978,7 +963,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         }
       }
     } catch (error) {
-      if (_isCurrentAuthFlow(generation, sessionId)) {
+      if (_isCurrentAuthFlow(generation, sessionId, token)) {
         emit(state.copyWith(error: _friendlyError(error, 'Could not check authentication status.')));
       }
     } finally {
@@ -988,8 +973,11 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     }
   }
 
-  bool _isCurrentAuthFlow(int generation, String sessionId) {
-    return !isClosed && _pollGeneration == generation && state.authSession?.sessionId == sessionId;
+  bool _isCurrentAuthFlow(int generation, String sessionId, int? token) {
+    return !isClosed &&
+        _pollGeneration == generation &&
+        state.authSession?.sessionId == sessionId &&
+        _attempts.isCurrentFor(token);
   }
 
   void recordVerificationLaunch({
@@ -1044,19 +1032,26 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   // ── Model Selection & Caching ──────────────────────────────────────────
 
-  Future<void> _enterModelSelection(ProviderInstanceDto instance) =>
-      _modelSelection.enter(instance);
+  Future<void> _enterModelSelection(ProviderInstanceDto instance, {int? token}) =>
+      _modelSelection.enter(instance, token: token);
 
-  void selectModel(String model) => _modelSelection.select(model);
+  void selectModel(String model) {
+    if (addFlow && !_attempts.isActive) return;
+    _modelSelection.select(model);
+  }
 
-  void startManualModelEntry() => _modelSelection.startManual();
+  void startManualModelEntry() {
+    if (addFlow && !_attempts.isActive) return;
+    _modelSelection.startManual();
+  }
 
-  Future<void> refreshModels() => _modelSelection.refresh();
+  Future<void> refreshModels() => _modelSelection.refresh(token: _attempts.capture());
 
-  Future<void> changeSelectedInstanceModel() => _modelSelection.change();
+  Future<void> changeSelectedInstanceModel() =>
+      _modelSelection.change(token: _attempts.capture());
 
   Future<bool> confirmModel({bool finishSetup = true}) async {
-    final saved = await _modelSelection.confirm();
+    final saved = await _modelSelection.confirm(token: _attempts.capture());
     if (saved && finishSetup) {
       await _snapshot.finishSetup();
     }

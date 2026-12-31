@@ -70,6 +70,7 @@ class ProviderSetupState extends Equatable {
   /// Typed, sanitized cause of a failed setup verification. Kept beside
   /// [error] because only a typed value can be localized with its cause.
   final ProviderDiscoveryErrorDto? verificationFailure;
+  final bool provisionalDeleteFailed;
   final bool verificationLaunchAttempted;
   final bool verificationPageOpened;
   final String? verificationLaunchError;
@@ -102,6 +103,7 @@ class ProviderSetupState extends Equatable {
     this.instanceFeedback = const {},
     this.instanceTests = const {},
     this.verificationFailure,
+    this.provisionalDeleteFailed = false,
     this.verificationLaunchAttempted = false,
     this.verificationPageOpened = false,
     this.verificationLaunchError,
@@ -139,6 +141,7 @@ class ProviderSetupState extends Equatable {
     Map<String, String>? instanceFeedback,
     Map<String, ProviderInstanceTestResultDto>? instanceTests,
     Object? verificationFailure = _unset,
+    bool? provisionalDeleteFailed,
     bool? verificationLaunchAttempted,
     bool? verificationPageOpened,
     Object? verificationLaunchError = _unset,
@@ -175,6 +178,7 @@ class ProviderSetupState extends Equatable {
       verificationFailure: verificationFailure == _unset
           ? this.verificationFailure
           : verificationFailure as ProviderDiscoveryErrorDto?,
+      provisionalDeleteFailed: provisionalDeleteFailed ?? this.provisionalDeleteFailed,
       verificationLaunchAttempted: verificationLaunchAttempted ?? this.verificationLaunchAttempted,
       verificationPageOpened: verificationPageOpened ?? this.verificationPageOpened,
       verificationLaunchError: verificationLaunchError == _unset
@@ -212,6 +216,7 @@ class ProviderSetupState extends Equatable {
     instanceFeedback,
     instanceTests,
     verificationFailure,
+    provisionalDeleteFailed,
     verificationLaunchAttempted,
     verificationPageOpened,
     verificationLaunchError,

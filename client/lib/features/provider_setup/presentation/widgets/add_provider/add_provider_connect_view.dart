@@ -67,13 +67,11 @@ Future<void> startAddProviderOAuth({
   required ProviderSetupCubit cubit,
   required ProviderTemplateDto template,
   required String displayName,
-  required bool makeDefault,
 }) {
   return cubit.createOrUpdateInstance(
     displayName: displayName,
     authMethod: template.authFlow == 'loopback' ? 'loopback' : 'device_code',
     protocol: template.protocol,
-    makeDefault: makeDefault,
     abilities: addProviderAbilitiesFor(template),
     cleanupProvisionalOnFailure: true,
   );
@@ -88,7 +86,6 @@ class AddProviderConnectView extends StatefulWidget {
     required this.template,
     required this.instances,
     required this.deviceName,
-    required this.makeDefault,
     this.verificationLauncher,
   });
 
@@ -96,7 +93,6 @@ class AddProviderConnectView extends StatefulWidget {
   final ProviderTemplateDto template;
   final List<ProviderInstanceDto> instances;
   final String deviceName;
-  final bool makeDefault;
   final VerificationPageLauncher? verificationLauncher;
 
   @override
@@ -183,7 +179,6 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
       authMethod: 'api_key',
       protocol: _protocol,
       baseUrl: baseUrl,
-      makeDefault: widget.makeDefault,
       abilities: addProviderAbilitiesFor(widget.template),
       newApiKey: key.isEmpty ? null : key,
       cleanupProvisionalOnFailure: true,
@@ -206,7 +201,6 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
       cubit: cubit,
       template: widget.template,
       displayName: _nameController.text.trim(),
-      makeDefault: widget.makeDefault,
     );
   }
 
@@ -221,6 +215,10 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
   }
 
   Future<void> _openVerification(AuthSessionDto session) async {
+    // Carry the typed name into the commit now; opening the page is not a
+    // keyboard submit, so the field's onSubmitted rename would be lost.
+    await context.read<ProviderSetupCubit>().renameSelectedInstance(_nameController.text);
+    if (!mounted) return;
     final url = session.verificationUriComplete ?? session.verificationUri;
     final uri = url == null ? null : Uri.tryParse(url);
     if (uri == null) return;
@@ -507,7 +505,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
             top: 8,
           ),
           if (code.isNotEmpty) _codeCard(context, code, struck: true, showCopy: false),
-          if (state.error != null)
+          if (state.error != null && !state.provisionalDeleteFailed)
             AddProviderMessageRow(
               icon: Icons.error_outline,
               text: l10n.addProviderSaveFailed,

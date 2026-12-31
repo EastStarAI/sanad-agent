@@ -21,7 +21,6 @@ class AddProviderFlow extends StatefulWidget {
     super.key,
     required this.cubit,
     required this.deviceName,
-    required this.makeDefault,
     required this.tasks,
     this.autoLoad = true,
     this.showGrab = false,
@@ -32,7 +31,6 @@ class AddProviderFlow extends StatefulWidget {
 
   final ProviderSetupCubit cubit;
   final String deviceName;
-  final bool makeDefault;
   final List<ProviderPageTaskDto> tasks;
   final bool autoLoad;
   final bool showGrab;
@@ -52,6 +50,8 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _completed = false;
   bool _closing = false;
   bool _allowPop = false;
+  bool _deleteFailed = false;
+  Future<void>? _commitInFlight;
 
   @override
   void initState() {
@@ -64,6 +64,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   void _onStateChanged(BuildContext context, ProviderSetupState next) {
+    if (next.provisionalDeleteFailed && !_deleteFailed && mounted) {
+      setState(() => _deleteFailed = true);
+    }
     if (next.status != ProviderSetupStatus.modelSelection) return;
     if (next.modelDiscoveryStatus == ModelDiscoveryStatus.failed ||
         next.modelDiscoveryStatus == ModelDiscoveryStatus.manual) {
@@ -73,9 +76,11 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     } else if (next.modelDiscoveryStatus == ModelDiscoveryStatus.loaded) {
       if (_modelFailureSeen || _manualModelSaved) {
         setState(() {
-          _modelFailureSeen = false;
-          _manualModelSaved = false;
-        });
+      _modelFailureSeen = false;
+      _manualModelSaved = false;
+      _usedChat = false;
+      _deleteFailed = false;
+    });
       }
     }
   }
@@ -102,7 +107,6 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
           cubit: cubit,
           template: template,
           displayName: suggested,
-          makeDefault: widget.makeDefault,
         ),
       );
     }
@@ -112,23 +116,45 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     if (_closing || widget.cubit.state.status == ProviderSetupStatus.modelSelection) {
       return;
     }
-    await widget.cubit.cleanupProvisional();
+    _closing = true;
+    // Ends the attempt synchronously inside the cubit, so every late answer
+    // (create, key test, sign-in start/poll, model list) becomes inert.
+    final ok = await widget.cubit.cleanupProvisional();
+    _closing = false;
     if (!mounted) return;
+    if (!ok) {
+      setState(() => _deleteFailed = true);
+      return;
+    }
     setState(() {
       _template = null;
       _modelFailureSeen = false;
       _manualModelSaved = false;
       _usedChat = false;
+      _deleteFailed = false;
     });
   }
 
   Future<void> _close() async {
     if (_closing) return;
     _closing = true;
-    if (!_completed) {
-      await widget.cubit.cleanupProvisional();
-    }
+    // A running commit (Use or Done) settles first; success keeps the
+    // provider, its key and the assignment.
+    final commit = _commitInFlight;
+    if (commit != null) await commit;
     if (!mounted) return;
+    if (_completed || _usedChat) {
+      setState(() => _allowPop = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+      return;
+    }
+    final ok = await widget.cubit.cleanupProvisional();
+    if (!mounted) return;
+    if (!ok) {
+      _closing = false;
+      setState(() => _deleteFailed = true);
+      return;
+    }
     setState(() => _allowPop = true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
   }
@@ -144,7 +170,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   bool _chatInUse(ProviderSetupState state) {
-    if (_usedChat || widget.makeDefault) return true;
+    if (_usedChat) return true;
     final instance = state.selectedInstance;
     if (instance == null) return false;
     final chat = widget.tasks.where((task) => task.ability == 'chat').firstOrNull;
@@ -152,6 +178,16 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   Future<bool> _useChat() async {
+    final running = _useChatNow();
+    _commitInFlight = running;
+    try {
+      return await running;
+    } finally {
+      if (identical(_commitInFlight, running)) _commitInFlight = null;
+    }
+  }
+
+  Future<bool> _useChatNow() async {
     final cubit = widget.cubit;
     final state = cubit.state;
     if (state.operation == ProviderSetupOperation.savingModel) return false;
@@ -164,12 +200,25 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     }
     final ok = await cubit.assignChatDefault(instance.id);
     if (ok && mounted) {
-      setState(() => _usedChat = true);
+      setState(() {
+        _usedChat = true;
+        _completed = true;
+      });
     }
     return ok;
   }
 
   Future<void> _finish() async {
+    final running = _finishNow();
+    _commitInFlight = running;
+    try {
+      await running;
+    } finally {
+      if (identical(_commitInFlight, running)) _commitInFlight = null;
+    }
+  }
+
+  Future<void> _finishNow() async {
     final cubit = widget.cubit;
     final state = cubit.state;
     if (state.operation == ProviderSetupOperation.savingModel) return;
@@ -179,6 +228,12 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     if (selected != null && selected.isNotEmpty && instance.defaultModel?.trim() != selected) {
       final saved = await cubit.confirmModel(finishSetup: false);
       if (!saved) return;
+    }
+    if (!_usedChat) {
+      // No Use was pressed: Done assigns the default only when this device
+      // currently has none; an occupied slot stays untouched.
+      final assigned = await cubit.assignChatDefaultIfSlotEmpty(instance.id);
+      if (assigned == null) return;
     }
     if (!mounted) return;
     setState(() {
@@ -247,6 +302,16 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
                   onClose: () => unawaited(_close()),
                 ),
                 const SizedBox(height: 10),
+                if (_deleteFailed) ...[
+                  AddProviderMessageRow(
+                    key: const Key('add_provider_delete_failed'),
+                    icon: Icons.error_outline,
+                    text: l10n.addProviderDeleteFailed,
+                    color: context.ap.error,
+                    top: 0,
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Flexible(
                   child: SingleChildScrollView(
                     child: _buildBody(context, l10n, state, template),
@@ -310,7 +375,6 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
         template: template,
         instances: state.instances,
         deviceName: widget.deviceName,
-        makeDefault: widget.makeDefault,
         verificationLauncher: widget.verificationLauncher,
       );
     }
@@ -368,7 +432,6 @@ Future<void> showAddProviderSheet({
   required BuildContext context,
   required ProviderSetupCubit cubit,
   required String deviceName,
-  required bool makeDefault,
   required List<ProviderPageTaskDto> tasks,
   VerificationPageLauncher? verificationLauncher,
   VoidCallback? onCompleted,
@@ -407,7 +470,6 @@ Future<void> showAddProviderSheet({
                     child: AddProviderFlow(
                       cubit: cubit,
                       deviceName: deviceName,
-                      makeDefault: makeDefault,
                       tasks: tasks,
                       showGrab: true,
                       verificationLauncher: verificationLauncher,
@@ -452,7 +514,6 @@ Future<void> showAddProviderSheet({
                 child: AddProviderFlow(
                   cubit: cubit,
                   deviceName: deviceName,
-                  makeDefault: makeDefault,
                   tasks: tasks,
                   verificationLauncher: verificationLauncher,
                   onCompleted: onCompleted,

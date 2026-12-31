@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_form_view.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instances_list_view.dart';
@@ -13,6 +15,26 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../helpers/pump_app.dart';
 import 'support/models_page_fixtures.dart';
+
+class _TwoDeviceCommands extends Fake implements DeviceCommandClient {
+  _TwoDeviceCommands({required this.gateA});
+
+  final Completer<Map<String, dynamic>> gateA;
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) {
+    if (device.id == 'dev-a') return gateA.future;
+    return Future.value(modelsPayload(page: pageJson()));
+  }
+}
 
 void main() {
   AppLocalizations l10nOf(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProvidersPage)))!;
@@ -461,6 +483,41 @@ void main() {
       tester.widget<Text>(find.byKey(ModelsPageKeys.providerState('go'))).data,
       l10n.modelsStateNotConnected,
     );
+  });
+
+  testWidgets('a late answer for the previous device never publishes over the new device', (
+    tester,
+  ) async {
+    final gateA = Completer<Map<String, dynamic>>();
+    final commands = _TwoDeviceCommands(gateA: gateA);
+    tester.view.physicalSize = const Size(1400, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final deviceA = DeviceConfig(id: 'dev-a', name: 'Desk A');
+    final deviceB = DeviceConfig(id: 'dev-b', name: 'Desk B');
+    ProvidersPage pageFor(DeviceConfig device) => ProvidersPage(
+      key: const ValueKey('providers-page-two-device'),
+      device: device,
+      pageClient: ProviderPageClient(commands),
+      settingsClient: FakeModelsSettings(),
+      providerSetupClient: FakeProviderSetup(instances: const []),
+    );
+    await pumpTestApp(tester, child: pageFor(deviceA));
+    await tester.pump();
+    await pumpTestApp(tester, child: pageFor(deviceB));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    final bTask = find.text(
+      l10nOf(tester).modelsFromProvider('kimi-k2.7-code', 'OpenCode Go'),
+    );
+    expect(bTask, findsOneWidget);
+    gateA.complete(modelsPayload(page: pageJson(chatChosen: false)));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(bTask, findsOneWidget);
+    expect(find.text(l10nOf(tester).modelsNotChosenYet), findsNothing);
   });
 
   testWidgets('Arabic locale renders the page copy in RTL', (tester) async {
