@@ -7,10 +7,15 @@ import 'package:equatable/equatable.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../../../../../core/di/injection.dart';
 import '../../../../../core/navigation/app_routes.dart';
 import '../../../../../utils/app_platform.dart';
 import '../../../../auth/presentation/widgets/user_profile_tile.dart';
+import '../../../../devices/data/device_connection_coordinator.dart';
 import '../../../../devices/domain/models/device_config.dart';
+import '../../../../devices/presentation/widgets/local_agent_lifecycle_notice.dart';
+import '../../../../settings/data/device_agent_update_flow.dart';
+import '../../../../settings/data/device_control_client.dart';
 import '../../../../devices/presentation/bloc/device_cubit.dart';
 import '../../../../devices/presentation/bloc/device_state.dart';
 import '../../../data/repositories/conversation_cache_repository.dart';
@@ -307,13 +312,33 @@ class _SidebarBody extends StatelessWidget {
       }
     }
 
+    final localAgentCoordinator = getIt.isRegistered<DeviceConnectionCoordinator>()
+        ? getIt<DeviceConnectionCoordinator>()
+        : null;
+    final localAgentUpdateFlow = getIt.isRegistered<DeviceAgentUpdateFlow>()
+        ? getIt<DeviceAgentUpdateFlow>()
+        : getIt.isRegistered<DeviceControlClient>()
+        ? DeviceAgentUpdateFlow(getIt<DeviceControlClient>())
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (localAgentCoordinator != null)
+          LocalAgentLifecycleNotice(coordinator: localAgentCoordinator, sidebarDevice: device),
         _SidebarStatusBanner(
           device: device,
           isDrawerMode: isDrawerMode,
+          coordinator: localAgentCoordinator,
           onRetry: () => sidebarCubit.refreshDevice(device),
+        ),
+        BlocSelector<SessionSidebarCubit, SessionSidebarState, bool>(
+          selector: _hasStaleSidebarError,
+          builder: (context, hasStaleError) => OldAgentVersionNotice(
+            device: device,
+            coordinator: localAgentCoordinator,
+            updateFlow: localAgentUpdateFlow,
+            hasStaleError: hasStaleError,
+          ),
         ),
         // The product actions are the fixed top section: they stay visible
         // while the workspace and conversation lists scroll below them.
@@ -430,6 +455,10 @@ class _WorkspaceShellSlice extends Equatable {
   List<Object?> get props => [workspaces, workspacesState, contentRevision, expansion];
 }
 
+bool _hasStaleSidebarError(SessionSidebarState state) =>
+    state.workspacesState == ConversationResourceState.staleError ||
+    state.sectionStates.values.contains(ConversationResourceState.staleError);
+
 SidebarConversationGroup? _groupByWorkspaceId(
   List<SidebarConversationGroup> groups,
   String workspaceId,
@@ -459,80 +488,94 @@ String _sidebarGroupRevision(SidebarConversationGroup group) {
 class _SidebarStatusBanner extends StatelessWidget {
   final DeviceConfig device;
   final bool isDrawerMode;
+
+  /// When the failed-update notice owns this device's cause, this banner
+  /// hides — following the coordinator's changes live, so it can neither
+  /// appear beside that notice nor stay suppressed after it clears.
+  final DeviceConnectionCoordinator? coordinator;
   final Future<void> Function() onRetry;
 
   const _SidebarStatusBanner({
     required this.device,
     required this.isDrawerMode,
+    this.coordinator,
     required this.onRetry,
   });
 
   @override
   Widget build(BuildContext context) {
-    return BlocSelector<SessionSidebarCubit, SessionSidebarState, bool>(
-      selector: (state) =>
-          state.workspacesState == ConversationResourceState.staleError ||
-          state.sectionStates.values.contains(ConversationResourceState.staleError),
-      builder: (context, hasStaleError) {
-        if (!hasStaleError && device.isOnline) {
-          return const SizedBox.shrink();
-        }
-        final theme = Theme.of(context);
-        final messages = <String>[
-          if (!device.isOnline) 'Offline — showing cached conversations',
-          if (hasStaleError) 'Could not refresh all sections',
-        ];
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(
-            8,
-            8,
-            8,
-            4,
-          ),
-          child: Semantics(
-            container: true,
-            liveRegion: true,
-            label: messages.join('. '),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+    return StreamBuilder<void>(
+      stream: coordinator?.changes,
+      builder: (context, _) {
+        final suppressForFailedUpdate =
+            coordinator != null &&
+            coordinator!.isLocalCandidate(device) &&
+            (coordinator!.localAgentLifecycle?.isFailedUpdate ?? false);
+        return BlocSelector<SessionSidebarCubit, SessionSidebarState, bool>(
+          selector: _hasStaleSidebarError,
+          builder: (context, hasStaleError) {
+            if (suppressForFailedUpdate) return const SizedBox.shrink();
+            if (!hasStaleError && device.isOnline) {
+              return const SizedBox.shrink();
+            }
+            final theme = Theme.of(context);
+            final messages = <String>[
+              if (!device.isOnline) 'Offline — showing cached conversations',
+              if (hasStaleError) 'Could not refresh all sections',
+            ];
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(
+                8,
+                8,
+                8,
+                4,
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    !device.isOnline ? Icons.cloud_off_outlined : (hasStaleError ? Icons.info_outline : Icons.sync),
-                    size: 16,
-                    color: theme.colorScheme.onSurfaceVariant,
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                label: messages.join('. '),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      messages.join(' • '),
-                      style: TextStyle(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        !device.isOnline ? Icons.cloud_off_outlined : (hasStaleError ? Icons.info_outline : Icons.sync),
+                        size: 16,
                         color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11,
-                        height: 1.35,
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          messages.join(' • '),
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontSize: 11,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                      if (hasStaleError || !device.isOnline)
+                        TextButton(
+                          onPressed: onRetry,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(44, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                          ),
+                          child: Text(AppLocalizations.of(context)!.retry),
+                        ),
+                    ],
                   ),
-                  if (hasStaleError || !device.isOnline)
-                    TextButton(
-                      onPressed: onRetry,
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(44, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        tapTargetSize: MaterialTapTargetSize.padded,
-                      ),
-                      child: Text(AppLocalizations.of(context)!.retry),
-                    ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );

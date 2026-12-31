@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
+import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
@@ -124,22 +125,30 @@ class _SplashScreenState extends State<SplashScreen> {
                 BlocBuilder<AuthCubit, AuthState>(
                   builder: (context, state) {
                     if (widget.bootstrapGateway && state is! AuthError) {
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AppProgressIndicator(
-                            color: theme.colorScheme.primary,
-                            strokeWidth: 3,
-                          ),
-                          const SizedBox(height: 24),
-                            Text(
-                              AppLocalizations.of(context)!.splashCheckingGateway,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
+                      return BlocBuilder<GatewayConnectionCubit, GatewayConnectionStatus>(
+                        builder: (context, gatewayStatus) {
+                          final updateTarget = gatewayStatus.localAgentUpdateTargetVersion;
+                          final l10n = AppLocalizations.of(context)!;
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              AppProgressIndicator(
+                                color: theme.colorScheme.primary,
+                                strokeWidth: 3,
+                              ),
+                              const SizedBox(height: 24),
+                              Text(
+                                updateTarget != null
+                                    ? l10n.splashUpdatingAgentToVersion(updateTarget)
+                                    : l10n.splashCheckingGateway,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          );
+                        },
                       );
                     }
 
@@ -177,7 +186,8 @@ class _SplashScreenState extends State<SplashScreen> {
                             backgroundColor: theme.colorScheme.onSurface,
                             foregroundColor: theme.colorScheme.surface,
                             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                            textStyle: AppTypography.text(context,
+                            textStyle: AppTypography.text(
+                              context,
                               fontSize: 16,
                               fontWeight: FontWeight.w500,
                             ),
