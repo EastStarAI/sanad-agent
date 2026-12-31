@@ -130,7 +130,19 @@ fetch() {
 }
 
 echo "target $TARGET (work $WORK)"
-rm -rf "$WORK/src" "$WORK/venv" "$WORK/espeak-build" "$WORK/stage" "$WORK/cache" "$WORK/dist" "$WORK/pyi"
+STALE=(src venv espeak-build stage cache dist pyi)
+MARKER="$WORK/.eghelper-build-work"
+if [ ! -f "$MARKER" ]; then
+  for name in "${STALE[@]}"; do
+    if [ -e "$WORK/$name" ] || [ -L "$WORK/$name" ]; then
+      die "refusing to remove $WORK/$name: choose a dedicated --work directory"
+    fi
+  done
+  touch "$MARKER"
+fi
+for name in "${STALE[@]}"; do
+  rm -rf "${WORK:?}/${name:?}"
+done
 mkdir -p "$WORK/src/app" "$WORK/stage" "$WORK/cache"
 
 # 1. Python 3.13.9, isolated in this work directory.

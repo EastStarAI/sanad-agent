@@ -97,9 +97,18 @@ foreach ($tool in @('tar', 'cmake')) {
 }
 
 Write-Host "target $Target (work $Work)"
-foreach ($stale in @('src', 'venv', 'espeak-build', 'stage', 'cache', 'dist', 'pyi')) {
+$staleNames = @('src', 'venv', 'espeak-build', 'stage', 'cache', 'dist', 'pyi')
+$marker = Join-Path $Work '.eghelper-build-work'
+if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+  foreach ($stale in $staleNames) {
+    $path = Join-Path $Work $stale
+    if (Test-Path -LiteralPath $path) { throw "refusing to remove $path`: choose a dedicated -Work directory" }
+  }
+  New-Item -ItemType File -Path $marker | Out-Null
+}
+foreach ($stale in $staleNames) {
   $path = Join-Path $Work $stale
-  if (Test-Path $path) { Remove-Item -Recurse -Force $path }
+  if (Test-Path -LiteralPath $path) { Remove-Item -Recurse -Force -LiteralPath $path }
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $Work 'src\app'), (Join-Path $Work 'stage'), (Join-Path $Work 'cache') | Out-Null
 

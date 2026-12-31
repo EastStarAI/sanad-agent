@@ -104,8 +104,11 @@ pwsh tools/tts_egyptian/build_helper.ps1 -Target windows-x64 [-Work <dir>] [-Out
 ```
 
 The build host must be the target platform. The scripts install nothing
-outside their working directory (`--work`, default `tools/tts_egyptian/build/<target>`):
-Python 3.13.9 comes from a pinned `python-build-standalone` archive, the wheels
+outside their working directory (`--work` / `-Work`, default
+`tools/tts_egyptian/build/<target>`). Choose a dedicated directory: a rerun
+replaces its build subdirectories, and first use refuses to remove an existing
+subdirectory with one of those names. Python 3.13.9 comes from a pinned
+`python-build-standalone` archive, the wheels
 come from PyPI by exact file, espeak-ng is compiled with CMake (MSVC on
 Windows) for the 12.0 macOS floor, the lexicon cache is rebuilt once from the
 same tree (the build zeroes the gzip header timestamp so a rebuild is
