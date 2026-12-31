@@ -161,7 +161,7 @@ void main() {
         instanceId: 'inst-6',
         authMethod: ProviderAuthMethod.deviceCode,
         accessToken: 'oauth-fixture-token',
-        apiKey: 'sk-fixture-key-1234',
+        apiKey: 'plain words only',
         accountLabel: 'owner@example.com',
         accountName: 'Fixture Owner',
       );
@@ -180,6 +180,7 @@ void main() {
       final encoded = map.toString();
       expect(encoded, isNot(contains('owner@example.com')));
       expect(encoded, isNot(contains('Fixture Owner')));
+      expect(encoded, isNot(contains('plain words only')));
     });
   });
 }
