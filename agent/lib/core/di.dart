@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:sanad_agent/core/app_config.dart';
 import 'package:sanad_agent/core/provider_runtime/vault_secret_store.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/auth/agent_secret_store.dart';
@@ -11,9 +8,8 @@ import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/test_runtime_isolation.dart';
-import 'package:sanad_agent/core/update/agent_update_service.dart';
-import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
+import 'package:sanad_agent/infrastructure/tts/egyptian_tts_worker.dart';
 import 'package:sanad_agent/core/e2e_agent_runtime_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
@@ -31,7 +27,9 @@ import 'package:sanad_agent/capabilities/runtime/web_search/web_fetch_service.da
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
+import 'package:sanad_agent/core/di_dictation.dart';
 import 'package:sanad_agent/core/di_hooks.dart';
+import 'package:sanad_agent/core/di_read_aloud.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_catalog.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
@@ -593,8 +591,12 @@ void setupDI() {
       // naming a pid that was gone, and the next Home-selected call reported a
       // Home that stopped cleanly as stale.
       beforeDaemonExit: () async {
-        await LocalGatewayEndpointRecord.removeOwnedOnExit();
-        flushBackgroundToolTerminalWritesOnExit();
+        try {
+          await LocalGatewayEndpointRecord.removeOwnedOnExit();
+          flushBackgroundToolTerminalWritesOnExit();
+        } finally {
+          await EgyptianTtsWorker.closeStarted();
+        }
       },
     ),
   );
@@ -608,30 +610,8 @@ void setupDI() {
     ),
   );
 
-  // One dictation owner per daemon: the local socket channel, the hosted relay,
-  // the capability projection, and the Device settings projection all resolve
-  // this instance, so the session lease, engine residency, and catalog state can
-  // never diverge.
-  //
-  // The runtime re-install retry is injected from the update layer: a failed
-  // `agent-runtime` download or verification disables dictation only, and the
-  // readiness reason is what the owner retries from the Client.
-  getIt.registerLazySingleton<DictationService>(
-    () => DictationService(
-      sanadHome: getSanadHome(),
-      // A cloud transcription source names a provider connection and reads its
-      // key from the provider runtime's store (746h).
-      cloudProviders: ProviderRuntimeCloudDirectory(
-        getIt<ProviderInstanceRepository>(),
-        getIt<SecretStore>(),
-      ),
-      runtimeInstaller: () => AgentUpdateService(
-        currentVersion: getIt<Config>().version,
-        executablePath: Platform.resolvedExecutable,
-        isSourceManaged: AppConfig.isSourceRun,
-      ).refreshRuntime(),
-    ),
-  );
+  registerDictationServices(getIt);
+  registerReadAloudServices(getIt);
 
   getIt.registerLazySingleton<AgentRuntimeService>(
     () => e2eTestMode
@@ -913,7 +893,7 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebSearchService>(
     () => WebSearchService(
-      serperApiKeyResolver: () => getIt<SerperSearchKey>().resolve().key,
+      serperKeyResolver: () => getIt<SerperSearchKey>().resolve(),
       preferredProviderResolver: () => getIt<Config>().webSearchProvider,
     ),
   );

@@ -94,7 +94,26 @@ view-image identity (`session_id`, `tool_call_id`, block index 1), and returns a
 typed text-then-image result. The text states dimensions, MIME, requested
 quality/size, and any differing quality/size from the known wire values; other
 metadata is not copied into the tool text. A failed
-store write never discards the inline image block. `generate_image` is included
+store write never discards the inline image block.
+
+A stored generated picture is named `<media_id>.<png|jpg|webp>`; only generated
+pictures carry an extension, so older bare files stay readable and no migration
+is needed. The success text then ends with `Saved file: file:///...` for that
+file; when nothing was stored there is no link. The file is the prepared picture,
+which may be re-encoded from the provider's bytes. `view_image`, `file_read` and
+the search tools accept the link exactly as they accept an attachment link: the
+conversation's own files only, through the one admitted-file matcher, with no
+write authority. A missing or replaced entry is refused as unavailable. The grant
+is read from the conversation's media folder at each turn, so it survives restart
+and compaction; within the generating turn the stored path is added to the turn's
+scope. Without a workspace and without any earlier file, the read tools are
+registered at that moment and offered from the next model step. The earlier
+runtime context asks for a workspace only for project files, terminal commands,
+or file tools that are not offered.
+
+The link is ordinary tool-result text: it stays verbatim in the retained tail and
+reaches the compaction summary input, and it is visible wherever the tool result
+is shown. `generate_image` is included
 in `ViewImageMediaMetadata.mediaToolNames`, so existing local media projection,
 durable pruning, and retrieval treat its image like the other media tools; card
 2 owns any generated-specific naming or Client presentation.
@@ -103,7 +122,8 @@ Unlike `view_image` and `system_screenshot`, `generate_image` does not fail
 closed on an unknown or unsupported current-route image-input capability. It
 always returns the typed image block: routes that accept images receive pixels,
 and text-only routes retain the stored image and its Agent media descriptor.
-Client rendering of generated-image rows is not part of this card. The wire codec still
+The Client tool row is titled
+"Generate image" (localized) and shows the request prompt as its detail. The wire codec still
 enforces route image-input capability before any pixels are sent to a model.
 
 One INFO line is emitted on completion with status, byte count, dimensions,
@@ -131,6 +151,14 @@ and permission denial send nothing and report plain cancellation or denial.
 Provider failover and resumed history never re-dispatch `generate_image`; a
 completed result resolves from its durable media reference and history, never by
 generating again.
+
+Inside one user turn, a call id repeated with the same arguments reaches the
+binding at most once, also when a later provider request or a fallback provider
+emits it: the result already in the turn's history answers the repeat (errors and
+unknown outcomes included). A new user turn is a fresh call. Within a single
+reply, only repeats with the same id and arguments are dropped before the
+assistant message is stored. Distinct calls still require distinct provider ids
+for reliable result pairing.
 
 ## Out of scope for this card
 

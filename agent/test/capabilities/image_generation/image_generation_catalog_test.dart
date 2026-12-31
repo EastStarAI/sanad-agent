@@ -6,6 +6,9 @@ import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
@@ -48,6 +51,21 @@ class _FakeSessionManager implements SessionManager {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PngBinding implements ImageGenerationBinding {
+  @override
+  Future<ImageGenerationOutcome> generateImage(
+    ImageGenerationRequest request, {
+    Future<void>? cancelSignal,
+    bool Function()? isCancelled,
+    void Function()? onRequestSent,
+  }) async => ImageGenerationSuccess(
+    bytes: base64.decode(fakeGeneratedPngBase64),
+    statusCode: 200,
+    reportedQuality: null,
+    reportedSize: null,
+  );
 }
 
 class _UnusedImageBinding implements ImageGenerationBinding {
@@ -188,5 +206,96 @@ void main() {
       'timeout_ms': 330000,
       'restart_replay_safe': false,
     });
+  });
+
+  test('a generated picture is read by its link in this conversation only', () async {
+    if (getIt.isRegistered<Config>()) getIt.unregister<Config>();
+    getIt.registerSingleton<Config>(
+      Config(environment: const {'IMAGE_GENERATION_TRIAL': 'true'}),
+    );
+    Future<ToolsRegistry> build(String session) async {
+      final registry = ToolsRegistry();
+      registry.registerTools(
+        await catalog(
+          imageGenerationBindingResolver: () => _PngBinding(),
+        ).buildTools(
+          registry: registry,
+          request: AgentTurnRequest(sessionId: session, message: 'draw'),
+        ),
+      );
+      return registry;
+    }
+
+    ToolContext context(String session) => ToolContext(
+      sessionId: session,
+      toolCallId: 'call-1',
+      imageSupport: RouteImageSupport.supported,
+    );
+
+    final turn = await build('own');
+    for (final name in ['file_read', 'search_grep', 'view_image']) {
+      expect(turn.getTool(name), isNull, reason: name);
+    }
+    final generated = await turn.getTool('generate_image')!.executeResult({
+      'prompt': 'a dot',
+    }, context: context('own'));
+    final text = (generated.blocks.first as ToolTextBlock).text;
+    final link = text.substring(text.indexOf('file://'));
+    final path = Uri.parse(link).toFilePath();
+    expect(path, endsWith('.png'));
+
+    Future<void> readable(ToolsRegistry registry) async {
+      final image = await registry.getTool('view_image')!.executeResult({
+        'path': link,
+      }, context: context('own'));
+      expect(image.isError, isFalse, reason: image.displayText);
+      expect(
+        await registry.getTool('search_glob')!.execute({
+          'pattern': '*.png',
+          'path': link,
+        }),
+        contains('.png'),
+      );
+      expect(registry.getTool('file_write'), isNull);
+      // A binary is refused for reading as a binary, not for its location.
+      final read = await registry
+          .getTool('file_read')!
+          .execute({'path': link})
+          .then((value) => value, onError: (Object e) => e.toString());
+      expect(read, isNot(contains('admitted attachment scope')));
+    }
+
+    await readable(turn);
+    await readable(await build('own'));
+
+    final other = await build('other');
+    expect(other.getTool('file_read'), isNull);
+    await other.getTool('generate_image')!.executeResult({
+      'prompt': 'a dot',
+    }, context: context('other'));
+    await expectLater(
+      other.getTool('file_read')!.execute({'path': link}),
+      throwsA(predicate((Object e) => '$e'.contains('outside the admitted'))),
+    );
+    final foreign = await other.getTool('view_image')!.executeResult({
+      'path': link,
+    }, context: context('other'));
+    expect(foreign.errorCode, ToolResultErrorCode.permissionDenied);
+
+    File(path).deleteSync();
+    Link(path).createSync('${workspaceDir.path}/elsewhere.png');
+    final replaced = await (await build('own'))
+        .getTool('view_image')!
+        .executeResult({'path': link}, context: context('own'));
+    expect(replaced.displayText, contains('Attachment is not available'));
+
+    // Storing failed: the store root is a file, so no link is claimed.
+    Directory('${tempRoot.path}/state').deleteSync(recursive: true);
+    File('${tempRoot.path}/state').writeAsStringSync('');
+    final unstored = await turn.getTool('generate_image')!.executeResult({
+      'prompt': 'a dot',
+    }, context: context('own'));
+    expect(unstored.isError, isFalse, reason: unstored.displayText);
+    expect(unstored.displayText, isNot(contains('file://')));
   });
 }

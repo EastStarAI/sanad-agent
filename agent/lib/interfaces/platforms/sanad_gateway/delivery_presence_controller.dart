@@ -49,6 +49,12 @@ class DeliveryPresenceController {
   int _interestRevision = 0;
   Set<String>? _cloudInstances;
   DateTime? _interestExpiresAt;
+
+  /// Cloud instances that the newest accepted set no longer names. An instance
+  /// that was never named is not here: right after a reconnect the set can
+  /// still omit a connected Client.
+  Set<String> get departedCloudInstances => _departedCloudInstances;
+  Set<String> _departedCloudInstances = const <String>{};
   int _cloudEvents = 0;
   int _suppressedCloudEvents = 0;
   int _localEvents = 0;
@@ -201,6 +207,8 @@ class DeliveryPresenceController {
     }
 
     _interestRevision = revision;
+    _departedCloudInstances =
+        _cloudInstances?.difference(instances) ?? const <String>{};
     _cloudInstances = instances;
     _interestExpiresAt = _now().add(Duration(milliseconds: leaseMs));
     _notifyChanged();

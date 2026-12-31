@@ -34,6 +34,7 @@ import 'package:sanad_agent/interfaces/runtime/elicitation_notification_identity
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/core/termination_cleanup.dart';
+import 'package:sanad_agent/infrastructure/tts/egyptian_tts_worker.dart';
 
 import 'package:sanad_agent/core/utils/logger.dart';
 
@@ -76,9 +77,9 @@ Future<void> main(List<String> args) async {
       executablePath: Platform.resolvedExecutable,
     );
   } on Object catch (error) {
-    Logger('DaemonStartup').warning(
-      'Runtime crash recovery failed: ${error.runtimeType}',
-    );
+    Logger(
+      'DaemonStartup',
+    ).warning('Runtime crash recovery failed: ${error.runtimeType}');
   }
 
   // Plan 83: open the Agent vault (migrating legacy secret files) after
@@ -247,9 +248,13 @@ Future<void> _startSearchPrewarmSafely({
 void _installEndpointRecordCleanup() {
   TerminationCleanup(
     cleanup: () async {
-      await SearchProjectionBackfill.stopAll();
-      await LocalGatewayEndpointRecord.removeOwnedOnExit();
-      flushBackgroundToolTerminalWritesOnExit();
+      try {
+        await SearchProjectionBackfill.stopAll();
+        await LocalGatewayEndpointRecord.removeOwnedOnExit();
+        flushBackgroundToolTerminalWritesOnExit();
+      } finally {
+        await EgyptianTtsWorker.closeStarted();
+      }
     },
   ).install();
 }

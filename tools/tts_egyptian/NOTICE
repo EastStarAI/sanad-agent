@@ -1,0 +1,45 @@
+Sanad Egyptian voice helper — third-party components
+
+This folder is the source of the Egyptian read-aloud helper (`eghelper`), a
+separate program distributed beside the MIT-licensed Sanad Agent. The helper
+as a whole is a modified work licensed under GPL-3.0-only (see LICENSE); the
+Sanad Agent itself stays MIT and only talks to the helper over a pipe.
+
+Components bundled into the frozen helper, with author and licence:
+
+1. tiny-voca-neural-egyptian-code-switching
+   - Acoustic model and neural vocoder weights (5.73M parameters, two voices
+     arzcs_male = 0 and arzcs_female = 1), its training code, and `arz_frontend`
+     Python code.
+   - Author: oddadmix. Licence: Apache-2.0 for the weights and the Python code
+     (its README notes the bundled espeak-ng fork source is GPL-3.0).
+2. tiny-voca architecture and `dizione` English phonemizer
+   - Author: Muhammed Nazeem (n4ze3m). Licence: Apache-2.0.
+3. dizione phonemizer data (`phonemizer/` in the model repository)
+   - dizione code and rule tables: n4ze3m, Apache-2.0.
+   - CMUdict lexicon (`LICENSE.cmudict`): Copyright (C) 1993-2015 Carnegie
+     Mellon University, BSD-style licence.
+   - Homograph data (`LICENSE.homograph-data`), sources pinned in
+     `sources.json` (cmudict commit 74790861f652b15e4ac49015a90074ad62a27690,
+     sha256 81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22;
+     homograph commit 8f008f021e88f8b71118a27ae655f1f3121162bc).
+   - Author: n4ze3m. Licence: Apache-2.0.
+4. espeak-ng fork with Cairene voice `arz`
+   - Fork of eSpeak NG by Jonathan Duddington and the eSpeak NG contributors;
+     Cairene `arz` voice, `espeak-ng-data/arz_dict` and `tools-arz` lexicon by
+     oddadmix.
+   - Licence: GPL-3.0 (GPL version 3 or later). The fork binary and its
+     `espeak-ng-data`, including `arz_dict`, and the `tools-arz` lexicon data
+     are included in the frozen helper.
+5. ONNX Runtime — Microsoft Corporation, MIT licence.
+6. NumPy — The NumPy developers, BSD-3-Clause licence.
+7. Python — Python Software Foundation License.
+8. PyInstaller (build tool; its bootloader is part of the frozen helper) —
+   PyInstaller developers, GPL-2.0-or-later with the PyInstaller bootloader
+   exception.
+
+No upstream code is copied into the MIT parts of this repository; this helper
+folder and the frozen program it builds are GPL-3.0. The helper source here is
+a modified work (the protocol front end and the driver); it carries this
+notice and the GPL-3.0 licence text, and its Corresponding Source is this
+folder together with the upstream sources named above.

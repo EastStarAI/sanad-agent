@@ -1253,9 +1253,9 @@ Use the review skill.''');
       'no-workspace guidance matches the catalog: attachment tools only when registered',
       () async {
         const builder = RuntimeContextBuilder();
-        const oldText =
-            'No workspace is attached, so file and terminal tools are unavailable. If the user requests them, ask them to select an existing workspace or create one from the workspace control in the upper-left corner.';
-        expect(builder.buildWithoutWorkspace(), equals(oldText));
+        const noWorkspaceText =
+            'No workspace is attached. For project files, terminal commands, or file tools that are not offered, ask the user to select or create a workspace using the upper-left workspace control.';
+        expect(builder.buildWithoutWorkspace(), equals(noWorkspaceText));
 
         final attachment = File(
           '${tempDir.path}/attachments/id1/payload.txt',
@@ -1314,7 +1314,7 @@ Use the review skill.''');
           builder.buildWithoutWorkspace(
             hasAttachmentTools: builder.hasAttachmentTools(withoutAttachments),
           ),
-          equals(oldText),
+          equals(noWorkspaceText),
         );
       },
     );
