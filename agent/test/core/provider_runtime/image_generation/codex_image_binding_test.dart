@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -16,6 +17,22 @@ import 'package:test/test.dart';
 
 import '../../../support/image_generation_test_support.dart';
 import '../../../support/memory_provider_secret_store.dart';
+
+class _FailingHttpClient implements HttpClient {
+  int opens = 0;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    opens++;
+    throw const SocketException('synthetic connection failure');
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   const instanceId = 'codex-image-instance-fake-1';
@@ -104,6 +121,45 @@ void main() {
     await seedCredential();
   });
 
+  test('production transport ignores ambient package:http clients', () async {
+    final transport = _FailingHttpClient();
+    var ambientSends = 0;
+    final outcome = await HttpOverrides.runZoned(
+      () => http.runWithClient(
+        () => CodexImageBinding(
+          instanceId: instanceId,
+          credentials: credentials,
+          now: () => fixedNow,
+        ).generateImage(const ImageGenerationRequest(prompt: 'A red circle')),
+        () => MockClient((_) async {
+          ambientSends++;
+          return http.Response('', 503);
+        }),
+      ),
+      createHttpClient: (_) => transport,
+    );
+    expect(ambientSends, 0);
+    expect(transport.opens, 1);
+    expect(outcome, isA<ImageGenerationFailure>());
+    expect((outcome as ImageGenerationFailure).unknownOutcome, isTrue);
+  });
+
+  test('does not expose arbitrary success metadata to the tool result', () async {
+    final binding = buildBinding(
+      MockClient((_) async => imageSuccess(
+        quality: fakeCodexAccessToken(),
+        size: fakeCodexAccountId,
+      )),
+    );
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(prompt: 'A red circle'),
+    );
+    expect(outcome, isA<ImageGenerationSuccess>());
+    final success = outcome as ImageGenerationSuccess;
+    expect(success.reportedQuality == null, isTrue);
+    expect(success.reportedSize == null, isTrue);
+  });
+
   test('sends exactly one exact POST and derives identity headers', () async {
     final requests = <http.BaseRequest>[];
     final bodies = <String>[];
@@ -141,6 +197,7 @@ void main() {
     );
     expect(request.followRedirects, isFalse);
     expect(request.maxRedirects, 0);
+    expect(request.persistentConnection, isFalse);
     expect(jsonDecode(bodies.single), {
       'prompt': 'A single red circle centred on a white background',
       'model': 'gpt-image-2',

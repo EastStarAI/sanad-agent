@@ -37,7 +37,7 @@ mask, variation, or multiple-image output.
 | quality | `low`, `medium`, `high` (tool default `low`) |
 | size | `square` → `1024x1024`, `portrait` → `1024x1536`, `landscape` → `1536x1024` (tool default `square`) |
 | read timeout | 300 seconds for the image POST; the tool execution timeout is 330 seconds |
-| retries | none, on any outcome |
+| retries | none; each call uses a fresh native HTTP client rather than an ambient retry client |
 | redirects | never followed; any 3xx answer is refused and discarded without reading it for success |
 | response | first `data[0].b64_json` only, decoded and validated as PNG/JPEG/WebP within the shared `ImagePolicy` limits |
 | correlation | fresh `x-codex-image-turn-id` per attempt; `x-codex-imagegen-request-id` response header is kept when present |
@@ -89,7 +89,8 @@ normalizes the verified bytes through the shared `ImagePreparation` owner,
 stores them best-effort through `ToolResultMediaStore` under the existing
 view-image identity (`session_id`, `tool_call_id`, block index 1), and returns a
 typed text-then-image result. The text states dimensions, MIME, requested
-quality/size, and any differing quality/size echoed by the service. A failed
+quality/size, and any differing quality/size from the known wire values; other
+metadata is not copied into the tool text. A failed
 store write never discards the inline image block. `generate_image` is included
 in `ViewImageMediaMetadata.mediaToolNames`, so existing local media projection,
 durable pruning, and retrieval treat its image like the other media tools; card
@@ -98,14 +99,16 @@ durable pruning, and retrieval treat its image like the other media tools; card
 Unlike `view_image` and `system_screenshot`, `generate_image` does not fail
 closed on an unknown or unsupported current-route image-input capability. It
 always returns the typed image block: routes that accept images receive pixels,
-and text-only routes keep the stored image available on screen and for later
-conversation rendering through existing projection. The wire codec still
+and text-only routes retain the stored image and its Agent media descriptor.
+Client rendering of generated-image rows is not part of this card. The wire codec still
 enforces route image-input capability before any pixels are sent to a model.
 
 One INFO line is emitted on completion with status, byte count, dimensions,
 quality, size, and elapsed milliseconds; failure logs contain only status,
-failure kind, quality, size, and elapsed milliseconds. Prompt, body, token,
-account id, and residency never enter logs, events, history, or errors.
+failure kind, quality, size, and elapsed milliseconds. The approval and tool
+call carry the prompt as normal tool input, not an HTTP dump. The transport
+keeps tokens, account identity, and raw HTTP payloads out of Agent diagnostic
+and tool-result projections.
 
 ## Outcome safety and recovery
 
@@ -114,7 +117,7 @@ request is marked sent, a timeout, cancellation, transport failure before a
 response, crash, or restart ends with the shared wording "The image request
 outcome is unknown, may have been generated. It will not be retried
 automatically." The same wording is used by interrupted-tool resolution,
-history healing, terminalization when a persisted progress record says
+history healing, ambiguous checkpoint resume, and terminalization when a persisted progress record says
 `request_sent: true`, and the execution coordinator. Cancellation before send
 and permission denial send nothing and report plain cancellation or denial.
 Provider failover and resumed history never re-dispatch `generate_image`; a

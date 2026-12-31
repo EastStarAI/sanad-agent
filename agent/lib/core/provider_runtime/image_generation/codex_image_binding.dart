@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../capabilities/image/image_policy.dart';
@@ -22,8 +23,7 @@ const String codexImageEndpoint =
 const String codexImageModel = 'gpt-image-2';
 const String codexImageBackground = 'opaque';
 const Duration codexImageTimeout = Duration(seconds: 300);
-const String codexImageRefreshEndpoint =
-    'https://auth.openai.com/oauth/token';
+const String codexImageRefreshEndpoint = 'https://auth.openai.com/oauth/token';
 const String codexImageOAuthClientId = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const Duration codexImageRefreshTimeout = Duration(seconds: 30);
 
@@ -49,7 +49,8 @@ class CodexImageBinding implements ImageGenerationBinding {
     int maxResponseBodyBytes = codexImageMaxResponseBodyBytes,
     String Function()? turnIdGenerator,
   }) : _credentials = credentials,
-       _clientFactory = clientFactory ?? http.Client.new,
+       // Do not inherit a zone's package:http client or retry decorators.
+       _clientFactory = clientFactory ?? IOClient.new,
        _userAgent = userAgent ?? 'SanadAgent/${loadAgentVersion()}',
        _now = now ?? DateTime.now,
        _maxBase64Chars = maxBase64Chars,
@@ -101,7 +102,8 @@ class CodexImageBinding implements ImageGenerationBinding {
     http.Request buildRequest() {
       final wireRequest = http.Request('POST', Uri.parse(codexImageEndpoint))
         ..followRedirects = false
-        ..maxRedirects = 0;
+        ..maxRedirects = 0
+        ..persistentConnection = false;
       wireRequest.headers.addAll(
         buildCodexImageHeaders(
           accessToken: tokenResult.token!,
@@ -163,78 +165,51 @@ class CodexImageBinding implements ImageGenerationBinding {
     required Future<void>? cancelSignal,
     required Stopwatch stopwatch,
   }) async {
-    final operation =
-        () async {
-          final response = await client.send(request);
-          if (response.statusCode >= 300 && response.statusCode < 400) {
-            await _discardResponse(response);
-            return ImageGenerationFailure(
-              kind: ImageGenerationFailureKind.redirectRefused,
-              message:
-                  'The image service returned a redirect. The request was not '
-                  'followed.',
-              statusCode: response.statusCode,
-            );
-          }
-          if (response.statusCode != 200) {
-            await _discardResponse(response);
-            return _failureForStatus(response.statusCode);
-          }
-          final body = await _readBoundedBody(response, _maxResponseBodyBytes);
-          if (body.tooLarge) {
-            return ImageGenerationFailure(
-              kind: ImageGenerationFailureKind.tooLarge,
-              message:
-                  'The image service response exceeded the 4 MiB image limit.',
-              statusCode: 200,
-            );
-          }
-          return _interpretSuccess(
-            response,
-            body.bytes!,
-            stopwatch.elapsed,
-          );
-        }();
+    final operation = () async {
+      final response = await client.send(request);
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        await _discardResponse(response);
+        return ImageGenerationFailure(
+          kind: ImageGenerationFailureKind.redirectRefused,
+          message:
+              'The image service returned a redirect. The request was not '
+              'followed.',
+          statusCode: response.statusCode,
+        );
+      }
+      if (response.statusCode != 200) {
+        await _discardResponse(response);
+        return _failureForStatus(response.statusCode);
+      }
+      final body = await _readBoundedBody(response, _maxResponseBodyBytes);
+      if (body.tooLarge) {
+        return ImageGenerationFailure(
+          kind: ImageGenerationFailureKind.tooLarge,
+          message: 'The image service response exceeded the 4 MiB image limit.',
+          statusCode: 200,
+        );
+      }
+      return _interpretSuccess(response, body.bytes!, stopwatch.elapsed);
+    }();
 
-    final raced = await Future.any<_SendOutcome>([
-      operation
-          .then<_SendOutcome>(_SendOutcome.value)
-          .catchError((Object _) => const _SendOutcome.transportError()),
+    ImageGenerationFailure unknown(ImageGenerationFailureKind kind) =>
+        ImageGenerationFailure(
+          kind: kind,
+          message: imageGenerationUnknownOutcomeMessage,
+          unknownOutcome: true,
+        );
+    return Future.any<ImageGenerationOutcome>([
+      operation.catchError(
+        (Object _) => unknown(ImageGenerationFailureKind.transportError),
+      ),
       if (cancelSignal != null)
-        cancelSignal.then<_SendOutcome>(
-          (_) => const _SendOutcome.cancelledAfterSend(),
+        cancelSignal.then(
+          (_) => unknown(ImageGenerationFailureKind.cancelledAfterSend),
         ),
     ]).timeout(
       timeout,
-      onTimeout: () => const _SendOutcome.timedOut(),
+      onTimeout: () => unknown(ImageGenerationFailureKind.timedOut),
     );
-
-    switch (raced.kind) {
-      case _SendOutcomeKind.value:
-        return raced.outcome!;
-      case _SendOutcomeKind.cancelledAfterSend:
-        client.close();
-        return const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.cancelledAfterSend,
-          message: imageGenerationUnknownOutcomeMessage,
-          unknownOutcome: true,
-        );
-      case _SendOutcomeKind.timedOut:
-        client.close();
-        return const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.timedOut,
-          message: imageGenerationUnknownOutcomeMessage,
-          unknownOutcome: true,
-        );
-      case _SendOutcomeKind.transportError:
-        return const ImageGenerationFailure(
-          kind: ImageGenerationFailureKind.transportError,
-          message:
-              'The image request failed before a response was received. Its '
-              'outcome is unknown, may have been generated.',
-          unknownOutcome: true,
-        );
-    }
   }
 
   Future<_BodyRead> _readBoundedBody(
@@ -342,23 +317,25 @@ class CodexImageBinding implements ImageGenerationBinding {
         statusCode: 200,
       );
     }
-    String? stringField(String key) {
-      final value = payload[key];
-      final text = value is String ? value.trim() : '';
-      return text.isEmpty ? null : text;
-    }
+    // Only known wire values may cross from the raw reply into tool history.
+    final quality = payload['quality'];
+    final size = payload['size'];
 
     final turnRequestId = response.headers['x-codex-imagegen-request-id']
         ?.trim();
     return ImageGenerationSuccess(
       bytes: bytes,
       statusCode: response.statusCode,
-      reportedQuality: stringField('quality'),
-      reportedSize: stringField('size'),
-      requestId:
-          turnRequestId == null || turnRequestId.isEmpty
-              ? null
-              : turnRequestId,
+      reportedQuality: const {'low', 'medium', 'high'}.contains(quality)
+          ? quality as String
+          : null,
+      reportedSize:
+          ImageGenerationSize.values.any((s) => s.wirePixelSize == size)
+          ? size as String
+          : null,
+      requestId: turnRequestId == null || turnRequestId.isEmpty
+          ? null
+          : turnRequestId,
       elapsed: elapsed,
     );
   }
@@ -493,16 +470,14 @@ class CodexImageBinding implements ImageGenerationBinding {
       final newRefresh = decoded['refresh_token'];
       final updated = record.copyWith(
         accessToken: accessToken.trim(),
-        refreshToken:
-            newRefresh is String && newRefresh.trim().isNotEmpty
-                ? newRefresh.trim()
-                : record.refreshToken,
-        expiresAt:
-            expiresIn is num
-                ? _now()
-                      .add(Duration(seconds: expiresIn.toInt()))
-                      .millisecondsSinceEpoch
-                : null,
+        refreshToken: newRefresh is String && newRefresh.trim().isNotEmpty
+            ? newRefresh.trim()
+            : record.refreshToken,
+        expiresAt: expiresIn is num
+            ? _now()
+                  .add(Duration(seconds: expiresIn.toInt()))
+                  .millisecondsSinceEpoch
+            : null,
         lastRefreshAt: _now().millisecondsSinceEpoch,
         status: 'authenticated',
       );
@@ -575,23 +550,4 @@ class _BodyRead {
 
   final Uint8List? bytes;
   final bool tooLarge;
-}
-
-enum _SendOutcomeKind { value, cancelledAfterSend, timedOut, transportError }
-
-class _SendOutcome {
-  const _SendOutcome.value(this.outcome)
-    : kind = _SendOutcomeKind.value;
-  const _SendOutcome.cancelledAfterSend()
-    : kind = _SendOutcomeKind.cancelledAfterSend,
-      outcome = null;
-  const _SendOutcome.timedOut()
-    : kind = _SendOutcomeKind.timedOut,
-      outcome = null;
-  const _SendOutcome.transportError()
-    : kind = _SendOutcomeKind.transportError,
-      outcome = null;
-
-  final _SendOutcomeKind kind;
-  final ImageGenerationOutcome? outcome;
 }
