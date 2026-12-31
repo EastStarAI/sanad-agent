@@ -43,6 +43,17 @@ class ToolResultMediaStore {
   static final RegExp _sessionIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,200}$');
   static final RegExp _mediaIdPattern = RegExp(r'^[a-f0-9]{64}$');
 
+  /// Only generated pictures carry an extension, so the name alone says which
+  /// stored files this conversation may read by link.
+  static const Map<String, String> _extensions = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/webp': '.webp',
+  };
+  static final RegExp _generatedNamePattern = RegExp(
+    r'^[a-f0-9]{64}\.(png|jpg|webp)$',
+  );
+
   final AgentStateDatabase? _state;
   final Directory _root;
   final bool _enforcePermissions;
@@ -66,6 +77,7 @@ class ToolResultMediaStore {
     required int width,
     required int height,
     required int blockIndex,
+    bool generated = false,
   }) {
     if (!_sessionIdPattern.hasMatch(sessionId) ||
         !_mediaIdPattern.hasMatch(mediaId) ||
@@ -91,7 +103,10 @@ class ToolResultMediaStore {
     );
     try {
       _sweepOrphanedSessionsOnce();
-      final target = _fileFor(sessionId, mediaId);
+      final target = generated
+          ? File('${p.join(_root.path, sessionId, mediaId)}'
+                '${_extensions[mimeType]}')
+          : _fileFor(sessionId, mediaId);
       if (target.existsSync()) {
         // Idempotent re-save of the verified bytes for this identity.
         if (_matches(target, media)) return media;
@@ -244,8 +259,39 @@ class ToolResultMediaStore {
     cleanupOrphanedSessionsSync();
   }
 
-  File _fileFor(String sessionId, String mediaId) =>
-      File(p.join(_root.path, sessionId, mediaId));
+  /// Where this conversation's [mediaId] lives: the extension-bearing name of a
+  /// generated picture when present, otherwise the bare name.
+  String filePath(String sessionId, String mediaId) =>
+      _fileFor(sessionId, mediaId).path;
+
+  /// Every generated picture entry of [sessionId], by name. A replaced entry is
+  /// listed too, so the read scope can refuse it as unavailable.
+  List<String> generatedPicturePaths(String sessionId) {
+    if (!_sessionIdPattern.hasMatch(sessionId)) return const [];
+    try {
+      return [
+        for (final entity in Directory(
+          p.join(_root.path, sessionId),
+        ).listSync(followLinks: false))
+          if (_generatedNamePattern.hasMatch(p.basename(entity.path)))
+            entity.path,
+      ];
+    } on FileSystemException {
+      return const [];
+    }
+  }
+
+  File _fileFor(String sessionId, String mediaId) {
+    final bare = p.join(_root.path, sessionId, mediaId);
+    for (final extension in _extensions.values) {
+      final named = '$bare$extension';
+      if (FileSystemEntity.typeSync(named, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        return File(named);
+      }
+    }
+    return File(bare);
+  }
 
   bool _matches(File file, PersistedToolImageMedia media) {
     try {
