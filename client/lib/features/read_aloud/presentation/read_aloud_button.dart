@@ -27,6 +27,7 @@ class ReadAloudButton extends StatelessWidget {
     if (status == null) return const SizedBox.shrink();
     final cubit = context.read<ReadAloudCubit>();
     final l10n = AppLocalizations.of(context)!;
+    final colors = Theme.of(context).colorScheme;
     final (tooltip, icon, onPressed) = switch (status) {
       ReadAloudStatus.idle => (
         l10n.readAloud,
@@ -34,25 +35,32 @@ class ReadAloudButton extends StatelessWidget {
         () => cubit.start(answerId, drawnBlocks()),
       ),
       ReadAloudStatus.loading => (l10n.readAloudLoading, null, cubit.pause),
-      ReadAloudStatus.playing => (l10n.readAloudPause, Icons.pause_rounded, cubit.pause),
-      ReadAloudStatus.paused => (l10n.readAloudResume, Icons.play_arrow_rounded, cubit.resume),
+      ReadAloudStatus.playing => (l10n.readAloudPause, Icons.pause_circle_outline, cubit.pause),
+      ReadAloudStatus.paused => (l10n.readAloudResume, Icons.play_circle_outline, cubit.resume),
     };
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 8),
       child: IconButton(
         key: const Key('read_aloud_button'),
         tooltip: tooltip,
-        style: ConversationActionStyle.buttonStyle,
+        style: ConversationActionStyle.buttonStyle.copyWith(
+          splashFactory: NoSplash.splashFactory,
+          overlayColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.hovered)) return colors.onSurface.withValues(alpha: 0.08);
+            if (states.contains(WidgetState.focused)) return colors.primary.withValues(alpha: 0.12);
+            return Colors.transparent;
+          }),
+        ),
         visualDensity: VisualDensity.compact,
         constraints: ConversationActionStyle.constraints,
         padding: EdgeInsets.zero,
         onPressed: onPressed,
         icon: icon == null
-            ? const SizedBox(width: 14, height: 14, child: AppProgressIndicator(strokeWidth: 2))
+            ? SizedBox(width: 14, height: 14, child: AppProgressIndicator(strokeWidth: 2, color: colors.primary))
             : Icon(
                 icon,
-                size: ConversationActionStyle.iconSize,
-                color: ConversationActionStyle.iconColor(context),
+                size: status == ReadAloudStatus.idle ? ConversationActionStyle.iconSize : 18,
+                color: status == ReadAloudStatus.idle ? ConversationActionStyle.iconColor(context) : colors.primary,
               ),
       ),
     );

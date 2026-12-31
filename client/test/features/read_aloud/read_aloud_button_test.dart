@@ -206,6 +206,8 @@ void main() {
     List<String> answers = const [_threeSentences],
     Map<String, dynamic> declared = const {'read_aloud': true},
     String sessionId = 's1',
+    Locale locale = const Locale('en'),
+    bool canFork = false,
   }) {
     create(tester);
     final device = DeviceConfig(id: _deviceId, name: 'Agent', isOnline: true);
@@ -217,6 +219,7 @@ void main() {
           BlocProvider<DeviceCapabilitiesCubit>(create: (_) => _FakeCapabilities(declared)),
         ],
         child: MaterialApp(
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
@@ -230,7 +233,8 @@ void main() {
                 child: SingleChildScrollView(
                   child: Column(
                     children: [
-                      for (final (index, text) in answers.indexed) EventTile(event: _answerEvent('a$index', text)),
+                      for (final (index, text) in answers.indexed)
+                        EventTile(event: _answerEvent('a$index', text), canFork: canFork),
                     ],
                   ),
                 ),
@@ -290,22 +294,45 @@ void main() {
     expect(button, findsNothing);
   });
 
+  for (final language in ['en', 'ar']) {
+    testWidgets('footer leads with read aloud, then Copy and Fork in $language', (tester) async {
+      await pump(tester, locale: Locale(language), canFork: true);
+      final read = tester.getCenter(button).dx;
+      final copy = tester.getCenter(find.byKey(const ValueKey('copy'))).dx;
+      final fork = tester.getCenter(find.byKey(const Key('fork_conversation_button'))).dx;
+      expect(read, language == 'ar' ? greaterThan(copy) : lessThan(copy));
+      expect(copy, language == 'ar' ? greaterThan(fork) : lessThan(fork));
+    });
+  }
+
   testWidgets('speaker, loading, pause, resume and the speaker again', (tester) async {
     await pump(tester, answers: ['Only one.']);
     expect(tooltip(tester), 'Read aloud');
+    Icon glyph() => tester.widget<Icon>(find.descendant(of: button, matching: find.byType(Icon)));
+    final accent = Theme.of(tester.element(button)).colorScheme.primary;
+    expect(glyph().icon, Icons.volume_up_outlined);
+    expect(glyph().color, isNot(accent));
+    final overlay = tester.widget<IconButton>(button).style!.overlayColor!;
+    expect(overlay.resolve({WidgetState.pressed}), Colors.transparent);
+    expect(overlay.resolve({WidgetState.hovered}), isNot(Colors.transparent));
 
     await tap(tester);
     expect(tooltip(tester), 'Preparing the voice');
-    expect(find.descendant(of: button, matching: find.byType(AppProgressIndicator)), findsOneWidget);
+    final spinner = tester.widget<AppProgressIndicator>(
+      find.descendant(of: button, matching: find.byType(AppProgressIndicator)),
+    );
+    expect(spinner.color, accent);
     expect(highlighted(tester), isEmpty, reason: 'loading does not highlight a sentence before it plays');
     expect(agent.speaks.single, {'request_id': isNotEmpty, 'text': 'Only one.', 'voice': 'male'});
 
     agent.audio(0);
     await settle(tester);
     expect(tooltip(tester), 'Pause reading');
+    expect((glyph().icon, glyph().color), (Icons.pause_circle_outline, accent));
 
     await tap(tester);
     expect(tooltip(tester), 'Resume reading');
+    expect((glyph().icon, glyph().color), (Icons.play_circle_outline, accent));
     expect(player.silent, isTrue);
 
     await tap(tester);

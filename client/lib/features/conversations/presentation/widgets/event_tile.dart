@@ -526,68 +526,60 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       fontSize: 11,
     );
 
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          if (timestampText.isNotEmpty)
-            Tooltip(
-              message: EventMetadataFormatter.dateTooltip(
-                widget.event.timestamp,
-                context,
-              ),
-              child: Text(
-                timestampText,
-                style: subTextStyle,
-              ),
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.event.status == EventStatus.done)
+              ReadAloudButton(answerId: _readAloudId, drawnBlocks: _drawnMarkdownBlocks),
+            CopyButton(
+              text: widget.event.text,
+              successMessage: 'Answer copied to clipboard',
             ),
-          for (int i = 0; i < metaParts.length; i++)
-            Text(
-              (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
-              style: subTextStyle,
-            ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.canFork) ...[
-                Semantics(
-                  label: AppLocalizations.of(context)!.fork,
-                  child: IconButton(
-                    key: const Key('fork_conversation_button'),
-                    tooltip: AppLocalizations.of(context)!.fork,
-                    style: ConversationActionStyle.buttonStyle,
-                    visualDensity: VisualDensity.compact,
-                    constraints: ConversationActionStyle.constraints,
-                    padding: EdgeInsets.zero,
-                    onPressed: widget.isForkPending || widget.onFork == null ? null : () => unawaited(widget.onFork!()),
-                    icon: widget.isForkPending
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: AppProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            Icons.account_tree_outlined,
-                            size: ConversationActionStyle.iconSize,
-                            color: ConversationActionStyle.iconColor(context),
-                          ),
-                  ),
+            if (widget.canFork) ...[
+              const SizedBox(width: 8),
+              Semantics(
+                label: AppLocalizations.of(context)!.fork,
+                child: IconButton(
+                  key: const Key('fork_conversation_button'),
+                  tooltip: AppLocalizations.of(context)!.fork,
+                  style: ConversationActionStyle.buttonStyle,
+                  visualDensity: VisualDensity.compact,
+                  constraints: ConversationActionStyle.constraints,
+                  padding: EdgeInsets.zero,
+                  onPressed: widget.isForkPending || widget.onFork == null ? null : () => unawaited(widget.onFork!()),
+                  icon: widget.isForkPending
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: AppProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          Icons.account_tree_outlined,
+                          size: ConversationActionStyle.iconSize,
+                          color: ConversationActionStyle.iconColor(context),
+                        ),
                 ),
-                const SizedBox(width: 8),
-              ],
-              if (widget.event.status == EventStatus.done)
-                ReadAloudButton(answerId: _readAloudId, drawnBlocks: _drawnMarkdownBlocks),
-              CopyButton(
-                text: widget.event.text,
-                successMessage: 'Answer copied to clipboard',
               ),
             ],
+          ],
+        ),
+        if (timestampText.isNotEmpty)
+          Tooltip(
+            message: EventMetadataFormatter.dateTooltip(widget.event.timestamp, context),
+            child: Text(timestampText, style: subTextStyle, textDirection: TextDirection.ltr),
           ),
-        ],
-      ),
+        for (int i = 0; i < metaParts.length; i++)
+          Text(
+            (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
+            style: subTextStyle,
+            textDirection: TextDirection.ltr,
+          ),
+      ],
     );
   }
 

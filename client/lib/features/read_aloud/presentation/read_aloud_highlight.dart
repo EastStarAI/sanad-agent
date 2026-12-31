@@ -100,7 +100,9 @@ class RenderReadAloudHighlight extends RenderProxyBox {
       final path = Path();
       for (final rect in rects) {
         // Empty where a wide table header is scrolled out of view.
-        if (!rect.isEmpty) path.addRect(rect.shift(offset));
+        if (rect.isEmpty) continue;
+        final padded = Rect.fromLTRB(rect.left - 3, rect.top, rect.right + 3, rect.bottom);
+        path.addRRect(RRect.fromRectAndRadius(padded.shift(offset), const Radius.circular(6)));
       }
       context.canvas.drawPath(path, Paint()..color = _color);
     }

@@ -14,7 +14,9 @@ asks the Agent to speak them and plays the sound.
 A final answer shows one icon beside Copy while the presented Agent declares
 the capability `read_aloud: true`, is online with a ready route, and no voice
 call is active; otherwise nothing is shown. The icon is a
-speaker, a loading mark, pause, then resume, and the speaker again at the end.
+speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
+and the speaker again at the end. It is the first footer action, followed by
+Copy, at the leading edge in either text direction.
 Pressing the loading mark pauses too. Nothing is read without a press.
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
@@ -54,6 +56,8 @@ again, and the renderer is unchanged. It walks the painted paragraphs and the
 looks past text that only one side has (list numbers, code labels, raw tags).
 The alignment and the sentence's ranges are kept while the painted paragraphs
 and the width stay the same, so repainting does not walk the text again.
+Each painted line box has rounded corners and side padding, without changing
+the text layout.
 
 ## Input: the blocks really drawn
 
