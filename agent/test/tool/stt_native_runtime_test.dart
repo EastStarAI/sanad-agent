@@ -71,7 +71,7 @@ void main() {
         '--whisper-src', source.path,
         if (background) '--background',
       ], workingDirectory: checkout.path, includeParentEnvironment: false,
-        environment: {'PATH': source.path},
+        environment: {'PATH': source.path, 'SANAD_HOME': source.path, 'SANAD_STATE_HOME': source.path},
       );
       final output = '${result.stdout}\n${result.stderr}';
       expect(result.exitCode, 0, reason: output);
