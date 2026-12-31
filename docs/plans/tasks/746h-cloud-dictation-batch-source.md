@@ -1,0 +1,108 @@
+---
+title: "746h: Cloud dictation, batch transcription source (one Groq slice)"
+parent_plan: docs/plans/746-models-and-providers.md
+depends_on: "746a, 746b, 746g, 746g2 (base and the press-to-capture with live segments)"
+base_branch: plan/746-models-and-providers
+merge_into: plan/746-models-and-providers
+size: M
+weight: 5
+estimate_time: 4h
+estimate_lines: 500
+estimate_rationale: "M by one OpenAI-compatible multipart recognizer behind the existing seam and the source selection on the page; weight 5 by audio leaving only on a press and never switching source, under 8 because segmentation, session and insert already exist."
+---
+
+# 746h — Cloud dictation, batch transcription source
+
+## Goal
+
+The transcription task can use a cloud provider over the one standardized batch
+wire — multipart `POST /v1/audio/transcriptions` — with one Groq slice in this
+task. The chosen source is visible with its provider and place **before** the
+press, audio leaves only on the press, and no failure rewrites the chosen source
+or falls back.
+
+## Locked decisions and scope
+
+- Reuse the recognizer seam (`agent/lib/infrastructure/stt/stt_engine.dart`)
+  and the segmentation from 746g2 behind the same session, lease, caps and
+  transcript events.
+- Source selection belongs here: the transcription task's current provider on
+  the page chooses between the built-in Sanad model and a cloud provider; the
+  internal model remains the default and stays installed.
+- One Groq slice is bound and proven now. A custom or OpenAI batch option is not
+  selectable in 746c before its wire ships, and is not advertised without its
+  own gate.
+- A listed-but-unentitled model or key produces a sanitized error and leaves
+  settings alone.
+- Provider limits (file size, minimum billed duration) come from pinned
+  evidence; an unproven limit is an open point, not a number.
+
+## Invariants
+
+- No audio leaves without the press; no background upload.
+- A cloud failure shows its cause and never rewrites the chosen source, never
+  falls back to the internal model or another provider.
+- No hidden transcode or size change; a refusal states why.
+- Audio and transcript never enter logs; the key never enters logs or snapshots.
+
+## Gates
+
+### G0 — Evidence and discovery
+
+- [ ] Pin the Groq batch wire evidence (endpoint, auth, response shape, size and
+      duration limits, language parameter) before writing the adapter.
+- [ ] Read the recognizer seam, 746g2's segmenter, the transcript events and the
+      transcription projection from 746a/746b.
+
+### G1 — Cloud batch recognizer
+
+- [ ] A batch cloud recognizer behind the existing seam sends one multipart
+      request per closed segment with the instance credential and language and
+      maps the response into the existing transcript events.
+- [ ] Typed, sanitized errors cover missing key, auth, quota, too large,
+      timeout and unreadable response; over-limit segments are refused with a
+      reason and nothing is sent.
+
+### G2 — Source selection and page truth
+
+- [ ] Choosing a cloud transcription provider sets the transcription task's
+      current provider and shows provider and place before the press; switching
+      back restores the internal model with no reinstall.
+- [ ] Only the Groq slice is offered; custom/OpenAI batch stays unselectable.
+
+### G3 — Evidence and close
+
+- [ ] Fake-transport tests: nothing before the press; one request per segment;
+      refusal cases send nothing; no fallback or rewrite on failure; logs carry
+      counts only; fresh install stays internal.
+- [ ] Live with the owner's Groq key: a press yields finals with no local model
+      load; a refused key shows the auth cause and no fallback.
+- [ ] `docs/technical/local_dictation.md` and
+      `docs/technical/provider_protocol.md` updated.
+- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+## Success test scenario
+
+1. Fresh install: transcription is internal and no cloud request occurs.
+2. Pick Groq in the transcription task row and press: provider and place were
+   visible before the press, the take yields segment finals, and no internal
+   model load happens.
+3. Revoke the key and press: a visible auth cause appears and no audio reaches
+   the internal model or another provider; the chosen source is unchanged.
+4. Switch back to the internal provider: the installed model works with no
+   reinstall.
+
+## Definition of Done
+
+- `fvm dart analyze` clean in `agent/`, `fvm flutter analyze` clean in `client/`;
+  focused tests green through `sanad-dev test`; size-ratchet guards green.
+- No new dependency; no new permission or setting.
+- Graphify refreshed when the pinned tool is current.
+- Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---:|---:|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
