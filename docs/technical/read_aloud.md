@@ -36,7 +36,8 @@ sentence and `read_aloud.cancel {request_id}` over the device's current
 connection. The Agent answers with `read_aloud.audio {request_id, seq,
 sample_rate, pcm}` (base64 of 16-bit little-endian mono) and exactly one
 `read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
-code}`, where the code is `not_installed`, `unsupported_language`, or `failed`.
+code}`, where the code is `not_installed`, `unsupported_language`,
+`missing_key`, `limit`, or `failed`.
 
 The next sentence is asked for when the present one starts to sound, never
 further ahead. Its sound waits in the Client until the present sentence ends;
@@ -192,6 +193,10 @@ them and the Client voice list are later cards.
   `voices`, `speak(text, id, voice, speed) -> Stream<Uint8List>` of 24 kHz
   mono 16-bit little-endian PCM, `cancel(id)`, `close()`, and the typed
   `TtsException` (`code`, `message`).
+- `agent/lib/infrastructure/tts/cloud_tts_bindings.dart`,
+  `cloud_tts_engine.dart` and `read_aloud_source.dart` — the cloud voice
+  binding, its engine, and the stored voice choice; see [Cloud voice:
+  Gemini](#cloud-voice-gemini-task-1374).
 - `agent/lib/infrastructure/tts/tts_egyptian_config.dart` — the timing and
   boundary constants: idle timeout 2 minutes, ready timeout 60 seconds,
   shutdown timeout 3 seconds, progress timeout 15 seconds, daemon exit-close
@@ -315,8 +320,9 @@ On the released local path:
   event is sent to the closed socket.
 - **Codes.** Engine `not_installed` stays `not_installed`;
   `nothing_to_pronounce` and `unsupported_language` become
-  `unsupported_language`; every other failure, a text that is empty or longer
-  than `kReadAloudMaxTextLength`, and an unknown voice become `failed`.
+  `unsupported_language`; the cloud voice's `missing_key` and `limit` keep
+  their own codes; every other failure, a text that is empty or longer than
+  `kReadAloudMaxTextLength`, and an unknown voice become `failed`.
 
 ### Helper protocol (version 1)
 
@@ -373,3 +379,81 @@ helper; no upstream code is copied into the MIT part of the repository. The
 helper's source and build recipe are this `tools/tts_egyptian/` folder, which
 serves as the GPL Corresponding Source together with the upstream sources it
 names.
+
+## Cloud voice: Gemini (task 1374)
+
+The official pages were read on **2027-01-01**:
+<https://ai.google.dev/gemini-api/docs/speech-generation>,
+<https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-lite-tts> and
+<https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-tts>. Speech
+generation needs API version `v1beta`: `POST /v1beta/interactions` with
+`stream: true` returns headerless raw `audio/l16` — 24 kHz mono 16-bit
+little-endian PCM — in `step.delta` events whose `delta` is `type: "audio"`
+with base64 `data`, the same PCM format the Egyptian voice uses. Both
+`gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts` list Egyptian Arabic in
+the language table and accept 8,192 input tokens. The default model is
+`gemini-3.8-flash-lite-tts` and the default voice `Kore`; both 3.8 models and
+the 30 prebuilt voices are offered.
+
+### Binding
+
+`agent/lib/infrastructure/tts/cloud_tts_bindings.dart` holds one small binding
+per provider. A binding describes one provider only: its pinned HTTPS origin,
+one POST request for one sentence (relative path, query, every header with the
+credential included, JSON body) and a decoder that turns the answer bytes into
+24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
+models and the voices it offers (id, name, languages, and gender only when the
+official page states it — the Gemini prebuilt voice table states none), and the
+largest text one request carries (2000, the read-aloud sentence bound). The
+user chooses provider, then model, then voice, like chat; the stored choice
+names all three. Bindings are looked up by provider template and checked with
+`offers(model, voice)`. A further provider is one more binding, never a new
+engine; no resampler, no mp3 decoder, no WAV container parser exists here.
+
+The Gemini binding posts JSON to `https://generativelanguage.googleapis.com`
+`/v1beta/interactions` with `x-goog-api-key` and `stream: true`, and decodes
+the SSE stream: a `step.delta` whose `delta` is `type: "audio"` carries base64
+`data` and `mime_type: "audio/l16"`; `interaction.completed` (status
+`completed`) in a fully framed SSE event is the provider's own end; `error`
+refuses the sentence. HTTP EOF does not complete an unterminated SSE event. The
+shape is grounded in the Interactions API schema
+(<https://ai.google.dev/api/interactions>, read 2027-01-01) and the offline
+fixture `agent/test/tts/fixtures/gemini_sse_stream.txt`; no live request was
+made. Bytes of any other `mime_type` (for example `audio/wav`) are refused,
+never read as raw PCM.
+
+### Engine and key
+
+`agent/lib/infrastructure/tts/cloud_tts_engine.dart` (`CloudTtsEngine`) is the
+single owner of the POST, cancel, redirect, answer size and answer time limits,
+and works for any binding: it resolves the request on the binding's pinned
+HTTPS origin (a path or query cannot leave it), reads the connection and key
+from `CloudProviderDirectory`/`ProviderRuntimeCloudDirectory` (key by instance
+UUID, at speak time), sends the key only in the binding's headers (never in a
+URL, log or error), and refuses redirects through the shared
+`denyCloudRedirects` helper of `cloud_batch_transport.dart`. An answer is
+successful only with valid non-empty even-length sound **and** the provider's
+own end: an empty answer, metadata only, a cut stream, an unreadable event or a
+refused format is `failed`, and no sentence is ever posted twice. The answer
+has a size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
+(`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
+sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
+the typed `limit`; a missing connection or key is `missing_key`. `cancel(id)`
+closes the HTTP request and the output stream at once, and late sound is
+dropped; the session owner still speaks one sentence at a time, so no batching
+is added. Dart's opt-in non-product HTTP profiler captures request headers and
+body, so it stays off for credentialed voice requests.
+
+### Stored choice and capability
+
+`agent/lib/infrastructure/tts/read_aloud_source.dart` stores the choice at
+`<sanadHome>/models/tts/read-aloud-source.json`: absent means the local
+Egyptian voice, `local` is the same, and `cloud` names a provider connection,
+a bound model and a voice id (`Kore`, `Puck`, …). An unreadable file is its own
+error state. Nothing switches the voice on its own: a missing or failed local
+helper never becomes a cloud voice, and a cloud failure never becomes the local
+voice. The `read_aloud` capability is true when the chosen voice can work: the
+local helper is installed, or the chosen connection exists with a key and a
+binding offering the model and voice. Unknown stored voices fail before a
+request is sent. The writer exists, but no command reaches it yet: choosing
+and saving the voice belongs to card 860.
