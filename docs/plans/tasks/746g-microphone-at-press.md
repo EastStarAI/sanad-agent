@@ -54,31 +54,31 @@ that arrives before the recognizer exists.
 
 ### G0 — Discovery
 
-- [ ] Read the dictation cubit, `dictation_service.dart`, `dictation_session.dart`
+- [x] Read the dictation cubit, `dictation_service.dart`, `dictation_session.dart`
       (first-audio watchdog and `_stop`), `stt_engine.dart`, `whispercpp_isolate.dart`
       (`_audio` buffers the take) and `stt_settings.dart`.
 
 ### G1 — Client capture at the press
 
-- [ ] Capture starts immediately after the press and streams while the
+- [x] Capture starts immediately after the press and streams while the
       recognizer loads; the `dictation_ready` capture gate is gone.
-- [ ] The recording surface appears at once with a loading mark; microphone
+- [x] The recording surface appears at once with a loading mark; microphone
       denial and explicit stop/cancel/disconnect end cleanly.
 
 ### G2 — Agent buffer and stop latch
 
-- [ ] Audio arriving before the transport, session or recognizer exists is
+- [x] Audio arriving before the transport, session or recognizer exists is
       buffered and delivered to the first decode.
-- [ ] A stop before readiness is latched: the buffered speech is decoded once,
+- [x] A stop before readiness is latched: the buffered speech is decoded once,
       then the microphone and the lease are released once.
-- [ ] Missing/busy model and load failure surface their cause and release the
+- [x] Missing/busy model and load failure surface their cause and release the
       lease.
 
 ### G3 — Overflow and tests
 
-- [ ] Overflow at each queue in the path reports a visible cause; a take longer
+- [x] Overflow at each queue in the path reports a visible cause; a take longer
       than the buffer states its bound rather than dropping silently.
-- [ ] Offline tests cover press-to-capture, stop before ready, drain-once,
+- [x] Offline tests cover press-to-capture, stop before ready, drain-once,
       overflow, denial, missing/busy/load failure and the zero-audio watchdog.
 - [ ] Live evidence on a cold model: the first word spoken right after the press
       is in the text; a stop before ready yields one transcript; the microphone
@@ -86,7 +86,7 @@ that arrives before the recognizer exists.
 
 ### G4 — Close
 
-- [ ] `docs/technical/local_dictation.md` updated for the press-time capture.
+- [x] `docs/technical/local_dictation.md` updated for the press-time capture.
 - [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Success test scenario

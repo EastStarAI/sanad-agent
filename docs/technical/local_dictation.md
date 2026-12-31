@@ -14,7 +14,7 @@ captures PCM and displays the transcript.
 | Concern | Owner |
 |---|---|
 | Microphone capture, insertion at the caret, draft preservation | `client/lib/features/dictation/` |
-| Transport (WebSocket), command handling, session lifecycle | `agent/lib/infrastructure/stt/dictation_service.dart` |
+| Transport (WebSocket), command handling, channel lifecycle, session lifecycle | `agent/lib/infrastructure/stt/dictation_service.dart`, `dictation_connection.dart` |
 | Pre-session microphone buffer (frames captured while the model loads) | `agent/lib/infrastructure/stt/dictation_audio_buffer.dart` |
 | Recognition runtime (native, in-process) | `agent/lib/infrastructure/stt/stt_engine.dart` + worker isolate |
 | Model catalog, download, checksum, activation | `agent/lib/infrastructure/stt/stt_catalog.dart`, `stt_model_store.dart` |
@@ -46,7 +46,7 @@ Events (daemon → client):
 | `dictation_final` | `seq`, `text`, `audio_ms`, `decode_ms` | Terminal text of segment `seq` |
 | `dictation_done` | `segments`, `dropped_chunks` | Session drained; nothing follows |
 | `stt_download_progress` | `model_id`, `received_bytes`, `total_bytes`, `phase`, `bytes_per_second` | Coalesced install progress; `phase` is `downloading`, `verifying`, or `activating` |
-| `dictation_error` | `code`, `reason`, `message` | Typed failure; no text is fabricated |
+| `dictation_error` | `code`, `reason`, `message` | Typed failure (including `audio_overflow`); no text is fabricated |
 
 `seq` is the replacement key: a partial and its final share the same `seq`, so
 the composer replaces the partial instead of appending, and no text is
@@ -56,6 +56,39 @@ range is rewritten.
 
 Nothing logs audio or transcript text. The daemon logs metadata only: session
 start, drain, and `audio_ms`/`decode_ms` per final.
+
+### Press-time capture, buffering, and overflow
+
+Capture opens at the press, before the transport and recognizer exist:
+`dictation_ready` no longer gates recording. While `preparing`, the composer
+shows the recording surface (live meter plus a small loading mark,
+`dictation_loading_mark`) and the mic control is already Stop; `dictation_ready`
+only clears the loading mark and moves the session to `listening`.
+
+Every queue on the path is bounded, and an overflow names its cause instead of
+dropping silently:
+
+- **Client capture queue:** frames captured before `start` leaves the transport
+  wait in a FIFO bounded at 4 MiB (about two minutes of 16 kHz mono PCM16LE).
+  Overflow stops capture, resets the session with `audio_overflow`, and shows
+  the localized bound. A stop arriving before the transport or `start` exists is
+  latched and sent after `start` with the queued frames, so buffered speech is
+  delivered before the stop.
+- **Agent pre-session buffer:** `dictation_connection.dart` buffers incoming
+  frames before `session.start()` in the same 4 MiB bound. Overflow sends
+  `dictation_error` with code `audio_overflow`, reason
+  `pre_session_buffer_full`, and message `buffered audio exceeded <limit> bytes`,
+  abandons any in-flight model load (disposing the engine and releasing the
+  lease), and logs only byte counts and the limit. A stop that arrives before the
+  recognizer is ready is latched; once ready, the buffered frames flush
+  synchronously into the session and the stop is delivered once, so the session
+  drains once and releases the microphone and lease. Missing/busy model and load
+  failure clear the latch and buffer, publish their typed cause, and never leave
+  an orphan session holding the lease.
+- **Engine queue:** the engine queue holds 200 chunks; drops are counted and
+  reach the client as `dictation_done.dropped_chunks`, which surfaces the same
+  `audio_overflow` notice instead of `no_speech`. A transport refusal at its own
+  bound keeps `session_limit` as its typed cause.
 
 ### Session lifetime
 
