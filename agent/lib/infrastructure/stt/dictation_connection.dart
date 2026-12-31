@@ -253,13 +253,10 @@ class DictationConnection {
     // internal source without the field works as before, so older Clients
     // keep working and can never start a cloud take unaware. There is no
     // fallback to another source, ever.
-    final choice = service.transcriptionSourceChoice;
-    final namedSource = message.transcriptionSource;
-    final namedProvider = message.transcriptionProviderId;
-    final matches = choice == null
-        ? namedProvider == null &&
-              (namedSource == null || namedSource == 'internal')
-        : namedSource == 'cloud' && namedProvider == choice.providerId;
+    final matches = service.matchesNamedTranscriptionSource(
+      source: message.transcriptionSource,
+      providerId: message.transcriptionProviderId,
+    );
     if (!matches) {
       transport.send('dictation_error', {
         'code': 'source_changed',

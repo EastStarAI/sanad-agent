@@ -16,6 +16,7 @@ import 'dictation_cloud.dart';
 import 'dictation_connection.dart';
 import 'dictation_control.dart';
 import 'dictation_source.dart';
+import 'dictation_source_selection.dart';
 import 'dictation_session.dart';
 import 'dictation_status.dart';
 import 'groq_transcription.dart';
@@ -64,7 +65,13 @@ class DictationService implements DictationControlHost {
        ) {
     _store =
         store ?? SttModelStore(httpClient: httpClient, sanadHome: sanadHome);
-    _sourceStore = DictationSourceStore(sanadHome: sanadHome);
+    _transcriptionSource = DictationSourceSelection(
+      store: DictationSourceStore(sanadHome: sanadHome),
+      providers: cloudProviders,
+      language: () => _settings.language,
+      selectedEntry: () => selectedEntry,
+      onCloudChosen: unloadWarmEngine,
+    );
     _control = DictationControl(this);
     try {
       _settings = SttSettings.load(sanadHome: sanadHome);
@@ -130,7 +137,7 @@ class DictationService implements DictationControlHost {
   String? _loggedRuntimeProblem;
 
   late final SttModelStore _store;
-  late final DictationSourceStore _sourceStore;
+  late final DictationSourceSelection _transcriptionSource;
   late final DictationControl _control;
   late SttSettings _settings;
   SttException? _configError;
@@ -487,78 +494,44 @@ class DictationService implements DictationControlHost {
   @override
   Future<void> selectModel(String modelId) async {
     await _writeSelection(modelId);
-    await _sourceStore.clear();
+    await _transcriptionSource.selectInternal();
     await unloadWarmEngine();
   }
 
-  /// What reading the stored source found: internal, a cloud choice, or a
-  /// typed error for an invalid/unreadable file.
+  /// Choosing and projecting the transcription source lives in
+  /// [DictationSourceSelection]; these calls only delegate.
   DictationSourceState get transcriptionSourceState =>
-      _sourceStore.readState();
+      _transcriptionSource.state;
 
-  /// The stored transcription source choice, or null when no valid cloud choice
-  /// is stored (absent or invalid).
   DictationSourceChoice? get transcriptionSourceChoice =>
-      transcriptionSourceState.choice;
+      _transcriptionSource.choice;
 
-  /// Where dictation sends audio, readable before the press: provider, place,
-  /// mode and language. Never carries a credential.
-  Map<String, dynamic> transcriptionSourcePayload() {
-    final state = transcriptionSourceState;
-    final choice = state.choice;
-    return transcriptionSourceProjection(
-      choice: choice,
-      error: state.error,
-      provider: choice == null
-          ? null
-          : _cloudProviders?.find(choice.providerId),
-      language: _settings.language,
-      selectedEntry: selectedEntry,
-    );
-  }
+  Map<String, dynamic> transcriptionSourcePayload() =>
+      _transcriptionSource.payload();
 
-  /// Chooses one cloud transcription provider for this Home (746h).
-  ///
-  /// Validation happens before the write: only a bound wire is offered, and a
-  /// refusal leaves the stored choice and every local model untouched.
+  /// Whether the source a caller named on `start` is still the stored one.
+  bool matchesNamedTranscriptionSource({
+    String? source,
+    String? providerId,
+  }) => _transcriptionSource.matchesNamed(
+    source: source,
+    providerId: providerId,
+  );
+
   @override
   Future<void> selectCloudTranscriptionSource({
     required String providerId,
     CloudDictationMode mode = CloudDictationMode.batch,
     String? language,
-  }) async {
-    final provider = _cloudProviders?.find(providerId);
-    if (provider == null) {
-      throw SttException(
-        'source_not_found',
-        'no provider connection with id "$providerId"',
-      );
-    }
-    if (boundCloudTranscriptionFor(
-          templateId: provider.templateId,
-          mode: mode,
-        ) ==
-        null) {
-      throw CloudDictationFailure.unsupportedSource(mode);
-    }
-    final lang = (language ?? _settings.language).trim();
-    if (lang.isEmpty || lang.length > 8) {
-      throw const SttException(
-        'source_invalid',
-        'the transcription language is invalid',
-      );
-    }
-    await _sourceStore.write(
-      DictationSourceChoice(providerId: providerId, mode: mode, language: lang),
-    );
-    await unloadWarmEngine();
-  }
+  }) => _transcriptionSource.selectCloud(
+    providerId: providerId,
+    mode: mode,
+    language: language,
+  );
 
-  /// Returns this Home to the internal dictation model.
   @override
-  Future<void> selectInternalTranscriptionSource() async {
-    await _sourceStore.clear();
-  }
+  Future<void> selectInternalTranscriptionSource() =>
+      _transcriptionSource.selectInternal();
 
   /// Resolves what the next dictation session will run.
   ///
