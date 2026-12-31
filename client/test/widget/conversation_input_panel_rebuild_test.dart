@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
@@ -210,13 +211,17 @@ void main() {
     );
   });
 
-  testWidgets('word-fade repaints do not re-query slash commands', (tester) async {
+  testWidgets('word-fade repaints keep the draft deadline and slash menu responsive', (tester) async {
+    conversationRepository.slashCommandResults = const [
+      SlashCommandEntry(sourceId: 'abc', command: '/abc', insertText: '/abc'),
+    ];
     await pumpTestApp(
       tester,
       agentCubit: agentCubit,
       sessionCubit: sessionCubit,
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
       child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
@@ -232,18 +237,25 @@ void main() {
     final controller =
         tester.widget<TextField>(find.byKey(const Key('chat_input'))).controller as SlashCommandTextController;
     controller.noteDictationWordFade(start: 0, end: 3, bornAt: DateTime.now());
-    for (var i = 0; i < 5; i++) {
-      controller.refreshDictationWordFade();
-      await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
     }
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pump(const Duration(milliseconds: 100));
+    expect(cacheRepository.newConversationDraft(agent.id).text, '/ab');
 
     expect(
       conversationRepository.slashCommandSearchRequests.length,
       searchesAfterTyping,
       reason: 'an unchanged value is a repaint, not a composer change',
     );
+
+    await tester.enterText(find.byKey(const Key('chat_input')), '/abc');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(conversationRepository.slashCommandSearchRequests.last['query'], 'abc');
+    expect(find.byKey(const ValueKey('slash_suggestion_skill_/abc')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cacheRepository.newConversationDraft(agent.id).text, '/abc');
   });
 
   testWidgets('unrelated cache snapshots do not erase text before debounce', (tester) async {

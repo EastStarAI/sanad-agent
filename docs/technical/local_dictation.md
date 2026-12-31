@@ -794,8 +794,9 @@ controller splits only that range into per-word spans in `buildTextSpan`.
 | Reduced motion | words appear at once, no ticker |
 
 Only the colour's alpha changes. The editing value, selection, IME composition
-and undo history are never rewritten for the fade: the mic button's ticker
-repaints by notifying the controller with an unchanged value, and
+and undo history are never rewritten for the fade: the editor controller owns
+the ticker, so replacing the mic button does not interrupt the fade. The ticker
+notifies listeners with an unchanged value, and
 `ConversationInputPanel` ignores notifications whose value did not change, so a
 repaint never reschedules the draft save or re-opens the slash menu. Splitting
 happens only between words — never inside one — so Arabic shaping, combining

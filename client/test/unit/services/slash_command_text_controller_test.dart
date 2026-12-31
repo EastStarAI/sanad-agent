@@ -251,27 +251,39 @@ void main() {
       final context = await pumpContext(tester);
       final controller = SlashCommandTextController();
       addTearDown(controller.dispose);
-      const text = 'أهلا بالعالم اليوم';
+      const text = 'أهلًا بالعالَم 123 اليوم';
       controller.value = const TextEditingValue(
         text: text,
         selection: TextSelection.collapsed(offset: text.length),
       );
       controller.noteDictationWordFade(
-        start: 'أهلا '.length,
+        start: 'أهلًا '.length,
         end: text.length,
         bornAt: DateTime.now(),
       );
 
-      final flat = leaves(
-        controller.buildTextSpan(
-          context: context,
-          style: const TextStyle(color: Colors.white),
-          withComposing: false,
-        ),
-      );
+      const style = TextStyle(color: Colors.white, fontSize: 16);
+      final span = controller.buildTextSpan(context: context, style: style, withComposing: false);
+      final flat = leaves(span);
       expect(flat.map((e) => e.$1).join(), text);
-      final wordTexts = flat.map((e) => e.$1).whereType<String>().where((s) => s.trim().isNotEmpty).map((s) => s.trim()).toList();
-      expect(wordTexts, ['أهلا', 'بالعالم', 'اليوم'], reason: 'fading must split only between words');
+      final wordTexts = flat.map((e) => e.$1!.trim()).where((word) => word.isNotEmpty);
+      expect(wordTexts, ['أهلًا', 'بالعالَم', '123', 'اليوم']);
+      expect(flat.last.$2!.a, lessThan(1));
+
+      final plain = TextPainter(text: const TextSpan(text: text, style: style), textDirection: TextDirection.rtl)
+        ..layout();
+      final faded = TextPainter(text: span, textDirection: TextDirection.rtl)..layout();
+      addTearDown(plain.dispose);
+      addTearDown(faded.dispose);
+      for (final word in RegExp(r'\S+').allMatches(text)) {
+        final selection = TextSelection(baseOffset: word.start, extentOffset: word.end);
+        expect(faded.getBoxesForSelection(selection), plain.getBoxesForSelection(selection));
+      }
+      for (var i = 0; i <= text.length; i++) {
+        final position = TextPosition(offset: i);
+        expect(faded.getOffsetForCaret(position, Rect.zero), plain.getOffsetForCaret(position, Rect.zero));
+      }
+      expect(controller.selection.extentOffset, text.length);
     });
 
     testWidgets('reduced motion renders one plain span with no fading words', (tester) async {
@@ -301,15 +313,21 @@ void main() {
       expect(flat.single.$1, 'one two three');
     });
 
-    testWidgets('file token WidgetSpans survive alongside fading dictated words', (tester) async {
+    testWidgets('file and slash tokens survive alongside fading dictated words', (tester) async {
       final context = await pumpContext(tester);
       final controller = SlashCommandTextController();
       addTearDown(controller.dispose);
+      const queryValue = TextEditingValue(text: 'please /tes help', selection: TextSelection.collapsed(offset: 12));
+      controller.value = controller.applySlashCommandSelection(
+        value: queryValue,
+        query: SkillComposerUtils.detectSlashQuery(queryValue)!,
+        entry: const SlashCommandEntry(sourceId: 'skills', command: 'test', insertText: 'test'),
+      );
       controller.insertFileToken('/tmp/report.pdf', fileName: 'report.pdf');
       final start = controller.text.length;
       controller.value = TextEditingValue(
-        text: '${controller.text}spoken words here',
-        selection: TextSelection.collapsed(offset: start + 'spoken words here'.length),
+        text: '${controller.text} spoken words here',
+        selection: TextSelection.collapsed(offset: start + ' spoken words here'.length),
       );
       controller.noteDictationWordFade(start: start, end: controller.text.length, bornAt: DateTime.now());
 
@@ -318,7 +336,9 @@ void main() {
         style: const TextStyle(color: Colors.white),
         withComposing: false,
       );
-      expect(span.children!.whereType<WidgetSpan>(), hasLength(1));
+      expect(span.children!.whereType<WidgetSpan>(), hasLength(2));
+      expect(controller.exportPlainText(), contains('test'));
+      expect(controller.exportPlainText(), contains('[report.pdf](file:///tmp/report.pdf)'));
       final flat = leaves(span);
       expect(
         flat.map((e) => e.$1).whereType<String>().join(),

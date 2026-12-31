@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -80,6 +81,9 @@ class SlashCommandTextController extends TextEditingController {
   int? _fadeEnd;
   DateTime? _fadeBornAt;
   bool _fadeReduceMotion = false;
+  TickerProvider? _fadeVsync;
+  Ticker? _fadeTicker;
+  Duration _fadeFrameAge = Duration.zero;
 
   /// Opacity of dictated word [index] of [count] at [now]: born invisible,
   /// rises over [wordFadeRise] after a [wordFadeStagger] per-word delay,
@@ -122,14 +126,37 @@ class SlashCommandTextController extends TextEditingController {
       clearDictationWordFade();
       return;
     }
+    clearDictationWordFade();
     _fadeStart = clampedStart;
     _fadeEnd = clampedEnd;
     _fadeBornAt = bornAt;
     _fadeReduceMotion = reduceMotion;
+    _startWordFadeTicker();
     notifyListeners();
   }
 
+  /// The mounted editor supplies vsync; the mic may come and go independently.
+  void setDictationFadeVsync(TickerProvider? vsync) {
+    _fadeTicker?.dispose();
+    _fadeTicker = null;
+    _fadeVsync = vsync;
+    _startWordFadeTicker();
+  }
+
+  void _startWordFadeTicker() {
+    final vsync = _fadeVsync;
+    if (vsync == null || !isDictationWordFadeActive) return;
+    _fadeTicker?.dispose();
+    final priorAge = _fadeFrameAge;
+    _fadeTicker = vsync.createTicker((elapsed) {
+      _fadeFrameAge = priorAge + elapsed;
+      refreshDictationWordFade();
+    })..start();
+  }
+
   void clearDictationWordFade() {
+    _fadeTicker?.stop();
+    _fadeFrameAge = Duration.zero;
     _fadeStart = null;
     _fadeEnd = null;
     _fadeBornAt = null;
@@ -139,7 +166,19 @@ class SlashCommandTextController extends TextEditingController {
   bool get isDictationWordFadeActive {
     final bornAt = _fadeBornAt;
     if (bornAt == null || _fadeReduceMotion) return false;
-    return DateTime.now().difference(bornAt) < wordFadeMaxTotal;
+    return _wordFadeNow(bornAt).difference(bornAt) < wordFadeMaxTotal;
+  }
+
+  DateTime _wordFadeNow(DateTime bornAt) {
+    final now = DateTime.now();
+    final frameTime = bornAt.add(_fadeFrameAge);
+    return now.isAfter(frameTime) ? now : frameTime;
+  }
+
+  @override
+  void dispose() {
+    _fadeTicker?.dispose();
+    super.dispose();
   }
 
   /// Repaints the fading words at the current time. Returns true while the
@@ -398,7 +437,7 @@ class SlashCommandTextController extends TextEditingController {
       // Split only at whitespace boundaries: fading words keep their
       // shaping (Arabic joining, combining marks) whole, and only the
       // colour alpha differs from the base style.
-      final now = DateTime.now();
+      final now = _wordFadeNow(fadeBornAt);
       final baseColor = effectiveStyle.color ?? colorScheme.onSurface;
       final plain = StringBuffer();
       void flushPlain() {

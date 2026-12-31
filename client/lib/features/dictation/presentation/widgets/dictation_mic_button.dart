@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -54,17 +53,13 @@ class DictationMicButton extends StatefulWidget {
   State<DictationMicButton> createState() => _DictationMicButtonState();
 }
 
-class _DictationMicButtonState extends State<DictationMicButton> with TickerProviderStateMixin {
+class _DictationMicButtonState extends State<DictationMicButton> {
   static final _logger = Logger('DictationMicButton');
 
   /// The composer range this session writes into, shared with whichever button
   /// `State` replaces this one when the row swaps the meter in or out.
   late DictationInsertion _insertion;
   String? _announcedCode;
-
-  /// Drives the dictated-word fade repaints while a fade is running; the
-  /// controller stops it by reporting the fade finished.
-  Ticker? _fadeTicker;
 
   @override
   void initState() {
@@ -94,7 +89,6 @@ class _DictationMicButtonState extends State<DictationMicButton> with TickerProv
 
   @override
   void dispose() {
-    _fadeTicker?.dispose();
     widget.chatController.removeListener(_onControllerChanged);
     super.dispose();
   }
@@ -117,8 +111,7 @@ class _DictationMicButtonState extends State<DictationMicButton> with TickerProv
       (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
       WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion;
 
-  /// Hands the fade recorded by the last dictation write to the composer
-  /// controller and starts the ticker that repaints it while it runs.
+  /// Hands the last dictation write’s fade to the composer controller.
   void _transferWordFade() {
     final fade = _insertion.takePendingWordFade();
     if (fade == null) return;
@@ -128,13 +121,6 @@ class _DictationMicButtonState extends State<DictationMicButton> with TickerProv
       bornAt: fade.bornAt,
       reduceMotion: fade.reduceMotion,
     );
-    if (fade.reduceMotion || !widget.chatController.isDictationWordFadeActive) return;
-    _fadeTicker ??= createTicker((_) {
-      if (!mounted || !widget.chatController.refreshDictationWordFade()) {
-        _fadeTicker?.stop();
-      }
-    });
-    if (!_fadeTicker!.isActive) _fadeTicker!.start();
   }
 
   /// One first-use sheet per session-ending refusal, not one per rebuild.
