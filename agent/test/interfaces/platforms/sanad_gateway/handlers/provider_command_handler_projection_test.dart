@@ -45,6 +45,8 @@ void main() {
         'models',
         'discovery_error',
         'model_cache',
+        // Plan 746a: the additive per-ability state.
+        'abilities',
       });
       expect(snapshot.containsKey('template_id'), isFalse);
       expect(snapshot.containsKey('credential'), isFalse);

@@ -76,6 +76,7 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.providerInstanceRemove,
     CanonicalEventTypes.providerInstanceSetDefault,
     CanonicalEventTypes.providerInstanceTest,
+    CanonicalEventTypes.providerAbilitySet,
     CanonicalEventTypes.providerCredentialUpdate,
     CanonicalEventTypes.providerAuthReconnect,
     CanonicalEventTypes.providerAuthDisconnect,

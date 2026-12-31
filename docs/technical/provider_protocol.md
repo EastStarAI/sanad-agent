@@ -265,7 +265,8 @@ All responses carry `request_id`. Instance mutations broadcast
 | `provider.instance.update` | `provider.instance.updated` | Updates metadata (displayName, baseUrl, defaultModel, protocol). |
 | `provider.instance.rename` | `provider.instance.renamed` | Renames an instance (UUID stable). |
 | `provider.instance.remove` | `provider.instance.removed` | Deletes an instance + cascades cache/recent/secret. |
-| `provider.instance.set_default` | `provider.instance.default_changed` | Promotes one instance to default. |
+| `provider.instance.set_default` | `provider.instance.default_changed` | Promotes one instance to default. Refuses a chat-off instance (`error_code: chat_disabled`) with no write. |
+| `provider.ability.set` | `provider.ability.result` | Plan 746a: sets one ability's `enabled` state for `provider_instance_id`, with optional `replacement_instance_id` when turning off the chat default. A payload without an `ability` is served as chat; an unknown ability is a typed refusal (`error_code: unknown_ability`), and an undeclared or unexecutable ability (`ability_not_declared` / `ability_not_executable`); every refusal happens before any write. Payload: `request_id`, `provider_instance_id`, `ability`, `enabled`, `chat_unassigned`, and the refreshed `instance` projection. |
 | `provider.instance.test` | `provider.instance.test_result` | Connection verification without making the instance default. Request accepts `probe` (default `true`); setup gates send `false`. Payload: canonical Boolean `success`, `models_count`, `probe_state` (`passed` \| `skipped` \| `warning` \| `failed` \| `not_run`), the selected `model`, `latency_ms` when the probe answered, `warning` (`kind`, `model`, nested sanitized `cause`) for a non-blocking probe result, and — on a definitive failure — `failure` (typed sanitized cause: `kind`, `status_code`, `message`, `endpoint`, `definitive`) beside the legacy `error`/`message` summary. Clients must not infer success from an absent `status` string. Only discovery failures and a probe `401`/`403` update the lifecycle: `invalid_credential`/`forbidden` → `needs_auth`, other definitive HTTP failures → `error`, unproven transport/parse failures keep `draft`; warnings never move an instance out of `ready`. |
 | `provider.credential.update` | `provider.credential.updated` | `keep` \| `replace` \| `remove` for API-key instances. |
 | `provider.auth.reconnect` | `provider_auth_started` | Re-runs OAuth for an existing instance. |
@@ -274,6 +275,16 @@ All responses carry `request_id`. Instance mutations broadcast
 | `model.refresh` | `model.cache_updated` | Refreshes models for an instance; **all events (started/updated/failed) carry the original `request_id`** and clients must complete the request only on `updated`/`failed`, never on `started`. |
 | `model.recent.list` | `model.recent.recent_result` | Returns last 5 selections with current display names, using the same normalized instance-local model ids as `model.snapshot`. |
 | `model.recent.record` | `model.recent.recent_recorded` | Records a model selection (upsert, moves to top). |
+
+### Provider ability state on the wire (Plan 746a)
+
+The wire extension is additive everywhere. `provider.templates.list` rows carry `abilities: [{ability, wire?, executable}]`. Every instance projection (`provider.instances.*`, `provider_instances_changed`) carries `abilities: [{ability, enabled, default_model, is_default, executable, wire?}]` derived per instance: an absent row means enabled, chat default comes only from `is_default` on the instance row. `model.snapshot` rows carry the same `abilities` list, and its `default_instance_id` is null when the default's chat is off.
+
+Commands: a provider command without an `ability` is served as chat and never clears newer ability state, so an older Client's chat-only `provider.instance.update` payload (which has no ability key) leaves ability rows untouched. An unknown ability is refused with `error_code: unknown_ability` and no partial write. Enforcement: `AgentRuntimeService.resolveSignature` refuses a chat-off instance (pinned session route or default) with `chat_disabled` and never reroutes it; `RuntimeRecoveryService.selectFailoverCandidate` skips chat-off instances; `ProviderReadinessService` reports a chat-off default as not ready and starts no new route; `ProviderRuntimeCubit` (Client) skips a chat-off instance in the chat picker while the connection stays listed. A chat-off connection remains usable for its other abilities. No CLI write command, no eager reconciliation write.
+
+Older Agents: an Agent that sends no ability data renders as the chat-only surface on a newer Client (`supportsAbilities == false`, `chatEnabled == true`), so the Client disables ability writes it cannot make.
+
+Rollback notes (kept current as later phases ship): an older Agent ignores `provider_capability_settings`, keeps legacy chat and settings, and ignores the chat-off switch; it can still mark a chat-off instance default, which the upgraded Agent reads as chat unassigned. Later-phase rollback notes are added by their own tasks. Keep a pre-upgrade database backup.
 
 ### Client Provider Catalog Freshness & Composer Synchronization
 

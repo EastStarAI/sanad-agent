@@ -1,3 +1,4 @@
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 
 /// Wire projection of cached provider models onto the `model.snapshot_result`
@@ -59,6 +60,26 @@ class ProviderModelProjection {
           normalized['supports_reasoning'];
     }
     return normalized;
+  }
+
+  /// Maps recent-selection rows onto the snapshot/recent contract, normalizing
+  /// each entry's model id through its owning instance.
+  static List<Map<String, dynamic>> normalizeRecentSelections({
+    required List<Map<String, dynamic>> recent,
+    required ProviderInstance? Function(String instanceId) findInstance,
+  }) {
+    return recent.map((entry) {
+      final instance = findInstance(entry['instance_id']?.toString() ?? '');
+      if (instance == null) return entry;
+      return {
+        ...entry,
+        'model_id': normalizeModelId(
+          instance.templateId,
+          instance.protocol,
+          entry['model_id']?.toString(),
+        ),
+      };
+    }).toList();
   }
 
   /// Normalizes one instance-local model id for [templateId] and [protocol].

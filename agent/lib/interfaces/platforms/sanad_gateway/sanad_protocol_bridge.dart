@@ -853,6 +853,14 @@ class SanadProtocolBridge {
           await _providerHandler.buildInstancesChangedBroadcastEnvelope(),
         );
         return;
+      case CanonicalEventTypes.providerAbilitySet:
+        await emitEnvelope(
+          await _providerHandler.buildAbilitySetEnvelope(event),
+        );
+        await emitEnvelope(
+          await _providerHandler.buildInstancesChangedBroadcastEnvelope(),
+        );
+        return;
       case CanonicalEventTypes.providerInstanceTest:
         await emitEnvelope(
           await _providerHandler.buildInstanceTestEnvelope(event),

@@ -265,6 +265,13 @@ class ProviderHandlerHarness {
         handler.buildInstanceTestEnvelope,
       );
 
+  Future<Map<String, dynamic>> abilitySet(Map<String, dynamic> body) =>
+      _build(
+        CanonicalEventTypes.providerAbilitySet,
+        body,
+        handler.buildAbilitySetEnvelope,
+      );
+
   Future<Map<String, dynamic>> credentialUpdate(Map<String, dynamic> body) =>
       _build(
         CanonicalEventTypes.providerCredentialUpdate,
