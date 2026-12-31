@@ -325,6 +325,75 @@ void main() {
       expect(_eventBottom(tester, messages.last.id), lessThanOrEqualTo(_composerTop(tester) + 0.5));
     }
   });
+
+  testWidgets('phone frame keeps 8 pt edges, safe area when closed, and a constant 48 pt row', (tester) async {
+    _configureTestView(tester);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    final messages = _conversation(3);
+    await _pumpTimeline(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: messages,
+      width: 390,
+      height: 844,
+    );
+    await _pumpFrames(tester, 3);
+
+    final surface = find.byKey(const Key('composer_surface'));
+    final closed = tester.getRect(surface);
+    expect(closed.left, 8);
+    expect(390 - closed.right, 8);
+    expect(844 - closed.bottom, closeTo(8 + 34, 0.01), reason: '8 pt frame plus the home-indicator area');
+    final surfaceDecoration =
+        tester.widget<Container>(
+              find.descendant(of: surface, matching: find.byType(Container)).first,
+            ).decoration!
+            as BoxDecoration;
+    expect(surfaceDecoration.borderRadius, const BorderRadius.all(Radius.circular(26)));
+    // The old inner card border is gone: only the shared surface draws a frame.
+    // Compact icon-only controls may still own a 36 pt bordered chip, so match
+    // only a card-sized bordered container inside the surface.
+    final surfaceWidth = tester.getSize(surface).width;
+    final legacyInnerCards = find
+        .descendant(of: surface, matching: find.byType(Container))
+        .evaluate()
+        .where((element) {
+          final widget = element.widget as Container;
+          final decoration = widget.decoration;
+          if (decoration is! BoxDecoration) return false;
+          if (decoration.border == null) return false;
+          if (decoration.borderRadius != const BorderRadius.all(Radius.circular(12))) {
+            return false;
+          }
+          final renderObject = element.renderObject;
+          return renderObject is RenderBox && renderObject.size.width > surfaceWidth - 24;
+        });
+    expect(legacyInnerCards, isEmpty);
+    final row = find.byKey(const Key('composer_bottom_row'));
+    expect(tester.getSize(row).height, 48);
+    final inputHeight = tester.getSize(find.byKey(const Key('chat_input'))).height;
+
+    // Keyboard opens: the home-indicator area drops out, the body shrinks, and
+    // the frame leaves the same 8 pt above the keyboard.
+    tester.view.padding = const FakeViewPadding();
+    tester.view.viewPadding = const FakeViewPadding();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await _pumpFrames(tester, 8);
+
+    expect(tester.takeException(), isNull);
+    final open = tester.getRect(surface);
+    expect(844 - 300 - open.bottom, closeTo(8, 0.01));
+    expect(tester.getSize(row).height, 48);
+    expect(tester.getSize(find.byKey(const Key('chat_input'))).height, inputHeight);
+  });
 }
 
 void _configureTestView(WidgetTester tester) {
@@ -345,6 +414,8 @@ Future<void> _pumpTimeline(
   required List<CanonicalEvent> initialMessages,
   bool followLatestOnOpen = true,
   String? initialViewportAnchorEventId,
+  double width = 800,
+  double height = 600,
 }) async {
   await pumpTestApp(
     tester,
@@ -353,8 +424,8 @@ Future<void> _pumpTimeline(
     sessionMessagesCubit: sessionMessagesCubit,
     capabilities: capabilities,
     child: SizedBox(
-      width: 800,
-      height: 600,
+      width: width,
+      height: height,
       child: BrainActivityView(
         messagesStream: messagesController.stream,
         initialMessages: initialMessages,
