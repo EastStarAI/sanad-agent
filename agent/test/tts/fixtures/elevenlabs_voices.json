@@ -1,0 +1,31 @@
+{
+  "voices": [
+    {
+      "voice_id": "voice-en",
+      "name": "Sarah",
+      "labels": {"language": "en", "accent": "American", "gender": "female"}
+    },
+    {
+      "voice_id": "voice-ar-gulf",
+      "name": "Layla",
+      "labels": {"language": "ar", "accent": "Gulf", "gender": "female"}
+    },
+    {
+      "voice_id": "voice-ar-eg",
+      "name": "Nour",
+      "labels": {"language": "ar", "accent": "Egyptian", "gender": "female"}
+    },
+    {
+      "voice_id": "voice-ar-eg-2",
+      "name": "Karim",
+      "labels": {"language": "ar-EG", "accent": "Cairo", "gender": "male"}
+    },
+    {
+      "voice_id": "voice-en-2",
+      "name": "Eric",
+      "labels": {"language": "en", "accent": "Irish", "gender": "male"}
+    }
+  ],
+  "has_more": false,
+  "total_count": 5
+}
