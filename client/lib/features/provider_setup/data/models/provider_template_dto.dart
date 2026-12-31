@@ -1,3 +1,5 @@
+import 'provider_ability_state_dto.dart';
+
 class ProviderTemplateDto {
   final String name;
   final String displayName;
@@ -32,6 +34,9 @@ class ProviderTemplateDto {
   /// requires every template to advertise `0` (unlimited).
   final int defaultRequestsPerMinute;
 
+  /// Plan 746a: the abilities this template declares. Empty for an older Agent.
+  final List<ProviderAbilityDeclarationDto> abilities;
+
   const ProviderTemplateDto({
     required this.name,
     required this.displayName,
@@ -52,7 +57,11 @@ class ProviderTemplateDto {
     this.apiKeyRequirement = 'required',
     this.authMethods = const ['api_key'],
     this.defaultRequestsPerMinute = 0,
+    this.abilities = const [],
   });
+
+  /// Whether the answering Agent declares template abilities at all.
+  bool get supportsAbilities => abilities.isNotEmpty;
 
   /// Whether this template requires a non-empty API key.
   bool get isApiKeyOptional => apiKeyRequirement == 'optional';
@@ -84,6 +93,10 @@ class ProviderTemplateDto {
       apiKeyRequirement: (json['api_key_requirement'] ?? 'required').toString(),
       authMethods: authMethods,
       defaultRequestsPerMinute: (json['default_requests_per_minute'] as num?)?.toInt() ?? 0,
+      abilities: parseProviderAbilities(
+        json['abilities'],
+        ProviderAbilityDeclarationDto.fromJson,
+      ),
     );
   }
 
@@ -107,5 +120,7 @@ class ProviderTemplateDto {
     'api_key_requirement': apiKeyRequirement,
     'auth_methods': authMethods,
     'default_requests_per_minute': defaultRequestsPerMinute,
+    if (abilities.isNotEmpty)
+      'abilities': abilities.map((e) => e.toJson()).toList(),
   };
 }

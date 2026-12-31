@@ -10,6 +10,9 @@ import '../../../core/provider_runtime/provider_instance.dart';
 import '../../../core/provider_runtime/provider_instance_repository.dart';
 import '../../../evolution/db/agent_state_database.dart';
 import '../client/local_gateway_cli_client.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+
 import '../models/model_provider_resolver.dart';
 import '../ui/terminal_renderer.dart';
 import '../workspace/workspace_locator.dart';
@@ -477,6 +480,14 @@ Shortcuts:
     return SlashCommandResult.success;
   }
 
+  /// One instance-local normalized model id for display and comparison.
+  String _normalize(ProviderInstance instance, String rawModelId) =>
+      ProviderModelId.normalize(
+        templateId: instance.templateId,
+        protocol: instance.protocol,
+        rawModelId: rawModelId,
+      );
+
   Future<void> _listModels() async {
     if (context.allowModelFallback) {
       final defaultModels = [
@@ -546,10 +557,19 @@ Shortcuts:
 
         if (cache != null && cache['models'] is List) {
           for (final m in cache['models'] as List) {
-            final val = (m is Map ? (m['value'] ?? m['id'] ?? m['name']) : m)
+            // Plan 746a: the one shared chat-choice rule; decision and
+            // embedding entries are never offered as new chat choices.
+            if (!ProviderAbility.mayOfferForChat(m)) continue;
+            final raw = (m is Map ? (m['value'] ?? m['id'] ?? m['name']) : m)
                 .toString();
-            final isCurrent = val == context.currentModel;
-            final isDefault = val == inst.defaultModel ? ' (default)' : '';
+            final val = _normalize(inst, raw);
+            final isCurrent =
+                val == _normalize(inst, context.currentModel);
+            final isDefault =
+                inst.defaultModel != null &&
+                    val == _normalize(inst, inst.defaultModel!)
+                ? ' (default)'
+                : '';
             rows.add([
               isCurrent ? '*' : ' ',
               val,
@@ -558,10 +578,12 @@ Shortcuts:
             ]);
           }
         } else if (inst.defaultModel != null) {
-          final isCurrent = inst.defaultModel == context.currentModel;
+          final val = _normalize(inst, inst.defaultModel!);
+          final isCurrent =
+              val == _normalize(inst, context.currentModel);
           rows.add([
             isCurrent ? '*' : ' ',
-            inst.defaultModel!,
+            val,
             inst.displayName,
             isCurrent ? 'ACTIVE (default)' : 'default',
           ]);

@@ -15,6 +15,8 @@ import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
@@ -351,6 +353,27 @@ void main() {
       expect(payload['latency_ms'], isA<int>());
       expect(payload.containsKey('failure'), isFalse);
       expect(payload.containsKey('warning'), isFalse);
+    });
+
+    test('chat off skips the chat probe and keeps the connection ready', () async {
+      createInstance();
+      await storeCredential();
+      ProviderAbilityService(repo).setAbilityEnabled(
+        instance: repo.findById('inst-verify')!,
+        ability: ProviderAbility.chat,
+        enabled: false,
+      );
+
+      final result = await buildVerifier().verify('inst-verify');
+
+      expect(result.success, isTrue);
+      expect(result.modelsCount, 1);
+      expect(result.probeState, ProbeState.skipped);
+      expect(result.failure, isNull);
+      expect(result.warning, isNull);
+      expect(adapter.generationCalls, 0);
+      expect(status(), InstanceStatus.ready);
+      expect(repo.readModelCache('inst-verify', 'models')?['source'], 'live');
     });
 
     test('no selected model skips the probe and reports the partial state', () async {

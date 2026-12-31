@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
@@ -973,6 +974,54 @@ void main() {
       expect(instanceService.findById(inst.id), isNull);
     });
   });
+  group('ProviderInstanceService — saved prefixed default', () {
+    test('keeping an old prefixed decision default is accepted', () {
+      final created = instanceService.create(
+        templateId: 'opencode-go',
+        displayName: 'Legacy Go',
+        authMethod: ProviderAuthMethod.apiKey,
+      );
+      repo.db.execute(
+        'UPDATE provider_instances SET default_model = ?, config_revision = 1, credential_revision = 1 WHERE id = ?',
+        ['opencode-go/zen-decision', created.id],
+      );
+      repo.upsertModelCache(
+        instanceId: created.id,
+        cacheKey: 'models',
+        models: const [
+          {'value': 'opencode-go/zen-decision', 'type': 'decision'},
+          {'value': 'embed-1', 'type': 'embedding'},
+          {'value': 'gpt-4o'},
+        ],
+        fetchedAt: DateTime.utc(2026, 3, 1),
+        source: 'live',
+        configRevision: 1,
+        credentialRevision: 1,
+      );
+
+      final unchanged = instanceService.updateMetadata(
+        created.id,
+        baseUrl: 'https://new.example/v1',
+        defaultModel: 'opencode-go/zen-decision',
+      );
+      expect(unchanged.defaultModel, 'zen-decision');
+      expect(unchanged.baseUrl, 'https://new.example/v1');
+
+      // A real change to a cached non-chat model is still refused.
+      expect(
+        () => instanceService.updateMetadata(created.id, defaultModel: 'embed-1'),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'model_not_chat',
+          ),
+        ),
+      );
+      expect(repo.findById(created.id)!.defaultModel, 'zen-decision');
+    });
+  });
+
 }
 
 // ── Test helpers ─────────────────────────────────────────────────────────

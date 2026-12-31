@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../engine/adapters/provider_profile.dart';
 import '../../engine/adapters/provider_registry.dart';
+import 'provider_abilities.dart';
 import 'provider_discovery_error.dart';
 import 'provider_discovery_projection.dart';
 import 'provider_endpoint_resolver.dart';
@@ -186,6 +187,29 @@ class ProviderInstanceService {
     final normalizedBaseUrl = baseUrl == null
         ? null
         : _normalizeBaseUrl(baseUrl);
+    if (defaultModel != null) {
+      final effectiveProtocol = protocol ?? existing.protocol;
+      final next = ProviderModelId.normalize(
+        templateId: existing.templateId,
+        protocol: effectiveProtocol,
+        rawModelId: defaultModel,
+      );
+      final storedDefault = existing.defaultModel == null
+          ? null
+          : ProviderModelId.normalize(
+              templateId: existing.templateId,
+              protocol: effectiveProtocol,
+              rawModelId: existing.defaultModel!,
+            );
+      if (next != storedDefault) {
+        _requireChatModel(
+          instanceId: id,
+          templateId: existing.templateId,
+          protocol: effectiveProtocol,
+          candidate: next,
+        );
+      }
+    }
     final changedConfig =
         (normalizedBaseUrl != null && normalizedBaseUrl != existing.baseUrl) ||
         (protocol != null && protocol != existing.protocol);
@@ -260,6 +284,38 @@ class ProviderInstanceService {
         credOk &&
         existing.status != InstanceStatus.ready) {
       _setStatus(id, InstanceStatus.ready);
+    }
+  }
+
+  /// Plan 746a: a cached model whose declared catalog type is not chat
+  /// (decision, embedding) cannot be newly chosen as the chat default. An
+  /// existing default keeps working. Both ids are compared normalized.
+  void _requireChatModel({
+    required String instanceId,
+    required String templateId,
+    required String protocol,
+    required String candidate,
+  }) {
+    final cache = _repo.readModelCache(instanceId, 'models');
+    final models = cache?['models'];
+    if (models is! List) return;
+    for (final entry in models) {
+      if (entry is! Map) continue;
+      final rawId = (entry['value'] ?? entry['id'] ?? '').toString();
+      if (rawId.trim().isEmpty) continue;
+      final normalizedEntryId = ProviderModelId.normalize(
+        templateId: templateId,
+        protocol: protocol,
+        rawModelId: rawId,
+      );
+      if (normalizedEntryId != candidate) continue;
+      if (!ProviderAbility.mayOfferForChat(entry)) {
+        throw ProviderAbilityException(
+          code: 'model_not_chat',
+          message: 'Model "$candidate" is not a chat model.',
+        );
+      }
+      return;
     }
   }
 

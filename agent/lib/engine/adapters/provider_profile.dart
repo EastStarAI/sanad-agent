@@ -1,3 +1,4 @@
+import '../../core/provider_runtime/provider_abilities.dart';
 import '../../core/provider_runtime/provider_protocol_constants.dart';
 
 /// An immutable **provider template** (Plan 29 §7.1).
@@ -79,6 +80,12 @@ class ProviderProfile {
   /// catalog documents per-model endpoints opt in.
   final bool catalogModelWire;
 
+  /// Plan 746: the abilities this template declares. A template that declares
+  /// none is a chat template (`chat`, bound to [apiMode]); an ability with a
+  /// shipped execution path is declared with its wire binding in
+  /// [abilityDeclarations]. The curated list is pending its separate review.
+  final List<ProviderAbility> abilities;
+
   const ProviderProfile({
     required this.name,
     this.displayName = '',
@@ -103,7 +110,19 @@ class ProviderProfile {
     this.defaultRequestsPerMinute = 0,
     this.thinkingPolicyId,
     this.catalogModelWire = false,
+    this.abilities = const [ProviderAbility.chat],
   });
+
+  /// This template's declared abilities with their wire binding: chat is
+  /// bound to the template's present [apiMode], every other ability carries
+  /// no wire until its own task ships one.
+  List<ProviderAbilityDeclaration> get abilityDeclarations => [
+    for (final ability in abilities)
+      ProviderAbilityDeclaration(
+        ability,
+        wire: ability == ProviderAbility.chat ? apiMode : null,
+      ),
+  ];
 
   /// This template re-pointed at one model's catalog-declared wire (Task 120).
   /// Identity, auth and headers are unchanged; the thinking policy derives
@@ -134,6 +153,7 @@ class ProviderProfile {
     authMethods: authMethods,
     supportsMultipleInstances: supportsMultipleInstances,
     defaultRequestsPerMinute: defaultRequestsPerMinute,
+    abilities: abilities,
   );
 
   /// Resolves the effective auth flow, deriving from authType when authFlow
@@ -219,5 +239,6 @@ class ProviderProfile {
     'fallback_models': fallbackModels,
     'aliases': aliases,
     'default_requests_per_minute': defaultRequestsPerMinute,
+    'abilities': abilityDeclarations.map((d) => d.toMap()).toList(),
   };
 }

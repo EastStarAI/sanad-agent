@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_endpoint_resolver.dart';
@@ -233,14 +234,19 @@ class ProviderInstanceVerifier {
     // The selected model can change while the live listing is in flight.
     final selected = _repo.findById(instanceId)?.defaultModel;
     final probeModel = selected == null || selected.isEmpty ? null : selected;
-    final canProbe = probe && probeEnabled && _runtime != null;
+    // Plan 746a: the generation probe is the chat route; a chat-off connection
+    // proves its credential through discovery only and reports the probe
+    // skipped, never a failed probe.
+    final probeRequested = probe && probeEnabled && _runtime != null;
+    final chatOn = ProviderAbilityService(_repo).chatEnabled(instanceId);
+    final canProbe = probeRequested && chatOn;
     if (!canProbe || probeModel == null) {
       // Discovery alone is a valid outcome: the credential listed models.
       _applyVerified(instance);
       return InstanceVerification(
         success: true,
         modelsCount: models.length,
-        probeState: canProbe ? ProbeState.skipped : ProbeState.notRun,
+        probeState: probeRequested ? ProbeState.skipped : ProbeState.notRun,
         model: probeModel,
       );
     }

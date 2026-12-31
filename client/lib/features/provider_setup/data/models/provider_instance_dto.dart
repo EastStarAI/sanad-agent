@@ -1,4 +1,5 @@
 import 'credential_summary_dto.dart';
+import 'provider_ability_state_dto.dart';
 import 'provider_discovery_error_dto.dart';
 
 class ProviderInstanceDto {
@@ -27,6 +28,9 @@ class ProviderInstanceDto {
   /// Where this instance's cached model list came from.
   final ProviderModelCacheDto? modelCache;
 
+  /// Plan 746a: per-ability state. Empty for an older Agent.
+  final List<ProviderAbilityStateDto> abilities;
+
   const ProviderInstanceDto({
     required this.id,
     required this.templateId,
@@ -44,7 +48,20 @@ class ProviderInstanceDto {
     this.credential,
     this.discoveryError,
     this.modelCache,
+    this.abilities = const [],
   });
+
+  /// Whether the answering Agent carries ability data; a newer Client disables
+  /// ability writes it cannot make against an older Agent.
+  bool get supportsAbilities => abilities.isNotEmpty;
+
+  /// Chat is enabled unless the Agent reports a chat opt-out.
+  bool get chatEnabled {
+    for (final ability in abilities) {
+      if (ability.ability == 'chat') return ability.enabled;
+    }
+    return true;
+  }
 
   factory ProviderInstanceDto.fromJson(Map<String, dynamic> json) {
     return ProviderInstanceDto(
@@ -66,6 +83,10 @@ class ProviderInstanceDto {
           : null,
       discoveryError: ProviderDiscoveryErrorDto.fromJson(json['discovery_error']),
       modelCache: ProviderModelCacheDto.fromJson(json['model_cache']),
+      abilities: parseProviderAbilities(
+        json['abilities'],
+        ProviderAbilityStateDto.fromJson,
+      ),
     );
   }
 
@@ -86,5 +107,7 @@ class ProviderInstanceDto {
     if (credential != null) 'credential': credential!.toJson(),
     if (discoveryError != null) 'discovery_error': discoveryError!.toJson(),
     if (modelCache != null) 'model_cache': modelCache!.toJson(),
+    if (abilities.isNotEmpty)
+      'abilities': abilities.map((e) => e.toJson()).toList(),
   };
 }
