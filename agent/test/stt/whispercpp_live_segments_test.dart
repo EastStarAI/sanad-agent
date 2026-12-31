@@ -433,6 +433,23 @@ void main() {
       final done = session.events.whereType<SttDoneEvent>().single;
       expect(done.droppedChunks, 0);
       expect(session.events.whereType<SttErrorEvent>(), isEmpty);
+      await session.dispose();
+
+      // Replay the original cut repro too. Whisper can collapse the repeated
+      // prefix and append an attribution; neither belongs to the boundary oracle.
+      final originalRepro = Uint8List.sublistView(
+        Uint8List.fromList([
+          for (var i = 0; i < 4; i++) ...fixture,
+          ...unique,
+        ]),
+        0,
+        totalBytes,
+      );
+      final replay = _canonicalWords(
+        await _takeText(model: model, vad: vad, audio: originalRepro),
+      ).join(' ');
+      expect(distinctPhrase.allMatches(replay), hasLength(1));
+      expect('الطيور المهاجرة'.allMatches(replay), hasLength(1));
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );
