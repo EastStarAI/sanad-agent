@@ -20,11 +20,15 @@ class UserSecretVault {
 
   /// Why [name] cannot name a user secret: `invalid_name` when it is not a
   /// portable environment name, `reserved_name` when it would replace a
-  /// protected operator variable or reintroduce a Sanad credential. `null`
-  /// when it is acceptable.
+  /// protected operator variable. `null` when it is acceptable.
+  ///
+  /// A provider or config credential name (for example `GROQ_API_KEY`) is
+  /// acceptable: the value still comes only from this `custom:` namespace,
+  /// never from Sanad's own environment, and Sanad credentials are removed
+  /// from every inherited child environment before injection.
   static String? nameRejection(String name) {
     if (!_namePattern.hasMatch(name)) return 'invalid_name';
-    if (ChildProcessSecurityContract.isDangerousRequestOverride(name)) {
+    if (ChildProcessSecurityContract.isProtectedOperatorKey(name)) {
       return 'reserved_name';
     }
     return null;

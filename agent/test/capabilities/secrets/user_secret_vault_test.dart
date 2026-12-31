@@ -83,10 +83,21 @@ void main() {
   );
 
   test(
-    'names must be environment names that are not protected or Sanad credentials',
+    'names must be environment names that are not protected operator keys',
     () {
       expect(UserSecretVault.nameRejection('DEMO_TOKEN'), isNull);
       expect(UserSecretVault.nameRejection('_private1'), isNull);
+      // A provider or config credential name is a valid user-secret name:
+      // the stored `custom:` value, never Sanad's own environment, is used.
+      for (final name in [
+        'GROQ_API_KEY',
+        'groq_api_key',
+        'OPENAI_API_KEY',
+        'LLM_API_KEY',
+        'SERPER_API_KEY',
+      ]) {
+        expect(UserSecretVault.nameRejection(name), isNull, reason: name);
+      }
       for (final name in ['', '1ABC', 'A-B', 'A B', 'a:b', 'X' * 65]) {
         expect(
           UserSecretVault.nameRejection(name),
@@ -100,8 +111,10 @@ void main() {
         'LD_PRELOAD',
         'DYLD_X',
         'SANAD_HOME',
-        'OPENAI_API_KEY',
-        'LLM_API_KEY',
+        'SANAD_X',
+        'sanad_x',
+        'GIT_SSH_COMMAND',
+        'GIT_CONFIG_KEY_0',
       ]) {
         expect(
           UserSecretVault.nameRejection(name),

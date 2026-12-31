@@ -158,7 +158,7 @@ User secrets are credentials the user enters for the Agent to use in commands (f
 
 ### Names
 
-A name matches `^[A-Za-z_][A-Za-z0-9_]{0,63}$` and must not be a protected operator variable or a Sanad credential (`ChildProcessSecurityContract.isDangerousRequestOverride`), so `PATH`, `LD_*`, `SANAD_*` or `OPENAI_API_KEY` can never be stored or injected.
+A name matches `^[A-Za-z_][A-Za-z0-9_]{0,63}$` and must not be a protected operator variable (`ChildProcessSecurityContract.isProtectedOperatorKey`), so `PATH`, `LD_*`, `SANAD_*` or `GIT_SSH_COMMAND` can never be stored or injected. A provider or config credential name (`GROQ_API_KEY`, `OPENAI_API_KEY`, `LLM_API_KEY`, …) is accepted everywhere a user secret is named — save, acquire, use in `shell_execute`, delete, and the protocol commands — because the value comes only from the vault's `custom:` namespace: Sanad's own credentials are removed from the inherited child environment first, a name absent from the vault stays `secret_not_found` before the command runs, and a model request override of the same name is still rejected as a dangerous override. A stored value therefore wins over an inherited namesake, and no command without the secret in its `secrets` list ever sees one.
 
 ### Injection into a command
 

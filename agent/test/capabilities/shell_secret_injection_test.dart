@@ -24,6 +24,7 @@ import '../support/memory_workspace_policy_store.dart';
 void main() {
   const requestedValue = 'dummy-requested-value-84';
   const unrequestedValue = 'dummy-unrequested-value-84';
+  const groqValue = 'dummy-groq-word-value';
 
   late Directory root;
   late Directory workspace;
@@ -43,6 +44,7 @@ void main() {
     await vaults.put(vaults.custom, {
       'DEMO_REQUESTED': requestedValue,
       'DEMO_UNREQUESTED': unrequestedValue,
+      'GROQ_API_KEY': groqValue,
     });
   });
 
@@ -144,10 +146,50 @@ void main() {
     expect(marker.existsSync(), isFalse);
   });
 
+  test(
+    'a stored provider-named secret reaches the child and its echo is redacted',
+    () async {
+      final envFile = File('${workspace.path}/env.txt');
+      final result = await shell().executeResult({
+        'command': r'env > env.txt; echo "key=$GROQ_API_KEY"',
+        'description': 'use groq key',
+        'secrets': ['GROQ_API_KEY'],
+      }, context: ownerContext());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      final env = envFile.readAsStringSync();
+      expect(env, contains('GROQ_API_KEY=$groqValue'));
+      expect(result.displayText, isNot(contains(groqValue)));
+      expect(decode(result)['output'], contains('key=[REDACTED:GROQ_API_KEY]'));
+    },
+    skip: Platform.isWindows ? 'uses the POSIX env command' : false,
+  );
+
+  test(
+    'a provider-named secret absent from the vault is not found, even when '
+    'Sanad inherited the name: the command never runs and nothing leaks',
+    () async {
+      // OPENAI_API_KEY is a Sanad credential name and may sit in this
+      // process's inherited environment, but it is not stored here; only a
+      // stored `custom:` value may ever be injected.
+      final marker = File('${workspace.path}/ran.txt');
+      final result = await shell().executeResult({
+        'command': 'echo ran > ran.txt',
+        'description': 'marker',
+        'secrets': ['OPENAI_API_KEY'],
+      }, context: ownerContext());
+
+      expect(result.isError, isTrue);
+      expect(result.errorCode, ToolResultErrorCode.notFound);
+      expect(result.displayText, contains('OPENAI_API_KEY'));
+      expect(marker.existsSync(), isFalse);
+    },
+  );
+
   test('a reserved or malformed secret name is rejected', () async {
     for (final secrets in [
       ['PATH'],
-      ['OPENAI_API_KEY'],
+      ['SANAD_X'],
       ['not-a-name'],
       'DEMO_REQUESTED',
       [42],

@@ -21,7 +21,7 @@ enum SecretsErrorCode {
   /// The name is not an environment-variable name (`invalid_secret_name`).
   invalidSecretName,
 
-  /// The name is a protected or Sanad-owned variable (`reserved_secret_name`).
+  /// The name is a protected operator variable (`reserved_secret_name`).
   reservedSecretName,
 
   /// Empty value, a value over the length bound, or a redaction sentinel
@@ -209,8 +209,9 @@ class SecretsClient {
   /// The name grammar the Agent enforces (`UserSecretVault.nameRejection`).
   ///
   /// Only the shape lives here. The reserved-name list (protected operator
-  /// variables and Sanad-owned variables) stays Agent-owned: duplicating it
-  /// would drift, so a reserved name is reported by the Agent as
+  /// variables only; a provider credential name is accepted) stays
+  /// Agent-owned: duplicating it would drift, so a reserved name is reported
+  /// by the Agent as
   /// [SecretsErrorCode.reservedSecretName].
   static final RegExp namePattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
 

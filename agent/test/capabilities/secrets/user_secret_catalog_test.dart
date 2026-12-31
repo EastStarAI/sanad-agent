@@ -202,7 +202,7 @@ void main() {
         'A-B': UserSecretFailureCode.invalidSecretName,
         '': UserSecretFailureCode.invalidSecretName,
         'PATH': UserSecretFailureCode.reservedSecretName,
-        'OPENAI_API_KEY': UserSecretFailureCode.reservedSecretName,
+        'SANAD_X': UserSecretFailureCode.reservedSecretName,
       }.entries) {
         final outcome = await catalog.set(name: entry.key, value: canary);
         expect(outcome.isSuccess, isFalse, reason: entry.key);
