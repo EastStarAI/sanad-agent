@@ -3918,7 +3918,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Future<void> reportConversationOpened(String sessionId) async {}
 
   @override
-  void reportNotificationDeviceUsed() {}
+  void reportNotificationDeviceUsed({bool announceOnly = false}) {}
 
   @override
   void reportNotificationVisibilityAnswer({

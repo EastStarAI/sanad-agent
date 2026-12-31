@@ -181,7 +181,10 @@ class NotificationPolicyReporter {
     _pendingSeen.clear();
   }
 
-  Future<void> reportDeviceUsed({String? deviceId}) async {
+  Future<void> reportDeviceUsed({
+    String? deviceId,
+    bool announceOnly = false,
+  }) async {
     if (!_isMounted()) return;
     final agent = deviceId != null && deviceId.isNotEmpty
         ? _agentById(deviceId)
@@ -191,7 +194,10 @@ class NotificationPolicyReporter {
     if (!_isMounted()) return;
     if (!_coordinator.isTransportReadyForAgent(agent)) return;
     try {
-      await _conversations.reportNotificationDeviceUsed(agent);
+      await _conversations.reportNotificationDeviceUsed(
+        agent,
+        announceOnly: announceOnly,
+      );
     } catch (error) {
       _logger.fine('could not report notification device used: $error');
     }

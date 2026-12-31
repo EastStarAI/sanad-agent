@@ -646,8 +646,8 @@ class SocketConversationClient
   }
 
   @override
-  void reportNotificationDeviceUsed() {
-    _notificationReports?.reportDeviceUsed();
+  void reportNotificationDeviceUsed({bool announceOnly = false}) {
+    _notificationReports?.reportDeviceUsed(announceOnly: announceOnly);
   }
 
   @override

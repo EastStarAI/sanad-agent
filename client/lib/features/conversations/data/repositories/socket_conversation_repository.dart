@@ -723,8 +723,11 @@ class SocketConversationRepository
   }
 
   @override
-  Future<void> reportNotificationDeviceUsed(DeviceConfig agent) async {
-    _clientFor(agent).reportNotificationDeviceUsed();
+  Future<void> reportNotificationDeviceUsed(
+    DeviceConfig agent, {
+    bool announceOnly = false,
+  }) async {
+    _clientFor(agent).reportNotificationDeviceUsed(announceOnly: announceOnly);
   }
 
   @override

@@ -53,9 +53,10 @@ This contract applies to `client/lib/features/notifications/`.
   notification tap) always reports device used to the selected Agent that owns
   the action, not the previous viewport's Agent; passive interaction stays
   throttled but reports again after another device's coarse `last_used`
-  handoff. A capable Client sends that same `notification.device_used` report
-  once per connection when a transport becomes ready, so a restarted Agent
-  learns a connected watcher before any item report. `NotificationPolicyReporter`
+  handoff. A capable Client sends `notification.device_used` with
+  `announce_only: true` once per connection when a transport becomes ready, so
+  a restarted Agent learns a connected watcher without treating the connection
+  as use or publishing last-used. `NotificationPolicyReporter`
   reports only `seen: true` / `seen: false` changes and last-used device to the
   owning Agent, only after it advertises `notification_policy_v1`, never raw
   pointer/scroll/key activity; an unsent `seen: true` is retried once when

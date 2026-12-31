@@ -697,7 +697,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
           // Every connect re-delivers parked state; the quiet window keeps that
           // replay from becoming a new OS interruption.
           _service?.onTransportConnected();
-          unawaited(_policyReporter.reportDeviceUsed());
+          unawaited(_policyReporter.reportDeviceUsed(announceOnly: true));
         }),
       );
     }

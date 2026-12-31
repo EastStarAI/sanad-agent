@@ -339,6 +339,11 @@ void main() {
     testWidgets('watching a reply reports it seen and suppresses the banner', (tester) async {
       await showConversation(tester);
       expect(conversations.reportedDeviceUsedAgentIds, ['agent-1']);
+      expect(
+        conversations.reportedDeviceUsedAnnounceOnly,
+        [false],
+        reason: 'an explicit open is real use, not an announcement',
+      );
 
       local.debugEmitEvent(
         _dispatch(eventId: 'result-1', kind: 'completed', step: 'origin'),
@@ -457,6 +462,7 @@ void main() {
       cloud.setLifecycleState(SocketLifecycleState.ready);
       await tester.pumpAndSettle();
       expect(conversations.reportedDeviceUsedAgentIds, [active.id]);
+      expect(conversations.reportedDeviceUsedAnnounceOnly, [true]);
 
       cloud.setLifecycleState(SocketLifecycleState.ready);
       await tester.pumpAndSettle();
@@ -464,6 +470,11 @@ void main() {
         conversations.reportedDeviceUsedAgentIds,
         [active.id],
         reason: 'one announcement per connection',
+      );
+      expect(
+        conversations.reportedDeviceUsedAnnounceOnly,
+        [true],
+        reason: 'the repeated ready event is not a second announcement',
       );
     });
 

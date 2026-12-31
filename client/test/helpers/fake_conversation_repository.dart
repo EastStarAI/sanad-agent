@@ -100,6 +100,7 @@ class FakeConversationRepository
   final List<String> openedHistorySessionIds = [];
   final List<String> reportedOpenedSessionIds = [];
   final List<String> reportedDeviceUsedAgentIds = [];
+  final List<bool> reportedDeviceUsedAnnounceOnly = [];
   final List<({
     String agentId,
     String sessionId,
@@ -1069,8 +1070,12 @@ class FakeConversationRepository
   }
 
   @override
-  Future<void> reportNotificationDeviceUsed(DeviceConfig agent) async {
+  Future<void> reportNotificationDeviceUsed(
+    DeviceConfig agent, {
+    bool announceOnly = false,
+  }) async {
     reportedDeviceUsedAgentIds.add(agent.id);
+    reportedDeviceUsedAnnounceOnly.add(announceOnly);
   }
 
   @override

@@ -222,12 +222,15 @@ class NotificationDispatcher {
   }
 
   /// Records that [clientInstanceId] used Sanad (sent, opened, or returned
-  /// after being away). Returns false when the identity is malformed.
-  bool onDeviceUsed(String? clientInstanceId) {
+  /// after being away). An [announceOnly] report from a reconnecting Client
+  /// only refreshes its policy capability profile and is not use. Returns
+  /// false when the identity is malformed.
+  bool onDeviceUsed(String? clientInstanceId, {bool announceOnly = false}) {
     final normalized = clientInstanceId?.trim().toLowerCase() ?? '';
     if (!isValidClientInstanceId(normalized)) return false;
-    _lastUsedDeviceId = normalized;
     _profiles.markNotificationPolicyCapable(normalized);
+    if (announceOnly) return true;
+    _lastUsedDeviceId = normalized;
     _publish(
       NotificationInstructionMessage(
         eventType: CanonicalEventTypes.notificationLastUsed,

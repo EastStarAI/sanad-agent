@@ -691,10 +691,61 @@ void main() {
       expect(handoff.single.payload['client_instance_id'], _desktop);
     });
 
+    test('an announce-only reconnect keeps the desktop as the first device', () {
+      final h = _Harness();
+      final bridge = PlatformRuntimeBridge(notifications: h.dispatcher);
+      expect(
+        bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.notificationDeviceUsed,
+            payload: const {'client_instance_id': _desktop},
+          ),
+        ),
+        isTrue,
+      );
+      expect(h.dispatcher.lastUsedDeviceId, _desktop);
+      final handoffsAfterUse = h.instructions
+          .where(
+            (item) => item.eventType == CanonicalEventTypes.notificationLastUsed,
+          )
+          .length;
+
+      expect(
+        bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.notificationDeviceUsed,
+            payload: const {
+              'client_instance_id': _phone,
+              'announce_only': true,
+            },
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(h.dispatcher.lastUsedDeviceId, _desktop);
+      expect(
+        h.instructions
+            .where(
+              (item) =>
+                  item.eventType == CanonicalEventTypes.notificationLastUsed,
+            )
+            .length,
+        handoffsAfterUse,
+        reason: 'a connection announcement is not use',
+      );
+      h.dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+      expect(h.dispatches, hasLength(1));
+      expect(
+        (h.notificationOf(h.dispatches.single)['target'] as Map)['client_instance_id'],
+        _desktop,
+      );
+    });
+
     test('translator admits all additive report commands', () {
       final used = CanonicalCommandTranslator.translate({
         'command': CanonicalEventTypes.notificationDeviceUsed,
-        'payload': const <String, dynamic>{},
+        'payload': const <String, dynamic>{'announce_only': true},
       });
       final seen = CanonicalCommandTranslator.translate({
         'command': CanonicalEventTypes.notificationItemSeen,
@@ -716,6 +767,7 @@ void main() {
         },
       });
       expect(used?.type, CanonicalEventTypes.notificationDeviceUsed);
+      expect(used?.payload['announce_only'], isTrue);
       expect(seen?.type, CanonicalEventTypes.notificationItemSeen);
       expect(seen?.sessionId, 'session-1');
       expect(answer?.type, CanonicalEventTypes.notificationVisibilityAnswer);

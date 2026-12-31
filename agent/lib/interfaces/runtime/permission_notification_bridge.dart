@@ -69,7 +69,10 @@ class PermissionNotificationBridge {
     final clientInstanceId = event.payload['client_instance_id']?.toString();
     switch (event.type) {
       case CanonicalEventTypes.notificationDeviceUsed:
-        notifications?.onDeviceUsed(clientInstanceId);
+        notifications?.onDeviceUsed(
+          clientInstanceId,
+          announceOnly: event.payload['announce_only'] == true,
+        );
         return true;
       case CanonicalEventTypes.notificationItemSeen:
         final sessionId =

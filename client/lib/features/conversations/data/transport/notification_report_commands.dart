@@ -11,11 +11,15 @@ class NotificationReportCommands {
   final ConversationCommandGateway _gateway;
 
   /// Reports that this Client is the device on which the user last used Sanad.
-  void reportDeviceUsed() {
+  /// An [announceOnly] reconnect report carries the capability without
+  /// claiming that the connection itself was use.
+  void reportDeviceUsed({bool announceOnly = false}) {
     if (!_gateway.isConnected) return;
     _gateway.sendCommand(
       command: NotificationReportCommandsWire.deviceUsed,
-      payload: const <String, dynamic>{},
+      payload: <String, dynamic>{
+        if (announceOnly) 'announce_only': true,
+      },
     );
   }
 

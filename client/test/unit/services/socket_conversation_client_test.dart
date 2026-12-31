@@ -970,6 +970,19 @@ void main() {
     );
   });
 
+  test('a connection announcement marks the device-used report announce only', () async {
+    client.reportNotificationDeviceUsed(announceOnly: true);
+    await Future<void>.delayed(Duration.zero);
+    final announced = commandsNamed('notification.device_used').single;
+    expect((announced['payload'] as Map)['announce_only'], isTrue);
+
+    socket.clearCaptured();
+    client.reportNotificationDeviceUsed();
+    await Future<void>.delayed(Duration.zero);
+    final used = commandsNamed('notification.device_used').single;
+    expect((used['payload'] as Map)['announce_only'], isNull);
+  });
+
   test('a cold capability cache treats an unknown Agent as modern and omits the legacy marker', () async {
     socket.autoCapabilitiesPayload = null;
     final coldClient = SocketConversationClient(

@@ -324,7 +324,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   }
 
   @override
-  void reportNotificationDeviceUsed() {}
+  void reportNotificationDeviceUsed({bool announceOnly = false}) {}
 
   @override
   void reportNotificationVisibilityAnswer({

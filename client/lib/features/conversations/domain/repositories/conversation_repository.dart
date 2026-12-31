@@ -375,8 +375,12 @@ abstract class ConversationRepository {
     String sessionId,
   ) async {}
 
-  /// Additive notification policy report: the user used Sanad on this Client.
-  Future<void> reportNotificationDeviceUsed(DeviceConfig agent) async {}
+  /// Additive notification policy report: the user used Sanad on this Client,
+  /// or [announceOnly] refreshes the policy capability without claiming use.
+  Future<void> reportNotificationDeviceUsed(
+    DeviceConfig agent, {
+    bool announceOnly = false,
+  }) async {}
 
   /// Additive notification policy report: one item became seen or left.
   Future<void> reportNotificationVisibilityAnswer(

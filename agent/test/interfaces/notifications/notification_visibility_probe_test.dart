@@ -6,6 +6,7 @@ import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_policy_constants.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:test/test.dart';
 
 const _desktop = '11111111-1111-4111-8111-111111111111';
@@ -53,8 +54,12 @@ class _Harness {
   _Harness({
     bool titlePending = false,
     bool policyPeers = true,
+    Set<String>? attached,
+    bool registerProfiles = true,
   }) {
-    presence = _Presence(policyPeers ? {_desktop, _phone} : {_desktop});
+    presence = _Presence(
+      attached ?? (policyPeers ? {_desktop, _phone} : {_desktop}),
+    );
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: presence,
@@ -64,15 +69,17 @@ class _Harness {
       timerFactory: timers.create,
       now: () => DateTime.utc(2026, 12, 30, 10),
     );
-    profiles.register(
-      clientInstanceId: _desktop,
-      capabilities: policyPeers ? const ['notification_policy_v1'] : const [],
-    );
-    if (policyPeers) {
+    if (registerProfiles) {
       profiles.register(
-        clientInstanceId: _phone,
-        capabilities: const ['notification_policy_v1'],
+        clientInstanceId: _desktop,
+        capabilities: policyPeers ? const ['notification_policy_v1'] : const [],
       );
+      if (policyPeers) {
+        profiles.register(
+          clientInstanceId: _phone,
+          capabilities: const ['notification_policy_v1'],
+        );
+      }
     }
   }
 
@@ -236,6 +243,41 @@ void main() {
         seen: false,
       );
       expect(h.dispatches, hasLength(1));
+    });
+
+    test('an announced phone after an Agent restart is asked before the alert', () {
+      final h = _Harness(
+        attached: {_phone},
+        registerProfiles: false,
+      );
+      final bridge = PlatformRuntimeBridge(notifications: h.dispatcher);
+
+      expect(
+        bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.notificationDeviceUsed,
+            payload: const {
+              'client_instance_id': _phone,
+              'announce_only': true,
+            },
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(h.profiles.supportsNotificationPolicy(_phone), isTrue);
+      expect(h.ofType(CanonicalEventTypes.notificationLastUsed), isEmpty);
+      expect(h.dispatcher.lastUsedDeviceId, isNull);
+
+      h.dispatcher.onResultCreated(result: _result(), origin: _origin);
+      expect(h.checks, hasLength(1));
+      final queryId = h.checks.single.payload['query_id']!.toString();
+      h.dispatcher.onVisibilityAnswer(
+        queryId: queryId,
+        clientInstanceId: _phone,
+        seen: true,
+      );
+      expect(h.dispatches, isEmpty);
     });
 
     test('the wait ends at one second and dispatches when nobody answers', () {

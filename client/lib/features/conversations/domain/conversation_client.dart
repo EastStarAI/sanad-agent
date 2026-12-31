@@ -229,7 +229,7 @@ abstract class ConversationClient {
   /// result: the smallest history request, carrying only the open marker.
   Future<void> reportConversationOpened(String sessionId) async {}
 
-  void reportNotificationDeviceUsed() {}
+  void reportNotificationDeviceUsed({bool announceOnly = false}) {}
 
   void reportNotificationItemSeen({
     required String sessionId,
