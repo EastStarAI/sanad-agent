@@ -4,24 +4,134 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
-/// Approved palette of the Change sheets and the Sanad models page.
-abstract final class ModelsChangeColors {
-  static const Color surface = Color(0xFF1F1F1F);
-  static const Color box = Color(0xFF2A2A2A);
-  static const Color border = Color(0xFF3B3B3B);
-  static const Color rowDivider = Color(0x663B3B3B);
-  static const Color rowSelected = Color(0x1C60A5FA);
-  static const Color primary = Color(0xFF60A5FA);
-  static const Color muted = Color(0xFFA9A9A9);
-  static const Color text = Color(0xFFF4F4F4);
-  static const Color field = Color(0xFF2B2B2B);
-  static const Color placeholder = Color(0xFF8D8D8D);
-  static const Color buttonBorder = Color(0xFF4A4A4A);
-  static const Color error = Color(0xFFFB7185);
-  static const Color insideBackground = Color(0xFF0F3D2E);
-  static const Color insideForeground = Color(0xFF5FD3A4);
-  static const Color localBackground = Color(0xFF4A3410);
-  static const Color localForeground = Color(0xFFF0B95A);
+/// Palette of the Change sheets and the Sanad models page.
+///
+/// [dark] is the approved design palette, kept verbatim for every dark
+/// theme. [of] derives the light variant from the local colour scheme
+/// roles, so the surfaces follow the selected theme instead of staying
+/// dark under a light theme; only the place chips keep design-specific
+/// colours, with light equivalents defined alongside.
+class ModelsChangeColors {
+  const ModelsChangeColors({
+    required this.surface,
+    required this.box,
+    required this.border,
+    required this.rowDivider,
+    required this.rowSelected,
+    required this.primary,
+    required this.muted,
+    required this.text,
+    required this.field,
+    required this.placeholder,
+    required this.buttonBorder,
+    required this.error,
+    required this.insideBackground,
+    required this.insideForeground,
+    required this.localBackground,
+    required this.localForeground,
+    required this.grab,
+    required this.barrier,
+    required this.emphasizedBackground,
+    required this.emphasizedForeground,
+    required this.buttonIcon,
+    required this.errorBackground,
+    required this.neutralBackground,
+    required this.neutralForeground,
+    required this.fieldBorder,
+    required this.progressTrack,
+  });
+
+  final Color surface;
+  final Color box;
+  final Color border;
+  final Color rowDivider;
+  final Color rowSelected;
+  final Color primary;
+  final Color muted;
+  final Color text;
+  final Color field;
+  final Color placeholder;
+  final Color buttonBorder;
+  final Color error;
+  final Color insideBackground;
+  final Color insideForeground;
+  final Color localBackground;
+  final Color localForeground;
+  final Color grab;
+  final Color barrier;
+  final Color emphasizedBackground;
+  final Color emphasizedForeground;
+  final Color buttonIcon;
+  final Color errorBackground;
+  final Color neutralBackground;
+  final Color neutralForeground;
+  final Color fieldBorder;
+  final Color progressTrack;
+
+  /// The approved dark palette.
+  static const ModelsChangeColors dark = ModelsChangeColors(
+    surface: Color(0xFF1F1F1F),
+    box: Color(0xFF2A2A2A),
+    border: Color(0xFF3B3B3B),
+    rowDivider: Color(0x663B3B3B),
+    rowSelected: Color(0x1C60A5FA),
+    primary: Color(0xFF60A5FA),
+    muted: Color(0xFFA9A9A9),
+    text: Color(0xFFF4F4F4),
+    field: Color(0xFF2B2B2B),
+    placeholder: Color(0xFF8D8D8D),
+    buttonBorder: Color(0xFF4A4A4A),
+    error: Color(0xFFFB7185),
+    insideBackground: Color(0xFF0F3D2E),
+    insideForeground: Color(0xFF5FD3A4),
+    localBackground: Color(0xFF4A3410),
+    localForeground: Color(0xFFF0B95A),
+    grab: Color(0xFF5A5A5A),
+    barrier: Color(0xAA000000),
+    emphasizedBackground: Color(0xFF3B82F6),
+    emphasizedForeground: Color(0xFFF4F4F4),
+    buttonIcon: Color(0xFFCFCFCF),
+    errorBackground: Color(0x33FB7185),
+    neutralBackground: Color(0xFF3A3A3A),
+    neutralForeground: Color(0xFFCFCFCF),
+    fieldBorder: Color(0x883B3B3B),
+    progressTrack: Color(0xFF3D3D3D),
+  );
+
+  /// The palette for [context]'s theme: the approved palette in dark
+  /// themes, colour-scheme roles in light themes.
+  factory ModelsChangeColors.of(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (scheme.brightness == Brightness.dark) return dark;
+    return ModelsChangeColors(
+      surface: scheme.surface,
+      box: scheme.surfaceContainerLowest,
+      border: scheme.outlineVariant,
+      rowDivider: scheme.outlineVariant.withValues(alpha: 0.66),
+      rowSelected: scheme.primary.withValues(alpha: 0.11),
+      primary: scheme.primary,
+      muted: scheme.onSurfaceVariant,
+      text: scheme.onSurface,
+      field: scheme.surfaceContainerLow,
+      placeholder: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+      buttonBorder: scheme.outline,
+      error: scheme.error,
+      insideBackground: const Color(0xFFD1FAE5),
+      insideForeground: const Color(0xFF065F46),
+      localBackground: const Color(0xFFFEF3C7),
+      localForeground: const Color(0xFF92400E),
+      grab: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+      barrier: scheme.scrim.withValues(alpha: 0.5),
+      emphasizedBackground: scheme.primary,
+      emphasizedForeground: scheme.onPrimary,
+      buttonIcon: scheme.onSurfaceVariant,
+      errorBackground: scheme.error.withValues(alpha: 0.12),
+      neutralBackground: scheme.surfaceContainerHigh,
+      neutralForeground: scheme.onSurfaceVariant,
+      fieldBorder: scheme.outlineVariant.withValues(alpha: 0.8),
+      progressTrack: scheme.surfaceContainerHigh,
+    );
+  }
 }
 
 /// Width below which the phone presentation (bottom sheet / full page) applies.
@@ -50,10 +160,8 @@ class ModelsChangeKeys {
 
   static Key sheet(String kind) => Key('models_change_sheet_$kind');
   static Key group(String providerId) => Key('models_change_group_$providerId');
-  static Key option(String providerId, String model) =>
-      Key('models_change_option_${providerId}_$model');
-  static Key transcriptionOption(String id) =>
-      Key('models_change_transcription_$id');
+  static Key option(String providerId, String model) => Key('models_change_option_${providerId}_$model');
+  static Key transcriptionOption(String id) => Key('models_change_transcription_$id');
   static Key sanadDelete(String id) => Key('models_sanad_delete_$id');
   static Key sanadUsed(String id) => Key('models_sanad_used_$id');
   static Key sanadRow(String id) => Key('models_sanad_row_$id');
@@ -66,15 +174,15 @@ Future<T?> showModelsChangeSurface<T>(
   required String kind,
   required Widget Function(BuildContext context, bool isSheet) builder,
 }) {
-  final compact =
-      MediaQuery.sizeOf(context).width < kModelsChangePhoneBreakpoint;
+  final colors = ModelsChangeColors.of(context);
+  final compact = MediaQuery.sizeOf(context).width < kModelsChangePhoneBreakpoint;
   if (compact) {
     return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       elevation: 0,
-      barrierColor: const Color(0xAA000000),
+      barrierColor: colors.barrier,
       builder: (sheetContext) {
         return Padding(
           padding: EdgeInsets.only(
@@ -85,11 +193,11 @@ Future<T?> showModelsChangeSurface<T>(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
             ),
-            decoration: const BoxDecoration(
-              color: ModelsChangeColors.surface,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
               border: Border(
-                top: BorderSide(color: ModelsChangeColors.border),
+                top: BorderSide(color: colors.border),
               ),
             ),
             child: SafeArea(top: false, child: builder(sheetContext, true)),
@@ -100,7 +208,7 @@ Future<T?> showModelsChangeSurface<T>(
   }
   return showDialog<T>(
     context: context,
-    barrierColor: const Color(0xAA000000),
+    barrierColor: colors.barrier,
     builder: (dialogContext) => Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -112,9 +220,9 @@ Future<T?> showModelsChangeSurface<T>(
           maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
         ),
         decoration: BoxDecoration(
-          color: ModelsChangeColors.surface,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: ModelsChangeColors.border),
+          border: Border.all(color: colors.border),
         ),
         child: builder(dialogContext, false),
       ),
@@ -141,6 +249,7 @@ class ModelsChangeLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final colors = ModelsChangeColors.of(context);
     final horizontal = isSheet ? 16.0 : 18.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -154,7 +263,7 @@ class ModelsChangeLayout extends StatelessWidget {
                 width: 38,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF5A5A5A),
+                  color: colors.grab,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -174,8 +283,8 @@ class ModelsChangeLayout extends StatelessWidget {
                   Expanded(
                     child: Text(
                       title,
-                      style: const TextStyle(
-                        color: ModelsChangeColors.text,
+                      style: TextStyle(
+                        color: colors.text,
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
                         height: 1.6,
@@ -191,10 +300,10 @@ class ModelsChangeLayout extends StatelessWidget {
                       height: 28,
                     ),
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(
+                    icon: Icon(
                       Symbols.close,
                       size: 22,
-                      color: ModelsChangeColors.muted,
+                      color: colors.muted,
                     ),
                   ),
                 ],
@@ -233,12 +342,13 @@ class ModelsChangeSearchField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     return Container(
       height: 42,
       decoration: BoxDecoration(
-        color: ModelsChangeColors.field,
+        color: colors.field,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0x883B3B3B)),
+        border: Border.all(color: colors.fieldBorder),
       ),
       alignment: AlignmentDirectional.centerStart,
       child: TextField(
@@ -246,10 +356,9 @@ class ModelsChangeSearchField extends StatelessWidget {
         controller: controller,
         onChanged: onChanged,
         textAlignVertical: TextAlignVertical.center,
-        cursorOpacityAnimates:
-            ActivityAnimationPolicy.allowCaretOpacityAnimation,
+        cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
         style: DefaultTextStyle.of(context).style.copyWith(
-          color: ModelsChangeColors.text,
+          color: colors.text,
           fontSize: 14,
           height: 1.4,
         ),
@@ -257,14 +366,14 @@ class ModelsChangeSearchField extends StatelessWidget {
           isDense: true,
           border: InputBorder.none,
           hintText: hint,
-          hintStyle: const TextStyle(
-            color: ModelsChangeColors.placeholder,
+          hintStyle: TextStyle(
+            color: colors.placeholder,
             fontSize: 14,
           ),
-          prefixIcon: const Icon(
+          prefixIcon: Icon(
             Symbols.search,
             size: 19,
-            color: ModelsChangeColors.muted,
+            color: colors.muted,
           ),
           prefixIconConstraints: const BoxConstraints(
             minWidth: 38,
@@ -308,18 +417,19 @@ class ModelsChangeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     final (Color background, Color foreground) = switch (kind) {
       ModelsChangeChipKind.insideSanad => (
-        ModelsChangeColors.insideBackground,
-        ModelsChangeColors.insideForeground,
+        colors.insideBackground,
+        colors.insideForeground,
       ),
       ModelsChangeChipKind.local => (
-        ModelsChangeColors.localBackground,
-        ModelsChangeColors.localForeground,
+        colors.localBackground,
+        colors.localForeground,
       ),
       ModelsChangeChipKind.neutral => (
-        const Color(0xFF3A3A3A),
-        const Color(0xFFCFCFCF),
+        colors.neutralBackground,
+        colors.neutralForeground,
       ),
     };
     return Container(
@@ -371,14 +481,15 @@ class ModelsChangeBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     final items = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
         items.add(
-          const Divider(
+          Divider(
             height: 1,
             thickness: 1,
-            color: ModelsChangeColors.rowDivider,
+            color: colors.rowDivider,
           ),
         );
       }
@@ -386,9 +497,9 @@ class ModelsChangeBox extends StatelessWidget {
     }
     return Container(
       decoration: BoxDecoration(
-        color: ModelsChangeColors.box,
+        color: colors.box,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x883B3B3B)),
+        border: Border.all(color: colors.fieldBorder),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -419,6 +530,7 @@ class ModelsChangeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       child: ConstrainedBox(
@@ -433,8 +545,8 @@ class ModelsChangeRow extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
-                      color: ModelsChangeColors.text,
+                    style: TextStyle(
+                      color: colors.text,
                       fontSize: 14.5,
                       fontWeight: FontWeight.w500,
                       height: 1.5,
@@ -443,8 +555,8 @@ class ModelsChangeRow extends StatelessWidget {
                   if (subtitle != null)
                     Text(
                       subtitle!,
-                      style: const TextStyle(
-                        color: ModelsChangeColors.muted,
+                      style: TextStyle(
+                        color: colors.muted,
                         fontSize: 12,
                         height: 1.5,
                       ),
@@ -461,10 +573,8 @@ class ModelsChangeRow extends StatelessWidget {
       ),
     );
     return Material(
-      color: selected ? ModelsChangeColors.rowSelected : Colors.transparent,
-      child: onTap == null
-          ? content
-          : InkWell(onTap: onTap, child: content),
+      color: selected ? colors.rowSelected : Colors.transparent,
+      child: onTap == null ? content : InkWell(onTap: onTap, child: content),
     );
   }
 }
@@ -473,10 +583,10 @@ class ModelsChangeCheckMark extends StatelessWidget {
   const ModelsChangeCheckMark({super.key});
 
   @override
-  Widget build(BuildContext context) => const Icon(
+  Widget build(BuildContext context) => Icon(
     Symbols.check_circle,
     size: 22,
-    color: ModelsChangeColors.primary,
+    color: ModelsChangeColors.of(context).primary,
   );
 }
 
@@ -496,6 +606,7 @@ class ModelsChangeActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     final baseStyle = DefaultTextStyle.of(context).style.merge(
       const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
     );
@@ -508,13 +619,15 @@ class ModelsChangeActionButton extends StatelessWidget {
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       textStyle: WidgetStatePropertyAll(baseStyle),
-      side: const WidgetStatePropertyAll(
-        BorderSide(color: ModelsChangeColors.buttonBorder),
+      side: WidgetStatePropertyAll(
+        BorderSide(color: colors.buttonBorder),
       ),
       backgroundColor: emphasized
-          ? const WidgetStatePropertyAll(Color(0xFF3B82F6))
+          ? WidgetStatePropertyAll(colors.emphasizedBackground)
           : const WidgetStatePropertyAll(Colors.transparent),
-      foregroundColor: const WidgetStatePropertyAll(ModelsChangeColors.text),
+      foregroundColor: WidgetStatePropertyAll(
+        emphasized ? colors.emphasizedForeground : colors.text,
+      ),
       iconSize: const WidgetStatePropertyAll(18),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
@@ -523,7 +636,7 @@ class ModelsChangeActionButton extends StatelessWidget {
         : Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 18, color: const Color(0xFFCFCFCF)),
+              Icon(icon, size: 18, color: colors.buttonIcon),
               const SizedBox(width: 6),
               Text(label),
             ],
@@ -545,16 +658,17 @@ class ModelsChangeErrorText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
-        color: const Color(0x33FB7185),
+        color: colors.errorBackground,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
         message,
-        style: const TextStyle(
-          color: ModelsChangeColors.error,
+        style: TextStyle(
+          color: colors.error,
           fontSize: 12.5,
           height: 1.5,
         ),
@@ -586,6 +700,7 @@ class ModelsChangeRetryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final colors = ModelsChangeColors.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 16),
       child: Column(
@@ -595,8 +710,8 @@ class ModelsChangeRetryCard extends StatelessWidget {
             message,
             key: ModelsChangeKeys.error,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: ModelsChangeColors.muted,
+            style: TextStyle(
+              color: colors.muted,
               fontSize: 13,
               height: 1.5,
             ),

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
@@ -9,6 +12,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
+import 'support/models_change_screenshot_capture.dart';
 import 'support/models_page_fixtures.dart';
 
 ModelCacheSnapshotDto _chatSnapshot() => ModelCacheSnapshotDto.fromJson(const {
@@ -103,12 +107,13 @@ Future<void> _openSearch(WidgetTester tester, {double width = 390}) async {
   await _frames(tester);
 }
 
-AppLocalizations _l10n(WidgetTester tester) =>
-    AppLocalizations.of(tester.element(find.byType(ProvidersPage)))!;
+AppLocalizations _l10n(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProvidersPage)))!;
 
 void main() {
   group('chat Change sheet', () {
-    testWidgets('phone opens bottom sheet, lists ready providers only, saves provider and model together', (tester) async {
+    testWidgets('phone opens bottom sheet, lists ready providers only, saves provider and model together', (
+      tester,
+    ) async {
       final setup = FakeProviderSetup(
         templates: providerTemplates(),
         instances: instanceJsons(),
@@ -192,6 +197,35 @@ void main() {
       await _frames(tester);
       expect(setup.chatDefaults, hasLength(1));
       expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+    });
+
+    testWidgets('unsupported atomic write keeps the sheet open with its localized reason', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+        chatDefaultError: const ProviderDefaultError(
+          'atomic_chat_default_unsupported',
+        ),
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.option('go', 'glm-5')));
+      await _frames(tester);
+
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      expect(
+        find.text(_l10n(tester).modelsChangeAtomicDefaultUnsupported),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.option('go', 'kimi-k2.7-code')),
+          matching: find.text(_l10n(tester).modelsChangeUsedNow),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('chat_disabled failure keeps the sheet open with the mapped reason', (tester) async {
@@ -398,8 +432,7 @@ void main() {
 
       final selects = [
         for (var i = 0; i < dictation.transport.commands.length; i++)
-          if (dictation.transport.commands[i] == 'select')
-            dictation.transport.commandPayloads[i],
+          if (dictation.transport.commands[i] == 'select') dictation.transport.commandPayloads[i],
       ];
       expect(selects, [
         {'model_id': 'whisper-en'},
@@ -599,6 +632,57 @@ void main() {
       );
     });
 
+    testWidgets('Serper key never appears in diagnostics, eye open or closed', (tester) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: settings,
+      );
+      await _openSearch(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.serperAddKey));
+      await tester.pump();
+
+      const sentinel = 'SENTINEL-SERPER-KEY-42';
+      await tester.enterText(find.byKey(ModelsChangeKeys.serperKeyField), sentinel);
+      await tester.pump();
+
+      String dumpAll() {
+        final field = tester.widget<TextField>(
+          find.byKey(ModelsChangeKeys.serperKeyField),
+        );
+        final editableElement = tester.element(find.byType(EditableText));
+        final sheetElement = tester.element(
+          find.byKey(ModelsChangeKeys.searchSheet),
+        );
+        final state = (editableElement as StatefulElement).state;
+        return [
+          field.controller.toString(),
+          field.toDiagnosticsNode().toStringDeep(),
+          editableElement.widget.toDiagnosticsNode().toStringDeep(),
+          editableElement.toDiagnosticsNode().toStringDeep(),
+          sheetElement.toDiagnosticsNode().toStringDeep(),
+          state.toString(),
+        ].join('\n');
+      }
+
+      final field = tester.widget<TextField>(
+        find.byKey(ModelsChangeKeys.serperKeyField),
+      );
+      expect(field.enableSuggestions, isFalse);
+      expect(field.autocorrect, isFalse);
+      expect(dumpAll(), isNot(contains(sentinel)));
+
+      await tester.tap(find.byKey(ModelsChangeKeys.serperKeyEye));
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(find.byKey(ModelsChangeKeys.serperKeyField)).obscureText,
+        isFalse,
+      );
+      expect(dumpAll(), isNot(contains(sentinel)));
+    });
+
     testWidgets('saving Serper already configured shows key saved without Add key', (tester) async {
       final settings = FakeModelsSettings(
         webSearchProvider: 'serper',
@@ -665,6 +749,57 @@ void main() {
       ]);
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
       expect(find.text(_l10n(tester).modelsChangeSaveFailed), findsOneWidget);
+    });
+  });
+
+  group('theme roles', () {
+    testWidgets('light theme paints the sheet from the local colour scheme', (tester) async {
+      final theme = AppThemes.themeForStyle(
+        AppThemeStyle.light,
+        fontFamily: AppFontFamily.cairo,
+      );
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        setup: setup,
+        theme: theme,
+      );
+      await _openChat(tester);
+
+      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
+      expect(decoration.color, theme.colorScheme.surface);
+      expect(decoration.color, isNot(const Color(0xFF1F1F1F)));
+      final title = tester.widget<Text>(
+        find.text(_l10n(tester).modelsChangeChatTitle),
+      );
+      expect(title.style!.color, theme.colorScheme.onSurface);
+    });
+
+    testWidgets('dark theme keeps the approved sheet surface', (tester) async {
+      final theme = AppThemes.themeForStyle(
+        AppThemeStyle.dark,
+        fontFamily: AppFontFamily.cairo,
+      );
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        setup: setup,
+        theme: theme,
+      );
+      await _openChat(tester);
+
+      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
+      expect(decoration.color, const Color(0xFF1F1F1F));
     });
   });
 
@@ -768,4 +903,45 @@ void main() {
       }
     }
   });
+
+  // Evidence pictures ride on this suite behind the same environment
+  // variable the old standalone screenshot file used; without it no
+  // capture test is registered at all (nothing always-skipping).
+  final screenshotDir = Platform.environment['SANAD_SCREENSHOT_DIR'];
+  if (screenshotDir != null && screenshotDir.trim().isNotEmpty) {
+    for (final surface in const [
+      'chat',
+      'transcription',
+      'search',
+      'serper-key',
+      'sanad',
+    ]) {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        testWidgets(
+          'evidence $surface ${locale.languageCode} 402px',
+          (tester) => captureModelsChangeSurface(
+            tester,
+            surface: surface,
+            outputDir: screenshotDir,
+            fileName: '$surface-${locale.languageCode}-402.png',
+            locale: locale,
+            size: const Size(402, 900),
+          ),
+          timeout: const Timeout(Duration(seconds: 60)),
+        );
+      }
+      testWidgets(
+        'evidence $surface ar desktop',
+        (tester) => captureModelsChangeSurface(
+          tester,
+          surface: surface,
+          outputDir: screenshotDir,
+          fileName: '$surface-ar-desktop.png',
+          locale: const Locale('ar'),
+          size: const Size(1180, 800),
+        ),
+        timeout: const Timeout(Duration(seconds: 60)),
+      );
+    }
+  }
 }

@@ -114,8 +114,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     managed: snapshot.providerAutoFailover.managedExternally,
     webSearchProvider: webSearchProvider ?? snapshot.webSearchProvider,
     serperConfigured: serperConfigured ?? snapshot.serperConfigured,
-    webSearchProviderManagedExternally:
-        snapshot.webSearchProviderManagedExternally,
+    webSearchProviderManagedExternally: snapshot.webSearchProviderManagedExternally,
     serperKeyManagedExternally: snapshot.serperKeyManagedExternally,
   );
 
@@ -168,8 +167,7 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
   Object? snapshotError;
   Completer<void>? chatDefaultGate;
   Object? chatDefaultError;
-  final List<({String providerInstanceId, String? defaultModel})>
-  chatDefaults = [];
+  final List<({String providerInstanceId, String? defaultModel})> chatDefaults = [];
   final List<String> refreshed = [];
 
   @override
@@ -196,8 +194,7 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
   }
 
   @override
-  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async =>
-      const [];
+  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async => const [];
 
   @override
   Future<void> setChatDefault({
@@ -549,6 +546,7 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
   Locale locale = const Locale('en'),
   Size size = const Size(1400, 2200),
   bool settle = true,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -562,6 +560,7 @@ Future<({FakeModelsCommands commands, FakeModelsSettings settings})> pumpModelsP
   await pumpTestApp(
     tester,
     locale: locale,
+    theme: theme,
     dictationCubit: dictation,
     child: ProvidersPage(
       key: ValueKey('providers-page-${_pumpCounter++}'),

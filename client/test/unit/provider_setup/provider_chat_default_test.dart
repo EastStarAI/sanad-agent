@@ -8,12 +8,21 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client_
 
 import '../../mocks/mock_socket_service.dart';
 
-class _RecordingCommandClient extends Fake implements DeviceCommandClient {
-  _RecordingCommandClient({this.response = const {}});
+/// A command fake that speaks like the Agent on the other end of the socket.
+///
+/// With [supportsAtomic] false it is the pre-change (legacy) Agent: its
+/// readiness payload carries no atomic-default advertisement and its
+/// `set_default` handler ignores `default_model`, committing only the
+/// provider default. [mutations] records every write the legacy handler
+/// would have committed, so a test can prove the production client sent none.
+class _AgentCommandFake extends Fake implements DeviceCommandClient {
+  _AgentCommandFake({this.supportsAtomic = true, this.refuseCode});
 
-  Map<String, dynamic> response;
+  final bool supportsAtomic;
+  final String? refuseCode;
   final List<String> commands = [];
   final List<Map<String, dynamic>> payloads = [];
+  final List<String> mutations = [];
 
   @override
   Future<Map<String, dynamic>> request({
@@ -27,13 +36,32 @@ class _RecordingCommandClient extends Fake implements DeviceCommandClient {
   }) async {
     commands.add(command);
     payloads.add(Map<String, dynamic>.from(payload));
-    return Map<String, dynamic>.from(response);
+    switch (command) {
+      case 'provider.setup_status':
+        return {
+          'has_provider': true,
+          'runtime_ready': true,
+          if (supportsAtomic) 'supports_atomic_chat_default': true,
+        };
+      case 'provider.instance.set_default':
+        final refused = refuseCode;
+        mutations.add('set_default:${payload['provider_instance_id']}');
+        if (refused != null) {
+          return {'error': 'refused', 'error_code': refused};
+        }
+        // The legacy handler echoes no model: it never saw the field.
+        return {
+          'is_default': true,
+          if (supportsAtomic) 'default_model': payload['default_model'],
+        };
+      default:
+        return const {};
+    }
   }
 }
 
 class _LegacySetupClient extends ProviderSetupClient {
   final List<String> calls = [];
-  Object? updateError;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -50,7 +78,6 @@ class _LegacySetupClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     calls.add('update:$providerInstanceId:$defaultModel');
-    if (updateError != null) throw updateError!;
     return ProviderInstanceDto.fromJson({
       'id': providerInstanceId,
       'template_id': 'opencode-go',
@@ -95,33 +122,56 @@ void main() {
     cloud.dispose();
   });
 
-  test('setChatDefault sends one atomic command carrying provider and model', () async {
-    final commands = _RecordingCommandClient();
-    final client = ProviderSetupClientImpl(
-      connectionCoordinator: coordinator,
-      commandClient: commands,
-    );
+  ProviderSetupClientImpl clientFor(_AgentCommandFake fake) => ProviderSetupClientImpl(
+    connectionCoordinator: coordinator,
+    commandClient: fake,
+  );
+
+  test('supported Agent: probe first, then one atomic command', () async {
+    final fake = _AgentCommandFake();
+    final client = clientFor(fake);
 
     await client.setChatDefault(
       providerInstanceId: 'go',
       defaultModel: 'glm-5',
     );
 
-    expect(commands.commands, ['provider.instance.set_default']);
-    expect(commands.payloads.single, {
+    expect(fake.commands, [
+      'provider.setup_status',
+      'provider.instance.set_default',
+    ]);
+    expect(fake.payloads.last, {
       'provider_instance_id': 'go',
       'default_model': 'glm-5',
     });
+    expect(fake.mutations, ['set_default:go']);
+  });
+
+  test('legacy Agent: nothing is written and the reason is typed', () async {
+    final fake = _AgentCommandFake(supportsAtomic: false);
+    final client = clientFor(fake);
+
+    await expectLater(
+      client.setChatDefault(providerInstanceId: 'go', defaultModel: 'glm-5'),
+      throwsA(
+        isA<ProviderDefaultError>().having(
+          (e) => e.code,
+          'code',
+          'atomic_chat_default_unsupported',
+        ),
+      ),
+    );
+
+    // Support was detected before any mutating request: the only command
+    // sent is the read-only readiness probe, and the legacy handler's
+    // mutation log stays empty, so the previous pair survives untouched.
+    expect(fake.commands, ['provider.setup_status']);
+    expect(fake.mutations, isEmpty);
   });
 
   test('a refused default surfaces the Agent error code', () async {
-    final commands = _RecordingCommandClient(
-      response: {'error': 'chat off', 'error_code': 'chat_disabled'},
-    );
-    final client = ProviderSetupClientImpl(
-      connectionCoordinator: coordinator,
-      commandClient: commands,
-    );
+    final fake = _AgentCommandFake(refuseCode: 'chat_disabled');
+    final client = clientFor(fake);
 
     await expectLater(
       client.setChatDefault(providerInstanceId: 'go', defaultModel: 'glm-5'),
@@ -131,25 +181,20 @@ void main() {
     );
   });
 
-  test('base setChatDefault writes the model first, then the provider', () async {
+  test('base setChatDefault writes nothing and refuses as unsupported', () async {
     final legacy = _LegacySetupClient();
-
-    await legacy.setChatDefault(
-      providerInstanceId: 'go',
-      defaultModel: 'glm-5',
-    );
-
-    expect(legacy.calls, ['update:go:glm-5', 'default:go']);
-  });
-
-  test('base setChatDefault leaves the previous default when the model write fails', () async {
-    final legacy = _LegacySetupClient()..updateError = StateError('refused');
 
     await expectLater(
       legacy.setChatDefault(providerInstanceId: 'go', defaultModel: 'glm-5'),
-      throwsA(isA<StateError>()),
+      throwsA(
+        isA<ProviderDefaultError>().having(
+          (e) => e.code,
+          'code',
+          'atomic_chat_default_unsupported',
+        ),
+      ),
     );
 
-    expect(legacy.calls, ['update:go:glm-5']);
+    expect(legacy.calls, isEmpty);
   });
 }

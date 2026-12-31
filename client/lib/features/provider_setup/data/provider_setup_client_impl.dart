@@ -287,16 +287,33 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     required String providerInstanceId,
     String? defaultModel,
     DeviceConfig? agent,
-  }) => _setDefault(
-    providerInstanceId: providerInstanceId,
-    defaultModel: defaultModel,
-    agent: agent,
-  );
+  }) async {
+    final model = defaultModel?.trim();
+    if (model == null || model.isEmpty) {
+      await _setDefault(providerInstanceId: providerInstanceId, agent: agent);
+      return;
+    }
+    // Detect support BEFORE any mutating request. An older Agent omits
+    // `supports_atomic_chat_default` and its handler would ignore the
+    // model field while committing the provider alone, so on absence we
+    // write nothing at all and surface the typed refusal.
+    final readiness = await setupStatus(agent: agent);
+    if (!readiness.supportsAtomicChatDefault) {
+      throw const ProviderDefaultError('atomic_chat_default_unsupported');
+    }
+    await _setDefault(
+      providerInstanceId: providerInstanceId,
+      defaultModel: model,
+      agent: agent,
+      requireModelEcho: true,
+    );
+  }
 
   Future<void> _setDefault({
     required String providerInstanceId,
     String? defaultModel,
     DeviceConfig? agent,
+    bool requireModelEcho = false,
   }) async {
     final payload = await _request(
       command: 'provider.instance.set_default',
@@ -312,6 +329,14 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
       throw ProviderDefaultError(
         payload['error_code']?.toString() ?? 'default_changed_refused',
       );
+    }
+    // A supported Agent echoes the stored model it just committed. Its
+    // absence after the probe means the write cannot be confirmed as the
+    // atomic pair; surface that instead of treating the reply as success
+    // or falling back to further writes.
+    final echoed = payload['default_model']?.toString();
+    if (requireModelEcho && (echoed == null || echoed.isEmpty)) {
+      throw const ProviderDefaultError('default_changed_unconfirmed');
     }
   }
 

@@ -52,6 +52,7 @@ class DictationModelRow extends StatelessWidget {
   );
 
   Widget _installTrailing(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -66,8 +67,8 @@ class DictationModelRow extends StatelessWidget {
               ? AppLocalizations.of(context)!.dictationDownloading
               : percentLabel((progress! * 100).round()),
           key: const Key('dictation_download_percent'),
-          style: const TextStyle(
-            color: ModelsChangeColors.muted,
+          style: TextStyle(
+            color: colors.muted,
             fontSize: 11.5,
           ),
         ),
@@ -100,10 +101,10 @@ class DictationModelRow extends StatelessWidget {
       _ => null,
     };
     final etaLabel = switch (eta) {
-      final Duration remaining? when remaining.inMinutes >= 1 =>
-        l10n.dictationDownloadEtaMinutes('${remaining.inMinutes}'),
-      final Duration remaining? =>
-        l10n.dictationDownloadEtaSeconds('${remaining.inSeconds}'),
+      final Duration remaining? when remaining.inMinutes >= 1 => l10n.dictationDownloadEtaMinutes(
+        '${remaining.inMinutes}',
+      ),
+      final Duration remaining? => l10n.dictationDownloadEtaSeconds('${remaining.inSeconds}'),
       _ => null,
     };
     return phaseLabel ?? etaLabel ?? '';
@@ -111,6 +112,7 @@ class DictationModelRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
     final l10n = AppLocalizations.of(context)!;
     final size = modelsChangeByteLabel(l10n, option.sizeBytes);
     final usedText = [
@@ -147,8 +149,8 @@ class DictationModelRow extends StatelessWidget {
                     key: const Key('dictation_download_progress'),
                     value: progress,
                     minHeight: 4,
-                    color: ModelsChangeColors.primary,
-                    backgroundColor: const Color(0xFF3D3D3D),
+                    color: colors.primary,
+                    backgroundColor: colors.progressTrack,
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -159,8 +161,8 @@ class DictationModelRow extends StatelessWidget {
                     child: Text(
                       caption,
                       key: Key('dictation_download_eta_${option.id}'),
-                      style: const TextStyle(
-                        color: ModelsChangeColors.muted,
+                      style: TextStyle(
+                        color: colors.muted,
                         fontSize: 11.5,
                       ),
                     ),
@@ -186,11 +188,7 @@ List<DictationModelOption> modelsChangeOrderedDictationModels(
 ) {
   final installed = status.models.where((m) => m.installed).toList();
   final used = installed.where((m) => m.id == status.selectedModelId).toList();
-  final restInstalled = installed
-      .where((m) => m.id != status.selectedModelId)
-      .toList();
-  final downloadable = status.models
-      .where((m) => !m.installed && m.hosted)
-      .toList();
+  final restInstalled = installed.where((m) => m.id != status.selectedModelId).toList();
+  final downloadable = status.models.where((m) => !m.installed && m.hosted).toList();
   return [...used, ...restInstalled, ...downloadable];
 }

@@ -41,8 +41,7 @@ class _TranscriptionChangeSheet extends StatefulWidget {
   final bool isSheet;
 
   @override
-  State<_TranscriptionChangeSheet> createState() =>
-      _TranscriptionChangeSheetState();
+  State<_TranscriptionChangeSheet> createState() => _TranscriptionChangeSheetState();
 }
 
 class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
@@ -72,9 +71,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
       final l10n = AppLocalizations.of(context)!;
       setState(() {
         _pendingSelectId = null;
-        _error =
-            dictationChannelRefusalLabel(l10n, code) ??
-            dictationReasonLabel(l10n, code);
+        _error = dictationChannelRefusalLabel(l10n, code) ?? dictationReasonLabel(l10n, code);
       });
       return;
     }
@@ -98,6 +95,7 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
     return BlocBuilder<DictationCubit, DictationState>(
       bloc: widget.cubit,
       builder: (context, state) {
+        final colors = ModelsChangeColors.of(context);
         final model = state.model;
         final options = modelsChangeOrderedDictationModels(model);
         final channelReason = dictationChannelRefusalLabel(
@@ -107,11 +105,8 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
         final Widget body;
         if (model.models.isEmpty && state.errorCode != null) {
           body = ModelsChangeRetryCard(
-            message:
-                channelReason ??
-                dictationReasonLabel(l10n, state.errorCode!),
-            onRetry: () =>
-                unawaited(widget.cubit.refreshStatus(widget.device)),
+            message: channelReason ?? dictationReasonLabel(l10n, state.errorCode!),
+            onRetry: () => unawaited(widget.cubit.refreshStatus(widget.device)),
           );
         } else if (model.models.isEmpty && model.fetchedAt == null) {
           body = const ModelsChangeLoading();
@@ -121,8 +116,8 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
             child: Text(
               channelReason ?? l10n.dictationModelRequired,
               key: const Key('dictation_sheet_channel_reason'),
-              style: const TextStyle(
-                color: ModelsChangeColors.muted,
+              style: TextStyle(
+                color: colors.muted,
                 fontSize: 13,
                 height: 1.5,
               ),
@@ -146,18 +141,10 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
                       option: option,
                       used: model.selectedModelId == option.id,
                       installing: model.installingModelId == option.id,
-                      installBusy:
-                          model.installingModelId != null &&
-                          model.installingModelId != option.id,
-                      progress: model.installingModelId == option.id
-                          ? model.downloadProgress
-                          : null,
-                      eta: model.installingModelId == option.id
-                          ? model.installEta
-                          : null,
-                      phase: model.installingModelId == option.id
-                          ? model.installingPhase
-                          : null,
+                      installBusy: model.installingModelId != null && model.installingModelId != option.id,
+                      progress: model.installingModelId == option.id ? model.downloadProgress : null,
+                      eta: model.installingModelId == option.id ? model.installEta : null,
+                      phase: model.installingModelId == option.id ? model.installingPhase : null,
                       onSelect: () => _select(option),
                       onDownload: () => unawaited(
                         widget.cubit.installModel(
@@ -178,8 +165,8 @@ class _TranscriptionChangeSheetState extends State<_TranscriptionChangeSheet> {
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text(
                   l10n.modelsChangeAudioNeverLeaves,
-                  style: const TextStyle(
-                    color: ModelsChangeColors.muted,
+                  style: TextStyle(
+                    color: colors.muted,
                     fontSize: 12.5,
                     height: 1.7,
                   ),

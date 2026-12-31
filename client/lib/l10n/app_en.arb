@@ -3181,6 +3181,7 @@
   "modelsChangeLoadError": "Could not load this section.",
   "modelsChangeSaveFailed": "Could not save the choice. Try again.",
   "modelsChangeChatDisabled": "Chat is turned off for this provider.",
+  "modelsChangeAtomicDefaultUnsupported": "This device's Agent can't change the provider and model together. Update the Agent, then try again.",
   "modelsChangeNoUsableProviders": "No provider is ready for chat.",
   "modelsChangeSearchDdgUsedNoKey": "Used now \u00b7 without a key",
   "modelsChangeSearchDdgNoKey": "Without a key",

@@ -18,8 +18,7 @@ Future<bool> showSearchChangeSheet(
   final changed = await showModelsChangeSurface<bool>(
     context,
     kind: 'search',
-    builder: (sheetContext, isSheet) =>
-        _SearchChangeSheet(device: device, client: client, isSheet: isSheet),
+    builder: (sheetContext, isSheet) => _SearchChangeSheet(device: device, client: client, isSheet: isSheet),
   );
   return changed ?? false;
 }
@@ -39,8 +38,20 @@ class _SearchChangeSheet extends StatefulWidget {
   State<_SearchChangeSheet> createState() => _SearchChangeSheetState();
 }
 
+/// A text controller whose diagnostics never carry the secret it holds.
+///
+/// The stock controller formats the raw [TextEditingValue] through
+/// `ValueNotifier.toString()`, and both `TextField` and `EditableText` add
+/// the controller to widget diagnostics, so an obscured key would still
+/// appear in controller/widget/state dumps. This controller reports only
+/// whether text is present, eye open or closed.
+class _SecretTextEditingController extends TextEditingController {
+  @override
+  String toString() => '_SecretTextEditingController(hidden)';
+}
+
 class _SearchChangeSheetState extends State<_SearchChangeSheet> {
-  final TextEditingController _keyController = TextEditingController();
+  final _SecretTextEditingController _keyController = _SecretTextEditingController();
   DeviceSettingsSnapshot? _settings;
   bool _loading = true;
   bool _loadFailed = false;
@@ -148,6 +159,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
   }
 
   Widget _keyEditor(AppLocalizations l10n, DeviceSettingsSnapshot settings) {
+    final colors = ModelsChangeColors.of(context);
     final managed = settings.serperKeyManagedExternally;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
@@ -158,30 +170,33 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
             key: ModelsChangeKeys.serperKeyField,
             controller: _keyController,
             obscureText: !_keyVisible,
+            enableSuggestions: false,
+            autocorrect: false,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
             enabled: !_savingKey && !managed,
-            cursorOpacityAnimates:
-                ActivityAnimationPolicy.allowCaretOpacityAnimation,
+            cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
             onChanged: (_) => setState(() {}),
             style: DefaultTextStyle.of(context).style.copyWith(
-              color: ModelsChangeColors.text,
+              color: colors.text,
               fontSize: 13.5,
             ),
             decoration: InputDecoration(
               isDense: true,
               labelText: l10n.modelsChangeSearchKeyLabel,
               hintText: l10n.modelsChangeSearchKeyHint,
-              labelStyle: const TextStyle(color: ModelsChangeColors.muted),
-              hintStyle: const TextStyle(color: ModelsChangeColors.placeholder),
+              labelStyle: TextStyle(color: colors.muted),
+              hintStyle: TextStyle(color: colors.placeholder),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(
-                  color: ModelsChangeColors.buttonBorder,
+                borderSide: BorderSide(
+                  color: colors.buttonBorder,
                 ),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(
-                  color: ModelsChangeColors.primary,
+                borderSide: BorderSide(
+                  color: colors.primary,
                 ),
               ),
               suffixIcon: IconButton(
@@ -190,7 +205,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
                 icon: Icon(
                   _keyVisible ? Symbols.visibility_off : Symbols.visibility,
                   size: 19,
-                  color: ModelsChangeColors.muted,
+                  color: colors.muted,
                 ),
               ),
             ),
@@ -206,8 +221,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
               key: ModelsChangeKeys.serperKeySave,
               label: l10n.deviceSaveKey,
               emphasized: true,
-              onPressed:
-                  _savingKey || managed || _keyController.text.trim().isEmpty
+              onPressed: _savingKey || managed || _keyController.text.trim().isEmpty
                   ? null
                   : () => unawaited(_saveKey()),
             ),
@@ -247,9 +261,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
               ModelsChangeRow(
                 key: ModelsChangeKeys.searchOptionDdg,
                 title: l10n.deviceSearchDuckDuckGo,
-                subtitle: ddgSelected
-                    ? l10n.modelsChangeSearchDdgUsedNoKey
-                    : l10n.modelsChangeSearchDdgNoKey,
+                subtitle: ddgSelected ? l10n.modelsChangeSearchDdgUsedNoKey : l10n.modelsChangeSearchDdgNoKey,
                 selected: ddgSelected,
                 trailing: ddgSelected ? const ModelsChangeCheckMark() : null,
                 onTap: _saving ? null : () => unawaited(_choose('ddg')),
@@ -257,9 +269,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
               ModelsChangeRow(
                 key: ModelsChangeKeys.searchOptionSerper,
                 title: l10n.deviceSearchSerper,
-                subtitle: hasKey
-                    ? l10n.modelsChangeSearchSerperHasKey
-                    : l10n.modelsChangeSearchSerperNeedsKey,
+                subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
                 selected: serperSelected,
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -272,9 +282,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
                       ModelsChangeActionButton(
                         key: ModelsChangeKeys.serperAddKey,
                         label: l10n.modelsChangeSearchAddKey,
-                        onPressed: settings.serperKeyManagedExternally
-                            ? null
-                            : _toggleKeyEntry,
+                        onPressed: settings.serperKeyManagedExternally ? null : _toggleKeyEntry,
                       ),
                   ],
                 ),

@@ -20,42 +20,43 @@ Future<void> showSanadModelsPage(
   required DeviceConfig device,
   required DictationCubit cubit,
 }) async {
-  final compact =
-      MediaQuery.sizeOf(context).width < kModelsChangePhoneBreakpoint;
+  final compact = MediaQuery.sizeOf(context).width < kModelsChangePhoneBreakpoint;
   if (compact) {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            _SanadModelsSurface(device: device, cubit: cubit, isPage: true),
+        builder: (_) => _SanadModelsSurface(device: device, cubit: cubit, isPage: true),
       ),
     );
     return;
   }
   await showDialog<void>(
     context: context,
-    barrierColor: const Color(0xAA000000),
-    builder: (dialogContext) => Dialog(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      insetPadding: const EdgeInsets.all(24),
-      child: Container(
-        key: ModelsChangeKeys.sanadModelsPage,
-        width: 480,
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+    barrierColor: ModelsChangeColors.of(context).barrier,
+    builder: (dialogContext) {
+      final colors = ModelsChangeColors.of(dialogContext);
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.all(24),
+        child: Container(
+          key: ModelsChangeKeys.sanadModelsPage,
+          width: 480,
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+          ),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: colors.border),
+          ),
+          child: _SanadModelsSurface(
+            device: device,
+            cubit: cubit,
+            isPage: false,
+          ),
         ),
-        decoration: BoxDecoration(
-          color: ModelsChangeColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: ModelsChangeColors.border),
-        ),
-        child: _SanadModelsSurface(
-          device: device,
-          cubit: cubit,
-          isPage: false,
-        ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -97,15 +98,11 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
     final name = event['event'];
     if (name == 'dictation_error') {
       if (_pendingDeleteId == null) return;
-      final code = event['code'] == 'unavailable'
-          ? event['reason']?.toString()
-          : event['code']?.toString();
+      final code = event['code'] == 'unavailable' ? event['reason']?.toString() : event['code']?.toString();
       final l10n = AppLocalizations.of(context)!;
       setState(() {
         _pendingDeleteId = null;
-        _error = code == 'model_in_use'
-            ? l10n.modelsSanadDeleteInUse
-            : l10n.modelsSanadDeleteFailed;
+        _error = code == 'model_in_use' ? l10n.modelsSanadDeleteInUse : l10n.modelsSanadDeleteFailed;
       });
       return;
     }
@@ -113,9 +110,7 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
       final pending = _pendingDeleteId;
       if (pending == null) return;
       final raw = event['models'];
-      final stillPresent =
-          raw is List &&
-          raw.any((entry) => entry is Map && entry['id']?.toString() == pending);
+      final stillPresent = raw is List && raw.any((entry) => entry is Map && entry['id']?.toString() == pending);
       if (stillPresent) return;
       setState(() {
         _pendingDeleteId = null;
@@ -135,7 +130,7 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: ModelsChangeColors.box,
+        backgroundColor: ModelsChangeColors.of(dialogContext).box,
         title: Text(l10n.modelsSanadDeleteTitle),
         content: Text(l10n.modelsSanadDeleteConfirm(title)),
         actions: [
@@ -165,30 +160,27 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
     return BlocBuilder<DictationCubit, DictationState>(
       bloc: widget.cubit,
       builder: (context, state) {
+        final colors = ModelsChangeColors.of(context);
+        final sectionStyle = TextStyle(
+          color: colors.muted,
+          fontSize: 12.5,
+          height: 1.6,
+        );
         final model = state.model;
         final channelReason = dictationChannelRefusalLabel(
           l10n,
           state.errorCode,
         );
         final installed = model.models.where((m) => m.installed).toList();
-        final used = installed
-            .where((m) => m.id == model.selectedModelId)
-            .toList();
-        final otherInstalled = installed
-            .where((m) => m.id != model.selectedModelId)
-            .toList();
-        final downloadable = model.models
-            .where((m) => !m.installed && m.hosted)
-            .toList();
+        final used = installed.where((m) => m.id == model.selectedModelId).toList();
+        final otherInstalled = installed.where((m) => m.id != model.selectedModelId).toList();
+        final downloadable = model.models.where((m) => !m.installed && m.hosted).toList();
 
         final Widget body;
         if (model.models.isEmpty && state.errorCode != null) {
           body = ModelsChangeRetryCard(
-            message:
-                channelReason ??
-                dictationReasonLabel(l10n, state.errorCode!),
-            onRetry: () =>
-                unawaited(widget.cubit.refreshStatus(widget.device)),
+            message: channelReason ?? dictationReasonLabel(l10n, state.errorCode!),
+            onRetry: () => unawaited(widget.cubit.refreshStatus(widget.device)),
           );
         } else if (model.models.isEmpty && model.fetchedAt == null) {
           body = const ModelsChangeLoading();
@@ -199,8 +191,8 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
               channelReason ?? l10n.dictationModelRequired,
               key: const Key('models_sanad_empty'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: ModelsChangeColors.muted,
+              style: TextStyle(
+                color: colors.muted,
                 fontSize: 13,
                 height: 1.5,
               ),
@@ -227,8 +219,7 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                         usedMarkerKey: option.id == model.selectedModelId
                             ? ModelsChangeKeys.sanadUsed(option.id)
                             : null,
-                        trailing:
-                            option.hosted && option.id != model.selectedModelId
+                        trailing: option.hosted && option.id != model.selectedModelId
                             ? IconButton(
                                 key: ModelsChangeKeys.sanadDelete(option.id),
                                 tooltip: l10n.delete,
@@ -242,10 +233,10 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                                     : () => unawaited(
                                         _confirmAndDelete(option),
                                       ),
-                                icon: const Icon(
+                                icon: Icon(
                                   Symbols.delete,
                                   size: 20,
-                                  color: ModelsChangeColors.muted,
+                                  color: colors.muted,
                                 ),
                               )
                             : null,
@@ -268,18 +259,10 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                         option: option,
                         used: false,
                         installing: model.installingModelId == option.id,
-                        installBusy:
-                            model.installingModelId != null &&
-                            model.installingModelId != option.id,
-                        progress: model.installingModelId == option.id
-                            ? model.downloadProgress
-                            : null,
-                        eta: model.installingModelId == option.id
-                            ? model.installEta
-                            : null,
-                        phase: model.installingModelId == option.id
-                            ? model.installingPhase
-                            : null,
+                        installBusy: model.installingModelId != null && model.installingModelId != option.id,
+                        progress: model.installingModelId == option.id ? model.downloadProgress : null,
+                        eta: model.installingModelId == option.id ? model.installEta : null,
+                        phase: model.installingModelId == option.id ? model.installingPhase : null,
                         onDownload: () => unawaited(
                           widget.cubit.installModel(
                             option.id,
@@ -300,8 +283,8 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text(
                   l10n.modelsSanadNote,
-                  style: const TextStyle(
-                    color: ModelsChangeColors.muted,
+                  style: TextStyle(
+                    color: colors.muted,
                     fontSize: 12.5,
                     height: 1.7,
                   ),
@@ -331,18 +314,18 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                     height: widget.isPage ? 46 : 36,
                   ),
                   onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(
+                  icon: Icon(
                     Symbols.arrow_back,
                     size: 22,
-                    color: ModelsChangeColors.muted,
+                    color: colors.muted,
                   ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     l10n.modelsSanadPageTitle,
-                    style: const TextStyle(
-                      color: ModelsChangeColors.text,
+                    style: TextStyle(
+                      color: colors.text,
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
                       height: 1.6,
@@ -383,7 +366,7 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
 
         if (widget.isPage) {
           return Scaffold(
-            backgroundColor: ModelsChangeColors.surface,
+            backgroundColor: colors.surface,
             body: SafeArea(
               top: false,
               child: KeyedSubtree(
@@ -398,9 +381,3 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
     );
   }
 }
-
-const TextStyle sectionStyle = TextStyle(
-  color: ModelsChangeColors.muted,
-  fontSize: 12.5,
-  height: 1.6,
-);

@@ -1696,6 +1696,7 @@
   "modelsChangeLoadError": "تعذر تحميل هذا القسم.",
   "modelsChangeSaveFailed": "تعذر حفظ الاختيار. حاول مرة أخرى.",
   "modelsChangeChatDisabled": "المحادثة متوقفة لهذا المزود.",
+  "modelsChangeAtomicDefaultUnsupported": "وكيل هذا الجهاز لا يستطيع تغيير المزوّد والنموذج معًا. حدّث الوكيل ثم حاول مرة أخرى.",
   "modelsChangeNoUsableProviders": "لا يوجد مزود جاهز للمحادثة.",
   "modelsChangeSearchDdgUsedNoKey": "المستخدم الآن \u00b7 دون مفتاح",
   "modelsChangeSearchDdgNoKey": "دون مفتاح",

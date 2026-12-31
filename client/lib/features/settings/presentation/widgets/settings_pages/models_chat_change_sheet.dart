@@ -110,9 +110,11 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = error is ProviderDefaultError && error.code == 'chat_disabled'
-            ? l10n.modelsChangeChatDisabled
-            : l10n.modelsChangeSaveFailed;
+        _error = switch (error) {
+          ProviderDefaultError(code: 'chat_disabled') => l10n.modelsChangeChatDisabled,
+          ProviderDefaultError(code: 'atomic_chat_default_unsupported') => l10n.modelsChangeAtomicDefaultUnsupported,
+          _ => l10n.modelsChangeSaveFailed,
+        };
       });
     }
   }
@@ -123,6 +125,7 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
     return BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
       bloc: _runtime,
       builder: (context, state) {
+        final colors = ModelsChangeColors.of(context);
         final query = _query.trim().toLowerCase();
         final groups = <(ChatUsableProvider, List<String>)>[];
         for (final provider in widget.providers) {
@@ -136,8 +139,7 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
           if (lookup == null) continue;
           final models = lookup.models
               .where(
-                (model) =>
-                    query.isEmpty || model.toLowerCase().contains(query),
+                (model) => query.isEmpty || model.toLowerCase().contains(query),
               )
               .toList(growable: false);
           if (models.isEmpty && query.isNotEmpty) continue;
@@ -152,8 +154,8 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
               l10n.modelsChangeNoUsableProviders,
               key: ModelsChangeKeys.noProviders,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: ModelsChangeColors.muted,
+              style: TextStyle(
+                color: colors.muted,
                 fontSize: 13,
               ),
             ),
@@ -169,12 +171,10 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
           body = Padding(
             padding: const EdgeInsets.symmetric(vertical: 20),
             child: Text(
-              query.isEmpty
-                  ? l10n.providerSetupNoModels
-                  : l10n.noModelsMatch(_query.trim()),
+              query.isEmpty ? l10n.providerSetupNoModels : l10n.noModelsMatch(_query.trim()),
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: ModelsChangeColors.muted,
+              style: TextStyle(
+                color: colors.muted,
                 fontSize: 13,
               ),
             ),
@@ -188,15 +188,13 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
                   title: Text(
                     provider.name,
                     key: ModelsChangeKeys.group(provider.id),
-                    style: const TextStyle(
-                      color: ModelsChangeColors.muted,
+                    style: TextStyle(
+                      color: colors.muted,
                       fontSize: 12.5,
                       height: 1.6,
                     ),
                   ),
-                  chip: provider.place == null
-                      ? null
-                      : ModelsChangePlaceChip(place: provider.place),
+                  chip: provider.place == null ? null : ModelsChangePlaceChip(place: provider.place),
                 ),
                 ModelsChangeBox(
                   children: [
@@ -204,22 +202,14 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
                       ModelsChangeRow(
                         key: ModelsChangeKeys.option(provider.id, model),
                         title: model,
-                        subtitle:
-                            provider.id == widget.currentProviderId &&
-                                model == widget.currentModel
+                        subtitle: provider.id == widget.currentProviderId && model == widget.currentModel
                             ? l10n.modelsChangeUsedNow
                             : null,
-                        selected:
-                            provider.id == widget.currentProviderId &&
-                            model == widget.currentModel,
-                        trailing:
-                            provider.id == widget.currentProviderId &&
-                                model == widget.currentModel
+                        selected: provider.id == widget.currentProviderId && model == widget.currentModel,
+                        trailing: provider.id == widget.currentProviderId && model == widget.currentModel
                             ? const ModelsChangeCheckMark()
                             : null,
-                        onTap: _saving
-                            ? null
-                            : () => unawaited(_select(provider.id, model)),
+                        onTap: _saving ? null : () => unawaited(_select(provider.id, model)),
                       ),
                   ],
                 ),
