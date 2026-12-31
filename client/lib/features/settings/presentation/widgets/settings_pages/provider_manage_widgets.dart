@@ -100,7 +100,6 @@ class ManageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
     return SizedBox(
       height: 46,
       child: Row(
@@ -116,7 +115,7 @@ class ManageHeader extends StatelessWidget {
             ),
             iconSize: 22,
             color: theme.colorScheme.onSurfaceVariant,
-            icon: Icon(rtl ? Icons.arrow_forward : Icons.arrow_back),
+            icon: const Icon(Icons.arrow_back),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -353,11 +352,8 @@ class ManageSettingsCard extends StatelessWidget {
     final chatUsedNow = chatEnabled && instance.isDefault;
     final chatStateLabel = chatUsedNow
         ? l10n.providerManageUsedNow
-        : (chatUnassigned && !chatEnabled
-            ? l10n.providerManageChatUnassigned
-            : l10n.providerManageNotUsedNow);
+        : (chatUnassigned && !chatEnabled ? l10n.providerManageChatUnassigned : l10n.providerManageNotUsedNow);
     final model = (instance.defaultModel ?? '').trim();
-    final rtl = Directionality.of(context) == TextDirection.rtl;
     return ManageCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -393,9 +389,7 @@ class ManageSettingsCard extends StatelessWidget {
                 _ManageSwitch(
                   switchKey: ProviderManageKeys.chatSwitch,
                   value: chatEnabled,
-                  onChanged: (!instance.supportsAbilities || savingChat)
-                      ? null
-                      : onChatToggle,
+                  onChanged: (!instance.supportsAbilities || savingChat) ? null : onChatToggle,
                 ),
               ],
             ),
@@ -434,7 +428,7 @@ class ManageSettingsCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 10),
                   Icon(
-                    rtl ? Icons.chevron_left : Icons.chevron_right,
+                    Icons.chevron_right,
                     size: 20,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -531,13 +525,26 @@ class _ManageSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       width: 42,
-      height: 26,
+      height: 25,
       child: FittedBox(
-        fit: BoxFit.contain,
-        child: Switch(
-          key: switchKey,
-          value: value,
-          onChanged: onChanged,
+        fit: BoxFit.fill,
+        child: SizedBox(
+          width: 52,
+          height: 32,
+          child: Switch(
+            key: switchKey,
+            value: value,
+            onChanged: onChanged,
+            activeThumbColor: Colors.white,
+            activeTrackColor: const Color(0xFF3B82F6),
+            inactiveThumbColor: const Color(0xFFDDDDDD),
+            inactiveTrackColor: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF4A4A4A)
+                : Colors.grey.shade600,
+            trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+            // An icon slot gives the off thumb the same size as the on thumb.
+            thumbIcon: const WidgetStatePropertyAll(Icon(null)),
+          ),
         ),
       ),
     );

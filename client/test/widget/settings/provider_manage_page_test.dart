@@ -473,7 +473,7 @@ Map<String, dynamic> _snapshot({
     'provider_instance_id': 'go',
     'provider_template_id': 'opencode-go',
     'source': 'live',
-    'fetched_at': now.toIso8601String(),
+    'fetched_at': now.subtract(const Duration(seconds: 65)).toIso8601String(),
     if (planName != null) 'plan_name': planName,
     'windows': [
       for (var i = 0; i < windows; i++)
@@ -547,6 +547,30 @@ Future<void> _pump(WidgetTester tester, [int count = 4]) async {
 void main() {
   AppLocalizations l10nOf(WidgetTester tester) =>
       AppLocalizations.of(tester.element(find.byType(ProviderManagePage)))!;
+
+  testWidgets('Arabic Manage mirrors navigation and uses approved usage copy', (tester) async {
+    await pumpManagePage(
+      tester,
+      locale: const Locale('ar'),
+      usageSupported: true,
+      usageSnapshot: _snapshot(),
+    );
+    final back = tester.widget<IconButton>(find.byKey(ProviderManageKeys.back));
+    expect((back.icon as Icon).icon, Icons.arrow_back);
+    expect(
+      find.descendant(
+        of: find.byKey(ProviderManageKeys.defaultModel),
+        matching: find.byIcon(Icons.chevron_right),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('\u0627\u0644\u0623\u0633\u0628\u0648\u0639'), findsOneWidget);
+    expect(find.text('\u0627\u0644\u0634\u0647\u0631'), findsOneWidget);
+    expect(find.textContaining('\u0642\u0628\u0644 \u062f\u0642\u064a\u0642\u0629'), findsOneWidget);
+    final toggle = find.byKey(ProviderManageKeys.chatSwitch);
+    expect(tester.getSize(toggle), const Size(52, 32));
+    expect(tester.widget<Switch>(toggle).activeThumbColor, Colors.white);
+  });
 
   testWidgets('key shape shows connection, usage rows, settings and actions',
       (tester) async {

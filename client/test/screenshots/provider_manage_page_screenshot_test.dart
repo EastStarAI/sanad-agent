@@ -415,7 +415,7 @@ void main() {
   testWidgets('Arabic 402 account shape with plan and reset credit', (
     tester,
   ) async {
-    const planName = '\u062e\u0637\u0629 Plus';
+    const planName = 'Plus';
     final accountInstance = [
       _instance(
         id: 'chatgpt',
@@ -423,6 +423,7 @@ void main() {
         templateId: 'openai-codex',
         authMethod: 'device_code',
         defaultModel: 'gpt-6.2-sol',
+        allowAutoFailover: true,
         accountLabel: 'work@example.com',
       ),
     ];
@@ -492,6 +493,7 @@ void main() {
         templateId: 'openai-codex',
         authMethod: 'device_code',
         defaultModel: 'gpt-6.2-sol',
+        allowAutoFailover: true,
         accountLabel: 'work@example.com',
       ),
     ];
@@ -506,7 +508,7 @@ void main() {
       usageSnapshot: _snapshot(
         instanceId: 'chatgpt',
         templateId: 'openai-codex',
-        planName: '\u062e\u0637\u0629 Plus',
+        planName: 'Plus',
         windows: const [
           (type: 'session', left: 25.0, resetsIn: Duration(hours: 1, minutes: 10)),
           (type: 'weekly', left: 88.0, resetsIn: Duration(days: 5, hours: 1)),
