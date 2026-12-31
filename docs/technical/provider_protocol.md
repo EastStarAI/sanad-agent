@@ -844,7 +844,7 @@ Task 120 keeps the Chat issuer string byte-identical for unchanged routes, so
 no issuer-equivalence set exists. A model that moves to another wire mints a
 new issuer, and its older Chat history is foreign under this projection.
 
-### OpenCode Zen (card 765)
+### OpenCode Zen (cards 765, 828)
 
 `opencode-zen` is OpenCode's pay-per-use service beside Go's monthly plan. It
 exists only as an instance the user adds with a key in the provider secret
@@ -852,24 +852,31 @@ store. Its template sets `genericEnvFallback: false`, so no `.env` value,
 `ACTIVE_PROVIDER`, `LLM_*` field, legacy `model.options` read or legacy save
 gives it a key, address or model.
 
-- **Address:** exactly `https://opencode.ai/inference/openai/v1` on the
+- **Instance address:** exactly `https://opencode.ai/inference/openai/v1` on the
   OpenAI-compatible protocol. Any other address or protocol is refused
   (`invalid_base_url`) on create, edit, key save, catalog read and turn.
 - **Redirects:** a request that carries Zen's key follows none, same origin
   included. Every other provider keeps the shared credential redirect rule.
-- **Models:** Chat Completions only. `ProviderZenPolicy.decide` is the one
+- **Wires:** Chat (`POST {base}/chat/completions`) and Responses
+  (`POST {base}/responses`, bearer key) on the instance address, and Messages
+  (`POST https://opencode.ai/inference/anthropic/v1/messages`, `x-api-key`).
+  The key goes to these two bases only. The adapters are the ones in the table
+  below, and thinking controls follow the same wire.
+- **Models:** `ProviderZenPolicy.decide` is the one
   decision; the picker, CLI lists, default create and update, `set_default`,
   the snapshot's default and recents, `model.recent.list`, failover and turn
   admission ask it. Its input is the instance's cached model rows, with ids
   normalized, plus the exact models.dev entry; it returns the wire that the
   route uses, and Zen does not opt in to the per-model catalog wire below.
-- **Evidence:** a row that declares type `chat` and `chat-completions`, a
-  models.dev entry on `@ai-sdk/openai-compatible` (or with no package), or a
-  built-in preset (`deepseek-v4.1-flash`, `kimi-k3`, `minimax-m3`) admits a
-  model. Any evidence of another wire, type or address refuses it, and so does
+- **Evidence:** a row that declares type `chat` and one of `chat-completions`,
+  `responses` or `messages`; a models.dev entry on `@ai-sdk/openai-compatible`
+  (or with no package), `@ai-sdk/openai` or `@ai-sdk/anthropic`; or a built-in
+  Chat preset (`deepseek-v4.1-flash`, `kimi-k3`, `minimax-m3`) admits a model
+  on that wire. All evidence must name the same wire and its exact base.
+  Evidence that disagrees, or another wire, type or address, refuses it, and so does
   a `-free` id or no evidence at all. A refused choice or turn fails before
   transport with `model_not_chat`. Reading the catalog needs no model.
-- Responses and Messages models are not offered yet.
+- Models on any other wire (for example Google) are not offered.
 
 Sources (read 2026-12-31):
 [Console models](https://opencode.ai/docs/console/models/),

@@ -1,5 +1,6 @@
-/// OpenCode Zen (card 765): an instance-only provider that offers Chat
-/// Completions models only, through one decision and on one exact address.
+/// OpenCode Zen (cards 765, 828): an instance-only provider that offers Chat,
+/// Responses and Messages models through one decision, each wire on one exact
+/// address.
 /// Synthetic rows and mock transports only; no real key and no live request.
 library;
 
@@ -7,9 +8,11 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/provider_runtime/credential_redirect_client.dart';
 import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
@@ -24,9 +27,17 @@ import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_thinking/native_thinking_directive.dart';
 import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_control_cache_resolver.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/core/setup/provider_setup.dart';
+import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
+import 'package:sanad_agent/engine/adapters/codex_responses_adapter.dart';
+import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
+import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
+import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:test/test.dart';
@@ -35,6 +46,7 @@ import '../../interfaces/platforms/sanad_gateway/handlers/support/provider_handl
 
 const _zenBase = 'https://opencode.ai/inference/openai/v1';
 const _goBase = 'https://opencode.ai/inference/go/openai/v1';
+const _messagesBase = 'https://opencode.ai/inference/anthropic/v1';
 const _model = 'big-pickle';
 
 Map<String, dynamic> _row(
@@ -123,13 +135,20 @@ void main() {
       final zen = readyZen([
         _row(_model),
         _row('gpt-6-luna', api: 'responses'),
-        _row('claude-haiku-5-5', api: 'messages'),
+        _row('claude-haiku-5-5', api: 'messages', base: _messagesBase),
         _row('gemini-4-argon', api: 'interactions'),
         _row('deepseek-v4.1-flash-free'),
+        _row('gpt-6-luna-free', api: 'responses'),
+        _row('claude-free', api: 'messages', base: _messagesBase),
         _row('some-image', type: 'image', api: 'images'),
+        _row('gpt-image', type: 'image', api: 'responses'),
         {'value': 'undeclared'},
       ]);
-      expect((await offers()).picker, [_model]);
+      expect((await offers()).picker, [
+        _model,
+        'gpt-6-luna',
+        'claude-haiku-5-5',
+      ]);
 
       h.instances.setDefault(zen.id, defaultModel: _model);
       RecentModelSelectionService(
@@ -233,12 +252,38 @@ void main() {
 
     final conflicts = <String, List<Map<String, dynamic>>>{
       'no row': [],
-      'Responses wire': [_row(_model, api: 'responses')],
-      'Messages wire': [_row(_model, api: 'messages')],
+      'unknown wire': [_row(_model, api: 'interactions')],
+      'Responses on the Messages address': [
+        _row(_model, api: 'responses', base: _messagesBase),
+      ],
+      'Messages on the Chat address': [_row(_model, api: 'messages')],
+      'Messages on the Go address': [
+        _row(
+          _model,
+          api: 'messages',
+          base: 'https://opencode.ai/inference/go/anthropic/v1',
+        ),
+      ],
+      'two wires and no recommendation': [
+        {
+          'value': _model,
+          'model_metadata': {
+            'type': 'chat',
+            'api': {'responses': {}, 'messages': {}},
+          },
+        },
+      ],
       'image type': [_row(_model, type: 'image')],
       'Go address': [_row(_model, base: _goBase)],
       'foreign address': [_row(_model, base: 'https://evil.example/v1')],
-      'two rows that disagree': [_row(_model), _row(_model, api: 'messages')],
+      'two rows that disagree': [
+        _row(_model),
+        _row(_model, api: 'messages', base: _messagesBase),
+      ],
+      'Responses and Messages rows': [
+        _row(_model, api: 'responses'),
+        _row(_model, api: 'messages', base: _messagesBase),
+      ],
     };
     for (final MapEntry(key: name, value: rows) in conflicts.entries) {
       test('$name is refused at every surface', () async {
@@ -276,7 +321,7 @@ void main() {
     }
   });
 
-  test('models.dev evidence admits Chat and refuses every other wire', () {
+  test('models.dev evidence admits three wires and refuses the rest', () {
     Map<String, dynamic> entry({String? npm, String? api, String out = 'text'}) =>
         {
           'modalities': {
@@ -288,7 +333,10 @@ void main() {
       'plain': {'id': 'plain'},
       'chat': entry(npm: '@ai-sdk/openai-compatible', api: _zenBase),
       'responses': entry(npm: '@ai-sdk/openai', api: _zenBase),
-      'messages': entry(npm: '@ai-sdk/anthropic'),
+      'messages': entry(npm: '@ai-sdk/anthropic', api: _messagesBase),
+      'messages-elsewhere': entry(npm: '@ai-sdk/anthropic', api: _zenBase),
+      'responses-free': entry(npm: '@ai-sdk/openai', api: _zenBase),
+      'responses-image': entry(npm: '@ai-sdk/openai', out: 'image'),
       'google': entry(npm: '@ai-sdk/google'),
       'image': entry(out: 'image'),
       'go-address': entry(api: _goBase),
@@ -308,12 +356,17 @@ void main() {
     );
     expect(
       catalog.keys.where((id) => service.zen.decide(zen, id).allowed),
-      ['plain', 'chat'],
+      ['plain', 'chat', 'responses', 'messages'],
     );
     expect(service.zen.decide(zen, 'chat').wire, ProviderZenPolicy.chatWire);
     // The row and models.dev must agree.
     expect(
-      service.zen.offered(zen, [_row('plain'), _row('messages')]),
+      service.zen.offered(zen, [
+        _row('plain'),
+        _row('messages'),
+        _row('responses'),
+        _row('chat', api: 'responses'),
+      ]),
       [_row('plain')],
     );
     expect(
@@ -321,11 +374,293 @@ void main() {
         templateId: 'opencode-zen',
         displayName: 'Zen 2',
         authMethod: ProviderAuthMethod.apiKey,
-        defaultModel: 'responses',
+        defaultModel: 'google',
       ),
       _refused,
     );
   });
+
+  final wires =
+      <
+        String,
+        ({
+          String model,
+          String base,
+          String url,
+          String apiMode,
+          Type adapter,
+          Map<String, String> auth,
+          List<Map<String, dynamic>> events,
+        })
+      >{
+        'responses': (
+          model: 'gpt-6-luna',
+          base: _zenBase,
+          url: '$_zenBase/responses',
+          apiMode: 'codex_responses',
+          adapter: CodexResponsesAdapter,
+          auth: {'authorization': 'Bearer $harnessApiKey'},
+          events: [
+            {'type': 'response.output_text.delta', 'delta': 'Reading'},
+            {
+              'type': 'response.completed',
+              'response': {
+                'status': 'completed',
+                'output': [
+                  {
+                    'type': 'message',
+                    'role': 'assistant',
+                    'content': [
+                      {'type': 'output_text', 'text': 'Reading'},
+                    ],
+                  },
+                  {
+                    'type': 'function_call',
+                    'id': 'fc_1',
+                    'call_id': 'call-1',
+                    'name': 'read_file',
+                    'arguments': '{"path":"a.txt"}',
+                  },
+                ],
+              },
+            },
+          ],
+        ),
+        'messages': (
+          model: 'claude-haiku-5-5',
+          base: _messagesBase,
+          url: '$_messagesBase/messages',
+          apiMode: 'anthropic_messages',
+          adapter: BaseAnthropicAdapter,
+          auth: {'x-api-key': harnessApiKey},
+          events: [
+            {
+              'type': 'content_block_delta',
+              'index': 0,
+              'delta': {'type': 'text_delta', 'text': 'Reading'},
+            },
+            {
+              'type': 'content_block_start',
+              'index': 1,
+              'content_block': {
+                'type': 'tool_use',
+                'id': 'call-1',
+                'name': 'read_file',
+                'input': {},
+              },
+            },
+            {
+              'type': 'content_block_delta',
+              'index': 1,
+              'delta': {
+                'type': 'input_json_delta',
+                'partial_json': '{"path":"a.txt"}',
+              },
+            },
+            {'type': 'content_block_stop', 'index': 1},
+            {
+              'type': 'message_delta',
+              'delta': {'stop_reason': 'tool_use'},
+            },
+            {'type': 'message_stop'},
+          ],
+        ),
+      };
+  for (final MapEntry(key: api, value: wire) in wires.entries) {
+    group('the $api wire', () {
+      final tools = [
+        ToolSchema(
+          name: 'read_file',
+          description: 'Reads a file',
+          parameters: const {'type': 'object', 'properties': {}},
+        ),
+      ];
+      final history = [Message(role: MessageRole.user, content: 'hi')];
+      late ProviderInstance zen;
+
+      setUp(() async {
+        zen = readyZen([_row(wire.model, api: api, base: wire.base)]);
+        await h.credentials.applyApiKeyEdit(
+          zen.id,
+          action: CredentialAction.replace,
+          newApiKey: harnessApiKey,
+        );
+      });
+
+      /// The adapter that the runtime itself builds, on a mock transport.
+      (LLMAdapter, LLMRequestOptions) turn(http.Client Function() client) {
+        final runtime = AgentRuntimeService(
+          h.config,
+          h.repo,
+          credService: h.credentials,
+        );
+        final route = runtime.resolveSignature(
+          providerId: zen.id,
+          modelId: wire.model,
+        );
+        expect(route.normalizedBaseUrl, wire.base);
+        expect(route.apiMode, wire.apiMode);
+        final adapter = runtime.adapterFor(route);
+        expect(adapter.runtimeType, wire.adapter);
+        return (
+          adapter,
+          LLMRequestOptions(
+            providerInstanceId: zen.id,
+            sessionId: 'session-zen',
+            requestClientFactory: client,
+          ),
+        );
+      }
+
+      test('is picked, default, recent and a failover target', () async {
+        h.repo.update(
+          h.repo.findById(zen.id)!.copyWith(status: InstanceStatus.ready),
+        );
+        h.instances.setDefault(zen.id, defaultModel: wire.model);
+        RecentModelSelectionService(
+          h.repo,
+        ).selectModel(instanceId: zen.id, modelId: wire.model);
+        final shown = await offers();
+        expect(shown.picker, [wire.model]);
+        expect(shown.recents, [wire.model]);
+        expect(shown.snapshot['default_model'], wire.model);
+        expect(failoverTo(wire.model), zen.id);
+      });
+
+      test('streams text and a tool call, then sends the result', () async {
+        final seen = <http.Request>[];
+        final (adapter, options) = turn(
+          () => MockClient((request) async {
+            seen.add(request);
+            return http.Response(
+              wire.events.map((e) => 'data: ${jsonEncode(e)}\n\n').join(),
+              200,
+            );
+          }),
+        );
+        final chunks = await adapter
+            .generateStream(history, tools: tools, options: options)
+            .toList();
+        expect(chunks.map((c) => c.message.content).join(), contains('Reading'));
+        final call = chunks
+            .expand((c) => c.message.toolCalls ?? const <ToolCall>[])
+            .single;
+        expect(call.id, 'call-1');
+        expect(call.name, 'read_file');
+        expect(call.arguments, {'path': 'a.txt'});
+
+        await adapter
+            .generateStream(
+              [
+                ...history,
+                Message(
+                  role: MessageRole.assistant,
+                  content: 'Reading',
+                  toolCalls: [call],
+                ),
+                Message(
+                  role: MessageRole.tool,
+                  content: 'file body',
+                  toolCallId: call.id,
+                ),
+              ],
+              tools: tools,
+              options: options,
+            )
+            .drain<void>();
+        expect(seen.map((r) => r.url.toString()), [wire.url, wire.url]);
+        for (final request in seen) {
+          for (final MapEntry(:key, :value) in wire.auth.entries) {
+            expect(request.headers[key], value);
+          }
+          expect(request.headers['x-opencode-session'], 'session-zen');
+          final body = jsonDecode(request.body) as Map;
+          expect(body['model'], wire.model);
+          expect(body['stream'], isTrue);
+          expect(body['tools'], hasLength(1));
+        }
+        expect(seen.last.body, contains('call-1'));
+        expect(seen.last.body, contains('file body'));
+      });
+
+      test('reports a server error and follows no redirect', () async {
+        for (final (status, location) in [
+          (500, null),
+          for (final code in [301, 302, 303, 307, 308]) ...[
+            (code, '${wire.base}/elsewhere'),
+            (code, 'https://evil.example/v1'),
+          ],
+        ]) {
+          final urls = <String>[];
+          // A guard that follows must not survive around Zen's key.
+          final (adapter, options) = turn(
+            () => CredentialRedirectClient(
+              MockClient((request) async {
+                urls.add(request.url.toString());
+                return http.Response(
+                  '{"error":{"message":"boom"}}',
+                  status,
+                  headers: {'location': ?location},
+                );
+              }),
+            ),
+          );
+          final failure = throwsA(
+            location?.contains('evil') ?? false
+                ? isA<CrossOriginRedirectException>()
+                : isA<LlmHttpException>().having(
+                    (e) => e.statusCode,
+                    'statusCode',
+                    status,
+                  ),
+          );
+          await expectLater(
+            adapter.generateResponse(history, options: options),
+            failure,
+          );
+          await expectLater(
+            adapter.generateStream(history, options: options).drain<void>(),
+            failure,
+          );
+          expect(urls, [wire.url, wire.url], reason: '$status $location');
+        }
+      });
+
+      test('a thinking choice follows the wire of the decision', () {
+        Map<String, dynamic>? catalog(String _, String model) => {
+          'reasoning': true,
+          'reasoning_options': [
+            {
+              'type': 'effort',
+              'values': ['low', 'high'],
+            },
+          ],
+          'provider': {
+            'npm': api == 'messages' ? '@ai-sdk/anthropic' : '@ai-sdk/openai',
+            'api': wire.base,
+          },
+        };
+        final resolved = ThinkingSelectionResolver(
+          instances: h.repo,
+          cacheResolver: ThinkingControlCacheResolver(h.repo),
+          assembler: buildDefaultThinkingCapabilityAssembler(
+            modelsDevLookup: catalog,
+          ),
+          registry: buildProviderThinkingRegistry(),
+        ).resolve(
+          providerInstanceId: zen.id,
+          modelId: wire.model,
+          selectionId: 'high',
+        );
+        expect(
+          resolved.directive,
+          api == 'messages'
+              ? isA<AnthropicAdaptiveDirective>()
+              : isA<ResponsesReasoningDirective>(),
+        );
+      });
+    });
+  }
 
   test('only the exact address takes a key, an edit or a turn', () async {
     final zen = readyZen([_row(_model)]);
@@ -539,6 +874,7 @@ void main() {
             'data': [
               {'id': 'kimi-k3', ...row},
               {'id': 'gpt-6-luna', ...row, 'recommended_api': 'responses'},
+              {'id': 'gemini-4-argon', ...row, 'recommended_api': 'google'},
             ],
           }),
           200,
@@ -547,10 +883,14 @@ void main() {
     );
     final zen = readyZen(const []);
     final live = await adapter.getAvailableModels();
-    expect(live.map((m) => m.value), ['kimi-k3', 'gpt-6-luna']);
+    expect(live.map((m) => m.value), [
+      'kimi-k3',
+      'gpt-6-luna',
+      'gemini-4-argon',
+    ]);
     expect(
       h.instances.zen.offered(zen, live).map((m) => m.value),
-      ['kimi-k3'],
+      ['kimi-k3', 'gpt-6-luna'],
     );
   });
 }

@@ -3,6 +3,7 @@ library;
 
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_thinking/provider_thinking_policy.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_stale_evidence.dart';
@@ -105,19 +106,30 @@ class ThinkingCapabilityAssembler {
 
   /// [instance] viewed through [modelId]'s catalog-declared wire (Task 120),
   /// so protocol, api mode and the models.dev wire follow the model's route.
-  ProviderInstance routeInstance(ProviderInstance instance, String modelId) =>
-      ProviderModelWire.routeInstance(
-        instance,
-        modelId,
-        lookup: _modelsDevLookup,
-      );
+  /// Zen's own decision also reads the model's cached [rows].
+  ProviderInstance routeInstance(
+    ProviderInstance instance,
+    String modelId, {
+    Iterable<Object?>? rows,
+  }) => ProviderZenPolicy.isZen(instance.template)
+      ? ProviderZenPolicy.routeInstance(
+          instance,
+          modelId,
+          rows: rows,
+          lookup: _modelsDevLookup,
+        )
+      : ProviderModelWire.routeInstance(
+          instance,
+          modelId,
+          lookup: _modelsDevLookup,
+        );
 
   /// Resolves the single layer that owns [model] on [instance].
   ThinkingCapabilityLayer resolveLayer({
     required ProviderInstance instance,
     required ModelOption model,
   }) {
-    instance = routeInstance(instance, model.value);
+    instance = routeInstance(instance, model.value, rows: [model]);
     final override = _config?.modelAwarePolicy
         .capabilityOverrideFor(model.value)
         ?.thinkingControl;
@@ -237,7 +249,7 @@ class ThinkingCapabilityAssembler {
     DateTime? observedAt,
     String? evidenceSource,
   }) {
-    instance = routeInstance(instance, model.value);
+    instance = routeInstance(instance, model.value, rows: [model]);
     final layer = resolveLayer(instance: instance, model: model);
     final descriptor = _assembleLayer(
       layer,

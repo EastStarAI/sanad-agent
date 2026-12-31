@@ -35,6 +35,7 @@ import 'user_attachment_wire_discloser.dart';
 import '../llm_request_dumper.dart';
 import '../../core/provider_runtime/credential_redirect_client.dart';
 import '../../core/provider_runtime/provider_endpoint_resolver.dart';
+import '../../core/provider_runtime/provider_zen_policy.dart';
 
 class BaseAnthropicAdapter
     implements LLMAdapter, ToolResultMediaCapabilityProvider {
@@ -116,6 +117,7 @@ class BaseAnthropicAdapter
       try {
         final response = await CredentialRedirectClient.wrap(
           client ?? http.Client(),
+          followRedirects: !ProviderZenPolicy.isZen(profile),
         ).get(
           modelsEndpoint,
           headers: headers,
@@ -272,6 +274,7 @@ class BaseAnthropicAdapter
     final transport = ProviderRequestTransport(
       options: options,
       adapterSharedClient: client,
+      followRedirects: !ProviderZenPolicy.isZen(profile),
     );
     late http.Response response;
     try {
@@ -410,6 +413,7 @@ class BaseAnthropicAdapter
     final transport = ProviderRequestTransport(
       options: options,
       adapterSharedClient: client,
+      followRedirects: !ProviderZenPolicy.isZen(profile),
     );
     final request = http.Request('POST', url);
     request.headers.addAll(_anthropicHeaders(options: options));
