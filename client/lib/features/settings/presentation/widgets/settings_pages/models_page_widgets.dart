@@ -60,6 +60,7 @@ class ModelsTasksSection extends StatelessWidget {
     required this.onOpenChat,
     required this.onOpenTranscription,
     required this.onOpenSearch,
+    required this.onOpenImageGeneration,
     this.answeredDictation,
   });
 
@@ -67,6 +68,7 @@ class ModelsTasksSection extends StatelessWidget {
   final VoidCallback onOpenChat;
   final VoidCallback onOpenTranscription;
   final VoidCallback onOpenSearch;
+  final VoidCallback onOpenImageGeneration;
 
   /// The last answered transcription status for the inspected device;
   /// null before any answer (or on an older Agent).
@@ -86,6 +88,7 @@ class ModelsTasksSection extends StatelessWidget {
         onOpenChat: onOpenChat,
         onOpenTranscription: onOpenTranscription,
         onOpenSearch: onOpenSearch,
+        onOpenImageGeneration: onOpenImageGeneration,
         answeredDictation: answeredDictation,
       );
       if (visual == null) continue;
@@ -152,6 +155,7 @@ _TaskVisual? _taskVisual(
   required VoidCallback onOpenChat,
   required VoidCallback onOpenTranscription,
   required VoidCallback onOpenSearch,
+  required VoidCallback onOpenImageGeneration,
   DictationModelStatus? answeredDictation,
 }) {
   final title = _taskTitle(l10n, task.ability);
@@ -307,8 +311,51 @@ _TaskVisual? _taskVisual(
         );
       }
       return _TaskVisual(title: title, value: l10n.modelsNotReady);
+    case 'image_generation':
+      // Without candidates from a newer Agent there is no choice to offer;
+      // the row keeps the coming-soon surface it always had.
+      final candidates = task.candidates;
+      final provider = task.providerName?.trim() ?? '';
+      if (!task.executable) {
+        return _TaskVisual(title: title, value: l10n.modelsComingSoon);
+      }
+      if (candidates == null) {
+        // An older Agent reports no candidates: keep what the row showed
+        // without offering a choice.
+        if (task.isChosen && provider.isNotEmpty) {
+          return _TaskVisual(
+            title: title,
+            value: provider,
+            place: _knownPlace(task.place),
+          );
+        }
+        return _TaskVisual(title: title, value: l10n.modelsComingSoon);
+      }
+      if (task.isChosen && provider.isNotEmpty) {
+        return _TaskVisual(
+          title: title,
+          value: provider,
+          place: _knownPlace(task.place),
+          actionLabel: l10n.modelsActionChange,
+          onAction: onOpenImageGeneration,
+        );
+      }
+      if (provider.isNotEmpty) {
+        return _TaskVisual(
+          title: title,
+          value: l10n.modelsChangeImageNeedsAttention(provider),
+          actionLabel: l10n.modelsActionChange,
+          onAction: onOpenImageGeneration,
+        );
+      }
+      return _TaskVisual(
+        title: title,
+        value: l10n.modelsNotChosenYet,
+        actionLabel: l10n.modelsActionChoose,
+        onAction: onOpenImageGeneration,
+      );
     default:
-      // read_aloud, image_generation and realtime have no execution path yet.
+      // read_aloud and realtime have no execution path yet.
       if (task.isChosen && task.executable) {
         final provider = task.providerName?.trim() ?? '';
         if (provider.isNotEmpty) {

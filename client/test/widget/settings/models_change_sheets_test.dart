@@ -177,6 +177,14 @@ Future<void> _openTranscription(WidgetTester tester, {double width = 390}) async
   await _frames(tester);
 }
 
+Future<void> _openImageGeneration(WidgetTester tester) async {
+  final action = find.byKey(ModelsPageKeys.taskAction('image_generation'));
+  await tester.ensureVisible(action);
+  await tester.pump();
+  await tester.tap(action);
+  await _frames(tester);
+}
+
 Future<void> _openSearch(WidgetTester tester, {double width = 390}) async {
   final action = find.byKey(ModelsPageKeys.taskAction('search'));
   await tester.ensureVisible(action);
@@ -2043,6 +2051,280 @@ void main() {
     }
   });
 
+
+  group('image generation Change sheet', () {
+    Map<String, dynamic> candidate({
+      required String id,
+      required String name,
+      required String templateId,
+      bool ready = true,
+      String? reason,
+      bool selected = false,
+    }) => {
+      'provider_instance_id': id,
+      'provider_name': name,
+      'template_id': templateId,
+      'place': 'cloud',
+      'model': templateId == 'openai-codex'
+          ? 'gpt-image-2'
+          : 'gpt-image-2.6-flare',
+      'ready': ready,
+      if (reason != null) 'reason': reason,
+      'selected': selected,
+    };
+
+    Map<String, dynamic> task({
+      required String state,
+      String? providerId,
+      String? providerName,
+      String? reason,
+      List<Map<String, dynamic>>? candidates,
+      bool executable = true,
+    }) => {
+      'ability': 'image_generation',
+      'state': state,
+      'executable': executable,
+      if (providerId != null) 'provider_instance_id': providerId,
+      if (providerName != null) 'provider_name': providerName,
+      if (reason != null) 'reason': reason,
+      if (candidates != null) 'candidates': candidates,
+    };
+
+    testWidgets('not chosen offers Choose, lists candidates with readiness, saves the chosen one', (
+      tester,
+    ) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        settings: settings,
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(
+              state: 'not_chosen',
+              candidates: [
+                candidate(
+                  id: 'codex-1',
+                  name: 'ChatGPT',
+                  templateId: 'openai-codex',
+                ),
+                candidate(
+                  id: 'openai-1',
+                  name: 'OpenAI',
+                  templateId: 'openai',
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final l10n = _l10n(tester);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(ModelsPageKeys.taskValue('image_generation')),
+            )
+            .data,
+        l10n.modelsNotChosenYet,
+      );
+      final choose = find.byKey(
+        ModelsPageKeys.taskAction('image_generation'),
+      );
+      expect(
+        find.descendant(of: choose, matching: find.text(l10n.modelsActionChoose)),
+        findsOneWidget,
+      );
+
+      await _openImageGeneration(tester);
+      expect(
+        find.byKey(ModelsChangeKeys.sheet('image_generation')),
+        findsOneWidget,
+      );
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.imageOption('openai-1')), findsOneWidget);
+      expect(find.byType(ModelsChangeCheckMark), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
+
+      await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
+      await _frames(tester);
+
+      expect(settings.updates, [
+        {'image_generation_provider': 'openai-1'},
+      ]);
+      expect(find.byKey(ModelsChangeKeys.sheet('image_generation')), findsNothing);
+    });
+
+    testWidgets('chosen row offers Change and marks the chosen connection', (
+      tester,
+    ) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        settings: settings,
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(
+              state: 'chosen',
+              providerId: 'codex-1',
+              providerName: 'ChatGPT',
+              candidates: [
+                candidate(
+                  id: 'codex-1',
+                  name: 'ChatGPT',
+                  templateId: 'openai-codex',
+                  selected: true,
+                ),
+                candidate(
+                  id: 'openai-1',
+                  name: 'OpenAI',
+                  templateId: 'openai',
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final l10n = _l10n(tester);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(ModelsPageKeys.taskValue('image_generation')),
+            )
+            .data,
+        'ChatGPT',
+      );
+      await _openImageGeneration(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('codex-1')),
+          matching: find.byType(ModelsChangeCheckMark),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('codex-1')),
+          matching: find.text(l10n.modelsChangeImageChatGpt),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('openai-1')),
+          matching: find.text(l10n.modelsChangeImageApiKey),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
+      await _frames(tester);
+      expect(settings.updates, [
+        {'image_generation_provider': 'openai-1'},
+      ]);
+    });
+
+    testWidgets('a stored connection whose key was removed shows not ready and cannot be tapped', (
+      tester,
+    ) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        settings: settings,
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(
+              state: 'not_ready',
+              providerId: 'openai-1',
+              providerName: 'OpenAI',
+              reason: 'key_missing',
+              candidates: [
+                candidate(
+                  id: 'openai-1',
+                  name: 'OpenAI',
+                  templateId: 'openai',
+                  ready: false,
+                  reason: 'key_missing',
+                  selected: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final l10n = _l10n(tester);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(ModelsPageKeys.taskValue('image_generation')),
+            )
+            .data,
+        l10n.modelsChangeImageNeedsAttention('OpenAI'),
+      );
+      await _openImageGeneration(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('openai-1')),
+          matching: find.text(l10n.modelsImageKeyMissing),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
+      await _frames(tester);
+      expect(settings.updates, isEmpty);
+      expect(
+        find.byKey(ModelsChangeKeys.sheet('image_generation')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('trial off keeps Coming soon with no action', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson()),
+      );
+      final l10n = _l10n(tester);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(ModelsPageKeys.taskValue('image_generation')),
+            )
+            .data,
+        l10n.modelsComingSoon,
+      );
+      expect(
+        find.byKey(ModelsPageKeys.taskAction('image_generation')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('an older Agent without candidates shows no button', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(state: 'chosen', providerName: 'ChatGPT'),
+          ),
+        ),
+      );
+      expect(
+        find.byKey(ModelsPageKeys.taskAction('image_generation')),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(ModelsPageKeys.taskValue('image_generation')),
+            )
+            .data,
+        'ChatGPT',
+      );
+    });
+  });
+
   // Evidence pictures ride on this suite behind the same environment
   // variable the old standalone screenshot file used; without it no
   // capture test is registered at all (nothing always-skipping).
@@ -2054,6 +2336,8 @@ void main() {
       'search',
       'serper-key',
       'sanad',
+      'image',
+      'image-row',
     ]) {
       for (final locale in const [Locale('en'), Locale('ar')]) {
         testWidgets(

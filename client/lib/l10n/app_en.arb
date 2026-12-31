@@ -3120,6 +3120,23 @@
   "modelsTranscriptionChooseSource": "Choose a transcription source",
   "modelsChangeSearchKeyLabel": "Serper API key",
   "modelsChangeSearchKeyHint": "Enter the key",
+  "modelsImageReady": "Ready",
+  "modelsImageNotReady": "Not ready",
+  "modelsImageSignInRequired": "Sign in to ChatGPT",
+  "modelsImageSignInExpired": "ChatGPT sign-in expired",
+  "modelsImageKeyMissing": "API key missing",
+  "modelsImageAddressChanged": "Connection address not supported",
+  "modelsChangeImageNeedsAttention": "{provider} \u00b7 not ready",
+  "@modelsChangeImageNeedsAttention": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "modelsChangeImageChatGpt": "ChatGPT plan",
+  "modelsChangeImageApiKey": "OpenAI API key \u00b7 paid",
+  "modelsChangeImageAddProvider": "Add a provider",
   "modelsSanadPageTitle": "Sanad models",
   "modelsSanadInstalled": "Transcription: installed",
   "modelsSanadAvailable": "Available to download",

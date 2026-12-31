@@ -45,7 +45,7 @@ Future<void> captureModelsChangeSurface(
     isOnline: true,
   );
   final commands = FakeModelsCommands(
-    response: modelsPayload(page: pageJson(chatModel: _currentChatModel)),
+    response: modelsPayload(page: pageJson(chatModel: _currentChatModel, imageTask: surface.startsWith('image') ? _captureImageTask() : null)),
   );
   final settings = FakeModelsSettings();
   final setup = FakeProviderSetup(
@@ -115,6 +115,25 @@ Future<void> captureModelsChangeSurface(
       );
       await _pumpFixed(tester, frames: 4);
       expect(find.byKey(ModelsChangeKeys.serperKeyField), findsOneWidget);
+    case 'image':
+      await tapFinder(
+        find.byKey(ModelsPageKeys.taskAction('image_generation')),
+        reveal: true,
+      );
+      expect(
+        find.byKey(ModelsChangeKeys.sheet('image_generation')),
+        findsOneWidget,
+      );
+      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+    case 'image-row':
+      await tester.ensureVisible(
+        find.byKey(ModelsPageKeys.taskRow('image_generation')),
+      );
+      await _pumpFixed(tester);
+      expect(
+        find.byKey(ModelsPageKeys.taskAction('image_generation')),
+        findsOneWidget,
+      );
     case 'sanad':
       await tapFinder(
         find.byKey(ModelsPageKeys.providerAction('sanad')),
@@ -158,6 +177,36 @@ Future<void> _loadFonts() async {
 }
 
 const _currentChatModel = 'deepseek-v4.1-flash';
+
+Map<String, dynamic> _captureImageTask() => {
+  'ability': 'image_generation',
+  'state': 'chosen',
+  'executable': true,
+  'provider_instance_id': 'codex-1',
+  'provider_name': 'ChatGPT',
+  'place': 'cloud',
+  'model': 'gpt-image-2',
+  'candidates': [
+    {
+      'provider_instance_id': 'codex-1',
+      'provider_name': 'ChatGPT',
+      'template_id': 'openai-codex',
+      'place': 'cloud',
+      'model': 'gpt-image-2',
+      'ready': true,
+      'selected': true,
+    },
+    {
+      'provider_instance_id': 'openai-1',
+      'provider_name': 'OpenAI',
+      'template_id': 'openai',
+      'place': 'cloud',
+      'model': 'gpt-image-2.6-flare',
+      'ready': true,
+      'selected': false,
+    },
+  ],
+};
 
 ModelCacheSnapshotDto _captureSnapshot() => ModelCacheSnapshotDto.fromJson(
   const {
