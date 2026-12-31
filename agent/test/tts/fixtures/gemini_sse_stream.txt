@@ -7,3 +7,4 @@ data: {"event_type":"step.delta","event_id":"evt_2","delta":{"type":"audio","mim
 event: interaction.completed
 data: {"event_type":"interaction.completed","event_id":"evt_3","interaction":{"id":"int_1","status":"completed"}}
 
+: End of fixture

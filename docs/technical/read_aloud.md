@@ -347,7 +347,8 @@ The Gemini binding posts JSON to `https://generativelanguage.googleapis.com`
 `/v1beta/interactions` with `x-goog-api-key` and `stream: true`, and decodes
 the SSE stream: a `step.delta` whose `delta` is `type: "audio"` carries base64
 `data` and `mime_type: "audio/l16"`; `interaction.completed` (status
-`completed`) is the provider's own end; `error` refuses the sentence. The
+`completed`) in a fully framed SSE event is the provider's own end; `error`
+refuses the sentence. HTTP EOF does not complete an unterminated SSE event. The
 shape is grounded in the Interactions API schema
 (<https://ai.google.dev/api/interactions>, read 2027-01-01) and the offline
 fixture `agent/test/tts/fixtures/gemini_sse_stream.txt`; no live request was

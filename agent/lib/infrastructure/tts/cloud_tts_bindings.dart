@@ -254,7 +254,11 @@ class _GeminiSseDecoder implements CloudTtsDecoder {
         _pending.add(byte);
         continue;
       }
-      _line(utf8.decode(_pending, allowMalformed: true).trim(), sound);
+      final line = utf8.decode(_pending);
+      _line(
+        line.endsWith('\r') ? line.substring(0, line.length - 1) : line,
+        sound,
+      );
       _pending.clear();
     }
     return sound;
@@ -262,12 +266,7 @@ class _GeminiSseDecoder implements CloudTtsDecoder {
 
   @override
   void close() {
-    if (_pending.isNotEmpty) {
-      final sound = <Uint8List>[];
-      _line(utf8.decode(_pending, allowMalformed: true).trim(), sound);
-      _pending.clear();
-      _dispatch(sound);
-    }
+    // EOF does not dispatch an SSE frame that lacked its blank delimiter.
     if (!_ended) {
       throw const TtsException(
         'failed',
@@ -278,7 +277,7 @@ class _GeminiSseDecoder implements CloudTtsDecoder {
 
   void _line(String line, List<Uint8List> sound) {
     if (line.startsWith('data:')) {
-      _data.write(line.substring(5).trim());
+      _data.writeln(line.substring(5));
     } else if (line.isEmpty && _data.isNotEmpty) {
       _dispatch(sound);
     }
@@ -303,7 +302,7 @@ class _GeminiSseDecoder implements CloudTtsDecoder {
       case 'interaction.completed':
         final interaction = event['interaction'];
         final status = interaction is Map ? interaction['status'] : null;
-        if (status is String && status != 'completed') {
+        if (status != 'completed') {
           throw const TtsException('failed', 'voice answer did not complete');
         }
         _ended = true;
@@ -311,7 +310,7 @@ class _GeminiSseDecoder implements CloudTtsDecoder {
         final delta = event['delta'];
         if (delta is! Map || delta['type'] != 'audio') return;
         final mimeType = delta['mime_type'];
-        if (mimeType != null && mimeType != 'audio/l16') {
+        if (mimeType != 'audio/l16') {
           // WAV and other containers are refused, never read as raw PCM.
           throw const TtsException('failed', 'unsupported voice answer format');
         }

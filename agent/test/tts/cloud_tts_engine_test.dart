@@ -279,7 +279,10 @@ void main() {
         'text': 'sentence',
       });
       final stream = transport.streams.single;
-      for (var start = 0; start < pcm.length; start += 4001) {
+      stream.controller.add(pcm.sublist(0, 4001));
+      await settle();
+      expect(soundOf(), pcm.sublist(0, 4000));
+      for (var start = 4001; start < pcm.length; start += 4001) {
         stream.controller.add(
           pcm.sublist(start, (start + 4001).clamp(0, pcm.length)),
         );
@@ -304,7 +307,23 @@ void main() {
           }),
           _sse(_completed),
         ],
-        'cut stream': [_fixture().sublist(0, _fixture().length - 140)],
+        'cut stream after sound': [_sse(_audioDelta('AQI='))],
+        for (final suffix in ['', '\n', '\n \n'])
+          'cut completion frame with suffix ${jsonEncode(suffix)}': [
+            _sse(_audioDelta('AQI=')),
+            utf8.encode('data: ${jsonEncode(_completed)}$suffix'),
+          ],
+        'completion without a completed status': [
+          _sse(_audioDelta('AQI=')),
+          _sse(const {'event_type': 'interaction.completed'}),
+        ],
+        'unlabelled audio': [
+          _sse(const {
+            'event_type': 'step.delta',
+            'delta': {'type': 'audio', 'data': 'AQI='},
+          }),
+          _sse(_completed),
+        ],
         'wav bytes': [
           _sse(_audioDelta(base64Encode([82, 73, 70, 70]), mime: 'audio/wav')),
           _sse(_completed),
@@ -418,28 +437,23 @@ void main() {
     () async {
       final transport = _FakeTransport();
       final engine = engineFor(kGeminiTts, transport);
-      final stream = transport.streams;
-      speak(ReadAloudSessionOwner(engine: () => engine), 'one');
-      await settle();
-      final fake = stream.single;
-      fake.controller.add(_fixture());
-      await settle();
-      expect(soundOf(), [1, 2, 3, 4, 5, 6]);
-
-      sent.clear();
+      final received = <int>[];
       final done = Completer<void>();
-      final out = engine.speak('again', id: 'probe');
-      out.listen((_) {}, onDone: done.complete);
+      engine
+          .speak('sentence', id: 'one')
+          .listen(received.addAll, onDone: done.complete);
+      final stream = transport.streams.single;
+      stream.controller.add(_sse(_audioDelta('AQI=')));
       await settle();
-      final second = stream[1];
-      second.controller.add(_fixture());
-      await settle();
-      await engine.cancel('probe');
-      expect(second.aborted, isTrue);
+      expect(received, [1, 2]);
+
+      await engine.cancel('one');
+      expect(stream.aborted, isTrue);
+      stream.controller.add(_sse(_audioDelta('AwQ=')));
       await done.future.timeout(const Duration(seconds: 2));
-      second.controller.add(_fixture());
-      await settle();
-      expect(log(), isEmpty);
+      await stream.controller.close();
+      expect(received, [1, 2]);
+      expect(transport.calls, hasLength(1));
     },
   );
 
