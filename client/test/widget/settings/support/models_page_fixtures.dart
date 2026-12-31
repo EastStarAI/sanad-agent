@@ -343,10 +343,13 @@ Map<String, dynamic> pageJson({
   bool decisionsNotReady = false,
   String searchProvider = 'ddg',
   bool searchHasKey = false,
+  String? searchConnectionId,
   bool searchUnknown = false,
   String? unknownPlaceProvider,
 }) => {
   'chat_off': chatOff,
+  if (searchConnectionId != null)
+    'search': {'connection_id': searchConnectionId},
   'tasks': [
     if (!chatChosen)
       {

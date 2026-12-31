@@ -3,6 +3,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart'
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/evolution/db/sqlite_transaction.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
@@ -22,6 +23,7 @@ class ProviderInstanceMutationCommandHandler {
     required Map<String, dynamic> Function(ProviderInstance instance)
     projectInstanceWithoutCredential,
     required void Function() invalidateRuntimeCache,
+    this.serperOwner,
   }) : _instances = instances,
        _repository = repository,
        _abilities = abilities,
@@ -36,6 +38,7 @@ class ProviderInstanceMutationCommandHandler {
   final Map<String, dynamic> Function(ProviderInstance instance)
   _projectInstanceWithoutCredential;
   final void Function() _invalidateRuntimeCache;
+  final SerperCredentialOwner? serperOwner;
 
   Future<Map<String, dynamic>> buildCreateEnvelope(
     CanonicalEvent event,
@@ -56,26 +59,33 @@ class ProviderInstanceMutationCommandHandler {
         templateId: templateId,
         raw: event.payload['abilities'],
       );
-      final created = SqliteTransaction.joinOrRun(_repository.db, () {
-        final instance = _instances.create(
-          templateId: templateId,
-          displayName: displayName,
-          authMethod: authMethod,
-          protocol: protocol,
-          baseUrl: baseUrl,
-          defaultModel: defaultModel,
-          requestsPerMinute: requestsPerMinute,
-          allowAutoFailover: allowAutoFailover ?? true,
-          makeDefault: isDefault,
-        );
-        if (abilityStates.isNotEmpty) {
-          _abilities.applyDeclaredAbilityStates(
-            instance: instance,
-            states: abilityStates,
+      Future<ProviderInstance> createInstance() async {
+        return SqliteTransaction.joinOrRun(_repository.db, () {
+          final instance = _instances.create(
+            templateId: templateId,
+            displayName: displayName,
+            authMethod: authMethod,
+            protocol: protocol,
+            baseUrl: baseUrl,
+            defaultModel: defaultModel,
+            requestsPerMinute: requestsPerMinute,
+            allowAutoFailover: allowAutoFailover ?? true,
+            makeDefault: isDefault,
           );
-        }
-        return _instances.findById(instance.id)!;
-      });
+          if (abilityStates.isNotEmpty) {
+            _abilities.applyDeclaredAbilityStates(
+              instance: instance,
+              states: abilityStates,
+            );
+          }
+          return _instances.findById(instance.id)!;
+        });
+      }
+
+      final owner = serperOwner;
+      final created = templateId == serperSearchTemplateId && owner != null
+          ? await owner.runLocked(createInstance)
+          : await createInstance();
 
       _invalidateRuntimeCache();
 

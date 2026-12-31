@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 import '../sanad_protocol_bridge.dart';
@@ -19,6 +20,7 @@ class ProviderCredentialCommandHandler {
   final ProviderInstanceVerifier verifier;
   final SanadProtocolBridge bridge;
   final void Function() invalidateRuntimeCache;
+  final SerperCredentialOwner? serperOwner;
 
   ProviderCredentialCommandHandler({
     required this.credentials,
@@ -26,6 +28,7 @@ class ProviderCredentialCommandHandler {
     required this.verifier,
     required this.bridge,
     required this.invalidateRuntimeCache,
+    this.serperOwner,
   });
 
   /// `provider.instance.test`: connection verification without making the
@@ -58,11 +61,20 @@ class ProviderCredentialCommandHandler {
     final apiKey = event.payload['api_key'] as String?;
 
     try {
-      final summary = await credentials.applyApiKeyEdit(
-        instanceId,
-        action: action,
-        newApiKey: apiKey,
-      );
+      final instance = instances.findById(instanceId);
+      final owner = serperOwner;
+      final summary = owner != null &&
+              instance?.templateId == serperSearchTemplateId
+          ? await owner.updateConnectionCredential(
+              instanceId,
+              action: action,
+              newApiKey: apiKey,
+            )
+          : await credentials.applyApiKeyEdit(
+              instanceId,
+              action: action,
+              newApiKey: apiKey,
+            );
 
       instances.reconcileStatus(
         instanceId,

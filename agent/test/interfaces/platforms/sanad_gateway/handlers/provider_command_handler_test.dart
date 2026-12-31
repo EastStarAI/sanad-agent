@@ -13,6 +13,7 @@ import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_key_carry_service.dart';
 import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
@@ -1129,6 +1130,99 @@ void main() {
             .where((instance) => instance.templateId == serperSearchTemplateId),
         hasLength(1),
       );
+    });
+
+    test('gateway removal retires the legacy key before any carry ran', () async {
+      const legacyKey = 'word-like-pre-carry-legacy-key';
+      const userKey = 'word-like-pre-carry-user-key';
+      await h.env.upsert({
+        serperLegacyApiKeyName: legacyKey,
+        'WEB_SEARCH_PROVIDER': 'serper',
+      });
+      final createdEnvelope = await h.instanceCreate({
+        'request_id': 'pre-carry-create',
+        'template_id': serperSearchTemplateId,
+        'display_name': 'Serper',
+        'auth_method': ProviderAuthMethod.apiKey,
+      });
+      final created = h.payloadOf(createdEnvelope)['instance'] as Map;
+      final instanceId = created['id'] as String;
+      final keyEnvelope = await h.credentialUpdate({
+        'request_id': 'pre-carry-key',
+        'provider_instance_id': instanceId,
+        'action': CredentialAction.replace,
+        'api_key': userKey,
+      });
+      expect(h.payloadOf(keyEnvelope)['error'], isNull);
+      expect(h.serperOwner.effectiveKey, userKey);
+
+      final removeEnvelope = await h.instanceRemove({
+        'request_id': 'pre-carry-remove',
+        'provider_instance_id': instanceId,
+      });
+
+      expect(h.payloadOf(removeEnvelope)['removed'], isTrue);
+      expect(h.serperOwner.carryState.phase, SerperCarryPhase.removed);
+      expect(h.serperOwner.resolve().source, SerperKeySource.none);
+      expect(h.serperOwner.effectiveKey, isEmpty);
+      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
+      expect(
+        await SerperKeyCarryService(owner: h.serperOwner).run(),
+        SerperKeyCarryOutcome.alreadyComplete,
+      );
+      expect(
+        h.instances
+            .findAll()
+            .where((instance) => instance.templateId == serperSearchTemplateId),
+        isEmpty,
+      );
+      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
+    });
+
+    test('gateway key clear retires the legacy key before any carry ran', () async {
+      const legacyKey = 'word-like-pre-carry-clear-legacy';
+      const userKey = 'word-like-pre-carry-clear-user';
+      await h.env.upsert({
+        serperLegacyApiKeyName: legacyKey,
+        'WEB_SEARCH_PROVIDER': 'serper',
+      });
+      final createdEnvelope = await h.instanceCreate({
+        'request_id': 'clear-create',
+        'template_id': serperSearchTemplateId,
+        'display_name': 'Serper',
+        'auth_method': ProviderAuthMethod.apiKey,
+      });
+      final created = h.payloadOf(createdEnvelope)['instance'] as Map;
+      final instanceId = created['id'] as String;
+      await h.credentialUpdate({
+        'request_id': 'clear-key',
+        'provider_instance_id': instanceId,
+        'action': CredentialAction.replace,
+        'api_key': userKey,
+      });
+
+      final clearEnvelope = await h.credentialUpdate({
+        'request_id': 'clear-remove',
+        'provider_instance_id': instanceId,
+        'action': CredentialAction.remove,
+      });
+
+      expect(h.payloadOf(clearEnvelope)['error'], isNull);
+      expect(h.serperOwner.carryState.phase, SerperCarryPhase.removed);
+      expect(h.serperOwner.resolve().source, SerperKeySource.none);
+      expect(h.serperOwner.effectiveKey, isEmpty);
+      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
+      expect(
+        h.instances
+            .findAll()
+            .where((instance) => instance.templateId == serperSearchTemplateId),
+        hasLength(1),
+      );
+      expect(
+        await SerperKeyCarryService(owner: h.serperOwner).run(),
+        SerperKeyCarryOutcome.alreadyComplete,
+      );
+      expect(h.env.get(serperLegacyApiKeyName), legacyKey);
     });
   });
 }

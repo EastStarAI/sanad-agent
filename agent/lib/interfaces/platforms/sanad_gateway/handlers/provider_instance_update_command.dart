@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_endpoint_resolver.dar
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 import '../sanad_protocol_bridge.dart';
@@ -25,6 +26,7 @@ class ProviderInstanceUpdateCommand {
     required this.projectInstance,
     required this.invalidateRuntimeCache,
     this.abilities,
+    this.serperOwner,
   });
 
   final ProviderInstanceService instanceService;
@@ -33,6 +35,7 @@ class ProviderInstanceUpdateCommand {
   /// Plan 746c: optional declared-ability payload applied with the metadata
   /// edit. Null keeps the older update behaviour for direct callers.
   final ProviderAbilityService? abilities;
+  final SerperCredentialOwner? serperOwner;
   final SanadProtocolBridge bridge;
   final Map<String, dynamic> Function(
     ProviderInstance instance, {
@@ -157,17 +160,34 @@ class ProviderInstanceUpdateCommand {
     final requestsPerMinute = event.payload['requests_per_minute'] as int?;
     final allowAutoFailover = event.payload['allow_auto_failover'] as bool?;
     try {
+      final owner = serperOwner;
+      final isSerper = current.templateId == serperSearchTemplateId;
       if (replacesKey) {
-        await credentialService.applyApiKeyEdit(
-          instanceId,
-          action: CredentialAction.replace,
-          newApiKey: apiKey,
-        );
+        if (owner != null && isSerper) {
+          await owner.updateConnectionCredential(
+            instanceId,
+            action: CredentialAction.replace,
+            newApiKey: apiKey,
+          );
+        } else {
+          await credentialService.applyApiKeyEdit(
+            instanceId,
+            action: CredentialAction.replace,
+            newApiKey: apiKey,
+          );
+        }
       } else if (removesKey) {
-        await credentialService.applyApiKeyEdit(
-          instanceId,
-          action: CredentialAction.remove,
-        );
+        if (owner != null && isSerper) {
+          await owner.updateConnectionCredential(
+            instanceId,
+            action: CredentialAction.remove,
+          );
+        } else {
+          await credentialService.applyApiKeyEdit(
+            instanceId,
+            action: CredentialAction.remove,
+          );
+        }
       }
 
       if (renames) {

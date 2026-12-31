@@ -43,8 +43,14 @@ legacy `serper_api_key` settings call all ask it. Its resolution table, in order
    key. The configured provider falls back to its keyless DuckDuckGo path.
 
 A user connection with a stored key wins over a pending carry, and a user
-credential edit or removal wins over an in-flight carry. One Serper connection
-at most is enforced when an instance is created: the Agent refuses a second
+credential edit or removal wins over an in-flight carry. Every Serper
+credential and carry mutation (the startup carry, create, key set, key clear,
+explicit delete and the legacy settings call) runs under one lock owned by
+`SerperCredentialOwner`. Every explicit delete or key clear goes through that
+owner and writes the durable `removed` state before the row or credential goes,
+including before any carry ran; the legacy `.env` key is then never used or
+carried again, while a later user key works normally. One Serper connection at
+most is enforced when an instance is created: the Agent refuses a second
 Serper instance, and the Client Add provider path surfaces the existing save
 refusal without adding a second connection or a new screen.
 
@@ -59,8 +65,8 @@ vault is ready (bounded 10 s wait), `SerperKeyCarryService` runs:
   marker `{completed: true}` is read as `done`.
 - A Home without `.env` `SERPER_API_KEY` stays `none` on DuckDuckGo. A nonempty
   process override is not copied. A user Serper connection with a stored key
-  finishes the carry without creating anything; a keyless user connection
-  leaves `none` and the legacy `.env` path active without being overwritten.
+  wins and the carry stops without writing anything; a keyless user connection
+  also stops without writing and leaves the legacy `.env` path active.
 - Otherwise the service records `pending` with a fresh connection id before
   writing, creates that one `serper` connection (search ability only) when the
   row is missing, stores the key through the credential owner, reads it back,
@@ -70,16 +76,21 @@ vault is ready (bounded 10 s wait), `SerperKeyCarryService` runs:
   pending, the user wins and the hidden draft is abandoned or adopted.
 - A pending carry connection is hidden from `provider.instances.list`, the
   provider page and `provider_instances_changed`, and is not treated as the
-  user's connection. Startup failures are logged with only the error type,
-  never the error object's content or key.
+  user's connection. Inside the owner lock the carry reads durable state again
+  after every awaited step; if it finds a user edit, a user-made Serper
+  connection or `removed`, it stops and writes nothing. Startup failures are
+  logged with only the error type, never the error object's content or key.
 
 The original `.env` value is left untouched for an older Agent and a
 downgrade, and this Agent never reads it again after `done` or `removed`. The
 old settings call that sets or clears `serper_api_key` acts on the single
 connection (a fresh connection is reported configured) and never writes or
-clears `.env`. The Search Change sheet offers a Serper connection as selectable
-only while `serper_configured` reports a usable key; a keyless connection's
-Add key row opens its editor instead of claiming a saved key, and the legacy
+clears `.env`. The provider page's search projection carries `connection_id`
+only when a connection actually supplies the effective key. The Search Change
+sheet names a Serper connection as selectable only when that connection
+supplies a usable key; a key from a process override or an unfinished `.env`
+carry shows as unnamed Serper, still selectable, and a keyless connection's
+Add key row opens its editor instead of claiming a saved key. The legacy
 raw-key row appears only for a Home with no connection.
 
 Search-only connection verification (`provider.instance.test`) sends no HTTP

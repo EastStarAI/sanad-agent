@@ -354,6 +354,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
       device: widget.device,
       client: _settingsClient,
       serperConnection: connection,
+      serperConnectionSuppliesKey:
+          connection != null && page?.searchConnectionId == connection.id,
       onOpenSerperConnection: connection == null
           ? null
           : () => unawaited(_openProviderManage(connection)),

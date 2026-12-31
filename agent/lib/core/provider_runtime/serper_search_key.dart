@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../../engine/adapters/provider_registry.dart';
@@ -9,6 +10,7 @@ import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
 import 'provider_instance_service.dart';
 import 'provider_protocol_constants.dart';
+import 'secret_record.dart';
 import 'secret_store.dart';
 
 export 'provider_protocol_constants.dart'
@@ -158,7 +160,8 @@ class SerperKeyResolution {
 /// 4. After a finished carry or any user removal, no key at all.
 ///
 /// A pending carry connection is never shown to the user and is never taken
-/// for theirs.
+/// for theirs. Every mutation of Serper's credential or carry state runs under
+/// this owner's one lock.
 class SerperCredentialOwner {
   SerperCredentialOwner({
     required Config config,
@@ -184,6 +187,9 @@ class SerperCredentialOwner {
   final ProviderCredentialService _credentials;
   final SerperCarryStateStore _stateStore;
 
+  /// The single lock serializing every Serper credential and carry mutation.
+  static Future<void> _lockTail = Future<void>.value();
+
   Config get config => _config;
   EnvFileService get envFile => _envFile;
   ProviderInstanceRepository get repository => _repository;
@@ -191,6 +197,21 @@ class SerperCredentialOwner {
   ProviderInstanceService get instances => _instances;
   ProviderCredentialService get credentials => _credentials;
   SerperCarryStateStore get stateStore => _stateStore;
+
+  /// Runs [action] under the one Serper mutation lock. Public callers use it
+  /// for the startup carry and for creating a Serper connection.
+  Future<T> runLocked<T>(Future<T> Function() action) {
+    final previous = _lockTail;
+    final release = Completer<void>();
+    _lockTail = release.future;
+    return previous.then((_) async {
+      try {
+        return await action();
+      } finally {
+        release.complete();
+      }
+    });
+  }
 
   SerperCarryState get carryState => _stateStore.read();
 
@@ -272,22 +293,92 @@ class SerperCredentialOwner {
 
   /// Legacy Device Overview Web Search card edit (`serper_api_key`): sets the
   /// key on the same single connection (creating it when absent) or clears it.
-  Future<void> applyLegacyKeySetting(String rawValue) async {
+  Future<void> applyLegacyKeySetting(String rawValue) => runLocked(() async {
     final key = rawValue.trim();
     if (key.isEmpty) {
-      await clearLegacyKey();
+      await _clearLegacyKeyLocked();
       return;
     }
-    await setLegacyKey(key);
-  }
+    await _setLegacyKeyLocked(key);
+  });
 
-  Future<void> setLegacyKey(String key) async {
+  Future<void> setLegacyKey(String key) =>
+      runLocked(() => _setLegacyKeyLocked(key));
+
+  Future<void> clearLegacyKey() => runLocked(_clearLegacyKeyLocked);
+
+  /// Applies a connection-editor credential edit to the single Serper
+  /// connection. A clear writes the durable `removed` state before the
+  /// credential (and a pending draft row) go.
+  Future<SecretSummary> updateConnectionCredential(
+    String instanceId, {
+    String action = CredentialAction.keep,
+    String? newApiKey,
+  }) => runLocked(() async {
+    final connection = _instances.findById(instanceId);
+    if (connection == null) {
+      throw StateError('Provider instance not found: $instanceId');
+    }
+    if (connection.templateId != serperSearchTemplateId) {
+      throw ArgumentError('Not a Serper connection: $instanceId');
+    }
+    final state = carryState;
+    if (action == CredentialAction.remove) {
+      await _retireKeyLocked(connection, state);
+      return _secrets.summary(instanceId);
+    }
+    if (action == CredentialAction.replace) {
+      final summary = await _credentials.applyApiKeyEdit(
+        instanceId,
+        action: CredentialAction.replace,
+        newApiKey: newApiKey,
+      );
+      final stateAfterWrite = carryState;
+      final wasPendingCarry =
+          state.phase == SerperCarryPhase.pending &&
+          state.instanceId == instanceId;
+      if (wasPendingCarry &&
+          stateAfterWrite.phase == SerperCarryPhase.pending &&
+          stateAfterWrite.instanceId == instanceId) {
+        await _stateStore.write(
+          SerperCarryState(SerperCarryPhase.done, instanceId),
+        );
+        if (carryState.phase != SerperCarryPhase.done) {
+          throw StateError('The Serper carry state could not be completed.');
+        }
+      }
+      return summary;
+    }
+    if (action == CredentialAction.keep) {
+      return _credentials.summary(instanceId);
+    }
+    throw ArgumentError('Unknown credential action: $action');
+  });
+
+  /// Explicitly deletes a Serper connection: the durable `removed` state is
+  /// written before the secret and row go, so the legacy `.env` key is never
+  /// used or carried again.
+  Future<void> deleteConnection(String instanceId) => runLocked(() async {
+    final connection = _instances.findById(instanceId);
+    if (connection == null) return;
+    if (connection.templateId != serperSearchTemplateId) {
+      throw ArgumentError('Not a Serper connection: $instanceId');
+    }
+    final state = carryState;
+    await _writeRemovedStateLocked(connection.id, state);
+    await _credentials.deleteSecret(instanceId);
+    _assertRemovedState();
+    _instances.delete(instanceId);
+  });
+
+  Future<void> _setLegacyKeyLocked(String key) async {
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
-      await clearLegacyKey();
+      await _clearLegacyKeyLocked();
       return;
     }
-    var connection = currentConnection();
+    final state = carryState;
+    var connection = currentConnection(state);
     if (connection == null) {
       final profile = ProviderRegistry.findByNameOrAlias(
         serperSearchTemplateId,
@@ -306,6 +397,7 @@ class SerperCredentialOwner {
       action: CredentialAction.replace,
       newApiKey: trimmed,
     );
+    final stateAfterWrite = carryState;
     final stored = _secrets.read(connection.id)?.apiKey?.trim() ?? '';
     if (stored != trimmed) {
       throw StateError('The stored Serper credential did not read back.');
@@ -318,35 +410,72 @@ class SerperCredentialOwner {
     await _stateStore.write(
       SerperCarryState(SerperCarryPhase.done, connection.id),
     );
+    if (carryState.phase != SerperCarryPhase.done ||
+        (stateAfterWrite.phase == SerperCarryPhase.removed &&
+            _instances.findById(connection.id) == null)) {
+      throw StateError('The Serper key state could not be completed.');
+    }
   }
 
-  Future<void> clearLegacyKey() async {
+  Future<void> _clearLegacyKeyLocked() async {
     final state = carryState;
     final connection = currentConnection(state);
     if (connection == null) {
       await _stateStore.write(
         const SerperCarryState(SerperCarryPhase.removed, null),
       );
+      _assertRemovedState();
       return;
     }
+    await _retireKeyLocked(connection, state);
+  }
+
+  Future<void> _retireKeyLocked(
+    ProviderInstance connection,
+    SerperCarryState state,
+  ) async {
     final isPendingCarry =
         state.phase == SerperCarryPhase.pending &&
         state.instanceId == connection.id;
+    await _writeRemovedStateLocked(
+      connection.id,
+      state,
+      isPendingCarry: isPendingCarry,
+    );
     await _credentials.applyApiKeyEdit(
       connection.id,
       action: CredentialAction.remove,
     );
+    _assertRemovedState();
     if (isPendingCarry) {
       await _credentials.deleteSecret(connection.id);
+      _assertRemovedState();
       _instances.delete(connection.id);
-      await _stateStore.write(
-        const SerperCarryState(SerperCarryPhase.removed, null),
-      );
       return;
     }
     _instances.reconcileStatus(connection.id, credentialConfigured: false);
+  }
+
+  Future<void> _writeRemovedStateLocked(
+    String connectionId,
+    SerperCarryState state, {
+    bool? isPendingCarry,
+  }) async {
+    final pending =
+        isPendingCarry ??
+        (state.phase == SerperCarryPhase.pending &&
+            state.instanceId == connectionId);
     await _stateStore.write(
-      SerperCarryState(SerperCarryPhase.removed, connection.id),
+      pending
+          ? const SerperCarryState(SerperCarryPhase.removed, null)
+          : SerperCarryState(SerperCarryPhase.removed, connectionId),
     );
+    _assertRemovedState();
+  }
+
+  void _assertRemovedState() {
+    if (carryState.phase != SerperCarryPhase.removed) {
+      throw StateError('The Serper key retirement state was not persisted.');
+    }
   }
 }

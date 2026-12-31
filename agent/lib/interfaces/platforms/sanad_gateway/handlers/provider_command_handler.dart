@@ -105,6 +105,7 @@ class ProviderCommandHandler {
         verifier: _verifier,
         bridge: _bridge,
         invalidateRuntimeCache: _invalidateRuntimeCache,
+        serperOwner: _serperOwner,
       );
 
   /// Plan 746c: create command and its optional declared-ability payload,
@@ -120,6 +121,7 @@ class ProviderCommandHandler {
         projectInstanceWithoutCredential: (instance) =>
             _projectInstance(instance, withCredential: false),
         invalidateRuntimeCache: _invalidateRuntimeCache,
+        serperOwner: _serperOwner,
       );
 
   late final ProviderDefaultCommandHandler _defaultCommands =
@@ -258,6 +260,7 @@ class ProviderCommandHandler {
     bridge: _bridge,
     projectInstance: _projectInstance,
     invalidateRuntimeCache: _invalidateRuntimeCache,
+    serperOwner: _serperOwner,
   ).buildEnvelope(event);
 
   Future<Map<String, dynamic>> buildInstanceRenameEnvelope(
@@ -286,8 +289,17 @@ class ProviderCommandHandler {
     final requestId = event.payload['request_id'] as String?;
     final instanceId = event.payload['provider_instance_id'] as String? ?? '';
 
-    await _credentialService.deleteSecret(instanceId);
-    _instanceService.delete(instanceId);
+    final instance = _instanceService.findById(instanceId);
+    if (instance?.templateId == serperSearchTemplateId) {
+      final owner = _serperOwner;
+      if (owner == null) {
+        throw StateError('The Serper key owner is not available.');
+      }
+      await owner.deleteConnection(instanceId);
+    } else {
+      await _credentialService.deleteSecret(instanceId);
+      _instanceService.delete(instanceId);
+    }
 
     _invalidateRuntimeCache();
 

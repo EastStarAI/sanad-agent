@@ -122,6 +122,7 @@ class ProviderPageProjection {
             ? _searchProviderNames[searchProvider]
             : null,
         'has_key': _searchHasKey(),
+        'connection_id': _searchConnectionId(),
       },
     };
   }
@@ -248,6 +249,17 @@ class ProviderPageProjection {
     final owner = _serperOwner;
     if (owner != null) return owner.configured;
     return _config?.serperApiKey.isNotEmpty ?? false;
+  }
+
+  /// The connection that actually supplies the effective Serper key, or null
+  /// when the key is a process override or the unfinished legacy `.env` path.
+  String? _searchConnectionId() {
+    final owner = _serperOwner;
+    if (owner == null) return null;
+    final resolution = owner.resolve();
+    return resolution.source == SerperKeySource.connection
+        ? resolution.connectionId
+        : null;
   }
 
   List<Map<String, dynamic>> _decisionsTask(

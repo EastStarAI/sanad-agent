@@ -11,7 +11,7 @@ enum SerperKeyCarryOutcome {
   /// The legacy key now lives in the one Serper connection, verified.
   carried,
 
-  /// The carry was already finished, or a keyed connection already owns it.
+  /// The carry was already finished, or the user's own key state owns it.
   alreadyComplete,
 
   /// The Home has no legacy key, so the keyless default stays in effect.
@@ -33,7 +33,9 @@ enum SerperKeyCarryOutcome {
 /// and never creates a second one; the pending connection is hidden from the
 /// user and never taken for theirs. The stored credential is read back before
 /// the carry is marked done, the legacy `.env` value stays for an older Agent,
-/// and a failed carry keeps the previous key path working.
+/// and a failed carry keeps the previous key path working. Every step runs
+/// under [SerperCredentialOwner.runLocked]; a carry that finds a user edit, a
+/// user-made Serper connection or `removed` stops and writes nothing.
 class SerperKeyCarryService {
   SerperKeyCarryService({required SerperCredentialOwner owner}) : _owner = owner;
 
@@ -45,7 +47,7 @@ class SerperKeyCarryService {
 
   Future<SerperKeyCarryOutcome> run() async {
     try {
-      return await _run();
+      return await _owner.runLocked(_run);
     } on Object catch (error) {
       _logFailure('Serper key carry failed', error);
       return SerperKeyCarryOutcome.failed;
@@ -54,52 +56,28 @@ class SerperKeyCarryService {
 
   Future<SerperKeyCarryOutcome> _run() async {
     final state = _owner.carryState;
-    if (state.phase == SerperCarryPhase.done ||
-        state.phase == SerperCarryPhase.removed) {
+    if (state.isFinished) {
       return SerperKeyCarryOutcome.alreadyComplete;
     }
     if (_owner.config.isProcessManaged(serperLegacyApiKeyName)) {
       return SerperKeyCarryOutcome.externallyManaged;
     }
     final userConnections = _owner.userConnections(state);
-    if (state.phase == SerperCarryPhase.pending) {
-      final pendingId = state.instanceId!;
-      if (userConnections.isNotEmpty) {
-        // An edit by the user wins over the carry: their connection stays and
-        // the hidden draft is reclaimed.
-        await _abandonPending(pendingId);
-        final keyed = _firstKeyed(userConnections);
-        if (keyed != null) {
-          await _owner.stateStore.write(
-            SerperCarryState(SerperCarryPhase.done, keyed.id),
-          );
-          return SerperKeyCarryOutcome.alreadyComplete;
-        }
-        await _owner.stateStore.write(const SerperCarryState.none());
-        _logger.warning(
-          'Serper key carry skipped: the user connection has no stored key; '
-          'the existing search key path stays in use.',
-        );
-        return SerperKeyCarryOutcome.failed;
-      }
-      return _resumePending(state);
-    }
-
-    // State none: never finished, or a previous attempt left no marker.
     if (userConnections.isNotEmpty) {
-      final keyed = _firstKeyed(userConnections);
-      if (keyed != null) {
-        await _owner.stateStore.write(
-          SerperCarryState(SerperCarryPhase.done, keyed.id),
-        );
-        return SerperKeyCarryOutcome.alreadyComplete;
+      // A user-made Serper connection wins; stop without writing anything.
+      if (_firstKeyed(userConnections) != null) {
+        return _stopForUserChange();
       }
       _logger.warning(
-        'Serper key carry skipped: an existing Serper connection has no '
-        'stored key; the existing search key path stays in use.',
+        'Serper key carry stopped: a user Serper connection has no stored '
+        'key; the existing search key path stays in use.',
       );
       return SerperKeyCarryOutcome.failed;
     }
+    if (state.phase == SerperCarryPhase.pending) {
+      return _resumePending(state);
+    }
+
     final legacyKey = _owner.envFile.get(serperLegacyApiKeyName).trim();
     if (legacyKey.isEmpty) {
       return SerperKeyCarryOutcome.nothingToCarry;
@@ -122,6 +100,13 @@ class SerperKeyCarryService {
       _logFailure('Serper key carry state could not be written', error);
       return SerperKeyCarryOutcome.failed;
     }
+    // Re-read the durable state after the awaited marker write.
+    final afterMarker = owner.carryState;
+    if (afterMarker.phase != SerperCarryPhase.pending ||
+        afterMarker.instanceId != id ||
+        owner.userConnections(afterMarker).isNotEmpty) {
+      return _stopForUserChange();
+    }
     try {
       owner.instances.create(
         templateId: serperSearchTemplateId,
@@ -132,6 +117,12 @@ class SerperKeyCarryService {
     } on Object catch (error) {
       _logFailure('Serper key carry connection could not be created', error);
       return SerperKeyCarryOutcome.failed;
+    }
+    final afterCreate = owner.carryState;
+    if (afterCreate.phase != SerperCarryPhase.pending ||
+        afterCreate.instanceId != id ||
+        owner.userConnections(afterCreate).isNotEmpty) {
+      return _stopForUserChange();
     }
     return _writeKeyForPending(
       id: id,
@@ -145,6 +136,12 @@ class SerperKeyCarryService {
     final id = state.instanceId!;
     var row = owner.repository.findById(id);
     if (row == null) {
+      final beforeCreate = owner.carryState;
+      if (beforeCreate.phase != SerperCarryPhase.pending ||
+          beforeCreate.instanceId != id ||
+          owner.userConnections(beforeCreate).isNotEmpty) {
+        return _stopForUserChange();
+      }
       try {
         row = owner.instances.create(
           templateId: serperSearchTemplateId,
@@ -159,34 +156,59 @@ class SerperKeyCarryService {
         );
         return SerperKeyCarryOutcome.failed;
       }
+      final afterCreate = owner.carryState;
+      if (afterCreate.phase != SerperCarryPhase.pending ||
+          afterCreate.instanceId != id ||
+          owner.userConnections(afterCreate).isNotEmpty) {
+        return _stopForUserChange();
+      }
     }
+    final legacyKey = owner.envFile.get(serperLegacyApiKeyName).trim();
     final stored = owner.secrets.read(id)?.apiKey?.trim() ?? '';
+    final baseline = state.credentialRevision ?? row.credentialRevision;
+    if (row.credentialRevision != baseline) {
+      // A write of ours can have bumped the revision just before the marker
+      // update; anything else is a user edit and the carry stops untouched.
+      final ownCompletedWrite =
+          stored.isNotEmpty &&
+          stored == legacyKey &&
+          row.credentialRevision == baseline + 1;
+      if (!ownCompletedWrite) {
+        return _stopForUserChange();
+      }
+    }
     if (stored.isNotEmpty) {
-      // The credential was already stored before the interruption; finish the
-      // same connection without writing a second copy.
+      if (legacyKey.isNotEmpty && stored != legacyKey) {
+        return _stopForUserChange();
+      }
+      final current = owner.carryState;
+      if (current.phase != SerperCarryPhase.pending ||
+          current.instanceId != id ||
+          owner.userConnections(current).isNotEmpty) {
+        return _stopForUserChange();
+      }
       owner.instances.applyConnectionOutcome(
         id,
         null,
         credentialConfigured: true,
       );
       await owner.stateStore.write(SerperCarryState(SerperCarryPhase.done, id));
+      final doneState = owner.carryState;
+      if (doneState.phase != SerperCarryPhase.done ||
+          doneState.instanceId != id) {
+        return SerperKeyCarryOutcome.alreadyComplete;
+      }
       _logger.info('Completed the pending Serper key carry.');
       return SerperKeyCarryOutcome.carried;
     }
-    final baseline = state.credentialRevision ?? row.credentialRevision;
-    if (row.credentialRevision != baseline) {
-      // The user edited the connection's credential while the carry waited:
-      // their edit wins and the legacy key is never read again.
-      await _abandonPending(id);
-      await owner.stateStore.write(
-        const SerperCarryState(SerperCarryPhase.removed, null),
-      );
-      return SerperKeyCarryOutcome.alreadyComplete;
-    }
-    final legacyKey = owner.envFile.get(serperLegacyApiKeyName).trim();
     if (legacyKey.isEmpty) {
       await _abandonPending(id);
-      await owner.stateStore.write(const SerperCarryState.none());
+      final stateAfter = owner.carryState;
+      if (stateAfter.phase == SerperCarryPhase.pending &&
+          stateAfter.instanceId == id &&
+          owner.userConnections(stateAfter).isEmpty) {
+        await owner.stateStore.write(const SerperCarryState.none());
+      }
       return SerperKeyCarryOutcome.nothingToCarry;
     }
     return _writeKeyForPending(
@@ -202,44 +224,91 @@ class SerperKeyCarryService {
     required int baselineRevision,
   }) async {
     final owner = _owner;
+    var state = owner.carryState;
+    if (state.phase != SerperCarryPhase.pending ||
+        state.instanceId != id ||
+        owner.userConnections(state).isNotEmpty) {
+      return _stopForUserChange();
+    }
+    final rowBefore = owner.repository.findById(id);
+    if (rowBefore == null ||
+        rowBefore.credentialRevision != baselineRevision) {
+      return _stopForUserChange();
+    }
     try {
       await owner.credentials.applyApiKeyEdit(
         id,
         action: CredentialAction.replace,
         newApiKey: legacyKey,
       );
-      // Remember our own revision bump before verifying the read-back, so a
-      // restart never mistakes this carry write for a user edit.
-      final afterWrite = owner.repository.findById(id)?.credentialRevision;
-      if (afterWrite != null && afterWrite != baselineRevision) {
-        try {
-          await owner.stateStore.write(
-            SerperCarryState(
-              SerperCarryPhase.pending,
-              id,
-              credentialRevision: afterWrite,
-            ),
-          );
-        } on Object catch (error) {
-          _logFailure('Serper key carry state could not be updated', error);
-        }
-      }
-      final stored = owner.secrets.read(id)?.apiKey?.trim() ?? '';
-      if (stored != legacyKey) {
-        throw StateError('The stored Serper credential did not read back.');
-      }
-      owner.instances.applyConnectionOutcome(
-        id,
-        null,
-        credentialConfigured: true,
-      );
     } on Object catch (error) {
       _logFailure('Serper key carry credential write failed', error);
       return SerperKeyCarryOutcome.failed;
     }
+    // Re-read state, row and user connections after the awaited vault write.
+    state = owner.carryState;
+    if (state.phase != SerperCarryPhase.pending ||
+        state.instanceId != id ||
+        owner.userConnections(state).isNotEmpty) {
+      return _stopForUserChange();
+    }
+    final expectedRevision = baselineRevision + 1;
+    final rowAfter = owner.repository.findById(id);
+    if (rowAfter == null ||
+        rowAfter.credentialRevision != expectedRevision) {
+      return _stopForUserChange();
+    }
+    // Remember our own revision bump before verifying the read-back, so a
+    // restart never mistakes this carry write for a user edit.
+    try {
+      await owner.stateStore.write(
+        SerperCarryState(
+          SerperCarryPhase.pending,
+          id,
+          credentialRevision: expectedRevision,
+        ),
+      );
+    } on Object catch (error) {
+      _logFailure('Serper key carry state could not be updated', error);
+    }
+    // Re-read durable state after the awaited marker update.
+    state = owner.carryState;
+    if (state.phase != SerperCarryPhase.pending ||
+        state.instanceId != id ||
+        owner.userConnections(state).isNotEmpty) {
+      return _stopForUserChange();
+    }
+    final rowLatest = owner.repository.findById(id);
+    if (rowLatest == null ||
+        rowLatest.credentialRevision != expectedRevision) {
+      return _stopForUserChange();
+    }
+    final stored = owner.secrets.read(id)?.apiKey?.trim() ?? '';
+    if (stored != legacyKey) {
+      _logFailure(
+        'Serper key carry credential write failed',
+        StateError('The stored Serper credential did not read back.'),
+      );
+      return SerperKeyCarryOutcome.failed;
+    }
+    owner.instances.applyConnectionOutcome(
+      id,
+      null,
+      credentialConfigured: true,
+    );
     await owner.stateStore.write(SerperCarryState(SerperCarryPhase.done, id));
+    final doneState = owner.carryState;
+    if (doneState.phase != SerperCarryPhase.done ||
+        doneState.instanceId != id) {
+      return SerperKeyCarryOutcome.alreadyComplete;
+    }
     _logger.info('Carried the Serper key into a Serper connection.');
     return SerperKeyCarryOutcome.carried;
+  }
+
+  SerperKeyCarryOutcome _stopForUserChange() {
+    _logger.info('Serper key carry stopped: user changes own the Serper key.');
+    return SerperKeyCarryOutcome.alreadyComplete;
   }
 
   ProviderInstance? _firstKeyed(List<ProviderInstance> connections) {
@@ -263,6 +332,12 @@ class SerperKeyCarryService {
       await _owner.credentials.deleteSecret(id);
     } on Object catch (error) {
       _logFailure('Serper key carry secret could not be removed', error);
+    }
+    final stateAfter = _owner.carryState;
+    if (stateAfter.phase != SerperCarryPhase.pending ||
+        stateAfter.instanceId != id ||
+        _owner.userConnections(stateAfter).isNotEmpty) {
+      return;
     }
     try {
       _owner.instances.delete(id);

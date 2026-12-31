@@ -16,6 +16,7 @@ Future<bool> showSearchChangeSheet(
   required DeviceConfig device,
   required DeviceSettingsClient client,
   ProviderPageProviderDto? serperConnection,
+  bool serperConnectionSuppliesKey = false,
   VoidCallback? onOpenSerperConnection,
 }) async {
   final changed = await showModelsChangeSurface<bool>(
@@ -26,6 +27,7 @@ Future<bool> showSearchChangeSheet(
       client: client,
       isSheet: isSheet,
       serperConnection: serperConnection,
+      serperConnectionSuppliesKey: serperConnectionSuppliesKey,
       onOpenSerperConnection: onOpenSerperConnection,
     ),
   );
@@ -38,6 +40,7 @@ class _SearchChangeSheet extends StatefulWidget {
     required this.client,
     required this.isSheet,
     required this.serperConnection,
+    required this.serperConnectionSuppliesKey,
     required this.onOpenSerperConnection,
   });
 
@@ -46,9 +49,13 @@ class _SearchChangeSheet extends StatefulWidget {
   final bool isSheet;
 
   /// Plan 746d: the single Serper connection the page already read; offered as
-  /// the connection only with a usable key, otherwise its present add-key row
-  /// leads to its editor.
+  /// the connection only with its own usable key, otherwise its present
+  /// add-key row leads to its editor.
   final ProviderPageProviderDto? serperConnection;
+
+  /// Whether [serperConnection] actually supplies the effective key; an
+  /// external or unfinished `.env` key keeps the unnamed Serper row.
+  final bool serperConnectionSuppliesKey;
   final VoidCallback? onOpenSerperConnection;
 
   @override
@@ -274,6 +281,9 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
       final serperSelected = settings.webSearchProvider == 'serper';
       final hasKey = settings.serperConfigured;
       final connection = widget.serperConnection;
+      final connectionSuppliesKey =
+          connection != null && widget.serperConnectionSuppliesKey && hasKey;
+      final keylessConnection = connection != null && !hasKey;
       final showAddKey = !hasKey && !settings.serperKeyManagedExternally;
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -292,7 +302,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
                 trailing: ddgSelected ? const ModelsChangeCheckMark() : null,
                 onTap: _saving ? null : () => unawaited(_choose('ddg')),
               ),
-              if (connection != null && hasKey)
+              if (connectionSuppliesKey)
                 ModelsChangeRow(
                   key: ModelsChangeKeys.searchSerperConnection(connection.id),
                   title: connection.name,
@@ -304,7 +314,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
               else
                 ModelsChangeRow(
                   key: ModelsChangeKeys.searchOptionSerper,
-                  title: connection?.name ?? l10n.deviceSearchSerper,
+                  title: keylessConnection ? connection.name : l10n.deviceSearchSerper,
                   subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
                   selected: serperSelected,
                   trailing: Row(
@@ -318,16 +328,17 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
                         ModelsChangeActionButton(
                           key: ModelsChangeKeys.serperAddKey,
                           label: l10n.modelsChangeSearchAddKey,
-                          onPressed: connection != null
+                          onPressed: keylessConnection
                               ? _openConnectionEditor
                               : _toggleKeyEntry,
                         ),
                     ],
                   ),
                   // A connection without a usable key is not selectable; the
-                  // present add-key row leads to its editor instead. The
-                  // legacy no-connection row keeps today's choice behavior.
-                  onTap: connection != null || _saving
+                  // present add-key row leads to its editor instead. An
+                  // external or unfinished `.env` key stays selectable as
+                  // Serper without naming a connection that does not own it.
+                  onTap: keylessConnection || _saving
                       ? null
                       : () => unawaited(_choose('serper')),
                 ),
