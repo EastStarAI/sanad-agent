@@ -166,7 +166,7 @@ class SecretCommandHandler {
           ? 'reserved_secret_name'
           : 'invalid_secret_name';
       final message = nameRejection == 'reserved_name'
-          ? '$name is a protected or Sanad-owned variable name.'
+          ? '$name is reserved and cannot name a user secret.'
           : '$name is not a valid environment variable name.';
       _logger.warning('Secret set rejected; code=$code, name=$name.');
       return _error(requestId, code, message);
@@ -302,7 +302,7 @@ class SecretCommandHandler {
           ? 'reserved_secret_name'
           : 'invalid_secret_name';
       final message = nameRejection == 'reserved_name'
-          ? '$name is a protected or Sanad-owned variable name.'
+          ? '$name is reserved and cannot name a user secret.'
           : '$name is not a valid environment variable name.';
       _logger.warning('Secret delete rejected; code=$code, name=$name.');
       return _error(requestId, code, message);

@@ -525,8 +525,22 @@ void main() {
       }
     });
 
+    test('accepts a provider credential name as a user secret', () async {
+      final setRes = await handler.buildSetEnvelope(
+        setEvent(name: 'GROQ_API_KEY', value: canary),
+      );
+      expect(payloadOf(setRes)['name'], 'GROQ_API_KEY');
+      expect(store.values['custom:GROQ_API_KEY'], canary);
+
+      final delRes = await handler.buildDeleteEnvelope(
+        deleteEvent(name: 'GROQ_API_KEY'),
+      );
+      expect(payloadOf(delRes)['status'], 'deleted');
+      expect(store.values.containsKey('custom:GROQ_API_KEY'), isFalse);
+    });
+
     test('rejects reserved secret names with reserved_secret_name', () async {
-      for (final reserved in ['PATH', 'OPENAI_API_KEY', 'SANAD_HOME']) {
+      for (final reserved in ['PATH', 'SANAD_X', 'SANAD_HOME', 'index']) {
         final setRes = await handler.buildSetEnvelope(
           setEvent(name: reserved, value: canary),
         );
