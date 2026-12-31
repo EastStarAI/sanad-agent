@@ -152,6 +152,22 @@ class ProviderPageProjection {
         );
       }
     }
+    // Review 1281 point 3: the dictation settings own the current source.
+    // A cloud choice names its connection, never the installed local model.
+    final source = dictation?['source'];
+    if (source is Map && source['source'] == 'cloud') {
+      final providerId = source['provider_id']?.toString();
+      if (providerId != null && providerId.isNotEmpty) {
+        return {
+          'ability': 'transcription',
+          'state': 'chosen',
+          'executable': true,
+          'provider_instance_id': providerId,
+          'provider_name': source['provider_name']?.toString(),
+          'place': ProviderPlace.cloud.wireName,
+        };
+      }
+    }
     final selectedId = dictation?['selected_model_id']?.toString();
     final rows = _dictationRows();
     Map<String, dynamic>? selected;

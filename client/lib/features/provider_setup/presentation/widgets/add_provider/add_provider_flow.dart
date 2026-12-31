@@ -246,7 +246,21 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     return task != null && task.providerInstanceId == instance.id;
   }
 
+  // Review 1281 point 4: transcription Use rides the same close/commit
+  // lifecycle as chat Use — one send in flight, and _close waits for it
+  // before any cleanup can delete the connection being selected.
   Future<bool> _useTranscription(String providerInstanceId, String mode) async {
+    if (_closing || _commitInFlight != null) return false;
+    final running = _useTranscriptionNow(providerInstanceId, mode);
+    _commitInFlight = running;
+    try {
+      return await running;
+    } finally {
+      if (identical(_commitInFlight, running)) _commitInFlight = null;
+    }
+  }
+
+  Future<bool> _useTranscriptionNow(String providerInstanceId, String mode) async {
     final send = widget.onUseTranscriptionSource;
     if (send == null || _closing) return false;
     final ok = await send(providerInstanceId, mode);
@@ -461,8 +475,10 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
         ),
       );
     }
+    // Review 1281 points 2+6: the failure screen also serves a
+    // transcription-only template whose key check recorded a
+    // non-definitive cause (its discovery status is failed then).
     final modelFailed =
-        _declaresChat(template) &&
         !_manualModelSaved &&
         (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
     return AddProviderDoneView(

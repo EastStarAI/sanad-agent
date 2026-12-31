@@ -229,7 +229,9 @@ class ProviderInstanceVerifier {
     try {
       await _cache.refresh(instanceId, manual: true);
     } catch (error) {
-      _logger.fine('Discovery failed during verification: $error');
+      // Canonical kind only: a header-validator FormatException carries the
+      // whole Authorization value, key included (review 1281 point 1).
+      _logger.fine('Discovery failed during verification: ${ProviderDiscoveryError.capture(error).kind}');
     }
     final row = _repo.readModelCache(instanceId, 'models');
     final cachedModels = (row?['models'] as List?) ?? const <dynamic>[];
@@ -439,12 +441,11 @@ class ProviderInstanceVerifier {
       );
       return _fail(instance, failureFor(response.statusCode), 0);
     } catch (error) {
-      _logger.fine('Transcription key check failed: $error');
-      return _fail(
-        instance,
-        ProviderDiscoveryError.capture(error, endpoint: uri),
-        0,
-      );
+      // Canonical kind only, never the exception text: a malformed key makes
+      // the header validator throw the whole header value (review 1281.1).
+      final failure = ProviderDiscoveryError.capture(error, endpoint: uri);
+      _logger.fine('Transcription key check failed: ${failure.kind}');
+      return _fail(instance, failure, 0);
     }
   }
 

@@ -1,6 +1,8 @@
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_discovery_error_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_test_result_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_mappers.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
@@ -42,22 +44,56 @@ class ProviderModelSelection {
     if (template != null &&
         template.abilities.isNotEmpty &&
         !template.abilities.any((a) => a.ability == 'chat')) {
+      // Review 1281 point 2: a recorded non-definitive key-check cause
+      // (no network, provider 5xx) stays visible on the last step instead
+      // of a synthesized success. Re-entering from the failed state is the
+      // retry: re-run the same cheap check once and re-record its outcome.
+      ProviderDiscoveryErrorDto? failure = _readState().verificationFailure;
+      final retrying =
+          failure != null && _readState().modelDiscoveryStatus == ModelDiscoveryStatus.failed;
+      if (retrying) {
+        _emit(
+          _readState().copyWith(
+            status: ProviderSetupStatus.modelSelection,
+            selectedInstance: instance,
+            modelDiscoveryStatus: ModelDiscoveryStatus.loading,
+            operation: null,
+            loadingMessage: null,
+            error: null,
+          ),
+        );
+        try {
+          final result = ProviderInstanceTestResultDto.fromJson(
+            await _client.testInstanceConnection(
+              providerInstanceId: instance.id,
+              agent: _agent,
+              probe: false,
+            ),
+          );
+          if (!_isCurrentRetry(generation, token)) return;
+          failure = result.success ? null : result.failure;
+        } catch (_) {
+          if (!_isCurrentRetry(generation, token)) return;
+          failure = const ProviderDiscoveryErrorDto(kind: 'network', definitive: false);
+        }
+      }
       _emit(
         _readState().copyWith(
           status: ProviderSetupStatus.modelSelection,
           selectedInstance: instance,
+          verificationFailure: failure,
           modelOptions: ModelOptionsDto(
             providerId: instance.templateId,
             models: const [],
             selectedModel: null,
-            authenticated: true,
+            authenticated: failure == null,
             authType: instance.authMethod,
             keyEnv: null,
-            source: 'live',
+            source: failure == null ? 'live' : 'none',
           ),
           selectedModel: null,
-          modelDiscoveryStatus: ModelDiscoveryStatus.loaded,
-          modelDiscoveryError: null,
+          modelDiscoveryStatus: failure == null ? ModelDiscoveryStatus.loaded : ModelDiscoveryStatus.failed,
+          modelDiscoveryError: failure?.kind,
           operation: null,
           loadingMessage: null,
           error: null,
@@ -134,6 +170,9 @@ class ProviderModelSelection {
       );
     }
   }
+
+  bool _isCurrentRetry(int generation, int? token) =>
+      !_isClosed() && _generation == generation && _attemptCurrent(token);
 
   bool _isCurrent(int generation, String instanceId) {
     final state = _readState();

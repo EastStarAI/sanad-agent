@@ -52,6 +52,10 @@ class _AddFakeClient extends ProviderSetupClient {
   final List<String> modelRefreshCalls = [];
   bool refuseKey = false;
   bool modelListUnavailable = false;
+  // Review 1281: scripted non-definitive key-check failure (real Agent wire
+  // shape) and a call counter for retry assertions.
+  Map<String, dynamic>? testFailure;
+  int testCalls = 0;
   Completer<void>? modelRefreshGate;
   AuthPollStatus authPollStatus = AuthPollStatus.pending;
   int _nextId = 1;
@@ -216,8 +220,13 @@ class _AddFakeClient extends ProviderSetupClient {
     DeviceConfig? agent,
     bool probe = true,
   }) async {
+    testCalls++;
     final gate = testGate;
     if (gate != null) await gate.future;
+    final failure = testFailure;
+    if (failure != null) {
+      return {'success': false, 'models_count': 0, 'failure': failure};
+    }
     if (refuseKey) {
       return const {
         'success': false,
@@ -1561,6 +1570,156 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(fake.setDefaultIds, isEmpty);
       expect(fake.removedIds, isEmpty);
+    });
+
+    // Review 1281 point 2: a non-definitive key-check cause (Agent offline /
+    // provider 503) is shown on the last step in its own existing words,
+    // with retry — never as a refused key, never as a manufactured success.
+    for (final (name, failure, words) in [
+      (
+        'no network',
+        {
+          'kind': 'network',
+          'message': 'Could not reach the provider endpoint',
+          'endpoint': 'https://api.deepgram.com/v1/projects',
+          'definitive': false,
+        },
+        'could not be reached',
+      ),
+      (
+        'provider 503',
+        {
+          'kind': 'server_error',
+          'status_code': 503,
+          'message': 'The provider reported a server error',
+          'endpoint': 'https://api.deepgram.com/v1/projects',
+          'definitive': false,
+        },
+        'server error',
+      ),
+    ]) {
+      testWidgets('Deepgram last step shows the $name cause and retries', (tester) async {
+        final fake = _AddFakeClient()..testFailure = failure;
+        final sent = <String>[];
+        await _openSheet(
+          tester,
+          fake: fake,
+          tasks: tasks(),
+          supportsDictationSourceSelection: true,
+          onUseTranscriptionSource: (id, mode) async {
+            sent.add('$id:$mode');
+            return true;
+          },
+        );
+        await _openPick(tester, 'deepgram');
+        await tester.enterText(
+          find.byKey(const Key('add_provider_api_key_field')),
+          'plain words key',
+        );
+        await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+        final callsBeforeRetry = fake.testCalls;
+
+        expect(find.textContaining(words), findsOneWidget);
+        expect(find.byKey(const Key('add_provider_api_key_field')), findsNothing);
+        expect(find.byKey(const Key('add_provider_manual_model_field')), findsNothing);
+        expect(find.byKey(const Key('add_provider_done_chat_row')), findsNothing);
+        expect(find.byKey(const Key('add_provider_done_transcription_row')), findsOneWidget);
+        expect(find.byKey(const Key('add_provider_reload_models')), findsOneWidget);
+        expect(sent, isEmpty);
+
+        fake.testFailure = null;
+        await _tap(tester, find.byKey(const Key('add_provider_reload_models')));
+        expect(fake.testCalls, greaterThan(callsBeforeRetry));
+        expect(find.textContaining(words), findsNothing);
+        expect(find.byKey(const Key('add_provider_use_transcription')), findsOneWidget);
+        expect(find.byKey(const Key('add_provider_manual_model_field')), findsNothing);
+      });
+    }
+
+    // Review 1281 point 6: Groq's model-list failure keeps the voice row
+    // beside the chat retry/manual controls; each Use leaves the other
+    // assignment untouched.
+    testWidgets('Groq model failure keeps the voice row beside chat retry', (tester) async {
+      final fake = _AddFakeClient()..modelListUnavailable = true;
+      final sent = <String>[];
+      await _openSheet(
+        tester,
+        fake: fake,
+        tasks: tasks(),
+        supportsDictationSourceSelection: true,
+        onUseTranscriptionSource: (id, mode) async {
+          sent.add('$id:$mode');
+          return true;
+        },
+      );
+      await _openPick(tester, 'groq');
+      await tester.enterText(
+        find.byKey(const Key('add_provider_api_key_field')),
+        'plain words key',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+
+      expect(find.byKey(const Key('add_provider_manual_model_field')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_reload_models')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_done_transcription_row')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('add_provider_manual_model_field')),
+        'llama-4-maverick',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_use_manual_model')));
+      expect(sent, isEmpty);
+      expect(fake.setDefaultIds, isEmpty);
+
+      await _tap(tester, find.byKey(const Key('add_provider_use_chat')));
+      expect(fake.setDefaultIds, ['inst-1']);
+      expect(sent, isEmpty);
+
+      await _tap(tester, find.byKey(const Key('add_provider_use_transcription')));
+      expect(sent, ['inst-1:batch']);
+      expect(fake.setDefaultIds, ['inst-1']);
+    });
+
+    // Review 1281 point 4: closing while the transcription acknowledgement
+    // is still pending waits for the send (one send only); cleanup never
+    // deletes the connection being selected.
+    testWidgets('close during a pending transcription ack waits, sends once', (tester) async {
+      final fake = _AddFakeClient();
+      final gate = Completer<bool>();
+      final sent = <String>[];
+      await _openSheet(
+        tester,
+        fake: fake,
+        tasks: tasks(),
+        supportsDictationSourceSelection: true,
+        onUseTranscriptionSource: (id, mode) {
+          sent.add('$id:$mode');
+          return gate.future;
+        },
+      );
+      await _openPick(tester, 'deepgram');
+      await tester.enterText(
+        find.byKey(const Key('add_provider_api_key_field')),
+        'plain words key',
+      );
+      await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+      await _tap(tester, find.byKey(const Key('add_provider_use_transcription')));
+      expect(sent, ['inst-1:streaming']);
+
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+      expect(fake.removedIds, isEmpty);
+
+      gate.complete(true);
+      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+      expect(sent, ['inst-1:streaming']);
+      expect(fake.removedIds, isEmpty);
+      expect(fake.instances.any((i) => i.templateId == 'deepgram'), isTrue);
     });
   });
 }

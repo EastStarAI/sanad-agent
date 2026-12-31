@@ -74,8 +74,10 @@ Map<String, dynamic> _dictation({
   bool? supported,
   bool? ready,
   String? reason,
+  Map<String, dynamic>? source,
 }) => {
   'selected_model_id': selectedId,
+  'source': ?source,
   'enabled': ?enabled,
   'supported': ?supported,
   'ready': ?ready,
@@ -560,5 +562,38 @@ void main() {
     );
     expect(chatTask['state'], 'not_chosen');
     expect(chatTask['provider_instance_id'], isNull);
+  });
+
+  // Review 1281 point 3: the dictation settings own the current source. When
+  // its snapshot says cloud, the transcription task names that connection
+  // (real `transcriptionSourceProjection` shape), never the local model.
+  test('the transcription task names the cloud source, both directions', () {
+    final groq = _create(repo, instances, templateId: 'groq', name: 'Groq');
+    final deepgram = _create(repo, instances, templateId: 'deepgram', name: 'Deepgram');
+    Map<String, dynamic> cloud(ProviderInstance inst, String mode) => {
+      'source': 'cloud',
+      'provider_id': inst.id,
+      'provider_name': inst.displayName,
+      'place': 'cloud',
+      'mode': mode,
+      'language': 'ar',
+    };
+    Map<String, dynamic> taskFor(Map<String, dynamic> dictation) {
+      final page = projection(dictation: dictation).build();
+      return (page['tasks'] as List).singleWhere(
+        (task) => task['ability'] == 'transcription',
+      ) as Map<String, dynamic>;
+    }
+
+    final withLocal = _dictation(installed: 1, selectedId: 'egy-whisper-turbo-ggml-q8');
+    final groqTask = taskFor({...withLocal, 'source': cloud(groq, 'batch')});
+    expect(groqTask['state'], 'chosen');
+    expect(groqTask['provider_instance_id'], groq.id);
+    expect(groqTask['provider_name'], 'Groq');
+
+    final deepgramTask = taskFor({...withLocal, 'source': cloud(deepgram, 'streaming')});
+    expect(deepgramTask['state'], 'chosen');
+    expect(deepgramTask['provider_instance_id'], deepgram.id);
+    expect(deepgramTask['provider_name'], 'Deepgram');
   });
 }

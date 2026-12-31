@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
@@ -893,6 +894,37 @@ void main() {
       expect(result.failure!.kind, ProviderFailureCategory.network);
       expect(result.failure!.isDefinitive, isFalse);
       expect(status(), InstanceStatus.draft);
+    });
+
+    // Review 1281 point 1: the HTTP header validator throws a FormatException
+    // carrying the whole header value (key included). Neither the fine log
+    // nor the typed failure may ever contain the key text.
+    test('a malformed key never reaches the log or the typed failure', () async {
+      final loop = await loopbackProjects(status: 200);
+      addTearDown(loop.server.close);
+      await createDeepgram('http://127.0.0.1:${loop.server.port}/v1');
+      const malformedKey = 'leakcanary\u0001words';
+      await credentials.applyApiKeyEdit(
+        'inst-verify',
+        action: 'replace',
+        newApiKey: malformedKey,
+      );
+      final records = <String>[];
+      final previousLevel = Logger.root.level;
+      Logger.root.level = Level.FINE;
+      final sub = Logger.root.onRecord.listen((r) => records.add(r.message));
+      addTearDown(() async {
+        await sub.cancel();
+        Logger.root.level = previousLevel;
+      });
+
+      final result = await buildVerifier().verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(records.join('\n'), isNot(contains('leakcanary')));
+      expect(result.failure!.message, isNot(contains('leakcanary')));
+      expect(result.failure!.toMap().values.toString(), isNot(contains('leakcanary')));
+      expect(loop.seen, isEmpty);
     });
 
     test('a cross-origin redirect never carries the key onward', () async {

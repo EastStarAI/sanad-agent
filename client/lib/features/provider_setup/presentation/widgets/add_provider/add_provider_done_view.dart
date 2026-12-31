@@ -7,6 +7,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_widgets.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -321,24 +322,7 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
         // selectTranscriptionSource. An Agent without the capability
         // (_showTranscription false) shows no such row.
         if (_showTranscription) {
-          rows.add(
-            AddProviderRow(
-              key: const Key('add_provider_done_transcription_row'),
-              title: l10n.modelsTaskTranscription,
-              subtitle: widget.transcriptionInUse
-                  ? l10n.addProviderInUse
-                  : l10n.addProviderNow(
-                      _currentValueFor(l10n, transcriptionTask),
-                    ),
-              divider: rows.isNotEmpty,
-              trailing: widget.transcriptionInUse
-                  ? null
-                  : _useButton(
-                      'add_provider_use_transcription',
-                      saving ? null : () => unawaited(_useTranscription()),
-                    ),
-            ),
-          );
+          rows.add(_transcriptionRow(l10n, transcriptionTask, saving: saving, divider: rows.isNotEmpty));
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -385,6 +369,30 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
     );
   }
 
+  // Review 1281 points 2+6: the one transcription row, shared by the
+  // normal last step and the failure screen beside the chat retry.
+  Widget _transcriptionRow(
+    AppLocalizations l10n,
+    ProviderPageTaskDto? transcriptionTask, {
+    required bool saving,
+    bool divider = false,
+  }) {
+    return AddProviderRow(
+      key: const Key('add_provider_done_transcription_row'),
+      title: l10n.modelsTaskTranscription,
+      subtitle: widget.transcriptionInUse
+          ? l10n.addProviderInUse
+          : l10n.addProviderNow(_currentValueFor(l10n, transcriptionTask)),
+      divider: divider,
+      trailing: widget.transcriptionInUse
+          ? null
+          : _useButton(
+              'add_provider_use_transcription',
+              saving ? null : () => unawaited(_useTranscription()),
+            ),
+    );
+  }
+
   Widget _buildModelFailure(
     BuildContext context,
     AppLocalizations l10n,
@@ -392,12 +400,21 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
     bool saving,
   ) {
     final busy = saving || widget.loadingModels;
+    final recorded = state.verificationFailure;
+    final transcriptionTask = widget.tasks
+        .where((task) => task.ability == 'transcription')
+        .firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         AddProviderMessageRow(
           icon: Icons.warning_amber_rounded,
-          text: l10n.addProviderModelListFailed,
+          // Review 1281 point 2: a transcription-only failure speaks its
+          // recorded cause in the shared discovery words (network vs
+          // server error); chat keeps the model-list sentence.
+          text: !_declaresChat && recorded != null
+              ? ProviderDiscoveryNotice.messageForFailure(l10n, recorded)
+              : l10n.addProviderModelListFailed,
           color: context.ap.warning,
           top: 8,
         ),
@@ -411,20 +428,21 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
               backgroundColor: context.ap.field,
             ),
           ),
-        AddProviderLabeledField(
-          label: l10n.addProviderModelManualLabel,
-          error: _manualError,
-          child: AddProviderInput(
-            fieldKey: const Key('add_provider_manual_model_field'),
-            controller: _manualController,
-            dirLtr: true,
-            enabled: !busy,
-            error: _manualError != null,
-            onChanged: (_) {
-              if (_manualError != null) setState(() => _manualError = null);
-            },
+        if (_declaresChat)
+          AddProviderLabeledField(
+            label: l10n.addProviderModelManualLabel,
+            error: _manualError,
+            child: AddProviderInput(
+              fieldKey: const Key('add_provider_manual_model_field'),
+              controller: _manualController,
+              dirLtr: true,
+              enabled: !busy,
+              error: _manualError != null,
+              onChanged: (_) {
+                if (_manualError != null) setState(() => _manualError = null);
+              },
+            ),
           ),
-        ),
         AddProviderLinkRow(
           keyName: 'add_provider_reload_models',
           icon: Icons.refresh,
@@ -438,12 +456,23 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
             color: context.ap.error,
             top: 12,
           ),
-        const SizedBox(height: 16),
-        AddProviderPrimaryButton(
-          keyName: 'add_provider_use_manual_model',
-          label: l10n.addProviderUseThisModel,
-          onPressed: busy ? null : () => unawaited(_useManualModel()),
-        ),
+        if (_declaresChat) ...[
+          const SizedBox(height: 16),
+          AddProviderPrimaryButton(
+            keyName: 'add_provider_use_manual_model',
+            label: l10n.addProviderUseThisModel,
+            onPressed: busy ? null : () => unawaited(_useManualModel()),
+          ),
+        ],
+        // Review 1281 point 6: the voice action stays available beside the
+        // chat retry/manual controls; neither Use touches the other's
+        // assignment.
+        if (_showTranscription) ...[
+          AddProviderGroupLabel(l10n.addProviderUseNowQuestion),
+          AddProviderCard(
+            children: [_transcriptionRow(l10n, transcriptionTask, saving: saving)],
+          ),
+        ],
       ],
     );
   }
