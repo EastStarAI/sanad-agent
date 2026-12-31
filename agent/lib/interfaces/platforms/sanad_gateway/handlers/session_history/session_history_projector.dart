@@ -383,6 +383,22 @@ class SessionHistoryProjector {
       }
 
       final meta = message.metadata;
+      // The terminal commit stamps its own completion instant as
+      // completed_at; every row projected from this message (reasoning,
+      // thought, the interrupted partial, and the final answer) keeps that
+      // time instead of the synthetic baseTime offset. A received_at on an
+      // ordinary assistant row is the user's send time copied in by request
+      // metadata, so it counts only on the stopped/interrupted partials
+      // whose writers stamp the reply's own partial time. Legacy rows
+      // without a stamp keep today's fallback.
+      final isOwnPartial =
+          meta?[MessageHistoryIdentity.stoppedKey] == true ||
+          meta?[TerminalAssistantClassifier.interruptedKey] == true;
+      final replyCompletedAt =
+          WireInstant.normalizeOrNull(meta?['completed_at'])?.toString() ??
+          (isOwnPartial
+              ? WireInstant.normalizeOrNull(meta?['received_at'])?.toString()
+              : null);
       final reasoning = _nonEmpty(message.reasoning);
       final typedThought = _nonEmpty(message.thought);
       final isTerminalAssistant = TerminalAssistantClassifier.isTerminal(
@@ -402,7 +418,7 @@ class SessionHistoryProjector {
             'model_step_id': meta!['model_step_id'],
           if (meta?['context_usage'] != null)
             'context_usage': meta!['context_usage'],
-          'created_at': msgTime,
+          'created_at': replyCompletedAt ?? msgTime,
           'session_id': sessionId,
         });
         index++;
@@ -419,9 +435,9 @@ class SessionHistoryProjector {
             'model_step_id': meta!['model_step_id'],
           if (meta?['context_usage'] != null)
             'context_usage': meta!['context_usage'],
-          'created_at': WireInstant.encode(
-            baseTime.add(Duration(seconds: thoughtId)),
-          ),
+          'created_at':
+              replyCompletedAt ??
+              WireInstant.encode(baseTime.add(Duration(seconds: thoughtId))),
           'session_id': sessionId,
         });
         index++;
@@ -444,9 +460,9 @@ class SessionHistoryProjector {
               'model_step_id': meta!['model_step_id'],
             if (meta?['context_usage'] != null)
               'context_usage': meta!['context_usage'],
-            'created_at': WireInstant.encode(
-              baseTime.add(Duration(seconds: thoughtId)),
-            ),
+            'created_at':
+                replyCompletedAt ??
+                WireInstant.encode(baseTime.add(Duration(seconds: thoughtId))),
             'session_id': sessionId,
           });
         }
@@ -461,9 +477,9 @@ class SessionHistoryProjector {
         'type': 'final_answer',
         'content': message.content ?? '',
         'status': 'done',
-        'created_at': WireInstant.encode(
-          baseTime.add(Duration(seconds: finalAnswerId)),
-        ),
+        'created_at':
+            replyCompletedAt ??
+            WireInstant.encode(baseTime.add(Duration(seconds: finalAnswerId))),
         'session_id': sessionId,
         ...MessageHistoryIdentity.wireFields(message),
         // The typed stopped mark of an answer the user stopped mid-stream; an

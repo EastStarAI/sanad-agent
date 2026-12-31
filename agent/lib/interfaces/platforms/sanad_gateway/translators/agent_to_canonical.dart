@@ -193,7 +193,15 @@ class AgentToCanonical {
         'id': 'msg_${DateTime.now().millisecondsSinceEpoch}',
         'content': response.message.content,
         'status': 'done',
-        'timestamp': WireInstant.encode(DateTime.now()),
+        // Prefer the reply's stored completion instant so the live footer
+        // and the reopened-history footer show the same minute. A
+        // received_at here would be the user's send time from request
+        // metadata, never the reply's own time.
+        'timestamp':
+            WireInstant.normalizeOrNull(
+              response.message.metadata?['completed_at'],
+            ) ??
+            WireInstant.encode(DateTime.now()),
         if (response.runId != null) 'run_id': response.runId,
         if (response.turnId != null) 'turn_id': response.turnId,
         if (response.modelStepId != null) 'model_step_id': response.modelStepId,

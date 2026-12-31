@@ -16,13 +16,20 @@ import 'thinking_control_override.dart';
 
 class ModelCapabilityOverride {
   final bool? supportsImageInput;
+  final bool? supportsPdfInput;
+  final bool? supportsAudioInput;
+  final bool? supportsVideoInput;
   final ThinkingControlOverride? thinkingControl;
 
   const ModelCapabilityOverride({
     this.supportsImageInput,
+    this.supportsPdfInput,
+    this.supportsAudioInput,
+    this.supportsVideoInput,
     this.thinkingControl,
   });
 
+  // Preserve the existing revision tag used by thinking selections.
   String get fingerprint {
     final canonicalPayload = jsonEncode({
       'supports_image_input': supportsImageInput,
@@ -243,19 +250,27 @@ class ModelAwareRuntimePolicy {
 
       rejectUnknownKeys(rawConfig, const {
         'supports_image_input',
+        'supports_pdf_input',
+        'supports_audio_input',
+        'supports_video_input',
         'thinking_control',
       }, 'model_capabilities.$modelId');
 
-      bool? supportsImageInput;
-      if (rawConfig.containsKey('supports_image_input')) {
-        final val = rawConfig['supports_image_input'];
+      bool? inputOverride(String key) {
+        if (!rawConfig.containsKey(key)) return null;
+        final val = rawConfig[key];
         if (val != null && val is! bool) {
           throw FormatException(
-            'model_capabilities.$modelId.supports_image_input must be a boolean',
+            'model_capabilities.$modelId.$key must be a boolean',
           );
         }
-        supportsImageInput = val as bool?;
+        return val as bool?;
       }
+
+      final supportsImageInput = inputOverride('supports_image_input');
+      final supportsPdfInput = inputOverride('supports_pdf_input');
+      final supportsAudioInput = inputOverride('supports_audio_input');
+      final supportsVideoInput = inputOverride('supports_video_input');
 
       ThinkingControlOverride? thinkingControl;
       if (rawConfig.containsKey('thinking_control')) {
@@ -274,6 +289,9 @@ class ModelAwareRuntimePolicy {
 
       capabilities[modelId] = ModelCapabilityOverride(
         supportsImageInput: supportsImageInput,
+        supportsPdfInput: supportsPdfInput,
+        supportsAudioInput: supportsAudioInput,
+        supportsVideoInput: supportsVideoInput,
         thinkingControl: thinkingControl,
       );
     }

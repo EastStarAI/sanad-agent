@@ -52,7 +52,7 @@ Provider-specific request metadata belongs to the owning template's `defaultHead
 
 ### Provider abilities (Plan 746)
 
-The closed ability, place and model input-kind vocabulary lives once in [`provider_abilities.dart`](../../agent/lib/core/provider_runtime/provider_abilities.dart): abilities `chat`, `decisions`, `transcription`, `read_aloud`, `search`, `image_generation`, `video_generation`, `realtime`; places `inside_sanad`, `local`, `cloud`; input kinds `image`, `pdf`, `audio`, `video` (input kinds are carried as data only; the resolver belongs to 746e). `test/guards/provider_ability_vocabulary_guard_test.dart` fails on a second spelling of a distinctive ability or place token in `lib/`.
+The closed ability, place and model input-kind vocabulary lives once in [`provider_abilities.dart`](../../agent/lib/core/provider_runtime/provider_abilities.dart): abilities `chat`, `decisions`, `transcription`, `read_aloud`, `search`, `image_generation`, `video_generation`, `realtime`; places `inside_sanad`, `local`, `cloud`; input kinds `image`, `pdf`, `audio`, `video`. Input kinds resolve only through `RouteCapabilityResolver` (Plan 746e, `agent/lib/core/provider_runtime/route_capability_resolver.dart`): `ModelInputKinds` answers each kind known-true, known-false or unknown per kind in tiers — explicit `model_capabilities` override, curated exact-model declaration, endpoint metadata, then the models.dev / account catalog `modalities.input` — otherwise unknown. Only known-true authorizes sending a kind, unknown is never support, and a model name, template or instance never decides a kind; image keeps its pre-746e answers. `canSendPdf(model, wire, destination)` is the one predicate for sending a PDF (model declaration and adapted wire and destination); it answers false for every wire today because no adapter sends a PDF file part. Once an adapter sends the part, 746f will check known-true PDF support and the proven wire and destination in this predicate. `test/guards/provider_ability_vocabulary_guard_test.dart` fails on a second spelling of a distinctive ability or place token in `lib/`.
 
 Each `ProviderProfile` declares a `List<ProviderAbility> abilities` (default `[chat]`): chat is bound to the template's present `apiMode`, transcription to `transcriptionWire`, and web search to `searchWire` (Plan 746d); every other ability is declared without a wire until its own task ships one. `provider.templates.list` carries the declaration additively as `abilities: [{ability, wire?, executable}]`; `search` is executable (Plan 746d) and only `serper` declares it, bound to `serper_search`, while `executable` is `false` for realtime, decisions and the remaining abilities with no shipped provider wire. Only `opencode-go` declares `decisions` beside `chat`, and `custom` declares `chat` only. Decision-typed catalog entries are classified out of the chat list (`ProviderAbility.classifyModelEntry`) and realtime and decisions are listed apart from chat with no execution path. Card 1209 then corrected the template addresses and default/fallback models against each provider's official page (opencode-go, kimi and xai addresses moved; `lm-studio` and `llama-cpp` carry no fixed model — the server's own list is the catalog — and `llama-cpp` stays as a template). Template ids and names never change, and neither do stored connections: a stored instance keeps the address, model, key and id it was created with. Env inference (`Config.resolveProviderName`, `ProviderStateService.resolveActiveProviderId`) is unchanged from the plan branch — the only difference is the removed dead `xai-oauth` branch — so an existing `.env` route keeps its provider, protocol, address, model and key. Current-provider matching keeps the original prefix rule against the current default; only `opencode-go`, `kimi` and `xai` additionally accept their previous address, and only as a full address (host and path equal, via `legacyBaseUrls`), never by prefix.
 
@@ -595,25 +595,43 @@ default instance and validates the model on it. `--thinking-mode` is the only
 thinking override: its absence keeps the route's provider default, the same
 value an untouched app conversation sends.
 
-### Route image capability evidence
+### Route input-kind capability evidence
 
-`RouteCapabilityResolver` resolves one model route's image-input capability in
-tiers, and `evidenceSource` names the tier that answered: `override`
-(`model_capabilities.<exact-model-id>.supports_image_input` in
-`$SANAD_HOME/config.yaml`), `endpoint_metadata` (the instance's cached `/models`
-entry for that exact normalized id, accepted only while its
-`config_revision`/`credential_revision` still match the instance), `catalog`
-(the exact model's models.dev entry, resolved by model identity across catalog
-namespaces), then `unknown`. Declared lists share one grammar
+`RouteCapabilityResolver` resolves one route model's input kinds — image, PDF,
+audio and video — through one owner (`ModelInputKinds`), each kind known-true,
+known-false or unknown. Precedence is per kind: `override`
+(`model_capabilities.<exact-model-id>.supports_image_input`,
+`supports_pdf_input`, `supports_audio_input`, `supports_video_input` in
+`$SANAD_HOME/config.yaml`), then `curated` (an exact-model declaration
+supplied to the resolver; none ship yet), then
+`endpoint_metadata` (the instance's cached `/models` entry for that exact
+normalized id, accepted only while its `config_revision`/`credential_revision`
+still match the instance), then `catalog` (the exact model's models.dev /
+account catalog `modalities.input`, resolved by model identity across catalog
+namespaces), then `unknown`. `evidenceSource` on the image profile names the
+tier that answered image. Declared lists share one grammar
 (`agent/lib/core/models/modality_declaration.dart`): `image` or any
-`image/<subtype>` token declares image input, a list without one declares
-text-only, and malformed or wildcard-only declarations establish neither state.
-Because a text-only declaration is positive evidence, it stops the chain instead
-of falling through to the catalog; only absent or unusable declarations defer to
-intrinsic catalog knowledge. No resolved capability is persisted — the profile
-is recomputed from cached raw declarations at every turn admission — so a
-corrected parser takes effect on the next resolve without invalidating the model
-cache.
+`image/<subtype>` token declares image input, `pdf`/`application/pdf` PDF,
+`audio` or `audio/<subtype>` audio, and `video` or `video/<subtype>` video
+(case-insensitively). A valid complete list that omits a kind is known-false
+for that kind, even when it names other non-text kinds. Missing or malformed
+lists, or a wildcard without an explicit match, leave the kind unestablished
+and defer to the next evidence. For PDF, audio and video the endpoint must
+name input modalities; generic capability flags and undirected descriptors
+are not input declarations. `architecture.modality` with an arrow is read
+on the input side only, so `text->image` never grants image input. No resolved kind is persisted — the
+answers are recomputed from cached raw declarations at every resolve — so a
+corrected parser takes effect on the next resolve without invalidating the
+model cache.
+
+`canSendPdf(model, wire, destination)` is the single predicate for sending a
+PDF: the model's own `ModelInputKinds` answer must be known-true for PDF, `wire`
+must be an adapted wire whose adapter sends a PDF file part, and `destination`
+must be a proven normalized base URL for that wire. The supported-here badge
+(746e G2) and the 746f send path both call it; nothing else may decide it.
+It returns false unconditionally today. Once an adapter sends the part, 746f
+will implement the three checks here. The Client model-list projection carries
+no input-kind field yet; that belongs to the badge part.
 
 ### Live default adapter resolution
 
@@ -1209,12 +1227,16 @@ The daemon always performs a fresh usage preflight. If no window is exhausted, i
 Intrinsic capability declarations and catalog lookup are keyed by exact model identity, not provider UUID, template, or endpoint. The daemon freezes their resolved result into an exact-route execution snapshot; route identity and revisions isolate endpoint metadata and Client selections, while the actual protocol/API mode owns serialization.
 
 ### 1. Precedence Order
-Capability resolution for each field proceeds in strict priority. For thinking controls the first layer that has a record for the exact model id wins as a whole (§2.3):
+Capability resolution for each field proceeds in strict priority. Input kinds
+(Plan 746e) resolve per kind as `override` → `curated` (Sanad exact-model
+declaration; none shipped yet) → `endpoint_metadata` → `catalog` → `unknown`.
+For thinking controls the first layer that has a record for the exact model id
+wins as a whole (§2.3):
 1. **Explicit Home Configuration Override** (`config.yaml` under `model_capabilities`, keyed directly by exact model identity).
 2. **Authoritative Endpoint Metadata** (e.g. from `/models` when supported by the provider, bound to config/credential revisions).
 3. **Shipped Defaults** (thinking only: `agent/model_capability_defaults.yaml`, generated into `generated_model_capability_defaults.dart`; same schema as item 1 plus a documentation `source`).
-4. **Curated Catalog Data** (`models.dev`: for thinking, the serving vendor's exact entry, then its `canonical_model_id` entry when the vendor entry reports no `reasoning_options`; for images, universal model knowledge across catalog namespaces).
-5. **Unknown** (fails closed for images. For thinking, the turn is admitted with the provider default and no thinking field. The Client renders its own honest `unknown` thinking state, key `route_thinking_mode_unknown`, and never a `Default` level).
+4. **Curated Catalog Data** (`models.dev`: for thinking, the serving vendor's exact entry, then its `canonical_model_id` entry when the vendor entry reports no `reasoning_options`; for input kinds, universal model knowledge across catalog namespaces).
+5. **Unknown** (fails closed for input kinds. For thinking, the turn is admitted with the provider default and no thinking field. The Client renders its own honest `unknown` thinking state, key `route_thinking_mode_unknown`, and never a `Default` level).
 
 ### 2. Configuration Schema (`SANAD_HOME/config.yaml`)
 Custom capability overrides are declared in `config.yaml` using exact model identity keys directly under `model_capabilities` (case-sensitive, preserving colons in URN-style IDs). Provider instance IDs are excluded from capability keys so a single declaration applies across multiple providers, custom/native routes, renames, and deletions/re-creations. Unlanded nested provider schemas (`model_capabilities.<provider-id>.<model-id>`) are rejected at parse time with an actionable `FormatException`.
@@ -1233,7 +1255,7 @@ model_capabilities:
 ```
 
 Rules:
-- `supports_image_input`: Boolean. Absence/null means unconfigured.
+- `supports_image_input`, `supports_pdf_input`, `supports_audio_input`, `supports_video_input`: Booleans, one per input kind (Plan 746e). Absence/null means unconfigured.
 - `thinking_control.status`: `supported`, `unsupported`, or `unknown`.
 - `wire`: Typed wire protocol, checked for wire compatibility against provider protocol and `apiMode`:
   - `openai_chat_effort`: Compatible with `openai_compatible` protocol and `chat_completions`/`chat` API mode.
