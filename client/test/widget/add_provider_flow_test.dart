@@ -44,6 +44,7 @@ class _AddFakeClient extends ProviderSetupClient {
   Completer<void>? authStartGate;
   Completer<void>? setDefaultGate;
   Object? removeError;
+  Completer<void>? firstRemoveGate;
   final List<String> renameCalls = [];
   final List<String> modelRefreshCalls = [];
   bool refuseKey = false;
@@ -183,6 +184,8 @@ class _AddFakeClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     removedIds.add(providerInstanceId);
+    final gate = firstRemoveGate;
+    if (removedIds.length == 1 && gate != null) await gate.future;
     if (removeError case final error?) throw error;
     secrets.remove(providerInstanceId);
     instances.removeWhere((i) => i.id == providerInstanceId);
@@ -937,6 +940,43 @@ void main() {
     expect(fake.removedIds, ['inst-1']);
     expect(fake.instances, isEmpty);
     expect(fake.authCancelSessions, hasLength(1));
+  });
+
+  testWidgets('a second Done cannot start another commit while assigning chat', (tester) async {
+    final gate = Completer<void>();
+    final fake = _AddFakeClient()..setDefaultGate = gate;
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'good-key');
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    final done = find.byKey(const Key('add_provider_done_button'));
+    await _tap(tester, done);
+    await _tap(tester, done);
+    gate.complete();
+    await _wait(tester);
+    expect(fake.setDefaultIds, ['inst-1']);
+  });
+
+  testWidgets('late rejected-key cleanup does not clear the next connection', (tester) async {
+    final gate = Completer<void>();
+    final fake = _AddFakeClient()
+      ..firstRemoveGate = gate
+      ..refuseKey = true;
+    await _openSheet(tester, fake: fake);
+    await _openPick(tester, 'groq');
+    await tester.enterText(find.byKey(const Key('add_provider_api_key_field')), 'bad-key');
+    await _tap(tester, find.byKey(const Key('add_provider_connect_button')));
+    await _tap(tester, find.byKey(const Key('add_provider_back')));
+    await _openPick(tester, 'openai-codex');
+    expect(find.byKey(const Key('add_provider_device_code')), findsOneWidget);
+    gate.complete();
+    fake.authPollStatus = AuthPollStatus.approved;
+    await tester.pump(const Duration(seconds: 6));
+    await _wait(tester);
+    expect(find.byKey(const Key('add_provider_done_button')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('add_provider_close')));
+    expect(fake.instances, isEmpty);
+    expect(fake.secrets, isEmpty);
   });
 
   testWidgets('Use followed by X keeps provider, key and chat default', (tester) async {

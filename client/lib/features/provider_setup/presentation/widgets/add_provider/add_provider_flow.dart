@@ -76,11 +76,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     } else if (next.modelDiscoveryStatus == ModelDiscoveryStatus.loaded) {
       if (_modelFailureSeen || _manualModelSaved) {
         setState(() {
-      _modelFailureSeen = false;
-      _manualModelSaved = false;
-      _usedChat = false;
-      _deleteFailed = false;
-    });
+          _modelFailureSeen = false;
+          _manualModelSaved = false;
+        });
       }
     }
   }
@@ -178,6 +176,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   Future<bool> _useChat() async {
+    if (_closing || _commitInFlight != null) return false;
     final running = _useChatNow();
     _commitInFlight = running;
     try {
@@ -209,6 +208,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   Future<void> _finish() async {
+    if (_closing || _commitInFlight != null) return;
     final running = _finishNow();
     _commitInFlight = running;
     try {

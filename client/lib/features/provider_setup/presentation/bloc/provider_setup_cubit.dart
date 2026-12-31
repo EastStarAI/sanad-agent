@@ -522,7 +522,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           agent: agent,
         );
         if (!_attempts.isCurrentFor(token)) {
-          await _removeProvisionalAttempt(instance.id);
+          await _removeProvisionalAttempt(instance.id, token: token);
           return;
         }
         createdProvisional = instance;
@@ -551,7 +551,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         if (!_attempts.isCurrentFor(token)) return;
         if (credentialRejected) {
           if (cleanupProvisionalOnFailure) {
-            await _discardAfterFailedCredential(instance);
+            await _discardAfterFailedCredential(instance, token);
             return;
           }
           return _stayOnFormForVerification(instance);
@@ -616,8 +616,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             authMethod: authMethod,
           );
           if (cleanupProvisionalOnFailure && state.error != null && _attempts.isCurrentFor(token)) {
-            final removed = await _removeProvisionalAttempt(instance.id);
-            if (!isClosed && removed) {
+            final removed = await _removeProvisionalAttempt(instance.id, token: token);
+            if (!isClosed && removed && _attempts.isCurrentFor(token)) {
               emit(state.copyWith(
                 selectedInstance: null,
                 provisionalInstanceId: null,
@@ -634,8 +634,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
     } catch (e) {
       if (!_attempts.isCurrentFor(token)) return;
       if (cleanupProvisionalOnFailure && createdProvisional != null) {
-        final removed = await _removeProvisionalAttempt(createdProvisional.id);
-        if (!removed || isClosed) return;
+        final removed = await _removeProvisionalAttempt(createdProvisional.id, token: token);
+        if (!removed || isClosed || !_attempts.isCurrentFor(token)) return;
         emit(
           state.copyWith(
             status: ProviderSetupStatus.instanceForm,
@@ -663,29 +663,30 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
   /// Deletes one provisional instance. A failure is recorded and published
   /// ([ProviderSetupState.provisionalDeleteFailed]) instead of swallowed, and
   /// the entry stays in place for a retry.
-  Future<bool> _removeProvisionalAttempt(String instanceId) async {
+  Future<bool> _removeProvisionalAttempt(String instanceId, {int? token}) async {
     try {
       await _client.removeInstance(providerInstanceId: instanceId, agent: agent);
       _attempts.noteDeleted(instanceId);
-      _clearDraft();
+      if (_attempts.isCurrentFor(token)) _clearDraft();
       return true;
     } catch (_) {
       _attempts.noteDeleteFailed(instanceId);
       if (!isClosed) {
+        final current = _attempts.isCurrentFor(token);
         emit(state.copyWith(
           provisionalDeleteFailed: true,
-          operation: null,
-          loadingMessage: null,
-          error: 'Could not delete the incomplete provider.',
+          operation: current ? null : state.operation,
+          loadingMessage: current ? null : state.loadingMessage,
+          error: current ? 'Could not delete the incomplete provider.' : state.error,
         ));
       }
       return false;
     }
   }
 
-  Future<void> _discardAfterFailedCredential(ProviderInstanceDto instance) async {
-    final removed = await _removeProvisionalAttempt(instance.id);
-    if (isClosed || !removed) return;
+  Future<void> _discardAfterFailedCredential(ProviderInstanceDto instance, int? token) async {
+    final removed = await _removeProvisionalAttempt(instance.id, token: token);
+    if (isClosed || !removed || !_attempts.isCurrentFor(token)) return;
     emit(
       state.copyWith(
         status: ProviderSetupStatus.instanceForm,
@@ -941,7 +942,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
           final provisionalId = state.provisionalInstanceId ?? _attempts.provisionalId;
           final removed = provisionalId == null || !_attempts.isCurrentFor(token)
               ? true
-              : await _removeProvisionalAttempt(provisionalId);
+              : await _removeProvisionalAttempt(provisionalId, token: token);
           if (isClosed || !_attempts.isCurrentFor(token)) return;
           if (!removed) {
             emit(state.copyWith(authPollStatus: poll.status, provisionalDeleteFailed: true));
