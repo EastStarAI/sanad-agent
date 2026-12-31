@@ -105,28 +105,38 @@ dropping silently:
   on an idle worker posts at once. Cancel clears the queue and settles the wait
   without posting `finish`; worker error, exit, or dispose ends the wait with
   that error; a worker that never becomes idle is bounded by
-  `SherpaSttEngine.defaultFinishTimeout` (300 s). A cancel command — or the
-  channel closing — while a Stop drain is still pending interrupts that drain
-  exactly once (`engine.cancel()` settles its finish wait), suppresses its
-  late output at both the engine and the session, and leaves the original
-  termination as the single teardown that releases the lease, so the next
-  press starts at once instead of waiting out the drain. A cancel that lands
-  after the drain has settled does not touch the engine. **Warm reuse is
-  earned, not assumed:** an engine whose finish ended by
-  error, crash or timeout (`finish_timeout`, also published as the typed
+  `SherpaSttEngine.defaultFinishTimeout` (300 s). **Takes are numbered:**
+  every engine command carries the current take number and both workers (and
+  the stub) copy it onto every answer; the engine ignores every answer whose
+  take is not the present one — idle included — so no stale acknowledgement
+  can release a frame or publish an abandoned take's words. Cancel and reset
+  start a new take at once (busy, queue and finish wait clear immediately;
+  FIFO ordering needs no wait for an old idle), and an error answering a
+  cancel/reset retires the engine. Sherpa batch cancel/reset also reset the
+  VAD, so speech still inside the detector never reaches the next take. A
+  cancel command — or the channel closing — while a Stop drain is still
+  pending interrupts it exactly once: the session races its finish wait
+  against the interruption, cancels the engine best-effort, suppresses late
+  output, and keeps the original termination as the single teardown (a
+  throwing cancel or finish still tears down exactly once). A cancel that
+  lands after the drain has settled does not touch the engine. **Warm reuse
+  is earned, not assumed:** `warmReusable` is a getter on the `SttEngine`
+  interface (default true for adapters that do not track it), and the
+  session calls `invalidateWarmReuse()` when a finish fails or has not
+  settled by the interruption. An engine whose finish ended by error, crash
+  or timeout (`finish_timeout`, also published as the typed
   `dictation_error`), or whose long native decode was still running when a
-  cancel arrived, is retired — disposed with the engine's existing bounded
-  cleanup (wait a limit for the worker's own free, then kill the isolate)
-  without holding the lease, and the next press constructs a fresh engine.
-  That busy worker cannot abandon a synchronous native decode mid-call: its
-  cancel/dispose messages queue behind the decode, the kill takes effect
-  only when the native call returns, and its late final/done are suppressed
-  engine-side, while the next take proceeds on the new engine after a fresh
-  model load. A successful finish and a healthy cancel (none posted behind a
-  decode) keep the warm engine. Suppression after cancel lifts only on the
-  worker's `idle` ack — the ordered-protocol proof that every pre-cancel
-  event has crossed — and frames accepted in that window queue engine-side
-  instead of dropping.
+  cancel arrived, is retired and never parked warm. Its dispose waits for
+  the worker's `closed` — sent only after the native free — without any
+  isolate kill (cap: the finish timeout), detached from the lease in a
+  serialized retiree chain: at most one retiree frees at a time, and a press
+  that would load a third model waits for the chain first. That busy worker
+  cannot abandon a synchronous native decode mid-call: its cancel/dispose
+  messages queue behind the decode, and its late final/done carry the old
+  take and are ignored, while the next take proceeds on a fresh engine. A
+  successful finish and a healthy cancel (none posted behind a decode) keep
+  the warm engine, and with warming disabled (`model_idle_minutes: 0`) the
+  lease is freed without waiting for the dispose.
 
 ### Session lifetime
 

@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:sanad_agent/infrastructure/stt/stt_engine.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
+import 'package:sanad_stt_sherpa/sanad_stt_sherpa.dart'
+    show BatchVad, resetBatchVad;
 import 'package:test/test.dart';
 
 /// Real engine protocol worker that stays busy long enough for queued audio to
@@ -15,22 +17,29 @@ void _protocolWorker(SendPort out) {
 
 Future<void> _protocolWorkerLoop(SendPort out) async {
   final inbox = ReceivePort();
-  out.send({'evt': 'port', 'port': inbox.sendPort});
+  var take = 0;
+  void send(Map<String, Object?> message) {
+    message['take'] = take;
+    out.send(message);
+  }
+
+  send({'evt': 'port', 'port': inbox.sendPort});
   final received = <int>[];
   var scenario = 'normal';
   var audioCount = 0;
   var sawCancel = false;
 
   Future<void> handle(Map<dynamic, dynamic> message) async {
+    take = message['take'] as int? ?? take;
     switch (message['cmd']) {
       case 'init':
         scenario = message['joiner'] as String? ?? 'normal';
-        out.send({
+        send({
           'evt': 'ready',
           'modelId': message['modelId'] as String? ?? 'fake',
           'loadMs': 1,
         });
-        if (scenario != 'error_while_busy') out.send({'evt': 'idle'});
+        if (scenario != 'error_while_busy') send({'evt': 'idle'});
       case 'audio':
         final pcm = message['pcm'] as Uint8List;
         if (scenario == 'never_idle') {
@@ -39,7 +48,7 @@ Future<void> _protocolWorkerLoop(SendPort out) async {
         }
         if (scenario == 'error_while_busy' && pcm[0] == 1) {
           await Future<void>.delayed(const Duration(milliseconds: 50));
-          out.send({
+          send({
             'evt': 'error',
             'code': 'decode_failed',
             'message': 'fake worker error',
@@ -54,7 +63,16 @@ Future<void> _protocolWorkerLoop(SendPort out) async {
         }
         audioCount++;
         received.add(pcm.isEmpty ? 0 : pcm[0]);
-        out.send({'evt': 'idle'});
+        if (scenario == 'trace') {
+          // Streaming-style text precedes the frame's idle, like the real
+          // Sherpa worker publishes partials per frame.
+          send({
+            'evt': 'partial',
+            'seq': 0,
+            'text': '${pcm.isEmpty ? 0 : pcm[0]}',
+          });
+        }
+        send({'evt': 'idle'});
       case 'finish':
         if (scenario == 'crash_on_finish') {
           // The worker dies mid-decode: no final, no done, no idle.
@@ -67,36 +85,48 @@ Future<void> _protocolWorkerLoop(SendPort out) async {
         }
         if (scenario == 'cancel_before_finish' && !sawCancel) {
           // A finish posted while the take was still busy is the defect.
-          out.send({
+          send({
             'evt': 'error',
             'code': 'finish_before_cancel',
             'message': 'finish arrived before cancel',
           });
           return;
         }
-        out.send({
+        send({
           'evt': 'final',
           'seq': 1,
           'text': received.join(','),
           'audioMs': received.length * 100,
           'decodeMs': 1,
         });
-        out.send({'evt': 'done'});
+        send({'evt': 'done'});
       case 'cancel':
         sawCancel = true;
         received.clear();
-        out.send({'evt': 'idle'});
+        send({'evt': 'idle'});
       case 'reset':
         received.clear();
-        out.send({'evt': 'idle'});
+        send({'evt': 'idle'});
       case 'dispose':
-        out.send({'evt': 'closed'});
+        send({'evt': 'closed'});
         inbox.close();
     }
   }
 
   await for (final raw in inbox) {
     if (raw is Map) await handle(raw);
+  }
+}
+
+/// Fake batch VAD holding one unfinished phrase in its detector.
+class _FakeVad implements BatchVad {
+  final openSegment = <double>[0.1, 0.2, 0.3];
+  bool resetCalled = false;
+
+  @override
+  void resetVad() {
+    resetCalled = true;
+    openSegment.clear();
   }
 }
 
@@ -356,6 +386,86 @@ void main() {
       throwsA(isA<SttException>()),
     );
     expect(engine.warmReusable, isFalse);
+  });
+
+  test(
+      'trace audio(A0) cancel reset B1 B2 keeps only the new take answers',
+      () async {
+    final engine = await startEngine(scenario: 'trace');
+    final events = <SttEvent>[];
+    final sub = engine.events.listen(events.add);
+    addTearDown(sub.cancel);
+
+    engine.acceptAudio(_frame(1));
+    engine.acceptAudio(_frame(2));
+    final firstFinish = engine.finish();
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+    await engine.cancel();
+    await firstFinish;
+    await engine.reset();
+
+    engine.acceptAudio(_frame(3));
+    engine.acceptAudio(_frame(4));
+    await engine.finish().timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    // The worker answered in FIFO order: partial/idle for A0, idle for
+    // cancel, idle for reset, then B's frames. Only B's answers carry the
+    // present take; the old idle must not release B2 early.
+    expect(
+      events.whereType<SttPartialEvent>().map((event) => event.text),
+      ['3', '4'],
+    );
+    expect(
+      events.whereType<SttFinalEvent>().map((event) => event.text),
+      ['3,4'],
+    );
+    expect(events.whereType<SttErrorEvent>(), isEmpty);
+  });
+
+  test('cancel B with frames open then take C publishes no word of B',
+      () async {
+    final engine = await startEngine(scenario: 'trace');
+    final events = <SttEvent>[];
+    final sub = engine.events.listen(events.add);
+    addTearDown(sub.cancel);
+
+    engine.acceptAudio(_frame(1));
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+    await engine.cancel();
+    await engine.reset();
+    // B: frame 3 is posted, frame 4 queued engine-side, both still open
+    // when B is cancelled.
+    engine.acceptAudio(_frame(3));
+    engine.acceptAudio(_frame(4));
+    await engine.cancel();
+    await engine.reset();
+
+    engine.acceptAudio(_frame(9));
+    await engine.finish().timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(
+      events.whereType<SttPartialEvent>().map((event) => event.text),
+      ['9'],
+    );
+    expect(
+      events.whereType<SttFinalEvent>().map((event) => event.text),
+      ['9'],
+    );
+    expect(events.whereType<SttErrorEvent>(), isEmpty);
+  });
+
+  test('batch VAD open segment is discarded at the take boundary', () async {
+    final vad = _FakeVad();
+    // An unfinished phrase is still inside the detector.
+    expect(vad.openSegment, isNotEmpty);
+
+    resetBatchVad(vad);
+
+    expect(vad.resetCalled, isTrue);
+    expect(vad.openSegment, isEmpty);
+    resetBatchVad(null);
   });
 
   test('a second take right after gets none of the first take audio', () async {

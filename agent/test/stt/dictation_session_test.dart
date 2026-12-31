@@ -16,8 +16,17 @@ class _FakeEngine implements SttEngine {
   bool resetCalled = false;
   bool disposed = false;
   bool started = false;
+  bool invalidated = false;
+  bool cancelSettlesFinish = true;
+  bool cancelThrows = false;
   Completer<void>? finishGate;
   Object? finishError;
+
+  @override
+  bool get warmReusable => !invalidated;
+
+  @override
+  void invalidateWarmReuse() => invalidated = true;
 
   @override
   Stream<SttEvent> get events => _events.stream;
@@ -48,6 +57,9 @@ class _FakeEngine implements SttEngine {
     if (gate != null) await gate.future;
     final error = finishError;
     if (error != null) throw error;
+    emit(
+      const SttFinalEvent(seq: 0, text: 'late', audioMs: 0, decodeMs: 0),
+    );
     emit(const SttDoneEvent(droppedChunks: 0));
   }
 
@@ -55,9 +67,11 @@ class _FakeEngine implements SttEngine {
   Future<void> cancel() async {
     cancelCalled = true;
     cancelCount++;
+    if (cancelThrows) throw StateError('cancel failed');
+    if (!cancelSettlesFinish) return;
     // Like the real engine, cancelling settles a pending finish wait; the
-    // gated finish then still emits its (late) done, which the session must
-    // suppress.
+    // gated finish then still emits its (late) final/done, which the session
+    // must suppress.
     final gate = finishGate;
     if (gate != null && !gate.isCompleted) gate.complete();
   }
@@ -352,6 +366,8 @@ void main() {
       expect(channel.eventsOf('dictation_final'), isEmpty);
       expect(releaseCount, 1);
       expect(engine.disposed, isFalse);
+      // The finish had not settled when the interrupt landed: not reusable.
+      expect(engine.invalidated, isTrue);
 
       // A second close observes the same single teardown.
       await session.close();
@@ -379,6 +395,51 @@ void main() {
       expect(engine.cancelCount, 1);
       expect(channel.closed, isTrue);
       expect(channel.eventsOf('dictation_done'), isEmpty);
+      expect(releaseCount, 1);
+    });
+
+    test(
+        'a cancel that never settles finish still tears down once and retires the engine',
+        () async {
+      // A recognizer that is not SherpaSttEngine: its finish never ends and
+      // its cancel does not settle it. The session owns the interruption.
+      engine.finishGate = Completer<void>();
+      engine.cancelSettlesFinish = false;
+      var releaseCount = 0;
+      final session = sessionWith(
+        onRelease: (_) async => releaseCount++,
+      );
+      await session.start();
+      channel.sendCommand(DictationCommand.stop);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.finishCalled, isTrue);
+
+      channel.sendCommand(DictationCommand.cancel);
+      await session.close().timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(engine.cancelCount, 1);
+      expect(releaseCount, 1);
+      expect(engine.invalidated, isTrue);
+      expect(channel.closed, isTrue);
+      expect(channel.eventsOf('dictation_done'), isEmpty);
+      expect(channel.eventsOf('dictation_final'), isEmpty);
+    });
+
+    test('a throwing cancel still tears down exactly once', () async {
+      engine.cancelThrows = true;
+      var releaseCount = 0;
+      final session = sessionWith(
+        onRelease: (_) async => releaseCount++,
+      );
+      await session.start();
+      channel.sendCommand(DictationCommand.cancel);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(channel.closed, isTrue);
+      expect(releaseCount, 1);
+      expect(engine.invalidated, isTrue);
+      await session.close();
       expect(releaseCount, 1);
     });
 

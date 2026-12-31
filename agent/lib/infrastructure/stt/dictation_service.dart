@@ -532,12 +532,19 @@ class DictationService implements DictationControlHost {
       _warmEngine = null;
       final sameModel = _warmModelId == files.modelId;
       _warmModelId = null;
-      if (sameModel && sttEngineWarmReusable(warm)) {
+      if (sameModel && warm.warmReusable) {
         await warm.reset();
         _logger.info('dictation reusing warm model=${files.modelId}');
         return warm;
       }
       await warm.dispose();
+    }
+    // At most one retired worker may still be freeing while a replacement
+    // loads. The first replacement press does not wait; a further press
+    // waits for the serialized retiree disposals before loading a third
+    // model, so native models never stack without bound.
+    while (_pendingRetiredDisposals > 1) {
+      await _retiredDisposals;
     }
     final engine = createEngineFor(files);
     try {
@@ -555,30 +562,51 @@ class DictationService implements DictationControlHost {
     return engine;
   }
 
+  /// Serialized disposals of retired engines, and how many are still
+  /// freeing their native model. At most one disposal runs at a time and a
+  /// press that would load a third model waits for these (see
+  /// [acquireEngine]); the lease itself never waits.
+  Future<void> _retiredDisposals = Future<void>.value();
+  int _pendingRetiredDisposals = 0;
+
+  void _queueRetiredDispose(SttEngine engine, String modelId) {
+    _logger.warning(
+      'dictation retiring engine after failed finish model=$modelId',
+    );
+    _pendingRetiredDisposals++;
+    _retiredDisposals = _retiredDisposals.then((_) async {
+      try {
+        await engine.dispose();
+      } on Object catch (error) {
+        _logger.warning('dictation retired engine dispose failed: $error');
+      } finally {
+        _pendingRetiredDisposals--;
+      }
+    });
+  }
+
   /// Takes an engine back from a finished session.
   Future<void> releaseEngine(SttEngine engine, String modelId) async {
-    if (!sttEngineWarmReusable(engine)) {
-      // The finish ended by error, crash or timeout (or a cancel landed
-      // behind its decode): never park this worker warm. Dispose is bounded
-      // inside the engine (it waits a limit for the worker's own cleanup,
-      // then kills the isolate) and runs unawaited so the lease frees at
-      // once and the next press builds a fresh engine instead of waiting
-      // for a stuck worker.
+    if (!engine.warmReusable) {
+      // The finish ended by error, crash or timeout, a cancel landed behind
+      // its decode, or the session invalidated it: never park this worker
+      // warm. Its dispose waits for the worker's own native free (bounded
+      // by the finish timeout, never a kill) and is detached from the
+      // lease in the serialized retiree chain, so the next press builds a
+      // fresh engine at once while at most one retiree frees at a time.
       await _dropWarmEngine();
-      _logger.warning(
-        'dictation retiring engine after failed finish model=$modelId',
-      );
+      _queueRetiredDispose(engine, modelId);
+      return;
+    }
+    if (!_settings.keepsModelWarm) {
+      // Free the lease without waiting for the dispose to finish.
       unawaited(() async {
         try {
           await engine.dispose();
         } on Object catch (error) {
-          _logger.warning('dictation retired engine dispose failed: $error');
+          _logger.warning('dictation engine dispose failed: $error');
         }
       }());
-      return;
-    }
-    if (!_settings.keepsModelWarm) {
-      await engine.dispose();
       return;
     }
     await _dropWarmEngine();
