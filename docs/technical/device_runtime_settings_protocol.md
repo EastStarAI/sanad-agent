@@ -22,7 +22,7 @@ Returns `device.settings.snapshot` with:
 
 - Cloud Connection enabled and externally-managed state.
 - Computer Use enabled, externally-managed, and OS-permission state.
-- Web Search provider, Serper configured state, and management flags.
+- Web Search provider, whether the saved or external Serper key is set (`serper_configured`, the key `serper_api_key` changes), whether search has a Serper key from any source (`serper_key_available`, absent on an older Agent), the name of the Serper connection that supplies the key (`serper_connection_name`, null for the saved or external key), and management flags.
 - Provider Auto Failover enabled and externally-managed state.
 
 The snapshot never includes `SERPER_API_KEY` or another stored credential.
@@ -43,7 +43,7 @@ The response is `device.settings.updated`. A Cloud Connection update includes `r
 
 ## Runtime behavior
 
-Web Search resolves `WEB_SEARCH_PROVIDER` and `SERPER_API_KEY` when each search executes. Provider Auto Failover updates `RuntimeRecoveryService.autoFailoverEnabled` immediately. Cloud Connection persists `ENABLE_GATEWAY` through the current `EnvFileService` path before the controlled restart.
+Web Search resolves `WEB_SEARCH_PROVIDER` and the Serper key when each search executes; [web_search_runtime.md](web_search_runtime.md) owns the key order. `serper_api_key` sets or clears only the `.env` key, never a Serper connection. Provider Auto Failover updates `RuntimeRecoveryService.autoFailoverEnabled` immediately. Cloud Connection persists `ENABLE_GATEWAY` through the current `EnvFileService` path before the controlled restart.
 
 ## Resource inventories
 

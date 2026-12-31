@@ -3,6 +3,7 @@ import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/provider_runtime/model_options_service.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_provider.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.dart';
@@ -19,6 +20,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.da
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/core/provider_usage/provider_usage_service.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -75,7 +77,8 @@ class ProviderCommandHandler {
   late final ProviderAbilityService _abilities = ProviderAbilityService(
     _repository,
     chatRunnable: (instance) =>
-        _readiness.runtimeReadinessOf(instance).runtimeReady,
+        _readiness.runtimeReadinessOf(instance).runtimeReady &&
+        _instanceService.zen.decide(instance, instance.defaultModel).allowed,
   );
 
   /// Plan 746a: the ability wire command and the model-snapshot projection,
@@ -133,6 +136,16 @@ class ProviderCommandHandler {
         bridge: _bridge,
         projectInstance: _projectInstance,
         config: _config,
+        serperKey: _config == null
+            ? null
+            : SerperSearchKey(_config, _repository, _credentialService),
+        imageGeneration: _config == null
+            ? null
+            : ImageGenerationProviderSelection(
+                config: _config,
+                instances: _repository,
+                credentials: _credentialService,
+              ),
       );
 
   late final ProviderModelSnapshotCommandHandler _modelSnapshots =
@@ -482,6 +495,7 @@ class ProviderCommandHandler {
   /// not a chat choice; an id absent from the cache is kept (Plan 746a).
   bool _isCachedNonChatModel(ProviderInstance instance, String? modelId) {
     if (modelId == null || modelId.isEmpty) return false;
+    if (!_instanceService.zen.decide(instance, modelId).allowed) return true;
     final cache =
         _repository.readModelCache(instance.id, 'models') ??
         _repository.readModelCache(instance.id, 'all') ??

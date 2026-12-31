@@ -3,6 +3,7 @@ import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../agent_runner.dart';
+import 'continuation_checkpoint_coordinator.dart';
 import 'runner_steer_callbacks.dart';
 import 'tool_execution_coordinator.dart';
 import 'tool_result_message.dart';
@@ -10,7 +11,10 @@ import 'tool_result_message.dart';
 /// Bridges [ToolExecutionCoordinator] history mutations back to the runner
 /// so the coordinator never owns a history list.
 class RunnerToolCallbacks
-    implements ToolExecutionCallbacks, TypedToolExecutionCallbacks {
+    implements
+        ToolExecutionCallbacks,
+        TypedToolExecutionCallbacks,
+        PaidToolHistory {
   final AgentRunner _runner;
 
   RunnerToolCallbacks(this._runner);
@@ -68,6 +72,41 @@ class RunnerToolCallbacks
     return _runner.history.any(
       (m) => m.role == MessageRole.tool && m.toolCallId == toolCallId,
     );
+  }
+
+  @override
+  ToolExecutionResult? paidResultInTurn(ToolCall toolCall, int turnStartIndex) {
+    final history = _runner.history;
+    for (var i = turnStartIndex; i < history.length; i++) {
+      final asked =
+          history[i].toolCalls?.any(
+            (call) =>
+                call.id == toolCall.id &&
+                call.name == toolCall.name &&
+                ContinuationCheckpointCoordinator.jsonLikeEquals(
+                  call.arguments,
+                  toolCall.arguments,
+                ),
+          ) ??
+          false;
+      if (!asked) continue;
+      for (final message in history.skip(i + 1)) {
+        if (message.role != MessageRole.tool) break;
+        if (message.toolCallId == toolCall.id) return message.toolResult;
+      }
+    }
+    return null;
+  }
+
+  @override
+  bool isLatestCallAnswered(String toolCallId) {
+    final history = _runner.history;
+    final asked = history.lastIndexWhere(
+      (m) => m.toolCalls?.any((call) => call.id == toolCallId) ?? false,
+    );
+    return history
+        .skip(asked + 1)
+        .any((m) => m.role == MessageRole.tool && m.toolCallId == toolCallId);
   }
 
   @override

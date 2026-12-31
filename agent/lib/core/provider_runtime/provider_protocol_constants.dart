@@ -109,3 +109,6 @@ const kCustomProviderTemplateId = 'custom';
 /// Optional `provider.instances.list` request flag. Only callers that read the
 /// additive `page` projection set it; the legacy list answer stays unchanged.
 const kProviderInstancesListIncludePageField = 'include_page';
+
+/// Plan 746d: curated template id of the Serper web search connection.
+const String serperSearchTemplateId = 'serper';

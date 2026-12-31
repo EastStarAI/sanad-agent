@@ -1,0 +1,40 @@
+Sanad patch to the pinned frontend, GPL-3.0-only (this file lives beside the
+GPL-3.0-only helper source under tools/tts_egyptian/; the patched upstream file
+is Apache-2.0 from oddadmix/tiny-voca-neural-egyptian-code-switching at commit
+608ae27657690b44f18559a44f68b743e7c5604e). It makes the fork's espeak-ng
+binary resolve to espeak-ng.exe on Windows and forces UTF-8 on the espeak text
+pipes, so Egyptian Arabic and IPA survive a non-UTF-8 host code page.
+
+--- a/code/arz_frontend/phonemize.py
++++ b/code/arz_frontend/phonemize.py
+@@ -48,7 +48,9 @@
+ def resolve_espeak(espeak_root: str | None = None) -> tuple[str, str]:
+     """Return (root, binary_path) for the fork's espeak-ng build."""
+     root = espeak_root or os.environ.get("ARZ_ESPEAK_ROOT") or DEFAULT_ESPEAK_ROOT
+-    binary = os.path.join(root, "src", "espeak-ng")
++    # Sanad patch: the Windows build of the fork ships espeak-ng.exe.
++    name = "espeak-ng.exe" if os.name == "nt" else "espeak-ng"
++    binary = os.path.join(root, "src", name)
+     if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
+         raise RuntimeError(
+             f"espeak-ng binary not found/executable at {binary!r}. "
+@@ -67,7 +69,8 @@
+     try:
+         proc = subprocess.run(
+             [binary, "--voices"],
+-            capture_output=True, text=True, env=env, timeout=60,
++            capture_output=True, text=True, encoding="utf-8", errors="replace",
++            env=env, timeout=60,
+         )
+     except (OSError, subprocess.SubprocessError) as e:
+         raise RuntimeError(f"could not run {binary} --voices: {e}")
+@@ -90,7 +93,8 @@
+ def _run_espeak(payload: str, binary: str, env: dict) -> list[str]:
+     proc = subprocess.run(
+         [binary, "-xq", "--ipa", "-v", "arz"],
+-        input=payload, capture_output=True, text=True, env=env, timeout=600,
++        input=payload, capture_output=True, text=True, encoding="utf-8",
++        errors="replace", env=env, timeout=600,
+     )
+     if proc.returncode != 0:
+         raise RuntimeError(f"espeak-ng failed (rc={proc.returncode}): {proc.stderr[:500]}")

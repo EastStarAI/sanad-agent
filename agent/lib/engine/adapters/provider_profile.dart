@@ -97,10 +97,26 @@ class ProviderProfile {
   /// transcription wire for this template (task 1277).
   final String? transcriptionWire;
 
+  /// The read-aloud wire this template is bound to (`streaming`), declared
+  /// with its binding; null when Sanad binds no read-aloud wire for this
+  /// template (task 1374).
+  final String? readAloudWire;
+
+  /// The web search wire this template is bound to, declared with its binding
+  /// (Plan 746d); null when Sanad binds no search wire for this template.
+  final String? searchWire;
+
   /// Plan 746c: where this template runs. Local engine templates are `local`,
   /// official cloud templates are `cloud`, and the user-defined `custom`
   /// template carries no fixed place (its address decides at runtime).
   final ProviderPlace? place;
+
+  /// Whether this template may use any environment/legacy setup path.
+  ///
+  /// True (main behaviour) for every template except OpenCode Zen, which is
+  /// instance-only: its key lives in the secret store and it has no `.env`,
+  /// `ACTIVE_PROVIDER`, generic `LLM_*`, or legacy save path.
+  final bool genericEnvFallback;
 
   const ProviderProfile({
     required this.name,
@@ -129,7 +145,10 @@ class ProviderProfile {
     this.catalogModelWire = false,
     this.abilities = const [ProviderAbility.chat],
     this.transcriptionWire,
+    this.readAloudWire,
+    this.searchWire,
     this.place = ProviderPlace.cloud,
+    this.genericEnvFallback = true,
   });
 
   /// Whether this template declares a chat ability at all. A template with
@@ -138,8 +157,9 @@ class ProviderProfile {
   bool get declaresChat => abilities.contains(ProviderAbility.chat);
 
   /// This template's declared abilities with their wire binding: chat is
-  /// bound to the template's present [apiMode], every other ability carries
-  /// no wire until its own task ships one.
+  /// bound to the template's present [apiMode], transcription to
+  /// [transcriptionWire], read-aloud to [readAloudWire] and search to
+  /// [searchWire].
   List<ProviderAbilityDeclaration> get abilityDeclarations => [
     for (final ability in abilities)
       ProviderAbilityDeclaration(
@@ -148,6 +168,10 @@ class ProviderProfile {
             ? apiMode
             : ability == ProviderAbility.transcription
             ? transcriptionWire
+            : ability == ProviderAbility.readAloud
+            ? readAloudWire
+            : ability == ProviderAbility.search
+            ? searchWire
             : null,
       ),
   ];
@@ -212,7 +236,10 @@ class ProviderProfile {
     defaultRequestsPerMinute: defaultRequestsPerMinute,
     abilities: abilities,
     transcriptionWire: transcriptionWire,
+    readAloudWire: readAloudWire,
+    searchWire: searchWire,
     place: place,
+    genericEnvFallback: genericEnvFallback,
   );
 
   /// Resolves the effective auth flow, deriving from authType when authFlow

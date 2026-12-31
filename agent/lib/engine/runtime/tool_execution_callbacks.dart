@@ -36,6 +36,16 @@ abstract interface class TypedToolExecutionCallbacks {
   });
 }
 
+/// The history view behind "one paid request per call id and arguments in a
+/// user turn".
+abstract interface class PaidToolHistory {
+  /// The stored result of this exact call since [turnStartIndex], if any.
+  ToolExecutionResult? paidResultInTurn(ToolCall toolCall, int turnStartIndex);
+
+  /// Whether the latest assistant call with [toolCallId] already has a result.
+  bool isLatestCallAnswered(String toolCallId);
+}
+
 /// Bridges history mutations from the coordinator back to the runner so the
 /// coordinator never owns a history list.
 abstract class ToolExecutionCallbacks {

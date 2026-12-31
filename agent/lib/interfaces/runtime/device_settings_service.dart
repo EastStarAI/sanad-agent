@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 
 class DeviceSettingsUpdate {
@@ -20,10 +21,12 @@ class DeviceSettingsService {
     required Config config,
     required EnvFileService envFileService,
     required RuntimeRecoveryService runtimeRecovery,
+    required SerperSearchKey serperKey,
     DictationService? dictation,
   }) : _config = config,
        _envFileService = envFileService,
        _runtimeRecovery = runtimeRecovery,
+       _serperKey = serperKey,
        _dictation = dictation;
 
   static const supportedWebSearchProviders = {'ddg', 'serper'};
@@ -31,6 +34,7 @@ class DeviceSettingsService {
   final Config _config;
   final EnvFileService _envFileService;
   final RuntimeRecoveryService _runtimeRecovery;
+  final SerperSearchKey _serperKey;
 
   /// The same daemon dictation owner the mic and the hosted relay use, so the
   /// settings page reports the readiness the user actually has.
@@ -45,16 +49,7 @@ class DeviceSettingsService {
       'enabled': _config.computerUse,
       'managed_externally': _config.isProcessManaged('COMPUTER_USE'),
     },
-    'web_search': {
-      'provider': _config.webSearchProvider,
-      'serper_configured': _config.serperApiKey.isNotEmpty,
-      'provider_managed_externally': _config.isProcessManaged(
-        'WEB_SEARCH_PROVIDER',
-      ),
-      'serper_key_managed_externally': _config.isProcessManaged(
-        'SERPER_API_KEY',
-      ),
-    },
+    'web_search': _webSearchSnapshot(),
     'provider_auto_failover': {
       'enabled': _runtimeRecovery.autoFailoverEnabled,
       'managed_externally': _config.isProcessManaged('PROVIDER_AUTO_FAILOVER'),
@@ -65,6 +60,24 @@ class DeviceSettingsService {
     if (_dictation != null) 'dictation': _dictation.settingsSnapshot(),
   };
 
+  Map<String, dynamic> _webSearchSnapshot() {
+    final serper = _serperKey.resolve();
+    return {
+      'provider': _config.webSearchProvider,
+      // The key this settings call owns (or its process override), so an editor
+      // never offers to clear a connection's key.
+      'serper_configured': _config.serperApiKey.isNotEmpty,
+      'serper_key_available': serper.key.isNotEmpty,
+      'serper_connection_name': serper.connection?.displayName,
+      'provider_managed_externally': _config.isProcessManaged(
+        'WEB_SEARCH_PROVIDER',
+      ),
+      'serper_key_managed_externally': _config.isProcessManaged(
+        'SERPER_API_KEY',
+      ),
+    };
+  }
+
   Future<DeviceSettingsUpdate> update(Map<String, dynamic> changes) async {
     if (changes.isEmpty) {
       throw const FormatException('At least one setting change is required.');
@@ -74,6 +87,7 @@ class DeviceSettingsService {
       'cloud_connection_enabled',
       'computer_use_enabled',
       'web_search_provider',
+      'image_generation_provider',
       'serper_api_key',
       'provider_auto_failover_enabled',
       'dictation_enabled',
@@ -130,6 +144,17 @@ class DeviceSettingsService {
         throw const FormatException('serper_api_key must be a string.');
       }
       updates['SERPER_API_KEY'] = apiKey.trim();
+    }
+    if (changes.containsKey('image_generation_provider')) {
+      requireWritable('Image generation provider', 'IMAGE_GENERATION_PROVIDER');
+      final rawProvider = changes['image_generation_provider'];
+      final provider = rawProvider is String ? rawProvider.trim() : null;
+      if (provider == null || RegExp(r'[^a-zA-Z0-9_-]').hasMatch(provider)) {
+        throw const FormatException(
+          'image_generation_provider must be a provider instance id.',
+        );
+      }
+      updates['IMAGE_GENERATION_PROVIDER'] = provider;
     }
     if (changes.containsKey('provider_auto_failover_enabled')) {
       requireWritable('Provider Auto Failover', 'PROVIDER_AUTO_FAILOVER');

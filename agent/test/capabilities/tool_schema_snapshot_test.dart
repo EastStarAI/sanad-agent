@@ -614,7 +614,7 @@ void main() {
     },
   );
 
-  test('an attachment-only turn still offers view_image', () async {
+  test('an attachment-only turn offers view_image and admitted read tools', () async {
     final attachmentCatalog = LocalRuntimeCatalog(
       workspaceRuntimeService: LocalWorkspaceRuntimeService(
         sanadHomePath: sanadHome.path,
@@ -641,6 +641,9 @@ void main() {
       registry.payloadSchemas.map((schema) => schema.name).toList(),
       <String>[
         'background_task',
+        'file_read',
+        'search_glob',
+        'search_grep',
         'skill_load',
         'system_ask_user',
         'view_image',
@@ -653,8 +656,34 @@ void main() {
     );
     _expectSchemas(registry.payloadSchemas, {
       'background_task': _workspaceTurnSchemas['background_task']!,
+      'file_read': {
+        'description':
+            'Read one admitted session attachment file (path or file:// link).',
+        'parameters': _workspaceTurnSchemas['file_read']!['parameters'],
+      },
+      'search_glob': {
+        'description':
+            'Match one admitted session attachment file (path or file:// link).',
+        'parameters': {
+          ..._workspaceTurnSchemas['search_glob']!['parameters']!
+              as Map<String, Object?>,
+          'required': ['pattern', 'path'],
+        },
+      },
+      'search_grep': {
+        'description':
+            'Search one admitted session attachment file (path or file:// link).',
+        'parameters': {
+          ..._workspaceTurnSchemas['search_grep']!['parameters']!
+              as Map<String, Object?>,
+          'required': ['pattern', 'path'],
+        },
+      },
+      'skill_load': _workspaceTurnSchemas['skill_load']!,
       'system_ask_user': _workspaceTurnSchemas['system_ask_user']!,
       'view_image': _workspaceTurnSchemas['view_image']!,
+      'web_fetch': _workspaceTurnSchemas['web_fetch']!,
+      'web_search': _workspaceTurnSchemas['web_search']!,
       ..._bridgeSchemas,
     });
   });

@@ -61,18 +61,29 @@ bool _isSameOrigin(Uri a, Uri b) =>
 /// drains the old response like the native client — connection reuse and
 /// proxy sessions survive — and a close interrupts that drain. Every other
 /// same-origin 3xx — POST on 301/302/307/308 included — comes back
-/// untouched, exactly as the native client left it.
+/// untouched, exactly as the native client left it. With `followRedirects`
+/// false (OpenCode Zen) a same-origin 3xx is never followed either.
 class CredentialRedirectClient extends http.BaseClient {
-  CredentialRedirectClient(this._inner);
+  CredentialRedirectClient(this._inner, {bool followRedirects = true})
+    : _followRedirects = followRedirects;
 
   /// Wraps [inner] unless it already carries the guard, so layered call
   /// sites (adapter field, then request transport) never double-guard.
-  factory CredentialRedirectClient.wrap(http.Client inner) =>
-      inner is CredentialRedirectClient
-      ? inner
-      : CredentialRedirectClient(inner);
+  /// A following guard is replaced when the caller must not follow.
+  factory CredentialRedirectClient.wrap(
+    http.Client inner, {
+    bool followRedirects = true,
+  }) {
+    if (inner is! CredentialRedirectClient) {
+      return CredentialRedirectClient(inner, followRedirects: followRedirects);
+    }
+    return followRedirects || !inner._followRedirects
+        ? inner
+        : CredentialRedirectClient(inner._inner, followRedirects: false);
+  }
 
   final http.Client _inner;
+  final bool _followRedirects;
 
   static const _maxRedirects = 5;
   static const _redirectStatuses = {301, 302, 303, 307, 308};
@@ -137,7 +148,10 @@ class CredentialRedirectClient extends http.BaseClient {
       // captured bytes. A streamed GET/HEAD body cannot be replayed, so its
       // 3xx comes back untouched instead of losing the body.
       final canReplay = method == 'POST' || bodyBytes != null;
-      if (!followsNatively || !canReplay || hop >= _maxRedirects) {
+      if (!_followRedirects ||
+          !followsNatively ||
+          !canReplay ||
+          hop >= _maxRedirects) {
         return response;
       }
       // Like Dart's native client, follow only after a successful drain.

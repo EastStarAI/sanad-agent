@@ -98,7 +98,7 @@ void main() {
     socket.dispose();
   });
 
-  testWidgets('image-containing group opens by default and preserves manual expansion choices', (tester) async {
+  testWidgets('image-containing group starts closed and preserves manual expansion choices', (tester) async {
     CanonicalEvent tool(String id, String name) => CanonicalEvent(
       id: id,
       kind: EventKind.toolCall,
@@ -133,14 +133,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     var group = tester.widget<ToolGroupTile>(find.byType(ToolGroupTile));
-    expect(group.isExpanded, isTrue);
+    expect(group.isExpanded, isFalse, reason: 'the viewed picture never opens its group');
     expect(group.expandedChildEventIds, contains('image'));
     expect(group.expandedChildEventIds, isNot(contains('ordinary')));
+    group.onToggleExpanded(true);
     group.onChildToggleExpanded('image', false);
+    await tester.pumpAndSettle();
     messagesController.add([first, image, tool('third', 'shell_execute')]);
     await tester.pumpAndSettle();
     group = tester.widget<ToolGroupTile>(find.byType(ToolGroupTile));
-    expect(group.isExpanded, isTrue);
+    expect(group.isExpanded, isTrue, reason: 'a group the user opened stays open');
     expect(group.expandedChildEventIds, isNot(contains('image')));
     group.onToggleExpanded(false);
     await tester.pumpAndSettle();

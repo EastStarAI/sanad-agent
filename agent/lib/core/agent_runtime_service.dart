@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_wire.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
@@ -114,6 +115,10 @@ class AgentRuntimeService {
   late final ProviderAbilityService _abilities =
       _abilityServiceOverride ?? ProviderAbilityService(_instanceRepo);
   final ProviderAbilityService? _abilityServiceOverride;
+  late final ProviderZenPolicy _zen = ProviderZenPolicy(
+    _instanceRepo,
+    _modelsDevService?.modelEntrySync,
+  );
 
   /// Optional adapter factory. Tests that prove provider admission wiring
   /// supply a counting adapter here instead of building a real HTTP client.
@@ -205,6 +210,11 @@ class AgentRuntimeService {
       rawModelId: effModel,
     );
 
+    // Zen's one decision carries its wire. A catalog read chooses no model,
+    // so only the address is checked for it.
+    ProviderZenPolicy.requireWire(instance);
+    final zenWire = chatOn ? _zen.require(instance, normalizedModel) : null;
+
     // Task 120: a model the catalog serves on another wire is frozen onto
     // that wire here; every other route keeps the configured wire and base.
     final wire = ProviderModelWire.resolve(
@@ -212,18 +222,19 @@ class AgentRuntimeService {
       normalizedModel,
       lookup: _modelsDevService?.modelEntrySync,
     );
-    final effBaseUrl = wire?.baseUrl ?? instance.effectiveBaseUrl ?? '';
+    final effBaseUrl =
+        zenWire?.baseUrl ?? wire?.baseUrl ?? instance.effectiveBaseUrl ?? '';
     final normalizedUrl = ProviderEndpointResolver.normalizeBaseUrl(effBaseUrl);
 
     return RouteSignature(
       providerInstanceId: instance.id,
       templateId: instance.templateId,
-      protocol: wire?.protocol ?? instance.protocol,
+      protocol: zenWire?.protocol ?? wire?.protocol ?? instance.protocol,
       normalizedBaseUrl: normalizedUrl,
       modelId: normalizedModel,
       configRevision: instance.configRevision,
       credentialRevision: instance.credentialRevision,
-      apiMode: wire?.apiMode,
+      apiMode: zenWire?.apiMode ?? wire?.apiMode,
     );
   }
 

@@ -150,6 +150,7 @@ void main() {
     bool probeEnabled = true,
     bool withRuntime = true,
     LLMAdapter? wireAdapter,
+    http.Client? httpClient,
   }) {
     final runtime = _FakeRuntime(config, repo, wireAdapter ?? adapter);
     return ProviderInstanceVerifier(
@@ -165,6 +166,7 @@ void main() {
       probeEnabled: probeEnabled,
       probeTimeout: probeTimeout,
       localProbeTimeout: localProbeTimeout,
+      httpClient: httpClient,
     );
   }
 
@@ -782,6 +784,59 @@ void main() {
         ).isDefinitive,
         isFalse,
       );
+    });
+  });
+
+  // Plan 746d: a search-only connection (Serper) has no chat model list and
+  // no setup probe. Accepting the credential makes no request; a missing key
+  // is the only setup refusal.
+  group('search-only connection check (746d)', () {
+    test('a stored key becomes ready without any request', () async {
+      final seen = <String>[];
+      createInstance(
+        templateId: 'serper',
+        baseUrl: null,
+        defaultModel: null,
+      );
+      await storeCredential();
+
+      final result = await buildVerifier(
+        httpClient: MockClient((request) async {
+          seen.add('${request.method} ${request.url}');
+          return http.Response('{}', 200);
+        }),
+      ).verify('inst-verify', probe: true);
+
+      expect(result.success, isTrue);
+      expect(result.modelsCount, 0);
+      expect(result.probeState, ProbeState.skipped);
+      expect(result.failure, isNull);
+      expect(status(), InstanceStatus.ready);
+      expect(adapter.generationCalls, 0);
+      expect(seen, isEmpty);
+    });
+
+    test('a missing key is a definitive needs_auth failure without a request',
+        () async {
+      final seen = <String>[];
+      createInstance(
+        templateId: 'serper',
+        baseUrl: null,
+        defaultModel: null,
+      );
+
+      final result = await buildVerifier(
+        httpClient: MockClient((request) async {
+          seen.add('${request.method} ${request.url}');
+          return http.Response('{}', 200);
+        }),
+      ).verify('inst-verify', probe: false);
+
+      expect(result.success, isFalse);
+      expect(result.failure!.kind, ProviderFailureCategory.invalidCredential);
+      expect(result.failure!.isDefinitive, isTrue);
+      expect(status(), InstanceStatus.needsAuth);
+      expect(seen, isEmpty);
     });
   });
 

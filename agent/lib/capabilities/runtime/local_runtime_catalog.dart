@@ -22,13 +22,16 @@ import 'package:sanad_agent/capabilities/tools/system/mouse_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/keyboard_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 
 import 'interactive_user_input.dart';
 import 'tool_builders/ask_user_tool.dart';
+import 'tool_builders/generate_image_tool.dart';
 import 'tool_builders/platform_tool_specs.dart';
 import 'tool_builders/secret_tools.dart';
 import 'tool_builders/view_image_tool.dart';
@@ -57,9 +60,13 @@ class LocalRuntimeCatalog {
     ToolGroupStore? toolGroupStore,
     Map<String, String>? hostEnvironment,
     UserSecretVault? userSecrets,
+    ImageGenerationBindingResolver? imageGenerationBindingResolver,
+    ToolResultMediaStore? toolResultMediaStore,
   }) : _workspaceRuntimeService = workspaceRuntimeService,
        _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _hostEnvironment = hostEnvironment,
+       _imageGenerationBindingResolver = imageGenerationBindingResolver,
+       _toolResultMediaStore = toolResultMediaStore,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
        _platformRuntimeBridge =
@@ -110,6 +117,8 @@ class LocalRuntimeCatalog {
   final ToolGroupStore _toolGroupStore;
   final Map<String, String>? _hostEnvironment;
   final UserSecretVault? _userSecrets;
+  final ImageGenerationBindingResolver? _imageGenerationBindingResolver;
+  final ToolResultMediaStore? _toolResultMediaStore;
 
   late final InteractiveUserInput _userInput = InteractiveUserInput(
     bridge: _platformRuntimeBridge,
@@ -169,10 +178,13 @@ class LocalRuntimeCatalog {
         : getIt.isRegistered<AttachmentStore>()
         ? await getIt<AttachmentStore>().resolveAttachedPaths(request.sessionId)
         : const <String>[];
+    // Growable on purpose: the read tools share this list, and `generate_image`
+    // adds its stored picture so the grant holds in the same turn.
     final admittedAttachmentPaths = {
       ...persistedAttachmentPaths,
       ...pendingAttachmentPaths,
-    }.toList(growable: false);
+      ...?_toolResultMediaStore?.generatedPicturePaths(request.sessionId),
+    }.toList();
     trace?.stage(
       'discovery_attachments',
       watch: attachmentsWatch,
@@ -185,7 +197,10 @@ class LocalRuntimeCatalog {
       },
     );
     final tools = <BaseTool>[
-      buildWebSearchTool(webSearchService: _webSearchService),
+      buildWebSearchTool(
+        webSearchService: _webSearchService,
+        permissionManager: _permissionManager,
+      ),
       buildWebFetchTool(webFetchService: _webFetchService),
       _buildSkillLoadTool(workspacePath, toolGroupPolicy),
       BackgroundTaskTool(
@@ -207,7 +222,39 @@ class LocalRuntimeCatalog {
       ),
     ];
 
-    if (workspacePath != null && workspacePath.isNotEmpty) {
+    final hasWorkspace = workspacePath != null && workspacePath.isNotEmpty;
+    BaseTool viewImageTool() => buildViewImageTool(
+      pathResolver: _pathResolver,
+      workspacePath: workspacePath,
+      admittedAttachmentPaths: admittedAttachmentPaths,
+      authorizeExternal: (canonicalPath, originalArguments, toolContext) =>
+          authorizeExternalWorkspacePath(
+            pathResolver: _pathResolver,
+            permissionManager: _permissionManager,
+            toolName: 'view_image',
+            arguments: {...originalArguments, 'path': canonicalPath},
+            context: toolContext,
+            request: request,
+            workspacePath: workspacePath!,
+          ),
+    );
+    // No project folder: the read/search tools exist for this conversation's
+    // own files only, so the guidance sentence sent with every disclosed file
+    // is true. Writing tools stay absent.
+    List<BaseTool> ownFileTools() => [
+      ...buildWorkspaceFileTools(
+        workspacePath: null,
+        request: request,
+        pathResolver: _pathResolver,
+        permissionManager: _permissionManager,
+        workspacePolicyStore: _workspacePolicyStore,
+        userSecrets: _userSecrets,
+        admittedAttachmentPaths: admittedAttachmentPaths,
+      ),
+      viewImageTool(),
+    ];
+
+    if (hasWorkspace) {
       tools.addAll(
         buildWorkspaceFileTools(
           workspacePath: workspacePath,
@@ -216,6 +263,7 @@ class LocalRuntimeCatalog {
           permissionManager: _permissionManager,
           workspacePolicyStore: _workspacePolicyStore,
           userSecrets: _userSecrets,
+          admittedAttachmentPaths: admittedAttachmentPaths,
         ),
       );
       final hostWatch = trace?.begin();
@@ -230,29 +278,32 @@ class LocalRuntimeCatalog {
         fields: {'included': discovery != null},
       );
       if (discovery != null) tools.add(discovery);
+      tools.add(viewImageTool());
+    } else if (admittedAttachmentPaths.isNotEmpty) {
+      tools.addAll(ownFileTools());
     }
-    if ((workspacePath != null && workspacePath.isNotEmpty) ||
-        admittedAttachmentPaths.isNotEmpty) {
+
+    final hasConfig = getIt.isRegistered<Config>();
+    final imageGenerationBinding =
+        hasConfig && getIt<Config>().imageGenerationTrial
+            ? _imageGenerationBindingResolver?.call()
+            : null;
+    if (imageGenerationBinding != null) {
       tools.add(
-        buildViewImageTool(
-          pathResolver: _pathResolver,
-          workspacePath: workspacePath,
-          admittedAttachmentPaths: admittedAttachmentPaths,
-          authorizeExternal: (canonicalPath, originalArguments, toolContext) =>
-              authorizeExternalWorkspacePath(
-                pathResolver: _pathResolver,
-                permissionManager: _permissionManager,
-                toolName: 'view_image',
-                arguments: {...originalArguments, 'path': canonicalPath},
-                context: toolContext,
-                request: request,
-                workspacePath: workspacePath!,
-              ),
+        buildGenerateImageTool(
+          binding: imageGenerationBinding,
+          permissionManager: _permissionManager,
+          mediaStore: _toolResultMediaStore,
+          // The registry is read again for every model step, so registering
+          // here offers the read tools in the same turn as the first picture.
+          onPictureStored: (path) {
+            admittedAttachmentPaths.add(path);
+            if (!hasWorkspace) registry.registerTools(ownFileTools());
+          },
         ),
       );
     }
 
-    final hasConfig = getIt.isRegistered<Config>();
     final computerUse = hasConfig && getIt<Config>().computerUse;
     if (computerUse) {
       tools.addAll([ScreenshotTool(), MouseTool(), KeyboardTool()]);

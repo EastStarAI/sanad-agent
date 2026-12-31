@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/execution/execution_backend_resolver.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
@@ -9,9 +12,11 @@ import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 
 import '../workspace_path_resolver.dart';
+import '../workspace_tools/admitted_attachment_scope.dart';
 import '../workspace_tools/file_edit_handler.dart';
 import '../workspace_tools/file_read_handler.dart';
 import '../workspace_tools/file_write_handler.dart';
+import '../workspace_tools/local_file_link.dart';
 import '../workspace_tools/search_glob_handler.dart';
 import '../workspace_tools/search_grep_handler.dart';
 
@@ -23,15 +28,27 @@ import '../workspace_tools/search_grep_handler.dart';
 /// reach a canonical path outside the selected workspace. The catalog still
 /// assembles the catalog; these functions never register themselves.
 List<BaseTool> buildWorkspaceFileTools({
-  required String workspacePath,
+  required String? workspacePath,
   required AgentTurnRequest request,
   required WorkspacePathResolver pathResolver,
   required PermissionManager permissionManager,
   required WorkspacePolicyStore workspacePolicyStore,
   required UserSecretVault? userSecrets,
+  List<String> admittedAttachmentPaths = const [],
 }) {
+  final hasWorkspace = workspacePath != null && workspacePath.isNotEmpty;
+  if (!hasWorkspace && admittedAttachmentPaths.isEmpty) {
+    return const [];
+  }
+  // Without a workspace the handlers still need a resolution root; an
+  // absolute admitted path classifies identically under any root, and the
+  // exact-file authority below is what actually gates the read.
+  final handlerWorkspacePath = hasWorkspace
+      ? workspacePath
+      : p.dirname(admittedAttachmentPaths.first);
+  final attachmentOnly = !hasWorkspace;
   return [
-    ShellExecuteTool(
+    if (hasWorkspace) ShellExecuteTool(
       workspacePath: workspacePath,
       permissionManager: permissionManager,
       userSecrets: userSecrets,
@@ -43,8 +60,10 @@ List<BaseTool> buildWorkspaceFileTools({
       toolSpec: _workspaceSpec(
         name: 'file_read',
         displayName: 'Read File',
-        description:
-            'Read a file or list a directory. Paths inside the workspace execute directly; external paths require full access or user approval. Files return up to 2000 lines, with offset for later sections, and directories return paginated entries.',
+        description: attachmentOnly
+            ? 'Read one admitted session attachment file (path or file:// link).'
+            : 'Read a file or list a directory. Paths inside the workspace execute directly; external paths require full access or user approval. Files return up to 2000 lines, with offset for later sections, and directories return paginated entries.',
+        attachmentOnly: attachmentOnly,
         inputSchema: const {
           'type': 'object',
           'properties': {
@@ -59,23 +78,25 @@ List<BaseTool> buildWorkspaceFileTools({
         restartReplaySafe: true,
       ),
       onExecute: (args, {context}) async {
-        final authorizedExternalRoot = await authorizeExternalWorkspacePath(
+        final authorized = await authorizeReadPath(
           pathResolver: pathResolver,
           permissionManager: permissionManager,
           toolName: 'file_read',
           arguments: args,
           context: context,
           request: request,
-          workspacePath: workspacePath,
+          workspacePath: hasWorkspace ? workspacePath : null,
+          admittedAttachmentPaths: admittedAttachmentPaths,
+          pathRequired: true,
         );
         return FileReadHandler(pathResolver).execute(
-          args,
-          workspacePath,
-          authorizedExternalRoot: authorizedExternalRoot,
+          authorized.arguments,
+          handlerWorkspacePath,
+          authorizedExternalRoot: authorized.authorizedExternalRoot,
         );
       },
     ),
-    CallbackTool(
+    if (hasWorkspace) CallbackTool(
       toolSpec: _workspaceSpec(
         name: 'file_write',
         displayName: 'Write File',
@@ -110,7 +131,7 @@ List<BaseTool> buildWorkspaceFileTools({
         );
       },
     ),
-    CallbackTool(
+    if (hasWorkspace) CallbackTool(
       toolSpec: _workspaceSpec(
         name: 'file_edit',
         displayName: 'Edit File',
@@ -165,34 +186,39 @@ List<BaseTool> buildWorkspaceFileTools({
       toolSpec: _workspaceSpec(
         name: 'search_glob',
         displayName: 'Glob Search',
-        description:
-            'Match file patterns in the workspace or an authorized external directory. Supports patterns like "**/*.dart" and returns matches sorted by modification time.',
-        inputSchema: const {
+        description: attachmentOnly
+            ? 'Match one admitted session attachment file (path or file:// link).'
+            : 'Match file patterns in the workspace or an authorized external directory. Supports patterns like "**/*.dart" and returns matches sorted by modification time.',
+        attachmentOnly: attachmentOnly,
+        inputSchema: {
           'type': 'object',
           'properties': {
             'pattern': {'type': 'string'},
             'path': {'type': 'string'},
           },
-          'required': ['pattern'],
+          'required': attachmentOnly ? ['pattern', 'path'] : ['pattern'],
           'additionalProperties': false,
         },
         category: 'workspace_search',
         restartReplaySafe: true,
       ),
       onExecute: (args, {context}) async {
-        final authorizedExternalRoot = await authorizeExternalWorkspacePath(
+        final authorized = await authorizeReadPath(
           pathResolver: pathResolver,
           permissionManager: permissionManager,
           toolName: 'search_glob',
           arguments: args,
           context: context,
           request: request,
-          workspacePath: workspacePath,
+          workspacePath: hasWorkspace ? workspacePath : null,
+          admittedAttachmentPaths: admittedAttachmentPaths,
+          pathRequired: false,
         );
         return SearchGlobHandler(pathResolver).execute(
-          args,
-          workspacePath,
-          authorizedExternalRoot: authorizedExternalRoot,
+          authorized.arguments,
+          handlerWorkspacePath,
+          authorizedExternalRoot: authorized.authorizedExternalRoot,
+          exactFile: authorized.exactAttachment,
         );
       },
     ),
@@ -200,9 +226,11 @@ List<BaseTool> buildWorkspaceFileTools({
       toolSpec: _workspaceSpec(
         name: 'search_grep',
         displayName: 'Grep Search',
-        description:
-            'Search file contents in the workspace or an authorized external path using regular expressions, with optional glob filtering and line-numbered matches.',
-        inputSchema: const {
+        description: attachmentOnly
+            ? 'Search one admitted session attachment file (path or file:// link).'
+            : 'Search file contents in the workspace or an authorized external path using regular expressions, with optional glob filtering and line-numbered matches.',
+        attachmentOnly: attachmentOnly,
+        inputSchema: {
           'type': 'object',
           'properties': {
             'pattern': {'type': 'string'},
@@ -216,30 +244,124 @@ List<BaseTool> buildWorkspaceFileTools({
             'after': {'type': 'integer', 'minimum': 0, 'maximum': 20},
             'context': {'type': 'integer', 'minimum': 0, 'maximum': 20},
           },
-          'required': ['pattern'],
+          'required': attachmentOnly ? ['pattern', 'path'] : ['pattern'],
           'additionalProperties': false,
         },
         category: 'workspace_search',
         restartReplaySafe: true,
       ),
       onExecute: (args, {context}) async {
-        final authorizedExternalRoot = await authorizeExternalWorkspacePath(
+        final authorized = await authorizeReadPath(
           pathResolver: pathResolver,
           permissionManager: permissionManager,
           toolName: 'search_grep',
           arguments: args,
           context: context,
           request: request,
-          workspacePath: workspacePath,
+          workspacePath: hasWorkspace ? workspacePath : null,
+          admittedAttachmentPaths: admittedAttachmentPaths,
+          pathRequired: false,
         );
         return SearchGrepHandler(pathResolver).execute(
-          args,
-          workspacePath,
-          authorizedExternalRoot: authorizedExternalRoot,
+          authorized.arguments,
+          handlerWorkspacePath,
+          authorizedExternalRoot: authorized.authorizedExternalRoot,
         );
       },
     ),
   ];
+}
+
+/// The read gate for `file_read` and the search tools.
+///
+/// A local `file://` link becomes a plain path before any scope check and
+/// carries no authority. A path naming exactly one available admitted
+/// attachment of this conversation reads without a question, authorized by
+/// that exact canonical file only; a replaced admitted entry (a link, a
+/// folder, a file moved out of the store) is refused as unavailable.
+/// Anything else follows the one external-path approval gate when a
+/// workspace exists, and is refused when none does. Search without a path
+/// needs a workspace.
+Future<
+  ({
+    Map<String, dynamic> arguments,
+    String? authorizedExternalRoot,
+    bool exactAttachment,
+  })
+>
+authorizeReadPath({
+  required WorkspacePathResolver pathResolver,
+  required PermissionManager permissionManager,
+  required String toolName,
+  required Map<String, dynamic> arguments,
+  required ToolContext? context,
+  required AgentTurnRequest request,
+  required String? workspacePath,
+  required List<String> admittedAttachmentPaths,
+  required bool pathRequired,
+}) async {
+  final rawPath = arguments['path']?.toString().trim() ?? '';
+  if (!pathRequired && (rawPath.isEmpty || rawPath == '.')) {
+    if (workspacePath == null) {
+      throw FileSystemException(
+        'Search without a path is outside the admitted attachment scope.',
+      );
+    }
+    return (
+      arguments: arguments,
+      authorizedExternalRoot: null,
+      exactAttachment: false,
+    );
+  }
+  final plainPath = plainToolPath(rawPath);
+  if (plainPath == null || plainPath.isEmpty) {
+    throw FormatException('$toolName accepts local file paths only.');
+  }
+  final converted = {...arguments, 'path': plainPath};
+  if (admittedAttachmentPaths.isNotEmpty) {
+    if (workspacePath == null && !p.isAbsolute(plainPath)) {
+      throw FileSystemException(
+        'Path is outside the admitted attachment scope.',
+        plainPath,
+      );
+    }
+    final attachment = matchAdmittedAttachment(
+      plainPath,
+      workspacePath,
+      admittedAttachmentPaths,
+    );
+    if (attachment.matched) {
+      final exact = attachment.availablePath;
+      if (exact == null) {
+        throw FileSystemException(attachmentNotAvailableMessage, plainPath);
+      }
+      return (
+        arguments: converted,
+        authorizedExternalRoot: exact,
+        exactAttachment: true,
+      );
+    }
+  }
+  if (workspacePath == null) {
+    throw FileSystemException(
+      'Path is outside the admitted attachment scope.',
+      plainPath,
+    );
+  }
+  final authorizedExternalRoot = await authorizeExternalWorkspacePath(
+    pathResolver: pathResolver,
+    permissionManager: permissionManager,
+    toolName: toolName,
+    arguments: converted,
+    context: context,
+    request: request,
+    workspacePath: workspacePath,
+  );
+  return (
+    arguments: converted,
+    authorizedExternalRoot: authorizedExternalRoot,
+    exactAttachment: false,
+  );
 }
 
 /// The one external-path approval gate for the turn.
@@ -336,24 +458,30 @@ LocalToolSpec _workspaceSpec({
   required Map<String, dynamic> inputSchema,
   required String category,
   bool restartReplaySafe = false,
+  bool attachmentOnly = false,
 }) {
   return LocalToolSpec(
     name: name,
     displayName: displayName,
     description: description,
     inputSchema: inputSchema,
-    source: const {
-      'type': 'builtin_workspace',
-      'id': 'sanad-agent.workspace',
-    },
+    source: attachmentOnly
+        ? const {
+            'type': 'builtin_attachment',
+            'id': 'sanad-agent.attachments',
+          }
+        : const {
+            'type': 'builtin_workspace',
+            'id': 'sanad-agent.workspace',
+          },
     category: category,
-    workspaceRequired: true,
+    workspaceRequired: !attachmentOnly,
     approval: const {'mode': 'workspace', 'sensitive': false},
     execution: {
       'target': 'local_runtime',
       'timeout_ms': 30000,
       'restart_replay_safe': restartReplaySafe,
     },
-    serverName: 'workspace',
+    serverName: attachmentOnly ? 'attachments' : 'workspace',
   );
 }

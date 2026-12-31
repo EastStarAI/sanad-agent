@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
 import 'package:sanad_stt_sherpa/sanad_stt_sherpa.dart' show sherpaEngineAvailable;
@@ -44,6 +46,50 @@ void main() {
       'artifacts': {value.tag: entry},
     });
   }
+
+  test('run backs off for the same stale shim, but setup always retries', () async {
+    final target = SttNativeTarget.tryCurrent()!;
+    final checkout = nativeRoot;
+    final native = Directory('${checkout.path}/native');
+    final runtime = Directory('${native.path}/${target.nativeDirectory}');
+    writeFakeRuntime(directory: runtime, target: target);
+    final shim = File('${runtime.path}/${target.shimFileName}');
+    shim.writeAsBytesSync([
+      ...fakeLibraryBytes(target: target, fileName: target.shimFileName),
+      ...utf8.encode('sanad_whisper_load\x00sanad_whisper_free\x00'
+          'sanad_whisper_audio_ctx\x00sanad_whisper_run\x00'),
+    ]);
+    final oldHash = sha256OfFileSync(shim);
+    final source = Directory('${checkout.path}/source')..createSync();
+    final agent = (await Isolate.resolvePackageUri(
+      Uri.parse('package:sanad_agent/infrastructure/stt/stt_native_platform.dart'),
+    ))!.resolve('../../../');
+    Future<String> run({bool background = true}) async {
+      final result = await Process.run(Platform.resolvedExecutable, [
+        '--packages=${agent.resolve('.dart_tool/package_config.json').toFilePath()}',
+        agent.resolve('tool/ensure_native_stt.dart').toFilePath(),
+        '--whisper-src', source.path,
+        if (background) '--background',
+      ], workingDirectory: checkout.path, includeParentEnvironment: false,
+        environment: {'PATH': source.path, 'SANAD_HOME': source.path, 'SANAD_STATE_HOME': source.path},
+      );
+      final output = '${result.stdout}\n${result.stderr}';
+      expect(result.exitCode, 0, reason: output);
+      expect(output, contains('native_stt_result=stale_kept'));
+      expect(output, isNot(contains('native_stt_failure=')));
+      return output;
+    }
+
+    expect(await run(), contains('cmake is not installed'));
+    expect(sha256OfFileSync(shim), oldHash);
+    expect(await run(), isNot(contains('cmake is not installed')));
+    expect(await run(background: false), contains('cmake is not installed'));
+    final stamp = File('${native.path}/.stt-stale-kept');
+    stamp.setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 25)));
+    expect(await run(), contains('cmake is not installed'));
+    shim.writeAsStringSync('changed', mode: FileMode.append);
+    expect(await run(), contains('cmake is not installed'));
+  }, skip: Platform.isWindows ? 'Uses an isolated POSIX executable search path' : false);
 
   group('verify', () {
     test('an architecture-valid runtime with a matching entry verifies', () async {
@@ -172,9 +218,16 @@ void main() {
     test('a library without a recorded deployment target only warns', () async {
       final directory = runtimeDirectory();
       for (final name in target.requiredLibraries) {
-        File('${directory.path}/$name').writeAsBytesSync(
-          machOThin(cpu: SttNativeCpu.x64),
-        );
+        final bytes = machOThin(cpu: SttNativeCpu.x64);
+        // The shim must also be current, or this test would measure the
+        // stale-export failure instead of the deployment-target warning.
+        final shimBytes = name == target.shimFileName
+            ? Uint8List.fromList([
+                ...bytes,
+                ...utf8.encode(sttRequiredShimExports.join('\n')),
+              ])
+            : bytes;
+        File('${directory.path}/$name').writeAsBytesSync(shimBytes);
       }
 
       final verification = await verifySttRuntime(
@@ -253,6 +306,51 @@ void main() {
       );
       expect(strict.ok, isFalse);
       expect(strict.problems, contains('checksum_mismatch:libggml.0.dylib'));
+    });
+
+    test('even a pinned shim without the current VAD exports is stale', () async {
+      final directory = runtimeDirectory();
+      final hashes = writeFakeRuntime(directory: directory, target: target);
+      // The proven defect: a shim built before `sanad_whisper_vad_*` entered
+      // `sanad_whisper.c` kept the core exports, passed presence and
+      // architecture, and the daemon then ran without live text.
+      final coreExports = const [
+        'sanad_whisper_load',
+        'sanad_whisper_free',
+        'sanad_whisper_audio_ctx',
+        'sanad_whisper_run',
+      ].join('\n');
+      final shim = File('${directory.path}/libsanad_whisper.dylib');
+      shim.writeAsBytesSync([
+        ...fakeLibraryBytes(
+          target: target,
+          fileName: 'libsanad_whisper.dylib',
+        ),
+        ...utf8.encode(coreExports),
+      ]);
+      hashes[target.shimFileName] = sha256OfFileSync(shim);
+
+      final verification = await verifySttRuntime(
+        nativeRoot: nativeRoot,
+        target: target,
+        manifest: manifestWith(hashes),
+        requirePinnedHashes: true,
+      );
+
+      expect(verification.ok, isFalse);
+      expect(verification.hashes, hashes);
+      for (final name in const [
+        'sanad_whisper_vad_load',
+        'sanad_whisper_vad_free',
+        'sanad_whisper_vad_reset',
+        'sanad_whisper_vad_detect',
+      ]) {
+        expect(
+          verification.problems,
+          contains('missing_shim_export:$name'),
+          reason: '$name must mark the pre-VAD shim stale',
+        );
+      }
     });
 
     test('the legacy Apple Silicon directory is never a build output', () async {

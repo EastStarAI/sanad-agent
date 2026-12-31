@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/responsive_media_gallery.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_media_thumbnails.dart';
 
 class ToolGroupTile extends StatefulWidget {
   const ToolGroupTile({
@@ -240,6 +241,10 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
                   ),
                 )
               : const SizedBox.shrink(),
+        ),
+        ToolGroupMediaThumbnails(
+          events: widget.item.events,
+          viewImageMediaLoader: widget.viewImageMediaLoader,
         ),
       ],
     ),

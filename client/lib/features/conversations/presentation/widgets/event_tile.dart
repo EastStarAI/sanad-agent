@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+// ignore: depend_on_referenced_packages
+import 'package:markdown/markdown.dart' as md;
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -33,10 +35,13 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/failed_turn_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/stopped_reply_marker.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/incremental_markdown_body.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_button.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_highlight.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
@@ -471,19 +476,39 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       viewIdentity: view,
       onScan: probe?.recordDirectionScan,
     );
-    return AssistantMarkdownBody(
-      eventId: widget.event.id,
-      eventStatus: widget.event.status,
-      data: text,
-      textView: view,
-      direction: _primaryMarkdownBidi.direction,
-      containsRtl: _primaryMarkdownBidi.containsRtl,
-      streamRevealBypassed: widget.streamRevealBypassed,
-      blockMode: !useLockedMarkdownArm,
-      assistantProbe: true,
-      onTapLink: _onTapLink,
-      onLayoutChanged: widget.onStreamedRevealLayout,
+    return ReadAloudHighlight(
+      answerId: _readAloudId,
+      child: AssistantMarkdownBody(
+        eventId: widget.event.id,
+        eventStatus: widget.event.status,
+        data: text,
+        textView: view,
+        direction: _primaryMarkdownBidi.direction,
+        containsRtl: _primaryMarkdownBidi.containsRtl,
+        streamRevealBypassed: widget.streamRevealBypassed,
+        blockMode: !useLockedMarkdownArm,
+        assistantProbe: true,
+        onTapLink: _onTapLink,
+        onLayoutChanged: widget.onStreamedRevealLayout,
+      ),
     );
+  }
+
+  /// The durable id, so a history refresh keeps the answer that is being read.
+  String get _readAloudId => widget.event.messageId ?? widget.event.id;
+
+  List<List<md.Node>> _drawnMarkdownBlocks() {
+    var blocks = const <List<md.Node>>[];
+    void visit(Element element) {
+      if (element is StatefulElement && element.state is MarkdownBlockBodyState) {
+        blocks = (element.state as MarkdownBlockBodyState).drawnBlockAsts;
+      } else {
+        element.visitChildElements(visit);
+      }
+    }
+
+    context.visitChildElements(visit);
+    return blocks;
   }
 
   Widget _buildFinalAnswerFooter(BuildContext context) {
@@ -501,66 +526,60 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       fontSize: 11,
     );
 
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          if (timestampText.isNotEmpty)
-            Tooltip(
-              message: EventMetadataFormatter.dateTooltip(
-                widget.event.timestamp,
-                context,
-              ),
-              child: Text(
-                timestampText,
-                style: subTextStyle,
-              ),
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.event.status == EventStatus.done)
+              ReadAloudButton(answerId: _readAloudId, drawnBlocks: _drawnMarkdownBlocks),
+            CopyButton(
+              text: widget.event.text,
+              successMessage: 'Answer copied to clipboard',
             ),
-          for (int i = 0; i < metaParts.length; i++)
-            Text(
-              (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
-              style: subTextStyle,
-            ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.canFork) ...[
-                Semantics(
-                  label: AppLocalizations.of(context)!.fork,
-                  child: IconButton(
-                    key: const Key('fork_conversation_button'),
-                    tooltip: AppLocalizations.of(context)!.fork,
-                    style: ConversationActionStyle.buttonStyle,
-                    visualDensity: VisualDensity.compact,
-                    constraints: ConversationActionStyle.constraints,
-                    padding: EdgeInsets.zero,
-                    onPressed: widget.isForkPending || widget.onFork == null ? null : () => unawaited(widget.onFork!()),
-                    icon: widget.isForkPending
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: AppProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            Icons.account_tree_outlined,
-                            size: ConversationActionStyle.iconSize,
-                            color: ConversationActionStyle.iconColor(context),
-                          ),
-                  ),
+            if (widget.canFork) ...[
+              const SizedBox(width: 8),
+              Semantics(
+                label: AppLocalizations.of(context)!.fork,
+                child: IconButton(
+                  key: const Key('fork_conversation_button'),
+                  tooltip: AppLocalizations.of(context)!.fork,
+                  style: ConversationActionStyle.buttonStyle,
+                  visualDensity: VisualDensity.compact,
+                  constraints: ConversationActionStyle.constraints,
+                  padding: EdgeInsets.zero,
+                  onPressed: widget.isForkPending || widget.onFork == null ? null : () => unawaited(widget.onFork!()),
+                  icon: widget.isForkPending
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: AppProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          Icons.account_tree_outlined,
+                          size: ConversationActionStyle.iconSize,
+                          color: ConversationActionStyle.iconColor(context),
+                        ),
                 ),
-                const SizedBox(width: 8),
-              ],
-              CopyButton(
-                text: widget.event.text,
-                successMessage: 'Answer copied to clipboard',
               ),
             ],
+          ],
+        ),
+        if (timestampText.isNotEmpty)
+          Tooltip(
+            message: EventMetadataFormatter.dateTooltip(widget.event.timestamp, context),
+            child: Text(timestampText, style: subTextStyle, textDirection: TextDirection.ltr),
           ),
-        ],
-      ),
+        for (int i = 0; i < metaParts.length; i++)
+          Text(
+            (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
+            style: subTextStyle,
+            textDirection: TextDirection.ltr,
+          ),
+      ],
     );
   }
 

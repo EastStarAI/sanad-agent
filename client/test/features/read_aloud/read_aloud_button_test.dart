@@ -1,0 +1,924 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mp_audio_stream/mp_audio_stream.dart';
+import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_player.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_highlight.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_scope.dart';
+import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
+import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/phone_audio_handoff.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
+
+import '../../mocks/mock_socket_service.dart';
+
+const _deviceId = 'agent-1';
+const _threeSentences = 'First one. Second one. Third one.';
+
+/// The Agent side of the wire: reads the captured commands, answers events.
+class _FakeAgent {
+  final cloud = FakeSanadSocketService(hardwareId: 'client')..setConnected(true);
+  final local = FakeSanadSocketService(hardwareId: 'client', isLocalTransport: true);
+  late final coordinator = DeviceConnectionCoordinator(
+    cloudSocketService: cloud,
+    localSocketService: local,
+    currentDeviceId: 'client',
+  );
+
+  List<Map<String, dynamic>> _payloads(String command) => [
+    for (final sent in cloud.capturedCommands)
+      if (sent['command'] == command) sent['payload'] as Map<String, dynamic>,
+  ];
+
+  List<Map<String, dynamic>> get speaks => _payloads('read_aloud.speak');
+  List<Object?> get asked => [for (final speak in speaks) speak['text']];
+  List<Object?> get cancelled => [for (final cancel in _payloads('read_aloud.cancel')) cancel['request_id']];
+
+  void _answer(String event, int request, Map<String, dynamic> fields) => cloud.debugEmitEvent({
+    'event': event,
+    'device_id': _deviceId,
+    'payload': {'request_id': speaks[request]['request_id'], ...fields},
+  });
+
+  void audio(int request, {int seq = 0, int milliseconds = 1000}) => _answer('read_aloud.audio', request, {
+    'seq': seq,
+    'sample_rate': 1000,
+    'pcm': base64Encode(Uint8List(milliseconds * 2)..[0] = request + 1),
+  });
+
+  void done(int request, {bool cancelled = false}) => _answer('read_aloud.done', request, {'cancelled': cancelled});
+
+  void error(int request, String code) => _answer('read_aloud.error', request, {'code': code});
+
+  void sentence(int request) {
+    audio(request);
+    done(request);
+  }
+}
+
+class _FakePlayer implements ReadAloudPlayer {
+  /// Request numbers (from 1) in the order their sound was queued.
+  final played = <int>[];
+  bool silent = true;
+  bool missingNativeLibrary = false;
+
+  @override
+  Future<bool> push(Uint8List pcm, int sampleRate) async {
+    if (missingNativeLibrary) throw ArgumentError('Failed to load dynamic library');
+    played.add(pcm[0]);
+    silent = false;
+    return true;
+  }
+
+  @override
+  void stop() => silent = true;
+
+}
+
+/// Records session calls; [activate] futures are completed by hand.
+class _FakeSession implements ReadAloudAudioSession {
+  _FakeSession({this.order});
+
+  final List<String>? order;
+  final _interruptions = StreamController<void>.broadcast();
+  final _pending = <Completer<bool>>[];
+  var activations = 0;
+  var deactivations = 0;
+
+  @override
+  Future<bool> activate(bool Function() isCurrent) {
+    activations++;
+    order?.add('activate');
+    final completer = Completer<bool>();
+    _pending.add(completer);
+    return completer.future;
+  }
+
+  void grant(int index) => _pending[index].complete(true);
+
+  void deny(int index) => _pending[index].complete(false);
+
+  @override
+  Future<void> deactivate() async {
+    deactivations++;
+    order?.add('deactivate');
+  }
+
+  @override
+  Stream<void> get interruptionBegins => _interruptions.stream;
+
+  void interrupt() => _interruptions.add(null);
+}
+
+/// The native callback of `mp_audio_stream` (mp_audio_stream.cc) with a device
+/// buffer of three 10 ms periods behind it, at one sample per millisecond.
+class _BackendStream implements AudioStream {
+  int _threshold = 0;
+  int _queued = 0;
+  bool _exhausted = false;
+  final _device = <int>[0, 0, 0];
+
+  /// Samples that left the speaker.
+  int heard = 0;
+
+  /// init/push/uninit in call order, for session-ordering assertions.
+  final order = <String>[];
+
+  @override
+  int init({int bufferMilliSec = 3000, int waitingBufferMilliSec = 100, int channels = 1, int sampleRate = 44100}) {
+    _threshold = waitingBufferMilliSec;
+    order.add('init');
+    return 0;
+  }
+
+  @override
+  int push(Float32List buf) {
+    _queued += buf.length;
+    order.add('push');
+    return 0;
+  }
+
+  /// Ten milliseconds of output time.
+  void period() {
+    var taken = 0;
+    if (!_exhausted || _queued >= _threshold) {
+      _exhausted = _queued < 10;
+      taken = _exhausted ? _queued : 10;
+      _queued -= taken;
+    }
+    _device.add(taken);
+    heard += _device.removeAt(0);
+  }
+
+  @override
+  void uninit() {
+    order.add('uninit');
+    _queued = 0;
+    _device.fillRange(0, _device.length, 0);
+  }
+
+  @override
+  void resume() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeVoice extends Cubit<VoiceStreamState> implements VoiceStreamCubit {
+  _FakeVoice() : super(const VoiceStreamState());
+
+  void call(bool active) => emit(VoiceStreamState(isSessionActive: active));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeDevices extends Cubit<DeviceState> implements DeviceCubit {
+  _FakeDevices(DeviceConfig device) : super(DeviceActive(activeAgent: device, agents: [device]));
+
+  void presence(bool online) {
+    final device = DeviceConfig(id: _deviceId, name: 'Agent', isOnline: online);
+    emit(DeviceActive(activeAgent: device, agents: [device]));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeCapabilities extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
+  _FakeCapabilities(Map<String, dynamic> declared)
+    : super(DeviceCapabilitiesState(capabilitiesByAgentId: {_deviceId: Capability.fromJson(declared)}));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+CanonicalEvent _answerEvent(String id, String text) => CanonicalEvent(
+  id: id,
+  kind: EventKind.finalAnswer,
+  status: EventStatus.done,
+  text: text,
+  timestamp: DateTime.utc(2026, 12, 31),
+);
+
+void main() {
+  late _FakeAgent agent;
+  late _FakePlayer player;
+  late ReadAloudCubit cubit;
+  late MarkdownRenderProbe probe;
+  var created = false;
+  ReadAloudAudioSession? session;
+  late _FakeVoice voice;
+  late _FakeDevices devices;
+  ReadAloudPlayer? realPlayer;
+
+  /// Created inside the test body, so streams and timers use the test clock.
+  void create(WidgetTester tester) {
+    if (created) return;
+    created = true;
+    agent = _FakeAgent();
+    player = _FakePlayer();
+    probe = MarkdownRenderProbe();
+    voice = _FakeVoice();
+    cubit = ReadAloudCubit(
+      client: ReadAloudClient(agent.coordinator),
+      player: realPlayer ?? player,
+      session: session,
+      now: () => tester.binding.clock.now(),
+    );
+  }
+
+  Future<void> pump(
+    WidgetTester tester, {
+    List<String> answers = const [_threeSentences],
+    Map<String, dynamic> declared = const {'read_aloud': true},
+    String sessionId = 's1',
+    Locale locale = const Locale('en'),
+    bool canFork = false,
+  }) {
+    create(tester);
+    final device = DeviceConfig(id: _deviceId, name: 'Agent', isOnline: true);
+    return tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider<DeviceCubit>(create: (_) => devices = _FakeDevices(device)),
+          BlocProvider<VoiceStreamCubit>.value(value: voice),
+          BlocProvider<DeviceCapabilitiesCubit>(create: (_) => _FakeCapabilities(declared)),
+        ],
+        child: MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ReadAloudScope(
+              deviceId: _deviceId,
+              sessionId: sessionId,
+              cubit: cubit,
+              child: MarkdownRenderScope(
+                scopeKey: 'scope',
+                probe: probe,
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      for (final (index, text) in answers.indexed)
+                        EventTile(event: _answerEvent('a$index', text), canFork: canFork),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Delivers pending events and draws the frame they ask for.
+  Future<void> settle(WidgetTester tester) => tester.pump(Duration.zero);
+
+  final button = find.byKey(const Key('read_aloud_button'));
+
+  String tooltip(WidgetTester tester, [int index = 0]) => tester.widget<IconButton>(button.at(index)).tooltip!;
+
+  Future<void> tap(WidgetTester tester, [int index = 0]) async {
+    await tester.ensureVisible(button.at(index));
+    await settle(tester);
+    await tester.tap(button.at(index));
+    await settle(tester);
+  }
+
+  /// The highlighted text, one entry per painted paragraph.
+  List<String> highlighted(WidgetTester tester, [int index = 0]) {
+    final render = tester.renderObject<RenderReadAloudHighlight>(
+      find
+          .descendant(
+            of: find.byType(ReadAloudHighlight).at(index),
+            matching: find.byWidgetPredicate((widget) => widget is SingleChildRenderObjectWidget),
+          )
+          .first,
+    );
+    if (render.highlightRanges().isNotEmpty) expect(render.highlightRects(), isNotEmpty);
+    return [
+      for (final MapEntry(key: paragraph, value: range) in render.highlightRanges().entries)
+        paragraph.text.toPlainText(includeSemanticsLabels: false).substring(range.start, range.end),
+    ];
+  }
+
+  setUp(() {
+    created = false;
+    realPlayer = null;
+    session = null;
+  });
+
+  tearDown(() {
+    ToastUtils.debugOnShowError = null;
+    agent.coordinator.dispose();
+    agent.cloud.dispose();
+    agent.local.dispose();
+  });
+
+  testWidgets('no button without the read_aloud flag', (tester) async {
+    await pump(tester, declared: const {});
+    expect(button, findsNothing);
+  });
+
+  for (final language in ['en', 'ar']) {
+    testWidgets('footer leads with read aloud, then Copy and Fork in $language', (tester) async {
+      await pump(tester, locale: Locale(language), canFork: true);
+      final read = tester.getCenter(button).dx;
+      final copy = tester.getCenter(find.byKey(const ValueKey('copy'))).dx;
+      final fork = tester.getCenter(find.byKey(const Key('fork_conversation_button'))).dx;
+      expect(read, language == 'ar' ? greaterThan(copy) : lessThan(copy));
+      expect(copy, language == 'ar' ? greaterThan(fork) : lessThan(fork));
+    });
+  }
+
+  testWidgets('speaker, loading, pause, resume and the speaker again', (tester) async {
+    await pump(tester, answers: ['Only one.']);
+    expect(tooltip(tester), 'Read aloud');
+    Icon glyph() => tester.widget<Icon>(find.descendant(of: button, matching: find.byType(Icon)));
+    final accent = Theme.of(tester.element(button)).colorScheme.primary;
+    expect(glyph().icon, Icons.volume_up_outlined);
+    expect(glyph().color, isNot(accent));
+    final overlay = tester.widget<IconButton>(button).style!.overlayColor!;
+    expect(overlay.resolve({WidgetState.pressed}), Colors.transparent);
+    expect(overlay.resolve({WidgetState.hovered}), isNot(Colors.transparent));
+
+    await tap(tester);
+    expect(tooltip(tester), 'Preparing the voice');
+    final spinner = tester.widget<AppProgressIndicator>(
+      find.descendant(of: button, matching: find.byType(AppProgressIndicator)),
+    );
+    expect(spinner.color, accent);
+    expect(highlighted(tester), isEmpty, reason: 'loading does not highlight a sentence before it plays');
+    expect(agent.speaks.single, {'request_id': isNotEmpty, 'text': 'Only one.', 'voice': 'male'});
+
+    agent.audio(0);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+    expect((glyph().icon, glyph().color), (Icons.pause_circle_outline, accent));
+
+    await tap(tester);
+    expect(tooltip(tester), 'Resume reading');
+    expect((glyph().icon, glyph().color), (Icons.play_circle_outline, accent));
+    expect(player.silent, isTrue);
+
+    await tap(tester);
+    agent.sentence(1);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+
+    // The last sentence keeps the output open while it drains.
+    await tester.pump(const Duration(milliseconds: 1199));
+    expect(tooltip(tester), 'Pause reading');
+    await tester.pump(const Duration(milliseconds: 1));
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+    expect(highlighted(tester), isEmpty);
+  });
+
+  testWidgets('sentences sound in order, asked one ahead, and the highlight follows without a rebuild', (
+    tester,
+  ) async {
+    await pump(tester);
+    final parsed = probe.parseCalls;
+    final built = probe.buildCalls;
+    await tap(tester);
+    expect(agent.asked, ['First one.']);
+
+    agent.sentence(0);
+    await settle(tester);
+    expect(agent.asked, ['First one.', 'Second one.']);
+    expect(highlighted(tester), ['First one.']);
+
+    // The next sentence arrives early: it waits and nothing further is asked.
+    agent.sentence(1);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(player.played, [1]);
+    expect(agent.asked, hasLength(2));
+
+    await tester.pump(const Duration(milliseconds: 500));
+    await settle(tester);
+    expect(player.played, [1, 2]);
+    expect(agent.asked, ['First one.', 'Second one.', 'Third one.']);
+    expect(highlighted(tester), ['Second one.']);
+
+    // The last sentence is late: loading until its sound arrives.
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(tooltip(tester), 'Preparing the voice');
+    agent.sentence(2);
+    await settle(tester);
+    expect(highlighted(tester), ['Third one.']);
+    expect((probe.parseCalls, probe.buildCalls), (parsed, built));
+
+    await tester.pump(const Duration(milliseconds: 1200));
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('pause cancels what was not played and resume repeats the sentence', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.sentence(0);
+    await tester.pump(const Duration(seconds: 1));
+    agent.audio(1);
+    await settle(tester);
+    expect(agent.asked.last, 'Third one.');
+
+    await tap(tester);
+    expect(agent.cancelled, [agent.speaks[1]['request_id'], agent.speaks[2]['request_id']]);
+    expect(highlighted(tester), ['Second one.']);
+    agent.audio(1, seq: 1);
+    await tester.pump(const Duration(seconds: 5));
+    expect(player.played, [1, 2], reason: 'late sound of a cancelled request is dropped');
+
+    await tap(tester);
+    expect(agent.asked, ['First one.', 'Second one.', 'Third one.', 'Second one.']);
+  });
+
+  testWidgets('a second answer stops the first', (tester) async {
+    await pump(tester, answers: ['Answer a.', 'Answer b.']);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+
+    await tap(tester, 1);
+    expect(agent.cancelled, [agent.speaks[0]['request_id']]);
+    expect(player.silent, isTrue);
+    expect([tooltip(tester), tooltip(tester, 1)], ['Read aloud', 'Preparing the voice']);
+    agent.audio(1);
+    await settle(tester);
+    expect(highlighted(tester), isEmpty);
+    expect(highlighted(tester, 1), ['Answer b.']);
+  });
+
+  testWidgets('an unanswered sentence times out and late sound stays silent', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester);
+    await tap(tester);
+
+    await tester.pump(const Duration(seconds: 29));
+    expect(tooltip(tester), 'Preparing the voice');
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+    expect(shown, ['Reading aloud failed.']);
+    expect(agent.cancelled, [agent.speaks.single['request_id']]);
+
+    agent.sentence(0);
+    await settle(tester);
+    expect(player.played, isEmpty);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a missing native audio library shows the playback error', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester);
+    player.missingNativeLibrary = true;
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(tooltip(tester), 'Read aloud');
+    expect(shown, ['Reading aloud failed.']);
+    expect(agent.cancelled, [agent.speaks.single['request_id']]);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('each error code shows its message and the speaker comes back', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester);
+    // Task 1374: missing_key, limit and an unknown future code all show the
+    // general failure text and never break the read-aloud button.
+    for (final (index, code) in [
+      'not_installed',
+      'unsupported_language',
+      'failed',
+      'missing_key',
+      'limit',
+      'an_unknown_future_code',
+    ].indexed) {
+      await tap(tester);
+      agent.error(index, code);
+      await settle(tester);
+      await settle(tester);
+      expect(tooltip(tester), 'Read aloud');
+    }
+    expect(shown, [
+      'The voice is not installed on this device.',
+      'The voice cannot read this language.',
+      'Reading aloud failed.',
+      'Reading aloud failed.',
+      'Reading aloud failed.',
+      'Reading aloud failed.',
+    ]);
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('another conversation, a disconnect and leaving each stop the reading', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    await pump(tester, sessionId: 's2');
+    await settle(tester);
+    expect((tooltip(tester), player.silent), ('Read aloud', true));
+    expect(agent.cancelled, hasLength(2));
+
+    await tap(tester);
+    agent.audio(2);
+    await settle(tester);
+    agent.cloud.setConnected(false);
+    await settle(tester);
+    await settle(tester);
+    expect((button.evaluate().length, player.silent), (0, true));
+
+    agent.cloud.setConnected(true);
+    await settle(tester);
+    await settle(tester);
+    await tap(tester);
+    agent.audio(4);
+    await settle(tester);
+    expect(player.silent, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    expect(player.silent, isTrue);
+  });
+
+  testWidgets('the button goes with the Agent presence and comes back', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    devices.presence(false);
+    await settle(tester);
+    await settle(tester);
+    expect((button.evaluate().length, player.silent), (0, true));
+    devices.presence(true);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('an unrelated route change leaves the reading and Markdown alone', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    final reading = cubit.state;
+    final markdownBuilds = probe.buildCalls;
+
+    agent.local.setConnected(true);
+    await tester.idle();
+    await settle(tester);
+    expect(cubit.state, same(reading));
+    expect(player.silent, isFalse);
+    expect(probe.buildCalls, markdownBuilds);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a voice call stops the reading and hides the button until it ends', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    voice.call(true);
+    // Released before any frame: the call opens the same output next.
+    await tester.idle();
+    expect(player.silent, isTrue);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsNothing);
+    voice.call(false);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('call during loading cancels audio and rejects a stale button tap before redraw', (tester) async {
+    await pump(tester);
+    final start = tester.widget<IconButton>(button).onPressed!;
+    await tap(tester);
+    expect(tooltip(tester), 'Preparing the voice');
+    voice.call(true);
+    await tester.idle();
+    expect(agent.cancelled, [agent.speaks.single['request_id']]);
+
+    start();
+    agent.sentence(0);
+    await settle(tester);
+    expect(button, findsNothing);
+    expect(agent.speaks, hasLength(1));
+    expect(player.played, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pause and cancel both drop the final drain immediately', (tester) async {
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    agent.sentence(0);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 1050));
+    expect(player.silent, isFalse);
+    await tap(tester);
+    expect(player.silent, isTrue);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tooltip(tester), 'Resume reading');
+
+    await tap(tester);
+    agent.sentence(1);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 1050));
+    expect(player.silent, isFalse);
+    cubit.stop();
+    expect(player.silent, isTrue);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tooltip(tester), 'Read aloud');
+    expect(agent.asked, ['Only one.', 'Only one.']);
+  });
+
+  testWidgets('a short tail after an underrun and the last sentence are heard', (tester) async {
+    final backend = _BackendStream();
+    realPlayer = ReadAloudPlayer(createStream: () => backend);
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+
+    Future<void> run(int milliseconds) async {
+      for (var time = 0; time < milliseconds; time += 10) {
+        await tester.pump(const Duration(milliseconds: 10));
+        backend.period();
+      }
+      await settle(tester);
+    }
+
+    agent.audio(0, milliseconds: 100);
+    await settle(tester);
+    await run(300);
+    expect(backend.heard, 100);
+    agent.audio(0, seq: 1, milliseconds: 40);
+    agent.done(0);
+    await settle(tester);
+    await run(500);
+    expect(tooltip(tester), 'Read aloud');
+    expect(backend.heard, 140);
+  });
+
+  testWidgets('a long paragraph is aligned once until its width changes', (tester) async {
+    final long = List.filled(200, 'A sentence in one long paragraph.').join(' ');
+    await pump(tester, answers: [long]);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    RenderReadAloudHighlight render() => tester.renderObject<RenderReadAloudHighlight>(
+      find
+          .descendant(
+            of: find.byType(ReadAloudHighlight).first,
+            matching: find.byWidgetPredicate((widget) => widget is SingleChildRenderObjectWidget),
+          )
+          .first,
+    );
+    final ranges = render().highlightRanges();
+    expect(ranges, isNotEmpty);
+
+    render().markNeedsLayout();
+    await settle(tester);
+    await pump(tester, answers: [long, 'A later reply.']);
+    expect(identical(render().highlightRanges(), ranges), isTrue);
+
+    tester.view.physicalSize = const Size(1200, 1800);
+    addTearDown(tester.view.reset);
+    await settle(tester);
+    expect(identical(render().highlightRanges(), ranges), isFalse);
+    expect(highlighted(tester), ['A sentence in one long paragraph.']);
+  });
+
+  testWidgets('the highlight finds sentences across lists, code, links, tables and repeats', (tester) async {
+    const markdown =
+        '# Title\n\n'
+        '1. ok\n2. no\n3. ok\n\n'
+        '```dart\nprint(ok);\n```\n\n'
+        'Run `ok` and **bo**ld [link text](https://example.com). Then ok.\n\n'
+        'Line <b>tag</b> here.\n\n'
+        '| Name | Size |\n|---|---|\n| ok | 1 |\n\n'
+        'Last ok.';
+    await pump(tester, answers: [markdown]);
+    await tap(tester);
+    final seen = <String>[];
+    for (var request = 0; request < agent.speaks.length; request++) {
+      agent.sentence(request);
+      await settle(tester);
+      seen.add(highlighted(tester).join('|'));
+      await tester.pump(const Duration(milliseconds: 1400));
+      await settle(tester);
+    }
+    expect(seen, [
+      'Title',
+      'ok',
+      'no',
+      'ok',
+      contains('link text.'),
+      'Then ok.',
+      'Line <b>tag</b> here.',
+      'Name|Size',
+      'Last ok.',
+    ]);
+  });
+
+  test('first PCM waits for setup granted after open; stop releases exactly once', () async {
+    final backend = _BackendStream();
+    final phone = _FakeSession(order: backend.order);
+    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
+    final pushed = player.push(Uint8List(200), 24000);
+    expect(backend.order, ['init', 'activate'], reason: 'nothing is pushed while setup is pending');
+    phone.grant(0);
+    expect(await pushed, isTrue);
+    expect(backend.order, ['init', 'activate', 'push']);
+    player.stop();
+    expect(backend.order, ['init', 'activate', 'push', 'uninit', 'deactivate']);
+    player.stop();
+    expect(phone.deactivations, 1);
+  });
+
+  test('stop during setup: the late grant is released and nothing plays', () async {
+    final backend = _BackendStream();
+    final phone = _FakeSession(order: backend.order);
+    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
+    final pushed = player.push(Uint8List(200), 24000);
+    player.stop();
+    phone.grant(0);
+    expect(await pushed, isFalse);
+    await Future<void>.delayed(Duration.zero);
+    expect(phone.deactivations, 1);
+    expect(backend.order, isNot(contains('push')));
+  });
+
+  for (final dictation in [false, true]) {
+    test('stopped setup is drained before ${dictation ? 'dictation' : 'voice'} starts', () async {
+      final backend = _BackendStream();
+      final phone = _FakeSession(order: backend.order);
+      final handoff = PhoneAudioHandoff();
+      final player = ReadAloudPlayer(createStream: () => backend, session: phone, handoff: handoff);
+      final pushed = player.push(Uint8List(200), 24000);
+      player.stop();
+      final owner = Object();
+      final starting = (dictation ? handoff.startDictation(owner) : handoff.stopReading()!).then(
+        (_) => backend.order.add('microphone'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(backend.order, ['init', 'activate', 'uninit']);
+      phone.grant(0);
+      expect(await pushed, isFalse);
+      await starting;
+      expect(backend.order, ['init', 'activate', 'uninit', 'deactivate', 'microphone']);
+      if (dictation) {
+        expect(await player.push(Uint8List(200), 24000), isFalse);
+        handoff.stopDictation(owner);
+      }
+    });
+  }
+
+  test('sentence two on an open stream does not reacquire; resume after stop does', () async {
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    final player = ReadAloudPlayer(createStream: () => backend, session: phone);
+    final first = player.push(Uint8List(200), 24000);
+    phone.grant(0);
+    expect(await first, isTrue);
+    expect(await player.push(Uint8List(200), 24000), isTrue);
+    expect(phone.activations, 1);
+    player.stop();
+    final resumed = player.push(Uint8List(200), 24000);
+    await Future<void>.delayed(Duration.zero);
+    expect(phone.activations, 2);
+    expect(backend.order.where((entry) => entry == 'push'), hasLength(2), reason: 'resume waits for its own grant');
+    phone.grant(1);
+    expect(await resumed, isTrue);
+  });
+
+  testWidgets('an interruption during setup pauses and the late grant plays nothing', (tester) async {
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    session = phone;
+    realPlayer = ReadAloudPlayer(createStream: () => backend, session: phone);
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    expect(phone.activations, 1);
+    expect(backend.order, isNot(contains('push')));
+
+    phone.interrupt();
+    await tester.idle();
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading');
+    phone.grant(0);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 5));
+    expect(tooltip(tester), 'Resume reading');
+    expect(backend.order, isNot(contains('push')));
+    expect(phone.deactivations, 1, reason: 'the cancelled setup releases what it got, once');
+  });
+
+  testWidgets('resuming before cancelled setup settles still plays the retried sentence', (tester) async {
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    session = phone;
+    realPlayer = ReadAloudPlayer(createStream: () => backend, session: phone);
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    phone.interrupt();
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading');
+    await tap(tester);
+    agent.sentence(1);
+    await settle(tester);
+    phone.grant(0);
+    await settle(tester);
+    expect(phone.activations, 2);
+    phone.grant(1);
+    await settle(tester);
+    expect(backend.order.where((entry) => entry == 'push'), hasLength(1));
+    expect(tooltip(tester), 'Pause reading');
+  });
+
+  testWidgets('denied focus is the normal playback failure and nothing plays', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    final backend = _BackendStream();
+    final phone = _FakeSession();
+    session = phone;
+    realPlayer = ReadAloudPlayer(createStream: () => backend, session: phone);
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    phone.deny(0);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+    expect(shown, ['Reading aloud failed.']);
+    expect(backend.order, isNot(contains('push')));
+    expect(phone.deactivations, 1, reason: 'Android retains a denied focus request until it is cleared');
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('an interruption pauses at the sentence and never resumes by itself', (tester) async {
+    final phone = _FakeSession();
+    session = phone;
+    await pump(tester);
+    await tap(tester);
+    agent.sentence(0);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+
+    phone.interrupt();
+    await tester.idle();
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading');
+    expect(player.silent, isTrue);
+    expect(highlighted(tester), ['First one.']);
+
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(tooltip(tester), 'Resume reading', reason: 'the interruption ending does not restart the reading');
+    expect(player.played, [1]);
+  });
+
+  testWidgets('a restored tile highlights the sentence that is being read', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    await pump(tester, answers: const []);
+    await pump(tester);
+    expect(highlighted(tester), ['First one.']);
+  });
+}

@@ -1,0 +1,277 @@
+---
+title: "Image Generation Runtime"
+description: "Agent-only Codex and OpenAI API-key image bindings, the stored image provider choice, and the off-by-default generate_image trial tool: transport, permission, media, safe failures, recovery, and the owner live trial."
+---
+
+# Image Generation Runtime
+
+## Scope and trial switch
+
+Card 823 card 1 adds one Agent-only image-generation binding and the
+`generate_image` tool behind an off-by-default trial switch. Task 1369 (card
+842) adds the OpenAI API-key binding, the stored image provider choice, the
+Agent page task row, and provider-scoped permission wording. This Agent part
+does not add Client UI (the models-page change sheet and its strings are the
+Client remainder); the trial switch, image editing, a hosted relay, and a
+declared executable `image_generation` provider ability are unchanged.
+
+`Config.imageGenerationTrial` reads `IMAGE_GENERATION_TRIAL` and defaults to
+`false`. The setting is a trial switch, not a user feature flag. While it is
+false, the per-turn catalog is byte-identical to a build without this feature:
+no tool specification, schema, or description changes.
+
+`LocalRuntimeCatalog` asks its optional `ImageGenerationBindingResolver` only
+when the trial switch is true. The daemon wires the resolver to
+`resolveImageGenerationBinding`, which asks `ImageGenerationProviderSelection`
+(`agent/lib/core/provider_runtime/image_generation/image_generation_provider.dart`).
+The selection is the single owner of which connection makes pictures:
+`IMAGE_GENERATION_PROVIDER` is the stored choice (the chosen connection's
+instance id, written through the device setting `image_generation_provider`;
+only letters, digits, hyphens and underscores are accepted; empty clears it), and when stored it is authoritative. Without a stored choice
+a signed-in `openai-codex` provider instance (OAuth record that is not
+`relogin_required` and still carries an access token) comes first, then an
+`openai` connection whose API key exists and whose effective base URL is the
+fixed OpenAI address. An expired or nearly expired ChatGPT default remains
+selected but not ready; it does not switch to the paid API key. An unavailable
+stored choice likewise never switches providers. A not-ready selection or a
+disabled trial adds no image tool to the turn.
+
+## Codex image binding
+
+`agent/lib/core/provider_runtime/image_generation/` owns the provider-neutral
+types and the Codex implementation. One call is one image, with no input image,
+mask, variation, or multiple-image output.
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://chatgpt.com/backend-api/codex/images/generations` |
+| body | `{prompt, model: "gpt-image-2", n: 1, quality, size, background: "opaque"}` |
+| quality | `low`, `medium`, `high` (tool default `low`) |
+| size | `square` → `1024x1024`, `portrait` → `1024x1536`, `landscape` → `1536x1024` (tool default `square`) |
+| read timeout | 300 seconds for the image POST; the tool execution timeout is 330 seconds |
+| retries | none; each call uses a fresh native HTTP client rather than an ambient retry client; never refreshes or writes credentials |
+| redirects | never followed; any 3xx answer is refused and discarded without reading it for success |
+| response | first `data[0].b64_json` only, decoded and validated as PNG/JPEG/WebP within the shared `ImagePolicy` limits |
+| correlation | fresh `x-codex-image-turn-id` per attempt |
+
+Headers are rebuilt at request time from the current OAuth access token:
+`Authorization: Bearer`, `Content-Type`, `Accept`, `originator: sanad-agent`,
+`User-Agent: SanadAgent/<version>`, and `x-codex-image-turn-id`.
+`ChatGPT-Account-ID` and `x-openai-internal-codex-residency` are derived from
+the access-token JWT claims each time and are never stored, logged, or placed in
+secret records. Sanad's originator and user agent are deliberately its own, not
+the reference client's strings; acceptance of this exact wire, originator, and
+user agent is unproven until the live trial below.
+
+The binding reads the credential immediately before request construction and
+the single POST, and never refreshes a token or writes credential state. A
+missing, disconnected, relogin-required, or expired (within 60 seconds of
+expiry) sign-in returns a safe authentication failure asking to sign in to
+ChatGPT again before any HTTP request; a disconnect before that read wins and
+sends nothing. Unknown body fields, empty `data`, malformed/empty base64,
+non-image bytes, and responses over the bounded body or image limit are
+typed safe failures. The image limit is the shared preparation input limit
+(`ImagePolicy.maxInputBytes`, 20 MiB decoded), and the base64 and body caps are
+derived from it; preparation then brings an accepted picture under the 4 MiB
+base64 ceiling before it is stored. HTTP 401, 402, 403, and 429 map to fixed safe messages;
+other non-200 statuses report only the status code. No raw provider body, token,
+account id, or prompt enters errors or logs.
+
+## OpenAI API-key image binding
+
+`OpenAiImageBinding` (`openai_image_binding.dart`) sends the same one-image
+request through the OpenAI Images API. The official developer guide and API
+reference were read on 2027-01-01 (`developers.openai.com/api/docs/guides/image-generation`,
+`developers.openai.com/api/reference/resources/images/methods/generate`).
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://api.openai.com/v1/images/generations` (the only address called) |
+| model | `gpt-image-2.6-flare` |
+| body | `{prompt, model, n: 1, quality, size}` |
+| quality, size | the same three qualities and three sizes as the Codex binding |
+| response | `data[0].b64_json` only; base64 answers are the default for these models, `url` is not requested |
+| headers | `Authorization: Bearer <API key>`, `Content-Type: application/json`, `Accept: application/json`, `User-Agent: SanadAgent/<version>` |
+| redirects | never followed; any 3xx answer is refused |
+| retries | none; one POST per call |
+
+The connection address is fixed: a connection whose effective base URL is not
+`https://api.openai.com/v1` (trailing slash ignored) is refused before the key
+is read or anything is sent. The binding checks the current address after
+approval, so a pending request cannot use a stale connection address. The API
+key is read at request time from the instance
+credential and only enters the `Authorization` header; it never appears in a
+failure message, log, or tool result. A missing key returns an authentication
+failure naming OpenAI. HTTP 401, 402, 403, and 429 map to fixed OpenAI-worded
+messages; other non-200 statuses report only the status code. The OpenAI
+binding and the Codex binding share one transport owner
+(`image_generation_http.dart`, `HttpImageGenerationBinding`): blank and
+pre-cancel checks, one non-redirected POST with a fresh client, the durable
+`onRequestSent` marker before sending, bounded response body read, base64
+decode and image sniffing under the shared `ImagePolicy` 20 MiB limit, and the
+unknown-outcome wrapper for timeout, cancel-after-send, and transport failure.
+
+Both real bindings expose non-secret provider facts through
+`ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`
+or `openai:<instance id>`), `providerName` (the connection's display name),
+`providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the API-key binding).
+The models-page task row in `ProviderPageProjection` stays non-executable
+and `not_ready` while the trial is off. With the trial on, it uses the same
+selection: a ready choice is `chosen`, `executable: true` with
+`provider_instance_id`, `provider_name`, `place`, and `model`; a stored choice
+or expired ChatGPT default that cannot run is `not_ready` with its `reason`
+when the connection still exists; without a selection the row is `not_chosen`. While the trial is on the row also reports
+`candidates`: every connected `openai-codex`/`openai` instance with
+`provider_instance_id`, `provider_name`, `template_id`, `place`, `model`,
+`ready`, optional `reason` (`sign_in_required`, `sign_in_expired`,
+`key_missing`, `address_changed`), and `selected` for the connection the
+selection resolves. Readiness uses the same preflight as the binding: a
+ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
+and a stale ChatGPT choice stays visible as not ready without switching to the
+paid OpenAI connection, whether the choice was stored or implicit.
+
+On the Client the `image_generation` task row offers Choose when no connection
+is chosen and Change when one is chosen or needs attention (a stored
+connection that is not ready shows as not ready). A removed connection stays
+not ready and offers Choose so the user can replace it. The action opens the image
+generation Change sheet (`models_image_generation_change_sheet.dart`), built
+from the same `ModelsChange*` widgets as the search sheet: the Agent's
+candidates with their readiness, the chosen one marked, and an Add a provider
+action opening the existing add-provider sheet. Choosing a ready candidate
+writes the device setting `image_generation_provider`; a not-ready candidate
+cannot be chosen. Without `candidates` (an older Agent) the row keeps its
+value with no button, and trial off stays Coming soon.
+
+## `generate_image` tool contract
+
+`generate_image` is built by
+`agent/lib/capabilities/runtime/tool_builders/generate_image_tool.dart` and
+executed by
+`agent/lib/capabilities/runtime/workspace_tools/generate_image_handler.dart`.
+Its schema accepts only `prompt` (required, non-blank), `quality`
+(`low|medium|high`, default `low`), and `size` (`square|portrait|landscape`,
+default `square`); unknown keys are rejected. The source is `builtin_local`
+`sanad-agent.image_generation`, the permission class is the existing
+`image_generation` ability wire value, workspace is not required, approval is
+`{mode: default, sensitive: true, scope: once}`, the execution target is
+`local_runtime`, and it is not restart-replay-safe.
+
+Validation runs before permission. A blank prompt, unknown argument, invalid
+quality or size, or pre-cancelled call returns a typed invalid-input or
+execution failure without asking or sending. In `default` mode the call asks
+once through `PermissionManager` with display arguments containing the prompt,
+quality, size, and a note; a real provider binding adds `provider`, `model`, and `place`
+and words the note for the spend: `One paid image on your API key.` for the
+paid OpenAI API-key binding, `One paid image.` for the ChatGPT binding. A
+binding that does not carry provider facts keeps the provider-neutral ask.
+Denial returns `permissionDenied` without sending. `full_access` runs without
+asking. The non-secret `providerIdentity` is bound into the approval key
+(`generate_image::<providerIdentity>`) and the permission call identity, so an
+approval for one provider never covers the other. Restart recovery replays the
+original tool arguments without the permission-only identity.
+
+The handler marks the attempt through the existing execution-progress callback
+(`request_sent: true`) immediately before the single POST. On success it
+normalizes the verified bytes through the shared `ImagePreparation` owner,
+stores them best-effort through `ToolResultMediaStore` under the existing
+view-image identity (`session_id`, `tool_call_id`, block index 1), and returns a
+typed text-then-image result. The text states dimensions, MIME, requested
+quality/size, and any differing quality/size from the known wire values; other
+metadata is not copied into the tool text. A failed
+store write never discards the inline image block.
+
+A stored generated picture is named `<media_id>.<png|jpg|webp>`; only generated
+pictures carry an extension, so older bare files stay readable and no migration
+is needed. The success text then ends with `Saved file: file:///...` for that
+file; when nothing was stored there is no link. The file is the prepared picture,
+which may be re-encoded from the provider's bytes. `view_image`, `file_read` and
+the search tools accept the link exactly as they accept an attachment link: the
+conversation's own files only, through the one admitted-file matcher, with no
+write authority. A missing or replaced entry is refused as unavailable. The grant
+is read from the conversation's media folder at each turn, so it survives restart
+and compaction; within the generating turn the stored path is added to the turn's
+scope. Without a workspace and without any earlier file, the read tools are
+registered at that moment and offered from the next model step. The earlier
+runtime context asks for a workspace only for project files, terminal commands,
+or file tools that are not offered.
+
+The link is ordinary tool-result text: it stays verbatim in the retained tail and
+reaches the compaction summary input, and it is visible wherever the tool result
+is shown. `generate_image` is included
+in `ViewImageMediaMetadata.mediaToolNames`, so existing local media projection,
+durable pruning, and retrieval treat its image like the other media tools; card
+2 owns any generated-specific naming or Client presentation.
+
+Unlike `view_image` and `system_screenshot`, `generate_image` does not fail
+closed on an unknown or unsupported current-route image-input capability. It
+always returns the typed image block: routes that accept images receive pixels,
+and text-only routes retain the stored image and its Agent media descriptor.
+The Client tool row is titled
+"Generate image" (localized) and shows the request prompt as its detail. The wire codec still
+enforces route image-input capability before any pixels are sent to a model.
+
+One INFO line is emitted on completion with status, byte count, dimensions,
+quality, size, and elapsed milliseconds; failure logs contain only status,
+failure kind, quality, size, and elapsed milliseconds. The approval and tool
+call carry the prompt as normal tool input, not an HTTP dump. The transport
+keeps tokens, account identity, and raw HTTP payloads out of Agent diagnostic
+and tool-result projections.
+
+## Outcome safety and recovery
+
+The image call is non-idempotent and has no server idempotency key. After the
+request is marked sent, a timeout, cancellation, transport failure before a
+response, crash, or restart ends with the shared wording "The image request
+outcome is unknown, may have been generated. It will not be retried
+automatically." followed by the sent notice "The request was already sent and
+may be charged. Do not call this tool again unless the user asks." The handler
+also uses the notice when the response is unusable, oversized, or fails
+preparation. For definitive refusals (401, 402, 403, 429), the result instead
+asks the model to have the user resolve the issue, without suggesting a charge.
+The unknown-outcome wording is shared by interrupted-tool resolution, history
+healing, ambiguous checkpoint resume, and terminalization when persisted progress says
+`request_sent: true`, and the execution coordinator. Cancellation before send
+and permission denial send nothing and report plain cancellation or denial.
+Provider failover and resumed history never re-dispatch `generate_image`; a
+completed result resolves from its durable media reference and history, never by
+generating again.
+
+Inside one user turn, a call id repeated with the same arguments reaches the
+binding at most once, also when a later provider request or a fallback provider
+emits it: the result already in the turn's history answers the repeat (errors and
+unknown outcomes included). A new user turn is a fresh call. Within a single
+reply, only repeats with the same id and arguments are dropped before the
+assistant message is stored. Distinct calls still require distinct provider ids
+for reliable result pairing.
+
+## Out of scope for this card
+
+- Client generated-image card, gallery naming, or download naming (card 2/3).
+- Generated-picture timeline placement (another branch).
+- The provider ability execution declaration for `image_generation` and any
+  third image provider.
+- Image editing (`images/edits`), masks, variations, or multiple images.
+- Editing an existing image (`images/edits`), masks, variations, multiple images.
+- Hosted relay changes or a new media route.
+
+## Owner live trial
+
+The wire, originator, user agent, and plan acceptance are unproven until one
+owner-run trial on the designated Test Home; no writer task runs this. From the
+Test Home worktree with a signed-in Codex instance or an OpenAI API-key
+connection in that Home, put
+`IMAGE_GENERATION_TRIAL=true` in the Test Home `.env`, then start the matched
+runtime:
+
+```bash
+sanad-dev run --home <test-home> --background
+```
+
+Ask the Agent in a fresh conversation to generate one image with the default
+low quality and square size, then verify the permission card appears and
+approve it once. Record only these facts: HTTP status (safe log line),
+generated dimensions and file size, requested versus reported quality/size,
+elapsed time, and whether the image appears and can be retrieved. Never record
+the token, account id, residency value, raw request body, or raw response body.
+After the trial, set the switch back to false unless the owner keeps the trial
+enabled.

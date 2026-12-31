@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -13,6 +14,7 @@ import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence_controller.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/device_control_command_handler.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
@@ -20,12 +22,14 @@ import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
+import 'package:sanad_agent/interfaces/runtime/read_aloud_session_owner.dart';
 import 'package:socket_io_client/socket_io_client.dart' as socket_io;
 import 'package:socket_io_client/src/manager.dart';
 import 'package:test/test.dart';
 
 import '../support/memory_agent_secret_store.dart';
 import '../stt/support/fake_dictation_channel.dart';
+import '../tts/support/fake_tts_engine.dart';
 
 class FakeManager implements Manager {
   @override
@@ -421,6 +425,90 @@ stt:
       final payload = Map<String, dynamic>.from(refusal!['payload'] as Map);
       expect(payload['error_code'], 'identity_required');
       expect(refusal['delivery'], {'scope': 'origin', 'request_id': 'req-1'});
+    });
+  });
+
+  // Task 1348: read aloud uses the ordinary hosted command and event path.
+  group('hosted read aloud', () {
+    const first = '11111111-1111-4111-8111-111111111111';
+    const second = '22222222-2222-4222-8222-222222222222';
+    late FakeTtsEngine voice;
+
+    setUp(() {
+      voice = FakeTtsEngine();
+      getIt.registerSingleton(
+        ReadAloudCommandHandler(
+          sessions: ReadAloudSessionOwner(engine: () => voice),
+        ),
+      );
+    });
+
+    Future<void> speak(String requestId, String instanceId) =>
+        socket.trigger('execute_command', {
+          'device_id': 'test-device-id',
+          'command': 'read_aloud.speak',
+          'origin_client': {'version': 1, 'client_instance_id': instanceId},
+          'payload': {
+            'request_id': requestId,
+            'text': 'sentence',
+            'voice': 'male',
+          },
+        });
+
+    Future<void> interest(int revision, List<String> instances) =>
+        socket.trigger('cloud_delivery_interest', {
+          'protocol': deliveryPresenceProtocol,
+          'version': deliveryPresenceVersion,
+          'type': 'cloud.delivery_interest',
+          'revision': revision,
+          'cloud_recipient_instances_complete': true,
+          'cloud_recipient_instance_ids': instances,
+          'lease_ms': 30000,
+        });
+
+    Future<void> settle() =>
+        Future<void>.delayed(const Duration(milliseconds: 20));
+
+    test('sound and end are origin scoped to the request', () async {
+      // The newest set may still omit a Client that just reconnected.
+      await interest(1, const []);
+      await speak('one', first);
+      await interest(2, const []);
+      voice.spoken.single.sound.add(Uint8List(2));
+      await voice.spoken.single.sound.close();
+      await settle();
+
+      expect(dictationEvents().map((event) => event['event']), [
+        'read_aloud.audio',
+        'read_aloud.done',
+      ]);
+      for (final event in dictationEvents()) {
+        expect(event['delivery'], {'scope': 'origin', 'request_id': 'one'});
+        expect(event.containsKey('session_id'), isFalse);
+      }
+    });
+
+    test('a hosted client that left cancels its own requests only', () async {
+      await interest(1, const [first, second]);
+      await speak('one', first);
+      await speak('two', second);
+      await interest(2, const [second]);
+      await settle();
+
+      expect(voice.cancelled, [voice.spoken[0].id]);
+      expect(voice.spoken, hasLength(2));
+      expect(dictationEvents().map((event) => event['payload']), [
+        {'request_id': 'one', 'cancelled': true},
+      ]);
+    });
+
+    test('a lost relay cancels every hosted request', () async {
+      await speak('one', first);
+      await speak('two', second);
+      await socket.trigger('disconnect', null);
+      await settle();
+
+      expect(voice.cancelled, [voice.spoken.single.id]);
     });
   });
 }

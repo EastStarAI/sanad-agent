@@ -33,6 +33,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/infrastructure/stt/artifact_transfer.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_catalog.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_model_store.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
@@ -615,7 +616,7 @@ void main() {
       final failure = caught! as SttWriteFailure;
       expect(failure.osErrorCode, 28);
       expect(
-        SttModelStore.mapWriteFailure(
+        mapArtifactWriteFailure(
           failure.toFileSystemException(path: '/tmp/flush-failed.bin.partial'),
           'flush-failed.bin',
         ).code,
@@ -898,7 +899,7 @@ void main() {
         28,
         'No space left on device',
       );
-      final mapped = SttModelStore.mapWriteFailure(
+      final mapped = mapArtifactWriteFailure(
         failure.toFileSystemException(path: '/tmp/probe.bin.partial'),
         'probe.bin',
       );
@@ -908,7 +909,7 @@ void main() {
     test('a write failure that is not a full volume stays retryable-ish', () {
       // Anything else keeps the generic code: the remedy is a retry, not a
       // message telling the user to free space.
-      final mapped = SttModelStore.mapWriteFailure(
+      final mapped = mapArtifactWriteFailure(
         const SttWriteFailure('Input/output error', 5, 'Input/output error')
             .toFileSystemException(),
         'probe.bin',

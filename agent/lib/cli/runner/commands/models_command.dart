@@ -11,7 +11,9 @@ import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_control_models.dart';
+import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 
 import '../../models/provider_selector.dart';
@@ -240,6 +242,7 @@ class ModelsCommand extends SanadCommand {
         repo.readModelCache(instance.id, 'all') ??
         repo.readModelCache(instance.id, 'default');
 
+    final zen = ProviderZenPolicy(repo, ModelsDevService().modelEntrySync);
     final rawModels = cache?['models'];
     if (rawModels is List) {
       return _ProviderCatalog(
@@ -247,7 +250,7 @@ class ModelsCommand extends SanadCommand {
         models: [
           // Plan 746a: the one shared chat-choice rule decides what is offered;
           // a saved route is never erased or refused.
-          for (final raw in rawModels)
+          for (final raw in zen.offered(instance, rawModels))
             if (ProviderAbility.mayOfferForChat(raw))
               _ModelEntry.fromRaw(raw, instance, policy),
         ],
@@ -261,7 +264,9 @@ class ModelsCommand extends SanadCommand {
     return _ProviderCatalog(
       instance: instance,
       models: [
-        if (defaultModel != null && defaultModel.isNotEmpty)
+        if (defaultModel != null &&
+            defaultModel.isNotEmpty &&
+            zen.decide(instance, defaultModel).allowed)
           _ModelEntry.fromRaw(
             {'value': defaultModel},
             instance,

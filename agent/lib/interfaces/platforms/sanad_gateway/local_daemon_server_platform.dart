@@ -388,6 +388,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         );
         _clientOrigins.remove(socket);
         deliveryPresence?.removeLocalMember(socket);
+        readAloud?.localClientLeft(socket);
         _platformRuntimeBridge.unregisterChannel(
           WebSocketSessionChannel(socket),
         );
@@ -575,6 +576,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         _withCommandIdentity(responseEnvelope, commandEnvelope),
       ),
       authenticatedOrigin: _clientOrigins[socket],
+      localClient: socket,
     );
     if (handled) {
       return;
@@ -650,6 +652,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
   bool _isFineResponseEvent(String eventType) =>
       eventType == 'thought_stream' ||
       eventType == 'reasoning_stream' ||
+      eventType == CanonicalEventTypes.readAloudAudio ||
       eventType == CanonicalEventTypes.sessionStatus ||
       eventType == CanonicalEventTypes.sessionHistory;
 

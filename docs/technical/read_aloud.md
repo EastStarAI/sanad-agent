@@ -1,0 +1,459 @@
+---
+title: "Read Aloud"
+description: "How the Client reads a final answer aloud: the drawn Markdown blocks become spoken sentences, the Agent speaks them one by one, and the present sentence is highlighted; what is read or skipped, the wire events, playback, and the button states."
+---
+
+# Read Aloud
+
+`spokenSentencesFromBlocks` (`client/lib/features/read_aloud/domain/spoken_text.dart`)
+turns a reply into the sentences to read aloud, in order. `ReadAloudCubit`
+asks the Agent to speak them and plays the sound.
+
+## Button and lifetime
+
+A final answer shows one icon beside Copy while the presented Agent declares
+the capability `read_aloud: true`, is online with a ready route, and no voice
+call is active; otherwise nothing is shown. The icon is a
+speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
+and the speaker again at the end. It is the first footer action, followed by
+Copy, at the leading edge in either text direction.
+Pressing the loading mark pauses too. Nothing is read without a press.
+
+`ReadAloudScope` wraps the open conversation and owns the one cubit, so a
+second answer replaces the first, and another conversation, another device,
+leaving the page, losing the connection, or starting a voice call stops the
+sound. A call and reading share the one native output of `mp_audio_stream`, so
+they exclude each other. Availability updates on route, presence, capability,
+and call changes, independently of conversation builds. An error shows one
+short localized message and brings the speaker back. This includes an unavailable
+native audio library and 30 seconds without audio or a terminal event for the
+current sentence.
+
+## Wire and playback
+
+`ReadAloudClient` sends `read_aloud.speak {request_id, text, voice}` for one
+sentence and `read_aloud.cancel {request_id}` over the device's current
+connection. The Agent answers with `read_aloud.audio {request_id, seq,
+sample_rate, pcm}` (base64 of 16-bit little-endian mono) and exactly one
+`read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
+code}`, where the code is `not_installed`, `unsupported_language`,
+`missing_key`, `limit`, or `failed`.
+
+The next sentence is asked for when the present one starts to sound, never
+further ahead. Its sound waits in the Client until the present sentence ends;
+that moment comes from the number of samples, because the audio package reports
+no position. A heading is followed by a short pause, and after the last sentence
+the output stays open 200 ms so the sound still buffered in it is heard. The
+output is opened without the package's recovery threshold (100 ms by default),
+which would keep a shorter tail silent after an underrun. Pause silences the output
+at once and cancels both requests; resume asks for the same sentence again.
+
+On phones only (`PhoneReadAloudSession`, `audio_session`), the reading holds
+the spoken-audio session: iOS `Playback` category (required for the
+`spokenAudio` mode; Apple's category table lists neither `Playback` nor
+`PlayAndRecord` as silenced by Ring/Silent) with `spokenAudio` mode, Android
+speech attributes with transient audio focus. `mp_audio_stream` uses
+miniaudio with its default context configuration, which sets iOS
+`PlayAndRecord` + `DefaultToSpeaker` and activates the session every time it
+opens, so that category would win over any configuration made beforehand,
+and `spokenAudio` cannot be used with it. One player-owned, generation-
+stamped session lifetime therefore opens the stream empty, awaits the
+post-open configuration and focus before the first PCM is queued (denied
+focus is the normal playback failure), and does not reacquire for a second
+sentence on the already-open stream. Pause, stop, or an interruption during
+that setup cancels the generation and silences the output immediately.
+A phone voice call or dictation waits for any in-flight session work and
+release before starting its own audio, so no stale read-aloud write can
+reach it; dictation also blocks a new read-aloud output while recording.
+Closing the output (pause, stop, end, failure, leaving) relinquishes the
+session/focus. Android clears even a denied focus request because the
+plugin retains it. An interruption (a call, another app taking focus) pauses the
+reading at the present sentence exactly like the user's pause and never
+resumes it by itself when the interruption ends. Desktop and web never touch
+the session. Only a real iPhone/Android can prove the category/focus
+behavior, interruption delivery, and the speaker route.
+
+## Highlight
+
+`ReadAloudHighlight` paints the present sentence behind the finished layout,
+so a new sentence is one repaint: no Markdown is parsed, built, or laid out
+again, and the renderer is unchanged. It walks the painted paragraphs and the
+`spokenTextOfBlock` strings together, comparing letters and digits only, and
+looks past text that only one side has (list numbers, code labels, raw tags).
+The alignment and the sentence's ranges are kept while the painted paragraphs
+and the width stay the same, so repainting does not walk the text again.
+Each painted line box has rounded corners and side padding, without changing
+the text layout.
+
+## Input: the blocks really drawn
+
+The caller passes the parsed blocks the renderer actually drew — the
+renderer exposes them as clones in draw order through
+`MarkdownBlockBodyState.drawnBlockAsts`, the sticky whole-document fallback
+included as a single block. This layer neither splits nor parses, so
+sentences always address drawn content even when the drawn partition
+differs from a fresh split of the final text.
+
+## One string per block, with skipped ranges
+
+`spokenTextOfBlock(ast)` builds, for one drawn block, a single plain string
+of its visible text plus the ranges that are not spoken (code, addresses,
+paths, emoji, and the like) and the unit ranges (paragraphs, headings, and
+table header rows). A `SpokenSentence` is then `(blockIndex, start, end)`
+with character offsets into that string, and its `text` is the slice with
+the skipped ranges removed — one space where a removal fell between two
+words, so words are never glued across a removal. There are no text-node
+indexes anywhere: an empty text node adds no characters and moves nothing,
+and inline formatting inside a word (bold across part of a word) has no
+border in the string, so nothing splits there.
+
+The highlight reuses this one helper (`spokenTextOfBlock`), so the offsets
+it paints are the offsets produced here, never a second counting of its own.
+
+Block traversal is iterative. Trailing punctuation and tag-like runs are
+scanned without backtracking; the cutter sorts and merges the skip ranges
+and walks them forward. Pathological trees — a
+text node of repeated `()` pairs, one 200k-character token, 200k spaces, a
+199999-period run, or `<b ` repeats with or without a closer — finish in
+well under a second and never throw.
+
+## What is spoken
+
+Read: text, headings, list items, quotes, link labels (below), and the
+header row of a table (cells joined by `،` for Arabic headers, `,` otherwise).
+Not read: code blocks and inline code, addresses and file paths, emoji and
+other pictographs (a whole keycap sequence goes; ordinary digits stay),
+formatting marks, table body rows, images, raw HTML, and horizontal rules.
+Punctuation inside a skipped range does not end a sentence. A sentence left
+without a letter or a digit is dropped, and removals leave no double spaces. Underscores inside a word stay (`snake_case_names` is
+read as written); a bracket pair is skipped only when a skipped range lies
+inside it and at most five letters remain, so `(not)` and other short
+qualifiers stay while `(with \`x\`)` or `(https://example.com)` disappear
+with their closer.
+
+A link is judged by its visible label alone: an address-like label (URL,
+bare domain, e-mail, or path) is not read, while any ordinary label is read
+whatever the destination. The same address/path rules apply to plain text,
+except that numeric slash text (`24/7`, `3/4`, dates) and `and/or` are read.
+A hostname-shaped label ending in a two-letter country suffix (`Example.de`,
+`example.co`) counts as an address, except for known file endings (`md`,
+`py`, `js`, `ts`, `sh`, `go`, `rs`, and the like) — `notes.txt`, `file.py`,
+and `notes.md` stay readable as file names.
+
+Sentences end at `. ! ? ؟`, the ellipsis, or the end of a paragraph,
+heading, list item, or table header row. Dots inside numbers, versions,
+one-letter abbreviations, file names, and times do not end sentences.
+Sentences longer than about 250 characters are cut at `، ؛ , ; :` or, failing
+that, at a space — never between two digits and never at a space between
+two digits, so times and space-grouped numbers are not split; a single
+token longer than the limit is cut at the limit. Numbers, percent signs,
+and currency stay as written; the voice engine speaks them.
+
+## Ownership and limits
+
+`spoken_text.dart` builds one block's string and its skipped and unit
+ranges; `sentence_cutter.dart` cuts that string into sentences and derives
+each sentence's spoken text. Parsing already happened in the renderer, so
+parser failures and deep nesting are not this layer's concern. This layer
+only produces sentences; `ReadAloudCubit` hands them to the voice one by one.
+
+## Read-Aloud: Egyptian Voice helper and Agent worker
+
+The Agent can turn a sentence into sound with the Egyptian voice (two voices,
+Egyptian Arabic with English words mixed in). The voice lives in a separate
+GPL-3.0 helper program; the Agent starts it as a child process and talks to it
+over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
+directly to the local Agent, using the `read_aloud.*` commands. The package
+catalog and its installer exist in the Agent
+(`tts_voice_catalog.dart`, `tts_voice_store.dart`); the wire commands that drive
+them and the Client voice list are later cards.
+
+### Layout
+
+- `tools/tts_egyptian/` — the helper source (`helper.py`), its PyInstaller spec
+  (`eghelper.spec`, GPL-3.0-only SPDX), `NOTICE`, `LICENSE` (GPL-3.0) and
+  `README.md` with the exact upstream revisions/checksums and the build
+  commands. `pins.txt` pins every fetched file (Python archive, wheels, model
+  repository files at Hugging Face commit `608ae276…`) by SHA-256;
+  `build_helper.sh` (macos-arm64, macos-x64, linux-x64, linux-arm64) and
+  `build_helper.ps1` (windows-x64) build one target each and write
+  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json` inside. Both apply
+  `windows_frontend.patch` to the verified frontend to select `espeak-ng.exe`
+  on Windows and use UTF-8 for espeak; the helper's JSON pipes also use UTF-8.
+  `check_helper.py` writes that manifest and compares the archived copy with
+  the verified folder (digests, sizes, executable bits, the lowest macOS
+  version of each target Mach-O slice — 14.0 for arm64 from onnxruntime
+  1.32.0, 13.4 for x64 from
+  onnxruntime 1.23.2, the rest built for 12.0 — and one spoken Egyptian sentence
+  that must not be silent). `.github/workflows/tts-helper-manual.yml` builds
+  one target or all by hand only: read-only token, no secret, no release,
+  artifacts only, never referenced by `ci.yml` or `release.yml`. No binary,
+  model, dictionary or lexicon data is tracked.
+- `agent/lib/infrastructure/tts/tts_engine.dart` — the small engine boundary:
+  `voices`, `speak(text, id, voice, speed) -> Stream<Uint8List>` of 24 kHz
+  mono 16-bit little-endian PCM, `cancel(id)`, `close()`, and the typed
+  `TtsException` (`code`, `message`).
+- `agent/lib/infrastructure/tts/cloud_tts_bindings.dart`,
+  `cloud_tts_engine.dart` and `read_aloud_source.dart` — the cloud voice
+  binding, its engine, and the stored voice choice; see [Cloud voice:
+  Gemini](#cloud-voice-gemini-task-1374).
+- `agent/lib/infrastructure/tts/tts_egyptian_config.dart` — the timing and
+  boundary constants: idle timeout 2 minutes, ready timeout 60 seconds,
+  shutdown timeout 3 seconds, progress timeout 15 seconds, daemon exit-close
+  bound 500 ms, stdout line byte limit 16 KiB (`egyptianTtsMaxLineBytes`), and
+  largest PCM chunk 4096 bytes (`egyptianTtsMaxChunkBytes`). The helper folder
+  comes from the existing configuration owner:
+  `ModelAwareRuntimePolicy.ttsEgyptianHelperDir` (`tts.egyptian_helper_dir` in
+  `<sanadHome>/config.yaml`; a wrong-shaped `tts` block fails the strict loader
+  at startup). When the key is absent the helper folder is the folder the voice
+  package for this device installs into,
+  `<sanadHome>/models/tts/eghelper/<version>/<target>/`; a typed key wins.
+- `agent/lib/infrastructure/tts/tts_voice_catalog.dart` — the pinned package
+  catalog: one `TtsVoicePackage` row per shipped target (`macos-arm64`,
+  `macos-x64`, `windows-x64`, `linux-x64`, `linux-arm64`; Windows arm64 has no
+  row because the Agent ships no build for it) carrying the package version,
+  address, SHA-256, packed and unpacked size, and the members that must keep
+  the executable bit. Address and digest are empty until the package is hosted:
+  that is the `not_hosted` state, and `currentTtsVoicePackage()` answers null on
+  a target with no row (`unsupported_platform`).
+- `agent/lib/infrastructure/tts/tts_voice_store.dart` — `TtsVoiceStore` installs
+  and deletes the package under `<sanadHome>/models/tts/eghelper/`: the archive
+  downloads to `.partial/eghelper-<version>-<target>.tar.gz` through the shared
+  resumable transfer (`agent/lib/infrastructure/stt/artifact_transfer.dart`,
+  the same one dictation uses: `Range` resume, bounded retries, digest while
+  writing), and a cancel keeps the partial so a later install resumes it. A
+  cancel is honoured after the last chunk and again after unpacking, before the
+  swap: the checked archive stays and the retry reuses it without downloading
+  again. The digest is compared with the pinned SHA-256 before anything is
+  unpacked; a mismatch deletes the partial and extracts nothing
+  (`checksum_mismatch`). The free-space guard charges the archive plus the
+  unpacked size and the shared 256 MB margin before the first byte
+  (`storage_full`), and a starting address must be https on the pinned
+  GitHub release path for the `SanadAgent` repository named in the catalog URL,
+  or loopback with the injected test transport
+  (`download_failed`). Redirects are followed by the store, never
+  automatically: at most five hops, every one https, only the pinned repository
+  path on github.com and `*.githubusercontent.com` (a loopback fixture only to
+  loopback), so a redirect cannot move the request to another host or downgrade
+  it; dictation keeps its automatic redirects. The archive is unpacked into a
+  private `.staging/<target>` folder and the result is then checked: only files
+  and folders, a link must stay inside the folder (the macOS build carries one
+  internal link), the unpacked total may not exceed the declared unpacked size
+  plus 5 %, and every declared executable must exist (and keep its +x bit on
+  POSIX). A failure removes the staging folder (`extract_failed`); no listing
+  pass or tar parser of its own runs, because the digest already pins the
+  content. One change runs at a time per store: a second install of the same
+  target joins the running one, any other install or a delete is refused with
+  `busy`. The partial, the staging folder and the rollback folder are per
+  target, and an install first restores a `.rollback/<target>` left without a
+  current folder. Activation quiesces the running helper through
+  `EgyptianTtsWorker.withPackageStopped`: in-flight requests and new reads during
+  the swap fail with `stopped`. After the swap the same worker starts the new
+  helper on the next sentence. A helper from an explicitly configured folder is
+  not stopped by package changes. The previous folder is parked in
+  `.rollback/<target>`, the staged folder moves in, the old one is restored on
+  failure, and the archive is deleted after the swap; `delete` quiesces the
+  helper the same way and removes the installed folder (refusing a package a
+  sentence is sounding from belongs to the owner that knows the session). No
+  helper is started and nothing is unpacked before the digest matches.
+- `agent/lib/infrastructure/tts/egyptian_tts_protocol.dart` — the wire owner:
+  `TtsLineBuffer` caps every stdout line's bytes before UTF-8/JSON decoding and
+  `decodeTtsFrame` validates frame field types, returning typed frames or
+  throwing `TtsProtocolException`.
+- `agent/lib/infrastructure/tts/egyptian_helper_session.dart` — one child
+  process from spawn to reap: stdout reading, the `ready` handshake and its
+  timeout, `write`, and the single teardown path (`stop`) that reports the
+  failure once, sends `quit` when asked, waits for exit, kills on timeout,
+  closes the pipes and clears the owner's reference. Duplicate stops share one
+  future. An unexpected exit, a closed stdout without exit, a protocol
+  violation and an explicit stop all go through that same path.
+- `agent/lib/infrastructure/tts/egyptian_tts_worker.dart` — `EgyptianTtsWorker`:
+  owns requests, cancellation, the progress watchdog, idle stop and the crash
+  ceiling. Its lifecycle states are `TtsWorkerState.stopped`, `starting`,
+  `ready` and `stopping`. Every request waits on the shared ready future; a
+  request cancelled before it was sent (cold start or queued) is dropped
+  locally and never written to the helper. Cancelling a sent id records it in
+  a cancelling set so late `sound`/`done`/`error` frames of the old id are
+  ignored until its `done`, which makes immediate id reuse safe. The helper
+  restarts once after a crash (`helper_crashed` on the request that crashed),
+  and a second crash without a successful `done` stops restarting. A missing
+  helper folder is the `not_installed` state (`isInstalled == false`; `speak`
+  errors with that code), never a construction failure. The helper receives
+  only a minimal environment (`PATH`, `LANG`; `SYSTEMROOT` and `PATH` on
+  Windows), never Agent secrets.
+- The daemon resolves one `EgyptianTtsWorker` through DI (lazy), with its
+  config built from `getIt<Config>().modelAwarePolicy.ttsEgyptianHelperDir`.
+  The daemon's exit paths (`TerminationCleanup` and
+  `DaemonRestartCoordinator.beforeDaemonExit`) call
+  `EgyptianTtsWorker.closeStarted()`: it closes only workers that were actually
+  built, never constructs one or reads configuration, never throws, and each
+  close is bounded by `egyptianTtsExitCloseTimeout` (500 ms). The executable is
+  `<helperFolder>/eghelper` (`eghelper.exe` on Windows).
+- `agent/lib/interfaces/runtime/read_aloud_session_owner.dart` —
+  `ReadAloudSessionOwner`: the one queue of all Clients in front of the engine.
+  It speaks one sentence at a time, cuts the sound into events, sends the single
+  end, and maps engine codes to the three wire codes.
+- `agent/lib/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart`
+  — `ReadAloudCommandHandler`: reads the two commands and answers their sender.
+  `agent/lib/core/di_read_aloud.dart` wires the handler to the session owner.
+
+### Gateway wire
+
+The commands, events and limits a Client sees are in
+[Communication Protocols](communication_protocols.md) §B.7. The hosted path is
+not released: the Gateway drops `read_aloud`, so hosted Clients do not show the
+button or send these commands. The “read aloud from the phone” card must:
+
+- Preserve the `read_aloud` capability through Gateway registration and forwarding.
+- Preserve hosted `speak`/`cancel` arrival order.
+- Cancel only the originating Client’s work when its hosted connection disconnects.
+
+On the released local path:
+
+- **Pieces.** The helper sends 4096-byte chunks. Chunks that arrive together
+  travel in one event of at most `kReadAloudMaxPcmBytes` (48 KiB of PCM, which is
+  64 KiB of base64). Sound never waits longer than one event-loop turn for other
+  chunks.
+- **Who asked.** A local Client is identified by its socket. Only that socket
+  receives the audio and can cancel the request.
+- **Who left.** A closed local socket cancels its own requests. No terminal
+  event is sent to the closed socket.
+- **Codes.** Engine `not_installed` stays `not_installed`;
+  `nothing_to_pronounce` and `unsupported_language` become
+  `unsupported_language`; the cloud voice's `missing_key` and `limit` keep
+  their own codes; every other failure, a text that is empty or longer than
+  `kReadAloudMaxTextLength`, and an unknown voice become `failed`.
+
+### Helper protocol (version 1)
+
+One UTF-8 JSON object per line; stdin carries commands, stdout carries answers.
+Voice ids are `male` = 0 and `female` = 1; sample rate is 24000.
+
+- helper → `{"type":"ready","protocol":1,"sample_rate":24000,"voices":{"male":0,"female":1},"chunk_samples":2048,"max_phonemes":512}`
+- → `{"cmd":"speak","id":"...","text":"...","voice":0|1,"speed":1.0}`
+  - ← `{"type":"sound","id":"...","seq":0,"pcm":"<base64>"}` — 16-bit PCM, at most 2048 samples per line (4096 bytes)
+  - ← `{"type":"done","id":"...","cancelled":false,"audio_s":3.648}`
+  - ← `{"type":"error","id":"...","code":"...","message":"..."}`
+- → `{"cmd":"cancel","id":"..."}` — the helper registers the request with its
+  cancel event as soon as the line is read, answers at once with
+  `{"type":"cancelled","id":"..."}`, checks the cancel event before the front
+  end and before every `sound` line, and ends a cancelled speak with `done` and
+  `"cancelled":true` (a queued request never reaches the front end).
+- → `{"cmd":"quit"}` — exits 0 with no answer. Closing stdin stops all work at
+  once; the helper also arms a 1 s hard-exit grace so a native call cannot keep
+  it alive.
+
+Worker limits: a stdout line larger than 16 KiB (terminated or not) is a
+`protocol_error` before decoding; non-object JSON and wrong field types in any
+frame are a `protocol_error`; a non-JSON line is ignored so a library warning
+cannot break a sentence. While a sent sentence runs, each valid frame resets
+the 15 s progress watchdog; no frame for 15 s tears the helper down with
+`helper_stalled`. A child whose stdout closes while the process still lives is
+treated as a crash and killed/reaped. The worker adds `not_installed`,
+`helper_failed`, `helper_crashed`, `ready_timeout`, `protocol_error`,
+`helper_stalled`, `bad_request`, `stopped` and `closed` to the stable helper codes
+(`bad_message`, `unknown_command`, `unsupported_voice`, `invalid_speed`,
+`empty_text`, `nothing_to_pronounce`, `too_long`, `synthesis_failed`,
+`lexicon_missing`, `model_missing`).
+
+The model takes at most 512 phonemes per utterance (32 s of audio); the helper
+splits longer text itself, sentence by sentence and then at clause borders
+(commas and the like, otherwise between words). The helper writes nothing to
+disk and opens no network; ONNX Runtime telemetry is disabled before the runtime
+loads (`ORT_DISABLE_TELEMETRY=1`, plus `onnxruntime.disable_telemetry_events()`
+before the first inference session), so a sandboxed helper with network and
+file writes denied leaves stderr empty and reports no telemetry line.
+The prebuilt lexicon cache (`tags-9-9e33178ba7db0eee.tsv.gz`) is required: when
+it is missing the helper answers `lexicon_missing` and never attempts to build
+it.
+
+### Licence border
+
+The helper as a whole is GPL-3.0-only, a modified work assembled from the
+components listed in `tools/tts_egyptian/NOTICE` (the tiny-voca Egyptian model
+and `arz_frontend` by oddadmix, Apache-2.0; `dizione` by n4ze3m, Apache-2.0;
+the oddadmix espeak-ng fork with the Cairene `arz` voice and `tools-arz`,
+GPL-3.0; ONNX Runtime, MIT; NumPy, BSD-3-Clause; Python; PyInstaller). The
+Sanad Agent stays MIT and only exchanges text and PCM over a pipe with the
+helper; no upstream code is copied into the MIT part of the repository. The
+helper's source and build recipe are this `tools/tts_egyptian/` folder, which
+serves as the GPL Corresponding Source together with the upstream sources it
+names.
+
+## Cloud voice: Gemini (task 1374)
+
+The official pages were read on **2027-01-01**:
+<https://ai.google.dev/gemini-api/docs/speech-generation>,
+<https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-lite-tts> and
+<https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-tts>. Speech
+generation needs API version `v1beta`: `POST /v1beta/interactions` with
+`stream: true` returns headerless raw `audio/l16` — 24 kHz mono 16-bit
+little-endian PCM — in `step.delta` events whose `delta` is `type: "audio"`
+with base64 `data`, the same PCM format the Egyptian voice uses. Both
+`gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts` list Egyptian Arabic in
+the language table and accept 8,192 input tokens. The default model is
+`gemini-3.8-flash-lite-tts` and the default voice `Kore`; both 3.8 models and
+the 30 prebuilt voices are offered.
+
+### Binding
+
+`agent/lib/infrastructure/tts/cloud_tts_bindings.dart` holds one small binding
+per provider. A binding describes one provider only: its pinned HTTPS origin,
+one POST request for one sentence (relative path, query, every header with the
+credential included, JSON body) and a decoder that turns the answer bytes into
+24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
+models and the voices it offers (id, name, languages, and gender only when the
+official page states it — the Gemini prebuilt voice table states none), and the
+largest text one request carries (2000, the read-aloud sentence bound). The
+user chooses provider, then model, then voice, like chat; the stored choice
+names all three. Bindings are looked up by provider template and checked with
+`offers(model, voice)`. A further provider is one more binding, never a new
+engine; no resampler, no mp3 decoder, no WAV container parser exists here.
+
+The Gemini binding posts JSON to `https://generativelanguage.googleapis.com`
+`/v1beta/interactions` with `x-goog-api-key` and `stream: true`, and decodes
+the SSE stream: a `step.delta` whose `delta` is `type: "audio"` carries base64
+`data` and `mime_type: "audio/l16"`; `interaction.completed` (status
+`completed`) in a fully framed SSE event is the provider's own end; `error`
+refuses the sentence. HTTP EOF does not complete an unterminated SSE event. The
+shape is grounded in the Interactions API schema
+(<https://ai.google.dev/api/interactions>, read 2027-01-01) and the offline
+fixture `agent/test/tts/fixtures/gemini_sse_stream.txt`; no live request was
+made. Bytes of any other `mime_type` (for example `audio/wav`) are refused,
+never read as raw PCM.
+
+### Engine and key
+
+`agent/lib/infrastructure/tts/cloud_tts_engine.dart` (`CloudTtsEngine`) is the
+single owner of the POST, cancel, redirect, answer size and answer time limits,
+and works for any binding: it resolves the request on the binding's pinned
+HTTPS origin (a path or query cannot leave it), reads the connection and key
+from `CloudProviderDirectory`/`ProviderRuntimeCloudDirectory` (key by instance
+UUID, at speak time), sends the key only in the binding's headers (never in a
+URL, log or error), and refuses redirects through the shared
+`denyCloudRedirects` helper of `cloud_batch_transport.dart`. An answer is
+successful only with valid non-empty even-length sound **and** the provider's
+own end: an empty answer, metadata only, a cut stream, an unreadable event or a
+refused format is `failed`, and no sentence is ever posted twice. The answer
+has a size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
+(`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
+sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
+the typed `limit`; a missing connection or key is `missing_key`. `cancel(id)`
+closes the HTTP request and the output stream at once, and late sound is
+dropped; the session owner still speaks one sentence at a time, so no batching
+is added. Dart's opt-in non-product HTTP profiler captures request headers and
+body, so it stays off for credentialed voice requests.
+
+### Stored choice and capability
+
+`agent/lib/infrastructure/tts/read_aloud_source.dart` stores the choice at
+`<sanadHome>/models/tts/read-aloud-source.json`: absent means the local
+Egyptian voice, `local` is the same, and `cloud` names a provider connection,
+a bound model and a voice id (`Kore`, `Puck`, …). An unreadable file is its own
+error state. Nothing switches the voice on its own: a missing or failed local
+helper never becomes a cloud voice, and a cloud failure never becomes the local
+voice. The `read_aloud` capability is true when the chosen voice can work: the
+local helper is installed, or the chosen connection exists with a key and a
+binding offering the model and voice. Unknown stored voices fail before a
+request is sent. The writer exists, but no command reaches it yet: choosing
+and saving the voice belongs to card 860.

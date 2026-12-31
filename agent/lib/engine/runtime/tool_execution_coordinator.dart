@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:logging/logging.dart';
+import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/view_image_media_metadata.dart';
+import '../../core/provider_runtime/image_generation/image_generation_binding.dart';
 import '../../capabilities/hooks/tool_hooks.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../capabilities/tools/background_call_arguments.dart';
@@ -22,6 +24,29 @@ import 'tool_rejection.dart';
 import 'tool_start_freeze.dart';
 
 export 'tool_execution_callbacks.dart';
+
+/// Drops only paid calls repeated with the same id and arguments.
+List<ToolCall>? withoutRepeatedPaidCalls(List<ToolCall>? calls) {
+  final paidArgumentsById = <String, List<Map<String, dynamic>>>{};
+  return calls?.where((call) {
+    if (call.name != 'generate_image') return true;
+    final previous = paidArgumentsById.putIfAbsent(call.id, () => []);
+    if (previous.any(
+      (arguments) => ContinuationCheckpointCoordinator.jsonLikeEquals(
+        arguments,
+        call.arguments,
+      ),
+    )) {
+      return false;
+    }
+    previous.add(call.arguments);
+    return true;
+  }).toList();
+}
+
+/// [message] with [withoutRepeatedPaidCalls] applied.
+Message withExactPaidRepeatsRemoved(Message message) =>
+    message.copyWith(toolCalls: withoutRepeatedPaidCalls(message.toolCalls));
 
 /// Executes tool-call batches (sequential or parallel), persists per-tool
 /// completion checkpoints, and replays completed/interrupted tools safely on
@@ -121,7 +146,7 @@ class ToolExecutionCoordinator {
     toolStartFreeze?.batchStarted();
     try {
       await _executeToolCallsBatch(
-        toolCalls,
+        withoutRepeatedPaidCalls(toolCalls)!,
         parallel: parallel,
         callbacks: callbacks,
         ctx: ctx,
@@ -165,6 +190,10 @@ class ToolExecutionCoordinator {
     final typedResults = <String, ToolExecutionResult>{};
     final toolCallsToRun = <ToolCall>[];
     final interruptedTools = <String, String>{};
+    final repeatedPaidCallIds = <String>{};
+    final paidHistory = callbacks is PaidToolHistory
+        ? callbacks as PaidToolHistory
+        : null;
     final toolReplaySafety = _runner.moveGate.restartReplaySafety(toolCalls);
 
     checkpointCoordinator.saveCheckpoint(
@@ -207,6 +236,17 @@ class ToolExecutionCoordinator {
               .toList(),
         );
       }
+      // A paid call answered earlier in this user turn keeps that answer, also
+      // when a later provider request (or fallback provider) repeats it.
+      final paid = toolCall.name == 'generate_image'
+          ? paidHistory?.paidResultInTurn(toolCall, ctx.currentTurnStartIndex)
+          : null;
+      if (paid != null) {
+        typedResults[toolCall.id] = paid;
+        finalResults[toolCall.id] = paid.displayText;
+        repeatedPaidCallIds.add(toolCall.id);
+        continue;
+      }
       final freshMeta = _currentContinuationMetadata();
       // Reuse a completed result only under its causal model step. When no
       // causal step is supplied (runner invoked outside the model loop) or the
@@ -237,8 +277,9 @@ class ToolExecutionCoordinator {
         );
       } else if (currentlyExecuting.contains(toolCall.id) &&
           toolReplaySafety[toolCall.id] != true) {
-        final errMsg =
-            'Error: Tool execution was interrupted by a daemon crash/restart. Non-idempotent tool cannot be safely re-run.';
+        final errMsg = toolCall.name == 'generate_image'
+            ? imageGenerationUnknownOutcomeMessage
+            : 'Error: Tool execution was interrupted by a daemon crash/restart. Non-idempotent tool cannot be safely re-run.';
         finalResults[toolCall.id] = errMsg;
         interruptedTools[toolCall.id] = errMsg;
         typedResults[toolCall.id] = ToolExecutionResult.text(
@@ -365,7 +406,11 @@ class ToolExecutionCoordinator {
     for (final toolCall in toolCalls) {
       if (!_runner.canPublish(cancellationScope)) return;
       final result = typedResults[toolCall.id]!;
-      final alreadyAdded = callbacks.isToolMessagePresent(toolCall.id);
+      // A repeat reuses an id history already holds: its latest call is what
+      // still needs the answer.
+      final alreadyAdded = repeatedPaidCallIds.contains(toolCall.id)
+          ? paidHistory!.isLatestCallAnswered(toolCall.id)
+          : callbacks.isToolMessagePresent(toolCall.id);
       if (!alreadyAdded) {
         final timing = toolTiming[toolCall.id];
         await appendToolResultMessage(

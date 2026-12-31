@@ -1,8 +1,10 @@
+import 'image_generation/image_generation_provider.dart';
 import 'local_provider_routes.dart';
 import 'provider_abilities.dart';
 import 'provider_ability_service.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
+import 'serper_search_key.dart';
 import '../config.dart';
 
 /// Plan 746b G1: the one read projection behind the Models and Providers page.
@@ -21,13 +23,17 @@ class ProviderPageProjection {
     Map<String, List<ProviderAbilityState>>? abilityStates,
     Map<String, ({String? accountLabel, String? accountName})>
     accountIdentities = const {},
+    SerperSearchKey? serperKey,
+    ImageGenerationProviderSelection? imageGeneration,
   }) : _repository = repository,
        _abilities = abilities,
        _config = config,
        _dictation = dictationSnapshot,
        _instances = instances,
        _abilityStates = abilityStates,
-       _accountIdentities = accountIdentities;
+       _accountIdentities = accountIdentities,
+       _serperKey = serperKey,
+       _imageGeneration = imageGeneration;
 
   final ProviderInstanceRepository _repository;
   final ProviderAbilityService _abilities;
@@ -41,6 +47,17 @@ class ProviderPageProjection {
   /// the credential store itself.
   final Map<String, ({String? accountLabel, String? accountName})>
   _accountIdentities;
+
+  /// Plan 746d: which Serper key search uses; without it only the `.env` key
+  /// and the process override are known.
+  final SerperSearchKey? _serperKey;
+
+  /// Which connection serves image generation; absent leaves the row as the
+  /// pre-selection not-ready placeholders.
+  final ImageGenerationProviderSelection? _imageGeneration;
+  late final _serper = _serperKey?.resolve();
+  bool get _hasSerperKey =>
+      (_serper?.key ?? _config?.serperApiKey ?? '').isNotEmpty;
 
   static const Map<String, String> _searchProviderNames = {
     'ddg': 'DuckDuckGo',
@@ -82,11 +99,7 @@ class ProviderPageProjection {
         'executable': false,
       },
       _searchTask(),
-      {
-        'ability': ProviderAbility.imageGeneration.wireName,
-        'state': 'not_ready',
-        'executable': false,
-      },
+      _imageGenerationTask(),
       const {'ability': 'realtime', 'state': 'not_ready', 'executable': false},
       ..._decisionsTask(instances, statesById),
     ];
@@ -105,9 +118,9 @@ class ProviderPageProjection {
       'search': {
         'provider': searchProvider,
         'provider_name': hasSearchProvider
-            ? _searchProviderNames[searchProvider]
+            ? _searchProviderName(searchProvider)
             : null,
-        'has_key': _config?.serperApiKey.isNotEmpty ?? false,
+        'has_key': _hasSerperKey,
       },
     };
   }
@@ -207,6 +220,11 @@ class ProviderPageProjection {
     'reason': reason,
   };
 
+  /// A Serper connection is named only while it supplies the key.
+  String? _searchProviderName(String? provider) =>
+      (provider == 'serper' ? _serper?.connection?.displayName : null) ??
+      _searchProviderNames[provider];
+
   Map<String, dynamic> _searchTask() {
     final provider = _searchProvider();
     if (!_searchProviderNames.containsKey(provider)) {
@@ -221,10 +239,65 @@ class ProviderPageProjection {
       'state': 'chosen',
       'executable': true,
       'provider_kind': 'search',
-      'provider_name': _searchProviderNames[provider],
+      'provider_name': _searchProviderName(provider),
       'search_provider': provider,
-      'has_key': _config?.serperApiKey.isNotEmpty ?? false,
+      'has_key': _hasSerperKey,
       'place': ProviderPlace.cloud.wireName,
+    };
+  }
+
+  Map<String, dynamic> _imageGenerationTask() {
+    final selection = _imageGeneration;
+    if (selection == null || _config?.imageGenerationTrial != true) {
+      return {
+        'ability': ProviderAbility.imageGeneration.wireName,
+        'state': 'not_ready',
+        'executable': false,
+      };
+    }
+    final choice = selection.resolve();
+    final candidates = [
+      for (final candidate in selection.candidates())
+        {
+          'provider_instance_id': candidate.instance.id,
+          'provider_name': candidate.instance.displayName,
+          'template_id': candidate.instance.templateId,
+          'place': placeOf(candidate.instance),
+          'model': candidate.model,
+          'ready': candidate.ready,
+          if (candidate.reason != null) 'reason': candidate.reason,
+          'selected': candidate.selected,
+        },
+    ];
+    if (choice != null && choice.ready) {
+      return {
+        'ability': ProviderAbility.imageGeneration.wireName,
+        'state': 'chosen',
+        'executable': true,
+        'provider_instance_id': choice.instance.id,
+        'provider_name': choice.instance.displayName,
+        'place': placeOf(choice.instance),
+        'model': choice.model,
+        'candidates': candidates,
+      };
+    }
+    if (choice != null || selection.hasStoredChoice) {
+      return {
+        'ability': ProviderAbility.imageGeneration.wireName,
+        'state': 'not_ready',
+        'executable': true,
+        if (choice != null) 'provider_instance_id': choice.instance.id,
+        if (choice != null) 'provider_name': choice.instance.displayName,
+        'place': ProviderPlace.cloud.wireName,
+        if (choice != null) 'reason': choice.reason,
+        'candidates': candidates,
+      };
+    }
+    return {
+      'ability': ProviderAbility.imageGeneration.wireName,
+      'state': 'not_chosen',
+      'executable': true,
+      'candidates': candidates,
     };
   }
 

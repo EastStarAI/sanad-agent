@@ -342,9 +342,11 @@ Map<String, dynamic> pageJson({
   bool decisionsUsed = false,
   bool decisionsNotReady = false,
   String searchProvider = 'ddg',
+  String searchProviderName = 'Serper',
   bool searchHasKey = false,
   bool searchUnknown = false,
   String? unknownPlaceProvider,
+  Map<String, dynamic>? imageTask,
 }) => {
   'chat_off': chatOff,
   'tasks': [
@@ -406,16 +408,17 @@ Map<String, dynamic> pageJson({
         'state': 'chosen',
         'executable': true,
         'provider_kind': 'search',
-        'provider_name': searchProvider == 'serper' ? 'Serper' : 'DuckDuckGo',
+        'provider_name': searchProvider == 'serper' ? searchProviderName : 'DuckDuckGo',
         'search_provider': searchProvider,
         'has_key': searchHasKey,
         'place': 'cloud',
       },
-    const {
-      'ability': 'image_generation',
-      'state': 'not_ready',
-      'executable': false,
-    },
+    imageTask ??
+        const {
+          'ability': 'image_generation',
+          'state': 'not_ready',
+          'executable': false,
+        },
     const {
       'ability': 'realtime',
       'state': 'not_ready',

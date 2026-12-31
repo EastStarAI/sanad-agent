@@ -10,10 +10,12 @@
 // `provider_command_handler_projection_test.dart`.
 
 import 'package:get_it/get_it.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
+import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/provider_instance_update_command.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
@@ -1068,5 +1070,202 @@ void main() {
         expect(h.runtime.invalidations, 1);
       },
     );
+  });
+
+  group('Plan 746d Serper connection', () {
+    const oldKey = 'word-like-old-key';
+    const connectionKey = 'word-like-connection-key';
+
+    Future<String> addSerper() async {
+      final created = h.payloadOf(
+        await h.instanceCreate({
+          'request_id': 'serper-create',
+          'template_id': serperSearchTemplateId,
+          'display_name': 'My Search',
+          'auth_method': ProviderAuthMethod.apiKey,
+        }),
+      );
+      final id = (created['instance'] as Map)['id'] as String;
+      await h.credentialUpdate({
+        'request_id': 'serper-key',
+        'provider_instance_id': id,
+        'action': CredentialAction.replace,
+        'api_key': connectionKey,
+      });
+      return id;
+    }
+
+    Future<Map> pageSearch() async {
+      final payload = h.payloadOf(
+        await h.instancesList(
+          body: {'request_id': 'page', 'include_page': true},
+        ),
+      );
+      expect(payload.toString(), isNot(contains('word-like')));
+      return (payload['page'] as Map)['search'] as Map;
+    }
+
+    String effectiveKey() =>
+        SerperSearchKey(h.config, h.repo, h.credentials).resolve().key;
+
+    test('the page names the connection only while it supplies the key', () async {
+      await h.env.upsert({
+        'WEB_SEARCH_PROVIDER': 'serper',
+        'SERPER_API_KEY': oldKey,
+      });
+      h.config.reload();
+      expect(await pageSearch(), containsPair('provider_name', 'Serper'));
+
+      final id = await addSerper();
+      expect(await pageSearch(), containsPair('provider_name', 'My Search'));
+      expect(effectiveKey(), connectionKey);
+
+      await h.instanceRemove({
+        'request_id': 'serper-remove',
+        'provider_instance_id': id,
+      });
+      final search = await pageSearch();
+      expect(search['provider_name'], 'Serper');
+      expect(search['has_key'], isTrue);
+      expect(effectiveKey(), oldKey);
+      expect(h.secrets.read(id), isNull);
+      expect(h.env.get('SERPER_API_KEY'), oldKey);
+    });
+
+    test('an old key alone is no configured model provider', () async {
+      Future<Object?> groups() async =>
+          h.payloadOf(await h.configuredOptions())['groups'];
+      final before = await groups();
+      await h.env.upsert({'SERPER_API_KEY': oldKey});
+
+      expect(await groups(), before);
+    });
+
+    test('a failed edit restores the connection key', () async {
+      await h.env.upsert({'SERPER_API_KEY': oldKey});
+      h.config.reload();
+      final id = await addSerper();
+      final before = h.repo.findById(id)!;
+      final command = ProviderInstanceUpdateCommand(
+        instanceService: _FailingMetadataService(h.repo),
+        credentialService: h.credentials,
+        bridge: SanadProtocolBridge(),
+        projectInstance: (instance, {withCredential = false}) => {},
+        invalidateRuntimeCache: () {},
+      );
+
+      for (final edit in [
+        {'api_key': 'word-like-must-not-stick'},
+        {'credential_action': CredentialAction.remove},
+      ]) {
+        await expectLater(
+          command.buildEnvelope(
+            h.event(CanonicalEventTypes.providerInstanceUpdate, {
+              'provider_instance_id': id,
+              'display_name': 'Renamed',
+              'allow_auto_failover': false,
+              ...edit,
+            }),
+          ),
+          throwsA(isA<StateError>()),
+        );
+        expect(effectiveKey(), connectionKey);
+        final after = h.repo.findById(id)!;
+        expect(after.displayName, before.displayName);
+        expect(after.credentialRevision, before.credentialRevision);
+        expect(after.status, before.status);
+      }
+    });
+
+    test('blank and slash-ended addresses keep the fixed address', () async {
+      const address = 'https://google.serper.dev';
+      for (final baseUrl in ['', '$address/']) {
+        final created = h.payloadOf(
+          await h.instanceCreate({
+            'template_id': serperSearchTemplateId,
+            'display_name': 'My Search',
+            'auth_method': ProviderAuthMethod.apiKey,
+            'base_url': baseUrl,
+          }),
+        );
+        final instance = created['instance'] as Map;
+        final id = instance['id'] as String;
+        expect(instance['base_url'], address);
+        await h.credentialUpdate({
+          'provider_instance_id': id,
+          'action': CredentialAction.replace,
+          'api_key': connectionKey,
+        });
+        for (final (index, editUrl) in ['', '  ', '$address/'].indexed) {
+          final name = 'Renamed Search $index';
+          final updated = h.payloadOf(
+            await h.instanceUpdate({
+              'provider_instance_id': id,
+              'display_name': name,
+              'base_url': editUrl,
+            }),
+          );
+          expect(updated['instance'], containsPair('base_url', address));
+          expect(updated['instance'], containsPair('display_name', name));
+          expect(effectiveKey(), connectionKey);
+        }
+        await h.instanceRemove({'provider_instance_id': id});
+      }
+    });
+
+    // An older Agent treats the row as a chat connection and sends the key to
+    // the stored address, so no other address may ever be stored.
+    test('another address is refused before any key is written', () async {
+      const address = 'https://google.serper.dev';
+      final created = h.payloadOf(
+        await h.instanceCreate({
+          'request_id': 'serper-elsewhere',
+          'template_id': serperSearchTemplateId,
+          'display_name': 'Elsewhere',
+          'auth_method': ProviderAuthMethod.apiKey,
+          'base_url': 'https://evil.example',
+        }),
+      );
+      expect(created['error_code'], 'invalid_base_url');
+      expect(h.instances.findByTemplate(serperSearchTemplateId), isEmpty);
+
+      final id = await addSerper();
+      final before = h.repo.findById(id)!;
+      expect(before.baseUrl, address);
+      await expectLater(
+        h.instanceUpdate({
+          'request_id': 'serper-move',
+          'provider_instance_id': id,
+          'base_url': 'https://evil.example',
+          'api_key': 'word-like-must-not-stick',
+        }),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_base_url',
+          ),
+        ),
+      );
+      final after = h.repo.findById(id)!;
+      expect(after.baseUrl, address);
+      expect(after.credentialRevision, before.credentialRevision);
+      expect(effectiveKey(), connectionKey);
+    });
+
+    test('a second Serper connection is refused', () async {
+      await addSerper();
+      final second = h.payloadOf(
+        await h.instanceCreate({
+          'request_id': 'second',
+          'template_id': serperSearchTemplateId,
+          'display_name': 'Serper 2',
+          'auth_method': ProviderAuthMethod.apiKey,
+        }),
+      );
+
+      expect(second['error'], contains('Only one Serper connection'));
+      expect(h.instances.findByTemplate(serperSearchTemplateId), hasLength(1));
+    });
   });
 }

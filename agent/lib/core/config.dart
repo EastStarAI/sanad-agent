@@ -141,7 +141,8 @@ class Config {
         return specKey;
       }
     }
-    return _readString('LLM_API_KEY');
+    // Instance-only templates (Zen) never borrow the generic key.
+    return profile.genericEnvFallback ? _readString('LLM_API_KEY') : '';
   }
 
   /// Resolves the base URL for a specific [profile], falling back to the
@@ -155,9 +156,12 @@ class Config {
         return specBaseUrl;
       }
     }
-    final envBaseUrl = _readString('LLM_BASE_URL');
-    if (envBaseUrl.trim().isNotEmpty) {
-      return envBaseUrl;
+    // Instance-only templates (Zen) never borrow the generic base.
+    if (profile.genericEnvFallback) {
+      final envBaseUrl = _readString('LLM_BASE_URL');
+      if (envBaseUrl.trim().isNotEmpty) {
+        return envBaseUrl;
+      }
     }
     if (profile.defaultBaseUrl != null) {
       return profile.defaultBaseUrl!;
@@ -188,6 +192,7 @@ class Config {
         return specKey;
       }
     }
+    if (profile != null && !profile.genericEnvFallback) return '';
     return _readString('LLM_API_KEY');
   }
 
@@ -201,9 +206,11 @@ class Config {
         return specBaseUrl;
       }
     }
-    final envBaseUrl = _readString('LLM_BASE_URL');
-    if (envBaseUrl.trim().isNotEmpty) {
-      return envBaseUrl;
+    if (profile == null || profile.genericEnvFallback) {
+      final envBaseUrl = _readString('LLM_BASE_URL');
+      if (envBaseUrl.trim().isNotEmpty) {
+        return envBaseUrl;
+      }
     }
     if (profile != null && profile.defaultBaseUrl != null) {
       return profile.defaultBaseUrl!;
@@ -221,9 +228,11 @@ class Config {
         return specModel;
       }
     }
-    final genericModel = _readString('LLM_MODEL');
-    if (genericModel.trim().isNotEmpty) {
-      return genericModel;
+    if (profile == null || profile.genericEnvFallback) {
+      final genericModel = _readString('LLM_MODEL');
+      if (genericModel.trim().isNotEmpty) {
+        return genericModel;
+      }
     }
     if (profile != null && profile.fallbackModels.isNotEmpty) {
       return profile.fallbackModels.first;
@@ -348,6 +357,22 @@ class Config {
   bool get computerUse {
     _ensureFreshEnv();
     return _readBool('COMPUTER_USE', defaultValue: false);
+  }
+
+  /// Trial switch for the Agent-only Codex image connection and `generate_image`
+  /// tool. Off by default; the tool enters the per-turn catalog only when this
+  /// is true and a signed-in Codex instance exists.
+  bool get imageGenerationTrial {
+    _ensureFreshEnv();
+    return _readBool('IMAGE_GENERATION_TRIAL', defaultValue: false);
+  }
+
+  /// Stored choice of the connection that serves image generation; empty
+  /// leaves the signed-in ChatGPT connection first, then the OpenAI API-key
+  /// connection.
+  String get imageGenerationProvider {
+    _ensureFreshEnv();
+    return _readString('IMAGE_GENERATION_PROVIDER', defaultValue: '').trim();
   }
 
   /// Plan 30 §8.1: when true, the runtime may automatically switch a session
