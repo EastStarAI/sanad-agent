@@ -37,15 +37,10 @@ List<BaseTool> buildWorkspaceFileTools({
   List<String> admittedAttachmentPaths = const [],
 }) {
   final hasWorkspace = workspacePath != null && workspacePath.isNotEmpty;
-  if (!hasWorkspace && admittedAttachmentPaths.isEmpty) {
-    return const [];
-  }
-  // Without a workspace the handlers still need a resolution root; an
-  // absolute admitted path classifies identically under any root, and the
-  // exact-file authority below is what actually gates the read.
-  final handlerWorkspacePath = hasWorkspace
-      ? workspacePath
-      : p.dirname(admittedAttachmentPaths.first);
+  // Without a workspace the only authorized read is one exact admitted file,
+  // so its folder is the resolution root.
+  String rootFor(String? exactFile) =>
+      hasWorkspace ? workspacePath : p.dirname(exactFile!);
   final attachmentOnly = !hasWorkspace;
   return [
     if (hasWorkspace) ShellExecuteTool(
@@ -91,7 +86,7 @@ List<BaseTool> buildWorkspaceFileTools({
         );
         return FileReadHandler(pathResolver).execute(
           authorized.arguments,
-          handlerWorkspacePath,
+          rootFor(authorized.authorizedExternalRoot),
           authorizedExternalRoot: authorized.authorizedExternalRoot,
         );
       },
@@ -216,7 +211,7 @@ List<BaseTool> buildWorkspaceFileTools({
         );
         return SearchGlobHandler(pathResolver).execute(
           authorized.arguments,
-          handlerWorkspacePath,
+          rootFor(authorized.authorizedExternalRoot),
           authorizedExternalRoot: authorized.authorizedExternalRoot,
           exactFile: authorized.exactAttachment,
         );
@@ -264,7 +259,7 @@ List<BaseTool> buildWorkspaceFileTools({
         );
         return SearchGrepHandler(pathResolver).execute(
           authorized.arguments,
-          handlerWorkspacePath,
+          rootFor(authorized.authorizedExternalRoot),
           authorizedExternalRoot: authorized.authorizedExternalRoot,
         );
       },

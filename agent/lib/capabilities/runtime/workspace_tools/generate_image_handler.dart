@@ -27,7 +27,9 @@ class GenerateImageHandler {
     required LocalToolSpec toolSpec,
     ToolResultMediaStore? mediaStore,
     ImagePreparation? preparation,
-  }) : _binding = binding,
+    void Function(String path)? onPictureStored,
+  }) : _onPictureStored = onPictureStored,
+       _binding = binding,
        _permissionManager = permissionManager,
        _toolSpec = toolSpec,
        _mediaStore = mediaStore,
@@ -43,6 +45,9 @@ class GenerateImageHandler {
   final LocalToolSpec _toolSpec;
   final ToolResultMediaStore? _mediaStore;
   final ImagePreparation _preparation;
+
+  /// Adds the stored picture to the turn's read scope.
+  final void Function(String path)? _onPictureStored;
 
   Future<ToolExecutionResult> executeResult(
     Map<String, dynamic> arguments, {
@@ -206,8 +211,12 @@ class GenerateImageHandler {
       );
     }
 
-    _persist(success, permissionContext, image, width, height);
-    final summary = _summary(success, request, image, width, height);
+    final storedPath = _persist(permissionContext, image, width, height);
+    var summary = _summary(success, request, image, width, height);
+    if (storedPath != null) {
+      _onPictureStored?.call(storedPath);
+      summary = '$summary Saved file: ${Uri.file(storedPath)}';
+    }
     stopwatch.stop();
     _logger.info(
       'generate_image status=${success.statusCode} bytes=${success.bytes.length} '
@@ -228,8 +237,8 @@ class GenerateImageHandler {
     );
   }
 
-  void _persist(
-    ImageGenerationSuccess success,
+  /// Returns the stored file's path, or null when nothing was stored.
+  String? _persist(
     ToolContext context,
     PreparedImage image,
     int width,
@@ -243,24 +252,30 @@ class GenerateImageHandler {
         toolCallId.isEmpty ||
         context.sessionId.isEmpty ||
         bytes == null) {
-      return;
+      return null;
     }
     try {
-      store.persistVerifiedSync(
+      final mediaId = ViewImageMediaMetadata.mediaIdFor(
         sessionId: context.sessionId,
-        mediaId: ViewImageMediaMetadata.mediaIdFor(
-          sessionId: context.sessionId,
-          toolCallId: toolCallId,
-          blockIndex: imageBlockIndex,
-        ),
+        toolCallId: toolCallId,
+        blockIndex: imageBlockIndex,
+      );
+      final stored = store.persistVerifiedSync(
+        sessionId: context.sessionId,
+        mediaId: mediaId,
         bytes: bytes,
         mimeType: image.mimeType,
         width: width,
         height: height,
         blockIndex: imageBlockIndex,
+        generated: true,
       );
+      return stored == null
+          ? null
+          : store.filePath(context.sessionId, mediaId);
     } catch (_) {
       // Persistence is best-effort: a failed write keeps the inline block.
+      return null;
     }
   }
 

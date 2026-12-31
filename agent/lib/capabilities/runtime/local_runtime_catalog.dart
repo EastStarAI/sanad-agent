@@ -178,10 +178,13 @@ class LocalRuntimeCatalog {
         : getIt.isRegistered<AttachmentStore>()
         ? await getIt<AttachmentStore>().resolveAttachedPaths(request.sessionId)
         : const <String>[];
+    // Growable on purpose: the read tools share this list, and `generate_image`
+    // adds its stored picture so the grant holds in the same turn.
     final admittedAttachmentPaths = {
       ...persistedAttachmentPaths,
       ...pendingAttachmentPaths,
-    }.toList(growable: false);
+      ...?_toolResultMediaStore?.generatedPicturePaths(request.sessionId),
+    }.toList();
     trace?.stage(
       'discovery_attachments',
       watch: attachmentsWatch,
@@ -216,6 +219,15 @@ class LocalRuntimeCatalog {
       ),
     ];
 
+    final hasConfig = getIt.isRegistered<Config>();
+    final imageGenerationBinding =
+        hasConfig && getIt<Config>().imageGenerationTrial
+            ? _imageGenerationBindingResolver?.call()
+            : null;
+    // A picture generated in this turn needs the read tools to exist already.
+    final hasReadableFiles =
+        admittedAttachmentPaths.isNotEmpty || imageGenerationBinding != null;
+
     if (workspacePath != null && workspacePath.isNotEmpty) {
       tools.addAll(
         buildWorkspaceFileTools(
@@ -240,7 +252,7 @@ class LocalRuntimeCatalog {
         fields: {'included': discovery != null},
       );
       if (discovery != null) tools.add(discovery);
-    } else if (admittedAttachmentPaths.isNotEmpty) {
+    } else if (hasReadableFiles) {
       // No project folder: the read/search tools exist for this conversation's
       // admitted attachments only, so the guidance sentence sent with every
       // disclosed file is true. Writing tools stay absent.
@@ -257,7 +269,7 @@ class LocalRuntimeCatalog {
       );
     }
     if ((workspacePath != null && workspacePath.isNotEmpty) ||
-        admittedAttachmentPaths.isNotEmpty) {
+        hasReadableFiles) {
       tools.add(
         buildViewImageTool(
           pathResolver: _pathResolver,
@@ -277,17 +289,13 @@ class LocalRuntimeCatalog {
       );
     }
 
-    final hasConfig = getIt.isRegistered<Config>();
-    final imageGenerationBinding =
-        hasConfig && getIt<Config>().imageGenerationTrial
-            ? _imageGenerationBindingResolver?.call()
-            : null;
     if (imageGenerationBinding != null) {
       tools.add(
         buildGenerateImageTool(
           binding: imageGenerationBinding,
           permissionManager: _permissionManager,
           mediaStore: _toolResultMediaStore,
+          onPictureStored: admittedAttachmentPaths.add,
         ),
       );
     }

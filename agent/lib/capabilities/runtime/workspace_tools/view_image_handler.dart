@@ -202,11 +202,13 @@ class ViewImageHandler {
         inputPath: inputPath,
       );
     }
-    if (!p.isAbsolute(inputPath) || admittedAttachmentPaths.isEmpty) {
+    if (!p.isAbsolute(inputPath)) {
       throw const FormatException('Attachment-only paths must be absolute.');
     }
     return _pathResolver.classifyExistingPath(
-      workspaceRoot: p.dirname(admittedAttachmentPaths.first),
+      workspaceRoot: p.dirname(
+        admittedAttachmentPaths.firstOrNull ?? inputPath,
+      ),
       inputPath: inputPath,
     );
   }
