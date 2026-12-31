@@ -10,7 +10,9 @@ description: "Agent-only Codex and OpenAI API-key image bindings, the stored ima
 Card 823 card 1 adds one Agent-only image-generation binding and the
 `generate_image` tool behind an off-by-default trial switch. Task 1369 (card
 842) adds the OpenAI API-key binding, the stored image provider choice, the
-Agent page task row, and provider-scoped permission wording. This Agent part
+Agent page task row, and provider-scoped permission wording. Task 1386 (card
+843) adds a Gemini API-key binding and an xAI API-key binding as further
+candidates in the same stored choice. This Agent part
 does not add Client UI (the models-page change sheet and its strings are the
 Client remainder); the trial switch, image editing, a hosted relay, and a
 declared executable `image_generation` provider ability are unchanged.
@@ -31,7 +33,9 @@ only letters, digits, hyphens and underscores are accepted; empty clears it), an
 a signed-in `openai-codex` provider instance (OAuth record that is not
 `relogin_required` and still carries an access token) comes first, then an
 `openai` connection whose API key exists and whose effective base URL is the
-fixed OpenAI address. An expired or nearly expired ChatGPT default remains
+fixed OpenAI address. A stored choice of any of the four image templates
+(`openai-codex`, `openai`, `gemini`, `xai`) resolves to that connection; Gemini
+and xAI are never picked without a stored choice. An expired or nearly expired ChatGPT default remains
 selected but not ready; it does not switch to the paid API key. An unavailable
 stored choice likewise never switches providers. A not-ready selection or a
 disabled trial adds no image tool to the turn.
@@ -103,30 +107,128 @@ key is read at request time from the instance
 credential and only enters the `Authorization` header; it never appears in a
 failure message, log, or tool result. A missing key returns an authentication
 failure naming OpenAI. HTTP 401, 402, 403, and 429 map to fixed OpenAI-worded
-messages; other non-200 statuses report only the status code. The OpenAI
-binding and the Codex binding share one transport owner
+messages; other non-200 statuses report only the status code. Every real
+binding shares one transport owner
 (`image_generation_http.dart`, `HttpImageGenerationBinding`): blank and
 pre-cancel checks, one non-redirected POST with a fresh client, the durable
 `onRequestSent` marker before sending, bounded response body read, base64
 decode and image sniffing under the shared `ImagePolicy` 20 MiB limit, and the
 unknown-outcome wrapper for timeout, cancel-after-send, and transport failure.
+Each binding classifies its decoded reply (`readReply`), so a documented
+refusal, a provider-reported failure, and an answer without a picture stay
+distinct outcomes and raw provider text never enters an error.
 
-Both real bindings expose non-secret provider facts through
-`ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`
-or `openai:<instance id>`), `providerName` (the connection's display name),
-`providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the API-key binding).
+## Gemini API-key image binding
+
+`GeminiImageBinding` (`gemini_image_binding.dart`) sends the same one-image
+request through the Gemini Interactions API. The official image-generation,
+pricing, model, deprecation, and Interactions API reference pages were read on
+2027-01-01 (`ai.google.dev/gemini-api/docs/image-generation`,
+`/docs/pricing`, `/docs/models/gemini-3.1-flash-lite-image`,
+`/docs/deprecations`, `ai.google.dev/api/interactions-api`,
+`ai.google.dev/gemini-api/docs/interactions#data-storage-retention`).
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://generativelanguage.googleapis.com/v1beta/interactions` (the only address called) |
+| model | `gemini-3.1-flash-lite-image` (stable, released June 2026, no shutdown date; the pages name it the fastest and cheapest Gemini image model, $0.0336 per 1K image, $0.25 per 1M input tokens) |
+| body | `{model, store: false, input: [{type: "text", text: prompt}], response_format: {type: "image", aspect_ratio, image_size: "1K"}}` |
+| quality | not a Gemini wire field; nothing is sent for it and the reported quality stays unknown |
+| size | `square` → `1:1`, `portrait` → `2:3`, `landscape` → `3:2`, all at `1K` (the model supports 1K only; 2K and 4K are unsupported) |
+| response | inline base64 picture from the first `steps[]` `model_output` block of type `image` (`data`); inline delivery is the default, and a URI-only answer is no picture, never downloaded |
+| headers | `x-goog-api-key: <API key>`, `Content-Type: application/json`, `Accept: application/json`, `Api-Revision: 2026-05-20`, `User-Agent: SanadAgent/<version>` |
+| redirects, retries | never followed; one POST per call |
+
+The connection address is fixed: a connection whose effective base URL is not
+`https://generativelanguage.googleapis.com/v1beta/openai` (trailing slash
+ignored) is refused before the key is read or anything is sent. The API key is
+read at request time from the instance credential and only enters the
+`x-goog-api-key` header; the URL never carries it and it never appears in a
+failure message, log, or tool result. A missing key returns an authentication
+failure naming Gemini. HTTP 401, 402, 403, and 429 map to fixed Gemini-worded
+messages and other non-200 statuses report only the status code; raw provider
+text never enters an error.
+
+A Gemini answer is classified into three distinct outcomes:
+
+- **Subject refusal (`contentRefused`)** only with the documented evidence: the
+  interaction status is `completed`, it carries non-empty model text, and it
+  contains no picture block. The Interactions pages document no block-reason
+  field on the response, so nothing else is labelled a refusal.
+- **Provider fault (`providerFailed`)** when the interaction status is anything
+  other than `completed` (for example `failed`, `incomplete`, or `cancelled`):
+  Gemini reported the request as failed or incomplete. Provider text is not
+  copied into the error.
+- **No picture (`emptyData`)** for every other answer without inline data: a
+  completed interaction without text or image, or an image block that carries
+  only a `uri` address ("returned no picture, only an address"). An address is
+  never downloaded and no second request is sent.
+
+The request sets `store: false`. The Interactions API stores every Interaction
+object by default (55 days on the paid tier, 1 day on the free tier) and
+allows `store=false` for any interaction; this call is single-turn, never uses
+background execution or `previous_interaction_id`, so nothing needs to be
+retained. No preview or shutdown-marked model id is
+used (`gemini-2.5-flash-image` is deprecated with a 2027-03-15 shutdown date).
+
+## xAI API-key image binding
+
+`XaiImageBinding` (`xai_image_binding.dart`) sends the same one-image request
+through the xAI Images API. The official image-generation guide, pricing page,
+`grok-imagine-image` model page, and OpenAPI specification were read on
+2027-01-01 (`docs.x.ai/developers/model-capabilities/images/generation`,
+`docs.x.ai/developers/pricing`, `docs.x.ai/developers/models/grok-imagine-image`,
+`docs.grok.com/openapi.json`).
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://api.grok.com/v1/images/generations` (the only address called) |
+| model | `grok-imagine-image` ($0.02 per image; the cheapest standard model, no shutdown date) |
+| body | `{prompt, model, n: 1, aspect_ratio, response_format: "b64_json"}` |
+| quality | the guide documents `quality` for `grok-imagine-image-2.0` only, so nothing is sent for it and the reported quality stays unknown |
+| size | `square` → `1:1`, `portrait` → `2:3`, `landscape` → `3:2` (default 1k resolution; omitted) |
+| response | `data[0].b64_json` only; a URL-only answer is no picture, never downloaded |
+| headers | `Authorization: Bearer <API key>`, `Content-Type: application/json`, `Accept: application/json`, `User-Agent: SanadAgent/<version>` |
+| redirects, retries | never followed; one POST per call |
+
+The connection address is fixed to the official xAI addresses: the template
+default `https://api.grok.com/v1` or its legacy alias `https://api.x.ai/v1`;
+any other address is refused before the key is read or anything is sent, and
+the call still goes only to `api.grok.com`. The API key is read at request time
+from the instance credential and only enters the `Authorization` header; the
+URL never carries it and it never appears in a failure message, log, or tool
+result. A missing key returns an authentication failure naming xAI. HTTP 401,
+402, 403, and 429 map to fixed xAI-worded messages and other non-200 statuses
+report only the status code; raw provider text never enters an error.
+
+The synchronous xAI REST schema documents no refusal or moderation field
+(moderation appears only in the SDK response object, not in the REST answer),
+so xAI never produces a refusal outcome: every answer without inline data,
+including an empty `data` list or an entry that carries only a `url`, fails as
+`emptyData` with "returned no picture" ("returned no picture, only an
+address" for a URL-only answer). No field is invented for a moderation signal,
+the address is never downloaded, and no second request is sent.
+
+All four real bindings expose non-secret provider facts through
+`ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`,
+`openai:<instance id>`, `gemini:<instance id>`, or `xai:<instance id>`),
+`providerName` (the connection's display name),
+`providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the three API-key bindings).
 The models-page task row in `ProviderPageProjection` stays non-executable
 and `not_ready` while the trial is off. With the trial on, it uses the same
 selection: a ready choice is `chosen`, `executable: true` with
 `provider_instance_id`, `provider_name`, `place`, and `model`; a stored choice
 or expired ChatGPT default that cannot run is `not_ready` with its `reason`
 when the connection still exists; without a selection the row is `not_chosen`. While the trial is on the row also reports
-`candidates`: every connected `openai-codex`/`openai` instance with
+`candidates`: every connected `openai-codex`/`openai`/`gemini`/`xai` instance with
 `provider_instance_id`, `provider_name`, `template_id`, `place`, `model`,
 `ready`, optional `reason` (`sign_in_required`, `sign_in_expired`,
 `key_missing`, `address_changed`), and `selected` for the connection the
-selection resolves. Readiness uses the same preflight as the binding: a
-ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
+selection resolves. Candidates from all four templates use the same preflight as their bindings: the
+ChatGPT token rule, the key-must-exist rule, and the fixed connection address;
+`reason` is `sign_in_required`, `sign_in_expired`, `key_missing`, or
+`address_changed`. A Gemini or xAI connection is offered as a candidate and can
+be chosen, but is never picked without a stored choice. A ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
 and a stale ChatGPT choice stays visible as not ready without switching to the
 paid OpenAI connection, whether the choice was stored or implicit.
 
@@ -249,7 +351,7 @@ for reliable result pairing.
 - Client generated-image card, gallery naming, or download naming (card 2/3).
 - Generated-picture timeline placement (another branch).
 - The provider ability execution declaration for `image_generation` and any
-  third image provider.
+  further image provider.
 - Image editing (`images/edits`), masks, variations, or multiple images.
 - Editing an existing image (`images/edits`), masks, variations, multiple images.
 - Hosted relay changes or a new media route.

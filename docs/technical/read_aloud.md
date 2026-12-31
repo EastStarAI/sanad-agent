@@ -216,9 +216,11 @@ them and the Client voice list are later cards.
   mono 16-bit little-endian PCM, `cancel(id)`, `close()`, and the typed
   `TtsException` (`code`, `message`).
 - `agent/lib/infrastructure/tts/cloud_tts_bindings.dart`,
-  `cloud_tts_engine.dart` and `read_aloud_source.dart` — the cloud voice
-  binding, its engine, and the stored voice choice; see [Cloud voice:
-  Gemini](#cloud-voice-gemini-task-1374).
+  `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
+  `cartesia_tts_binding.dart`, `cloud_tts_engine.dart` and
+  `read_aloud_source.dart` — the cloud voice binding interface/registry and
+  shared helpers, one file per provider wire, its engine, and the stored voice
+  choice; see [Cloud voice: Gemini](#cloud-voice-gemini-task-1374).
 - `agent/lib/infrastructure/tts/tts_egyptian_config.dart` — the timing and
   boundary constants: idle timeout 2 minutes, ready timeout 60 seconds,
   shutdown timeout 3 seconds, progress timeout 15 seconds, daemon exit-close
@@ -419,18 +421,26 @@ the 30 prebuilt voices are offered.
 
 ### Binding
 
-`agent/lib/infrastructure/tts/cloud_tts_bindings.dart` holds one small binding
-per provider. A binding describes one provider only: its pinned HTTPS origin,
+`agent/lib/infrastructure/tts/cloud_tts_bindings.dart` owns the binding
+interface, the registry, and the shared bound-GET/cache and raw-PCM helpers;
+each provider wire lives in its own part file (`gemini_tts_binding.dart`,
+`elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`), so adding a
+provider does not reopen the others. A binding describes one provider only:
+its pinned HTTPS origin,
 one POST request for one sentence (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
 24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
-models and the voices it offers (id, name, languages, and gender only when the
-official page states it — the Gemini prebuilt voice table states none), and the
-largest text one request carries (2000, the read-aloud sentence bound). The
-user chooses provider, then model, then voice, like chat; the stored choice
-names all three. Bindings are looked up by provider template and checked with
-`offers(model, voice)`. A further provider is one more binding, never a new
-engine; no resampler, no mp3 decoder, no WAV container parser exists here.
+models it offers, its voices (id, name, provider-stated language/accent tokens
+in `languages`, and gender only when the official page states it — the Gemini
+prebuilt voice table states none), and the largest text one request carries
+(2000, the read-aloud sentence bound). Voices are asked with the asynchronous
+`voices(...)`: a fixed catalog (Gemini) answers at once, while a provider that
+keeps voices on the account performs one bounded cached GET (see the voice-only
+section below). The user chooses provider, then model, then voice, like chat;
+the stored choice names all three. Bindings are looked up by provider template
+and checked with `offers(model, voice)`. A further provider is one more
+binding, never a new engine; no resampler, no mp3 decoder, no WAV container
+parser exists here.
 
 The Gemini binding posts JSON to `https://generativelanguage.googleapis.com`
 `/v1beta/interactions` with `x-goog-api-key` and `stream: true`, and decodes
@@ -479,3 +489,65 @@ local helper is installed, or the chosen connection exists with a key and a
 binding offering the model and voice. Unknown stored voices fail before a
 request is sent. The writer exists, but no command reaches it yet: choosing
 and saving the voice belongs to card 860.
+
+## Voice-only providers: ElevenLabs and Cartesia (task 1383)
+
+The official pages were read on **2027-01-01**:
+
+- <https://elevenlabs.io/docs/api-reference/text-to-speech/convert>,
+  <https://elevenlabs.io/docs/api-reference/voices/search>,
+  <https://elevenlabs.io/docs/api-reference/authentication>,
+  <https://elevenlabs.io/docs/overview/models> and
+  <https://elevenlabs.io/pricing/api>.
+- <https://docs.cartesia.ai/api-reference/tts/bytes>,
+  <https://docs.cartesia.ai/api-reference/voices/list>,
+  <https://docs.cartesia.ai/use-the-api/api-conventions> and
+  <https://docs.cartesia.ai/pricing>.
+
+Both providers are generic API-key catalog rows with the `read_aloud` ability
+only (shown as Speech), no chat and no model discovery: `elevenlabs`
+(`https://api.elevenlabs.io`, key page
+<https://elevenlabs.io/app/developers/api-keys>) and `cartesia`
+(`https://api.cartesia.ai`, key page <https://play.cartesia.ai/keys>). Their
+key check spends no credits and needs no synthesis or user-read permission:
+ElevenLabs `GET /v2/voices?page_size=1` with `xi-api-key`, and Cartesia
+`GET /voices?limit=1` with `X-API-Key` and `Cartesia-Version: 2026-08-14`
+(Cartesia credits are used only by successful TTS, STT and Infill requests).
+A key restricted to Text to Speech and Voices Read therefore becomes ready.
+The key check follows no redirect at all: a same-origin or cross-origin `3xx`
+is one dispatch and a failed verification, never a replayed key header. A
+`401`/`403` refuses the key definitively; `429`, a network error and `5xx`
+leave the connection status untouched.
+
+- **ElevenLabs binding:** `POST /v1/text-to-speech/{voice_id}` with
+  `xi-api-key`, query `output_format=pcm_24000` (raw 24 kHz 16-bit
+  little-endian mono PCM), body `text` and `model_id` (`eleven_v4` default,
+  plus `eleven_v4_turbo`, `eleven_v3`, `eleven_multilingual_v2`,
+  `eleven_flash_v2_5`). The voice id is one strict path segment
+  (`^[A-Za-z0-9_-]{1,64}$`) checked before any request. The official page
+  states only PCM and WAV at 44.1 kHz need the Pro tier or above, so
+  `pcm_24000` is allowed on every plan that can use the API; the Free plan
+  lists API access.
+- **Cartesia binding:** `POST /tts/bytes` with `X-API-Key`,
+  `Cartesia-Version: 2026-08-14` and body `model_id` (`sonic-3.6` default,
+  plus `sonic-3.5`, `sonic-3`, `sonic-latest`), `transcript`, `voice: {id}`
+  and `output_format {container: raw, encoding: pcm_s16le, sample_rate:
+  24000}`. Both bindings decode the answer as raw PCM and require a complete
+  HTTP frame: the Content-Length must be reached or the chunked encoding must
+  end with its terminal chunk. A close-delimited answer, an even cut, an
+  empty or an odd-length body fails as `failed` with no second POST. There is
+  no default account voice; the stored choice names one.
+- **Account voices:** `CloudTtsBinding.voices` asks the provider only when
+  called (the voice list, or a sentence that must prove its voice; never
+  setup or readiness). Each provider makes one bounded GET — ElevenLabs
+  `GET /v2/voices?page_size=100` with `xi-api-key`, Cartesia
+  `GET /voices?limit=100` with the two headers above. The GET has one
+  wall-clock deadline from open through the last byte and closes its HTTP
+  client when it expires; overlapping misses of the same connection and
+  credential share one GET. Results are cached in memory for five minutes
+  per connection and credential, at most 100 voices, and expired entries
+  leave the cache instead of lingering; the cache identity stores a SHA-256
+  credential digest, never the raw key. The list is ordered Arabic first,
+  Egyptian before other Arabic, then provider order; id, name,
+  provider-stated language/accent tokens and gender only when stated. The
+  engine refuses a voice that is not in that list before the paid POST.
