@@ -406,6 +406,7 @@ void main() {
               'type': 'response.completed',
               'response': {
                 'status': 'completed',
+                'usage': {'input_tokens': 19, 'output_tokens': 7},
                 'output': [
                   {
                     'type': 'message',
@@ -432,8 +433,14 @@ void main() {
           url: '$_messagesBase/messages',
           apiMode: 'anthropic_messages',
           adapter: BaseAnthropicAdapter,
-          auth: {'x-api-key': harnessApiKey},
+          auth: {'authorization': 'Bearer $harnessApiKey'},
           events: [
+            {
+              'type': 'message_start',
+              'message': {
+                'usage': {'input_tokens': 19},
+              },
+            },
             {
               'type': 'content_block_delta',
               'index': 0,
@@ -461,6 +468,7 @@ void main() {
             {
               'type': 'message_delta',
               'delta': {'stop_reason': 'tool_use'},
+              'usage': {'output_tokens': 7},
             },
             {'type': 'message_stop'},
           ],
@@ -541,7 +549,22 @@ void main() {
         final chunks = await adapter
             .generateStream(history, tools: tools, options: options)
             .toList();
-        expect(chunks.map((c) => c.message.content).join(), contains('Reading'));
+        expect(
+          chunks.map((c) => c.message.content).join(),
+          contains('Reading'),
+        );
+        expect(
+          chunks.last.usage,
+          api == 'messages'
+              ? containsPair('prompt_tokens', 19)
+              : containsPair('input_tokens', 19),
+        );
+        expect(
+          chunks.last.usage,
+          api == 'messages'
+              ? containsPair('completion_tokens', 7)
+              : containsPair('output_tokens', 7),
+        );
         final call = chunks
             .expand((c) => c.message.toolCalls ?? const <ToolCall>[])
             .single;
@@ -572,6 +595,16 @@ void main() {
         for (final request in seen) {
           for (final MapEntry(:key, :value) in wire.auth.entries) {
             expect(request.headers[key], value);
+          }
+          expect(request.headers['x-api-key'], isNull);
+          for (final header in [
+            'chatgpt-account-id',
+            'openai-beta',
+            'originator',
+            'session_id',
+            'x-client-request-id',
+          ]) {
+            expect(request.headers[header], isNull, reason: header);
           }
           expect(request.headers['x-opencode-session'], 'session-zen');
           final body = jsonDecode(request.body) as Map;

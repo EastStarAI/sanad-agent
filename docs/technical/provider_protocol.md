@@ -859,7 +859,7 @@ gives it a key, address or model.
   included. Every other provider keeps the shared credential redirect rule.
 - **Wires:** Chat (`POST {base}/chat/completions`) and Responses
   (`POST {base}/responses`, bearer key) on the instance address, and Messages
-  (`POST https://opencode.ai/inference/anthropic/v1/messages`, `x-api-key`).
+  (`POST https://opencode.ai/inference/anthropic/v1/messages`, bearer key).
   The key goes to these two bases only. The adapters are the ones in the table
   below, and thinking controls follow the same wire.
 - **Models:** `ProviderZenPolicy.decide` is the one

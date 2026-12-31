@@ -165,7 +165,7 @@ class BaseAnthropicAdapter
     return withOpenCodeSessionAffinity(
       headers: {
         'Content-Type': 'application/json',
-        if (useBearerAuth)
+        if (useBearerAuth || ProviderZenPolicy.isZen(profile))
           'Authorization': 'Bearer $_apiKey'
         else
           'x-api-key': _apiKey,
