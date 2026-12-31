@@ -303,7 +303,7 @@ Future<bool> _install({
   // discovering it keeps `sanad-dev run` self-healing after a fresh clone or a
   // `git clean`, instead of leaving dictation dead until someone reads docs.
   final discovered = _discoverWhisperSource();
-  if (discovered != null) {
+  if (discovered != null && discovered != requested) {
     final built = await _build(
       discovered,
       target: target,
@@ -864,8 +864,13 @@ Future<bool> _build(
     stderr.writeln('whisper source not found at $whisperSrc');
     return false;
   }
-  final cmake = Process.runSync('cmake', ['--version']);
-  if (cmake.exitCode != 0) {
+  var hasCmake = false;
+  try {
+    hasCmake = Process.runSync('cmake', ['--version']).exitCode == 0;
+  } on ProcessException {
+    // A host without CMake must reach the same fallback as a failed check.
+  }
+  if (!hasCmake) {
     report.fail('prerequisite_missing');
     stderr.writeln('cmake is not installed');
     return false;

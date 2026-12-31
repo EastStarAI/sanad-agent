@@ -263,9 +263,9 @@ void main() {
       expect(strict.problems, contains('checksum_mismatch:libggml.0.dylib'));
     });
 
-    test('a shim without the current VAD exports is stale, not ready', () async {
+    test('even a pinned shim without the current VAD exports is stale', () async {
       final directory = runtimeDirectory();
-      writeFakeRuntime(directory: directory, target: target);
+      final hashes = writeFakeRuntime(directory: directory, target: target);
       // The proven defect: a shim built before `sanad_whisper_vad_*` entered
       // `sanad_whisper.c` kept the core exports, passed presence and
       // architecture, and the daemon then ran without live text.
@@ -283,14 +283,17 @@ void main() {
         ),
         ...utf8.encode(coreExports),
       ]);
+      hashes[target.shimFileName] = sha256OfFileSync(shim);
 
       final verification = await verifySttRuntime(
         nativeRoot: nativeRoot,
         target: target,
-        manifest: manifestWith(const {}),
+        manifest: manifestWith(hashes),
+        requirePinnedHashes: true,
       );
 
       expect(verification.ok, isFalse);
+      expect(verification.hashes, hashes);
       for (final name in const [
         'sanad_whisper_vad_load',
         'sanad_whisper_vad_free',

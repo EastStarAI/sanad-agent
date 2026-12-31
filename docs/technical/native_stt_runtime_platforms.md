@@ -456,7 +456,9 @@ mutates anything, and exits non-zero on any hard failure.
   missing_symbols` and live text never appeared. A shim missing an export
   (`missing_shim_export:<name>`) counts as missing in the installer: it is
   rebuilt or fetched and published through the same atomic rename swap, never
-  overwritten in place. When no compiler, source, or pinned download can
+  overwritten in place. `sanad-dev run` also checks the shim names before it
+  skips detached preparation; a contract test keeps both lists aligned with
+  `whispercpp_bindings.dart`. When no compiler, source, or pinned download can
   restore it, the installer keeps the working old shim, says so in one line,
   and batch dictation continues; a current shim is left untouched, so nothing
   rebuilds on every start;
