@@ -229,6 +229,7 @@ void main() {
     ) async {
       for (final locale in const [Locale('en'), Locale('ar')]) {
         final dictation = modelsDictation();
+        final gate = Completer<ModelCacheSnapshotDto>();
         await pumpModelsPage(
           tester,
           size: const Size(320, 844),
@@ -236,17 +237,35 @@ void main() {
           setup: FakeProviderSetup(
             templates: providerTemplates(),
             instances: instanceJsons(),
-            snapshot: _chatSnapshot(),
+            snapshotGate: gate,
           ),
           dictation: dictation.cubit,
         );
 
         await _openChat(tester);
         expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
-        expect(
-          find.text(_l10n(tester).modelsChangeChatNewConversationNote),
-          findsOneWidget,
-        );
+        final l10n = _l10n(tester);
+        final note = find.text(l10n.modelsChangeChatNewConversationNote);
+        expect(find.byType(ModelsChangeLoading), findsOneWidget);
+        expect(note.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        gate.complete(_chatSnapshot());
+        await _frames(tester);
+        final row = find.byKey(ModelsChangeKeys.option('go', 'kimi-k2.7-code'));
+        expect(row.hitTestable(), findsOneWidget);
+        await tester.ensureVisible(note);
+        expect(note.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.enterText(find.byKey(ModelsChangeKeys.searchField), 'kimi');
+        await _frames(tester);
+        expect(row.hitTestable(), findsOneWidget);
+        expect(note.hitTestable(), findsOneWidget);
+        await tester.enterText(find.byKey(ModelsChangeKeys.searchField), 'no-match');
+        await _frames(tester);
+        expect(find.text(l10n.noModelsMatch('no-match')), findsOneWidget);
+        expect(note.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.tap(find.byKey(const Key('models_change_close')));
         await _frames(tester);

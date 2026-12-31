@@ -218,18 +218,6 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
                   ],
                 ),
               ],
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  l10n.modelsChangeChatNewConversationNote,
-                  style: TextStyle(
-                    color: colors.muted,
-                    fontSize: 12.5,
-                    height: 1.7,
-                  ),
-                ),
-              ),
             ],
           );
         }
@@ -249,6 +237,18 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
               ModelsChangeErrorText(message: _error!),
             ],
             body,
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                l10n.modelsChangeChatNewConversationNote,
+                style: TextStyle(
+                  color: colors.muted,
+                  fontSize: 12.5,
+                  height: 1.7,
+                ),
+              ),
+            ),
           ],
         );
       },
