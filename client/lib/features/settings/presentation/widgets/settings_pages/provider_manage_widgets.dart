@@ -536,7 +536,10 @@ class ManageActionButtons extends StatelessWidget {
           child: OutlinedButton.icon(
             key: ProviderManageKeys.testButton,
             onPressed: testing ? null : onTest,
-            style: manageFullButtonStyle(context),
+            style: manageFullButtonStyle(
+              context,
+              side: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
             icon: const Icon(Icons.bolt, size: 18),
             label: Text(l10n.providerManageTest),
           ),

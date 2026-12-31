@@ -124,8 +124,12 @@ class AppGlass {
       Theme.of(context).colorScheme.outline.withValues(alpha: dialogBorderAlpha);
 
   /// The wash behind a box, field or unselected chip inside a window.
-  static Color innerSurface(BuildContext context) =>
-      Theme.of(context).colorScheme.onSurface.withValues(alpha: innerAlpha);
+  static Color innerSurface(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // Keep muted labels legible without increasing the window opacity.
+    final tint = scheme.brightness == Brightness.light ? scheme.surfaceContainerLowest : scheme.onSurface;
+    return tint.withValues(alpha: innerAlpha);
+  }
 
   /// The faint edge of an inner layer.
   static Color innerBorder(BuildContext context) =>

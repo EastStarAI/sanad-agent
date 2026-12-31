@@ -164,79 +164,78 @@ class _AddProviderDoneViewState extends State<AddProviderDoneView> {
       ...?state.modelOptions?.models,
       ...widget.template.fallbackModels,
     }.toList(growable: false);
+    final glass = context.hasAddProviderGlass;
     final selected = await showDialog<String>(
       context: context,
-      barrierColor: AppGlass.barrier,
+      barrierColor: glass ? AppGlass.barrier : null,
       builder: (dialogContext) {
         final theme = Theme.of(dialogContext);
-        return Dialog(
-          key: const Key('add_provider_model_picker'),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          child: GlassDialogSurface(
-            borderRadius: BorderRadius.circular(16),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 380, maxHeight: 460),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+        final content = ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380, maxHeight: 460),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            l10n.addProviderChatModelPicker,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: dialogContext.ap.text,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: l10n.close,
-                          onPressed: () => Navigator.of(dialogContext).pop(),
-                          icon: const Icon(Icons.close),
-                          color: dialogContext.ap.muted,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (models.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 18),
-                        child: Text(
-                          l10n.addProviderModelListFailed,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontSize: 12.5,
-                            color: dialogContext.ap.muted,
-                          ),
-                        ),
-                      )
-                    else
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              for (var i = 0; i < models.length; i++)
-                                AddProviderRow(
-                                  key: Key('add_provider_model_option_${models[i]}'),
-                                  title: models[i],
-                                  divider: i > 0,
-                                  onTap: () => Navigator.of(dialogContext).pop(models[i]),
-                                ),
-                            ],
-                          ),
+                    Expanded(
+                      child: Text(
+                        l10n.addProviderChatModelPicker,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: dialogContext.ap.text,
                         ),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: l10n.close,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      icon: const Icon(Icons.close),
+                      color: dialogContext.ap.muted,
+                    ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 8),
+                if (models.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    child: Text(
+                      l10n.addProviderModelListFailed,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 12.5,
+                        color: dialogContext.ap.muted,
+                      ),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < models.length; i++)
+                            AddProviderRow(
+                              key: Key('add_provider_model_option_${models[i]}'),
+                              title: models[i],
+                              divider: i > 0,
+                              onTap: () => Navigator.of(dialogContext).pop(models[i]),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
+        );
+        return Dialog(
+          key: const Key('add_provider_model_picker'),
+          backgroundColor: glass ? Colors.transparent : dialogContext.ap.sheet,
+          elevation: glass ? 0 : null,
+          child: glass ? GlassDialogSurface(borderRadius: BorderRadius.circular(16), child: content) : content,
         );
       },
     );

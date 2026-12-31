@@ -1459,7 +1459,7 @@ void main() {
     // Inside the glass sheet the field carries only the inner wash.
     expect(
       decoration.color,
-      AppThemes.light.colorScheme.onSurface.withValues(alpha: AppGlass.innerAlpha),
+      AppThemes.light.colorScheme.surfaceContainerLowest.withValues(alpha: AppGlass.innerAlpha),
     );
     expect(
       (decoration.border! as Border).top.color,
@@ -2165,6 +2165,12 @@ void main() {
       final fake = _AddFakeClient()..runtimeReadyFromInstances = true;
       await pumpGate(tester, fake, onReady: (_) {}, onSkip: () {});
       expect(find.byType(AddProviderFlow), findsOneWidget);
+      final search = find.byKey(const Key('add_provider_search_field'));
+      final hostTheme = Theme.of(tester.element(search));
+      final container = tester.widget<Container>(find.ancestor(of: search, matching: find.byType(Container)).first);
+      final decoration = container.decoration! as BoxDecoration;
+      expect(decoration.color, hostTheme.colorScheme.surfaceContainer);
+      expect((decoration.border! as Border).top.color, hostTheme.colorScheme.outline);
       expect(find.text('Provider setup required'), findsOneWidget);
       expect(find.text('Add provider'), findsNothing);
       expect(find.byKey(const Key('provider_setup_gate_close')), findsOneWidget);

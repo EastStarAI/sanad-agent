@@ -27,15 +27,14 @@ class AddProviderPalette {
   Color get chipBackground => scheme.surfaceContainerLow;
   Color get chipSelected => scheme.onSurface;
   Color get onChipSelected => scheme.surface;
-
-  /// The faint layer inside a glass window: boxes, fields and unselected
-  /// chips carry no second blur, only this wash and edge.
-  Color get inner => scheme.onSurface.withValues(alpha: AppGlass.innerAlpha);
-  Color get innerBorder => scheme.onSurface.withValues(alpha: AppGlass.innerBorderAlpha);
 }
 
 extension AddProviderPaletteContext on BuildContext {
   AddProviderPalette get ap => AddProviderPalette(Theme.of(this).colorScheme);
+
+  bool get hasAddProviderGlass => findAncestorWidgetOfExactType<GlassDialogSurface>() != null;
+  Color addProviderFill(Color fallback) => hasAddProviderGlass ? AppGlass.innerSurface(this) : fallback;
+  Color addProviderEdge(Color fallback) => hasAddProviderGlass ? AppGlass.innerBorder(this) : fallback;
 }
 
 // Material mirrors open_in_new by default; the approved glyph points up-right
@@ -172,9 +171,9 @@ class AddProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: context.ap.inner,
+        color: context.addProviderFill(context.ap.card),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.ap.innerBorder),
+        border: Border.all(color: context.addProviderEdge(context.ap.cardBorder)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),
@@ -409,10 +408,10 @@ class AddProviderInput extends StatelessWidget {
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: context.ap.inner,
+        color: context.addProviderFill(context.ap.field),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: error ? context.ap.error : context.ap.innerBorder,
+          color: error ? context.ap.error : context.addProviderEdge(context.ap.fieldBorder),
         ),
       ),
       child: Row(
@@ -557,11 +556,11 @@ class AddProviderChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Material(
-      color: selected ? context.ap.chipSelected : context.ap.inner,
+      color: selected ? context.ap.chipSelected : context.addProviderFill(context.ap.chipBackground),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(9),
         side: BorderSide(
-          color: selected ? context.ap.chipSelected : context.ap.innerBorder,
+          color: selected ? context.ap.chipSelected : context.addProviderEdge(context.ap.scheme.outline),
         ),
       ),
       child: InkWell(

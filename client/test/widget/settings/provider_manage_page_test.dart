@@ -579,6 +579,16 @@ Future<void> _pump(WidgetTester tester, [int count = 4]) async {
 void main() {
   AppLocalizations l10nOf(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProviderManagePage)))!;
 
+  testWidgets('dark Test connection has a visible boundary over wallpaper', (tester) async {
+    await pumpManagePage(tester, theme: AppThemes.dark);
+    final button = tester.widget<OutlinedButton>(find.byKey(ProviderManageKeys.testButton));
+    final side = button.style!.side!.resolve({})!.color;
+    const brightWallpaperUnderDarkScrim = Color(0xFF4A4A4A);
+    final edge = Color.alphaBlend(side, brightWallpaperUnderDarkScrim).computeLuminance();
+    final bg = brightWallpaperUnderDarkScrim.computeLuminance();
+    expect((edge + .05) / (bg + .05), greaterThanOrEqualTo(3));
+  });
+
   testWidgets('Manage shows the app background behind one-blur glass cards', (tester) async {
     await pumpManagePage(tester);
 

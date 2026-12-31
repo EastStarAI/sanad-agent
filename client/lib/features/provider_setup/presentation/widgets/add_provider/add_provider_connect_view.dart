@@ -330,9 +330,9 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
               height: 46,
               padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
-                color: context.ap.inner,
+                color: context.addProviderFill(context.ap.field),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: context.ap.innerBorder),
+                border: Border.all(color: context.addProviderEdge(context.ap.fieldBorder)),
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
@@ -448,9 +448,9 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
       margin: const EdgeInsets.symmetric(vertical: 14),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: context.ap.inner,
+        color: context.addProviderFill(context.ap.card),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.ap.innerBorder),
+        border: Border.all(color: context.addProviderEdge(context.ap.fieldBorder)),
       ),
       child: Row(
         children: [

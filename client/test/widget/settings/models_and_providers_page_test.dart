@@ -85,6 +85,22 @@ void main() {
     ]);
   });
 
+  testWidgets('place badges remain readable on the light models page', (tester) async {
+    final theme = ThemeData.light();
+    await pumpModelsPage(tester, theme: theme);
+    final l10n = l10nOf(tester);
+    for (final label in [l10n.modelsPlaceInsideSanad, l10n.modelsPlaceLocal]) {
+      final badge = find.text(label).first;
+      final ink = tester.widget<Text>(badge).style!.color!;
+      final box = tester.widget<Container>(find.ancestor(of: badge, matching: find.byType(Container)).first);
+      final fill = (box.decoration! as BoxDecoration).color!;
+      final bg = Color.alphaBlend(fill, theme.colorScheme.surfaceContainerLow);
+      final a = Color.alphaBlend(ink, bg).computeLuminance();
+      final b = bg.computeLuminance();
+      expect(a > b ? (a + .05) / (b + .05) : (b + .05) / (a + .05), greaterThanOrEqualTo(4.5));
+    }
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('cards share chrome and abilities are legible in $brightness', (
       tester,

@@ -1732,7 +1732,8 @@ void main() {
       final boxDecoration = boxContainer.decoration! as BoxDecoration;
       expect(
         boxDecoration.color,
-        theme.colorScheme.onSurface.withValues(alpha: AppGlass.innerAlpha),
+        (theme.brightness == Brightness.light ? theme.colorScheme.surfaceContainerLowest : theme.colorScheme.onSurface)
+            .withValues(alpha: AppGlass.innerAlpha),
       );
       expect(
         find.descendant(of: box, matching: find.byType(BackdropFilter)),

@@ -171,9 +171,9 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
           height: 42,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            color: context.ap.inner,
+            color: context.addProviderFill(context.ap.field),
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: context.ap.innerBorder),
+            border: Border.all(color: context.addProviderEdge(context.ap.fieldBorder)),
           ),
           child: Row(
             children: [
