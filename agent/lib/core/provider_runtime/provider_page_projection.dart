@@ -135,7 +135,7 @@ class ProviderPageProjection {
           reason == null || reason.isEmpty ? 'unsupported_platform' : reason,
         );
       }
-      if (dictation['ready'] == false) {
+      if (dictation['ready'] == false && reason != 'model_not_installed') {
         return _transcriptionNotReady(
           reason == null || reason.isEmpty ? 'dictation_unavailable' : reason,
         );

@@ -238,9 +238,19 @@ void main() {
   });
 
   test('transcription is not chosen without an installed selected model', () {
-    final page = projection(dictation: _dictation(installed: 0)).build();
+    final page = projection(
+      dictation: _dictation(
+        installed: 0,
+        selectedId: 'not-installed',
+        enabled: true,
+        supported: true,
+        ready: false,
+        reason: 'model_not_installed',
+      ),
+    ).build();
     final transcription = (page['tasks'] as List).cast<Map>()[1];
     expect(transcription['state'], 'not_chosen');
+    expect(transcription['executable'], isTrue);
     expect(transcription['place'], 'inside_sanad');
   });
 
