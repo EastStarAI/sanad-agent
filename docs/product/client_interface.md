@@ -499,8 +499,9 @@ amber (the row action is **Complete**), or usage could not be loaded with a
 blue **Try again** that retries only that provider. A provider without usage
 support shows no usage lines and no empty space, and no row says connected,
 ready, or cloud. Usage loads after the list itself through the shared usage
-owner — one request per supported provider per page opening, a cached
-snapshot shown at once, and no request while the page is hidden — so returning
+owner — one request per supported provider per page opening, whether or not
+another page covers the list, a cached snapshot shown at once, and no silent
+retry of an already failed row when returning from Manage — so returning
 from Manage after a relink or a delete shows the new state. **Manage**
 opens the provider manage page for that instance, **Models** the built-in
 Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an

@@ -536,54 +536,108 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('list dispatches nothing while Manage covers it, then resumes', (
+  testWidgets('Manage opened before the support answer still lands the number', (
     tester,
   ) async {
     final setup = _UsageSetup(
-      instances: [
-        _manageInstance('go', 'OpenCode Go'),
-        _manageInstance('work', 'ChatGPT Work', authMethod: 'device_code'),
-        _manageInstance('personal', 'ChatGPT Personal', authMethod: 'device_code'),
-      ],
+      instances: [_manageInstance('work', 'ChatGPT Work', authMethod: 'device_code')],
     );
-    setup.support.addAll({'go': true, 'work': true, 'personal': true});
-    setup.results['go'] = _avail('go', [_win('session', 97, const Duration(hours: 4))]);
+    setup.support.addAll({'work': true});
     setup.results['work'] = _avail('work', [_win('session', 25, const Duration(hours: 1))]);
-    setup.results['personal'] = _avail('personal', [_win('session', 44, const Duration(hours: 2))]);
     setup.supportGate = Completer<void>();
     await pumpModelsPage(
       tester,
-      payload: _payload(_normalProviders()),
+      payload: _payload([
+        _sanadRow(),
+        providerJson(
+          id: 'work',
+          name: 'ChatGPT Work',
+          place: 'cloud',
+          state: 'ready',
+          accountLabel: 'work@example.com',
+          defaultModel: 'gpt-6.2-sol',
+        ),
+      ]),
       setup: setup,
       size: const Size(402, 2000),
     );
     await _settle(tester);
     expect(setup.getCalls, isEmpty);
 
-    // Open Manage while the list support answer is still pending. Manage's
-    // own read for Work is not the list's to stop.
+    // Manage opens while the list support answer is still pending. The
+    // list load is not deferred: once the answer lands, the number shows.
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('work')));
     await _settle(tester);
     expect(find.byType(ProviderManagePage), findsOneWidget);
-    expect(setup.getCalls, ['work']);
-
-    // Release the list support answer while Manage still covers the list:
-    // no sibling reads may start from the hidden list.
     setup.supportGate!.complete();
     await _settle(tester);
-    expect(
-      setup.getCalls,
-      ['work'],
-      reason: 'hidden list must not dispatch sibling reads',
-    );
+    expect(find.text('25%'), findsWidgets);
 
-    // Back: the list resumes with the rows that were never asked.
     await tester.tap(find.byKey(ProviderManageKeys.back));
     await _settle(tester);
-    expect(find.byKey(_window('go', 'session')), findsOneWidget);
-    expect(find.byKey(_window('personal', 'session')), findsOneWidget);
-    expect(setup.getCalls.toSet(), {'go', 'work', 'personal'});
-    expect(setup.getCalls.length, 3);
+    expect(
+      find.descendant(
+        of: find.byKey(ModelsPageKeys.providerRow('work')),
+        matching: find.text('25%'),
+      ),
+      findsOneWidget,
+    );
+    expect(setup.getCalls, ['work']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Change opened and closed before the support answer still lands the number', (
+    tester,
+  ) async {
+    final setup = _UsageSetup(
+      instances: [_manageInstance('work', 'ChatGPT Work', authMethod: 'device_code')],
+    );
+    setup.support.addAll({'work': true});
+    setup.results['work'] = _avail('work', [_win('session', 25, const Duration(hours: 1))]);
+    setup.supportGate = Completer<void>();
+    await pumpModelsPage(
+      tester,
+      payload: _payload([
+        _sanadRow(),
+        providerJson(
+          id: 'work',
+          name: 'ChatGPT Work',
+          place: 'cloud',
+          state: 'ready',
+          accountLabel: 'work@example.com',
+          defaultModel: 'gpt-6.2-sol',
+        ),
+      ]),
+      setup: setup,
+      size: const Size(402, 2000),
+    );
+    await _settle(tester);
+    expect(setup.getCalls, isEmpty);
+
+    // Open Manage, then its Change (model picker) dialog, and close the
+    // dialog without saving — all before the support answer arrives.
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('work')));
+    await _settle(tester);
+    expect(find.byType(ProviderManagePage), findsOneWidget);
+    await tester.tap(find.byKey(ProviderManageKeys.defaultModel));
+    await _settle(tester);
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    setup.supportGate!.complete();
+    await _settle(tester);
+    expect(find.text('25%'), findsWidgets);
+
+    await tester.tap(find.byKey(ProviderManageKeys.back));
+    await _settle(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(ModelsPageKeys.providerRow('work')),
+        matching: find.text('25%'),
+      ),
+      findsOneWidget,
+    );
+    expect(setup.getCalls, ['work']);
     expect(tester.takeException(), isNull);
   });
 

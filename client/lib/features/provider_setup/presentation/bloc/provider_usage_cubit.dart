@@ -122,7 +122,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   Future<void> onInstancesLoaded({
     required DeviceConfig? agent,
     required List<String> instanceIds,
-    bool Function()? canDispatch,
   }) {
     final deviceId = _deviceId(agent);
     final key = _loadKey(deviceId, instanceIds);
@@ -133,7 +132,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       agent: agent,
       deviceId: deviceId,
       instanceIds: instanceIds,
-      canDispatch: canDispatch,
     );
     _instancesLoadsInFlight[key] = future;
     unawaited(
@@ -150,7 +148,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     required DeviceConfig? agent,
     required String deviceId,
     required List<String> instanceIds,
-    bool Function()? canDispatch,
   }) async {
     final revision = _currentRevision(deviceId);
 
@@ -220,12 +217,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       }
     }
     emit(rebased);
-
-    // A caller whose surface is covered (the provider list under Manage)
-    // defers its fan-out: already-dispatched work may still land in the
-    // cache, but no new sibling reads start until it is visible again and
-    // re-enters. Manage/composer ensures pass no gate and are unaffected.
-    if (canDispatch != null && !canDispatch()) return;
 
     // Parallel fetch for supported instances whose snapshot is missing or
     // stale. Non-blocking: each fetch resolves independently.

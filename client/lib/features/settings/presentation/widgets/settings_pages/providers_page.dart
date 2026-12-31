@@ -59,25 +59,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
   String _activeFilter = 'all';
   int _loadGeneration = 0;
 
-  /// False while another route (Manage, a sheet) covers this page: the
-  /// list must not start deferred usage reads from underneath it. Reads
-  /// resume on the next load, which every covering route's return runs.
-  bool get _routeVisible => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
-
-  Future<void> _dispatchUsage() async {
-    final cubit = _usageCubit;
-    final page = _page;
-    if (cubit == null || page == null) return;
-    await cubit.onInstancesLoaded(
-      agent: widget.device,
-      instanceIds: [
-        for (final provider in page.providers)
-          if (provider.isInstance) provider.id,
-      ],
-      canDispatch: () => _routeVisible,
-    );
-  }
-
   @override
   void initState() {
     super.initState();
@@ -145,12 +126,19 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _activeFilter = 'all';
     });
     // Usage loads after the page itself, through the cubit owner only:
-    // one request per supported provider for this opening, and the fan-out
-    // waits while this page's route is covered. Returning from a pushed
-    // page re-runs this load, which resumes rows never asked; already
-    // failed rows are not silently retried (see the cubit).
+    // one request per supported provider for this opening, covered or
+    // not. Returning from a pushed page re-runs this load; already failed
+    // rows are not silently retried (see the cubit).
     if (snapshot != null) {
-      unawaited(_dispatchUsage());
+      unawaited(
+        _usageCubit?.onInstancesLoaded(
+          agent: device,
+          instanceIds: [
+            for (final provider in _page!.providers)
+              if (provider.isInstance) provider.id,
+          ],
+        ),
+      );
     }
     final settings = await settingsFuture;
     if (!_isCurrentLoad(generation, device)) return;
@@ -229,24 +217,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
       // Task 1277: the transcription row appears only when this Agent
       // advertises selectTranscriptionSource; the send rides the existing
       // dictation cubit for this device.
-      final dictation = context.read<DictationCubit>();
       // Unregistered only in bare test harnesses; the app registers the
-      // store at startup. Absent advertisement reads as unsupported.
+      // store at startup. Absent advertisement reads as unsupported, and
+      // the dictation cubit (absent in those harnesses) is read only when
+      // the row it backs can actually appear.
       final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
           ? getIt<DeviceCapabilitiesStore>().getForAgent(device.id).supportsDictationSourceSelection
           : false;
+      final dictation = supportsSelection ? context.read<DictationCubit>() : null;
       await showAddProviderSheet(
         context: context,
         cubit: cubit,
         deviceName: device.name,
         tasks: tasks,
         supportsDictationSourceSelection: supportsSelection,
-        onUseTranscriptionSource: (providerId, mode) =>
-            dictation.selectTranscriptionSource(
-              device: device,
-              providerId: providerId,
-              mode: mode,
-            ),
+        onUseTranscriptionSource: dictation == null
+            ? null
+            : (providerId, mode) => dictation.selectTranscriptionSource(
+                device: device,
+                providerId: providerId,
+                mode: mode,
+              ),
       );
     } finally {
       await cubit.close();
