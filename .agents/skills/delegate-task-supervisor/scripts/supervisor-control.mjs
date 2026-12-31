@@ -25,6 +25,7 @@ import {
   WAIT_RESCAN_MS,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
+import { CLAUDE_RETRYABLE_STATUSES, claudeRetryRefusal, claudeSteerRefusal } from './supervisor-claude.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
 import { manualRetryRefusal, planManualRetry } from './supervisor-retry.mjs';
 import { describeQueuedTask, formatQueueOutcome, queueSnapshot } from './supervisor-views.mjs';
@@ -324,6 +325,7 @@ export async function steerCommand(options) {
 
   const manifest = loadManifest(runDir);
   const state = requireTask(manifest, options.task);
+  if (state.implementer === 'claude') fail(claudeSteerRefusal(options.task));
   if (state.status !== 'running') {
     fail(`task ${options.task} is ${state.status}; steer needs a running task (use continue for a finished one)`);
   }
@@ -373,6 +375,10 @@ export async function retryCommand(options) {
 
   const manifest = loadManifest(runDir);
   const state = requireTask(manifest, options.task);
+  if (state.implementer === 'claude') {
+    await retryClaudeTask(runDir, options, state, { provider, model });
+    return;
+  }
   // A retry resumes an existing turn; it can never start one. A running task
   // has nothing to resume and a finished task is the `continue` path.
   if (!RETRYABLE_TASK_STATUSES.includes(state.status)) {
@@ -412,6 +418,24 @@ export async function retryCommand(options) {
       + ` attempt ${ack.attempt ?? '?'} journaled at seq ${ack.journalSeq ?? '?'}`
       + `${ack.cliRequestId ? ` (cli request ${ack.cliRequestId})` : ''}.\n`,
     );
+  } catch (error) {
+    fail(error.message, 1);
+  }
+}
+
+// A Claude retry is a new attempt, so it is reported and verified like one.
+async function retryClaudeTask(runDir, options, state, route) {
+  if (!CLAUDE_RETRYABLE_STATUSES.has(state.status)) fail(claudeRetryRefusal(options.task, state.status));
+  try {
+    const ack = await sendControlRequest(runDir, { type: 'retry', taskId: options.task, ...route });
+    const verification = await observeLaunch(runDir, [options.task]);
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify({ runDir, retried: true, ...ack, verification }, null, 2)}\n`);
+    } else {
+      process.stdout.write(`Retried task ${ack.taskId} as attempt ${ack.attempt} (previous: ${ack.previousStatus}, new session).\n`);
+      for (const line of verification.summary) process.stdout.write(`  ${line}\n`);
+    }
+    if (verification.spawnFailed.length) process.exit(1);
   } catch (error) {
     fail(error.message, 1);
   }

@@ -14,6 +14,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
 import { normalizeCards, normalizeRole } from './supervisor-cards.mjs';
+import { claudeSandboxFields } from './supervisor-claude.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
 import { missingRoleSkillsBlock, parseRolesTable, resolveRoleSkills } from './supervisor-role-skills.mjs';
 
@@ -373,6 +374,11 @@ function validateTask(item, existingIds = new Set()) {
     }
   }
 
+  // Optional additions to the relay's sandbox. Without them nothing is recorded
+  // and the task launches exactly as before.
+  const sandbox = claudeSandboxFields(item);
+  if (sandbox.error) fail(`task ${item.id} ${sandbox.error}`);
+
   // These relays accept the separated flag, not --brief=<file>.
   if ((item.implementer === 'agy' || item.implementer === 'opencode') && item.args.includes('--brief')) {
     const briefFile = getArgValue(item.args, item.id, '--brief');
@@ -413,6 +419,7 @@ function validateTask(item, existingIds = new Set()) {
     // of a run that enabled it.
     autoRetry,
     ...(startAfter ? { startAfter } : {}),
+    ...sandbox.fields,
     // Remote `sanad-client` tasks capture their result envelope from the relayed
     // stdout and derive both artifact paths inside the run directory.
     remote: remoteDevice != null,

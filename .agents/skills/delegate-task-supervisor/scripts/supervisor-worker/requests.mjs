@@ -11,6 +11,7 @@
 // message body of a steer is never journaled.
 
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -22,6 +23,13 @@ import {
 } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 
+import {
+  CLAUDE_RETRYABLE_STATUSES,
+  claudeAttemptFiles,
+  claudeRetryRefusal,
+  claudeSteerRefusal,
+  planClaudeAttempt,
+} from '../supervisor-claude.mjs';
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import {
   effectiveTaskArgs,
@@ -279,7 +287,13 @@ function replaceBriefArgument(args, briefPath) {
     const briefContent = readFileSync(briefPath, 'utf8');
     if (!briefContent.trim()) return { ok: false, error: '--brief-file is empty' };
 
-    const replaced = replaceBriefArgument(task.args, briefPath);
+    // A Claude relay names its brief and its session with its own flags; every
+    // other relay keeps the documented brief flags below.
+    const claude = task.implementer === 'claude'
+      ? planClaudeAttempt({ task, state, states: ctx.manifest.tasks, request: req, briefPath })
+      : null;
+    if (claude?.error) return { ok: false, error: claude.error };
+    const replaced = claude ?? replaceBriefArgument(task.args, briefPath);
     if (!replaced) {
       return {
         ok: false,
@@ -313,7 +327,7 @@ function replaceBriefArgument(args, briefPath) {
     // daemon already holds, so the stored route flags are not resent. An explicit
     // route switch on `continue` is the one exception and applies to that attempt;
     // `--new-session` keeps the stored route because a fresh conversation needs it.
-    const routeOwnedBySession = !req.newSession && sessionPin(nextArgs).pinned;
+    const routeOwnedBySession = !claude && !req.newSession && sessionPin(nextArgs).pinned;
     let launchArgs = nextArgs;
     let routeKept = false;
     if (routeOwnedBySession) {
@@ -331,7 +345,12 @@ function replaceBriefArgument(args, briefPath) {
 
     const previousAttempt = state.attempt ?? 1;
     const attemptNumber = previousAttempt + 1;
-    const archive = archiveAttemptArtifacts(state, previousAttempt);
+    const archive = archiveAttemptArtifacts(
+      state,
+      previousAttempt,
+      claude ? claudeAttemptFiles(state) : [],
+      [task.briefPath, briefPath],
+    );
     task.args = nextArgs;
     // A Home declared by a relay task only locates role skills.
     task.effectiveArgs = effectiveTaskArgs(launchArgs, task.implementer === 'sanad' ? task.home : null);
@@ -415,6 +434,7 @@ function replaceBriefArgument(args, briefPath) {
     const state = ctx.manifest.tasks[id];
     const task = ctx.taskMap.get(id);
     if (!state || !task) return { ok: false, error: `task not found: ${id}` };
+    if (task.implementer === 'claude') return { ok: false, error: claudeSteerRefusal(id) };
     if (state.status !== 'running') {
       return {
         ok: false,
@@ -605,6 +625,14 @@ function replaceBriefArgument(args, briefPath) {
     const state = ctx.manifest.tasks[id];
     const task = ctx.taskMap.get(id);
     if (!state || !task) return { ok: false, error: `task not found: ${id}` };
+    // A Claude attempt has no daemon turn to resume: its retry is a new attempt
+    // with the same brief in a fresh session.
+    if (task.implementer === 'claude') {
+      if (!CLAUDE_RETRYABLE_STATUSES.has(state.status)) {
+        return { ok: false, error: claudeRetryRefusal(id, state.status) };
+      }
+      return continueTask({ ...req, briefPath: task.briefPath, newSession: true });
+    }
     if (!RETRYABLE_TASK_STATUSES.includes(state.status)) {
       return {
         ok: false,
@@ -708,14 +736,16 @@ function replaceBriefArgument(args, briefPath) {
   };
 
   // Attempt artifacts are archived, not deleted: the previous attempt's result
-  // stays available for triage after the task is re-scoped.
-  const archiveAttemptArtifacts = (state, attemptNumber) => {
+  // stays available for triage after the task is re-scoped. A brief that lies
+  // among them is copied, because the next attempt still reads it.
+  const archiveAttemptArtifacts = (state, attemptNumber, relayFiles, briefs) => {
     const dir = join(ctx.runDir, 'attempts', state.id, `attempt-${attemptNumber}`);
     const sources = new Set([
       state.resultPath,
       state.timelinePath,
       state.stdoutPath,
       state.stderrPath,
+      ...relayFiles,
     ].filter(Boolean));
     mkdirSync(dir, { recursive: true });
     const files = [];
@@ -723,7 +753,8 @@ function replaceBriefArgument(args, briefPath) {
       if (!existsSync(source)) continue;
       const target = join(dir, basename(source));
       try {
-        renameSync(source, target);
+        if (briefs.includes(source)) copyFileSync(source, target);
+        else renameSync(source, target);
         files.push(target);
       } catch {
         // A file another process still holds open stays where it is; the attempt

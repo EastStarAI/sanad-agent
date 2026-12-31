@@ -27,6 +27,7 @@ import { basename, dirname, join } from 'node:path';
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, startAfterVerdict, writeJsonAtomic } from '../supervisor-core.mjs';
 import { createCardHookRunner } from '../supervisor-cards.mjs';
+import { prepareClaudeLaunch } from '../supervisor-claude.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry, TURN_NOT_ADMITTED_CAUSE } from '../supervisor-retry.mjs';
 import { clockNowMs, testClockEnabled } from '../supervisor-test-clock.mjs';
@@ -445,8 +446,9 @@ function lastDiagnosticLine(path) {
     // A continued attempt resends no route flags, so a result naming another
     // route is the only local evidence of a switch. The shared owner journals
     // both ends and keeps the change visible in status; the attempt history is
-    // already persisted with the transition above.
-    if (terminalState) {
+    // already persisted with the transition above. A Claude task resends its
+    // model, often as an alias the result spells out, so it proves no switch.
+    if (terminalState && task.implementer !== 'claude') {
       ctx.recordRouteChange(task, { attempt: attemptNumber, digest: attemptDigest, finishedAt });
     }
 
@@ -533,7 +535,9 @@ function lastDiagnosticLine(path) {
       // the child receives an immediate EOF instead of the supervisor's stdin.
       const spawnOptions = {
         cwd: task.spawnCwd || task.workspace,
-        env: taskEnvironment(task, process.env),
+        env: task.implementer === 'claude'
+          ? prepareClaudeLaunch(task, ctx.manifest.tasks[task.id], ctx.runDir, process.env)
+          : taskEnvironment(task, process.env),
         windowsHide: true,
         // The worker leads its own process group so cancel, the forced kill, and
         // shutdown can signal the whole tree instead of the wrapper only.

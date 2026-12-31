@@ -6,6 +6,8 @@ Read this when you need to know which module owns a supervisor responsibility, o
 
 - `scripts/supervisor.mjs` — the CLI entrypoint (flags, `HELP`, `main`), `start` (including `--take-over`), and the composition root for `__worker`; every command it dispatches lives in the module that owns that responsibility.
 - `scripts/supervisor-spec.mjs` — `validateTask`/`validateSpec`: the only place a submitted spec is accepted.
+- `scripts/supervisor-claude.mjs` — the Claude lane: which session and worktree a further attempt may use, the relay files archived with an attempt, and the validation and launch shim of `sandboxWrite`/`sandboxLoopback`.
+- `scripts/claude-sandbox.mjs` — run by that shim: adds the declared paths to the relay's settings file and changes nothing else.
 - `scripts/supervisor-core.mjs` — the shared primitives every other script imports: fail-fast errors and option helpers, run paths and the run manifest, `publicTask`, the task's argument surface (`sessionPin`, `stripSessionArguments`, `effectiveTaskArgs`), atomic JSON, time parsing, the bounded wait-rescan interval, and the `result.json` digest a terminal task is reported from.
 - `scripts/supervisor-registry.mjs` — run identity and the workspace registry: the project/session remembered per workspace, keyed by the canonical workspace path.
 - `scripts/supervisor-windows.mjs` — the Windows broker, its handshake, and the batch quoting both launch paths share.
@@ -44,4 +46,4 @@ The pure policy modules `scripts/supervisor-events.mjs`, `scripts/supervisor-sta
 
 ## Tests
 
-`test/` holds the mechanism suite (`supervisor_test.mjs`, `card_hook_test.mjs`, `reminders_test.mjs`, `guard_test.mjs`, `retry_policy_test.mjs`, `follow_classification_test.mjs`, `process_guard_test.mjs`, `bootstrap_test.mjs`) and `test/incident_regression_test.mjs`, which states one named scenario per past supervisor incident. Every supervisor fix ships a named incident-regression test there. Run them from this directory with `node --test test/*_test.mjs`; Public CI runs the same command as the `Supervisor skill tests` job, so a change that breaks following, alerting, or a previous incident fails a pull request instead of a live run.
+`test/` holds the mechanism suite (`supervisor_test.mjs`, `card_hook_test.mjs`, `reminders_test.mjs`, `guard_test.mjs`, `retry_policy_test.mjs`, `follow_classification_test.mjs`, `process_guard_test.mjs`, `bootstrap_test.mjs`, `claude_lane_test.mjs`) and `test/incident_regression_test.mjs`, which states one named scenario per past supervisor incident. Every supervisor fix ships a named incident-regression test there. Run them from this directory with `node --test test/*_test.mjs`; Public CI runs the same command as the `Supervisor skill tests` job, so a change that breaks following, alerting, or a previous incident fails a pull request instead of a live run.

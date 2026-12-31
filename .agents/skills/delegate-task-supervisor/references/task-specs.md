@@ -80,7 +80,16 @@ For source development, use `command: "fvm"`, `args: ["dart", "run", "agent/bin/
 
 The relay path comes from the installed `claude-delegate` skill, whose flags (`--read-only`, `--session`, `--resume-last`, `--max-turns`, `--max-budget-usd`) are forwarded unchanged. The supervisor validates only `--brief`, `--cd`, and `--out-dir`; with `--out-dir` declared, `resultPath` and `timelinePath` default to that directory's `result.json` and `events.jsonl`, so the observed artifacts match what the relay writes. `implementer: "claude"` is never a Sanad task: `home` only locates role skills,
 and `sourceRoot`, the session pin, and the daemon-turn follow stay Sanad-only;
-the Claude Code session id is remembered in the workspace registry for a later `--session <id>` continuation. Claude tasks also require the `claude` CLI to be authenticated (`claude auth status`).
+the Claude Code session id is also remembered in the workspace registry. Claude tasks also require the `claude` CLI to be authenticated (`claude auth status`).
+
+**Further attempts.** `continue --task <id> --brief-file <path> [--model <id>]` starts a new numbered attempt with `--session <id>`, read from the last attempt's own `result.json`, never from the registry; `--resume-last` is dropped. The earlier `result.json`, `events.jsonl`, `brief.txt`, `final.txt`, `stderr.txt`, and `profile.json` move to `<run-dir>/attempts/<task-id>/attempt-<n>/`. It is refused, with the run unchanged, when that result names no session (use `--new-session`), the worktree is missing or is another directory than the one the task ran in, the last attempt's processes still live, or another unfinished task of the run uses the worktree. A worktree swapped while the attempt waits for a seat fails the launch. `retry` accepts a `failed`, `timeout`, `interrupted`, or `incomplete` attempt and runs the same brief file in a fresh session. `steer` is refused, because a print session takes no input.
+
+**Sandbox additions.** The relay's sandbox writes only the worktree and refuses loopback ports. Two optional fields, valid only for a `claude` task, add to it:
+
+- `sandboxWrite` - an array of absolute existing directories, for example an SDK cache, a package cache, and the task's out-dir. `/`, a home directory or its parent, a credentials folder or its parent (`~/.ssh`, `~/.config`, `~/.claude`, `~/.sanad`, and similar), and `--read-only` tasks are refused at intake; a directory that contains the run directory fails the launch.
+- `sandboxLoopback` - `true` lets commands bind loopback ports.
+
+Every attempt keeps them. The supervisor puts a `claude` shim first on the relay's PATH that adds the values to the settings file the relay wrote and then becomes the real CLI: the commit, push, and nested-claude denials and `allowUnsandboxedCommands: false` stay as the relay wrote them. Without the fields nothing is added. Not supported on Windows.
 
 ### Remote Sanad (`sanad-client`) Specification Example:
 
