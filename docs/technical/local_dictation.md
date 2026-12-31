@@ -177,6 +177,17 @@ route is already gone, and a Client sends it at most once per session.
 
 ## Batch and streaming
 
+`DeepgramSttEngine` is a single-press adapter, not yet a selectable source.
+The caller supplies credential, model and language and disposes the engine
+rather than warming it. `start` opens Listen v1; `is_final` advances the
+same segment index as local streaming. Provider duration supplies `audio_ms`;
+`decode_ms` is zero because the provider reports no decode time. Stop sends
+`CloseStream` and waits up to ten seconds for remaining results, Metadata
+and normal close. Cancel interrupts even that wait without flushing.
+A terminal Deepgram error closes the session. The caller opts in to
+`reportFirstAudioTimeout` for Deepgram; local sessions still close silently
+when no audio arrives.
+
 | Mode | Runtime | Behaviour |
 |---|---|---|
 | `batchVad` (default, Arabic) | whisper.cpp through `dart:ffi` | Audio is buffered and decoded once at stop: exactly one `final`, no partials |

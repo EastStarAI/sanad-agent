@@ -45,17 +45,44 @@ the same transcript events, with an explicit language (including Arabic
 
 ### G0 — Evidence
 
-- [ ] Record pinned wire evidence for Deepgram streaming (endpoint, auth,
+- [x] Record pinned wire evidence for Deepgram streaming (endpoint, auth,
       binary frame parameters, language, interim/final events, caps) with a
       source and revision before writing the adapter.
 - [ ] Read the recognizer seam, the transcript events, 746h's source selection
       and the language field it exposes.
 
+Deepgram hosted Listen v1, checked 2026-12-31 (revision
+`subpackage_listen/v1.listen.v1`):
+
+- [Streaming reference](https://developers.deepgram.com/reference/speech-to-text/listen-streaming):
+  `wss://api.deepgram.com/v1/listen`, `Authorization: Token <API key>`;
+  binary raw signed PCM16 LE, `encoding=linear16&sample_rate=16000&channels=1`,
+  `interim_results=true`, explicit `model` and `language`. For `Results`, read
+  `channel.alternatives[0].transcript`; `is_final` commits a segment, not
+  `speech_final` (endpoint). Duration is seconds.
+- [Model table](https://developers.deepgram.com/docs/models-languages-overview):
+  Nova-3 monolingual includes `ar-EG`, `ar`, `en` and `en-US`; preserve the tag.
+- [KeepAlive](https://developers.deepgram.com/docs/audio-keep-alive): send text
+  `{"type":"KeepAlive"}` every 3–5 s; hosted idle limits approximately 12 s
+  without any frame or 30 s without audio or `KeepAlive` even if WebSocket
+  pings are sent. [CloseStream](https://developers.deepgram.com/docs/close-stream):
+  text `{"type":"CloseStream"}` flushes remaining results before Metadata and close.
+- The reference gives no take byte ceiling. Sanad bounds one press to 15 s
+  awaiting audio, 5 min elapsed and 9,600,000 bytes (300 × 16,000 × 2),
+  independent of vendor quotas.
+
+`SttEngine.ready` replays readiness; Sherpa partials reuse the zero-based
+segment index until a final advances it. 746h describes the source but its
+selector is not present on this base; model, language and credential come
+from the caller. Current: G1 verified by `agent/test/stt/deepgram_stt_engine_test.dart`
+(loopback, including cancel during Stop). Remaining: inspect the actual 746h
+fields when available, then G2 and G3.
+
 ### G1 — Streaming adapter
 
-- [ ] The adapter opens on the press, streams frames, maps interim and final
+- [x] The adapter opens on the press, streams frames, maps interim and final
       results into the existing transcript events, and closes in order.
-- [ ] First-audio timeout, duration cap and byte cap are enforced with visible
+- [x] First-audio timeout, duration cap and byte cap are enforced with visible
       terminal causes; a close during streaming leaks no socket and holds no
       lease.
 
