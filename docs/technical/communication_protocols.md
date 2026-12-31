@@ -104,7 +104,7 @@ All events are formatted in JSON and routed via FastAPI's Socket.IO manager.
       }
     }
     ```
-  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
+  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, `schedule.runs`, `read_aloud.speak`, and `read_aloud.cancel`. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
   - Every routed command has a canonical `request_id`. The gateway records a
     short-lived private route from that identifier to the originating app
     socket before dispatching the command. It does not broadcast a generic
@@ -340,6 +340,33 @@ requires transport-derived device-owner authority, and a Client-created schedule
     locally. An Agent that accepts the command but has no reader replies `workspace_unavailable`.
   - Caller model, confinement, paging, redaction and the written limits:
     [Workspace File Content Reading](workspace_file_content_reading.md).
+
+
+#### B.7. Read Aloud Commands (Task 1348)
+The Agent turns text into sound and sends the sound to the Client that asked, over the ordinary
+command and event path of both transports. Nothing is stored in the conversation and no text is logged.
+Agent-side ownership: see [Read-Aloud](read_aloud.md).
+
+- **Command: `read_aloud.speak`** (Client → Agent)
+  - Speaks one sentence: `{"request_id": "uuid", "text": "...", "voice": "male"|"female"}`. `text` has
+    at most 2000 characters (UTF-16 code units).
+  - Several sentences may be sent at once. The Agent speaks one at a time, in the order it received
+    them. The queue is shared by all Clients of the device.
+  - A second `speak` with the id of a request that has not ended is ignored.
+- **Command: `read_aloud.cancel`** (Client → Agent)
+  - `{"request_id": "uuid"}` ends the sender's own request, waiting or speaking, at once. An unknown or
+    finished id gets no answer.
+- **Event: `read_aloud.audio`** (Agent → requesting Client)
+  - `{"request_id", "seq", "sample_rate", "pcm"}`. `seq` starts at 0 and grows by 1 inside one request;
+    `pcm` is base64 of 16-bit little-endian mono sound, at most 64 KiB of base64 per event.
+- **Exactly one end for each request:**
+  - `read_aloud.done` — `{"request_id", "cancelled": true|false}`.
+  - `read_aloud.error` — `{"request_id", "code"}` with `not_installed` (this Agent has no voice engine),
+    `unsupported_language` (the voice found nothing it can read) or `failed` (everything else, including
+    a text that is empty or too long and an unknown voice). Sound may have been sent before an error.
+- Every event has `delivery.scope = origin`, so another Client never receives it. A Client that
+  disconnects cancels its own requests.
+- An older Agent ignores the commands and sends no answer.
 
 
 #### C. Reverse Tool Result

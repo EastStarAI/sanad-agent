@@ -567,6 +567,13 @@ class CanonicalEventTypes {
   static const String scheduleRunsResult = 'schedule.runs_result';
   static const String scheduleChanged = 'schedule.changed';
   static const String scheduleRunFailed = 'schedule.run_failed';
+
+  // ── Task 1348: read aloud ────────────────────────────────────────────
+  static const String readAloudSpeak = 'read_aloud.speak';
+  static const String readAloudCancel = 'read_aloud.cancel';
+  static const String readAloudAudio = 'read_aloud.audio';
+  static const String readAloudDone = 'read_aloud.done';
+  static const String readAloudError = 'read_aloud.error';
 }
 
 /// Additive `background` block carried on an existing tool event (Plan 252).
