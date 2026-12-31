@@ -214,6 +214,8 @@ void main() {
 
   testWidgets('the viewer lists the conversation\'s pictures across galleries and the attachment, in order', (tester) async {
     await pumpView(tester, _conversation());
+    await tester.tap(find.byKey(const Key('tool_group_header_v1')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('view_image_thumbnail')), findsNWidgets(4), reason: 'four tappable pictures, the fifth is gone');
 
     final thumbnails = find.byKey(const Key('view_image_thumbnail'));
@@ -271,6 +273,8 @@ void main() {
   testWidgets('pictures that arrive while the viewer is open never move the shown one', (tester) async {
     final messages = _conversation();
     await pumpView(tester, messages);
+    await tester.tap(find.byKey(const Key('tool_group_header_v1')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('view_image_thumbnail')).at(1));
     await tester.pumpAndSettle();
     expect(counter(tester), '3 / 6');

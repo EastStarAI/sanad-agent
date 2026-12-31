@@ -448,6 +448,85 @@ void main() {
       );
     });
 
+    test('a group holding a viewed picture starts closed and follows the user choice', () {
+      final expansion = TimelineExpansionState();
+      final shell = _tool('shell-1', 'shell_execute');
+      CanonicalEvent picture(EventStatus status) => CanonicalEvent(
+        id: 'view-1',
+        kind: EventKind.toolCall,
+        status: status,
+        sessionId: 'session-1',
+        tool: {
+          'name': 'view_image',
+          if (status == EventStatus.done)
+            'media': {
+              'media_id': List.filled(64, 'a').join(),
+              'name': 'view-image.png',
+              'mime_type': 'image/png',
+              'width': 1,
+              'height': 1,
+              'availability': 'available',
+            },
+        },
+        timestamp: DateTime.utc(2026, 12, 23, 10, 1),
+      );
+
+      final running = projectConversationTimeline([
+        shell,
+        picture(EventStatus.running),
+      ]).single;
+      expect(running.isToolGroup, isTrue);
+      expect(
+        expansion.isToolGroupExpanded(running),
+        isFalse,
+        reason: 'a running view_image never opens its group',
+      );
+
+      final arrived = projectConversationTimeline([
+        shell,
+        picture(EventStatus.done),
+      ], previousItems: [running]).single;
+      expect(arrived.isToolGroup, isTrue);
+      expect(
+        expansion.isToolGroupExpanded(arrived),
+        isFalse,
+        reason: 'the viewed picture arriving does not open the group',
+      );
+
+      expansion.toggleToolGroup(arrived, true);
+      final updated = projectConversationTimeline([
+        shell,
+        picture(EventStatus.done),
+        _tool('shell-2', 'shell_execute'),
+      ], previousItems: [arrived]).single;
+      expect(
+        expansion.isToolGroupExpanded(updated),
+        isTrue,
+        reason: 'a group the user opened stays as the user left it',
+      );
+
+      final firstToolWasOpened = TimelineExpansionState()..toggleEvent(shell.id, true);
+      expect(firstToolWasOpened.isToolGroupExpanded(arrived), isFalse);
+
+      final screenshotGroup = projectConversationTimeline([
+        shell,
+        _tool('shot-1', 'system_screenshot'),
+      ]).single;
+      expect(TimelineExpansionState().isToolGroupExpanded(screenshotGroup), isTrue);
+
+      final plain = projectConversationTimeline([
+        _tool('read-a', 'file_read'),
+        _tool('read-b', 'file_read'),
+      ]).single;
+      expect(expansion.isToolGroupExpanded(plain), isFalse);
+      expansion.toggleEvent('read-a', true);
+      expect(
+        expansion.isToolGroupExpanded(plain),
+        isTrue,
+        reason: 'the other existing group-opening rule is unchanged',
+      );
+    });
+
     test('a background result the Client cannot name stays standalone', () {
       final unnamed = CanonicalEvent(
         id: 'background:task-x',

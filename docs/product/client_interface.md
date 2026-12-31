@@ -321,8 +321,15 @@ agent paths and media credentials are never displayed.
 
 A `view_image` tool row is titled `View Image` and places its thumbnail directly
 below the title. It loads only near the viewport and opens the full image on
-activation. Local and remote routes present the same row. On a remote device the
-client asks the hosted relay for at most two images at a time and queues the
+activation. Local and remote routes present the same row. A tool group that
+holds viewed pictures never opens by itself and stays as the user left it;
+under every group row, closed or open, each viewed picture shows a 72 pt cover
+thumbnail in order, and tapping one opens the viewer at that picture. While a
+view is running an empty tile shows the app's loading motion until the picture
+replaces it; a failed view has no thumbnail and states its error only inside
+the group. A single viewed picture without a group keeps its standalone card.
+On a remote device the client asks the hosted relay for at most two images at a
+time and queues the
 rest, so a conversation holding many images no longer loses a subset of them. A
 row states what it knows: media that is gone (a pruned or expired descriptor, or
 a definite not-found answer) reads `Image no longer available` with no action, a

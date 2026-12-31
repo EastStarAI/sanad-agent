@@ -590,6 +590,24 @@ void main() {
     expect(find.byKey(const Key('view_image_thumbnail')), findsNothing);
   });
 
+  testWidgets('a single viewed picture without a group keeps its standalone card', (tester) async {
+    final loader = _FakeMediaLoader.completed(_onePixelPng);
+    final item = projectConversationTimeline([_viewImageEvent()]).single;
+    expect(item.isToolGroup, isFalse);
+
+    await tester.pumpWidget(
+      _app(EventTile(event: item.event, viewImageMediaLoader: loader)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ToolGroupTile), findsNothing);
+    expect(find.byKey(const Key('view_image_thumbnail')), findsOneWidget);
+    expect(find.byKey(const Key('tool_group_thumbnail_tool_view_image')), findsNothing);
+    await tester.tap(find.byKey(const Key('view_image_thumbnail')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('view_image_lightbox')), findsOneWidget);
+  });
+
   testWidgets('view-image thumbnail opens an accessible lightbox', (tester) async {
     final loader = _FakeMediaLoader.completed(_onePixelPng);
     await tester.pumpWidget(
