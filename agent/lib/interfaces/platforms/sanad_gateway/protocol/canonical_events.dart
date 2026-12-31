@@ -422,6 +422,8 @@ class CanonicalEventTypes {
       'provider.instance.set_default';
   static const String providerInstanceDefaultChanged =
       'provider.instance.default_changed';
+  static const String providerAbilitySet = 'provider.ability.set';
+  static const String providerAbilityResult = 'provider.ability.result';
   static const String providerInstanceTest = 'provider.instance.test';
   static const String providerInstanceTestResult =
       'provider.instance.test_result';

@@ -484,7 +484,7 @@ history; the progressive backfill fills them after the database is serving.
 
 ## 4. Provider Tables in `state.db` (Plan 29)
 
-Four tables created inside `state.db` (no separate database file) by `AgentStateDatabase`. They store the **Template/Instance** model that separates static provider templates (`ProviderProfile` in `ProviderRegistry`) from user-created connections (`ProviderInstance`), plus the durable provider dispatch hold. The schema is owned by the single `AgentStateDatabase` connection and accessed via `ProviderInstanceRepository` (`sanad-agent/agent/lib/core/provider_runtime/provider_instance_repository.dart`), which shares that connection with `SessionDB`. Secrets never live here — they are stored only in the `SecretStore` (the Agent vault `providers:` namespace), keyed by instance UUID.
+Five tables created inside `state.db` (no separate database file) by `AgentStateDatabase`. They store the **Template/Instance** model that separates static provider templates (`ProviderProfile` in `ProviderRegistry`) from user-created connections (`ProviderInstance`), plus the durable provider dispatch hold. The schema is owned by the single `AgentStateDatabase` connection and accessed via `ProviderInstanceRepository` (`sanad-agent/agent/lib/core/provider_runtime/provider_instance_repository.dart`), which shares that connection with `SessionDB`. Secrets never live here — they are stored only in the `SecretStore` (the Agent vault `providers:` namespace), keyed by instance UUID.
 
 ### 4.1. Entity-Relationship
 
@@ -493,6 +493,7 @@ erDiagram
     provider_instances ||--o{ provider_model_cache : "caches models"
     provider_instances ||--o{ recent_model_selections : "records picks"
     provider_instances ||--o{ provider_dispatch_holds : "holds usage window"
+    provider_instances ||--o{ provider_capability_settings : "stores ability choices"
 
     provider_instances {
         text id PK "UUID"
@@ -590,6 +591,20 @@ Durable provider-instance hold for a validated usage-window reset (Issue 442). T
 | `hold_until` | `TEXT` | Not-null | Canonical UTC ISO8601 instant until which dispatch is held |
 
 `ProviderDispatchHoldRepository` (`agent/lib/core/provider_runtime/provider_dispatch_hold_repository.dart`) owns reads and writes; `ProviderRateLimiter` restores it before admission and `RuntimeRecoveryService` publishes a later effective instant to matching live waiting notices immediately when another session extends it.
+
+### 4.6. `provider_capability_settings`
+
+Plan 746a additive per-ability state (user choices only). One row holds one user choice for one ability of one instance; **an absent row means the ability is enabled**, so shipped definitions derive absent state and no backfill or eager reconciliation write exists. Only the user's choices are persisted: re-enabling an ability deletes its opt-out row, and turning an ability off keeps one `enabled = 0` row and drops any default it held. The table is created last in the ordered module list (`provider_capability_schema.dart`), and `user_version` stays `0`.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `instance_id` | `TEXT` | Not-null, primary key (composite), FK → `provider_instances.id` ON DELETE CASCADE | Owning instance; a delete leaves no orphan row |
+| `ability` | `TEXT` | Not-null, primary key (composite) | Closed ability wire name from `provider_abilities.dart`; a row naming an ability this build does not know is ignored on read |
+| `enabled` | `INTEGER` | Not-null, default `1` | `0` is the chat/ability opt-out |
+| `default_model` | `TEXT` | Nullable | Default model of a non-chat ability |
+| `is_default` | `INTEGER` | Not-null, default `0` | One default per non-chat ability, enforced by `idx_provider_capability_single_default` (`UNIQUE (ability) WHERE is_default = 1`) and `CHECK (ability <> 'chat' OR is_default = 0)` |
+
+Turning chat off writes the opt-out row and the `provider_instances.is_default` change in one `SqliteTransaction.joinOrRun` unit, so a failed default write leaves no chat-off row behind. `provider_instances.is_default` stays the **only** chat default: chat never carries a default flag here. `ProviderCapabilitySettingsRepository` (`agent/lib/core/provider_runtime/provider_capability_settings_repository.dart`) is the single owner of this table and `ProviderAbilityService` is the single authority for ability state and the chat off switch. Rollback note: an older Agent opens the same database, ignores this table, keeps its legacy chat default and settings, and its delete cascades the rows away; it ignores the chat-off switch, so a chat-off instance can still be marked default by an older build and the upgraded Agent then reports chat as unassigned and fails closed.
 
 ## 5. Persisted Runtime State Tables (post-Plan 30)
 
@@ -1091,6 +1106,7 @@ After readiness:
 | `workspaces_schema.dart` | `workspaces`, plus the additively created `workspace_security_policies` table |
 | `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions, and the additive notice columns (`session_runtime_notices.wait_kind`, `session_runtime_notices.provider_message`) |
 | `provider_schema.dart` | `provider_instances`, `provider_model_cache`, `recent_model_selections`, and the additive `provider_dispatch_holds` table |
+| `provider_capability_schema.dart` | the additive `provider_capability_settings` table and its single-default index (Plan 746a), appended last |
 | `compaction_schema.dart` | session projection revisions and `session_compaction_operations` |
 | `maintenance_schema.dart` | `agent_maintenance_state` |
 | `user_secrets_schema.dart` | `user_secret_metadata`: the non-secret metadata of a stored user secret (Task 140), appended last |
@@ -1122,6 +1138,8 @@ Plan 622 extends all four snapshots by one additive nullable column in `runtime_
 Issue 442 extends all four snapshots by one additive object and one additive nullable column: `provider_dispatch_holds` (`provider_instance_id TEXT PRIMARY KEY`, `hold_until TEXT NOT NULL`) with its primary-key autoindex, created in `provider_schema.dart`, and `session_runtime_notices.wait_kind` (`TEXT`, nullable) appended after `retry_budget` through `safeAddColumn` in `runtime_work_schema.dart`. No existing object, column order, index, trigger, row, or foreign key otherwise moves; `sqlite_master` object count moves from 54 to 55 in every snapshot.
 
 Card 248 (task 706) extends all four snapshots by one additive nullable column: `session_runtime_notices.provider_message` (`TEXT`), appended after `wait_kind` through `safeAddColumn` in `runtime_work_schema.dart`. An existing row keeps it null and therefore only `message`, which an older Client and this Client's fallback both render as-is; no backfill, rewrite, or column move is required, and an old Agent opening the wider table ignores the extra column.
+
+Plan 746a extends all four snapshots by two additive objects each: `provider_capability_settings` and its partial unique index `idx_provider_capability_single_default`, created in `provider_capability_schema.dart` appended last. No earlier object, column, index or row moves; `sqlite_master` object count moves from 58 to 60 in every snapshot, and legacy fixtures need no new SQL because the table is purely additive.
 
 Committed snapshots live in `agent/test/evolution/fixtures/agent_state/*.schema.txt`; the legacy inputs are the sibling `*.sql.txt` files and contain synthetic placeholders only — no user data or secrets. The legacy payloads carry a trailing `.txt` so no final path component ends in `.sql`: the private Production deploy archives this repository and its host-side artifact check rejects archive members ending in `pem`, `key`, `p12`, `pfx`, `dump`, or `sql`. `agent/test/guards/deploy_artifact_suffix_guard_test.dart` enforces that naming rule over every tracked file, with only `client/release/shared/dsa_pub.pem` allowlisted because both clients embed it.
 

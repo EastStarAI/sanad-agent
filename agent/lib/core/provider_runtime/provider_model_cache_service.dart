@@ -189,7 +189,8 @@ class ProviderModelCacheService {
 
       // Model list fetches do not require a user-selected model; use a
       // placeholder so the adapter can be resolved for the instance.
-      final signature = _runtime.resolveSignature(
+      // The catalog is not a chat route: a chat-off connection still refreshes.
+      final signature = _runtime.resolveCatalogSignature(
         providerId: instanceId,
         modelId: instance.defaultModel ?? '_model_list_fetch_',
       );

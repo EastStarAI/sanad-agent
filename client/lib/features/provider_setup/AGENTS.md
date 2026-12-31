@@ -8,6 +8,7 @@ This contract applies to `client/lib/features/provider_setup/`.
 - Do not hardcode provider catalogs or synthesize instances from templates.
 - Query and mutate provider state through the feature client with explicit target-device context; presentation must not call sockets directly.
 - Runtime readiness comes from authoritative instance status, not cache presence or a populated model list.
+- Provider ability data is additive on the wire: an older Agent answer carries none, which renders as the chat-only surface (`supportsAbilities == false`, `chatEnabled == true`) and disables ability writes the Client cannot make; the chat picker skips a chat-off instance while its connection stays listed.
 
 ## Reusable Flow
 - `ProviderSetupFlow` is the public reusable entry point for onboarding and Settings.

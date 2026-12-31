@@ -6,6 +6,8 @@ import 'package:uuid/uuid.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
@@ -711,6 +713,47 @@ context:
       final adapter2 = runtime.adapterFor(sig2);
       expect(adapter2, isA<BaseOpenAIAdapter>());
       expect(identical(adapter1, adapter2), isFalse);
+    });
+    test('refuses a chat-off pinned route and a chat-off default', () {
+      repo.createInstance(
+        ProviderInstance(
+          id: 'inst-chat-off',
+          templateId: 'openai',
+          displayName: 'OpenAI Off',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          baseUrl: 'https://api.openai.com/v1',
+          defaultModel: 'gpt-4o',
+          status: 'ready',
+          isDefault: true,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+      ProviderAbilityService(repo).setAbilityEnabled(
+        instance: repo.findById('inst-chat-off')!,
+        ability: ProviderAbility.chat,
+        enabled: false,
+      );
+
+      // The pinned route fails closed; it is never rerouted to another row.
+      expect(
+        () => runtime.resolveSignature(providerId: 'inst-chat-off'),
+        throwsA(
+          isA<ProviderAbilityException>().having(
+            (e) => e.code,
+            'code',
+            'chat_disabled',
+          ),
+        ),
+      );
+      // A pre-746a build ignores the switch and can still mark the row
+      // default; the implicit route fails closed on it too.
+      repo.setDefault('inst-chat-off');
+      expect(
+        () => runtime.resolveSignature(),
+        throwsA(isA<ProviderAbilityException>()),
+      );
     });
   });
 }

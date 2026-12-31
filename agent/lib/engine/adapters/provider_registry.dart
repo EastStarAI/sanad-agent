@@ -1,3 +1,4 @@
+import '../../core/provider_runtime/provider_abilities.dart';
 import '../../core/provider_runtime/provider_protocol_constants.dart';
 import 'provider_profile.dart';
 
@@ -52,6 +53,10 @@ class ProviderRegistry {
       docsUrl: 'https://opencode.ai/auth',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
+      // Plan 746a: its catalog also lists decision models; they are classified
+      // out of the chat list with no execution path. The curated list itself
+      // is pending its separate review.
+      abilities: [ProviderAbility.chat, ProviderAbility.decisions],
     ),
     // codex
     ProviderProfile(

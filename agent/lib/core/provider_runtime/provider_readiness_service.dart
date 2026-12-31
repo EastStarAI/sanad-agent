@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_error.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -80,6 +81,9 @@ class ProviderReadinessService {
 
   ProviderReadinessService(this._repo, this._secretStore);
 
+  /// Plan 746a: a chat-off instance is never a usable chat default.
+  late final ProviderAbilityService _abilities = ProviderAbilityService(_repo);
+
   /// The default instance only. Never silently selects the first row when no
   /// default is set — fail-closed so readiness surfaces the missing default
   /// explicitly (Plan 29 §3.10, criterion 24/25).
@@ -97,10 +101,11 @@ class ProviderReadinessService {
     return (model == null || model.isEmpty) ? null : model;
   }
 
-  /// The single default instance, or null. Never the first row.
+  /// The single chat default, or null. Never the first row, and never a
+  /// chat-off instance.
   static ProviderInstance? defaultInstance(
     ProviderInstanceRepository repository,
-  ) => repository.findDefault();
+  ) => ProviderAbilityService(repository).chatDefault();
 
   /// The route a conversation starts on for [instance]: its selected model
   /// and, when [thinking] is supplied, the level the route advertises as its
@@ -160,6 +165,15 @@ class ProviderReadinessService {
         hasProvider: false,
         runtimeReady: false,
         reason: 'No provider instance is configured.',
+      );
+    }
+    if (!_abilities.chatEnabled(defaultInst.id)) {
+      return ProviderReadiness(
+        hasProvider: true,
+        runtimeReady: false,
+        activeProvider: defaultInst.id,
+        activeModel: selectedModelOf(defaultInst),
+        reason: 'Chat is turned off for the active provider.',
       );
     }
     final model = routeFor(defaultInst)?.model;
