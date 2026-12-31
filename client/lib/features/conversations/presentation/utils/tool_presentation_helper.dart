@@ -647,6 +647,10 @@ class ToolPresentationHelper {
     final resolved = resolveToolCall(event);
     final mapInput = resolved.arguments;
     final rawName = resolved.name;
+    // The request is the point of an image call, however long it is.
+    if (rawName == 'generate_image') {
+      return mapInput['prompt']?.toString().trim().replaceAll(RegExp(r'\s+'), ' ') ?? '';
+    }
     if (usesFieldsView(rawName)) return mainInputSummary(mapInput);
 
     final cleanName = rawName.startsWith('mcp__filesystem__') ? rawName.replaceFirst('mcp__filesystem__', '') : rawName;
@@ -750,6 +754,9 @@ class ToolPresentationHelper {
   }
 
   static String localizedTitle(String cleanTitle, {bool isArabic = false}) {
+    if (cleanTitle == 'Generate image') {
+      return lookupAppLocalizations(Locale(isArabic ? 'ar' : 'en')).toolTitleGenerateImage;
+    }
     if (!isArabic) return cleanTitle;
     return switch (cleanTitle) {
       'Read' => 'قراءة',
@@ -843,6 +850,7 @@ class ToolPresentationHelper {
     if (name == 'tool_search') return 'Search Capabilities';
     if (name == 'skill_load') return 'Skill Load';
     if (name == 'memory') return 'Memory';
+    if (name == 'generate_image') return 'Generate image';
 
     return formatToolWord(name);
   }

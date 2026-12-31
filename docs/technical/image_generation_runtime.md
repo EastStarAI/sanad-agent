@@ -103,7 +103,8 @@ Unlike `view_image` and `system_screenshot`, `generate_image` does not fail
 closed on an unknown or unsupported current-route image-input capability. It
 always returns the typed image block: routes that accept images receive pixels,
 and text-only routes retain the stored image and its Agent media descriptor.
-Client rendering of generated-image rows is not part of this card. The wire codec still
+The Client tool row is titled
+"Generate image" (localized) and shows the request prompt as its detail. The wire codec still
 enforces route image-input capability before any pixels are sent to a model.
 
 One INFO line is emitted on completion with status, byte count, dimensions,
@@ -131,6 +132,14 @@ and permission denial send nothing and report plain cancellation or denial.
 Provider failover and resumed history never re-dispatch `generate_image`; a
 completed result resolves from its durable media reference and history, never by
 generating again.
+
+Inside one user turn, a call id repeated with the same arguments reaches the
+binding at most once, also when a later provider request or a fallback provider
+emits it: the result already in the turn's history answers the repeat (errors and
+unknown outcomes included). A new user turn is a fresh call. Within a single
+reply, only repeats with the same id and arguments are dropped before the
+assistant message is stored. Distinct calls still require distinct provider ids
+for reliable result pairing.
 
 ## Out of scope for this card
 

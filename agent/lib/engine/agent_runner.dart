@@ -1302,7 +1302,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         }
       }
     }
-    final responseMessage = response.message.copyWith(
+    final responseMessage = withExactPaidRepeatsRemoved(response.message).copyWith(
       finishReason: response.finishReason == LLMFinishReason.unknown
           ? response.message.finishReason
           : response.finishReason,
