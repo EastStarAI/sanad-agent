@@ -48,6 +48,14 @@ class ProviderEndpointResolver {
         'Invalid $context: unsupported scheme "${uri.scheme}".',
       );
     }
+    // Embedded userinfo is a credential in the address: it would be stored,
+    // projected, and sent to every endpoint under this base. Reject it here,
+    // the one gate every storage and endpoint-resolution path passes through.
+    if (uri.userInfo.isNotEmpty) {
+      throw FormatException(
+        'Invalid $context: embedded credentials are not accepted.',
+      );
+    }
     return uri;
   }
 

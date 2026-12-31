@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../core/provider_runtime/credential_redirect_client.dart';
 import '../runtime/run_cancellation_scope.dart';
 import 'llm_request_options.dart';
 import 'provider_payload_decode_exception.dart';
@@ -19,26 +20,31 @@ class ProviderRequestTransport {
   }) : _options = options,
        _scope = options.cancellationScope,
        _watchdogs = options.watchdogs {
-    final effectiveFactory = requestClientFactory ?? options.requestClientFactory;
+    final effectiveFactory =
+        requestClientFactory ?? options.requestClientFactory;
+    final http.Client chosenClient;
     if (effectiveFactory != null) {
-      _client = effectiveFactory();
+      chosenClient = effectiveFactory();
       _ownsClient = true;
     } else if (requestClient != null) {
-      _client = requestClient;
+      chosenClient = requestClient;
       // An explicitly supplied request client is still request-owned when a
       // cancellation scope is present. This keeps test/custom transports as
       // interruptible as the default per-run client.
       _ownsClient = _scope != null;
     } else if (_scope != null) {
-      _client = http.Client();
+      chosenClient = http.Client();
       _ownsClient = true;
     } else if (adapterSharedClient != null) {
-      _client = adapterSharedClient;
+      chosenClient = adapterSharedClient;
       _ownsClient = false;
     } else {
-      _client = http.Client();
+      chosenClient = http.Client();
       _ownsClient = true;
     }
+    // Every runtime request carries the provider credential: one shared
+    // guard refuses cross-origin redirects for sync and streaming alike.
+    _client = CredentialRedirectClient.wrap(chosenClient);
 
     if (_scope != null) {
       if (!_scope.isPublicationOpen) {

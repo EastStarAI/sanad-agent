@@ -198,8 +198,10 @@ class ProviderReadinessService {
         runtimeReady: false,
         activeProvider: defaultInst.id,
         activeModel: model,
-        reason: summary.accountLabel != null
-            ? 'Sign in required for ${summary.accountLabel}.'
+        // Readiness text names no account: the label belongs only to the
+        // provider list projection, never to a reason a test result carries.
+        reason: summary.status == 'relogin_required'
+            ? 'Sign in required.'
             : 'Credential missing or expired.',
       );
     }
