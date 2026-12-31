@@ -1,28 +1,111 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// The blocking provider-setup overlay shown over Home for a device that
 /// cannot start a conversation until a provider is ready.
-class ProviderSetupGate extends StatelessWidget {
+///
+/// Task 1282: the overlay hosts the three Add provider steps inline for the
+/// selected (possibly remote) device. It ends only once a chat provider is
+/// ready on that device; closing the steps restarts them, and the gate's
+/// own close skips exactly as before.
+class ProviderSetupGate extends StatefulWidget {
   final DeviceConfig device;
   final ValueChanged<ProviderReadinessDto> onReady;
   final VoidCallback onSkip;
 
   const ProviderSetupGate({
+    super.key,
     required this.device,
     required this.onReady,
     required this.onSkip,
   });
 
   @override
+  State<ProviderSetupGate> createState() => _ProviderSetupGateState();
+}
+
+class _ProviderSetupGateState extends State<ProviderSetupGate> {
+  late ProviderSetupCubit _cubit;
+  int _flowGeneration = 0;
+  bool _verifyingChat = false;
+  bool _leaving = false;
+
+  ProviderSetupCubit _createCubit(DeviceConfig device) => ProviderSetupCubit(
+    client: getIt<ProviderSetupClient>(),
+    agent: device,
+    showReadyState: false,
+    addFlow: true,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _cubit = _createCubit(widget.device);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderSetupGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.device.id != widget.device.id) {
+      unawaited(_cleanupAndClose(_cubit));
+      _cubit = _createCubit(widget.device);
+      _flowGeneration++;
+      _leaving = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_cleanupAndClose(_cubit));
+    super.dispose();
+  }
+
+  Future<void> _cleanupAndClose(ProviderSetupCubit cubit) async {
+    if (cubit.isClosed) return;
+    // A sign-in still running when the gate closes is ended and its
+    // provisional connection removed before the cubit closes.
+    await cubit.cleanupProvisional();
+    await cubit.close();
+  }
+
+  Future<void> _onStepsClosed() async {
+    if (_verifyingChat || !mounted) return;
+    _verifyingChat = true;
+    final ready = await firstStartChatReadiness(
+      getIt<ProviderSetupClient>(),
+      agent: widget.device,
+    );
+    _verifyingChat = false;
+    if (!mounted) return;
+    if (ready != null) {
+      widget.onReady(ready);
+      return;
+    }
+    setState(() => _flowGeneration++);
+  }
+
+  Future<void> _onSkipPressed() async {
+    if (_leaving) return;
+    _leaving = true;
+    await _cubit.cleanupProvisional();
+    if (mounted) widget.onSkip();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     // A bounded overlay has to fit the device it is shown on: a fixed 760x700
     // card is clamped by the viewport anyway, so state the clamp explicitly and
     // give a phone its width back instead of relying on silent clamping.
@@ -40,7 +123,10 @@ class ProviderSetupGate extends StatelessWidget {
               maxHeight: math.min(700, viewport.height - margin * 2),
             ),
             margin: EdgeInsets.all(margin),
-            padding: EdgeInsets.all(viewport.width < 600 ? 16 : 24),
+            // Phone padding is 8, not 16: the steps were designed for the
+            // full-width sheet, and at 402 the gate's margin plus 16px of
+            // padding squeezed a link row past its width (1282).
+            padding: EdgeInsets.all(viewport.width < 600 ? 8 : 24),
             decoration: BoxDecoration(
               color: theme.colorScheme.surface,
               borderRadius: BorderRadius.circular(24),
@@ -63,7 +149,7 @@ class ProviderSetupGate extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        AppLocalizations.of(context)!.providerSetupRequired,
+                        l10n.providerSetupRequired,
                         style: theme.textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -71,19 +157,15 @@ class ProviderSetupGate extends StatelessWidget {
                     ),
                     IconButton(
                       key: const Key('provider_setup_gate_close'),
-                      onPressed: onSkip,
+                      onPressed: () => unawaited(_onSkipPressed()),
                       icon: const Icon(Icons.close),
-                      tooltip: AppLocalizations.of(
-                        context,
-                      )!.closeProviderSetup,
+                      tooltip: l10n.closeProviderSetup,
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  AppLocalizations.of(
-                    context,
-                  )!.providerSetupBody(device.name),
+                  l10n.providerSetupBody(widget.device.name),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                     height: 1.45,
@@ -91,10 +173,12 @@ class ProviderSetupGate extends StatelessWidget {
                 ),
                 const SizedBox(height: 20),
                 Expanded(
-                  child: ProviderSetupFlow(
-                    device: device,
-                    showReadyState: false,
-                    onReady: onReady,
+                  child: AddProviderFlow(
+                    key: ValueKey('provider_setup_gate_flow_$_flowGeneration'),
+                    cubit: _cubit,
+                    deviceName: widget.device.displayName(l10n),
+                    tasks: const [],
+                    onClose: _onStepsClosed,
                   ),
                 ),
               ],

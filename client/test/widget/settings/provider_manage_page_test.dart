@@ -1008,9 +1008,11 @@ void main() {
       find.byKey(const Key('provider_manage_setup_dialog')),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(const Key('model_option_m2')));
+    await tester.tap(find.byKey(const Key('add_provider_done_model_row')));
+    await _pump(tester, 4);
+    await tester.tap(find.byKey(const Key('add_provider_model_option_m2')));
     await _pump(tester);
-    await tester.tap(find.byKey(const Key('confirm_model_button')));
+    await tester.tap(find.byKey(const Key('add_provider_done_button')));
     await _pump(tester, 10);
     expect(
       result.client.updateCalls.any((call) => call['defaultModel'] == 'm2'),

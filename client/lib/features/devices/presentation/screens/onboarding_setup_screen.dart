@@ -17,8 +17,10 @@ import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.d
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/installation_terminal_view.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/onboarding_setup_choices.dart';
+import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -37,6 +39,9 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
   bool _providerChecked = false;
   bool _checkingProvider = false;
   String? _error;
+  ProviderSetupCubit? _providerCubit;
+  int _providerFlowGeneration = 0;
+  bool _verifyingChat = false;
   late final String _targetVersion; // The pinned release version tag
 
   @override
@@ -56,6 +61,48 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
         unawaited(_checkProviderReadiness());
       }
     });
+  }
+
+  @override
+  void dispose() {
+    final cubit = _providerCubit;
+    if (cubit != null && !cubit.isClosed) {
+      // A sign-in still running when this screen goes away is ended and
+      // its provisional connection removed before the cubit closes.
+      unawaited(_cleanupProviderCubit(cubit));
+    }
+    super.dispose();
+  }
+
+  Future<void> _cleanupProviderCubit(ProviderSetupCubit cubit) async {
+    await cubit.cleanupProvisional();
+    await cubit.close();
+  }
+
+  /// The steps leave only through here: Done, Use-then-close and plain
+  /// close all land alike, and home opens only once a chat provider is
+  /// ready. Anything else restarts the steps at the pick step — closing
+  /// them can neither enter the app without a provider nor dead-end.
+  Future<void> _onProviderStepsClosed() async {
+    if (_verifyingChat || !mounted) return;
+    _verifyingChat = true;
+    final ready = await firstStartChatReadiness(
+      getIt<ProviderSetupClient>(),
+    );
+    _verifyingChat = false;
+    if (!mounted) return;
+    if (ready != null && _isTopRoute()) {
+      context.go(AppRoutes.home);
+      return;
+    }
+    setState(() => _providerFlowGeneration++);
+  }
+
+  String _providerDeviceName(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final state = context.read<DeviceCubit>().state;
+    final agent = state is DeviceActive ? state.activeAgent : null;
+    return agent?.displayName(l10n) ?? l10n.devicesThisDevice;
   }
 
   void _onInstallSuccess() {
@@ -82,6 +129,11 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
       if (readiness.runtimeReady) {
         context.go(AppRoutes.home);
       } else {
+        _providerCubit ??= ProviderSetupCubit(
+          client: getIt<ProviderSetupClient>(),
+          showReadyState: false,
+          addFlow: true,
+        );
         setState(() => _showProviderSetup = true);
       }
     } catch (e) {
@@ -194,10 +246,12 @@ class _OnboardingSetupScreenState extends State<OnboardingSetupScreen> {
                 ),
               )
             : _showProviderSetup
-            ? ProviderSetupFlow(
-                onReady: (_) {
-                  if (mounted && _isTopRoute()) context.go(AppRoutes.home);
-                },
+            ? AddProviderFlow(
+                key: ValueKey('first_start_flow_$_providerFlowGeneration'),
+                cubit: _providerCubit!,
+                deviceName: _providerDeviceName(context),
+                tasks: const [],
+                onClose: _onProviderStepsClosed,
               )
             : _showTerminal
             ? InstallationTerminalView(

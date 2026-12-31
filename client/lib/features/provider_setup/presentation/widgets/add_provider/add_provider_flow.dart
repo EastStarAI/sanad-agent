@@ -2,7 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_connect_view.dart';
@@ -46,8 +50,7 @@ class AddProviderFlow extends StatefulWidget {
   final bool supportsDictationSourceSelection;
 
   /// Sends `selectTranscriptionSource` for one connection (task 1277).
-  final Future<bool> Function(String providerInstanceId, String mode)?
-  onUseTranscriptionSource;
+  final Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource;
 
   @override
   State<AddProviderFlow> createState() => _AddProviderFlowState();
@@ -233,16 +236,13 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   bool _declaresChat(ProviderTemplateDto template) =>
-      template.abilities.isEmpty ||
-      template.abilities.any((a) => a.ability == 'chat');
+      template.abilities.isEmpty || template.abilities.any((a) => a.ability == 'chat');
 
   bool _transcriptionInUse(ProviderSetupState state) {
     if (_usedTranscription) return true;
     final instance = state.selectedInstance;
     if (instance == null) return false;
-    final task = widget.tasks
-        .where((task) => task.ability == 'transcription')
-        .firstOrNull;
+    final task = widget.tasks.where((task) => task.ability == 'transcription').firstOrNull;
     return task != null && task.providerInstanceId == instance.id;
   }
 
@@ -478,21 +478,16 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     // Review 1281 points 2+6: the failure screen also serves a
     // transcription-only template whose key check recorded a
     // non-definitive cause (its discovery status is failed then).
-    final modelFailed =
-        !_manualModelSaved &&
-        (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
+    final modelFailed = !_manualModelSaved && (_modelFailureSeen || discovery == ModelDiscoveryStatus.failed);
     return AddProviderDoneView(
       cubit: widget.cubit,
       template: template,
       instance: instance,
       tasks: widget.tasks,
       chatInUse: _chatInUse(state),
-      supportsDictationSourceSelection:
-          widget.supportsDictationSourceSelection,
+      supportsDictationSourceSelection: widget.supportsDictationSourceSelection,
       transcriptionInUse: _transcriptionInUse(state),
-      onUseTranscription: widget.onUseTranscriptionSource == null
-          ? null
-          : _useTranscription,
+      onUseTranscription: widget.onUseTranscriptionSource == null ? null : _useTranscription,
       modelFailed: modelFailed,
       loadingModels: modelFailed && discovery == ModelDiscoveryStatus.loading,
       onUseChat: _useChat,
@@ -505,6 +500,38 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 }
 
+/// Task 1282 first-start completion: the authoritative readiness answer
+/// plus, when the Agent declares abilities, a ready chat connection.
+/// An older Agent declares none and its `runtime_ready` verdict stands, so
+/// first start can never dead-end on an Agent that predates abilities; a
+/// transcription-only connection never satisfies it. A failed instance
+/// list falls back to that same verdict rather than trapping the user.
+Future<ProviderReadinessDto?> firstStartChatReadiness(
+  ProviderSetupClient client, {
+  DeviceConfig? agent,
+}) async {
+  final ProviderReadinessDto readiness;
+  try {
+    readiness = await client.runtimeCheck(agent: agent);
+  } catch (_) {
+    return null;
+  }
+  if (!readiness.runtimeReady) return null;
+  final List<ProviderInstanceDto> instances;
+  try {
+    instances = await client.listInstances(agent: agent);
+  } catch (_) {
+    return readiness;
+  }
+  if (!instances.any((instance) => instance.supportsAbilities)) {
+    return readiness;
+  }
+  final chatReady = instances.any(
+    (instance) => instance.status == 'ready' && instance.chatEnabled,
+  );
+  return chatReady ? readiness : null;
+}
+
 /// Opens the three-step Add provider surface: a phone bottom sheet or a small
 /// centered desktop window, chosen from the available width at call time.
 Future<void> showAddProviderSheet({
@@ -515,8 +542,7 @@ Future<void> showAddProviderSheet({
   VerificationPageLauncher? verificationLauncher,
   VoidCallback? onCompleted,
   bool supportsDictationSourceSelection = false,
-  Future<bool> Function(String providerInstanceId, String mode)?
-  onUseTranscriptionSource,
+  Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource,
 }) async {
   final screenWidth = MediaQuery.sizeOf(context).width;
   final isPhone = screenWidth < 600;
@@ -556,8 +582,7 @@ Future<void> showAddProviderSheet({
                       showGrab: true,
                       verificationLauncher: verificationLauncher,
                       onCompleted: onCompleted,
-                      supportsDictationSourceSelection:
-                          supportsDictationSourceSelection,
+                      supportsDictationSourceSelection: supportsDictationSourceSelection,
                       onUseTranscriptionSource: onUseTranscriptionSource,
                     ),
                   ),
@@ -602,8 +627,7 @@ Future<void> showAddProviderSheet({
                   tasks: tasks,
                   verificationLauncher: verificationLauncher,
                   onCompleted: onCompleted,
-                  supportsDictationSourceSelection:
-                      supportsDictationSourceSelection,
+                  supportsDictationSourceSelection: supportsDictationSourceSelection,
                   onUseTranscriptionSource: onUseTranscriptionSource,
                 ),
               ),

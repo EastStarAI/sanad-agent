@@ -16,9 +16,13 @@ import 'package:url_launcher/url_launcher.dart';
 typedef VerificationPageLauncher = Future<bool> Function(Uri uri);
 
 class DeviceCodeAuthView extends StatefulWidget {
-  const DeviceCodeAuthView({super.key, this.verificationLauncher});
+  const DeviceCodeAuthView({super.key, this.verificationLauncher, this.onClose});
 
   final VerificationPageLauncher? verificationLauncher;
+
+  /// Task 1282 relink host: Back and Cancel close the host dialog instead
+  /// of navigating a setup flow that no longer surrounds this view.
+  final VoidCallback? onClose;
 
   @override
   State<DeviceCodeAuthView> createState() => _DeviceCodeAuthViewState();
@@ -58,8 +62,7 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
               const SizedBox(height: 24),
               if (session?.hasError ?? false)
                 _ErrorPanel(
-                  message:
-                      state.error ?? l10n.providerSetupSignInStartFailed,
+                  message: state.error ?? l10n.providerSetupSignInStartFailed,
                 )
               else if (session == null)
                 const Center(child: AppProgressIndicator())
@@ -119,8 +122,7 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
                   )
                 else if (state.verificationLaunchAttempted)
                   Text(
-                    state.verificationLaunchError ??
-                        l10n.providerSetupOpenVerificationToContinue,
+                    state.verificationLaunchError ?? l10n.providerSetupOpenVerificationToContinue,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.error,
@@ -172,14 +174,13 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
           footer: Row(
             children: [
               TextButton(
-                onPressed: () =>
-                    context.read<ProviderSetupCubit>().backToProviderDetails(),
+                onPressed: widget.onClose ?? () => context.read<ProviderSetupCubit>().backToProviderDetails(),
                 child: Text(l10n.providerSetupBack),
               ),
               const Spacer(),
               TextButton.icon(
                 key: const Key('cancel_device_auth_button'),
-                onPressed: () => _confirmDiscard(context),
+                onPressed: widget.onClose ?? () => _confirmDiscard(context),
                 icon: const Icon(Icons.close),
                 label: Text(l10n.cancel),
               ),
