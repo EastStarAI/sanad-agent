@@ -83,10 +83,46 @@ void main() {
   );
 
   test(
-    'names must be environment names that are not protected or Sanad credentials',
+    'rejecting the vault index name leaves earlier secrets intact',
+    () async {
+      final vaults = await SecretVaults.open(store: store);
+      final secrets = UserSecretVault(vaults: () => vaults);
+      await secrets.store({'DEMO_A': 'dummy-a', 'DEMO_B': 'dummy-b'});
+      final before = Map<String, String>.of(store.values);
+
+      await expectLater(
+        secrets.store({'index': 'dummy-index'}),
+        throwsArgumentError,
+      );
+      expect(UserSecretVault.nameRejection('index'), 'reserved_name');
+      expect(store.values, before);
+
+      final reopened = await SecretVaults.openDetached(store: store);
+      final reopenedSecrets = UserSecretVault(vaults: () => reopened);
+      expect(reopenedSecrets.names(), ['DEMO_A', 'DEMO_B']);
+      expect(reopenedSecrets.resolve(['DEMO_A', 'DEMO_B']).values, {
+        'DEMO_A': 'dummy-a',
+        'DEMO_B': 'dummy-b',
+      });
+    },
+  );
+
+  test(
+    'names must be environment names that are not protected operator keys',
     () {
       expect(UserSecretVault.nameRejection('DEMO_TOKEN'), isNull);
       expect(UserSecretVault.nameRejection('_private1'), isNull);
+      // A provider or config credential name is a valid user-secret name:
+      // the stored `custom:` value, never Sanad's own environment, is used.
+      for (final name in [
+        'GROQ_API_KEY',
+        'groq_api_key',
+        'OPENAI_API_KEY',
+        'LLM_API_KEY',
+        'SERPER_API_KEY',
+      ]) {
+        expect(UserSecretVault.nameRejection(name), isNull, reason: name);
+      }
       for (final name in ['', '1ABC', 'A-B', 'A B', 'a:b', 'X' * 65]) {
         expect(
           UserSecretVault.nameRejection(name),
@@ -100,8 +136,10 @@ void main() {
         'LD_PRELOAD',
         'DYLD_X',
         'SANAD_HOME',
-        'OPENAI_API_KEY',
-        'LLM_API_KEY',
+        'SANAD_X',
+        'sanad_x',
+        'GIT_SSH_COMMAND',
+        'GIT_CONFIG_KEY_0',
       ]) {
         expect(
           UserSecretVault.nameRejection(name),

@@ -346,7 +346,7 @@ class UserSecretCatalog {
       switch (rejection) {
         'reserved_name' => UserSecretFailure(
           UserSecretFailureCode.reservedSecretName,
-          '$name is a protected or Sanad-owned variable name.',
+          '$name is reserved and cannot name a user secret.',
         ),
         _ => UserSecretFailure(
           UserSecretFailureCode.invalidSecretName,
