@@ -153,6 +153,21 @@ function runIsFinished(runDir) {
 }
 
 /**
+ * Nothing else can come: every watched run has ended, or has no running,
+ * stopped, held, or queued task left. A gathered batch ends on this instead of
+ * waiting out its window for events that cannot arrive.
+ */
+function nothingLeftToRun(runDirs) {
+  if (!runDirs.length) return false;
+  return runDirs.every((runDir) => {
+    const manifest = readManifestQuiet(runDir);
+    if (!manifest) return true;
+    if (['completed', 'stale', 'failed'].includes(manifest.status)) return true;
+    return Object.values(manifest.tasks || {}).every((task) => task && TERMINAL_STATUSES.has(task.status));
+  });
+}
+
+/**
  * D49 level 3 waits for a free seat: true when every watched run is below its
  * concurrency limit. An unknown limit is not a promise of a free seat, so a run
  * with active work and no recorded maximum counts as full.
@@ -807,6 +822,20 @@ export async function watchCommand(options) {
   const grouped = settings.loaded && options.json !== true;
   const hooks = settings.hooks;
   const idleMs = settings.idleMs;
+  // gatherSec > 0 holds an ordinary event for its window and prints everything
+  // that arrives as one batch; zero keeps the immediate batch of every cycle.
+  const gatherMs = settings.gatherMs ?? 0;
+  let gathering = null;
+  const joinOnlyKinds = new Set(['health_failed', 'external_notice', 'external_event']);
+  const startsGathering = (entry) => !joinOnlyKinds.has(entry.kind);
+  const endsGathering = (entry) => entry.kind === 'external_event';
+  // Reminders are read from shared stores on every cycle, so a held reminder is
+  // marked to keep the next cycle from gathering the same one twice.
+  const gatherKey = (entry) => {
+    if (entry.kind === 'reminder_due' && entry.reminderId) return `reminder:${entry.reminderId}`;
+    if (entry.kind === 'stopped_reminder' && entry.stoppedKey) return `stopped:${entry.stoppedKey}`;
+    return null;
+  };
 
   const cursor = loadCursor(cursorPath);
   const runs = runDirs.map((runDir) => ({
@@ -918,7 +947,9 @@ export async function watchCommand(options) {
           pendingStopped.set(key, now);
           continue;
         }
-        const saved = cursor.stopped?.[key];
+        // A reminder already held by an unprinted gathered batch is pending, not
+        // yet in the cursor, and must not be gathered a second time.
+        const saved = cursor.stopped?.[key] ?? pendingStopped.get(key);
         const lastAt = Number.isFinite(saved) ? saved : sinceMs;
         if (lastAt == null) {
           pendingStopped.set(key, now);
@@ -1191,7 +1222,9 @@ export async function watchCommand(options) {
 
   const entryId = (entry) => entry.taskId ?? entry.itemId ?? entry.reminderId ?? entry.kind ?? 'event';
 
-  const cycle = async ({ forceExternal = false } = {}) => {
+  // One cycle's readable events, before anything is printed: reconcile each
+  // run, scan the journals, read reminders, and poll the external sources.
+  const collect = ({ forceExternal = false } = {}) => {
     for (const runDir of runDirs) reconcileRun(runDir);
     const localBatch = scan();
     const dueReminders = readDueReminders();
@@ -1232,6 +1265,24 @@ export async function watchCommand(options) {
     }
     // Hook events are produced between cycles and join the next batch.
     batch.push(...hookQueue.splice(0));
+    return batch;
+  };
+
+  // A held gathering prints nothing and lets the cursor pass nothing: only the
+  // in-memory handled boundary moves so the next scan skips what is already
+  // held instead of reading it twice; the durable cursor stays at the last
+  // printed sequence, so a watcher stopped or killed now replays the batch.
+  const hold = () => {
+    for (const run of runs) {
+      run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
+    }
+    return 0;
+  };
+
+  // One printed batch: header, every complete entry, the route lines, the
+  // cursor, the closing now: line, and the after hook once.
+  const publish = async (batch) => {
+    const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
     const routePlans = options.json ? [] : planRouteLines(batch, { runDirs, manifests });
     if (batch.length > 0) {
       if (!grouped) {
@@ -1278,6 +1329,40 @@ export async function watchCommand(options) {
     }
     if (batch.length > 0) await runAfterHook();
     return batch.length;
+  };
+
+  const cycle = async ({ forceExternal = false } = {}) => {
+    const batch = collect({ forceExternal });
+    if (gatherMs > 0) {
+      // Only an ordinary event opens a gathering; a health event or a board
+      // event alone prints at once, exactly as it did before gatherSec.
+      if (!gathering && (forceExternal || !batch.some(startsGathering))) return publish(batch);
+      if (!gathering) {
+        // The window runs from the ordinary event that opened it, not from when
+        // this watcher happened to notice it (an old replayed event never waits).
+        const first = batch.find(startsGathering);
+        const at = parseIsoMillis(first?.at) ?? clockNowMs();
+        gathering = { entries: [], keys: new Set(), deadlineMs: at + gatherMs };
+      }
+      for (const entry of batch) {
+        const key = gatherKey(entry);
+        if (key && gathering.keys.has(key)) continue;
+        if (key) gathering.keys.add(key);
+        gathering.entries.push(entry);
+      }
+      // A board event ends the gathering at once and prints what was gathered
+      // with it; a health event only joins; so does every ordinary event until
+      // the window closes or nothing is left to happen.
+      const ended = forceExternal
+        || batch.some(endsGathering)
+        || nothingLeftToRun(runDirs)
+        || clockNowMs() >= gathering.deadlineMs;
+      if (!ended) return hold();
+      const entries = gathering.entries;
+      gathering = null;
+      return publish(entries);
+    }
+    return publish(batch);
   };
 
   for (const dir of new Set(runs.map((run) => dirname(run.journal)))) {
@@ -1342,6 +1427,14 @@ export async function watchCommand(options) {
   try {
     while (!stopped) {
       if (timedOut) {
+        if (gathering) {
+          // An event gathered inside the window is a new actionable event, so the
+          // timeout re-arms instead of cutting the gathering short: only the
+          // window, a board event, or an empty run ends the batch.
+          timedOut = false;
+          armDeadline();
+          continue;
+        }
         // The final cycle can still flush a held external batch. An event it
         // printed is a normal success: the cursor consumed it, so declaring a
         // timeout would make its reader discard the only copy.

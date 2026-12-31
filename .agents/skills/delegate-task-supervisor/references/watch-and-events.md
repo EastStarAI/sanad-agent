@@ -15,11 +15,29 @@ Read this when you run `watch` with an external source, use a linger window, or 
 the coordinator runs no caller loop and sets no caller timeout. The config
 holds `run` (a string or array; default the live run of the per-user seat),
 `cursor`, `external` (one or more `command` / `file:<path>` sources),
-`runningCards`, `idleMin`, and the optional command hooks `health`, `after`, and
+`runningCards`, `idleMin`, `gatherSec` (default `0`), and the optional command
+hooks `health`, `after`, and
 `work`. Explicit options still win over the file. In that configured text mode a
 batch prints `EVENTS <n>` with its task and external ids, every event complete
 (an external comment is never cut), a finished task's verdict, merge-blocking
 lines, and report path, a `!!!` failed card hook, and one closing `now:` line.
+
+**Gathering a batch (`gatherSec`).** `gatherSec` (seconds, default `0`) batches
+events that arrive close together into one printed batch and one coordinator
+wake-up. Zero is the immediate batch above: a `--once` watch that printed a batch
+ends at once. With a value such as `120`, the first ordinary event — a task
+transition (completed, failed, timeout), a stall notice, a reminder, or an idle
+work list — opens a gathering whose window runs from that event; everything
+collected inside the window is added and printed together once, complete, with
+one `EVENTS` header, one closing `now:` line, and one `after` run. A health event
+joins the gathering without ending it. An external event from the board (a line
+from the configured external source) ends the gathering at once and prints
+everything gathered so far with it. When every watched run has ended, or no
+task is running, stopped, held, or queued is left, the gathering ends at once
+because nothing else can come. Nothing is printed and the cursor advances over
+nothing while a gathering is held: a watch ended by a signal or a crash before
+the window ends leaves the gathered events unread, and the next watch prints
+them once. The timeout re-arms instead of cutting the window short.
 
 The hooks are the machine's own commands: `health` runs on every quiet minute
 and three consecutive failures become one event (an unchanged failure never

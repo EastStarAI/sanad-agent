@@ -162,8 +162,9 @@ last handled sequence per run in --cursor, replays everything an orchestrator
 missed, and prints exactly one line per actionable event (terminal states,
 blocked/intervention, and stall notices). Plain progress is never a wake-up.
 With no options it reads <configRoot>/delegate-task-supervisor/watch.json (run,
-cursor, external sources, runningCards, idleMin, and the health/after/work
-command hooks) and blocks continuously: no caller loop and no caller timeout.
+cursor, external sources, runningCards, idleMin, gatherSec, and the
+health/after/work command hooks) and blocks continuously: no caller loop and no
+caller timeout.
 The run defaults to the live run of the per-user seat, and explicit options
 always win over the file. In that configured text mode one batch prints
 \`EVENTS <n>\` with its task and external ids, every event complete (a finished
