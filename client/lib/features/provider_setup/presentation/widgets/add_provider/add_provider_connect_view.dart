@@ -429,7 +429,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
           ),
         const SizedBox(height: 16),
         AddProviderPrimaryButton(
-          keyName: 'add_provider_connect_button',
+          buttonKey: const Key('add_provider_connect_button'),
           label: l10n.addProviderConnect,
           onPressed: saving ? null : () => unawaited(_submitUndoable(l10n)),
         ),
@@ -517,7 +517,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
             ),
           const SizedBox(height: 16),
           AddProviderPrimaryButton(
-            keyName: 'add_provider_new_code_button',
+            buttonKey: const Key('add_provider_new_code_button'),
             label: l10n.addProviderNewCode,
             icon: Icons.refresh,
             onPressed: saving ? null : () => unawaited(_startOAuth()),
@@ -542,7 +542,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
               ),
             const SizedBox(height: 16),
             AddProviderPrimaryButton(
-              keyName: 'add_provider_oauth_retry_button',
+              buttonKey: const Key('add_provider_oauth_retry_button'),
               label: l10n.retry,
               onPressed: saving ? null : () => unawaited(_startOAuth()),
             ),
@@ -563,7 +563,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
           showCopy: (session.userCode ?? '').isNotEmpty,
         ),
         AddProviderPrimaryButton(
-          keyName: 'add_provider_open_sign_in_button',
+          buttonKey: const Key('add_provider_open_sign_in_button'),
           label: l10n.addProviderOpenSignInPage,
           icon: Icons.open_in_new,
           onPressed: () => unawaited(_openVerification(session)),
@@ -609,7 +609,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
               ),
             const SizedBox(height: 16),
             AddProviderPrimaryButton(
-              keyName: 'add_provider_oauth_retry_button',
+              buttonKey: const Key('add_provider_oauth_retry_button'),
               label: l10n.retry,
               onPressed: saving ? null : () => unawaited(_startOAuth()),
             ),
@@ -625,7 +625,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
         AddProviderNote(l10n.providerSetupLoopbackSubtitle, top: 14),
         const SizedBox(height: 16),
         AddProviderPrimaryButton(
-          keyName: 'add_provider_open_sign_in_button',
+          buttonKey: const Key('add_provider_open_sign_in_button'),
           label: l10n.providerSetupOpenAuthorizationPage,
           icon: Icons.open_in_new,
           onPressed: () => unawaited(_openVerification(session)),

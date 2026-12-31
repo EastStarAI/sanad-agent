@@ -508,7 +508,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
               ),
               const SizedBox(height: 12),
               AddProviderPrimaryButton(
-                keyName: 'add_provider_retry',
+                buttonKey: const Key('add_provider_retry'),
                 label: l10n.retry,
                 onPressed: () => unawaited(widget.cubit.load(forcePicker: true)),
               ),
