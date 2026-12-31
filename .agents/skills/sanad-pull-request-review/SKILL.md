@@ -38,9 +38,9 @@ For every added or changed test, confirm that it protects a named defect or cont
 Sort every finding into one of two classes and give the verdict from the first class alone:
 
 - **Blocks the merge:** a problem an ordinary user reaches through ordinary steps; the reviewer writes those steps. Data loss and a secret leaving the device always block, and an acceptance criterion of the card that does not work still blocks.
-- **After the merge:** everything else, however useful; record each finding as one line on the same card. It never holds the merge.
+- **After the merge:** everything else, however useful; record each finding as one line on the same card. It never holds the merge. From round 2 on, a new finding in code the repair did not change goes here, except data loss, a secret leaving the device, or a broken main path.
 
-A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A later review round checks only whether the previous round's blocking findings are fixed and what those fixes changed.
+A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A later review round checks only whether the previous round's blocking findings are fixed and what those fixes changed; round 1 therefore lists every blocker it can find.
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 
