@@ -524,8 +524,9 @@ void main() {
     final flip = tester.widget<Transform>(
       find.ancestor(of: meter, matching: find.byType(Transform)).first,
     );
-    // The newest sample enters on the leading edge: the right edge in RTL.
-    expect(flip.transform.storage[0], -1);
+    // The newest bars are born beside the microphone on the left in Arabic and
+    // travel right; the strip is not mirrored there (English mirrors it).
+    expect(flip.transform.storage[0], 1);
     expect(find.byIcon(Icons.stop_circle_outlined), findsOneWidget);
   });
 

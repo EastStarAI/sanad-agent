@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -121,6 +122,16 @@ void main() {
 
   /// The Client's own clock, moved by a test to age the daemon's projection.
   late DateTime now;
+
+  /// Constant PCM16 tone whose RMS is [db] dBFS (relative to full scale).
+  List<int> pcmAtDb(double db) {
+    final amplitude =
+        ((32767 * math.pow(10, db / 20)).round()).clamp(0, 32767);
+    return List<int>.generate(
+      3200,
+      (i) => i.isEven ? amplitude & 0xff : (amplitude >> 8) & 0xff,
+    );
+  }
 
   DictationCubit build({
     Object? failure,
@@ -870,42 +881,68 @@ void main() {
       expect(cubit.state.status, DictationStatus.idle);
     });
 
-    test('loudness reaches listeners while audio is captured', () async {
+    test('loudness reaches the meter notifier while audio is captured', () async {
       cubit = build();
       await startSession();
 
       final levels = <double>[];
-      final sub = cubit.stream.listen((state) => levels.add(state.level));
+      cubit.levelNotifier.addListener(() => levels.add(cubit.levelNotifier.value));
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      // 100 ms of a loud tone: the meter must see a level well above silence.
-      final pcm = List<int>.generate(3200, (i) => i.isEven ? 0x40 : 0x1F);
-      capture.controller.add(pcm);
+      // Loud input: the meter must move, but never pin at full height.
+      capture.controller.add(pcmAtDb(-6));
       await Future<void>.delayed(const Duration(milliseconds: 5));
-      await sub.cancel();
 
-      // A state that is "equal" would be swallowed by the cubit and the meter
-      // would never repaint, so the level has to be part of equality.
       expect(levels, isNotEmpty);
       expect(levels.last, greaterThan(0.2));
+      expect(levels.last, lessThan(1.0));
     });
 
-    test('a quiet microphone still moves the meter well above silence', () async {
+    test('a quiet microphone still moves the meter above silence', () async {
       cubit = build();
       await startSession();
 
-      final levels = <double>[];
-      final sub = cubit.stream.listen((state) => levels.add(state.level));
       // Capture is attached asynchronously after the ready handshake.
       await Future<void>.delayed(const Duration(milliseconds: 10));
       // Amplitude ~400 of 32768 (-38 dBFS): typical speech on a low-gain mic.
-      final pcm = List<int>.generate(3200, (i) => i.isEven ? 0x90 : 0x01);
-      capture.controller.add(pcm);
+      capture.controller.add(pcmAtDb(-38));
       await Future<void>.delayed(const Duration(milliseconds: 5));
-      await sub.cancel();
 
       expect(capture.started, isTrue);
       expect(transport.audio, isNotEmpty);
-      expect(cubit.state.level, greaterThan(0.4));
+      expect(cubit.levelNotifier.value, greaterThan(0.2));
+      expect(cubit.levelNotifier.value, lessThan(1.0));
+    });
+
+    test('the level leaves state equality so repeated loud chunks cannot freeze the meter', () async {
+      cubit = build();
+      await startSession();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      final states = <DictationState>[];
+      final sub = cubit.stream.listen(states.add);
+      final pcm = pcmAtDb(-3);
+      capture.controller.add(pcm);
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      capture.controller.add(pcm);
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      await sub.cancel();
+
+      // Loud chunks never emit a state (level is not state), yet the notifier
+      // carries the level and stays below full height for phone-level input.
+      expect(states, isEmpty);
+      expect(cubit.levelNotifier.value, greaterThan(0.5));
+      expect(cubit.levelNotifier.value, lessThan(1.0));
+    });
+
+    test('a silent room is not amplified by the adaptive range', () async {
+      cubit = build();
+      await startSession();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      capture.controller.add(pcmAtDb(-55));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+
+      expect(cubit.levelNotifier.value, lessThan(0.15));
     });
 
     test('a stop flushes the last frames before asking the daemon to decode', () async {

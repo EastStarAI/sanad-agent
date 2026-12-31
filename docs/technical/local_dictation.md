@@ -776,6 +776,40 @@ always dispatched as `MessageDeliveryIntent.auto`; the daemon alone decides
 whether that becomes a steer or a queued turn, so dictation adds no client-side
 delivery logic.
 
+## The meter while dictating
+
+The live meter is drawn in the composer row (`dictation_row_meter`) beside the
+microphone. Its motion comes from a ticker that runs only while the meter is
+visible and stops when the session ends, the widget disposes, `TickerMode` is
+disabled, or reduced motion is on. Loudness is published on
+`DictationCubit.levelNotifier`, never in `DictationState` equality: two
+identical loud chunks used to produce an equal state, Bloc suppressed the
+emission, and the bars froze.
+
+Bars follow the approved design (`gen.py` `bars()`): a 30 px strip of 6.2 px
+slots travelling at 11 slots per second, each bar born as a 3 px tick, growing
+with the voice level captured when its slot was born, and shrinking through
+16% end envelopes before it vanishes. Bars are born beside the microphone and
+travel away from it — left to right in Arabic, mirrored right to left in
+English. The widget takes a 0..1 `progress` value (default 1) for the composer
+mode change, which scales heights and opacity; reduced motion snaps it and
+draws static bars for the present level with no ticker.
+
+The dBFS range is adaptive instead of a fixed `-50..-25` window calibrated on a
+weak desktop microphone. The floor follows the room noise floor clamped to
+`[-60, -30]` dBFS and the peak follows recent speech clamped to `[-35, -3]`
+dBFS with slow decay. The top is
+`min(peak + max(8, 0.6 * (peak - floor)), 0)` dBFS, raised to at least
+`floor + 18`; `level = clamp((db - floor) / (top - floor), 0, 1)`, followed by
+attack/release smoothing. Initial references before any speech are floor `-60`
+and peak `-25`. A steady silent room settles to zero (it is never amplified),
+and neither a weak desktop microphone (`-55` floor, `-20` peak) nor a strong
+phone microphone (`-40` floor, `-3` peak) pins loud speech at full height for
+any input `-60..-3` dBFS; drawn height is `3 + 27 * level` px at full
+envelope. `client/test/unit/dictation/dictation_level_range_test.dart` holds
+the input/level/height table, and `client/test/widget/dictation/dictation_meter_render_test.dart`
+renders Arabic quiet, normal and loud speech evidence.
+
 ## The first-use sheet states the channel reason
 
 An empty model list has two causes that look identical and mean opposite things:

@@ -1291,7 +1291,10 @@ void main() {
 
       for (var i = 0; i < 10; i++) {
         dictation.setListening(true);
-        await tester.pumpAndSettle();
+        // The meter's ticker runs while listening, so fixed pumps replace
+        // pumpAndSettle here (the ticker would keep scheduling frames).
+        await tester.pump();
+        await tester.pump();
         expect(
           selector,
           findsNothing,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_audio_capture.dart';
@@ -9,6 +10,7 @@ import 'package:sanad_client/features/dictation/domain/dictation_transport.dart'
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
+import '../widgets/dictation_level_range.dart';
 import 'dictation_state.dart';
 
 /// Drives one dictation session against the daemon.
@@ -92,6 +94,22 @@ class DictationCubit extends Cubit<DictationState> {
   bool _capturing = false;
   int _lastLevelMs = 0;
   double _lastLevel = 0;
+  final DictationLevelRange _levelRange = DictationLevelRange();
+
+  /// Latest microphone loudness (0..1) for the composer meter.
+  ///
+  /// Kept outside [DictationState] on purpose: two identical loud chunks
+  /// produced an equal state, Bloc suppressed the emission, and the bars
+  /// froze. The meter listens to this notifier and animates from its own
+  /// ticker, so equal levels can never stop its motion.
+  final ValueNotifier<double> levelNotifier = ValueNotifier<double>(0);
+  bool _levelNotifierDisposed = false;
+
+  void _setLevelNotifier(double value) {
+    if (!_levelNotifierDisposed && levelNotifier.value != value) {
+      levelNotifier.value = value;
+    }
+  }
 
   /// Metadata counters for the audio path: the level bars prove frames are
   /// captured, these prove whether the same frames left the client.
@@ -172,6 +190,9 @@ class DictationCubit extends Cubit<DictationState> {
     _sessionReady = false;
     _pendingAudio.clear();
     _pendingAudioBytes = 0;
+    _lastLevel = 0;
+    _levelRange.reset();
+    _setLevelNotifier(0);
     final attempt = ++_attempt;
     emit(
       state.copyWith(
@@ -321,18 +342,19 @@ class DictationCubit extends Cubit<DictationState> {
     }
     final meanSquare = count == 0 ? 0.0 : (sum / count).abs();
     final rms = math.sqrt(meanSquare);
-    // A room's noise floor sits around -55 dBFS on this microphone and speech
-    // starts around -50, so everything below -50 is gated out and the meter
-    // spans -50..-25 dB: idle silence stays flat, speech fills it.
+    // A fixed -50..-25 dBFS range was calibrated on a weak desktop microphone,
+    // so a phone microphone pinned every bar at full height and a quiet room
+    // still moved. The range follows the recent noise floor and speech peak
+    // with fixed limits instead.
     final db = 20 * (math.log(rms <= 1e-8 ? 1e-8 : rms) / math.ln10);
-    final instant = ((db + 50) / 25).clamp(0.0, 1.0);
+    final instant = _levelRange.update(db);
     // Fast attack, slow release: the bars jump with a syllable and settle
     // instead of flickering on every noise sample.
     final level = instant >= _lastLevel
         ? instant
         : (_lastLevel * 0.55) + (instant * 0.45);
     _lastLevel = level;
-    if (!isClosed) emit(state.copyWith(level: level.toDouble()));
+    _setLevelNotifier(level);
   }
 
   /// Stops capture, asks the daemon to drain, and keeps the finalized text.
@@ -343,7 +365,8 @@ class DictationCubit extends Cubit<DictationState> {
   Future<void> stop() async {
     if (!state.isActive) return;
     _lastLevel = 0;
-    emit(state.copyWith(status: DictationStatus.finalizing, level: 0));
+    _setLevelNotifier(0);
+    emit(state.copyWith(status: DictationStatus.finalizing));
     _capturing = false;
     await _capture.stop();
     final drained = _audioSubscription != null ? _captureDrained : null;
@@ -885,6 +908,8 @@ class DictationCubit extends Cubit<DictationState> {
     _attempt++;
     _clock.stop();
     _lastLevel = 0;
+    _levelRange.reset();
+    _setLevelNotifier(0);
     _capturing = false;
     _stopLatched = false;
     _sessionCommandSent = false;
@@ -912,7 +937,6 @@ class DictationCubit extends Cubit<DictationState> {
         clearPartialSeq: true,
         partialText: '',
         discardText: clearText,
-        level: 0,
         // A session that ends any other way (error, cancel, stop timeout) must
         // also release the send button, never leave it spinning.
         awaitingSend: false,
@@ -942,6 +966,10 @@ class DictationCubit extends Cubit<DictationState> {
     await _eventSubscription?.cancel();
     await _transport?.close();
     await _lifecycle.close();
+    if (!_levelNotifierDisposed) {
+      _levelNotifierDisposed = true;
+      levelNotifier.dispose();
+    }
     return super.close();
   }
 }
