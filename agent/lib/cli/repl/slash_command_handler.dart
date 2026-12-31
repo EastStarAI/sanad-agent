@@ -491,10 +491,11 @@ Shortcuts:
       );
 
   /// Registry-derived fallback rows: each template's first fallback model
-  /// under its display name (card 1209; no second hard-coded list).
+  /// under its display name (card 1209; no second hard-coded list). An
+  /// instance-only template has nothing to offer before an instance exists.
   List<({String name, String provider})> _registryDefaultModels() => [
     for (final profile in ProviderRegistry.profiles)
-      if (profile.fallbackModels.isNotEmpty)
+      if (profile.genericEnvFallback && profile.fallbackModels.isNotEmpty)
         (name: profile.fallbackModels.first, provider: profile.displayName),
   ];
 

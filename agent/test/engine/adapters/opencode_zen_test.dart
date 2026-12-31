@@ -17,14 +17,17 @@ import 'package:sanad_agent/core/provider_runtime/provider_config_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_state_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_zen_policy.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
 import 'package:sanad_agent/core/setup/provider_setup.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
+import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:test/test.dart';
 
@@ -146,6 +149,86 @@ void main() {
       expect(turn.normalizedBaseUrl, _zenBase);
       expect(turn.apiMode, isNull);
       expect(runtime.adapterFor(turn).runtimeType, BaseOpenAIAdapter);
+    });
+
+    test('a refresh keeps every row and the policy still decides', () async {
+      Map<String, dynamic> live(Map<String, dynamic> row) => {
+        'id': row['value'],
+        ...row['model_metadata'] as Map<String, dynamic>,
+      };
+      final zen = readyZen([_row(_model)]);
+      h.instances.setDefault(zen.id, defaultModel: _model);
+      expect((await offers()).picker, [_model]);
+
+      final modelsDev = ModelsDevService(
+        cacheFilePathOverride: '${h.home}/no_models_dev.json',
+        client: MockClient((_) async => http.Response('', 503)),
+      );
+      final runtime = AgentRuntimeService(
+        h.config,
+        h.repo,
+        modelsDevService: modelsDev,
+        adapterFactory: (signature) => BaseOpenAIAdapter(
+          h.config,
+          zenProfile,
+          baseUrlOverride: signature.normalizedBaseUrl,
+          apiKeyOverride: harnessApiKey,
+          defaultModelOverride: signature.modelId,
+          modelsDevService: modelsDev,
+          client: MockClient((request) async {
+            expect(request.url.toString(), '$_zenBase/models');
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  live(_row(_model)),
+                  live(_row('deepseek-v4-pro')),
+                  live(_row('north-mini', api: 'messages')),
+                  // Two rows that disagree must both reach the policy.
+                  live(_row('split')),
+                  live(_row('split', api: 'responses')),
+                  {'id': 'undeclared'},
+                ],
+              }),
+              200,
+            );
+          }),
+        ),
+      );
+      final cache = ProviderModelCacheService(
+        h.repo,
+        runtime,
+        buildDefaultThinkingCapabilityAssembler(),
+        modelsDevService: modelsDev,
+      );
+      addTearDown(cache.dispose);
+
+      final refreshed = await cache.refresh(zen.id, manual: true);
+      expect(refreshed.map((m) => m.value), [
+        _model,
+        'deepseek-v4-pro',
+        'north-mini',
+        'split',
+        'split',
+        'undeclared',
+      ]);
+      expect(h.repo.readModelCache(zen.id, 'models')!['source'], 'live');
+
+      final after = await offers();
+      expect(after.picker, [_model, 'deepseek-v4-pro']);
+      expect(after.snapshot['default_model'], _model);
+      expect(after.snapshot['default_instance_id'], zen.id);
+      h.instances.setDefault(zen.id, defaultModel: _model);
+
+      final turn = runtime.resolveSignature(providerId: zen.id);
+      expect(turn.modelId, _model);
+      expect(turn.normalizedBaseUrl, _zenBase);
+      for (final refused in ['north-mini', 'split', 'undeclared']) {
+        expect(
+          () => runtime.resolveSignature(providerId: zen.id, modelId: refused),
+          _refused,
+          reason: refused,
+        );
+      }
     });
 
     final conflicts = <String, List<Map<String, dynamic>>>{
