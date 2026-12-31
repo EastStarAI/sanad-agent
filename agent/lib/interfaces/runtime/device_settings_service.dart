@@ -179,7 +179,12 @@ class DeviceSettingsService {
     // writes no environment key, so it never touches the file. The Serper key
     // acts on the one Serper connection through the key owner.
     if (serperKeyUpdate != null) {
-      await _serperOwner.applyLegacyKeySetting(serperKeyUpdate);
+      try {
+        await _serperOwner.applyLegacyKeySetting(serperKeyUpdate);
+      } on Object {
+        // Settings errors cross the wire; a vault refusal can contain the key.
+        throw const FormatException('Could not update the Serper credential.');
+      }
     }
     if (updates.isNotEmpty) {
       await _envFileService.upsert(updates);

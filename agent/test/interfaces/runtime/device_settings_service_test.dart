@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/core/provider_runtime/serper_key_carry_service.dart';
 import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -16,6 +17,13 @@ import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
 import 'package:test/test.dart';
 
 import '../../support/memory_provider_secret_store.dart';
+
+class _RefusingSerperStore extends MemoryProviderSecretStore {
+  @override
+  Future<void> write(String instanceId, SecretRecord record) async {
+    throw StateError('Refusal: ${record.apiKey}');
+  }
+}
 
 void main() {
   late Directory home;
@@ -68,6 +76,30 @@ void main() {
     runtimeRecovery: recovery,
     serperOwner: serperOwner ?? owner(environment: environment),
   );
+
+  test('a Serper vault refusal returns a safe settings error', () async {
+    const fakeKey = 'fake-settings-refusal-probe';
+    final store = _RefusingSerperStore();
+    final keyOwner = SerperCredentialOwner(
+      config: Config(environment: const {}),
+      envFile: envFile,
+      repository: repo,
+      secrets: store,
+      instances: instances,
+      credentials: ProviderCredentialService(repo, store),
+    );
+    final service = createService(serperOwner: keyOwner);
+
+    await expectLater(
+      service.update({'serper_api_key': fakeKey}),
+      throwsA(
+        predicate<Object>(
+          (error) => !error.toString().contains(fakeKey),
+          'an error without the supplied credential',
+        ),
+      ),
+    );
+  });
 
   test(
     'updates live settings atomically and never returns the Serper key',
