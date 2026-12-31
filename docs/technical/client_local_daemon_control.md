@@ -70,6 +70,42 @@ change. `LocalAgentLifecycleNotice` renders the localized `newerAgentInUseNotice
 (en/ar) for the local device in Settings, and **Run Sanad Locally**
 (`InstallationTerminalView`) logs the same notice as `[INFO]` and completes.
 
+When a startup update actually began (`updateAttempted`) but failed while the
+old Agent still runs (`isFailedUpdate`), the same notice instead shows
+`agentUpdateFailedRunningVersion` with a **Try again** action in Settings.
+In the sidebar it is the compact one-line `CompactNoticeRow` (card 749) at
+the top for this computer's own device: warning icon, the short
+`agentUpdateFailedShort` text (one line, ellipsized), and an icon-button
+retry; hover or long-press on the row or its button shows the full
+`agentUpdateFailedRunningVersion` plus **Try again** as a tooltip, and the
+button's icon becomes a small spinner while busy. The sidebar status banner
+hides for that one cause and follows the coordinator's changes live, so the
+two never show together and suppression lifts as soon as the failure clears.
+The retry reruns the one pairing update (`checkAndStartLocalDaemon(force:
+true)`) and then reconnects the local socket directly
+(`reconnectLocalSocket`), so one tap starts exactly one update even when the
+socket is down; on success the notice disappears. Results whose update never
+began carry `updateAttempted == false` and are never claimed as a failed
+update.
+
+When the selected device is online and its reported Agent version (device
+metadata `version`, else the `agentVersion` capability) parses and is older
+than the Client version, the sidebar shows a second compact one-line row
+(`OldAgentVersionNotice`, `agentVersionOldShort`) in the same place and size
+as the failed-update row — never beside it: the failed-update row wins, and
+the connection banner wins over the old-version row, so at most one notice
+shows. Unknown, unparseable, equal, newer, or offline Agents show nothing,
+and a device known source-managed through an update check hides the row. Its
+hover/long-press tooltip names both versions plus **press to update the
+Agent**; the icon button runs the shared `DeviceAgentUpdateFlow` — the same
+check, confirmation dialog, apply, and reconnect wait as the device overview
+page (`_checkForAgentUpdates`/`_applyAgentUpdate` delegate to it) — one run
+at a time per device (two devices may update concurrently), the flow owns
+the per-device run state and both surfaces only listen, with nothing
+applied before the dialog is confirmed.
+The row stays while an apply fails and leaves once the new version is
+reported.
+
 ### Executable probes
 
 Probes are read-only, bounded, and Home-pinned. The capability probe is the

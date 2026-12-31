@@ -36,12 +36,16 @@ class GatewayConnectionStatus extends Equatable {
   final String recommendedRoute;
   final bool isDesktop;
 
+  /// Target version while the local agent is being updated, else `null`.
+  final String? localAgentUpdateTargetVersion;
+
   const GatewayConnectionStatus({
     required this.localGateway,
     required this.sanadGateway,
     required this.actions,
     required this.recommendedRoute,
     required this.isDesktop,
+    this.localAgentUpdateTargetVersion,
   });
 
   const GatewayConnectionStatus.initial()
@@ -49,7 +53,8 @@ class GatewayConnectionStatus extends Equatable {
       sanadGateway = SanadGatewayStatus.disconnected,
       actions = const [],
       recommendedRoute = AppRoutes.splash,
-      isDesktop = false;
+      isDesktop = false,
+      localAgentUpdateTargetVersion = null;
 
   bool get isLocalConnected => localGateway == LocalGatewayStatus.connected;
   bool get isCloudReady =>
@@ -70,6 +75,7 @@ class GatewayConnectionStatus extends Equatable {
     actions,
     recommendedRoute,
     isDesktop,
+    localAgentUpdateTargetVersion,
   ];
 }
 

@@ -53,6 +53,7 @@ class DeviceConnectionCoordinator {
   Future<void>? _localConnectionFuture;
   Future<bool>? _localDaemonCheck;
   AgentLifecycleResult? _localAgentLifecycle;
+  bool _isUpdatingLocalAgent = false;
   bool _localDaemonCheckForced = false;
   final Set<String> _cloudInterestDeviceIds = {};
   String? _lastPublishedCloudInterestSignature;
@@ -132,11 +133,53 @@ class DeviceConnectionCoordinator {
   /// The most recent local agent lifecycle result, for Settings and notices.
   AgentLifecycleResult? get localAgentLifecycle => _localAgentLifecycle;
 
+  /// The target version while a pairing update is in flight, else `null`.
+  ///
+  /// Startup surfaces (the splash) name this version instead of reporting a
+  /// generic gateway check for the whole pairing window.
+  String? get updatingLocalAgentTargetVersion {
+    final version = expectedVersion.trim();
+    return _isUpdatingLocalAgent && version.isNotEmpty ? version : null;
+  }
+
+  bool get isUpdatingLocalAgent => _isUpdatingLocalAgent;
+
   Future<bool> _pairLocalAgent() async {
-    final result = await _serviceManager.updateDaemon(targetVersion: expectedVersion);
-    _localAgentLifecycle = result;
-    _emitChange();
-    return result.isSuccess;
+    var updateBegan = false;
+    try {
+      final result = await _serviceManager.updateDaemon(
+        targetVersion: expectedVersion,
+        onUpdateStarted: () {
+          updateBegan = true;
+          _isUpdatingLocalAgent = true;
+          _emitChange();
+        },
+      );
+      // Name the version the old agent is still running so callers can tell
+      // a usable old agent from no agent at all. The probe is the
+      // controller's own bounded health read.
+      String? runningVersion = result.agentVersion;
+      if (!result.isSuccess && runningVersion == null) {
+        try {
+          runningVersion = await _serviceManager.getDaemonVersion();
+        } catch (_) {}
+      }
+      // An auth refusal means the update request was rejected before any
+      // update began, even when the controller signalled its attempt.
+      final attempted = updateBegan && result.status != AgentLifecycleStatus.authFailed;
+      _localAgentLifecycle = attempted != result.updateAttempted || runningVersion != result.agentVersion
+          ? AgentLifecycleResult(
+              result.status,
+              message: result.message,
+              agentVersion: runningVersion,
+              updateAttempted: attempted,
+            )
+          : result;
+      return result.isSuccess;
+    } finally {
+      _isUpdatingLocalAgent = false;
+      _emitChange();
+    }
   }
 
   /// Ensures the local agent runs at [expectedVersion] when allowed.
@@ -207,6 +250,29 @@ class DeviceConnectionCoordinator {
 
   Future<void> _connectLocal() async {
     await checkAndStartLocalDaemon();
+    await _reconnectLocalSocket();
+  }
+
+  /// Reconnects the local socket only — never pairs or updates the agent.
+  ///
+  /// Callers that just ran [checkAndStartLocalDaemon] (the failed-update
+  /// retry) use this so one action cannot start a second sequential update
+  /// through [ensureLocalConnection].
+  Future<void> reconnectLocalSocket() async {
+    if (!AppPlatform.isDesktop || _localSocketService.isConnected) return;
+    final inFlight = _localConnectionFuture;
+    if (inFlight != null) return inFlight;
+    final attempt = _reconnectLocalSocket();
+    _localConnectionFuture = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (identical(_localConnectionFuture, attempt)) _localConnectionFuture = null;
+      _emitChange();
+    }
+  }
+
+  Future<void> _reconnectLocalSocket() async {
     try {
       await _localSocketService.connect();
     } catch (_) {
