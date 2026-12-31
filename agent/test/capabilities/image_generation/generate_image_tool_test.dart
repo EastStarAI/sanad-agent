@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/image/image_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/runtime/tool_builders/generate_image_tool.dart';
@@ -334,6 +337,7 @@ void main() {
     expect(progress, isEmpty);
     expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
     expect(result.displayText, isNot(contains(prompt)));
+    expect(result.displayText, isNot(contains('may be charged')));
   });
 
   test('full access runs without asking and still sends one request', () async {
@@ -389,6 +393,7 @@ void main() {
     expect(result.isError, isTrue);
     expect(result.errorCode, ToolResultErrorCode.timedOut);
     expect(result.displayText, contains('unknown, may have been generated'));
+    expect(result.displayText, contains('may be charged'));
     expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
     expect(binding.requests, hasLength(1));
     final mediaFile = File(
@@ -491,6 +496,16 @@ void main() {
         ToolResultErrorCode.tooLarge,
         16,
       ),
+      (
+        'unpreparable',
+        http.Response(
+          // A PNG signature with no image behind it fails in preparation.
+          '{"data":[{"b64_json":"iVBORw0KGgpicm9rZW4="}]}',
+          200,
+        ),
+        ToolResultErrorCode.unsupportedFormat,
+        null,
+      ),
     ];
     for (final (label, response, code, max) in cases) {
       final result = await buildTool(
@@ -500,6 +515,12 @@ void main() {
       expect(result.errorCode, code, reason: label);
       expect(result.blocks.whereType<ToolImageBlock>(), isEmpty, reason: label);
       expect(result.displayText, isNot(contains('RAW_BODY_MARKER')), reason: label);
+      expect(
+        'Do not call this tool again'.allMatches(result.displayText),
+        hasLength(1),
+        reason: label,
+      );
+      expect(result.displayText, contains('may be charged'), reason: label);
       expect(
         result.displayText,
         isNot(contains(fakeCodexAccessToken())),
@@ -512,6 +533,96 @@ void main() {
     );
     expect(mediaFile.existsSync(), isFalse);
   });
+
+  for (final (width, height) in [(1254, 1254), (1536, 1024)]) {
+    test('a ${width}x$height picture above 4 MiB of base64 is kept', () async {
+      final random = Random(1350);
+      final noise = img.Image(width: width, height: height);
+      for (final pixel in noise) {
+        pixel.setRgb(
+          random.nextInt(256),
+          random.nextInt(256),
+          random.nextInt(256),
+        );
+      }
+      final b64 = base64.encode(img.encodePng(noise, level: 1));
+      expect(b64.length, greaterThan(ImagePolicy.maxBase64Chars));
+
+      final repo = ProviderInstanceRepository.inMemory();
+      final credentials = ProviderCredentialService(
+        repo,
+        MemoryProviderSecretStore(),
+      );
+      repo.createInstance(
+        ProviderInstance(
+          id: 'large-image-instance',
+          templateId: 'openai-codex',
+          displayName: 'Large Codex',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.deviceCode,
+          status: InstanceStatus.ready,
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      await credentials.writeOAuthBundle(
+        'large-image-instance',
+        SecretRecord(
+          instanceId: 'large-image-instance',
+          accessToken: fakeCodexAccessToken(),
+          status: 'authenticated',
+          authMethod: ProviderAuthMethod.deviceCode,
+        ),
+      );
+      // Default limits: this is the production binding.
+      final binding = CodexImageBinding(
+        instanceId: 'large-image-instance',
+        credentials: credentials,
+        clientFactory: () => MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'data': [
+                {'b64_json': b64},
+              ],
+            }),
+            200,
+          ),
+        ),
+      );
+
+      final result = await buildTool(
+        binding,
+      ).executeResult({'prompt': prompt}, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      final image = result.blocks.last as ToolImageBlock;
+      expect(image.mimeType, 'image/jpeg');
+      expect(image.width, width);
+      expect(image.height, height);
+      expect(
+        image.dataBase64.length,
+        lessThanOrEqualTo(ImagePolicy.maxBase64Chars),
+      );
+      final prepared = base64.decode(image.dataBase64);
+      final stored = mediaStore.readVerifiedSync(
+        sessionId: sessionId,
+        media: PersistedToolImageMedia(
+          mediaId: ViewImageMediaMetadata.mediaIdFor(
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            blockIndex: 1,
+          ),
+          mimeType: 'image/jpeg',
+          width: width,
+          height: height,
+          blockIndex: 1,
+          sha256: sha256.convert(prepared).toString(),
+          sizeBytes: prepared.length,
+        ),
+      );
+      expect(stored, prepared);
+    });
+  }
 
   test('one clean log line carries only safe facts', () async {
     final records = <LogRecord>[];

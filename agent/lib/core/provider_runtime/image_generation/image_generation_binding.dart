@@ -105,10 +105,15 @@ final class ImageGenerationFailure extends ImageGenerationOutcome {
   final bool unknownOutcome;
 }
 
+/// Ends every failure text the model receives once the request has been sent.
+const String imageGenerationRequestSentNotice =
+    'The request was already sent and may be charged. Do not call this tool '
+    'again unless the user asks.';
+
 /// Shared safe wording for post-dispatch outcomes that cannot be confirmed.
 const String imageGenerationUnknownOutcomeMessage =
     'The image request outcome is unknown, may have been generated. It will not '
-    'be retried automatically.';
+    'be retried automatically. $imageGenerationRequestSentNotice';
 
 /// Provider-neutral binding for one image-generation call.
 abstract interface class ImageGenerationBinding {

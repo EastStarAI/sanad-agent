@@ -97,6 +97,14 @@ class GenerateImageHandler {
 
     final stopwatch = Stopwatch()..start();
     ImageGenerationOutcome outcome;
+    var requestSent = false;
+    ToolExecutionResult failed(ToolResultErrorCode code, String message) =>
+        _failure(
+          code,
+          !requestSent || message.contains(imageGenerationRequestSentNotice)
+              ? message
+              : '$message $imageGenerationRequestSentNotice',
+        );
     try {
       outcome = await _binding.generateImage(
         request,
@@ -107,6 +115,7 @@ class GenerateImageHandler {
             'tool_name': 'generate_image',
             'request_sent': true,
           });
+          requestSent = true;
         },
       );
     } catch (_) {
@@ -126,7 +135,7 @@ class GenerateImageHandler {
               : outcome.message.trim().isEmpty
               ? 'Image generation failed.'
               : outcome.message;
-      return _failure(_errorCodeFor(outcome.kind), message);
+      return failed(_errorCodeFor(outcome.kind), message);
     }
 
     final success = outcome as ImageGenerationSuccess;
@@ -140,7 +149,7 @@ class GenerateImageHandler {
       );
     } on ImageProcessingCancelled {
       stopwatch.stop();
-      return _failure(
+      return failed(
         ToolResultErrorCode.executionFailed,
         imageGenerationUnknownOutcomeMessage,
       );
@@ -151,7 +160,7 @@ class GenerateImageHandler {
         message: error.safeMessage,
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(
+      return failed(
         error.code ?? ToolResultErrorCode.executionFailed,
         error.safeMessage,
       );
@@ -162,7 +171,7 @@ class GenerateImageHandler {
         message: 'Image processing failed.',
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(
+      return failed(
         ToolResultErrorCode.processingFailed,
         'Image processing failed.',
       );
@@ -178,7 +187,7 @@ class GenerateImageHandler {
         message: prepared.message,
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(prepared.code, prepared.message);
+      return failed(prepared.code, prepared.message);
     }
 
     final image = (prepared as ImagePreparationSuccess).image;
@@ -191,7 +200,7 @@ class GenerateImageHandler {
         message: 'Image processing failed.',
       );
       _logFailure(failure, request, stopwatch.elapsedMilliseconds);
-      return _failure(
+      return failed(
         ToolResultErrorCode.processingFailed,
         'Image processing failed.',
       );

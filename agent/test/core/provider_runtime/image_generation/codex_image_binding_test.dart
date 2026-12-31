@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -85,8 +86,8 @@ void main() {
   CodexImageBinding buildBinding(
     MockClient client, {
     Duration timeout = const Duration(seconds: 5),
-    int maxBase64Chars = ImagePolicy.maxBase64Chars,
-    int maxResponseBodyBytes = ImagePolicy.maxBase64Chars + 64 * 1024,
+    int maxBase64Chars = codexImageMaxBase64Chars,
+    int maxResponseBodyBytes = codexImageMaxResponseBodyBytes,
   }) => CodexImageBinding(
     instanceId: instanceId,
     credentials: credentials,
@@ -495,6 +496,32 @@ void main() {
       oversizedOutcome.message,
       isNot(contains(fakeGeneratedPngBase64)),
     );
+  });
+
+  test('accepts exactly what the preparation accepts, no more', () async {
+    for (final (length, accepted) in [
+      (ImagePolicy.maxInputBytes, true),
+      (ImagePolicy.maxInputBytes + 1, false),
+    ]) {
+      final bytes = Uint8List(length)
+        ..setAll(0, base64.decode(fakeGeneratedPngBase64));
+      final response = imageSuccess(b64: base64.encode(bytes));
+      // Default limits: the production values, not the test helper's.
+      final outcome = await CodexImageBinding(
+        instanceId: instanceId,
+        credentials: credentials,
+        clientFactory: () => MockClient((_) async => response),
+        now: () => fixedNow,
+      ).generateImage(const ImageGenerationRequest(prompt: 'A red circle'));
+      if (accepted) {
+        expect((outcome as ImageGenerationSuccess).bytes, hasLength(length));
+      } else {
+        expect(
+          (outcome as ImageGenerationFailure).kind,
+          ImageGenerationFailureKind.tooLarge,
+        );
+      }
+    }
   });
 
   test('transport failure is safe and never retries', () async {
