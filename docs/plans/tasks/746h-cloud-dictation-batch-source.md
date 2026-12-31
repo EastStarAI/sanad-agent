@@ -37,6 +37,32 @@ or falls back.
 - Provider limits (file size, minimum billed duration) come from pinned
   evidence; an unproven limit is an open point, not a number.
 
+## Evidence — Groq batch wire (pinned 2026-12-31)
+
+Official documentation read on 2026-12-31:
+- https://console.groq.com/docs/speech-to-text (endpoint, request fields, limits)
+- https://console.groq.com/docs/model/whisper-large-v3-turbo (model card, 100 MB)
+- https://console.groq.com/docs/errors (HTTP status meanings)
+- https://console.groq.com/docs/rate-limits (limit families)
+
+| Fact | Pinned value |
+|---|---|
+| Endpoint | `POST https://api.groq.com/openai/v1/audio/transcriptions` |
+| Auth | `Authorization: Bearer <API key>` |
+| Multipart fields | `file` (required upload), `model` (required), `language` (optional, ISO-639-1, e.g. `en`, `tr`), `response_format` (`json` default, `verbose_json`, `text`), `temperature` (0–1, default 0), `prompt`, `timestamp_granularities[]` |
+| Models | `whisper-large-v3-turbo`, `whisper-large-v3` (both multilingual) |
+| Response (`json`) | JSON object whose `text` field is the transcript |
+| Max file size | 25 MB free tier, 100 MB dev tier (`whisper-large-v3-turbo` card: 100 MB) |
+| Min file length | 0.01 s |
+| Minimum billed length | 10 s (shorter requests still bill 10 s) |
+| Accepted formats | `flac`, `mp3`, `mp4`, `mpeg`, `mpga`, `m4a`, `ogg`, `wav`, `webm`; docs advise WAV for lower latency and 16 kHz mono ("downsample audio to 16KHz mono") |
+| Error statuses | 400 bad request, 401 unauthorized, 403 forbidden, 404 not found, 413 request entity too large, 422 unprocessable, 429 too many requests, 500/502/503 server errors |
+| Rate limits | organization-level RPM/RPD/ASH/ASD; exact values per account on the Limits page |
+
+Open points recorded, not chosen as numbers: the account's tier (the build
+enforces the lower 25 MB bound, which both tiers accept); the account's exact
+rate limits (a 429 is surfaced as its own cause, never retried).
+
 ## Invariants
 
 - No audio leaves without the press; no background upload.
@@ -49,9 +75,9 @@ or falls back.
 
 ### G0 — Evidence and discovery
 
-- [ ] Pin the Groq batch wire evidence (endpoint, auth, response shape, size and
+- [x] Pin the Groq batch wire evidence (endpoint, auth, response shape, size and
       duration limits, language parameter) before writing the adapter.
-- [ ] Read the recognizer seam, 746g2's segmenter, the transcript events and the
+- [x] Read the recognizer seam, 746g2's segmenter, the transcript events and the
       transcription projection from 746a/746b.
 
 ### G1 — Cloud batch recognizer
