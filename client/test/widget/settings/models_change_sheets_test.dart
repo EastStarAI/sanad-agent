@@ -14,6 +14,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'support/models_change_screenshot_capture.dart';
 import '../../helpers/pump_app.dart';
@@ -222,6 +223,81 @@ void main() {
         (providerInstanceId: 'go', defaultModel: 'glm-5'),
       ]);
       expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+    });
+
+    testWidgets('new-conversation note shows only in the chat sheet at 320 in both languages', (
+      tester,
+    ) async {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        final dictation = modelsDictation();
+        final gate = Completer<ModelCacheSnapshotDto>();
+        await pumpModelsPage(
+          tester,
+          size: const Size(320, 844),
+          locale: locale,
+          setup: FakeProviderSetup(
+            templates: providerTemplates(),
+            instances: instanceJsons(),
+            snapshotGate: gate,
+          ),
+          dictation: dictation.cubit,
+        );
+
+        await _openChat(tester);
+        expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+        final l10n = _l10n(tester);
+        final note = find.text(
+          locale.languageCode == 'ar'
+              ? 'المحادثة الجديدة تبدأ بآخر نموذج استخدمته. هذا هو النموذج الافتراضي عندما لا يُحدَّد نموذج.'
+              : 'A new conversation starts with the model you last used. This is the default when no model is specified.',
+        );
+        expect(find.byType(ModelsChangeLoading), findsOneWidget);
+        expect(note.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        gate.complete(_chatSnapshot());
+        await _frames(tester);
+        final row = find.byKey(ModelsChangeKeys.option('go', 'kimi-k2.7-code'));
+        expect(row.hitTestable(), findsOneWidget);
+        await tester.ensureVisible(note);
+        expect(note.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.enterText(find.byKey(ModelsChangeKeys.searchField), 'kimi');
+        await _frames(tester);
+        expect(row.hitTestable(), findsOneWidget);
+        expect(note.hitTestable(), findsOneWidget);
+        await tester.enterText(find.byKey(ModelsChangeKeys.searchField), 'no-match');
+        await _frames(tester);
+        expect(find.text(l10n.noModelsMatch('no-match')), findsOneWidget);
+        expect(note.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await _frames(tester);
+
+        await _openTranscription(tester);
+        dictation.transport.controller.add(
+          _sttStatus(
+            selected: 'whisper-ar',
+            models: [
+              _model(id: 'whisper-ar', name: 'Whisper Arabic', installed: true),
+            ],
+          ),
+        );
+        await _frames(tester);
+        expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+        expect(note, findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await _frames(tester);
+
+        await _openSearch(tester);
+        expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
+        expect(note, findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('models_change_close')));
+        await _frames(tester);
+      }
     });
 
     testWidgets('current provider comes first without reordering others', (tester) async {
@@ -1610,7 +1686,62 @@ void main() {
   });
 
   group('theme roles', () {
-    testWidgets('light theme paints the sheet from the local colour scheme', (tester) async {
+    // The sheet is the shared window glass in both themes: surface alpha
+    // .70 with one blur 15, outline .25; the boxes inside carry only the
+    // faint inner layer, no second blur.
+    Future<void> expectGlassSheet(WidgetTester tester, ThemeData theme) async {
+      await _openChat(tester);
+      final sheet = find.byKey(ModelsChangeKeys.chatSheet);
+      expect(find.byType(GlassDialogSurface), findsOneWidget);
+      final glass = find
+          .descendant(
+            of: sheet,
+            matching: find.byWidgetPredicate(
+              (w) => w is Container && w.decoration is BoxDecoration,
+            ),
+          )
+          .first;
+      final container = tester.widget<Container>(glass);
+      final decoration = container.decoration! as BoxDecoration;
+      expect(
+        decoration.color,
+        theme.colorScheme.surface.withValues(
+          alpha: AppGlass.dialogSurfaceAlphaFor(tester.element(sheet)),
+        ),
+      );
+      expect(
+        decoration.color,
+        isNot(const Color(0xFF1F1F1F)),
+      );
+      final border = (container.foregroundDecoration! as BoxDecoration).border! as Border;
+      expect(
+        border.top.color,
+        theme.colorScheme.outline.withValues(alpha: AppGlass.dialogBorderAlpha),
+      );
+      final blur = tester.widgetList<BackdropFilter>(
+        find.descendant(of: sheet, matching: find.byType(BackdropFilter)),
+      );
+      expect(blur, hasLength(1));
+      expect(blur.single.filter, AppGlass.dialogFilter);
+      final box = find.descendant(of: sheet, matching: find.byType(ModelsChangeBox)).first;
+      final boxContainer = tester
+          .widgetList<Container>(
+            find.descendant(of: box, matching: find.byType(Container)),
+          )
+          .first;
+      final boxDecoration = boxContainer.decoration! as BoxDecoration;
+      expect(
+        boxDecoration.color,
+        (theme.brightness == Brightness.light ? theme.colorScheme.surfaceContainerLowest : theme.colorScheme.onSurface)
+            .withValues(alpha: AppGlass.innerAlpha),
+      );
+      expect(
+        find.descendant(of: box, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+    }
+
+    testWidgets('light theme paints the sheet with the window glass', (tester) async {
       final theme = AppThemes.themeForStyle(
         AppThemeStyle.light,
         fontFamily: AppFontFamily.cairo,
@@ -1626,18 +1757,14 @@ void main() {
         setup: setup,
         theme: theme,
       );
-      await _openChat(tester);
-
-      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
-      expect(decoration.color, theme.colorScheme.surface);
-      expect(decoration.color, isNot(const Color(0xFF1F1F1F)));
+      await expectGlassSheet(tester, theme);
       final title = tester.widget<Text>(
         find.text(_l10n(tester).modelsChangeChatTitle),
       );
       expect(title.style!.color, theme.colorScheme.onSurface);
     });
 
-    testWidgets('dark theme keeps the approved sheet surface', (tester) async {
+    testWidgets('dark theme paints the sheet with the window glass', (tester) async {
       final theme = AppThemes.themeForStyle(
         AppThemeStyle.dark,
         fontFamily: AppFontFamily.cairo,
@@ -1653,10 +1780,93 @@ void main() {
         setup: setup,
         theme: theme,
       );
-      await _openChat(tester);
+      await expectGlassSheet(tester, theme);
+    });
 
-      final decoration = tester.widget<Container>(find.byKey(ModelsChangeKeys.chatSheet)).decoration as BoxDecoration;
-      expect(decoration.color, const Color(0xFF1F1F1F));
+    testWidgets('muted and placeholder inks reach 4.5:1 on the composited glass in every theme and wallpaper', (
+      tester,
+    ) async {
+      // Representative wallpaper colours recorded from the three nature
+      // wallpapers: the mean and the darkest 5% by luminance.
+      const wallpapers = {
+        'forest': (mean: Color(0xFF64776A), dark5: Color(0xFF080F06)),
+        'lake': (mean: Color(0xFF13443D), dark5: Color(0xFF010502)),
+        'mountain': (mean: Color(0xFF706D6D), dark5: Color(0xFF050C07)),
+      };
+      const scrims = {
+        AppThemeStyle.light: Color(0xBFFFFFFF),
+        AppThemeStyle.sepia: Color(0xC2FBF0D9),
+        AppThemeStyle.dark: Color(0xC7181818),
+        AppThemeStyle.midnight: Color(0xD1000000),
+      };
+
+      Color blend(Color fg, Color bg) {
+        final a = fg.a;
+        int ch(double f, double b) => (f * a + b * (1 - a)).round();
+        return Color.fromARGB(
+          255,
+          ch(fg.r * 255, bg.r * 255),
+          ch(fg.g * 255, bg.g * 255),
+          ch(fg.b * 255, bg.b * 255),
+        );
+      }
+
+      double ratio(Color a, Color b) => (a.computeLuminance() + .05) / (b.computeLuminance() + .05) >= 1
+          ? (a.computeLuminance() + .05) / (b.computeLuminance() + .05)
+          : (b.computeLuminance() + .05) / (a.computeLuminance() + .05);
+
+      final failures = <String>[];
+      for (final style in AppThemeStyle.values) {
+        final theme = AppThemes.themeForStyle(style, fontFamily: AppFontFamily.cairo);
+        late ModelsChangeColors colors;
+        late Color cardSurface;
+        late Color sheetSurface;
+        late Color inner;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Builder(
+              builder: (context) {
+                // Resolve theme-owned values during this build; a
+                // context captured across pumps keeps the old theme.
+                final scheme = Theme.of(context).colorScheme;
+                colors = ModelsChangeColors.of(context);
+                cardSurface = scheme.surface.withValues(alpha: AppGlass.cardAlphaFor(context));
+                sheetSurface = scheme.surface.withValues(alpha: AppGlass.dialogSurfaceAlphaFor(context));
+                inner = AppGlass.innerSurface(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        for (final entry in wallpapers.entries) {
+          for (final rep in [entry.value.mean, entry.value.dark5]) {
+            final scrimmed = blend(scrims[style]!, rep);
+            final card = blend(cardSurface, scrimmed);
+            final behindSheet = blend(AppGlass.barrier, card);
+            final sheet = blend(sheetSurface, behindSheet);
+            final selected = blend(colors.rowSelected, sheet);
+            final box = blend(inner, sheet);
+            final surfaces = {'sheet': sheet, 'selected row': selected, 'box': box};
+            for (final surface in surfaces.entries) {
+              for (final (name, ink) in [
+                ('muted', colors.muted),
+                ('text', colors.text),
+              ]) {
+                final value = ratio(ink, surface.value);
+                if (value < 4.5) {
+                  failures.add('$style ${entry.key} $name on ${surface.key}: ${value.toStringAsFixed(2)}');
+                }
+              }
+            }
+            final fieldValue = ratio(colors.placeholder, surfaces['box']!);
+            if (fieldValue < 4.5) {
+              failures.add('$style ${entry.key} placeholder on box: ${fieldValue.toStringAsFixed(2)}');
+            }
+          }
+        }
+      }
+      expect(failures, isEmpty, reason: failures.join('\n'));
     });
   });
 

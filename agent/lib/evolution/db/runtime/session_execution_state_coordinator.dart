@@ -13,6 +13,7 @@ import '../agent_state_database.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
 import '../suspended_checkpoint_repository.dart';
+import '../terminal_assistant_classifier.dart';
 import 'manual_owner_projection.dart';
 import 'pending_input_repository.dart';
 import 'queue_steer_promotion.dart';
@@ -640,6 +641,12 @@ class SessionExecutionStateCoordinator {
       }
     }
 
+    final matchingMetadata = matchingMessage?.metadata;
+    final priorCompletion =
+        matchingMetadata?[TerminalAssistantClassifier.workItemIdKey] ==
+            workItemId
+        ? (matchingMetadata?[TerminalAssistantClassifier.completedAtKey])
+        : null;
     final durableResult = (matchingMessage ?? assistantResult).copyWith(
       content: assistantResult.content,
       metadata: {
@@ -648,6 +655,9 @@ class SessionExecutionStateCoordinator {
         'run_id': runId,
         'terminal_work_item_id': workItemId,
         'terminal_generation': generation,
+        // Only a prior stamp from this terminal owner can override the clock.
+        TerminalAssistantClassifier.completedAtKey:
+            priorCompletion ?? DateTime.now().toUtc().toIso8601String(),
       },
     );
     if (matchingMessageId == null) {

@@ -330,9 +330,9 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
               height: 46,
               padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
-                color: context.ap.field,
+                color: context.addProviderFill(context.ap.field),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: context.ap.fieldBorder),
+                border: Border.all(color: context.addProviderEdge(context.ap.fieldBorder)),
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
@@ -342,7 +342,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
                   dropdownColor: context.ap.card,
                   icon: Icon(
                     Icons.expand_more,
-                    color: context.ap.muted,
+                    color: context.glassMuted,
                   ),
                   // ignore: prefer_const_constructors
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -392,7 +392,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
               icon: Icon(
                 _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
                 size: 20,
-                color: context.ap.muted,
+                color: context.glassMuted,
               ),
             ),
             onChanged: (_) {
@@ -448,9 +448,9 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
       margin: const EdgeInsets.symmetric(vertical: 14),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: context.ap.card,
+        color: context.addProviderFill(context.ap.card),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.ap.fieldBorder),
+        border: Border.all(color: context.addProviderEdge(context.ap.fieldBorder)),
       ),
       child: Row(
         children: [
@@ -465,7 +465,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
                   fontSize: 30,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 5,
-                  color: struck ? context.ap.muted.withValues(alpha: 0.75) : context.ap.text,
+                  color: struck ? context.glassMuted.withValues(alpha: 0.75) : context.ap.text,
                   decoration: struck ? TextDecoration.lineThrough : null,
                 ),
               ),
@@ -476,7 +476,7 @@ class _AddProviderConnectViewState extends State<AddProviderConnectView> {
               key: const Key('add_provider_copy_code'),
               onPressed: () => unawaited(_copyCode(code)),
               icon: const Icon(Icons.copy_outlined),
-              color: context.ap.muted,
+              color: context.glassMuted,
             ),
         ],
       ),

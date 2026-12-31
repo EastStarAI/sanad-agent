@@ -7,7 +7,9 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
+import 'package:sanad_client/core/presentation/widgets/app_background_wrapper.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'models_change_shell.dart';
 import 'models_dictation_rows.dart';
@@ -31,28 +33,25 @@ Future<void> showSanadModelsPage(
   }
   await showDialog<void>(
     context: context,
-    barrierColor: ModelsChangeColors.of(context).barrier,
+    barrierColor: AppGlass.barrier,
     builder: (dialogContext) {
-      final colors = ModelsChangeColors.of(dialogContext);
       return Dialog(
         backgroundColor: Colors.transparent,
         elevation: 0,
         insetPadding: const EdgeInsets.all(24),
-        child: Container(
+        child: GlassDialogSurface(
           key: ModelsChangeKeys.sanadModelsPage,
-          width: 480,
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
-          ),
-          decoration: BoxDecoration(
-            color: colors.surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: colors.border),
-          ),
-          child: _SanadModelsSurface(
-            device: device,
-            cubit: cubit,
-            isPage: false,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            width: 480,
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+            ),
+            child: _SanadModelsSurface(
+              device: device,
+              cubit: cubit,
+              isPage: false,
+            ),
           ),
         ),
       );
@@ -129,8 +128,8 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
     );
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: ModelsChangeColors.of(dialogContext).box,
+      barrierColor: AppGlass.barrier,
+      builder: (dialogContext) => GlassAlertDialog(
         title: Text(l10n.modelsSanadDeleteTitle),
         content: Text(l10n.modelsSanadDeleteConfirm(title)),
         actions: [
@@ -179,9 +178,7 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
         final Widget body;
         if (model.models.isEmpty && state.errorCode != null) {
           body = ModelsChangeRetryCard(
-            message:
-                channelReason ??
-                dictationReasonLabel(l10n, state.errorCode!, model: state.model),
+            message: channelReason ?? dictationReasonLabel(l10n, state.errorCode!, model: state.model),
             onRetry: () => unawaited(widget.cubit.refreshStatus(widget.device)),
           );
         } else if (model.models.isEmpty && model.fetchedAt == null) {
@@ -212,6 +209,7 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                   ),
                 ),
                 ModelsChangeBox(
+                  pageCard: widget.isPage,
                   children: [
                     for (final option in [...used, ...otherInstalled])
                       DictationModelRow(
@@ -254,6 +252,7 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
                   ),
                 ),
                 ModelsChangeBox(
+                  pageCard: widget.isPage,
                   children: [
                     for (final option in downloadable)
                       DictationModelRow(
@@ -367,13 +366,16 @@ class _SanadModelsSurfaceState extends State<_SanadModelsSurface> {
         );
 
         if (widget.isPage) {
-          return Scaffold(
-            backgroundColor: colors.surface,
-            body: SafeArea(
-              top: false,
-              child: KeyedSubtree(
-                key: ModelsChangeKeys.sanadModelsPage,
-                child: content,
+          return AppBackgroundWrapper(
+            force: true,
+            child: Scaffold(
+              backgroundColor: Colors.transparent,
+              body: SafeArea(
+                top: false,
+                child: KeyedSubtree(
+                  key: ModelsChangeKeys.sanadModelsPage,
+                  child: content,
+                ),
               ),
             ),
           );

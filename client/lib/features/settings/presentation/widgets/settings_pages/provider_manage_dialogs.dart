@@ -13,8 +13,31 @@ import 'package:sanad_client/features/provider_setup/presentation/widgets/device
 import 'package:sanad_client/features/provider_setup/presentation/widgets/loopback_auth_view.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'provider_manage_widgets.dart' show manageWarningColor;
+
+/// The faint inner layer for a field inside a glass dialog.
+InputDecoration _glassFieldDecoration(
+  BuildContext context, {
+  String? labelText,
+  String? hintText,
+  String? errorText,
+}) {
+  return InputDecoration(
+    labelText: labelText,
+    hintText: hintText,
+    hintStyle: Theme.of(context).brightness == Brightness.light
+        ? TextStyle(color: AppGlass.placeholderInk(context))
+        : null,
+    errorText: errorText,
+    filled: true,
+    fillColor: AppGlass.innerSurface(context),
+    border: OutlineInputBorder(
+      borderSide: BorderSide(color: AppGlass.innerBorder(context)),
+    ),
+  );
+}
 
 class ProviderKeyDialogResult {
   const ProviderKeyDialogResult.replace(this.apiKey) : remove = false;
@@ -53,15 +76,16 @@ Future<String?> showProviderRenameDialog(
   final controller = TextEditingController(text: initialName);
   return showDialog<String>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    barrierColor: AppGlass.barrier,
+    builder: (dialogContext) => GlassAlertDialog(
       title: Text(l10n.providerManageRenameTitle),
       content: TextField(
         key: const Key('provider_manage_rename_field'),
         controller: controller,
         autofocus: true,
-        decoration: InputDecoration(
+        decoration: _glassFieldDecoration(
+          dialogContext,
           labelText: l10n.providerSetupDisplayName,
-          border: const OutlineInputBorder(),
         ),
       ),
       actions: [
@@ -94,8 +118,9 @@ Future<ProviderKeyDialogResult?> showProviderKeyDialog(
   String? validationError;
   return showDialog<ProviderKeyDialogResult>(
     context: context,
+    barrierColor: AppGlass.barrier,
     builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setState) => AlertDialog(
+      builder: (dialogContext, setState) => GlassAlertDialog(
         title: Text(l10n.providerManageKeyTitle),
         content: SizedBox(
           width: 360,
@@ -117,9 +142,9 @@ Future<ProviderKeyDialogResult?> showProviderKeyDialog(
                 key: const Key('provider_manage_key_field'),
                 controller: controller,
                 obscureText: true,
-                decoration: InputDecoration(
+                decoration: _glassFieldDecoration(
+                  dialogContext,
                   labelText: l10n.providerSetupNewApiKey,
-                  border: const OutlineInputBorder(),
                   errorText: validationError,
                 ),
               ),
@@ -133,7 +158,8 @@ Future<ProviderKeyDialogResult?> showProviderKeyDialog(
               onPressed: () async {
                 final confirmed = await showDialog<bool>(
                   context: dialogContext,
-                  builder: (confirmContext) => AlertDialog(
+                  barrierColor: AppGlass.barrier,
+                  builder: (confirmContext) => GlassAlertDialog(
                     title: Text(l10n.providerSetupRemoveApiKeyTitle),
                     content: Text(l10n.providerSetupRemoveApiKeyBody),
                     actions: [
@@ -197,6 +223,7 @@ Future<ProviderAddressResult?> showProviderAddressDialog(
 }) {
   return showDialog<ProviderAddressResult>(
     context: context,
+    barrierColor: AppGlass.barrier,
     builder: (dialogContext) => _ProviderAddressDialog(
       initialAddress: initialAddress,
       hasStoredKey: hasStoredKey,
@@ -286,54 +313,52 @@ class _ProviderAddressDialogState extends State<_ProviderAddressDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final needsQuestion = _needsKeyQuestion;
-    return AlertDialog(
+    return GlassAlertDialog(
       title: Text(l10n.providerManageAddressField),
       content: SizedBox(
         width: 380,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                key: const Key('provider_manage_address_field'),
-                controller: _addressController,
-                decoration: InputDecoration(
-                  labelText: l10n.providerManageAddressField,
-                  hintText: l10n.providerManageAddressHint,
-                  border: const OutlineInputBorder(),
-                  errorText: _addressError,
-                ),
-                onChanged: (_) => setState(() {
-                  _addressError = null;
-                  _keyError = null;
-                }),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('provider_manage_address_field'),
+              controller: _addressController,
+              decoration: _glassFieldDecoration(
+                context,
+                labelText: l10n.providerManageAddressField,
+                hintText: l10n.providerManageAddressHint,
+                errorText: _addressError,
               ),
-              if (needsQuestion) ...[
-                const SizedBox(height: 12),
-                Text(
-                  l10n.providerManageKeyQuestion,
-                  key: const Key('provider_manage_address_key_question'),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: manageWarningColor(context),
-                    height: 1.4,
-                  ),
+              onChanged: (_) => setState(() {
+                _addressError = null;
+                _keyError = null;
+              }),
+            ),
+            if (needsQuestion) ...[
+              const SizedBox(height: 12),
+              Text(
+                l10n.providerManageKeyQuestion,
+                key: const Key('provider_manage_address_key_question'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: manageWarningColor(context),
+                  height: 1.4,
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('provider_manage_address_key_field'),
-                  controller: _keyController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: l10n.providerSetupNewApiKey,
-                    border: const OutlineInputBorder(),
-                    errorText: _keyError,
-                  ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('provider_manage_address_key_field'),
+                controller: _keyController,
+                obscureText: true,
+                decoration: _glassFieldDecoration(
+                  context,
+                  labelText: l10n.providerSetupNewApiKey,
+                  errorText: _keyError,
                 ),
-              ],
+              ),
             ],
-          ),
+          ],
         ),
       ),
       actions: [
@@ -383,10 +408,11 @@ Future<ChatReplacementChoice?> showChatReplacementDialog(
   String? selected = choices.isEmpty ? null : choices.first.id;
   return showDialog<ChatReplacementChoice>(
     context: context,
+    barrierColor: AppGlass.barrier,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setState) {
         final theme = Theme.of(dialogContext);
-        return AlertDialog(
+        return GlassAlertDialog(
           title: Text(l10n.providerManageChatReplacementTitle),
           content: SizedBox(
             width: 380,
@@ -456,6 +482,7 @@ Future<ChatReplacementChoice?> showChatReplacementDialog(
 Future<void> showProviderRelinkDialog(BuildContext context, ProviderSetupCubit cubit) {
   return showDialog<void>(
     context: context,
+    barrierColor: AppGlass.barrier,
     barrierDismissible: false,
     builder: (dialogContext) {
       final l10n = AppLocalizations.of(dialogContext)!;
@@ -484,47 +511,51 @@ Future<void> showProviderRelinkDialog(BuildContext context, ProviderSetupCubit c
         },
         child: Dialog(
           key: const Key('provider_manage_setup_dialog'),
-          // 1282 review: the theme dialog surface is translucent; this window
-          // rides over the manage page and must be opaque like other windows.
-          backgroundColor: Theme.of(dialogContext).colorScheme.surfaceContainerHigh,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: BlocProvider<ProviderSetupCubit>.value(
-                value: cubit,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: IconButton(
-                        key: const Key('provider_manage_setup_close'),
-                        tooltip: l10n.close,
-                        icon: const Icon(Icons.close),
-                        onPressed: closePressed,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: BlocListener<ProviderSetupCubit, ProviderSetupState>(
-                        bloc: cubit,
-                        listenWhen: (previous, next) =>
-                            previous.authPollStatus != AuthPollStatus.approved &&
-                            next.authPollStatus == AuthPollStatus.approved,
-                        listener: (_, _) => pop(),
-                        child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
-                          bloc: cubit,
-                          builder: (context, state) {
-                            if (state.status == ProviderSetupStatus.loopback) {
-                              return LoopbackAuthView(onClose: closePressed);
-                            }
-                            return DeviceCodeAuthView(onClose: closePressed);
-                          },
+          // 1292: this window is glass like every other window; its blur
+          // keeps the manage page behind it unreadable.
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: GlassDialogSurface(
+            borderRadius: BorderRadius.circular(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: BlocProvider<ProviderSetupCubit>.value(
+                  value: cubit,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: IconButton(
+                          key: const Key('provider_manage_setup_close'),
+                          tooltip: l10n.close,
+                          icon: const Icon(Icons.close),
+                          onPressed: closePressed,
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: BlocListener<ProviderSetupCubit, ProviderSetupState>(
+                          bloc: cubit,
+                          listenWhen: (previous, next) =>
+                              previous.authPollStatus != AuthPollStatus.approved &&
+                              next.authPollStatus == AuthPollStatus.approved,
+                          listener: (_, _) => pop(),
+                          child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
+                            bloc: cubit,
+                            builder: (context, state) {
+                              if (state.status == ProviderSetupStatus.loopback) {
+                                return LoopbackAuthView(onClose: closePressed);
+                              }
+                              return DeviceCodeAuthView(onClose: closePressed);
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -546,100 +577,105 @@ Future<void> showProviderModelDialog(
 }) {
   return showDialog<void>(
     context: context,
+    barrierColor: AppGlass.barrier,
     builder: (dialogContext) {
       return Dialog(
         key: const Key('provider_manage_setup_dialog'),
-        backgroundColor: Theme.of(dialogContext).colorScheme.surfaceContainerHigh,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: BlocProvider<ProviderSetupCubit>.value(
-              value: cubit,
-              child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
-                bloc: cubit,
-                builder: (context, state) {
-                  final instance = state.selectedInstance;
-                  final template = state.selectedTemplate;
-                  final tasks = ProviderPageDto.chatOnlyFromInstances(
-                    state.instances.isEmpty ? fallbackInstances : state.instances,
-                  ).tasks;
-                  Future<bool> useChatNow() async {
-                    final current = instance;
-                    if (current == null) return false;
-                    final selected = cubit.state.selectedModel?.trim();
-                    if (selected != null &&
-                        selected.isNotEmpty &&
-                        current.defaultModel?.trim() != selected &&
-                        !await cubit.confirmModel()) {
-                      return false;
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: GlassDialogSurface(
+          borderRadius: BorderRadius.circular(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: BlocProvider<ProviderSetupCubit>.value(
+                value: cubit,
+                child: BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
+                  bloc: cubit,
+                  builder: (context, state) {
+                    final instance = state.selectedInstance;
+                    final template = state.selectedTemplate;
+                    final tasks = ProviderPageDto.chatOnlyFromInstances(
+                      state.instances.isEmpty ? fallbackInstances : state.instances,
+                    ).tasks;
+                    Future<bool> useChatNow() async {
+                      final current = instance;
+                      if (current == null) return false;
+                      final selected = cubit.state.selectedModel?.trim();
+                      if (selected != null &&
+                          selected.isNotEmpty &&
+                          current.defaultModel?.trim() != selected &&
+                          !await cubit.confirmModel()) {
+                        return false;
+                      }
+                      return cubit.assignChatDefault(current.id);
                     }
-                    return cubit.assignChatDefault(current.id);
-                  }
 
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AddProviderHeader(
-                        title: instance?.displayName ?? '',
-                        success: true,
-                        onClose: () => Navigator.pop(dialogContext),
-                      ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: SingleChildScrollView(
-                          child: instance == null || template == null
-                              ? const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 48),
-                                  child: Center(child: AppProgressIndicator()),
-                                )
-                              : AddProviderDoneView(
-                                  cubit: cubit,
-                                  template: template,
-                                  instance: instance,
-                                  tasks: tasks,
-                                  chatInUse: state.instances.any(
-                                    (candidate) => candidate.id == instance.id && candidate.isDefault,
-                                  ),
-                                  modelFailed:
-                                      state.modelDiscoveryStatus == ModelDiscoveryStatus.failed ||
-                                      state.modelDiscoveryStatus == ModelDiscoveryStatus.manual,
-                                  loadingModels: state.modelDiscoveryStatus == ModelDiscoveryStatus.loading,
-                                  onUseChat: useChatNow,
-                                  onDone: () async {
-                                    // 1282 review, as in the steps: with no
-                                    // chat model chosen yet Done takes the
-                                    // shown model for chat through Use.
-                                    final chatTask = tasks.where((task) => task.ability == 'chat').firstOrNull;
-                                    final declaresChat =
-                                        template.abilities.isEmpty ||
-                                        template.abilities.any(
-                                          (ability) => ability.ability == 'chat',
-                                        );
-                                    final chatNotChosen = chatTask == null || chatTask.state != 'chosen';
-                                    if (declaresChat && chatNotChosen) {
-                                      if (!await useChatNow()) return;
-                                    } else {
-                                      final selected = cubit.state.selectedModel?.trim();
-                                      if (selected != null &&
-                                          selected.isNotEmpty &&
-                                          instance.defaultModel?.trim() != selected &&
-                                          !await cubit.confirmModel()) {
-                                        return;
-                                      }
-                                    }
-                                    if (dialogContext.mounted) {
-                                      Navigator.pop(dialogContext);
-                                    }
-                                  },
-                                  onManualModelSaved: () {},
-                                  onReloadModels: () => cubit.refreshModels(),
-                                ),
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AddProviderHeader(
+                          title: instance?.displayName ?? '',
+                          success: true,
+                          onClose: () => Navigator.pop(dialogContext),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            child: instance == null || template == null
+                                ? const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 48),
+                                    child: Center(child: AppProgressIndicator()),
+                                  )
+                                : AddProviderDoneView(
+                                    cubit: cubit,
+                                    template: template,
+                                    instance: instance,
+                                    tasks: tasks,
+                                    chatInUse: state.instances.any(
+                                      (candidate) => candidate.id == instance.id && candidate.isDefault,
+                                    ),
+                                    modelFailed:
+                                        state.modelDiscoveryStatus == ModelDiscoveryStatus.failed ||
+                                        state.modelDiscoveryStatus == ModelDiscoveryStatus.manual,
+                                    loadingModels: state.modelDiscoveryStatus == ModelDiscoveryStatus.loading,
+                                    onUseChat: useChatNow,
+                                    onDone: () async {
+                                      // 1282 review, as in the steps: with no
+                                      // chat model chosen yet Done takes the
+                                      // shown model for chat through Use.
+                                      final chatTask = tasks.where((task) => task.ability == 'chat').firstOrNull;
+                                      final declaresChat =
+                                          template.abilities.isEmpty ||
+                                          template.abilities.any(
+                                            (ability) => ability.ability == 'chat',
+                                          );
+                                      final chatNotChosen = chatTask == null || chatTask.state != 'chosen';
+                                      if (declaresChat && chatNotChosen) {
+                                        if (!await useChatNow()) return;
+                                      } else {
+                                        final selected = cubit.state.selectedModel?.trim();
+                                        if (selected != null &&
+                                            selected.isNotEmpty &&
+                                            instance.defaultModel?.trim() != selected &&
+                                            !await cubit.confirmModel()) {
+                                          return;
+                                        }
+                                      }
+                                      if (dialogContext.mounted) {
+                                        Navigator.pop(dialogContext);
+                                      }
+                                    },
+                                    onManualModelSaved: () {},
+                                    onReloadModels: () => cubit.refreshModels(),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ),

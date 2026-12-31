@@ -1,4 +1,5 @@
 import 'package:sanad_agent/capabilities/permissions/child_process_security_contract.dart';
+import 'package:sanad_agent/core/auth/agent_secret_namespaces.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 
 /// Owner of user secrets acquired through `system_request_secret` (Plan 84).
@@ -20,11 +21,17 @@ class UserSecretVault {
 
   /// Why [name] cannot name a user secret: `invalid_name` when it is not a
   /// portable environment name, `reserved_name` when it would replace a
-  /// protected operator variable or reintroduce a Sanad credential. `null`
-  /// when it is acceptable.
+  /// protected operator variable or the vault index. `null` when acceptable.
+  ///
+  /// A provider or config credential name (for example `GROQ_API_KEY`) is
+  /// acceptable: the value still comes only from this `custom:` namespace,
+  /// never from Sanad's own environment, and Sanad credentials are removed
+  /// from every inherited child environment before injection.
   static String? nameRejection(String name) {
     if (!_namePattern.hasMatch(name)) return 'invalid_name';
-    if (ChildProcessSecurityContract.isDangerousRequestOverride(name)) {
+    if (ChildProcessSecurityContract.isProtectedOperatorKey(name) ||
+        AgentSecretNamespaces.customKey(name) ==
+            AgentSecretNamespaces.customIndexKey) {
       return 'reserved_name';
     }
     return null;

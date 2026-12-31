@@ -1,4 +1,5 @@
 import 'package:sanad_agent/core/models/modality_declaration.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -72,6 +73,49 @@ void main() {
       expect(declaresVisionOrImageModality('completion'), isFalse);
       expect(declaresVisionOrImageModality('tools'), isFalse);
     });
+  });
+
+  group('declaresModality for pdf, audio and video', () {
+    test('recognizes the bare modality and MIME subtypes', () {
+      for (final token in ['pdf', 'PDF', ' application/pdf ']) {
+        expect(
+          declaresModality(token, ProviderInputKind.pdf),
+          isTrue,
+          reason: token,
+        );
+      }
+      for (final token in ['audio', 'AUDIO/MPEG', 'audio/wav']) {
+        expect(
+          declaresModality(token, ProviderInputKind.audio),
+          isTrue,
+          reason: token,
+        );
+      }
+      for (final token in ['video', 'video/mp4']) {
+        expect(
+          declaresModality(token, ProviderInputKind.video),
+          isTrue,
+          reason: token,
+        );
+      }
+    });
+
+    test('near matches name no kind', () {
+      expect(declaresModality('pdfx', ProviderInputKind.pdf), isFalse);
+      expect(declaresModality('application/pdfx', ProviderInputKind.pdf), isFalse);
+      expect(declaresModality('image/png', ProviderInputKind.pdf), isFalse);
+      expect(declaresModality('video/mp4', ProviderInputKind.audio), isFalse);
+      expect(declaresModality('audio/wav', ProviderInputKind.video), isFalse);
+      expect(declaresModality('file', ProviderInputKind.pdf), isFalse);
+    });
+  });
+
+  test('input lists distinguish an omitted kind from unknown', () {
+    const pdf = ProviderInputKind.pdf;
+    expect(declaredInputKindSupport(['text', 'image'], pdf), isFalse);
+    expect(declaredInputKindSupport(['text', 'image', '*'], pdf), isNull);
+    expect(declaredInputKindSupport(['*/*', 'application/pdf'], pdf), isTrue);
+    expect(declaredInputKindSupport(['pdf', 42], pdf), isNull);
   });
 
   group('declaredImageModalitySupport', () {

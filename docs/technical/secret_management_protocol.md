@@ -192,7 +192,7 @@ The error `message` names the secret and the failure reason, and **never contain
 | `permission_denied` | Request received from a transport or caller lacking `owner` authority. |
 | `invalid_request` | Unknown field in payload, wrong type, missing `name`, missing `confirm: true` on delete, or `description` > 256 characters. |
 | `invalid_secret_name` | Name does not match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`. |
-| `reserved_secret_name` | Name is a protected system variable (e.g. `PATH`, `LD_*`) or Sanad variable (e.g. `SANAD_*`, `OPENAI_API_KEY`). |
+| `reserved_secret_name` | Name is a protected operator variable (e.g. `PATH`, `LD_*`, `SANAD_*`) or the exact name `index`, reserved for vault bookkeeping. A provider or config credential name (e.g. `OPENAI_API_KEY`) is accepted; its value comes only from the vault. |
 | `invalid_secret_value` | Submitted value is empty, exceeds `UserSecretVault.maxValueLength` (16,384 characters), or contains a redaction sentinel (`[REDACTED:...]`). |
 | `vault_unavailable` | The platform credential vault is unavailable or failed to store the value. |
 | `internal_error` | Database repository read/write failure. |

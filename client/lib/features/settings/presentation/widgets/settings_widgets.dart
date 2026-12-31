@@ -1,8 +1,4 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.dart';
-import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Layout thresholds owned by Settings.
@@ -53,30 +49,22 @@ class PageFrame extends StatelessWidget {
 }
 
 class SettingsCard extends StatelessWidget {
-  const SettingsCard({super.key, required this.child}) : _modelsPage = false;
-
-  const SettingsCard.modelsPage({super.key, required this.child}) : _modelsPage = true;
+  const SettingsCard({super.key, required this.child});
 
   final Widget child;
-  final bool _modelsPage;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final appearance = context.watch<AppearanceCubit?>()?.state;
-    final isCustomBg = appearance != null && appearance.backgroundOption != AppBackgroundOption.defaultTheme;
-
-    final useModelsPalette = _modelsPage && theme.brightness == Brightness.dark;
-    final cardColor = useModelsPalette
-        ? const Color(0xFF2A2A2A)
-        : (isCustomBg
-              ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(alpha: 0.60)
-              : (theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow));
+    final cardColor = AppGlass.cardColor(
+      context,
+      opaqueColor: theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+    );
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: GlassBackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        filter: AppGlass.cardFilter,
         child: Material(
           color: cardColor,
           borderRadius: BorderRadius.circular(16),
@@ -84,13 +72,7 @@ class SettingsCard extends StatelessWidget {
             width: double.infinity,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: useModelsPalette
-                    ? const Color(0xFF3B3B3B)
-                    : theme.colorScheme.outline.withValues(
-                        alpha: isCustomBg ? 0.25 : 0.15,
-                      ),
-              ),
+              border: Border.all(color: AppGlass.cardBorder(context, opaqueAlpha: 0.15)),
             ),
             padding: const EdgeInsets.all(20),
             child: child,

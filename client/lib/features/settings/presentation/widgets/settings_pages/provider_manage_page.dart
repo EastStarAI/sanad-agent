@@ -15,7 +15,9 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_test_notice.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_usage_panel.dart';
+import 'package:sanad_client/core/presentation/widgets/app_background_wrapper.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'models_provider_usage_widgets.dart';
 import 'provider_manage_dialogs.dart';
@@ -446,7 +448,8 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      barrierColor: AppGlass.barrier,
+      builder: (dialogContext) => GlassAlertDialog(
         title: Text(l10n.providerSetupDeleteProviderTitle),
         content: Text(
           _instances.length == 1
@@ -580,40 +583,43 @@ class _ProviderManagePageState extends State<ProviderManagePage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return Scaffold(
-      key: ProviderManageKeys.page,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: SafeArea(
-        child: BlocProvider.value(
-          value: _usageCubit,
-          child: BlocBuilder<ProviderUsageCubit, ProviderUsageState>(
-            bloc: _usageCubit,
-            builder: (context, usageState) => SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 30),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ManageHeader(
-                    title: _instance?.displayName ?? widget.initialName ?? '',
-                    onBack: () => Navigator.of(context).pop(true),
-                    onRename: _rename,
-                    renameEnabled: _instance != null,
-                  ),
-                  const SizedBox(height: 4),
-                  if (_loading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 60),
-                      child: Center(
-                        child: AppProgressIndicator(
-                          key: ProviderManageKeys.loading,
+    return AppBackgroundWrapper(
+      force: true,
+      child: Scaffold(
+        key: ProviderManageKeys.page,
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: BlocProvider.value(
+            value: _usageCubit,
+            child: BlocBuilder<ProviderUsageCubit, ProviderUsageState>(
+              bloc: _usageCubit,
+              builder: (context, usageState) => SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 30),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ManageHeader(
+                      title: _instance?.displayName ?? widget.initialName ?? '',
+                      onBack: () => Navigator.of(context).pop(true),
+                      onRename: _rename,
+                      renameEnabled: _instance != null,
+                    ),
+                    const SizedBox(height: 4),
+                    if (_loading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 60),
+                        child: Center(
+                          child: AppProgressIndicator(
+                            key: ProviderManageKeys.loading,
+                          ),
                         ),
-                      ),
-                    )
-                  else if (_loadFailed || _instance == null)
-                    _errorState(l10n)
-                  else
-                    _content(context, l10n, usageState),
-                ],
+                      )
+                    else if (_loadFailed || _instance == null)
+                      _errorState(l10n)
+                    else
+                      _content(context, l10n, usageState),
+                  ],
+                ),
               ),
             ),
           ),

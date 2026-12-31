@@ -6,6 +6,7 @@ import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import 'models_change_shell.dart';
 
@@ -183,6 +184,8 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
             ),
             decoration: InputDecoration(
               isDense: true,
+              filled: true,
+              fillColor: AppGlass.innerSurface(context),
               labelText: l10n.modelsChangeSearchKeyLabel,
               hintText: l10n.modelsChangeSearchKeyHint,
               labelStyle: TextStyle(color: colors.muted),
@@ -190,7 +193,7 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(
-                  color: colors.buttonBorder,
+                  color: AppGlass.innerBorder(context),
                 ),
               ),
               focusedBorder: OutlineInputBorder(
