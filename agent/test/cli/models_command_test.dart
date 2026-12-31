@@ -506,6 +506,60 @@ void main() {
       expect(err.toString(), contains('decision model'));
     });
 
+    test('--model matches case-insensitively after normalization on both sides', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: const [
+            {'value': 'gpt-4o'},
+            {'value': 'opencode-go/zen-decision', 'type': 'decision'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--model', 'GPT-4O']), 0);
+      expect(out.toString(), contains('gpt-4o'));
+
+      err.clear();
+      expect(await runModels(['--model', 'ZEN-DECISION']), 2);
+      expect(err.toString(), contains('decision model'));
+      expect(err.toString(), contains('not a chat model'));
+    });
+
+    test('a catalog with only non-chat entries says no chat choices', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final repo = ProviderInstanceRepository(db);
+        repo.upsertModelCache(
+          instanceId: openCode.id,
+          cacheKey: 'models',
+          models: const [
+            {'value': 'zen-decision', 'type': 'decision'},
+            {'value': 'embed-1', 'type': 'embedding'},
+          ],
+          fetchedAt: DateTime.utc(2026, 10, 22),
+          source: 'live',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      } finally {
+        db.dispose();
+      }
+
+      expect(await runModels(['--provider', 'opencode-go']), 0);
+      expect(out.toString(), contains('no chat choices'));
+      expect(out.toString(), isNot(contains('none cached')));
+    });
+
     test('a saved decision default stays reported and is never offered as a chat choice', () async {
       final db = AgentStateDatabase.atPath(getSanadStateHome());
       try {

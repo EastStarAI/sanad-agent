@@ -94,6 +94,16 @@ void main() {
     );
   }
 
+  test('CLI setup preset choices exclude known non-chat ids', () {
+    expect(
+      presetChatChoices(
+        const ['zen-decision', 'chat-one', 'embed-1'],
+        const ['zen-decision', 'embed-1'],
+      ),
+      ['chat-one'],
+    );
+  });
+
   test('CLI setup offers and recommends only chat choices', () {
     final mixed = [
       ModelOption(

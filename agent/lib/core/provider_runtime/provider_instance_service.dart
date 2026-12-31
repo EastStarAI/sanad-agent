@@ -188,16 +188,24 @@ class ProviderInstanceService {
         ? null
         : _normalizeBaseUrl(baseUrl);
     if (defaultModel != null) {
+      final effectiveProtocol = protocol ?? existing.protocol;
       final next = ProviderModelId.normalize(
         templateId: existing.templateId,
-        protocol: protocol ?? existing.protocol,
+        protocol: effectiveProtocol,
         rawModelId: defaultModel,
       );
-      if (next != existing.defaultModel) {
+      final storedDefault = existing.defaultModel == null
+          ? null
+          : ProviderModelId.normalize(
+              templateId: existing.templateId,
+              protocol: effectiveProtocol,
+              rawModelId: existing.defaultModel!,
+            );
+      if (next != storedDefault) {
         _requireChatModel(
           instanceId: id,
           templateId: existing.templateId,
-          protocol: protocol ?? existing.protocol,
+          protocol: effectiveProtocol,
           candidate: next,
         );
       }

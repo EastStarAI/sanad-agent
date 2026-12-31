@@ -174,10 +174,12 @@ class ModelsCommand extends SanadCommand {
   ) {
     final matches = <_ProviderCatalog>[];
     for (final entry in catalog) {
-      final needle = _normalizeId(entry.instance, modelQuery);
+      final needle = _normalizeId(entry.instance, modelQuery).toLowerCase();
       final models = entry.models
           .where(
-            (model) => _normalizeId(entry.instance, model.value) == needle,
+            (model) =>
+                _normalizeId(entry.instance, model.value).toLowerCase() ==
+                needle,
           )
           .toList(growable: false);
       if (models.isNotEmpty) {
@@ -202,13 +204,15 @@ class ModelsCommand extends SanadCommand {
     String modelQuery,
   ) {
     for (final entry in catalog) {
-      final needle = _normalizeId(entry.instance, modelQuery);
+      final needle = _normalizeId(entry.instance, modelQuery).toLowerCase();
       for (final raw in entry.rawModels) {
         if (raw is! Map) continue;
         final rawId = (raw['value'] ?? raw['id'] ?? raw['name'] ?? '')
             .toString();
         if (rawId.trim().isEmpty) continue;
-        if (_normalizeId(entry.instance, rawId) != needle) continue;
+        if (_normalizeId(entry.instance, rawId).toLowerCase() != needle) {
+          continue;
+        }
         final kind = ProviderAbility.nonChatKindOf(raw);
         if (kind != null) {
           return (instance: entry.instance, kind: kind);
@@ -280,7 +284,11 @@ class ModelsCommand extends SanadCommand {
       stdoutSink.writeln('  Default Model: $defaultModel');
     }
     if (entry.models.isEmpty) {
-      stdoutSink.writeln('  Available Models: none cached');
+      stdoutSink.writeln(
+        entry.rawModels.isEmpty
+            ? '  Available Models: none cached'
+            : '  Available Models: no chat choices',
+      );
       return;
     }
     stdoutSink.writeln('  Available Models (${entry.models.length}):');

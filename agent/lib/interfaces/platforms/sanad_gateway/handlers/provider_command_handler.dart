@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_auth_session_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_catalog_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_abilities.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dart';
@@ -589,8 +590,10 @@ class ProviderCommandHandler {
       findInstance: _instanceService.findById,
     ).where((entry) {
       final instanceId = entry['instance_id']?.toString() ?? '';
-      if (_instanceService.findById(instanceId) == null) return true;
-      return _abilities.chatEnabled(instanceId);
+      final instance = _instanceService.findById(instanceId);
+      if (instance == null) return true;
+      if (!_abilities.chatEnabled(instanceId)) return false;
+      return !_isCachedNonChatModel(instance, entry['model_id']?.toString());
     }).toList();
 
     return _bridge.buildAgentEventEnvelope(
@@ -599,6 +602,33 @@ class ProviderCommandHandler {
         payload: {'request_id': requestId, 'recent': recent},
       ),
     );
+  }
+
+  /// Whether [modelId] matches a cached catalog entry the shared rule says is
+  /// not a chat choice; an id absent from the cache is kept (Plan 746a).
+  bool _isCachedNonChatModel(ProviderInstance instance, String? modelId) {
+    if (modelId == null || modelId.isEmpty) return false;
+    final cache =
+        _repository.readModelCache(instance.id, 'models') ??
+        _repository.readModelCache(instance.id, 'all') ??
+        _repository.readModelCache(instance.id, 'default');
+    final models = cache?['models'];
+    if (models is! List) return false;
+    for (final entry in models) {
+      if (entry is! Map) continue;
+      final rawId = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
+          .toString();
+      if (rawId.trim().isEmpty) continue;
+      final normalized = ProviderModelProjection.normalizeModelId(
+        instance.templateId,
+        instance.protocol,
+        rawId,
+      );
+      if (normalized == modelId && !ProviderAbility.mayOfferForChat(entry)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<Map<String, dynamic>> buildModelRecentRecordEnvelope(

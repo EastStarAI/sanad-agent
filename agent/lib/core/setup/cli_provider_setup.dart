@@ -25,6 +25,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_verifier.dar
 import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_model_id.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
 import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
@@ -194,6 +195,20 @@ List<String> chatChoiceModelIds(Iterable<ModelOption> models) => [
   for (final model in models)
     if (ProviderAbility.mayOfferForChat(model.toJson())) model.value,
 ];
+
+/// Preset model ids the wizard may recommend: a preset whose id is known to be
+/// a non-chat catalog entry is excluded (Plan 746a).
+@visibleForTesting
+List<String> presetChatChoices(
+  Iterable<String> presets,
+  Iterable<String> knownNonChatIds,
+) {
+  final excluded = {for (final id in knownNonChatIds) id.trim().toLowerCase()};
+  return [
+    for (final preset in presets)
+      if (!excluded.contains(preset.trim().toLowerCase())) preset,
+  ];
+}
 
 /// Interactive CLI wizard built on top of the Plan 19 provider runtime
 /// services. Replaces the legacy raw `.env` mutation and inline device-code
@@ -590,12 +605,32 @@ class CliProviderSetup {
         candidateModels = chatChoiceModelIds(cached);
       }
     }
-    if (candidateModels.isEmpty) candidateModels = fallbackModels;
+    if (candidateModels.isEmpty) {
+      final knownNonChat = <String>{};
+      final cache =
+          _s.instanceRepo.readModelCache(instance.id, 'models') ??
+          _s.instanceRepo.readModelCache(instance.id, 'all') ??
+          _s.instanceRepo.readModelCache(instance.id, 'default');
+      final raw = cache?['models'];
+      if (raw is List) {
+        for (final entry in raw) {
+          if (entry is! Map || ProviderAbility.mayOfferForChat(entry)) continue;
+          final id = (entry['value'] ?? entry['id'] ?? entry['name'] ?? '')
+              .toString();
+          if (id.trim().isEmpty) continue;
+          knownNonChat.add(
+            ProviderModelId.normalize(
+              templateId: instance.templateId,
+              protocol: instance.protocol,
+              rawModelId: id,
+            ).toLowerCase(),
+          );
+        }
+      }
+      candidateModels = presetChatChoices(fallbackModels, knownNonChat);
+    }
 
-    final defaultModel =
-        candidateModels.firstOrNull ??
-        template?.fallbackModels.firstOrNull ??
-        '';
+    final defaultModel = candidateModels.firstOrNull ?? '';
 
     if (candidateModels.isEmpty) {
       stdout.write('Enter default model name: ');

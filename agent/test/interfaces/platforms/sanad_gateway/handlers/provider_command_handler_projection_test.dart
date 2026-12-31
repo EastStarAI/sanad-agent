@@ -293,6 +293,53 @@ void main() {
       expect((on.single as Map)['model_id'], 'gpt-4o');
     });
 
+    test('recents leave a cached non-chat model out without touching storage', () async {
+      final instance = h.createInstance();
+      h.repo.upsertModelCache(
+        instanceId: instance.id,
+        cacheKey: 'models',
+        models: const [
+          {'value': 'gpt-4o'},
+          {'value': 'openai/zen-decision', 'type': 'decision'},
+          {'value': 'embed-1', 'type': 'embedding'},
+        ],
+        fetchedAt: DateTime.utc(2026, 3, 1),
+        source: 'live',
+        configRevision: instance.configRevision,
+        credentialRevision: instance.credentialRevision,
+      );
+      final recent = RecentModelSelectionService(h.repo);
+      recent.selectModel(
+        instanceId: instance.id,
+        modelId: 'zen-decision',
+        selectedAt: DateTime.utc(2026, 3, 2),
+      );
+      recent.selectModel(
+        instanceId: instance.id,
+        modelId: 'gpt-4o',
+        selectedAt: DateTime.utc(2026, 3, 3),
+      );
+      recent.selectModel(
+        instanceId: instance.id,
+        modelId: 'uncached-legacy',
+        selectedAt: DateTime.utc(2026, 3, 4),
+      );
+
+      final list = (h.payloadOf(
+        await h.recentList(body: {'request_id': 'req-nonchat'}),
+      )['recent'] as List).cast<Map>();
+      final ids = list.map((e) => e['model_id']).toList();
+      expect(ids, isNot(contains('zen-decision')));
+      expect(ids, containsAll(['gpt-4o', 'uncached-legacy']));
+      // Storage keeps every persisted selection untouched.
+      expect(
+        RecentModelSelectionService(h.repo)
+            .getRecentSelections()
+            .map((e) => e['model_id']),
+        containsAll(['zen-decision', 'gpt-4o', 'uncached-legacy']),
+      );
+    });
+
     test('model.recent.record echoes the submitted id and stores the '
         'normalized id', () async {
       final instance = h.createInstance();
