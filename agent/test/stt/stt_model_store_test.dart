@@ -15,6 +15,7 @@ void main() {
 
   /// Bytes this server serves, keyed by request path.
   final served = <String, List<int>>{};
+  final requests = <String>[];
 
   String urlFor(List<int> payload) {
     final path = '/${sha256.convert(payload)}.onnx';
@@ -25,8 +26,10 @@ void main() {
   setUp(() async {
     home = Directory.systemTemp.createTempSync('stt-store-');
     served.clear();
+    requests.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
+      requests.add(request.uri.path);
       final payload = served[request.uri.path];
       if (payload == null) {
         request.response.statusCode = HttpStatus.notFound;
@@ -364,6 +367,51 @@ void main() {
         (received: 0, total: 0),
         reason: 'nothing is left to fetch after install',
       );
+    });
+
+    test('a fresh whisper install keeps the checkpoint when optional VAD fails', () async {
+      final payload = utf8.encode('ggml model bytes');
+      final checkpointUrl = urlFor(payload);
+      final checkpointPath = Uri.parse(checkpointUrl).path;
+      final vadStore = SttModelStore(
+        sanadHome: home.path,
+        sharedWhisperVadAsset: SttModelFile(
+          name: kSileroWhisperVadFile.name,
+          url: 'http://${server.address.address}:${server.port}/missing-vad.bin',
+          sizeBytes: 10,
+          sha256: '0' * 64,
+        ),
+      );
+      final entry = SttCatalogEntry(
+        id: 'whisper-fresh-vad-fail',
+        name: 'Whisper fresh VAD failure',
+        description: const {'en': 'Probe.'},
+        mode: SttModelMode.batchVad,
+        engine: SttEngineKind.whisperCpp,
+        files: [
+          SttModelFile(
+            name: 'ggml-probe.bin',
+            url: checkpointUrl,
+            sizeBytes: payload.length,
+            sha256: sha256.convert(payload).toString(),
+          ),
+        ],
+      );
+      requests.clear();
+
+      await vadStore.install(entry);
+
+      expect(
+        requests,
+        [checkpointPath, '/missing-vad.bin'],
+        reason: 'the checkpoint is fetched before the optional VAD host',
+      );
+      expect(
+        File('${vadStore.modelDir(entry.id)}/ggml-probe.bin').readAsBytesSync(),
+        payload,
+      );
+      expect(File(vadStore.whisperVadPath).existsSync(), isFalse);
+      expect(vadStore.statusOf(entry).installed, isTrue);
     });
 
     test('an English entry decodes English while stt.language defaults to Arabic', () {

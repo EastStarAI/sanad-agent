@@ -266,6 +266,21 @@ class SttModelStore {
     // already holds are not requested again.
     await _guardFreeSpace(fetchBytes, modelId: entry.id);
     var offset = plan.completeBytes;
+    // The recognizer comes first so an optional VAD host failure can never
+    // leave a fresh install without the checkpoint the user actually needs.
+    for (final file in pending) {
+      await _downloadFile(
+        file,
+        '${modelDir(entry.id)}/${file.name}',
+        id: entry.id,
+        onProgress: onProgress,
+        onPhase: onPhase,
+        isCancelled: isCancelled,
+        offsetBase: offset,
+        grandTotal: total,
+      );
+      offset += file.sizeBytes;
+    }
     if (needsVad) {
       await _downloadFile(
         _sharedVadAsset,
@@ -280,30 +295,24 @@ class SttModelStore {
       offset += _sharedVadAsset.sizeBytes;
     }
     if (needsWhisperVad) {
-      await _downloadFile(
-        _sharedWhisperVadAsset,
-        whisperVadPath,
-        id: entry.id,
-        onProgress: onProgress,
-        onPhase: onPhase,
-        isCancelled: isCancelled,
-        offsetBase: offset,
-        grandTotal: total,
-      );
-      offset += _sharedWhisperVadAsset.sizeBytes;
-    }
-    for (final file in pending) {
-      await _downloadFile(
-        file,
-        '${modelDir(entry.id)}/${file.name}',
-        id: entry.id,
-        onProgress: onProgress,
-        onPhase: onPhase,
-        isCancelled: isCancelled,
-        offsetBase: offset,
-        grandTotal: total,
-      );
-      offset += file.sizeBytes;
+      try {
+        await _downloadFile(
+          _sharedWhisperVadAsset,
+          whisperVadPath,
+          id: entry.id,
+          onProgress: onProgress,
+          onPhase: onPhase,
+          isCancelled: isCancelled,
+          offsetBase: offset,
+          grandTotal: total,
+        );
+        offset += _sharedWhisperVadAsset.sizeBytes;
+      } on SttException catch (error) {
+        if (error.code == 'cancelled') rethrow;
+        _logger.warning(
+          'dictation whisper VAD unavailable: ${error.code}',
+        );
+      }
     }
   }
 
