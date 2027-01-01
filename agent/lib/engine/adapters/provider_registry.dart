@@ -223,6 +223,10 @@ class ProviderRegistry {
       authType: 'api_key',
       apiMode: 'chat_completions',
       thinkingPolicyId: 'aggregator_upstream',
+      // Task 1393 (card 855): the same row reads text aloud through
+      // OpenRouter's speech endpoint, raw 24 kHz mono 16-bit PCM only.
+      abilities: [ProviderAbility.chat, ProviderAbility.readAloud],
+      readAloudWire: 'cloud',
       aliases: ['open-router'],
       defaultHeaders: {
         'HTTP-Referer': 'https://sanad.eaststarai.com',

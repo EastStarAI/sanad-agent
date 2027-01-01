@@ -217,7 +217,8 @@ the package installer and the Client voice list are later cards.
   `TtsException` (`code`, `message`).
 - `agent/lib/infrastructure/tts/cloud_tts_bindings.dart`,
   `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
-  `cartesia_tts_binding.dart`, `cloud_tts_engine.dart` and
+  `cartesia_tts_binding.dart`, `openrouter_tts_binding.dart`,
+  `cloud_tts_engine.dart` and
   `read_aloud_source.dart` — the cloud voice binding interface/registry and
   shared helpers, one file per provider wire, its engine, and the stored voice
   choice; see [Cloud voice: Gemini](#cloud-voice-gemini-task-1374).
@@ -429,8 +430,9 @@ the 30 prebuilt voices are offered.
 `agent/lib/infrastructure/tts/cloud_tts_bindings.dart` owns the binding
 interface, the registry, and the shared bound-GET/cache and raw-PCM helpers;
 each provider wire lives in its own part file (`gemini_tts_binding.dart`,
-`elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`), so adding a
-provider does not reopen the others. A binding describes one provider only:
+`elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`,
+`openrouter_tts_binding.dart`), so adding a provider does not reopen the
+others. A binding describes one provider only:
 its pinned HTTPS origin,
 one POST request for one sentence (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
@@ -612,3 +614,90 @@ leave the connection status untouched.
   Egyptian before other Arabic, then provider order; id, name,
   provider-stated language/accent tokens and gender only when stated. The
   engine refuses a voice that is not in that list before the paid POST.
+
+## Cloud voice: OpenRouter (task 1393)
+
+The official pages were read on **2027-01-01**:
+<https://openrouter.ai/docs/guides/overview/multimodal/tts>,
+<https://openrouter.ai/api/v1/audio/speech/models> (the public keyless speech
+catalog), <https://openrouter.ai/api/v1/models?output_modalities=speech>,
+<https://openrouter.ai/docs/api-reference/limits> and
+<https://openrouter.ai/docs/api-reference/errors>, with Google's speech guide
+<https://ai.google.dev/gemini-api/docs/speech-generation>. No live or paid
+request was made.
+
+OpenRouter is not a new connection: the present `openrouter` row keeps chat and
+declares the ability `speech` (`read_aloud`, wire `cloud`) beside it, which is
+shown as Speech on that row. The binding is
+`agent/lib/infrastructure/tts/openrouter_tts_binding.dart`, one more part file
+with one binding object.
+
+**Fixed table, no network catalog.** As the Gemini, ElevenLabs and Cartesia
+bindings pin theirs, the table names the seven models the public speech list
+named on **2027-01-01** (`kOpenRouterSpeechTableReadOn`) with their voices:
+`google/gemini-2.5-pro-tts`, `google/gemini-2.5-flash-tts`,
+`google/gemini-3.8-flash-lite-tts` (default, voice `Kore`),
+`google/gemini-3.8-flash-tts`, `google/gemini-3.1-flash-tts-preview`,
+`microsoft/mai-voice-2.1` and `microsoft/mai-voice-2.1-flash`. Each Gemini
+model carries the 30 prebuilt voice names; the two MAI-Voice models carry the
+97 locale-prefixed ids `<locale>-<Name>:<Model>`. No request is made to read
+the catalog, and a model or a voice outside the table is refused as `failed`
+before any request, so a model the list names later needs this table updated
+from the official pages.
+
+**Raw 24 kHz mono 16-bit PCM only.** OpenRouter states 24 kHz mono for Gemini
+TTS (`wav`) and for MAI-Voice (`pcm`, 24 kHz mono); Google's own speech guide
+documents Gemini TTS native headerless signed 16-bit little-endian 24 kHz mono
+PCM, which supports the route but is not a measured OpenRouter response. The
+guide states 44.1 kHz mono PCM for HeyGen Voice and no PCM sample rate for
+ElevenLabs or any other model, so none of those is offered.
+
+- **Request:** one `POST https://openrouter.ai/api/v1/audio/speech` with
+  `Authorization: Bearer <key>`, `Content-Type: application/json` and body
+  `model`, `input`, `voice`, `response_format: pcm`, `stream_format: audio`
+  and `output_delivery: stream` — the raw audio byte stream, never the signed
+  URL. The answer must be a complete HTTP frame (Content-Length reached or
+  chunked end) **and** carry the documented media type `audio/pcm`: a
+  complete 200 of another type gives no sound and no `done`, because the wire
+  distinguishes `audio/pcm` from JSON, WAV, MP3 and SSE. No container parser
+  and no resampler exist here.
+- **Voices and language:** the Gemini voices carry the languages Google's
+  speech-generation page states for the two 3.8 models (Egyptian Arabic among
+  them); the 2.5 and 3.1 models state none. A MAI-Voice id carries the locale
+  prefix the guide names as its language; the current Azure catalog advertises
+  **no Arabic or Egyptian locale**. The shared ordering still ranks Egyptian
+  first, then other Arabic, then provider order.
+- **Key check and failures:** the binding names `GET /api/v1/key` (any API
+  key, no credits) as its cheap key check, but this row declares chat, so the
+  shared verifier proves the key through its chat discovery and never calls
+  that voice-only hook. The page maps `401` to invalid credentials, `402` to
+  insufficient credits and `429` to rate limited; through the shared engine
+  `429` is `limit` and `401`/`402` are `failed` with the status in the message
+  and never the key. A cut raw answer fails with no second POST.
+- **Price per 1,000 input characters** (public pricing list, 2027-01-01).
+  Gemini bills per text input and audio output token, so these are estimates
+  under 250 input tokens plus 65 seconds of audio at 25 audio tokens/second;
+  real tokenization and duration vary. MAI-Voice bills per input character and
+  is a direct conversion.
+
+  | Model | Price per 1,000 characters |
+  |---|---|
+  | `google/gemini-3.8-flash-lite-tts` (default) | ~$0.00988 |
+  | `google/gemini-3.8-flash-tts` | ~$0.01475 |
+  | `google/gemini-2.5-flash-tts` | ~$0.01638 |
+  | `google/gemini-2.5-pro-tts` | ~$0.03275 |
+  | `google/gemini-3.1-flash-tts-preview` | ~$0.03275 |
+  | `microsoft/mai-voice-2.1-flash` | $0.015 |
+  | `microsoft/mai-voice-2.1` | $0.022 |
+
+### No OpenAI voice (task 1393)
+
+Checked first on **2027-01-01**:
+<https://developers.openai.com/api/docs/models/gpt-4o-mini-tts> and
+<https://developers.openai.com/api/docs/deprecations>. `gpt-4o-mini-tts` (with
+its snapshots) and `tts-1`/`tts-1-hd` are **Deprecated**, shut down on
+**2027-01-06**, and the listed replacement (`gpt-realtime-2.1-mini`) is a
+Realtime API model that the deprecations page states **cannot run on
+`/v1/audio/speech`**. The model catalog names no other speech-generation model
+on that endpoint. No OpenAI voice binding is built; the deprecation date and
+this fact are recorded here instead.
