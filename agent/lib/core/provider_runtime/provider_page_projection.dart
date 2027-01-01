@@ -23,14 +23,17 @@ class ProviderPageProjection {
     List<ProviderInstance>? instances,
     Map<String, List<ProviderAbilityState>>? abilityStates,
     Map<String, ({String? accountLabel, String? accountName})>
-    accountIdentities = const {},
+        accountIdentities =
+        const {},
     SerperSearchKey? serperKey,
     ImageGenerationProviderSelection? imageGeneration,
+    bool localReadAloudOffered = false,
   }) : _repository = repository,
        _abilities = abilities,
        _config = config,
        _dictation = dictationSnapshot,
        _readAloud = readAloudSnapshot,
+       _localReadAloudOffered = localReadAloudOffered,
        _instances = instances,
        _abilityStates = abilityStates,
        _accountIdentities = accountIdentities,
@@ -58,6 +61,11 @@ class ProviderPageProjection {
   /// Which connection serves image generation; absent leaves the row as the
   /// pre-selection not-ready placeholders.
   final ImageGenerationProviderSelection? _imageGeneration;
+
+  /// Whether the voice catalog carries a package for this platform
+  /// (installed or not): Sanad's own read-aloud capability, stated on its
+  /// row whatever voice is currently chosen.
+  final bool _localReadAloudOffered;
   late final _serper = _serperKey?.resolve();
   bool get _hasSerperKey =>
       (_serper?.key ?? _config?.serperApiKey ?? '').isNotEmpty;
@@ -369,6 +377,12 @@ class ProviderPageProjection {
           'enabled': true,
           'executable': true,
         },
+        if (_localReadAloudOffered)
+          {
+            'ability': ProviderAbility.readAloud.wireName,
+            'enabled': true,
+            'executable': true,
+          },
       ],
     };
   }
@@ -403,8 +417,7 @@ class ProviderPageProjection {
       'is_default': declaresChat && instance.isDefault,
       if (declaresChat && defaultModel != null && defaultModel.isNotEmpty)
         'default_model': defaultModel,
-      if (account?.accountLabel != null)
-        'account_label': account!.accountLabel,
+      if (account?.accountLabel != null) 'account_label': account!.accountLabel,
       if (account?.accountName != null) 'account_name': account!.accountName,
       'abilities': states.map((state) => state.toMap()).toList(),
     };
