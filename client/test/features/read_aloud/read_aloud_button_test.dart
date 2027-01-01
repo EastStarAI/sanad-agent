@@ -291,6 +291,21 @@ class _FakeCapabilities extends Cubit<DeviceCapabilitiesState> implements Device
   /// A successful refresh that brought the same projection.
   void refreshEqual() => _refreshes.add(_deviceId);
 
+  /// The declared capabilities the next forced refresh answers with.
+  Map<String, dynamic>? nextDeclared;
+  final forced = <String>[];
+
+  @override
+  Future<void> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async {
+    forced.add(agent.id);
+    if (nextDeclared case final declared?) {
+      nextDeclared = null;
+      refresh(declared);
+    } else {
+      refreshEqual();
+    }
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -1373,6 +1388,14 @@ void main() {
     await tap(tester);
     expect(tooltip(tester), 'Resume reading');
     expect(tester.widget<IconButton>(button).onLongPress, isNotNull, reason: 'paused keeps the long press');
+    // Opening the choice from a paused reading stops it: no resume mark and
+    // no highlight survive, and the window shows no reading-active line.
+    await longPress(tester);
+    expect(cubit.state.status, ReadAloudStatus.idle);
+    expect(highlighted(tester), isEmpty);
+    expect(find.textContaining('being read right now'), findsNothing);
+    await closeSheet(tester);
+    expect(tooltip(tester), 'Read aloud');
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
   });
@@ -1457,5 +1480,92 @@ void main() {
     await settle(tester);
     expect(voiceSheet, findsNothing);
     expect(find.byKey(const Key('add_provider_dialog')), findsOneWidget);
+  });
+
+  testWidgets('deleting the voice in use re-asks state over cloud and refreshes the declared capability over local', (
+    tester,
+  ) async {
+    Future<void> settleAll() async {
+      for (var i = 0; i < 6; i++) {
+        await settle(tester);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    Future<void> deleteLocal() async {
+      final delete = find.byKey(ModelsChangeKeys.readAloudLocalDelete);
+      await tester.ensureVisible(delete);
+      await settle(tester);
+      await tester.tap(delete);
+      await settleAll();
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudLocalDeleteConfirm));
+      await settleAll();
+    }
+
+    // Cloud route: the button came from the Agent's state answer, so a
+    // delete must ask again; a false answer takes the button and stops
+    // the playing reading without reopening the conversation.
+    await pump(tester, declared: const {}, answers: const ['Only one.']);
+    await settle(tester);
+    agent.stateResult(agent.stateAsks.single['request_id'] as String, available: true);
+    await settle(tester);
+    await settle(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+    await longPress(tester);
+    expect(player.silent, isFalse, reason: 'a playing reading goes on under the window');
+    agent.cloud.autoReadAloudChoice = null;
+    agent.cloud.autoReadAloudAvailable = null;
+    final asksBeforeDelete = agent.stateAsks.length;
+    await deleteLocal();
+    expect(capabilities.forced, contains(_deviceId));
+    expect(agent.stateAsks.length, greaterThan(asksBeforeDelete), reason: 'state asked again after delete');
+    agent.stateResult(agent.stateAsks.last['request_id'] as String, available: false);
+    await settle(tester);
+    await settle(tester);
+    expect(player.silent, isTrue, reason: 'the reading in use stops with its voice');
+    expect(highlighted(tester), isEmpty);
+    await closeSheet(tester);
+    expect(button, findsNothing);
+
+    // Local route: no state question; the forced capability refresh answers
+    // without read_aloud and the button follows the declaration. (The fake
+    // capabilities cubit survives the re-pump, so declare on it directly.)
+    capabilities.refresh(const {'read_aloud': true});
+    await settle(tester);
+    await pump(tester, declared: const {'read_aloud': true}, localDevice: true);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+    agent.local.autoAnswerReadAloudCatalogue = true;
+    agent.local.autoReadAloudOptions = {
+      'local_models': [
+        {
+          'id': 'eghelper',
+          'name': 'Egyptian Arabic',
+          'installed': true,
+          'download_bytes': 1024,
+          'voices': [
+            {'id': 'male', 'name': 'Egyptian Male', 'gender': 'male'},
+            {'id': 'female', 'name': 'Egyptian Female', 'gender': 'female'},
+          ],
+        },
+      ],
+      'providers': <Object?>[],
+    };
+    agent.local.autoReadAloudChoice = {'provider_id': 'local', 'model': 'eghelper', 'voice': 'male'};
+    await longPress(tester);
+    expect(voiceSheet, findsOneWidget);
+    int localStateAsks() => agent.local.capturedCommands.where((sent) => sent['command'] == 'read_aloud.state').length;
+    final localAsksBeforeDelete = localStateAsks();
+    capabilities.nextDeclared = const {};
+    await deleteLocal();
+    await settle(tester);
+    await settle(tester);
+    expect(localStateAsks(), localAsksBeforeDelete, reason: 'the local route asks no state question');
+    await closeSheet(tester);
+    expect(button, findsNothing, reason: 'the refreshed declared capability carries no read_aloud');
   });
 }

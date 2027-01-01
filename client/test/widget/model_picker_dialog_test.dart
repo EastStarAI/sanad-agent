@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -629,6 +630,73 @@ void main() {
     expect(ModelBrandIcon.resolveBrandKey(providerId: 'nvidia', modelName: 'nemotron-70b'), equals('nvidia'));
     expect(ModelBrandIcon.resolveBrandKey(providerId: 'nvidia nim', modelName: 'nvlm-1'), equals('nvidia'));
     expect(ModelBrandIcon.resolveBrandKey(providerId: 'custom', displayName: 'NVIDIA NIM'), equals('nvidia'));
+  });
+
+  testWidgets('OpenAI mark takes onSurface on a light theme and stays white on dark', (tester) async {
+    // Card 1468: the bare white OpenAI shape vanished on light surfaces.
+    const onSurface = Color(0xFF123456);
+
+    // A fresh boundary key per phase: reusing one boundary across the theme
+    // swap keeps showing the previous phase's painted layer.
+    Future<int> paintedPixelsNear(ThemeData theme, Color target, String phase) async {
+      final boundaryKey = Key('openai_brand_capture_$phase');
+      // Clear the previous phase's tree so no element, boundary layer, or
+      // SVG picture state carries over into this phase.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Center(
+              child: RepaintBoundary(
+                key: boundaryKey,
+                child: ModelBrandIcon(key: Key('openai_brand_icon_$phase'), providerId: 'openai', size: 64),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      // SVG parsing finishes outside fake time and can take a while under
+      // load. Let it finish and paint over several real-time cycles first,
+      // then capture: a capture taken right after a pump in the same cycle
+      // still reads the boundary layer from before the picture loaded.
+      for (var attempt = 0; attempt < 16; attempt++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
+        await tester.pump();
+      }
+      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundaryKey));
+      var count = 0;
+      for (var attempt = 0; attempt < 8 && count <= 50; attempt++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
+        late List<int> rgba;
+        await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 1.0);
+          final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+          rgba = data!.buffer.asUint8List();
+          image.dispose();
+        });
+        count = 0;
+        for (var i = 0; i + 3 < rgba.length; i += 4) {
+          if (rgba[i + 3] > 200 &&
+              (rgba[i] - (target.r * 255).round()).abs() < 24 &&
+              (rgba[i + 1] - (target.g * 255).round()).abs() < 24 &&
+              (rgba[i + 2] - (target.b * 255).round()).abs() < 24) {
+            count++;
+          }
+        }
+      }
+      return count;
+    }
+
+    final lightTheme = ThemeData(
+      colorScheme: const ColorScheme.light(onSurface: onSurface, surface: Color(0xFFFFFFFF)),
+    );
+    expect(await paintedPixelsNear(lightTheme, onSurface, 'light'), greaterThan(50));
+
+    final darkTheme = ThemeData(colorScheme: const ColorScheme.dark(onSurface: Color(0xFFFFFFFF)));
+    expect(await paintedPixelsNear(darkTheme, const Color(0xFFFFFFFF), 'dark'), greaterThan(50));
   });
 
   testWidgets('search providers take the neutral search glyph, unknown keeps the memory chip', (tester) async {

@@ -27,7 +27,7 @@ so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
-Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, and its Add provider row opens the same add-provider flow as from the Models page. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
+Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, while opening the window from a paused reading stops that reading, and its Add provider row opens the same add-provider flow as from the Models page. After a successful delete, install or choice for this device the window refreshes the device's capabilities, so the cloud route re-asks `read_aloud.state` and the local route re-reads the declared capability at once. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
@@ -667,8 +667,9 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
   - ready: the packed size and voice count on the second line and a download icon
     button at the row's end, no play
     button and no voice rows;
-  - running: the real percent and size, the determinate bar under the row
-    and Cancel. The window follows the daemon-owned install through the
+  - running: the downloaded and total size in MB on the second line, the
+    determinate bar under the row and an X icon button at the row's end
+    (its spoken name stays Cancel, at the download icon's touch size). The window follows the daemon-owned install through the
     device's package progress/status events, so closing and reopening the
     window mid-download rebuilds the bar from `local_models[0].install` in
     `options` and keeps following; a tick addressed to another device never
@@ -732,9 +733,9 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
   read this run; with no list to show, offline (the client route is not live)
   and failed reads show the shared retry card with localized text.
 - **Notes and samples.** The cloud note (no price; omitted when there is no
-  cloud provider), the sample cost and the blocked reason stay pinned under the
-  list, and select/sample action errors pin there too so they are never hidden
-  off-screen. Sample rules stay as above: one `read_aloud.sample` in the
+  cloud provider) and the sample cost are the last lines of the list, after
+  the Add provider row; only the blocked reason and select/sample action
+  errors pin under the list, so they are never hidden off-screen. Sample rules stay as above: one `read_aloud.sample` in the
   interface language through the one app-scoped `ReadAloudCubit` and
   `ReadAloudPlayer`; busy microphone and live reading refusals are localized;
   one press plays one sample; another sample, closing the window or leaving
