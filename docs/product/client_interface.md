@@ -528,6 +528,68 @@ gets no answer (a brief disconnect after saving) never restarts the steps:
 the finished step stays and asks again after the reconnect or when its Done
 button is pressed.
 
+### Picker windows: the shared parts
+
+Every picker window (chat model, read-aloud voice, transcription, search,
+image generation) is built from one set of shared parts in
+`client/lib/shared/widgets/picker/`, so all windows share one glass surface,
+one sticky provider header, one group box and one row:
+
+- `showPickerWindow(context, builder: (context, isSheet) => …)` owns only
+  the presentation (glass, bottom sheet on a phone or centred dialog on a
+  wide screen, insets); `PickerWindow` is the content frame it hosts —
+  title, optional refresh and gear buttons, close, an optional search
+  field with a text callback, and a body of slivers; `isUpdating` shows a
+  2 px progress line in a constant-height slot under the search field
+  while the list refreshes underneath, moving nothing. Because the content
+  comes from the builder, a window whose state changes (loading,
+  refreshing, progress) rebuilds in place.
+- `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
+  sliver form) — the coloured see-through provider tint: icon slot, name,
+  a check only when something in the group is chosen, an error-sign slot,
+  the usage slot, and the count at the far end. While stuck it turns opaque
+  so rows beneath stay unreadable; a name too long for the row ellipsizes
+  but stays fully readable in its tooltip.
+- `PickerGroup` — one rounded box holding a header and its rows with thin
+  dividers, plus the optional "show more / show less" row, for a group
+  that does not scroll. `SliverPickerGroup` is its scrolling form for a
+  window body: one rounded, clipped, see-through box whose header sticks
+  only while its own group scrolls (leaving as the next group arrives),
+  with lazily built rows (a 300-row list builds only what is near the
+  viewport), dividers, the expand row, and the body's side padding and
+  inter-group gap.
+- `PickerRow` — one choice row: leading and trailing sign slots, title,
+  optional second line, chosen tint and check, disabled/progress states,
+  optional inset for a row nested under its parent (a voice under its
+  model), expand arrow, keyboard highlight and semantics (the label is
+  read once — by the texts, or by a custom `semanticsLabel` alone). Rows
+  are at least 44 high; long titles wrap rather than being cut, and Latin
+  names keep their order inside Arabic text.
+- `PickerUsageRing` — the usage ring, orange from 70% used and red from
+  90%, with tap-to-reveal details.
+
+Use these parts for any new picker window; do not build a private frame,
+header or row for one surface. The image generation and web search windows
+(`models_image_generation_change_sheet.dart`,
+`models_search_change_sheet.dart`) are built on these parts: one group per
+image provider (brand header with its usage ring only when the provider
+reports usage, error sign when not ready, then the model row with its
+paid-or-free line — subscription, your key, or the unavailable reason; a
+provider with no model is one plain row with its icon), and one plain row
+per search provider (DuckDuckGo free without a key, Serper with its
+key-saved or needs-key line, the inline Serper key editor under its row,
+and the managed-externally state disabling entry). Both windows open at
+once on the last answer read for that device in this run — held by
+`DeviceSettingsClient`/`ProviderPageClient` per device, never by the
+widget, and dropped when its device leaves the inventory or the account
+signs out — and re-read quietly behind the 2 px progress line
+(`PickerWindow.isUpdating`), keeping rows, scroll and any typed search;
+a failed quiet read keeps the list, and a spinner or retry card appears
+only when nothing was ever read for that device. The gear of both
+windows leads to the Models and Providers page of this device, and opened
+from that page itself it only closes the window. The other windows
+keep their existing code paths until their own tasks switch them over.
+
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.

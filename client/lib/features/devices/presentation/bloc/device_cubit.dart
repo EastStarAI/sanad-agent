@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/devices/domain/device_client_registry.dart';
 import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/core/interfaces/socket_service.dart';
@@ -235,6 +238,24 @@ class DeviceCubit extends Cubit<DeviceState> {
     }
   }
 
+  /// One place that drops the kept picker answers of devices that left the
+  /// inventory (and of every device on logout).
+  void _retainPerDevicePickerCaches(List<DeviceConfig> agents) {
+    final liveIds = <String>{
+      for (final agent in agents) ...[
+        agent.id,
+        if (agent.cloudDeviceId != null) agent.cloudDeviceId!,
+        if (agent.hardwareId != null) agent.hardwareId!,
+      ],
+    };
+    if (getIt.isRegistered<DeviceSettingsClient>()) {
+      getIt<DeviceSettingsClient>().retainDevices(liveIds);
+    }
+    if (getIt.isRegistered<ProviderPageClient>()) {
+      getIt<ProviderPageClient>().retainDevices(liveIds);
+    }
+  }
+
   void _handleAgentsUpdated(List<DeviceConfig> agents) {
     _logger.info(
       'device.inventory.update count=${agents.length} state=${state.runtimeType} '
@@ -256,6 +277,7 @@ class DeviceCubit extends Cubit<DeviceState> {
 
     agentClientRegistry.retainClientsFor(stableAgents);
     conversationClientRegistry?.retainClientsFor(stableAgents);
+    _retainPerDevicePickerCaches(stableAgents);
 
     if (state is DeviceActive) {
       final s = state as DeviceActive;
@@ -414,6 +436,7 @@ class DeviceCubit extends Cubit<DeviceState> {
     await agentRepository.clearAgents();
     agentClientRegistry.retainClientsFor(agentRepository.agents);
     conversationClientRegistry?.retainClientsFor(agentRepository.agents);
+    _retainPerDevicePickerCaches(agentRepository.agents);
     final active = _defaultActiveAgent(agentRepository.agents);
     if (active != null) {
       await _activate(active);

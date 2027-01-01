@@ -374,26 +374,25 @@ class _ProvidersPageState extends State<ProvidersPage> {
       context,
       device: widget.device,
       client: _settingsClient,
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
 
   Future<void> _openImageGenerationChangeSheet() async {
     final page = _page;
-    final candidates = <ProviderPageImageCandidateDto>[];
-    if (page != null) {
-      for (final task in page.tasks) {
-        if (task.ability != 'image_generation') continue;
-        candidates.addAll(task.candidates ?? const []);
-        break;
-      }
-    }
+    final candidates = page?.imageCandidates ?? const <ProviderPageImageCandidateDto>[];
     final changed = await showImageGenerationChangeSheet(
       context,
       device: widget.device,
       client: _settingsClient,
       candidates: candidates,
+      pageClient: _pageClient,
+      usageCubit: _usageCubit ?? widget.usageCubit,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
