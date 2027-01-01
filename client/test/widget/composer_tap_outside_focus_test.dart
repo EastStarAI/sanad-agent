@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -953,7 +954,7 @@ void main() {
     expect(chatFocusNode.hasFocus, isTrue);
     await _showSoftwareKeyboard(tester);
 
-    await _expectMenuBesideChip(
+    await _expectMenuAboveComposer(
       tester,
       chip: find.byKey(const Key('route_thinking_mode_selector_button')),
       item: find.byKey(const Key('thinking_mode_option_high')),
@@ -970,11 +971,50 @@ void main() {
     expect(chatFocusNode.hasFocus, isTrue);
     await _showSoftwareKeyboard(tester);
 
-    await _expectMenuBesideChip(
+    await _expectMenuAboveComposer(
       tester,
       chip: find.byKey(const Key('permission_mode_selector_button')),
       item: find.byKey(const Key('composer_permission_mode_default')),
     );
+  });
+
+  testWidgets('the thinking and permission menus stay above the composer in a small window with the keyboard open', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 560);
+    addTearDown(tester.view.reset);
+    await _pumpConversation(tester);
+
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pump();
+    await _showSoftwareKeyboard(tester);
+
+    for (final (chipKey, itemKey) in [
+      ('route_thinking_mode_selector_button', 'thinking_mode_option_high'),
+      ('permission_mode_selector_button', 'composer_permission_mode_default'),
+    ]) {
+      await tester.tap(find.byKey(Key(chipKey)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key(itemKey)), findsOneWidget);
+      final panelFinder = find.byWidgetPredicate((widget) => widget is AppMenuPanel);
+      final panel = tester.getRect(panelFinder);
+      final composerTop = tester.getRect(find.byKey(const Key('composer_focus_surface'))).top;
+      expect(panel.bottom, lessThanOrEqualTo(composerTop), reason: '$chipKey never covers the composer');
+      expect(panel.bottom, lessThanOrEqualTo(composerTop - 8 + 1.5), reason: '$chipKey gap');
+      expect(panel.bottom, greaterThanOrEqualTo(composerTop - 8 - 1.5), reason: '$chipKey gap');
+      expect(panel.top, greaterThanOrEqualTo(8), reason: '$chipKey stays on screen');
+      expect(panel.right, lessThanOrEqualTo(360 - 8 + 0.1), reason: '$chipKey stays on screen');
+      expect(
+        find.descendant(of: panelFinder, matching: find.byType(SingleChildScrollView)),
+        findsOneWidget,
+        reason: '$chipKey list scrolls inside the glass',
+      );
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('the composer workspace menu opens beside its chip once the keyboard inset is gone', (
@@ -1018,7 +1058,7 @@ void main() {
     await _expectMenuBesideChip(
       tester,
       chip: find.byTooltip('Select Device'),
-      item: find.descendant(of: find.byType(PopupMenuItem<String>), matching: find.text('SanadAgent')),
+      item: find.descendant(of: find.byType(AppMenuRow<String>), matching: find.text('SanadAgent')),
     );
   });
 
@@ -1162,6 +1202,36 @@ Future<void> _expectMenuBesideChip(
     lessThan(220),
     reason: 'the menu sits beside its chip, not a keyboard height above it',
   );
+  await tester.tapAt(const Offset(5, 5));
+  await tester.pumpAndSettle();
+}
+
+/// Opens a composer menu that anchors above the composer while the keyboard
+/// inset is up, lets the inset animate down the way a real keyboard does, and
+/// asserts the menu followed the composer and keeps its gap above it.
+Future<void> _expectMenuAboveComposer(
+  WidgetTester tester, {
+  required Finder chip,
+  required Finder item,
+}) async {
+  await tester.tap(chip);
+  await tester.pump();
+  expect(item, findsOneWidget);
+  for (final bottom in [200.0, 100.0, 0.0]) {
+    tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+    await tester.pump(const Duration(milliseconds: 80));
+  }
+  await tester.pumpAndSettle();
+  final composerTop = tester.getRect(find.byKey(const Key('composer_focus_surface'))).top;
+  final panel = tester.getRect(find.byWidgetPredicate((widget) => widget is AppMenuPanel));
+  expect(panel.bottom, lessThanOrEqualTo(composerTop), reason: 'the menu never covers the composer');
+  expect(panel.bottom, lessThanOrEqualTo(composerTop - 8 + 1.5));
+  expect(
+    panel.bottom,
+    greaterThanOrEqualTo(composerTop - 8 - 1.5),
+    reason: 'the menu stays one gap above the composer after the keyboard closes',
+  );
+  expect(panel.top, greaterThanOrEqualTo(0));
   await tester.tapAt(const Offset(5, 5));
   await tester.pumpAndSettle();
 }

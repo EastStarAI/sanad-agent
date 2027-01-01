@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -42,65 +42,27 @@ class _NoopConnectSocket extends FakeSanadSocketService {
 List<String> thinkingMenuOptionIds(WidgetTester tester) {
   final finder = find.byKey(const Key('route_thinking_mode_selector_button'));
   expect(finder, findsOneWidget);
-  final button = tester.widget<PopupMenuButton<String>>(finder);
-  return button
-      .itemBuilder(tester.element(finder))
-      .map((item) => (item as PopupMenuItem<String>).value!)
+  final button = tester.widget<AppMenuButton<String>>(finder);
+  final menu = button.menuBuilder(tester.element(finder));
+  return menu.entries
+      .whereType<AppMenuItem<String>>()
+      .map((item) => item.value!)
       .toList(growable: false);
 }
 
 /// Reads the secondary annotation of one built menu entry, if any.
 String? thinkingMenuSecondaryLabel(WidgetTester tester, String optionId) {
   final finder = find.byKey(const Key('route_thinking_mode_selector_button'));
-  final button = tester.widget<PopupMenuButton<String>>(finder);
-  final items = button.itemBuilder(tester.element(finder)).cast<PopupMenuItem<String>>();
-  final entry = items.where((item) => item.value == optionId).firstOrNull;
+  final button = tester.widget<AppMenuButton<String>>(finder);
+  final menu = button.menuBuilder(tester.element(finder));
+  final entry = menu.entries
+      .whereType<AppMenuItem<String>>()
+      .where((item) => item.value == optionId)
+      .firstOrNull;
   if (entry == null) {
     return null;
   }
-  final texts = <String>[];
-  void collect(Widget? widget) {
-    if (widget == null) {
-      return;
-    }
-    if (widget is Text) {
-      final data = widget.data;
-      if (data != null) {
-        texts.add(data);
-      }
-      return;
-    }
-    if (widget is Container) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Row) {
-      widget.children.forEach(collect);
-      return;
-    }
-    if (widget is Column) {
-      widget.children.forEach(collect);
-      return;
-    }
-    if (widget is Flexible) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Expanded) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Padding) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Align) {
-      collect(widget.child);
-    }
-  }
-
-  collect(entry.child);
-  return texts.length > 1 ? texts[1] : null;
+  return entry.details.firstOrNull?.text;
 }
 
 /// Asserts the loading state is a fixed placeholder: the loading key exists,
@@ -435,7 +397,6 @@ void main() {
 
   group('level colour', () {
     const purple = Color(0xFF6D28D9);
-    const grey = Color(0xFF4B5563);
 
     Future<void> pumpLevel(
       WidgetTester tester, {
@@ -487,18 +448,12 @@ void main() {
     Color? chipColor(WidgetTester tester, String label) =>
         tester.widget<Text>(find.byKey(Key('chip_$label'))).style?.color;
 
-    Color? menuIconColor(WidgetTester tester, String id) => tester
-        .widget<Icon>(
-          find.descendant(
-            of: find.byKey(Key('thinking_mode_option_$id')),
-            matching: find.byIcon(Symbols.neurology),
-          ),
-        )
-        .color;
+    Color menuLabelColor(WidgetTester tester, String id) =>
+        tester.widget<Text>(find.byKey(Key('thinking_mode_title_$id'))).style!.color!;
 
     Color neutral(WidgetTester tester) => Theme.of(
       tester.element(find.byKey(const Key('thinking_mode_option_high'))),
-    ).colorScheme.onSurfaceVariant;
+    ).colorScheme.onSurface;
 
     testWidgets('chip and menu show each level in its colour and the tooltip names it', (tester) async {
       await pumpLevel(
@@ -516,9 +471,19 @@ void main() {
 
       await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
       await tester.pumpAndSettle();
-      expect(menuIconColor(tester, 'high'), purple);
-      expect(menuIconColor(tester, 'disabled'), grey);
-      expect(menuIconColor(tester, 'vendor-special'), neutral(tester));
+      expect(find.byKey(const Key('thinking_mode_menu_title')), findsOneWidget);
+      // The shared small menu: no repeated glyph, no level colour in rows, and
+      // the chosen row carries the check at its end.
+      expect(
+        find.descendant(of: find.byType(AppMenuRow<String>), matching: find.byType(Icon)),
+        findsOneWidget,
+        reason: 'the only icon in the rows is the chosen row check',
+      );
+      expect(menuLabelColor(tester, 'high'), neutral(tester));
+      expect(menuLabelColor(tester, 'disabled'), neutral(tester));
+      expect(menuLabelColor(tester, 'vendor-special'), neutral(tester));
+      expect(find.byKey(const Key('thinking_mode_check_high')), findsOneWidget);
+      expect(find.byKey(const Key('thinking_mode_check_placeholder')), findsNWidgets(2));
     });
 
     testWidgets('a budget preset named like a level stays neutral, its Off is grey', (tester) async {
@@ -535,8 +500,10 @@ void main() {
 
       await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
       await tester.pumpAndSettle();
-      expect(menuIconColor(tester, 'high'), neutral(tester));
-      expect(menuIconColor(tester, 'off'), grey);
+      expect(menuLabelColor(tester, 'high'), neutral(tester));
+      expect(menuLabelColor(tester, 'off'), neutral(tester));
+      expect(find.byKey(const Key('thinking_mode_check_high')), findsOneWidget);
+      expect(find.byKey(const Key('thinking_mode_check_placeholder')), findsNWidgets(1));
     });
 
     testWidgets('theme switch only recolours; a large-font annotated row sends its exact id', (tester) async {

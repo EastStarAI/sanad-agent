@@ -45,6 +45,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 import '../helpers/pump_app.dart' show FakeVoiceStreamCubit;
@@ -56,10 +57,11 @@ const _modelId = 'model-a';
 List<String> thinkingMenuOptionIds(WidgetTester tester) {
   final finder = find.byKey(const Key('route_thinking_mode_selector_button'));
   expect(finder, findsOneWidget);
-  final button = tester.widget<PopupMenuButton<String>>(finder);
-  return button
-      .itemBuilder(tester.element(finder))
-      .map((item) => (item as PopupMenuItem<String>).value!)
+  final button = tester.widget<AppMenuButton<String>>(finder);
+  final menu = button.menuBuilder(tester.element(finder));
+  return menu.entries
+      .whereType<AppMenuItem<String>>()
+      .map((item) => item.value!)
       .toList(growable: false);
 }
 

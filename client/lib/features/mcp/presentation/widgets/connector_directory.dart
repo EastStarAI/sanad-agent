@@ -8,6 +8,7 @@ import 'package:sanad_client/features/mcp/presentation/widgets/connector_row_car
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_state_widgets.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 
 /// Widest card column width below which the directory keeps one column.
 const double _twoColumnMinWidth = 720;
@@ -295,7 +296,7 @@ class _CategoryFilter extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isActive = selected != null;
 
-    return PopupMenuButton<String>(
+    return AppMenuButton<String>(
       key: const Key('connectors_category_filter_btn'),
       tooltip: l10n.connectorsCategoryFilter,
       icon: Badge(
@@ -306,19 +307,21 @@ class _CategoryFilter extends StatelessWidget {
       ),
       iconColor: isActive ? scheme.onSurface : null,
       onSelected: (value) => onSelected(value.isEmpty ? null : value),
-      itemBuilder: (context) => [
-        PopupMenuItem(
-          key: const Key('connectors_category_filter_all'),
-          value: '',
-          child: Text(l10n.connectorsCategoryAll),
-        ),
-        for (final token in categories)
-          PopupMenuItem(
-            key: Key('connectors_category_filter_$token'),
-            value: token,
-            child: Text(connectorCategoryLabel(l10n, token)),
+      menuBuilder: (context) => AppMenu<String>(
+        entries: [
+          AppMenuItem<String>(
+            key: const Key('connectors_category_filter_all'),
+            value: '',
+            label: l10n.connectorsCategoryAll,
           ),
-      ],
+          for (final token in categories)
+            AppMenuItem<String>(
+              key: Key('connectors_category_filter_$token'),
+              value: token,
+              label: connectorCategoryLabel(l10n, token),
+            ),
+        ],
+      ),
     );
   }
 }

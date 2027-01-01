@@ -27,6 +27,8 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -110,11 +112,13 @@ void main() {
     String? workspacePath = '/work/root',
     bool iconOnly = false,
     bool isLoading = false,
+    Locale locale = const Locale('en'),
   }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
         value: inputCubit,
         child: MaterialApp(
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: kSupportedLocales,
           home: Scaffold(
@@ -392,6 +396,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Full Access'), findsWidgets);
     expect(find.text('Default'), findsWidgets);
+  });
+
+  testWidgets('the permission menu is the shared glass menu with a shield and one line per mode', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+
+    final panel = find.byWidgetPredicate((widget) => widget is AppMenuPanel);
+    expect(panel, findsOneWidget);
+    expect(tester.getSize(panel).width, 250);
+    expect(find.byKey(const Key('composer_permission_menu_title')), findsOneWidget);
+    expect(find.text('Permission level'), findsOneWidget);
+    expect(find.byType(AppMenuRow<WorkspacePermissionMode>), findsNWidgets(2));
+    expect(find.text('Asks before sensitive commands'), findsOneWidget);
+    expect(
+      find.text('Runs commands without asking; denied tools stay blocked and MCP forms still ask'),
+      findsOneWidget,
+    );
+
+    final muted = AppGlass.mutedInk(tester.element(panel));
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const Key('composer_permission_mode_default')),
+              matching: find.byIcon(Icons.shield_outlined),
+            ),
+          )
+          .color,
+      muted,
+    );
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const Key('composer_permission_mode_full_access')),
+              matching: find.byIcon(Icons.shield_outlined),
+            ),
+          )
+          .color,
+      ComposerPermissionModeChip.fullAccessShieldColor,
+    );
+    expect(find.byKey(const Key('composer_permission_mode_check_default')), findsOneWidget);
+    expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsNothing);
+  });
+
+  testWidgets('the permission menu copy is Arabic and full access keeps the amber shield and check', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.fullAccess, locale: const Locale('ar'));
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مستوى الإذن'), findsOneWidget);
+    expect(find.text('يسأل قبل الأوامر الحساسة'), findsOneWidget);
+    expect(
+      find.text('ينفّذ الأوامر دون سؤال؛ الأدوات المرفوضة تبقى محظورة ونماذج MCP ما زالت تسأل'),
+      findsOneWidget,
+    );
+    final fullShield = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('composer_permission_mode_full_access')),
+        matching: find.byIcon(Icons.shield_outlined),
+      ),
+    );
+    expect(fullShield.color, ComposerPermissionModeChip.fullAccessShieldColor);
+    expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsOneWidget);
+    expect(find.byKey(const Key('composer_permission_mode_check_default')), findsNothing);
   });
 }
 

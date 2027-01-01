@@ -5,6 +5,8 @@ import 'package:sanad_client/core/navigation/device_product_surface.dart';
 import 'package:sanad_client/core/presentation/activity/activity_pulse_clock.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:sanad_client/features/schedules/presentation/bloc/schedules_cubit.dart';
@@ -547,7 +549,7 @@ class _SidebarSessionTrailing extends StatelessWidget {
                 visible: showOptions,
                 maintainState: true,
                 maintainAnimation: true,
-                child: PopupMenuButton<String>(
+                child: AppMenuButton<String>(
                   tooltip: '',
                   icon: Icon(
                     Icons.more_vert,
@@ -559,6 +561,27 @@ class _SidebarSessionTrailing extends StatelessWidget {
                     minWidth: 32,
                     minHeight: 32,
                   ),
+                  menuBuilder: (context) {
+                    final l10n = AppLocalizations.of(context)!;
+                    final muted = AppGlass.mutedInk(context);
+                    return AppMenu<String>(
+                      entries: [
+                        if (caps.supportsUpdateSessionName)
+                          AppMenuItem<String>(
+                            value: 'rename',
+                            label: l10n.rename,
+                            leading: Icon(Icons.edit_outlined, size: 20, color: muted),
+                          ),
+                        if (caps.supportsDeleteSession)
+                          AppMenuItem<String>(
+                            value: 'delete',
+                            label: l10n.delete,
+                            leading: Icon(Icons.delete_outline, size: 20, color: theme.colorScheme.error),
+                            destructive: true,
+                          ),
+                      ],
+                    );
+                  },
                   onSelected: (value) {
                     final sessionCubit = context.read<SessionCubit>();
                     switch (value) {
@@ -568,46 +591,6 @@ class _SidebarSessionTrailing extends StatelessWidget {
                         _showDeleteConfirmation(context, sessionCubit, device, session);
                     }
                   },
-                  itemBuilder: (context) => [
-                    ...switch (caps.supportsUpdateSessionName) {
-                      true => [
-                        PopupMenuItem(
-                          value: 'rename',
-                          height: 32,
-                          child: Row(
-                            children: [
-                              Icon(Icons.edit_outlined, size: 14, color: theme.colorScheme.onSurfaceVariant),
-                              const SizedBox(width: 8),
-                              Text(
-                                AppLocalizations.of(context)!.rename,
-                                style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      false => const <PopupMenuItem<String>>[],
-                    },
-                    ...switch (caps.supportsDeleteSession) {
-                      true => [
-                        PopupMenuItem(
-                          value: 'delete',
-                          height: 32,
-                          child: Row(
-                            children: [
-                              Icon(Icons.delete_outline, size: 14, color: Colors.redAccent),
-                              const SizedBox(width: 8),
-                              Text(
-                                AppLocalizations.of(context)!.delete,
-                                style: const TextStyle(color: Colors.redAccent, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      false => const <PopupMenuItem<String>>[],
-                    },
-                  ],
                 ),
               ),
               if (!showOptions)

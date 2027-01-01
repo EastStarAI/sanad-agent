@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 
 import '../../../../../utils/app_platform.dart';
 import '../../../domain/models/device_suspended_request.dart';
@@ -265,21 +266,23 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
             0,
           )
         : RelativeRect.fill;
-    final scope = await showMenu<String>(
+    final scope = await showAppMenu<String>(
       context: context,
       position: position,
-      items: [
-        PopupMenuItem<String>(
-          key: const ValueKey('permission_option_session'),
-          value: 'session',
-          child: Text(l10n.permissionAllowSession),
-        ),
-        PopupMenuItem<String>(
-          key: const ValueKey('permission_option_workspace'),
-          value: 'workspace',
-          child: Text(l10n.permissionAllowWorkspace),
-        ),
-      ],
+      menu: AppMenu<String>(
+        entries: [
+          AppMenuItem<String>(
+            key: const ValueKey('permission_option_session'),
+            value: 'session',
+            label: l10n.permissionAllowSession,
+          ),
+          AppMenuItem<String>(
+            key: const ValueKey('permission_option_workspace'),
+            value: 'workspace',
+            label: l10n.permissionAllowWorkspace,
+          ),
+        ],
+      ),
     );
     if (scope == null || !mounted) return;
     _approveSuspendedRequest(context, widget.request, scope);

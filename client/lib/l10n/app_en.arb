@@ -982,6 +982,18 @@
   "@workspacePermissionModeFullAccess": {
     "description": "Label for full access workspace permission mode"
   },
+  "workspacePermissionModeMenuTitle": "Permission level",
+  "@workspacePermissionModeMenuTitle": {
+    "description": "Small title above the rows of the composer permission level menu"
+  },
+  "workspacePermissionModeDefaultHint": "Asks before sensitive commands",
+  "@workspacePermissionModeDefaultHint": {
+    "description": "One-line description under the Default permission row: the Agent asks for approval before sensitive tools and commands"
+  },
+  "workspacePermissionModeFullAccessHint": "Runs commands without asking; denied tools stay blocked and MCP forms still ask",
+  "@workspacePermissionModeFullAccessHint": {
+    "description": "One-line description under the Full Access permission row: the Agent runs tools and commands without approval prompts, tools explicitly denied by the workspace policy stay refused, and MCP elicitation forms with fields still ask"
+  },
   "thinkingModeUnavailableLabel": "Unavailable",
   "thinkingModeUnavailableTooltip": "Thinking mode selection is not available for this device.",
   "thinkingModeLoadingLabel": "Loading...",
@@ -1005,6 +1017,10 @@
     }
   },
   "thinkingModeSelectTooltip": "Select Thinking Mode",
+  "thinkingModeMenuTitle": "Thinking level",
+  "@thinkingModeMenuTitle": {
+    "description": "Small title above the rows of the composer thinking level menu"
+  },
   "thinkingModeSelectBudgetTooltip": "Select Thinking Mode · budget: {budget}",
   "@thinkingModeSelectBudgetTooltip": {
     "placeholders": {

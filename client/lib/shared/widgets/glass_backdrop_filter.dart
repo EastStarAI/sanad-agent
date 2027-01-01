@@ -41,11 +41,13 @@ class GlassBackdropFilter extends StatelessWidget {
   }
 }
 
-/// The two glass surfaces of the app, owned once: page cards blur 12 at
+/// The three glass surfaces of the app, owned once: page cards blur 12 at
 /// card alpha .60 over a custom background, windows (dialogs, sheets)
-/// blur 15 at surface alpha .70. Boxes and fields inside a window carry
-/// no second blur, only a faint translucent layer. No surface invents
-/// its own values; a new surface reuses one of these two.
+/// blur 15 at surface alpha .70, and small popup menus (`AppMenu`) blur 22
+/// with a slight saturation lift at menu alpha .62 (the approved composer
+/// design `c2`). Boxes and fields inside a window carry no second blur, only
+/// a faint translucent layer. No surface invents its own values; a new
+/// surface reuses one of these three.
 class AppGlass {
   AppGlass._();
 
@@ -82,6 +84,16 @@ class AppGlass {
   static const double innerAlpha = 0.05;
   static const double innerBorderAlpha = 0.12;
 
+  /// Small-menu glass, as approved in the composer design `c2`: blur sigma,
+  /// saturation lift, surface alpha (dark and light), outline alpha and the
+  /// chosen-row primary tint.
+  static const double menuBlurSigma = 22;
+  static const double menuSaturation = 1.2;
+  static const double menuSurfaceAlphaDark = 0.62;
+  static const double menuSurfaceAlphaLight = 0.80;
+  static const double menuBorderAlpha = 0.14;
+  static const double menuSelectedAlpha = 0.15;
+
   // ImageFilter.blur is not a const constructor on this SDK.
   static final ImageFilter cardFilter = ImageFilter.blur(
     sigmaX: cardBlurSigma,
@@ -90,6 +102,12 @@ class AppGlass {
   static final ImageFilter dialogFilter = ImageFilter.blur(
     sigmaX: dialogBlurSigma,
     sigmaY: dialogBlurSigma,
+  );
+
+  /// The small-menu backdrop: blur then the design's saturation lift.
+  static final ImageFilter menuFilter = ImageFilter.compose(
+    outer: ColorFilter.matrix(_saturationMatrix(menuSaturation)),
+    inner: ImageFilter.blur(sigmaX: menuBlurSigma, sigmaY: menuBlurSigma),
   );
 
   /// True when the user picked a non-default background (wallpaper or
@@ -130,6 +148,18 @@ class AppGlass {
   static Color dialogBorder(BuildContext context) =>
       Theme.of(context).colorScheme.outline.withValues(alpha: dialogBorderAlpha);
 
+  /// A small menu's surface colour (never a solid colour: the menu is glass).
+  static Color menuSurface(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final alpha = scheme.brightness == Brightness.light ? menuSurfaceAlphaLight : menuSurfaceAlphaDark;
+    return scheme.surface.withValues(alpha: alpha);
+  }
+
+  /// A small menu's outline: the design's light edge drawn in the theme's
+  /// on-surface ink so it stays visible over light wallpapers too.
+  static Color menuBorder(BuildContext context) =>
+      Theme.of(context).colorScheme.onSurface.withValues(alpha: menuBorderAlpha);
+
   /// The wash behind a box, field or unselected chip inside a window.
   static Color innerSurface(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -159,6 +189,19 @@ class AppGlass {
   /// muted ink at full strength, since a translucent role over the
   /// composited field surface cannot reach 4.5:1.
   static Color placeholderInk(BuildContext context) => mutedInk(context);
+}
+
+/// The Rec. 709 saturation matrix of a CSS `saturate(amount)` filter, used by
+/// the small-menu glass filter.
+List<double> _saturationMatrix(double amount) {
+  const lr = 0.2126, lg = 0.7152, lb = 0.0722;
+  final inv = 1 - amount;
+  return <double>[
+    lr * inv + amount, lg * inv, lb * inv, 0, 0, //
+    lr * inv, lg * inv + amount, lb * inv, 0, 0, //
+    lr * inv, lg * inv, lb * inv + amount, 0, 0, //
+    0, 0, 0, 1, 0,
+  ];
 }
 
 /// A window surface with the dialog glass: one blur, the translucent

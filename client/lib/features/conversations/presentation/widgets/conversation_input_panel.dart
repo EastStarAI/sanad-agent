@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/composer_
 import 'package:sanad_client/features/conversations/presentation/utils/skill_composer_utils.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/full_access_confirmation_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
@@ -892,14 +893,18 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         child: ClipRRect(
           borderRadius: ComposerSurface.radiusFor(context, joinedTop: widget.joinedWithStatusBar),
           // Without the blur the composer stays opaque, exactly as before.
-          child: ComposerSurface(
-            key: const Key('composer_surface'),
-            blur: isBlurEnabled,
-            translucent: isBlurEnabled,
-            joinedTop: widget.joinedWithStatusBar,
-            color: _isDragging ? theme.colorScheme.primary.withValues(alpha: 0.1) : null,
-            borderColor: _isDragging ? theme.colorScheme.primary : null,
-            child: mainContent,
+          // The composer box is what the thinking and permission menus anchor
+          // above: they open a fixed gap over it and never cover it.
+          child: AppMenuAnchor(
+            child: ComposerSurface(
+              key: const Key('composer_surface'),
+              blur: isBlurEnabled,
+              translucent: isBlurEnabled,
+              joinedTop: widget.joinedWithStatusBar,
+              color: _isDragging ? theme.colorScheme.primary.withValues(alpha: 0.1) : null,
+              borderColor: _isDragging ? theme.colorScheme.primary : null,
+              child: mainContent,
+            ),
           ),
         ),
       ),

@@ -6,11 +6,18 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_wo
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Permission-mode selector chip with its approval-gated menu.
 class ComposerPermissionModeChip extends StatelessWidget {
+  /// The warning amber of the full-access shield in the permission menu
+  /// (approved composer design `c2`), apart from the neutral grey of the
+  /// default mode's shield.
+  static const Color fullAccessShieldColor = Color(0xFFFBBF24);
+
   final WorkspacePermissionMode permissionMode;
   final bool isLoadingPermissionMode;
   final Color dimTextColor;
@@ -51,36 +58,49 @@ class ComposerPermissionModeChip extends StatelessWidget {
               ? [_modeLabel(permissionMode, l10n), l10n.workspacePermissionModeTooltip].join(' — ')
               : 'Select Permission Mode');
 
-    return PopupMenuButton<WorkspacePermissionMode>(
+    return AppMenuButton<WorkspacePermissionMode>(
       key: const Key('permission_mode_selector_button'),
       requestFocus: AppPlatform.isMobile ? false : null,
       onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: tooltipText,
       enabled: !isLoadingPermissionMode,
-      child: _buildChip(context, label, tooltipText),
-      itemBuilder: (context) => WorkspacePermissionMode.values
-          .map(
-            (mode) => PopupMenuItem<WorkspacePermissionMode>(
-              key: Key('composer_permission_mode_${mode.value}'),
-              value: mode,
-              height: 40,
-              child: Row(
-                children: [
-                  Icon(
-                    permissionMode == mode ? Icons.check : Icons.shield_outlined,
-                    size: 16,
-                    color: permissionMode == mode ? Theme.of(context).colorScheme.primary : dimTextColor,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n != null ? _modeLabel(mode, l10n) : mode.value,
-                    style: const TextStyle(fontSize: 12),
-                  ),
+      openAboveAnchorKey: AppMenuAnchorScope.maybeOf(context)?.anchorKey,
+      menuBuilder: (context) {
+        final l10n = AppLocalizations.of(context);
+        final muted = AppGlass.mutedInk(context);
+        return AppMenu<WorkspacePermissionMode>(
+          title: l10n?.workspacePermissionModeMenuTitle,
+          titleKey: const Key('composer_permission_menu_title'),
+          width: 250,
+          showCheckSlot: true,
+          entries: [
+            for (final mode in WorkspacePermissionMode.values)
+              AppMenuItem<WorkspacePermissionMode>(
+                key: Key('composer_permission_mode_${mode.value}'),
+                value: mode,
+                label: l10n != null ? _modeLabel(mode, l10n) : mode.value,
+                labelKey: Key('composer_permission_mode_label_${mode.value}'),
+                details: [
+                  if (l10n != null)
+                    AppMenuDetail(
+                      mode == WorkspacePermissionMode.fullAccess
+                          ? l10n.workspacePermissionModeFullAccessHint
+                          : l10n.workspacePermissionModeDefaultHint,
+                      key: Key('composer_permission_mode_detail_${mode.value}'),
+                    ),
                 ],
+                leading: Icon(
+                  Icons.shield_outlined,
+                  size: 20,
+                  color: mode == WorkspacePermissionMode.fullAccess ? fullAccessShieldColor : muted,
+                ),
+                selected: permissionMode == mode,
+                checkKey: Key('composer_permission_mode_check_${mode.value}'),
               ),
-            ),
-          )
-          .toList(),
+          ],
+        );
+      },
+      child: _buildChip(context, label, tooltipText),
       onSelected: (mode) async {
         // The local copy of the mode can be stale (a session event may describe
         // an older authority than the Agent enforces), so a selection always
