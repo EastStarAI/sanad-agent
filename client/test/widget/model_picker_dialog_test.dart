@@ -631,6 +631,25 @@ void main() {
     expect(ModelBrandIcon.resolveBrandKey(providerId: 'custom', displayName: 'NVIDIA NIM'), equals('nvidia'));
   });
 
+  testWidgets('search providers take the neutral search glyph, unknown keeps the memory chip', (tester) async {
+    // No official DuckDuckGo/Serper mark ships in the repo or its icon
+    // packages, so nothing invented stands in for one: the search glyph.
+    for (final providerId in ['ddg', 'serper']) {
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ModelBrandIcon(providerId: providerId, displayName: providerId))),
+      );
+      expect(find.byIcon(Symbols.search), findsOneWidget, reason: providerId);
+      expect(find.byIcon(Symbols.memory), findsNothing, reason: providerId);
+    }
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: ModelBrandIcon(providerId: 'something-else')),
+      ),
+    );
+    expect(find.byIcon(Symbols.memory), findsOneWidget);
+  });
+
   testWidgets('Recently Used section renders history icon in header and only brand icon in tile', (tester) async {
     fakeClient.snapshotResult = const ModelCacheSnapshotDto(
       instances: [

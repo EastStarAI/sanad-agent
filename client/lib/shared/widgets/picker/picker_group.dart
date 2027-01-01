@@ -50,7 +50,15 @@ class PickerGroup extends StatelessWidget {
     }
 
     if (header != null) add(header!);
-    children.forEach(add);
+    // A provider header carries its own 1px line underneath, so the group
+    // does not add a second one between it and the first row.
+    for (final child in children) {
+      if (header is PickerProviderHeader && items.length == 1) {
+        items.add(child);
+      } else {
+        add(child);
+      }
+    }
     if (expandLabel != null && onExpandTap != null) {
       add(
         PickerExpandToggle(
@@ -265,7 +273,10 @@ class _RenderPickerGroupBox extends RenderProxySliver {
     final canvas = context.canvas;
     final shifted = rrect.shift(offset);
     canvas.drawRRect(shifted, Paint()..color = _fill);
-    context.pushClipRRect(alwaysNeedsCompositing, offset, rect, rrect, (inner, innerOffset) {
+    // A real clip layer, not a canvas clip: a canvas clip never reaches the
+    // separate layers rows paint for hover and focus, so a chosen first or
+    // last row (and its ink) squared out past the rounded border.
+    context.pushClipRRect(true, offset, rect, rrect, (inner, innerOffset) {
       inner.paintChild(child!, innerOffset);
     });
     // Fresh canvas: pushClipRRect may have swapped the recording canvas.

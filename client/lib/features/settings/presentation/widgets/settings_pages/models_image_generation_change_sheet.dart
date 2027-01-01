@@ -242,6 +242,7 @@ class _ImageGenerationPickerState extends State<_ImageGenerationPicker> {
     return PickerWindow(
       title: Text(l10n.modelsTaskImageGeneration),
       isSheet: widget.isSheet,
+      fitContent: true,
       isUpdating: _updating,
       onRefresh: widget.pageClient == null ? null : () => unawaited(_reload()),
       refreshTooltip: l10n.pickerRefresh,

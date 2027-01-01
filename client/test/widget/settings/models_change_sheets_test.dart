@@ -1652,6 +1652,25 @@ void main() {
       );
     });
 
+    testWidgets('phone window ends below its rows instead of filling the sheet cap', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: FakeModelsSettings(),
+      );
+      await _openSearch(tester);
+
+      final window = find.byType(PickerWindow);
+      expect(window, findsOneWidget);
+      expect(
+        tester.getSize(window).height,
+        lessThan(600),
+        reason: 'two search rows fit the sheet; filling to the 90% cap leaves dead space below them',
+      );
+      expect(tester.getBottomLeft(window).dy, closeTo(844, 1));
+    });
+
     testWidgets('choosing Serper saves the provider and closes', (tester) async {
       final settings = FakeModelsSettings();
       await pumpModelsPage(
@@ -2244,6 +2263,34 @@ void main() {
       if (reason != null) 'reason': reason,
       if (candidates != null) 'candidates': candidates,
     };
+
+    testWidgets('desktop dialog ends below its groups instead of filling the height cap', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(1280, 900),
+        settings: FakeModelsSettings(),
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(
+              state: 'not_chosen',
+              candidates: [
+                candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _openImageGeneration(tester);
+
+      final window = find.byType(PickerWindow);
+      expect(window, findsOneWidget);
+      expect(
+        tester.getSize(window).height,
+        lessThan(600),
+        reason: 'one picture group fits the dialog; filling to the 85% cap leaves dead space below it',
+      );
+      expect(tester.getCenter(window).dy, closeTo(450, 1));
+    });
 
     testWidgets('not chosen offers Choose, lists candidates with readiness, saves the chosen one', (
       tester,

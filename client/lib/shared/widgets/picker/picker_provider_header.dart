@@ -57,14 +57,14 @@ class PickerProviderHeader extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: color,
-          border: overlapsContent
-              ? Border(
-                  bottom: BorderSide(
-                    color: scheme.outlineVariant.withValues(alpha: 0.5),
-                    width: 1,
-                  ),
-                )
-              : null,
+          // The thin line under the header separates it from its first row
+          // in every state, stuck or not.
+          border: Border(
+            bottom: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
+              width: 1,
+            ),
+          ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         alignment: AlignmentDirectional.centerStart,

@@ -72,6 +72,11 @@ class ModelBrandIcon extends StatelessWidget {
     if (combined.contains('openrouter')) return 'openrouter';
     if (combined.contains('bedrock') || combined.contains('aws')) return 'bedrock';
     if (combined.contains('azure')) return 'azure';
+    // Web search providers have no official mark in this repository or its
+    // icon packages, so they take the neutral search glyph below instead of
+    // an invented mark.
+    if (p == 'ddg' || combined.contains('duckduckgo')) return 'search';
+    if (p == 'serper' || combined.contains('serper')) return 'search';
 
     return 'unknown';
   }
@@ -100,7 +105,7 @@ class ModelBrandIcon extends StatelessWidget {
 
     // Fallback icon - neutral theme grey instead of primary
     return Icon(
-      Symbols.memory,
+      brand == 'search' ? Symbols.search : Symbols.memory,
       size: size,
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
     );
