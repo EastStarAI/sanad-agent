@@ -94,6 +94,33 @@ void main() {
     await asking.close();
   });
 
+  test('read_aloud.state states the stored cloud choice', () async {
+    final source = ReadAloudSourceStore(
+      sanadHome: getIt<ReadAloudSourceStore>().sanadHome,
+    );
+    await source.write(
+      const ReadAloudChoice.cloud(
+        providerId: 'gemini-1',
+        model: 'flash-lite',
+        voice: 'Kore',
+      ),
+    );
+    useFakeEngine(source: source);
+    final asking = await _Client.connect(port);
+    asking.send('read_aloud.state', {'request_id': 'state-1'});
+    final result = await asking.next();
+    expect(result['payload'], {
+      'request_id': 'state-1',
+      'available': true,
+      'provider_id': 'gemini-1',
+      'model': 'flash-lite',
+      'voice': 'Kore',
+      'ready': false,
+      'reason': 'provider_missing',
+    });
+    await asking.close();
+  });
+
   test(
     'read_aloud.sample speaks the fixed sentence over the local socket',
     () async {
