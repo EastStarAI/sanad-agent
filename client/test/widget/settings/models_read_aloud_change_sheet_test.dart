@@ -519,6 +519,11 @@ void main() {
         tester.widget<IconButton>(find.byKey(ModelsChangeKeys.readAloudLocalDownload)).tooltip,
         l10n.dictationDownload,
       );
+      // The icon keeps at least a 44-point touch area for its screen-reader
+      // name (the tap target pads the 44 box to 48).
+      final downloadSize = tester.getSize(find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      expect(downloadSize.width, greaterThanOrEqualTo(44));
+      expect(downloadSize.height, greaterThanOrEqualTo(44));
       expect(find.descendant(of: local, matching: find.byType(ModelsChangeActionButton)), findsNothing);
       // Scroll back to the top so the pinned local header does not cover it.
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));

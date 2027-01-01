@@ -156,7 +156,7 @@ class ReadAloudLocalGroup {
         key: ModelsChangeKeys.readAloudLocalDownload,
         tooltip: l10n.dictationDownload,
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
         onPressed: onDownload,
         icon: const Icon(Symbols.download, size: 20),
       ),
