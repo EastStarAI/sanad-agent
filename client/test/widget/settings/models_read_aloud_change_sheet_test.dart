@@ -899,17 +899,94 @@ void main() {
       await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
       await _frames(tester);
       expect(client.packageActions, ['install']);
-      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
-      // A tick for another device never moves this device's bar.
+      // No bar is invented before the Agent states its snapshot.
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, isNull);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsNothing);
+      // A tick for another device never moves this device's row.
       progress(client, 90 * 1024 * 1024, deviceId: 'another-device');
       await _frames(tester);
-      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, 0);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, isNull);
       progress(client, 48 * 1024 * 1024);
       await _frames(tester);
       final row = _row(tester, ModelsChangeKeys.readAloudLocalRow);
       expect(row.progress, closeTo(48 / 97, 0.001));
       expect(row.subtitle, '49% · ${l10n.dictationModelSizeMb('97')}');
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
+    });
+
+    testWidgets('a silent older Agent waiting for an answer keeps the ready row, no invented bar', (tester) async {
+      final client = await notInstalled(tester);
+      final l10n = _l10n(tester);
+      client.installGate = Completer();
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      expect(client.packageActions, ['install']);
+      final row = _row(tester, ModelsChangeKeys.readAloudLocalRow);
+      expect(row.subtitle, l10n.dictationModelSizeMb('97'));
+      expect(row.progress, isNull);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      final button = tester.widget<ModelsChangeActionButton>(
+        find.byKey(ModelsChangeKeys.readAloudLocalDownload),
+      );
+      expect(button.onPressed, isNull);
+      client.installGate!.completeError(DeviceCommandException('timed out', code: 'timeout'));
+      await _frames(tester);
+      expect(
+        _row(tester, ModelsChangeKeys.readAloudLocalRow).subtitle,
+        '${l10n.dictationModelSizeMb('97')} · ${l10n.modelsComingSoon}',
+      );
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsNothing);
+    });
+
+    testWidgets('a cached install snapshot never outlives the options answer that clears it', (tester) async {
+      final client = await notInstalled(tester);
+      client.installGate = Completer();
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      progress(client, 48 * 1024 * 1024);
+      await _frames(tester);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      // Reopening mid-download caches the live snapshot from options.
+      final payload = _optionsPayload(installed: false);
+      (payload['local_models'] as List).first['install'] = {
+        'received_bytes': 48 * 1024 * 1024,
+        'total_bytes': 97 * 1024 * 1024,
+        'phase': 'downloading',
+      };
+      client.optionsPayload = payload;
+      await _openReadAloud(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, closeTo(48 / 97, 0.001));
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      // The install ended while the window was closed: options states none.
+      client.optionsPayload = _optionsPayload(installed: false);
+      await _openReadAloud(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, isNull);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsNothing);
+    });
+
+    testWidgets('a window opened offline follows the install after its retry reconnects', (tester) async {
+      final client =
+          _FakeReadAloudClient(
+              FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+            )
+            ..live = false
+            ..optionsPayload = _optionsPayload(installed: false);
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      client.live = true;
+      await tester.tap(find.byKey(ModelsChangeKeys.retry));
+      await _frames(tester);
+      client.installGate = Completer();
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      progress(client, 48 * 1024 * 1024);
+      await _frames(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, closeTo(48 / 97, 0.001));
     });
 
     testWidgets('reopening mid-download rebuilds the bar from options and keeps following', (tester) async {
@@ -992,6 +1069,8 @@ void main() {
         await tapVisible(tester, retry);
         await _frames(tester);
         expect(client.packageActions, ['install', 'install']);
+        progress(client, 48 * 1024 * 1024);
+        await _frames(tester);
         expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
       });
     }

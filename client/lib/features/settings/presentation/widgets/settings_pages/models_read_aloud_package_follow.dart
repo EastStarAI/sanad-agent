@@ -54,9 +54,15 @@ class ReadAloudPackageFollow {
     _onChanged = onChanged;
     _onSettled = onSettled;
     install = seed;
-    if (client.isLive(device)) {
-      _events = client.deviceEvents(device).listen(_onEvent);
-    }
+    _listenIfLive();
+  }
+
+  /// Subscribes once the route is live, so a window opened offline still
+  /// follows the install after its retry reconnects.
+  void _listenIfLive() {
+    if (_events != null || _client == null || _device == null) return;
+    if (!_client!.isLive(_device!)) return;
+    _events = _client!.deviceEvents(_device!).listen(_onEvent);
   }
 
   void dispose() {
@@ -65,10 +71,13 @@ class ReadAloudPackageFollow {
     _events = null;
   }
 
-  /// Keeps the followed install in step with a catalogue answer: a stated
-  /// snapshot wins, its absence keeps the live ticks already received.
+  /// Keeps the followed install in step with a catalogue answer: the Agent
+  /// states the live snapshot while an install runs, so its absence clears
+  /// a snapshot left from a finished or failed install.
   void syncCatalogue(ReadAloudLocal? local) {
-    install = local?.install ?? install;
+    _listenIfLive();
+    if (local == null) return;
+    install = local.install;
   }
 
   void _onEvent(Map<String, dynamic> event) {
@@ -119,14 +128,13 @@ class ReadAloudPackageFollow {
 
   bool get _inFlight => busy || _client == null || _device == null;
 
-  /// Downloads the package; the row shows its bar from the first press and
-  /// the Agent's ending re-reads the catalogue through [onSettled].
+  /// Downloads the package; the Agent's first tick states the bar and its
+  /// ending re-reads the catalogue through [onSettled].
   Future<void> download() async {
     if (_inFlight || !_current) return;
     busy = true;
     errorCode = null;
     _settledHandled = false;
-    install ??= ReadAloudInstall(receivedBytes: 0, totalBytes: 0, phase: 'downloading');
     _notify();
     try {
       final status = await _client!.packageAction(_device!, 'install');
