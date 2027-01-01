@@ -15,22 +15,15 @@ const String openCodeZenImageEndpoint =
 const String openCodeZenImageBaseUrl =
     'https://opencode.ai/inference/openai/v1';
 
-/// Default OpenCode Zen image model: the only OpenAI Images model in the
-/// console catalog read 2027-01-01 (`gpt-image-2.5-sunburst`), documented on
-/// the Images API with the request and `data[].b64_json` answer used here.
-/// Price: $1.00 per image plus $8/$30 per 1M input/output tokens.
-const String openCodeZenImageModel = 'gpt-image-2.5-sunburst';
+/// Zen's public catalog lists Muse Image 2 on the OpenAI Images API at
+/// $0.01 per output image (checked 2027-01-01).
+const String openCodeZenImageModel = 'muse-image-2.0';
 
 const Duration openCodeZenImageTimeout = Duration(seconds: 300);
 
 /// True when [baseUrl] is the official OpenCode Zen connection address.
-bool isOpenCodeZenImageAddress(String baseUrl) {
-  var normalized = baseUrl.trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.substring(0, normalized.length - 1);
-  }
-  return normalized.toLowerCase() == openCodeZenImageBaseUrl;
-}
+bool isOpenCodeZenImageAddress(String baseUrl) =>
+    isFixedImageAddress(baseUrl, openCodeZenImageBaseUrl);
 
 /// One-attempt OpenCode Zen image binding backed by an OpenCode Zen API-key
 /// connection.
@@ -85,7 +78,8 @@ class OpenCodeZenImageBinding extends HttpImageGenerationBinding
       return const RefusedImageRequest(
         ImageGenerationFailure(
           kind: ImageGenerationFailureKind.invalidRequest,
-          message: 'The OpenCode Zen connection address cannot be used for images.',
+          message:
+              'The OpenCode Zen connection address cannot be used for images.',
         ),
       );
     }
@@ -124,56 +118,10 @@ class OpenCodeZenImageBinding extends HttpImageGenerationBinding
   /// image URL; a URL-only row is still reported as an address and never
   /// downloaded.
   @override
-  ImageReplyReading readReply(Map<String, dynamic> payload) {
-    final data = payload['data'];
-    final first = data is List && data.isNotEmpty ? data.first : null;
-    final raw = first is Map ? first['b64_json'] : null;
-    if (raw is String && raw.trim().isNotEmpty) return ImageReplyPicture(raw);
-    final url = first is Map ? first['url'] : null;
-    if (url is String && url.trim().isNotEmpty) {
-      return returnedNoPicture(
-        'OpenCode Zen returned no picture, only an address.',
-      );
-    }
-    return returnedNoPicture('OpenCode Zen returned no picture.');
-  }
+  ImageReplyReading readReply(Map<String, dynamic> payload) =>
+      readInlineImageReply(payload, provider: 'OpenCode Zen');
 
   @override
-  ImageGenerationFailure failureForStatus(int statusCode) {
-    if (statusCode == 401) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.unauthorized,
-        message: 'OpenCode Zen did not accept the API key for image generation.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 402) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.paymentRequired,
-        message:
-            'OpenCode Zen image generation requires paid credit on this API '
-            'key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 403) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.forbidden,
-        message: 'OpenCode Zen refused image generation for this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 429) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.rateLimited,
-        message: 'OpenCode Zen rate limited the image request.',
-        statusCode: statusCode,
-      );
-    }
-    return ImageGenerationFailure(
-      kind: ImageGenerationFailureKind.upstreamError,
-      message: 'OpenCode Zen image generation failed with HTTP $statusCode.',
-      statusCode: statusCode,
-    );
-  }
+  ImageGenerationFailure failureForStatus(int statusCode) =>
+      apiKeyImageFailureForStatus(statusCode, 'OpenCode Zen');
 }

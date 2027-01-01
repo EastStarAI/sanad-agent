@@ -30,13 +30,8 @@ String openRouterImageAspectRatio(ImageGenerationSize size) => switch (size) {
 };
 
 /// True when [baseUrl] is the official OpenRouter connection address.
-bool isOpenRouterImageAddress(String baseUrl) {
-  var normalized = baseUrl.trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.substring(0, normalized.length - 1);
-  }
-  return normalized.toLowerCase() == openRouterImageBaseUrl;
-}
+bool isOpenRouterImageAddress(String baseUrl) =>
+    isFixedImageAddress(baseUrl, openRouterImageBaseUrl);
 
 /// One-attempt OpenRouter image binding backed by an OpenRouter API-key
 /// connection.
@@ -91,7 +86,8 @@ class OpenRouterImageBinding extends HttpImageGenerationBinding
       return const RefusedImageRequest(
         ImageGenerationFailure(
           kind: ImageGenerationFailureKind.invalidRequest,
-          message: 'The OpenRouter connection address cannot be used for images.',
+          message:
+              'The OpenRouter connection address cannot be used for images.',
         ),
       );
     }
@@ -130,53 +126,10 @@ class OpenRouterImageBinding extends HttpImageGenerationBinding
   /// answer without inline data is never labelled a refusal. A URL-only row
   /// is a picture address and is never downloaded.
   @override
-  ImageReplyReading readReply(Map<String, dynamic> payload) {
-    final data = payload['data'];
-    final first = data is List && data.isNotEmpty ? data.first : null;
-    final raw = first is Map ? first['b64_json'] : null;
-    if (raw is String && raw.trim().isNotEmpty) return ImageReplyPicture(raw);
-    final url = first is Map ? first['url'] : null;
-    if (url is String && url.trim().isNotEmpty) {
-      return returnedNoPicture('OpenRouter returned no picture, only an address.');
-    }
-    return returnedNoPicture('OpenRouter returned no picture.');
-  }
+  ImageReplyReading readReply(Map<String, dynamic> payload) =>
+      readInlineImageReply(payload, provider: 'OpenRouter');
 
   @override
-  ImageGenerationFailure failureForStatus(int statusCode) {
-    if (statusCode == 401) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.unauthorized,
-        message: 'OpenRouter did not accept the API key for image generation.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 402) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.paymentRequired,
-        message:
-            'OpenRouter image generation requires paid credit on this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 403) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.forbidden,
-        message: 'OpenRouter refused image generation for this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 429) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.rateLimited,
-        message: 'OpenRouter rate limited the image request.',
-        statusCode: statusCode,
-      );
-    }
-    return ImageGenerationFailure(
-      kind: ImageGenerationFailureKind.upstreamError,
-      message: 'OpenRouter image generation failed with HTTP $statusCode.',
-      statusCode: statusCode,
-    );
-  }
+  ImageGenerationFailure failureForStatus(int statusCode) =>
+      apiKeyImageFailureForStatus(statusCode, 'OpenRouter');
 }

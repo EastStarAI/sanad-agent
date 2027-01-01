@@ -218,12 +218,12 @@ the address is never downloaded, and no second request is sent.
 one-image request through the OpenRouter Image API. The official Image
 Generation page, its per-model endpoint records, and the public
 `GET https://openrouter.ai/api/v1/images/models` list were read on 2027-01-01
-(`openrouter.ai/docs/features/multimodal/image-generation`).
+(`openrouter.ai/docs/guides/overview/multimodal/image-generation`).
 
 | Field | Value |
 |---|---|
 | endpoint | `POST https://openrouter.ai/api/v1/images` (the only address called) |
-| model | `openai/gpt-image-2` (the page's documented example; its endpoint supports `quality`, `aspect_ratio`, `n`, and inline base64 at the standard OpenAI Images token price, $0.00003 per output image token, about $0.13 for the page's high-quality example) |
+| model | `openai/gpt-image-2` (supports `quality`, `aspect_ratio`, `n`, and inline base64; $0.00003 per output image token plus $0.000005 per prompt token. There is no flat per-image price; the documented high-quality 1536×864 example costs $0.13.) |
 | body | `{model, prompt, n: 1, quality, aspect_ratio, response_format: "b64_json"}` |
 | quality, size | the same three qualities as the Codex binding; `square` → `1:1`, `portrait` → `2:3`, `landscape` → `3:2` |
 | response | `data[0].b64_json` only; inline base64 is the documented default and a URL-only row is no picture, never downloaded |
@@ -258,7 +258,7 @@ path. The official Console models page, the Images API page, and the public
 | Field | Value |
 |---|---|
 | endpoint | `POST https://opencode.ai/inference/openai/v1/images/generations` (the only address called) |
-| model | `gpt-image-2.5-sunburst` (the only OpenAI Images model in the catalog; documented request and `data[].b64_json` answer; $1.00 per image plus $8/$30 per 1M input/output tokens) |
+| model | `muse-image-2.0` (Muse Image 2; the public catalog lists it under `api.images` on this OpenAI Images base URL at $0.01 per output image) |
 | body | `{model, prompt, n: 1, quality, size}` |
 | quality, size | the same three qualities as the Codex binding; the three pixel sizes `1024x1024`, `1024x1536`, `1536x1024` (the page documents `auto` or an exact `WIDTHxHEIGHT`) |
 | response | `data[0].b64_json` only; the console never returns an image URL, and a URL-only row is reported as no picture, never downloaded |
@@ -267,10 +267,11 @@ path. The official Console models page, the Images API page, and the public
 
 The connection address is fixed: a connection whose effective base URL is not
 `https://opencode.ai/inference/openai/v1` (trailing slash ignored) is refused
-before the key is read or anything is sent. The other Zen image models
-(`gemini-nano-banana-*`, `grok-imagine-image-2.0`, `minimax-h3-image`,
-`seedream-5.5`) are served on other native paths, so only the OpenAI Images
-model is offered on this connection. The API key is read at request time from
+before the key is read for dispatch or anything is sent. Zen's Images API
+specifies the same OpenAI Images request and reply for models on this catalog
+route. Its example uses `gpt-image-2.5-sunburst`, which the pricing page lists
+at $1.00 per image plus token charges; Sanad uses the cheaper Muse entry from
+the live catalog. The API key is read at request time from
 the instance credential and only enters the `Authorization` header; the URL
 never carries it and it never appears in a failure message, log, or tool
 result. A missing key returns an authentication failure naming OpenCode Zen.

@@ -112,7 +112,7 @@ void main() {
       expect(headers['accept'], 'application/json');
       expect(headers['user-agent'], 'SanadAgent/9.9.9-test');
       final body = jsonDecode(sent.body) as Map<String, dynamic>;
-      expect(body['model'], 'gpt-image-2.5-sunburst');
+      expect(body['model'], 'muse-image-2.0');
       expect(body['n'], 1);
       expect(body['prompt'], 'A red circle on a white background');
       expect(body['quality'], 'medium');

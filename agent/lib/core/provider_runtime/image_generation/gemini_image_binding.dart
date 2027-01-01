@@ -35,13 +35,8 @@ String geminiImageAspectRatio(ImageGenerationSize size) => switch (size) {
 };
 
 /// True when [baseUrl] is the official Gemini connection address.
-bool isGeminiImageAddress(String baseUrl) {
-  var normalized = baseUrl.trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.substring(0, normalized.length - 1);
-  }
-  return normalized.toLowerCase() == geminiImageBaseUrl;
-}
+bool isGeminiImageAddress(String baseUrl) =>
+    isFixedImageAddress(baseUrl, geminiImageBaseUrl);
 
 /// One-attempt Gemini image binding backed by a Gemini API-key connection.
 ///
@@ -214,40 +209,6 @@ class GeminiImageBinding extends HttpImageGenerationBinding
   }
 
   @override
-  ImageGenerationFailure failureForStatus(int statusCode) {
-    if (statusCode == 401) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.unauthorized,
-        message: 'Gemini did not accept the API key for image generation.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 402) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.paymentRequired,
-        message:
-            'Gemini image generation requires paid credit on this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 403) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.forbidden,
-        message: 'Gemini refused image generation for this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 429) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.rateLimited,
-        message: 'Gemini rate limited the image request.',
-        statusCode: statusCode,
-      );
-    }
-    return ImageGenerationFailure(
-      kind: ImageGenerationFailureKind.upstreamError,
-      message: 'Gemini image generation failed with HTTP $statusCode.',
-      statusCode: statusCode,
-    );
-  }
+  ImageGenerationFailure failureForStatus(int statusCode) =>
+      apiKeyImageFailureForStatus(statusCode, 'Gemini');
 }
