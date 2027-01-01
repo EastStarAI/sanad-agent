@@ -347,6 +347,7 @@ Map<String, dynamic> pageJson({
   bool searchUnknown = false,
   String? unknownPlaceProvider,
   Map<String, dynamic>? imageTask,
+  Map<String, dynamic>? readAloudTask,
 }) => {
   'chat_off': chatOff,
   'tasks': [
@@ -391,11 +392,12 @@ Map<String, dynamic> pageJson({
         'provider_kind': 'sanad',
         'place': 'inside_sanad',
       },
-    const {
-      'ability': 'read_aloud',
-      'state': 'not_ready',
-      'executable': false,
-    },
+    readAloudTask ??
+        const {
+          'ability': 'read_aloud',
+          'state': 'not_ready',
+          'executable': false,
+        },
     if (searchUnknown)
       const {
         'ability': 'search',

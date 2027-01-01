@@ -322,6 +322,89 @@ void main() {
     expect(result.settings.updates, isEmpty);
   });
 
+  testWidgets('Sanad row read-aloud chip follows the local read-aloud task', (tester) async {
+    Finder sanadChip(String ability) => find.descendant(
+      of: find.byKey(ModelsPageKeys.providerRow('sanad')),
+      matching: find.byKey(Key('models_provider_ability_$ability')),
+    );
+
+    // Local voice installed: the built-in row carries the same read-aloud
+    // chip as an instance row, no search chip, and the filter finds it.
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(
+          readAloudTask: const {
+            'ability': 'read_aloud',
+            'state': 'chosen',
+            'executable': true,
+            'model': 'eghelper',
+            'model_name': 'Egyptian Arabic',
+            'voice': 'male',
+            'ready': true,
+          },
+        ),
+      ),
+    );
+    final l10n = l10nOf(tester);
+    expect(sanadChip('read_aloud'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.descendant(of: sanadChip('read_aloud'), matching: find.byType(Text))).data,
+      l10n.modelsAbilitySpeech,
+    );
+    expect(sanadChip('search'), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+
+    // Local voice offered for download (not installed): same chip/filter.
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(
+          readAloudTask: const {
+            'ability': 'read_aloud',
+            'state': 'not_ready',
+            'executable': true,
+            'model': 'eghelper',
+            'model_name': 'Egyptian Arabic',
+            'ready': false,
+            'reason': 'not_installed',
+          },
+        ),
+      ),
+    );
+    expect(sanadChip('read_aloud'), findsOneWidget);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
+
+    // A chosen cloud voice belongs to that provider's row, not Sanad's.
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(
+          readAloudTask: const {
+            'ability': 'read_aloud',
+            'state': 'chosen',
+            'executable': true,
+            'provider_instance_id': 'openai',
+            'provider_name': 'OpenAI',
+            'model': 'tts-1',
+            'voice': 'alloy',
+            'ready': true,
+          },
+        ),
+      ),
+    );
+    expect(sanadChip('read_aloud'), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+  });
+
   testWidgets('older Agent answer renders chat-only from old instances', (
     tester,
   ) async {

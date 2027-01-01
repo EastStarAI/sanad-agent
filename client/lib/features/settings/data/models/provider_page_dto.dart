@@ -197,12 +197,13 @@ class ProviderPageDto {
   factory ProviderPageDto.fromJson(Map<String, dynamic> json) {
     final rawSearch = json['search'];
     final search = rawSearch is Map ? Map<String, dynamic>.from(rawSearch) : const <String, dynamic>{};
+    final tasks = _parseList(json['tasks'], ProviderPageTaskDto.fromJson);
     return ProviderPageDto(
       chatOff: (json['chat_off'] as bool?) ?? false,
-      tasks: _parseList(json['tasks'], ProviderPageTaskDto.fromJson),
-      providers: _parseList(
-        json['providers'],
-        ProviderPageProviderDto.fromJson,
+      tasks: tasks,
+      providers: _withBuiltInTaskAbilities(
+        _parseList(json['providers'], ProviderPageProviderDto.fromJson),
+        tasks,
       ),
       searchProvider: search['provider']?.toString(),
       searchProviderName: search['provider_name']?.toString(),
@@ -267,6 +268,59 @@ class ProviderPageDto {
             ),
       ],
     );
+  }
+
+  /// The Agent declares only transcription on Sanad's built-in row. A page
+  /// task this device serves locally — executable, no cloud provider named,
+  /// a local model or voice present, and not refused for a reason other
+  /// than the voice not being installed yet — adds its ability to that
+  /// row, so its chip and the ability filter follow the one abilities list.
+  /// An older Agent sends no such task and the row keeps only what it
+  /// declared. A later local capability needs no new row code: its task
+  /// arriving in this shape is enough.
+  static List<ProviderPageProviderDto> _withBuiltInTaskAbilities(
+    List<ProviderPageProviderDto> providers,
+    List<ProviderPageTaskDto> tasks,
+  ) {
+    final localAbilities = [
+      for (final task in tasks)
+        if (task.executable &&
+            (task.providerName == null || task.providerName!.trim().isEmpty) &&
+            ((task.model?.trim().isNotEmpty ?? false) ||
+                (task.modelId?.trim().isNotEmpty ?? false) ||
+                (task.voice?.trim().isNotEmpty ?? false)) &&
+            (task.reason == null || task.reason == 'not_installed'))
+          task.ability,
+    ];
+    if (localAbilities.isEmpty) return providers;
+    return [
+      for (final provider in providers)
+        if (!provider.isBuiltIn ||
+            localAbilities.every(
+              (ability) => provider.abilities.any((a) => a.ability == ability),
+            ))
+          provider
+        else
+          ProviderPageProviderDto(
+            id: provider.id,
+            kind: provider.kind,
+            name: provider.name,
+            templateId: provider.templateId,
+            place: provider.place,
+            state: provider.state,
+            installedModels: provider.installedModels,
+            chatEnabled: provider.chatEnabled,
+            accountLabel: provider.accountLabel,
+            defaultModel: provider.defaultModel,
+            isDefault: provider.isDefault,
+            abilities: [
+              ...provider.abilities,
+              for (final ability in localAbilities)
+                if (!provider.abilities.any((a) => a.ability == ability))
+                  ProviderAbilityStateDto(ability: ability, executable: true),
+            ],
+          ),
+    ];
   }
 
   static List<T> _parseList<T>(
