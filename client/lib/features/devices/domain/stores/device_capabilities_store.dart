@@ -17,8 +17,13 @@ class DeviceCapabilitiesStore {
   final Map<String, DateTime> _lastFetchedAt = {};
   final Map<String, Future<Capability>> _inFlightFetches = {};
   final _controller = StreamController<Map<String, Capability>>.broadcast();
+  final _refreshedController = StreamController<String>.broadcast();
 
   Stream<Map<String, Capability>> get onUpdate => _controller.stream;
+
+  /// Fires with the Agent id after each successful refresh, even when the
+  /// projection did not change.
+  Stream<String> get onRefreshed => _refreshedController.stream;
   Map<String, Capability> get capabilitiesByAgentId => Map.unmodifiable(_cache);
 
   DeviceCapabilitiesStore(this._connectionCoordinator);
@@ -126,10 +131,12 @@ class DeviceCapabilitiesStore {
     if (previous != caps) {
       _controller.add(Map.unmodifiable(_cache));
     }
+    _refreshedController.add(deviceId);
   }
 
   void dispose() {
     _inFlightFetches.clear();
     unawaited(_controller.close());
+    unawaited(_refreshedController.close());
   }
 }

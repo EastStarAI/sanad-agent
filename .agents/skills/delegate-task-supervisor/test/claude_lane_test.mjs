@@ -390,7 +390,11 @@ test('sandboxWrite is accepted only inside a root the machine owner listed', () 
   symlinkSync(listed, join(root, 'alias'));
   const file = brief(listed, 'file.txt', 'x');
   const task = specTask(root);
-  const error = (fields) => specError({ ...task, ...fields }, { HOME: home }) ?? 'accepted';
+  // A CI host has no real claude CLI.
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  chmodSync(brief(bin, 'claude', '#!/bin/sh\nexit 0\n'), 0o755);
+  const error = (fields) => specError({ ...task, ...fields }, { HOME: home, PATH: bin }) ?? 'accepted';
 
   rmSync(ROOTS_FILE, { force: true });
   assert.match(error({ sandboxWrite: [cache] }), /claude-sandbox\.json/);

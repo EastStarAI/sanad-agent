@@ -28,13 +28,29 @@ void main() {
     Object client = 'a',
     String text = 'sentence',
     TtsVoice? voice = TtsVoice.female,
+    String? reading,
+    int? seq,
   }) => owner.speak(
     client: client,
     requestId: requestId,
+    readingId: reading,
+    seq: seq,
     text: text,
     voice: voice,
     emit: (event, payload) async =>
         sent.add((client: client, event: event, payload: payload)),
+  );
+
+  void cancel(
+    String requestId, {
+    Object client = 'a',
+    String? reading,
+    int? seq,
+  }) => owner.cancel(
+    client: client,
+    requestId: requestId,
+    readingId: reading,
+    seq: seq,
   );
 
   /// Lets stream events and the zero-delay sound flush run.
@@ -249,4 +265,124 @@ void main() {
       expect(engine.spoken, hasLength(1));
     },
   );
+
+  group('ordered commands (reading_id and seq)', () {
+    test('a cancel before its speak ends it once and nothing sounds', () async {
+      cancel('one', reading: 'r', seq: 2);
+      speak('one', reading: 'r', seq: 1);
+      await settle();
+
+      expect(engine.spoken, isEmpty);
+      expect(log(), ['one done true']);
+    });
+
+    test('repeated and late numbers never start or cancel the newer request', () async {
+      speak('one', reading: 'r', seq: 1);
+      speak('one', reading: 'r', seq: 1, text: 'redelivered');
+      await settle();
+      expect(engine.spoken.map((u) => u.text), ['sentence']);
+      expect(log(), isEmpty, reason: 'a redelivered live command is ignored');
+
+      speak('two', reading: 'r', seq: 2, text: 'second');
+      speak('late', reading: 'r', seq: 1);
+      cancel('two', reading: 'r', seq: 1);
+      cancel('one', reading: 'r', seq: 1);
+      await settle();
+
+      expect(engine.cancelled, isEmpty, reason: 'stale cancels cannot end a newer request');
+      expect(log(), ['late done true']);
+      expect(engine.spoken.map((u) => u.text), ['sentence']);
+      expect(engine.spoken, hasLength(1), reason: 'two waits behind one');
+
+      // The real cancel carries the next number and ends the live request.
+      cancel('one', reading: 'r', seq: 3);
+      await settle();
+      expect(log(), ['late done true', 'one done true']);
+      expect(engine.spoken.map((u) => u.text), ['sentence', 'second']);
+      await engine.spoken.last.sound.close();
+      await settle();
+    });
+
+    test('two phones keep their own numbers and cancelled memory', () async {
+      speak('one', client: 'a', reading: 'r', seq: 1, text: 'of a');
+      cancel('one', client: 'b', reading: 'r', seq: 1);
+      speak('one', client: 'b', reading: 'r', seq: 1, text: 'of b');
+      speak('two', client: 'b', reading: 'r', seq: 2, text: 'second of b');
+      await settle();
+
+      expect(sent.where((entry) => entry.client == 'b').map((entry) => entry.event), [
+        'read_aloud.done',
+      ]);
+      expect(sent.first.client, 'b');
+      expect(engine.spoken.map((u) => u.text), ['of a']);
+      expect(engine.cancelled, isEmpty, reason: 'b cannot cancel a');
+
+      await engine.spoken[0].sound.close();
+      await settle();
+      expect(engine.spoken.map((u) => u.text), ['of a', 'second of b']);
+      await engine.spoken[1].sound.close();
+    });
+
+    test('an old Client without reading id or number works as today', () async {
+      speak('one', reading: 'r', seq: 5);
+      speak('two', text: 'no numbers');
+      speak('three', reading: 'r', seq: 1);
+      await settle();
+
+      expect(log(), ['three done true']);
+      expect(engine.spoken.map((u) => u.text), ['sentence']);
+      await engine.spoken.single.sound.close();
+      await settle();
+      expect(engine.spoken.map((u) => u.text), ['sentence', 'no numbers']);
+      owner.cancel(client: 'a', requestId: 'unknown');
+      expect(
+        log(),
+        ['three done true', 'one done false'],
+        reason: 'an unknown legacy cancel stays silent',
+      );
+      await engine.spoken.last.sound.close();
+    });
+
+    test('the cancelled memory is bounded and short-lived', () async {
+      var now = DateTime.utc(2027);
+      owner = ReadAloudSessionOwner(engine: () => engine, now: () => now);
+      for (var i = 0; i <= kReadAloudMaxCancelledRequests; i++) {
+        cancel('request-$i', reading: 'r', seq: i + 1);
+      }
+      // The oldest cancelled id was forgotten, the newest is remembered.
+      speak('request-0', reading: 'other', seq: 1);
+      speak('request-$kReadAloudMaxCancelledRequests', reading: 'other', seq: 2);
+      await settle();
+      expect(log(), [
+        'request-$kReadAloudMaxCancelledRequests done true',
+      ]);
+      expect(engine.spoken, hasLength(1));
+      await engine.spoken.single.sound.close();
+      await settle();
+
+      now = now.add(kReadAloudCancelledTtl + const Duration(seconds: 1));
+      speak('request-$kReadAloudMaxCancelledRequests', reading: 'third', seq: 1);
+      await settle();
+      expect(engine.spoken, hasLength(2), reason: 'the tombstone expired');
+      await engine.spoken.last.sound.close();
+    });
+
+    test('only the last four readings of a client keep a number', () async {
+      for (var i = 0; i < 5; i++) {
+        speak('s$i', reading: 'r$i', seq: 2, text: 'sentence $i');
+        await settle();
+        await engine.spoken.last.sound.close();
+        await settle();
+      }
+      expect(engine.spoken, hasLength(5));
+      speak('late-first', reading: 'r0', seq: 1);
+      await settle();
+      expect(
+        engine.spoken,
+        hasLength(6),
+        reason: 'the first reading was evicted, so its number is forgotten',
+      );
+      await engine.spoken.last.sound.close();
+    });
+  });
 }
