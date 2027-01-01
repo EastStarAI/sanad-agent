@@ -688,11 +688,15 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
   models and voices by name or id (and localized local voice title); a
   voice-only match opens its model to show only the matching voices, and no
   match shows the localized empty text.
-- **List-first cache per device.** `ReadAloudCubit` owns the last
+- **List-first cache per device.** The shared `ReadAloudClient` owns the last
   `ReadAloudCatalogue` and the per-model voices for each `device.id`
   (`catalogueFor`/`rememberCatalogue`, `voicesFor`/`rememberVoices`;
   `client/lib/features/read_aloud/domain/read_aloud_catalogue.dart` parses the
   wire rows leniently, including optional voice `language`/`languages`).
+  The device inventory drops those answers with the other picker caches on
+  device removal or sign-out. The Models page opens the window immediately
+  and reads `read_aloud.state` for its checks; a cached layout hint may open
+  a group but cannot mark an unanswered choice.
   Opening the window paints the cached catalogue and voices in the first frame
   while it quietly re-reads `options` under `PickerWindow.isUpdating` (the
   2 px line; no spinner); the answer replaces rows in place and keeps the

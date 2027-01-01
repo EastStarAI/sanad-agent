@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_read_aloud_change_sheet.dart';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
@@ -52,11 +55,20 @@ class _FakeReadAloudClient extends ReadAloudClient {
     'gemini-1|flash': [
       {'id': 'Zephyr', 'name': 'Zephyr', 'gender': 'female'},
     ],
+    'eleven-1|eleven_v4': [
+      {'id': 'A', 'name': 'Account voice A'},
+      {'id': 'B', 'name': 'Account voice B'},
+    ],
     'local|eghelper': [
       {'id': 'male', 'name': 'Egyptian Male', 'gender': 'male'},
       {'id': 'female', 'name': 'Egyptian Female', 'gender': 'female'},
     ],
   };
+  StoredReadAloudChoice? choice;
+
+  @override
+  Future<StoredReadAloudChoice?> storedChoice(DeviceConfig device) async => choice;
+
   Object? voicesError;
   Completer<void>? voicesGate;
   final List<String> voicesCalls = [];
@@ -231,6 +243,13 @@ Future<_Harness> _pumpPage(
   addTearDown(tester.view.reset);
   final socket = client?.socket ?? (FakeSanadSocketService(hardwareId: 'client')..setConnected(true));
   final fakeClient = client ?? _FakeReadAloudClient(socket);
+  if (task['state'] == 'chosen') {
+    fakeClient.choice = (
+      providerId: (task['provider_instance_id'] as String?) ?? 'local',
+      model: task['model'] as String?,
+      voice: task['voice'] as String?,
+    );
+  }
   final player = _FakePlayer();
   final cubit = ReadAloudCubit(
     client: fakeClient,
@@ -320,6 +339,27 @@ void main() {
       expect(find.byKey(ModelsPageKeys.taskAction('read_aloud')), findsOneWidget);
     });
 
+    testWidgets('marks follow a choice changed elsewhere, and disappear on no answer', (tester) async {
+      final harness = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Kore')).selected, isTrue);
+      await tester.tap(find.byTooltip(_l10n(tester).close));
+      await _frames(tester);
+      harness.client.choice = (providerId: 'gemini-1', model: 'flash-lite', voice: 'Puck');
+      await _openReadAloud(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Kore')).selected, isFalse);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Puck')).selected, isTrue);
+      await tester.tap(find.byTooltip(_l10n(tester).close));
+      await _frames(tester);
+      harness.client.choice = null;
+      await _openReadAloud(tester);
+      expect(tester.widgetList<PickerRow>(find.byType(PickerRow)).any((row) => row.selected), isFalse);
+      expect(
+        tester.widgetList<SliverPickerGroup>(find.byType(SliverPickerGroup)).any((group) => group.headerSelected),
+        isFalse,
+      );
+    });
+
     testWidgets('an older Agent keeps the row as today', (tester) async {
       await _pumpPage(
         tester,
@@ -381,6 +421,61 @@ void main() {
       expect(h.client.optionsCalls, 1);
     });
 
+    testWidgets('gear routes to device settings from chat, and only closes from settings', (tester) async {
+      final client = _FakeReadAloudClient(FakeSanadSocketService(hardwareId: 'client')..setConnected(true));
+      final device = DeviceConfig(id: 'device & id', name: 'Fixture', isOnline: true);
+      const open = Key('open_voice_window');
+      const gear = Key('picker_window_settings_btn');
+      final visited = <Uri>[];
+      Widget page(BuildContext context, {required bool fromSettings}) => Scaffold(
+        body: Center(
+          child: TextButton(
+            key: open,
+            child: const Text('Open'),
+            onPressed: () async {
+              await showReadAloudChangeSheet(
+                context,
+                device: device,
+                client: client,
+                isCurrent: () => true,
+                fromSettings: fromSettings,
+              );
+            },
+          ),
+        ),
+      );
+      final router = GoRouter(
+        routes: [
+          GoRoute(path: '/', builder: (context, state) => page(context, fromSettings: false)),
+          GoRoute(
+            path: AppRoutes.settings,
+            builder: (context, state) {
+              visited.add(state.uri);
+              return page(context, fromSettings: true);
+            },
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await pumpTestApp(tester, child: const SizedBox(), router: router);
+      await tester.tap(find.byKey(open));
+      await _frames(tester);
+      await tester.tap(find.byKey(gear));
+      await _frames(tester);
+      expect(_window, findsNothing);
+      expect(visited.last.queryParameters, {'section': 'providers', 'device_id': device.id});
+      final visits = visited.length;
+      await tester.tap(find.byKey(open));
+      await _frames(tester);
+      await tester.tap(find.byKey(gear));
+      await _frames(tester);
+      expect(_window, findsNothing);
+      expect(visited, hasLength(visits));
+      router.pop();
+      await _frames(tester);
+      expect(router.canPop(), isFalse);
+    });
+
     testWidgets('not installed local voice: one row with its size and coming soon, no play, no voice rows', (
       tester,
     ) async {
@@ -427,6 +522,20 @@ void main() {
       await _frames(tester);
       expect(client.optionsCalls, 2);
       expect(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')), findsOneWidget);
+    });
+
+    testWidgets('a model voice list failure shows an inline retry and recovers', (tester) async {
+      final harness = await _pumpPage(tester);
+      harness.client.voicesError = DeviceCommandException('provider failed', code: 'missing_key');
+      await _openReadAloud(tester);
+      final retry = find.byKey(ModelsChangeKeys.readAloudVoicesRetry('flash-lite'));
+      expect(retry, findsOneWidget);
+      expect(find.text(_l10n(tester).modelsReadAloudErrorMissingKey), findsOneWidget);
+      harness.client.voicesError = null;
+      await tester.tap(retry);
+      await _frames(tester);
+      expect(retry, findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsOneWidget);
     });
 
     testWidgets('offline Agent asks for a retry without asking options', (tester) async {
@@ -589,16 +698,23 @@ void main() {
       }
     });
 
-    testWidgets('Kore · 30 voices keeps its order in Arabic', (tester) async {
-      await _pumpPage(tester, locale: const Locale('ar'));
+    testWidgets('30 voices stay searchable and Kore · 30 voices keeps its order in Arabic', (tester) async {
+      final client = _FakeReadAloudClient(FakeSanadSocketService(hardwareId: 'client')..setConnected(true));
+      client.voicesByModel['gemini-1|flash-lite']!.addAll([
+        for (var i = 3; i <= 30; i++) {'id': 'voice-$i', 'name': 'Voice $i'},
+      ]);
+      await _pumpPage(tester, locale: const Locale('ar'), client: client);
       await _openReadAloud(tester);
       final l10n = _l10n(tester);
       final count = l10n.modelsReadAloudVoiceCount(30);
       final line = '${l10n.modelsReadAloudVoiceOf('\u2068Kore\u2069')} · $count';
-      expect(find.text(line), findsOneWidget);
       final text = tester.widget<Text>(find.text(line));
       expect(text.textDirection, TextDirection.rtl);
       expect(text.data!.indexOf('Kore'), lessThan(text.data!.indexOf(count)));
+      await tester.enterText(find.byKey(ModelsChangeKeys.readAloudSearchField), 'Voice 30');
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('voice-30')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsNothing);
     });
 
     testWidgets('add provider row opens the add-provider flow', (tester) async {
@@ -705,7 +821,10 @@ void main() {
       final l10n = _l10n(tester);
       expect(h.client.voicesCalls, isEmpty);
       expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsOneWidget);
-      expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsOneWidget);
+      expect(
+        _row(tester, ModelsChangeKeys.readAloudModel('eghelper')).subtitle,
+        contains(l10n.dictationModelSizeMb('97')),
+      );
       expect(find.byKey(ModelsChangeKeys.readAloudVoice('male')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.readAloudVoice('female')), findsOneWidget);
       expect(find.text(l10n.modelsReadAloudMan), findsWidgets);
@@ -975,6 +1094,20 @@ void main() {
       await _frames(tester);
       expect(h.player.silent, isTrue);
       expect(_window, findsNothing);
+    });
+
+    testWidgets('changing the open model stops the current sample without starting another', (tester) async {
+      final h = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
+      await _frames(tester);
+      _sampleAudio(h.client);
+      await tester.pump();
+      expect(h.player.silent, isFalse);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')));
+      await _frames(tester);
+      expect(h.player.silent, isTrue);
+      expect(h.client.socket.capturedCommands.where((c) => c['command'] == 'read_aloud.sample'), hasLength(1));
     });
 
     testWidgets('sample_not_cached shows localized text, never the raw code', (tester) async {
