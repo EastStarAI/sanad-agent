@@ -30,6 +30,7 @@ void main() {
     TtsVoice? voice = TtsVoice.female,
     String? reading,
     int? seq,
+    bool sample = false,
   }) => owner.speak(
     client: client,
     requestId: requestId,
@@ -37,6 +38,7 @@ void main() {
     seq: seq,
     text: text,
     voice: voice,
+    sample: sample,
     emit: (event, payload) async =>
         sent.add((client: client, event: event, payload: payload)),
   );
@@ -276,32 +278,39 @@ void main() {
       expect(log(), ['one done true']);
     });
 
-    test('repeated and late numbers never start or cancel the newer request', () async {
-      speak('one', reading: 'r', seq: 1);
-      speak('one', reading: 'r', seq: 1, text: 'redelivered');
-      await settle();
-      expect(engine.spoken.map((u) => u.text), ['sentence']);
-      expect(log(), isEmpty, reason: 'a redelivered live command is ignored');
+    test(
+      'repeated and late numbers never start or cancel the newer request',
+      () async {
+        speak('one', reading: 'r', seq: 1);
+        speak('one', reading: 'r', seq: 1, text: 'redelivered');
+        await settle();
+        expect(engine.spoken.map((u) => u.text), ['sentence']);
+        expect(log(), isEmpty, reason: 'a redelivered live command is ignored');
 
-      speak('two', reading: 'r', seq: 2, text: 'second');
-      speak('late', reading: 'r', seq: 1);
-      cancel('two', reading: 'r', seq: 1);
-      cancel('one', reading: 'r', seq: 1);
-      await settle();
+        speak('two', reading: 'r', seq: 2, text: 'second');
+        speak('late', reading: 'r', seq: 1);
+        cancel('two', reading: 'r', seq: 1);
+        cancel('one', reading: 'r', seq: 1);
+        await settle();
 
-      expect(engine.cancelled, isEmpty, reason: 'stale cancels cannot end a newer request');
-      expect(log(), ['late done true']);
-      expect(engine.spoken.map((u) => u.text), ['sentence']);
-      expect(engine.spoken, hasLength(1), reason: 'two waits behind one');
+        expect(
+          engine.cancelled,
+          isEmpty,
+          reason: 'stale cancels cannot end a newer request',
+        );
+        expect(log(), ['late done true']);
+        expect(engine.spoken.map((u) => u.text), ['sentence']);
+        expect(engine.spoken, hasLength(1), reason: 'two waits behind one');
 
-      // The real cancel carries the next number and ends the live request.
-      cancel('one', reading: 'r', seq: 3);
-      await settle();
-      expect(log(), ['late done true', 'one done true']);
-      expect(engine.spoken.map((u) => u.text), ['sentence', 'second']);
-      await engine.spoken.last.sound.close();
-      await settle();
-    });
+        // The real cancel carries the next number and ends the live request.
+        cancel('one', reading: 'r', seq: 3);
+        await settle();
+        expect(log(), ['late done true', 'one done true']);
+        expect(engine.spoken.map((u) => u.text), ['sentence', 'second']);
+        await engine.spoken.last.sound.close();
+        await settle();
+      },
+    );
 
     test('two phones keep their own numbers and cancelled memory', () async {
       speak('one', client: 'a', reading: 'r', seq: 1, text: 'of a');
@@ -310,9 +319,10 @@ void main() {
       speak('two', client: 'b', reading: 'r', seq: 2, text: 'second of b');
       await settle();
 
-      expect(sent.where((entry) => entry.client == 'b').map((entry) => entry.event), [
-        'read_aloud.done',
-      ]);
+      expect(
+        sent.where((entry) => entry.client == 'b').map((entry) => entry.event),
+        ['read_aloud.done'],
+      );
       expect(sent.first.client, 'b');
       expect(engine.spoken.map((u) => u.text), ['of a']);
       expect(engine.cancelled, isEmpty, reason: 'b cannot cancel a');
@@ -335,11 +345,10 @@ void main() {
       await settle();
       expect(engine.spoken.map((u) => u.text), ['sentence', 'no numbers']);
       owner.cancel(client: 'a', requestId: 'unknown');
-      expect(
-        log(),
-        ['three done true', 'one done false'],
-        reason: 'an unknown legacy cancel stays silent',
-      );
+      expect(log(), [
+        'three done true',
+        'one done false',
+      ], reason: 'an unknown legacy cancel stays silent');
       await engine.spoken.last.sound.close();
     });
 
@@ -351,17 +360,23 @@ void main() {
       }
       // The oldest cancelled id was forgotten, the newest is remembered.
       speak('request-0', reading: 'other', seq: 1);
-      speak('request-$kReadAloudMaxCancelledRequests', reading: 'other', seq: 2);
+      speak(
+        'request-$kReadAloudMaxCancelledRequests',
+        reading: 'other',
+        seq: 2,
+      );
       await settle();
-      expect(log(), [
-        'request-$kReadAloudMaxCancelledRequests done true',
-      ]);
+      expect(log(), ['request-$kReadAloudMaxCancelledRequests done true']);
       expect(engine.spoken, hasLength(1));
       await engine.spoken.single.sound.close();
       await settle();
 
       now = now.add(kReadAloudCancelledTtl + const Duration(seconds: 1));
-      speak('request-$kReadAloudMaxCancelledRequests', reading: 'third', seq: 1);
+      speak(
+        'request-$kReadAloudMaxCancelledRequests',
+        reading: 'third',
+        seq: 1,
+      );
       await settle();
       expect(engine.spoken, hasLength(2), reason: 'the tombstone expired');
       await engine.spoken.last.sound.close();
@@ -383,6 +398,47 @@ void main() {
         reason: 'the first reading was evicted, so its number is forgotten',
       );
       await engine.spoken.last.sound.close();
+    });
+  });
+
+  group('samples (task 1398)', () {
+    test(
+      'a sample during the same client reading is refused reading_active',
+      () async {
+        speak('reading', reading: 'r', seq: 1);
+        speak(
+          'sample',
+          sample: true,
+          voice: TtsVoice.male,
+          reading: 'r',
+          seq: 2,
+        );
+        await settle();
+        expect(log(), ['sample error reading_active']);
+        expect(engine.spoken, hasLength(1), reason: 'the reading speaks on');
+
+        // Another client may ask; it waits for its turn in the one queue.
+        speak('other', client: 'b', sample: true, reading: 'r', seq: 1);
+        await engine.spoken[0].sound.close();
+        await settle();
+        expect(engine.spoken, hasLength(2));
+        await engine.spoken.last.sound.close();
+        await settle();
+        expect(log(), [
+          'sample error reading_active',
+          'reading done false',
+          'other done false',
+        ]);
+      },
+    );
+
+    test('sample commands keep the phone numbers', () async {
+      cancel('sample', reading: 'r', seq: 2);
+      speak('sample', sample: true, reading: 'r', seq: 1);
+      await settle();
+
+      expect(engine.spoken, isEmpty, reason: 'a stopped sample never sounds');
+      expect(log(), ['sample done true']);
     });
   });
 }

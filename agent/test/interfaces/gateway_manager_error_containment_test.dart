@@ -167,6 +167,8 @@ void main() {
 /// Card 727 (a): a real user message admitted from a Client cancels the
 /// pending result escalation of that conversation; one from any other
 /// family (a schedule, a sub-agent, a machine continuation) never does.
+const _secondDevice = '22222222-2222-4222-8222-222222222222';
+
 void _seenReplyTests() {
   const desktop = '11111111-1111-4111-8111-111111111111';
   const origin = OriginContext(
@@ -234,7 +236,7 @@ void _seenReplyTests() {
     );
   });
 
-  test('a policy-capable Client user message counts as a report, not the legacy withdrawal', () async {
+  test('a policy-capable Client user message withdraws the old reply and nothing rings later', () async {
     final modern = _SeenHarness(desktop, policyCapable: true);
     await GetIt.I.unregister<NotificationDispatcher>();
     GetIt.I.registerSingleton<NotificationDispatcher>(modern.dispatcher);
@@ -249,16 +251,44 @@ void _seenReplyTests() {
       ),
       origin: origin,
     );
-    expect(modern.timers.started, hasLength(1));
+    modern.answerVisibility(desktop);
+    modern.dispatcher.onAskCreated(
+      ask: const NotificationAsk(
+        sessionId: 'session-seen',
+        requestId: 'ask-1',
+        eventId: 'evt-ask-1',
+        kind: NotificationKind.permissionRequest,
+        excerpt: 'shell_execute: git status',
+      ),
+      origin: origin,
+    );
+    modern.answerVisibility(desktop);
+    expect(modern.dispatches, hasLength(2));
+    expect(modern.escalationTimers, hasLength(2));
 
     await sendFrom(PlatformFamily.sanadClient, clientInstanceId: desktop);
 
-    expect(modern.timers.started.single.cancelled, isFalse);
+    expect(modern.escalationTimers.first.cancelled, isTrue);
+    expect(
+      modern.escalationTimers.last.cancelled,
+      isFalse,
+      reason: 'an open question keeps its notification',
+    );
     expect(modern.dispatcher.pendingCount, 1);
-    expect(modern.withdrawals, isEmpty);
+    expect(modern.withdrawals, hasLength(1));
+    modern.timers.fireAll();
+    expect(
+      modern.dispatches.where(
+        (dispatch) =>
+            (dispatch.payload['notification'] as Map)['event_id'] ==
+            'evt-turn-1',
+      ),
+      hasLength(1),
+      reason: 'the withdrawn reply never rings again',
+    );
   });
 
-  test('an unlearned Client user message does not legacy-withdraw a result', () async {
+  test('an unlearned Sanad Client user message still withdraws the old reply', () async {
     final unknown = _SeenHarness(desktop, registerProfile: false);
     await GetIt.I.unregister<NotificationDispatcher>();
     GetIt.I.registerSingleton<NotificationDispatcher>(unknown.dispatcher);
@@ -276,8 +306,18 @@ void _seenReplyTests() {
 
     await sendFrom(PlatformFamily.sanadClient, clientInstanceId: desktop);
 
-    expect(unknown.dispatcher.pendingCount, 1);
-    expect(unknown.withdrawals, isEmpty);
+    expect(unknown.dispatcher.pendingCount, 0);
+    expect(unknown.withdrawals, hasLength(1));
+  });
+
+  test('a scheduled turn never withdraws a pending result', () async {
+    await sendFrom(PlatformFamily('schedule'));
+
+    expect(harness.timers.started.single.cancelled, isFalse);
+    expect(harness.dispatcher.pendingCount, 1);
+    expect(harness.withdrawals, isEmpty);
+    harness.timers.fireAll();
+    expect(harness.dispatches, hasLength(2));
   });
 
   test('a non-Client message leaves the result to escalate', () async {
@@ -292,7 +332,8 @@ void _seenReplyTests() {
 }
 
 final class _SeenTimer implements NotificationTimer {
-  _SeenTimer(this.onFire);
+  _SeenTimer(this.delay, this.onFire);
+  final Duration delay;
   final void Function() onFire;
   bool cancelled = false;
   bool fired = false;
@@ -302,8 +343,8 @@ final class _SeenTimer implements NotificationTimer {
 
 final class _SeenTimers {
   final List<_SeenTimer> started = [];
-  NotificationTimer create(Duration _, void Function() onFire) {
-    final timer = _SeenTimer(onFire);
+  NotificationTimer create(Duration delay, void Function() onFire) {
+    final timer = _SeenTimer(delay, onFire);
     started.add(timer);
     return timer;
   }
@@ -331,12 +372,12 @@ final class _SeenHarness {
     bool policyCapable = false,
     bool registerProfile = true,
   }) {
-    final profiles = ClientInstanceProfiles();
     if (registerProfile) {
       profiles.register(
         clientInstanceId: desktop,
         capabilities: policyCapable ? const ['notification_policy_v1'] : const [],
       );
+      profiles.register(clientInstanceId: _secondDevice);
     }
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
@@ -347,9 +388,25 @@ final class _SeenHarness {
     );
   }
 
+  final ClientInstanceProfiles profiles = ClientInstanceProfiles();
   final List<NotificationInstructionMessage> instructions = [];
   final _SeenTimers timers = _SeenTimers();
   late final NotificationDispatcher dispatcher;
+
+  List<_SeenTimer> get escalationTimers => timers.started
+      .where((timer) => timer.delay == const Duration(seconds: 90))
+      .toList(growable: false);
+
+  void answerVisibility(String clientId) {
+    final check = instructions.lastWhere(
+      (item) => item.eventType == 'notification.visibility_check',
+    );
+    dispatcher.onVisibilityAnswer(
+      queryId: check.payload['query_id']!.toString(),
+      clientInstanceId: clientId,
+      seen: false,
+    );
+  }
 
   List<NotificationInstructionMessage> get dispatches => instructions
       .where((i) => i.eventType == 'notification.dispatch')

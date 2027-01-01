@@ -56,7 +56,8 @@ The Agent answers with `read_aloud.audio {request_id, seq, sample_rate, pcm}`
 (base64 of 16-bit little-endian mono) and exactly one
 `read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
 code}`, where the code is `not_installed`, `unsupported_language`,
-`missing_key`, `limit`, or `failed`.
+`missing_key`, `limit`, `reading_active` (a sample asked while a reading of
+the same Client is live), or `failed`.
 
 On the local connection the next sentence is asked for when the present one
 starts to sound, never further ahead. Over the cloud relay at most one sentence
@@ -573,6 +574,46 @@ so no Gateway change is needed.
   account provider `voice_name` is unknown and omitted; for a fixed catalog it
   is the voice id. Without the snapshot the row stays `not_ready`,
   `executable: false`.
+
+## Voice sample (task 1398)
+
+`read_aloud.sample` `{request_id, reading_id, seq, provider_id, model, voice,
+language}` speaks one fixed short sentence of the given voice through the one
+session owner and answers with the ordinary `read_aloud.audio` / `done` /
+`error` ending. `language` is `ar` or `en` and selects the fixed sentence
+owned by `read_aloud_sample_cache.dart`; anything else is refused
+`unsupported_language`. The number rules of a reading hold for samples too:
+a sample carries the reading's next numbers, a stop is `read_aloud.cancel`
+with the same request id and numbers, and a stale or already-cancelled
+sample is answered `done {cancelled: true}` and never sounds. A sample never
+changes the stored choice.
+
+One sound at a time: while a reading of the same Client is live, a sample is
+refused with `read_aloud.error {code: reading_active}` and nothing is sent;
+it is never queued behind the reading. A sample of another Client queues
+normally. The Agent guarantees this producer exclusivity only — sound the
+Client has already buffered can still be playing after the reading's
+producer ended, so the page (card 861) must not ask for a sample until its
+own playback of that reading has finished.
+
+Money: one press is at most one paid request. The voice and the provider are
+proven before any synthesis — the same local checks and refusal codes as
+`read_aloud.select` (`invalid_request`, `provider_not_found`,
+`unsupported_provider`, `missing_key`, `sign_in_invalid`, `unknown_model`,
+`unknown_voice`, `provider_changed`, `failed`); for an account provider the
+voice membership is proven by the binding's bounded voice-list GET, never by
+a paid POST. A stop during validation or cache lookup prevents the paid
+request. A stop after the answer started can still bill that one request;
+a stop during staging prevents promotion, and nothing incomplete is kept.
+Complete, cacheable cloud answers are kept in `<sanadHome>/models/tts/samples/`
+under the SHA-256 of an encoded tuple (template, model, voice, language and
+sentence version). The cache reserves room before staging (2 MiB total,
+oldest last-used samples evicted first) and removes abandoned staging files
+on first use after a restart. A cache hit costs nothing. An overlapping
+press for the same sample only reads the cache: if the first press leaves no
+complete cache entry, the overlapping press ends with `sample_not_cached`
+without a second paid request. The local voice is never cached; it costs
+nothing to ask again.
 
 ## Voice package commands (task 1397)
 

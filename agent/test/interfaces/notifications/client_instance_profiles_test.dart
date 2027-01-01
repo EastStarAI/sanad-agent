@@ -65,12 +65,16 @@ void main() {
       expect(profiles.localeFor(_instance), NotificationLocale.arabic);
     });
 
-    test('forgetting an instance restores the fallback', () {
+    test('a disconnected instance keeps its facts', () {
       final profiles = ClientInstanceProfiles();
       profiles.register(clientInstanceId: _instance, locale: 'ar');
       profiles.forget(_instance);
 
-      expect(profiles.localeFor(_instance), NotificationLocale.fallback);
+      expect(
+        profiles.localeFor(_instance),
+        NotificationLocale.arabic,
+        reason: 'a later step must still name a device it has met',
+      );
     });
 
     test('a hello without a valid instance id registers nothing', () {
@@ -113,7 +117,7 @@ void main() {
 
   group('connection-scoped forgetting', () {
     test(
-      'a closing socket does not erase an instance another socket holds',
+      'a closing socket does not erase facts another socket still holds',
       () {
         final profiles = ClientInstanceProfiles();
         profiles.register(
@@ -138,12 +142,16 @@ void main() {
 
         profiles.forget(_instance, connectionKey: 'socket-b');
 
-        expect(profiles.localeFor(_instance), NotificationLocale.fallback);
-        expect(profiles.canNotify(_instance), isTrue);
+        expect(
+          profiles.localeFor(_instance),
+          NotificationLocale.arabic,
+          reason: 'the disconnected device stays remembered for the 90-second step',
+        );
+        expect(profiles.canNotify(_instance), isFalse);
       },
     );
 
-    test('a hello registration is released with its own socket', () {
+    test('a hello registration outlives its socket', () {
       final profiles = ClientInstanceProfiles();
       profiles.registerFromHello(const {
         'client_instance_id': _instance,
@@ -154,7 +162,7 @@ void main() {
       expect(profiles.localeFor(_instance), NotificationLocale.arabic);
 
       profiles.forget(_instance, connectionKey: 'socket-a');
-      expect(profiles.localeFor(_instance), NotificationLocale.fallback);
+      expect(profiles.localeFor(_instance), NotificationLocale.arabic);
     });
 
     test('a bare forget cannot erase a registration a socket holds', () {
@@ -167,6 +175,62 @@ void main() {
 
       profiles.forget(_instance);
       expect(profiles.localeFor(_instance), NotificationLocale.arabic);
+    });
+  });
+
+  group('device platform', () {
+    test('a hello registers the platform from display metadata', () {
+      final profiles = ClientInstanceProfiles();
+      profiles.registerFromHello(const {
+        'client_instance_id': _instance,
+        'metadata': {'client_kind': 'mobile', 'platform_family': 'ios'},
+      });
+      expect(profiles.platformFor(_instance), ClientDevicePlatform.phone);
+
+      const desktop = '22222222-2222-4222-8222-222222222222';
+      profiles.registerFromHello(const {
+        'client_instance_id': desktop,
+        'metadata': {'platform_family': 'macos'},
+      });
+      expect(profiles.platformFor(desktop), ClientDevicePlatform.desktop);
+
+      const web = '33333333-3333-4333-8333-333333333333';
+      profiles.registerFromHello(const {
+        'client_instance_id': web,
+        'metadata': {'client_kind': 'web'},
+      });
+      expect(profiles.platformFor(web), ClientDevicePlatform.web);
+    });
+
+    test('a later hello replaces the remembered platform', () {
+      final profiles = ClientInstanceProfiles();
+      profiles.registerFromHello(const {
+        'client_instance_id': _instance,
+        'metadata': {'platform_family': 'ios'},
+      });
+      profiles.registerFromHello(const {
+        'client_instance_id': _instance,
+        'metadata': {'platform_family': 'macos'},
+      });
+      expect(profiles.platformFor(_instance), ClientDevicePlatform.desktop);
+    });
+
+    test('a report origin fact updates the remembered platform', () {
+      final profiles = ClientInstanceProfiles();
+      expect(profiles.platformFor(_instance), ClientDevicePlatform.unknown);
+      profiles.markNotificationPolicyCapable(_instance);
+
+      expect(
+        profiles.rememberPlatform(_instance, platformFamily: 'ios'),
+        isTrue,
+      );
+      expect(profiles.platformFor(_instance), ClientDevicePlatform.phone);
+      expect(
+        profiles.rememberPlatform('99999999-9999-4999-8999-999999999999',
+            platformFamily: 'ios'),
+        isFalse,
+        reason: 'a fact updates a remembered device, never invents one',
+      );
     });
   });
 

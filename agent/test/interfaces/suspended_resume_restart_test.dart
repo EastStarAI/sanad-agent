@@ -2479,6 +2479,8 @@ void main() {
                 String? errorCode,
                 Map<String, dynamic>? background,
                 bool? backgroundMove,
+                String? displayError,
+                bool? executionStarted,
               }) async {
                 if (isStart) return;
                 callbacks.order.add('event');
@@ -2592,6 +2594,8 @@ void main() {
                   String? errorCode,
                   Map<String, dynamic>? background,
                   bool? backgroundMove,
+                  String? displayError,
+                  bool? executionStarted,
                 }) async {
                   if (isStart) return;
                   callbacks.order.add('event');

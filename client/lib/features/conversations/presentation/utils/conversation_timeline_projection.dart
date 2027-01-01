@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ui';
 
+import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
@@ -31,6 +32,7 @@ class ConversationTimelineItem {
     required this.id,
     required this.events,
     this.toolSummary,
+    this.generatedPictures = false,
     this.activity,
     this.pendingCards = const [],
   });
@@ -39,6 +41,18 @@ class ConversationTimelineItem {
     id: event.id,
     events: [event],
   );
+
+  /// Generated pictures of one run, drawn outside every tool group in call
+  /// order so each picture keeps its own place in the timeline.
+  factory ConversationTimelineItem.generatedPictures(List<CanonicalEvent> events) {
+    assert(events.isNotEmpty);
+    final stableEvents = List<CanonicalEvent>.unmodifiable(events);
+    return ConversationTimelineItem._(
+      id: stableEvents.first.id,
+      events: stableEvents,
+      generatedPictures: true,
+    );
+  }
 
   factory ConversationTimelineItem.toolGroup(List<CanonicalEvent> events) {
     assert(events.isNotEmpty);
@@ -77,6 +91,9 @@ class ConversationTimelineItem {
   final String id;
   final List<CanonicalEvent> events;
   final ToolGroupSummary? toolSummary;
+
+  /// Whether this row holds generated pictures drawn outside a tool group.
+  final bool generatedPictures;
   final ConversationActivity? activity;
 
   /// The waiting cards rendered after this row, in request order. Empty for
@@ -84,6 +101,7 @@ class ConversationTimelineItem {
   final List<DeviceSuspendedRequest> pendingCards;
 
   bool get isToolGroup => toolSummary != null;
+  bool get isGeneratedPictures => generatedPictures;
   bool get isActivity => activity != null;
   bool get isPendingCards => pendingCards.isNotEmpty;
   CanonicalEvent get event => events.single;
@@ -101,6 +119,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
 }) {
   final items = <ConversationTimelineItem>[];
   final toolRun = <CanonicalEvent>[];
+  final generatedRun = <CanonicalEvent>[];
   final runCallIds = <String>[];
   final previousById = {
     for (final item in previousItems) item.id: item,
@@ -144,15 +163,19 @@ List<ConversationTimelineItem> projectConversationTimeline(
   ConversationTimelineItem reuseOrCreate(
     List<CanonicalEvent> projectedEvents, {
     required bool asGroup,
+    bool asPictures = false,
   }) {
     final previous = previousById[projectedEvents.first.id];
     if (previous != null &&
         previous.isToolGroup == asGroup &&
+        previous.isGeneratedPictures == asPictures &&
         previous.events.length == projectedEvents.length &&
         _sameEventInstances(previous.events, projectedEvents)) {
       return previous;
     }
-    return asGroup
+    return asPictures
+        ? ConversationTimelineItem.generatedPictures(projectedEvents)
+        : asGroup
         ? ConversationTimelineItem.toolGroup(projectedEvents)
         : ConversationTimelineItem.event(projectedEvents.single);
   }
@@ -169,6 +192,17 @@ List<ConversationTimelineItem> projectConversationTimeline(
     runCallIds.clear();
   }
 
+  void flushGeneratedPictures() {
+    if (generatedRun.isEmpty) return;
+    items.add(reuseOrCreate(generatedRun, asGroup: false, asPictures: true));
+    generatedRun.clear();
+  }
+
+  void flushRuns() {
+    flushTools();
+    flushGeneratedPictures();
+  }
+
   for (final event in events) {
     if (event.isBackgroundResult) {
       // Only terminal results join the surrounding tool run. Other results
@@ -181,7 +215,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
         }
         continue;
       }
-      flushTools();
+      flushRuns();
       items.add(reuseOrCreate([toolEvent ?? event], asGroup: false));
       appendPendingCardsFor(event.toolCallId);
       continue;
@@ -189,7 +223,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
     if (event.isFailedTurn) {
       // A failed-turn card is a standalone row, never collapsed into a tool
       // group or replaced by running activity.
-      flushTools();
+      flushRuns();
       items.add(reuseOrCreate([event], asGroup: false));
       appendPendingCardsFor(event.toolCallId);
       continue;
@@ -199,7 +233,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
     }
     final isAskUser = event.kind == EventKind.toolCall && event.toolName == 'system_ask_user';
     if (isAskUser) {
-      flushTools();
+      flushRuns();
       if (event.status != EventStatus.running) {
         items.add(reuseOrCreate([event], asGroup: false));
       }
@@ -209,6 +243,13 @@ List<ConversationTimelineItem> projectConversationTimeline(
     }
 
     if (event.kind == EventKind.toolCall) {
+      // Generated calls are no boundary for the ordinary group: the turn's
+      // ordinary calls group exactly as if the generated ones were absent,
+      // while the generated calls of the turn collect in call order.
+      if (_isGeneratedPicture(event, cardsByCallId)) {
+        generatedRun.add(event);
+        continue;
+      }
       toolRun.add(event);
       if (event.toolCallId case final callId? when callId.isNotEmpty) {
         runCallIds.add(callId);
@@ -216,12 +257,12 @@ List<ConversationTimelineItem> projectConversationTimeline(
       continue;
     }
 
-    flushTools();
+    flushRuns();
     items.add(reuseOrCreate([event], asGroup: false));
     appendPendingCardsFor(event.toolCallId);
   }
 
-  flushTools();
+  flushRuns();
   if (includeActivityItem) {
     ConversationTimelineItem? previousActivity;
     for (final item in previousItems.reversed) {
@@ -246,6 +287,51 @@ List<ConversationTimelineItem> projectConversationTimeline(
     items.add(ConversationTimelineItem.pendingCards(unplaced, anchorId: 'tail'));
   }
   return List<ConversationTimelineItem>.unmodifiable(items);
+}
+
+/// The index of the newest timeline item that carries a user message, or -1.
+int lastUserTimelineItemIndex(List<ConversationTimelineItem> items) {
+  for (var index = items.length - 1; index >= 0; index--) {
+    if (items[index].events.any((event) => event.kind == EventKind.userMessage)) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/// Whether [event] is a generated picture that stands outside every tool
+/// group.
+///
+/// A running call stands outside only on positive evidence that it really
+/// began executing (its permission gate passed or it needed none): the
+/// Agent's additive `execution_started` marker, never the mere absence of a
+/// waiting card, so no frame appears before the user allowed it. A call whose
+/// suspension still waits for the user stays in the tool run as today. A
+/// terminal call (picture, failed, or cancelled) keeps its outside place so
+/// cancellation never moves it back among the ordinary tools.
+bool _isGeneratedPicture(
+  CanonicalEvent event,
+  Map<String, List<DeviceSuspendedRequest>> pendingByCallId,
+) {
+  if (event.kind != EventKind.toolCall) return false;
+  if (ToolPresentationHelper.resolveToolCall(event).name != 'generate_image') {
+    return false;
+  }
+  switch (event.status) {
+    case EventStatus.cancelled:
+    case EventStatus.error:
+      return true;
+    case EventStatus.done:
+      return event.viewImageMedia != null;
+    case EventStatus.running:
+      if (event.tool?['execution_started'] != true) return false;
+      final callId = event.toolCallId;
+      if (callId != null &&
+          (pendingByCallId[callId]?.isNotEmpty ?? false)) {
+        return false;
+      }
+      return true;
+  }
 }
 
 /// The tool output carried by a machine-origin background result entry.

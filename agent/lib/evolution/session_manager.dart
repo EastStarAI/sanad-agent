@@ -626,6 +626,12 @@ class SessionManager {
     return _db.suspendedCheckpoints.isRequestOpen(sessionId, requestId);
   }
 
+  /// Whether any question, permission, or secret request of the session is
+  /// still waiting for its answer, including one moved to the background.
+  bool hasOpenRequest(String sessionId) {
+    return _db.suspendedCheckpoints.hasOpenRequest(sessionId);
+  }
+
   List<SuspendedCheckpoint> listSuspendedCheckpoints({String? status}) {
     return _db.listSuspendedCheckpoints(status: status);
   }

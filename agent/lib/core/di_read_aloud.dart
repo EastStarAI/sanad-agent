@@ -2,6 +2,7 @@ import 'package:get_it/get_it.dart';
 
 import '../infrastructure/stt/cloud_provider_directory.dart';
 import '../infrastructure/tts/egyptian_tts_worker.dart';
+import '../infrastructure/tts/read_aloud_sample_cache.dart';
 import '../infrastructure/tts/read_aloud_source.dart';
 import '../infrastructure/tts/read_aloud_state.dart';
 import '../infrastructure/tts/tts_egyptian_config.dart';
@@ -101,6 +102,8 @@ void registerReadAloudServices(GetIt getIt) {
           : const <ProviderInstance>[],
       providers: readAloudCloudProviders(getIt),
       voiceStore: getIt<TtsVoiceStore>(),
+      localEngine: () => getIt<EgyptianTtsWorker>(),
+      sampleCache: ReadAloudSampleCache(sanadHome: getSanadHome()),
     ),
   );
 }

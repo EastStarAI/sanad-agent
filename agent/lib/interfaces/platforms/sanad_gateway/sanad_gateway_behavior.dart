@@ -138,16 +138,25 @@ mixin SanadGatewayBehavior {
     }
     if (NotificationReport.isReportCommand(commandName)) {
       // The authenticated origin is the only trusted source of the reporting
-      // instance; a client-supplied id is discarded before the dispatcher sees
-      // the report. Unknown peers receive no error: the command is fire-and-
-      // forget and an older Agent simply never advertises or accepts it.
+      // instance and its display facts; client-supplied values are discarded
+      // before the dispatcher sees the report. Unknown peers receive no error:
+      // the command is fire-and-forget and an older Agent simply never
+      // advertises or accepts it.
       final reportPayload = Map<String, dynamic>.from(payload)
-        ..remove('client_instance_id');
+        ..remove('client_instance_id')
+        ..remove('client_kind')
+        ..remove('platform_family');
       final clientInstanceId = origin.clientInstanceId;
       if (clientInstanceId != null &&
           isValidClientInstanceId(clientInstanceId)) {
         reportPayload['client_instance_id'] =
             clientInstanceId.toLowerCase();
+      }
+      if (origin.clientKind != 'unknown') {
+        reportPayload['client_kind'] = origin.clientKind;
+      }
+      if (origin.platformFamily != 'unknown') {
+        reportPayload['platform_family'] = origin.platformFamily;
       }
       return runtimeBridge.handleProtocolEvent(
         CanonicalEvent(

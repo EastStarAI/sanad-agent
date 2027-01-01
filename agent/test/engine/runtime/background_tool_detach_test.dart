@@ -188,6 +188,8 @@ void main() {
     int? runtimeMs,
     String? errorCode,
     Map<String, dynamic>? background,
+    String? displayError,
+    bool? executionStarted,
   }) => {
     'tool_name': toolName,
     'input': input,
@@ -254,6 +256,8 @@ void main() {
             String? errorCode,
             Map<String, dynamic>? background,
             bool? backgroundMove,
+            String? displayError,
+            bool? executionStarted,
           }) async {
             events.add(
               event(
@@ -372,6 +376,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               events.add(
                 event(
@@ -904,6 +910,8 @@ void main() {
             String? errorCode,
             Map<String, dynamic>? background,
             bool? backgroundMove,
+            String? displayError,
+            bool? executionStarted,
           }) async {
             events.add({
               'is_start': isStart,
@@ -970,6 +978,8 @@ void main() {
             String? errorCode,
             Map<String, dynamic>? background,
             bool? backgroundMove,
+            String? displayError,
+            bool? executionStarted,
           }) async {
             events.add({'is_start': isStart, 'background': background});
           },
@@ -1096,6 +1106,8 @@ void main() {
                 String? errorCode,
                 Map<String, dynamic>? background,
                 bool? backgroundMove,
+                String? displayError,
+                bool? executionStarted,
               }) async {
                 events.add({
                   'is_start': isStart,
