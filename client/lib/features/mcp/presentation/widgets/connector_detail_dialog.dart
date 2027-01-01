@@ -11,6 +11,7 @@ import 'package:sanad_client/features/mcp/presentation/widgets/connector_list_it
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_state_widgets.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_tool_panel.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Everything the detail surface renders for one connector at one revision.
 class ConnectorDetailData {
@@ -98,100 +99,105 @@ class _ConnectorDetailDialogState extends State<ConnectorDetailDialog> {
   Widget build(BuildContext context) {
     return Dialog(
       key: Key('connectors_detail_dialog_${widget.entryId}'),
+      // The shared glass window surface: its blur keeps the page behind
+      // unreadable, like every other glass dialog.
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 640,
-          maxHeight: MediaQuery.sizeOf(context).height * 0.86,
-        ),
-        child: ValueListenableBuilder<int>(
-          valueListenable: widget.revision,
-          builder: (context, _, _) {
-            final data = widget.read();
-            if (data == null) {
-              return const SizedBox(width: 420, height: 120);
-            }
-            final l10n = AppLocalizations.of(context)!;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-                  child: Row(
-                    children: [
-                      ConnectorBrandIcon(
-                        connectorId:
-                            data.item.catalogEntry?.id ?? data.item.id,
-                        name: data.item.name,
-                        declaredIcon: data.item.catalogEntry?.declaredIcon,
-                        size: 40,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          data.item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      IconButton(
-                        key: const Key('connectors_detail_close'),
-                        tooltip: l10n.close,
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                ),
-                Divider(
-                  height: 1,
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.outline.withValues(alpha: 0.12),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: GlassDialogSurface(
+        borderRadius: BorderRadius.circular(16),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 640,
+            maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+          ),
+          child: ValueListenableBuilder<int>(
+            valueListenable: widget.revision,
+            builder: (context, _, _) {
+              final data = widget.read();
+              if (data == null) {
+                return const SizedBox(width: 420, height: 120);
+              }
+              final l10n = AppLocalizations.of(context)!;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                    child: Row(
                       children: [
-                        _DetailSection(
-                          key: const Key('connectors_detail_section_overview'),
-                          title: l10n.connectorsDetailOverview,
-                          child: _overview(context, l10n, data),
+                        ConnectorBrandIcon(
+                          connectorId: data.item.catalogEntry?.id ?? data.item.id,
+                          name: data.item.name,
+                          declaredIcon: data.item.catalogEntry?.declaredIcon,
+                          size: 40,
                         ),
-                        const SizedBox(height: 20),
-                        _DetailSection(
-                          key: const Key(
-                            'connectors_detail_section_authorization',
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            data.item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                           ),
-                          title: l10n.connectorsDetailAuthorization,
-                          child: _authorization(context, l10n, data),
                         ),
-                        const SizedBox(height: 20),
-                        _DetailSection(
-                          key: const Key('connectors_detail_section_settings'),
-                          title: l10n.connectorsDetailSettings,
-                          child: _settings(context, l10n, data),
-                        ),
-                        const SizedBox(height: 20),
-                        _DetailSection(
-                          key: const Key('connectors_detail_section_tools'),
-                          title: l10n.connectorsDetailTools,
-                          child: Container(
-                            key: _toolsAnchorKey,
-                            child: _tools(context, l10n, data),
-                          ),
+                        IconButton(
+                          key: const Key('connectors_detail_close'),
+                          tooltip: l10n.close,
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.close),
                         ),
                       ],
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                  Divider(
+                    height: 1,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.outline.withValues(alpha: 0.12),
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _DetailSection(
+                            key: const Key('connectors_detail_section_overview'),
+                            title: l10n.connectorsDetailOverview,
+                            child: _overview(context, l10n, data),
+                          ),
+                          const SizedBox(height: 20),
+                          _DetailSection(
+                            key: const Key(
+                              'connectors_detail_section_authorization',
+                            ),
+                            title: l10n.connectorsDetailAuthorization,
+                            child: _authorization(context, l10n, data),
+                          ),
+                          const SizedBox(height: 20),
+                          _DetailSection(
+                            key: const Key('connectors_detail_section_settings'),
+                            title: l10n.connectorsDetailSettings,
+                            child: _settings(context, l10n, data),
+                          ),
+                          const SizedBox(height: 20),
+                          _DetailSection(
+                            key: const Key('connectors_detail_section_tools'),
+                            title: l10n.connectorsDetailTools,
+                            child: Container(
+                              key: _toolsAnchorKey,
+                              child: _tools(context, l10n, data),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -210,8 +216,7 @@ class _ConnectorDetailDialogState extends State<ConnectorDetailDialog> {
     final showConnect =
         item.source == ConnectorSource.catalog &&
         (item.connectionState == ConnectorConnectionState.notConnected ||
-            item.connectionState ==
-                ConnectorConnectionState.authorizationRequired ||
+            item.connectionState == ConnectorConnectionState.authorizationRequired ||
             state.failure != null);
     final busy = state.connecting || state.authorizing;
     final connectLabel = busy
@@ -364,8 +369,7 @@ class _ConnectorDetailDialogState extends State<ConnectorDetailDialog> {
     if (entry.redirect != null) {
       children.add(ConnectorRedirectNote(entry: entry));
     }
-    if (entry.connectionState == ConnectorConnectionState.connected &&
-        entry.postConnect?.trim().isNotEmpty == true) {
+    if (entry.connectionState == ConnectorConnectionState.connected && entry.postConnect?.trim().isNotEmpty == true) {
       children.add(
         Padding(
           key: Key('connectors_post_connect_${item.id}'),

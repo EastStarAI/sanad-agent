@@ -36,8 +36,11 @@ class AppMenuMetrics {
   /// Gap between a menu that opens above the composer and the composer's top.
   static const double aboveAnchorGap = 8;
 
-  /// Inset of the composer row's leading edge from the screen start, where the
-  /// permission menu aligns (design `c2`: 16 px on the right in Arabic).
+  /// Inset the permission menu keeps inside its anchor (the composer surface
+  /// filling the chat column): its button-aligned edge is moved only as far
+  /// as needed to stay this far inside the anchor on every side (design `c2`:
+  /// 16 px; on a phone the anchor is the full width, so 16 px from the screen
+  /// start as before).
   static const double composerStartInset = 16;
 
   /// Margin every menu keeps from the screen edge.
@@ -264,4 +267,3 @@ class AppMenu<T> {
 
   bool get showsCheckSlot => showCheckSlot || entries.any((entry) => entry is AppMenuItem<T> && entry.selected);
 }
-
