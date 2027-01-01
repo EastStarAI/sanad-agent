@@ -141,7 +141,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
       } on ProviderNotFoundException {
         cubit = null;
       }
-      if (cubit != null) unawaited(cubit.refreshStatus(widget.device));
+      if (cubit != null) {
+        final device = widget.device;
+        unawaited(
+          cubit.refreshStatus(
+            device,
+            stillCurrent: () => mounted && widget.device.id == device.id,
+          ),
+        );
+      }
     }
   }
 

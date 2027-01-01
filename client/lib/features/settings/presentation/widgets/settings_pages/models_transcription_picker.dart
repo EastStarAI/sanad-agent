@@ -224,7 +224,9 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
     _events = widget.cubit.lifecycleEvents.listen(_onEvent);
     _providerUpdating = _pageClient != null;
     _startProviderRead();
-    unawaited(widget.cubit.refreshStatus(widget.device));
+    unawaited(
+      widget.cubit.refreshStatus(widget.device, stillCurrent: () => _ownership.isActive),
+    );
   }
 
   @override
@@ -297,7 +299,9 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       if (_pageClient != null) _providerUpdating = true;
     });
     _startProviderRead();
-    unawaited(widget.cubit.refreshStatus(widget.device));
+    unawaited(
+      widget.cubit.refreshStatus(widget.device, stillCurrent: () => _ownership.isActive),
+    );
   }
 
   /// Keeps status refreshing exactly while the daemon reports an attempt.
@@ -322,7 +326,9 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
         return;
       }
       _preparingRefreshes++;
-      unawaited(cubit.refreshStatus(widget.device));
+      unawaited(
+        cubit.refreshStatus(widget.device, stillCurrent: () => _ownership.isActive),
+      );
     });
   }
 
@@ -503,7 +509,13 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       _error = null;
     });
     _armPendingTimeout();
-    unawaited(widget.cubit.selectModel(modelId, device: widget.device));
+    unawaited(
+      widget.cubit.selectModel(
+        modelId,
+        device: widget.device,
+        stillCurrent: () => _ownership.isActive,
+      ),
+    );
   }
 
   void _selectSource(ProviderPageProviderDto provider) {
@@ -524,6 +536,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
         device: widget.device,
         providerId: provider.id,
         mode: provider.templateId == 'deepgram' ? 'streaming' : null,
+        stillCurrent: () => _ownership.isActive,
       ),
     );
   }
@@ -583,7 +596,13 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       _pendingDeleteId = option.id;
       _error = null;
     });
-    unawaited(widget.cubit.deleteModel(option.id, device: widget.device));
+    unawaited(
+      widget.cubit.deleteModel(
+        option.id,
+        device: widget.device,
+        stillCurrent: () => _ownership.isActive,
+      ),
+    );
   }
 
   void _openProviderSettings() {
@@ -624,7 +643,10 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
           alignment: AlignmentDirectional.centerEnd,
           child: TextButton(
             key: const Key('dictation_prepare_runtime'),
-            onPressed: () => cubit.prepareRuntime(widget.device),
+            onPressed: () => cubit.prepareRuntime(
+              widget.device,
+              stillCurrent: () => _ownership.isActive,
+            ),
             child: Text(l10n.dictationPrepareNow),
           ),
         );
@@ -689,10 +711,19 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
               canDelete: option.installed && option.hosted && !used,
               deleteEnabled: _pendingDeleteId == null,
               onSelect: () => _selectModel(option.id),
-              onDownload: () =>
-                  unawaited(widget.cubit.installModel(option.id, device: widget.device)),
-              onCancel: () =>
-                  unawaited(widget.cubit.cancelInstallModel(device: widget.device)),
+              onDownload: () => unawaited(
+                widget.cubit.installModel(
+                  option.id,
+                  device: widget.device,
+                  stillCurrent: () => _ownership.isActive,
+                ),
+              ),
+              onCancel: () => unawaited(
+                widget.cubit.cancelInstallModel(
+                  device: widget.device,
+                  stillCurrent: () => _ownership.isActive,
+                ),
+              ),
               onDelete: () => unawaited(_confirmAndDelete(option)),
             );
           },

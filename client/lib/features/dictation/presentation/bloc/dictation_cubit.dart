@@ -56,6 +56,7 @@ class DictationCubit extends Cubit<DictationState> {
        _drainTimeout = drainTimeout,
        super(DictationState(previewPolicy: previewPolicy)) {
     _observedModelCacheSession = _modelCache.pickerSession;
+    _observedLiveDeviceIds = _modelCache.liveDeviceIds;
     _modelCache.addListener(_onModelCacheChanged);
   }
 
@@ -105,29 +106,15 @@ class DictationCubit extends Cubit<DictationState> {
 
   DictationModelCache get modelCache => _modelCache;
 
-  /// A cache retention change drops departed/reset projections from the
-  /// visible state too, so reopening a re-added device does not show rows the
-  /// boundary already cleared.
-  void _onModelCacheChanged() {
-    if (isClosed) return;
-    final session = _modelCache.pickerSession;
-    final reset = session != _observedModelCacheSession;
-    final current = _projectionDeviceId ?? state.modelDeviceId;
-    final droppedCurrent = current != null && !_modelCache.isLive(current);
-    if (!reset && !droppedCurrent) return;
-    _observedModelCacheSession = session;
-    _projectionDeviceId = null;
-    if (state.modelDeviceId == null &&
-        state.model == const DictationModelStatus()) {
-      return;
-    }
-    _emitState(
-      state.copyWith(
-        model: const DictationModelStatus(),
-        modelUpdating: false,
-      ),
-    );
-  }
+  /// Per-device authorization generations. The retention call that clears
+  /// the picker caches raises the generation of every device it resets,
+  /// removes, or re-adds; a transport attached or a read joined under an
+  /// older generation can then write nothing and send nothing. A plain
+  /// reconnect of the same device and account never raises it, so a running
+  /// recording or download goes on.
+  final Map<String, int> _deviceGenerations = {};
+  int _transportGeneration = 0;
+  Set<String>? _observedLiveDeviceIds;
 
   final DictationResolver _resolver;
 
@@ -294,6 +281,7 @@ class DictationCubit extends Cubit<DictationState> {
     // Pin the source this press may name before any await: a broadcast that
     // lands while capture or the transport comes up must not reach the wire.
     final pressSource = state.model.source;
+    final generation = _generationFor(device.id);
     final attempt = ++_attempt;
     emit(
       state.copyWith(
@@ -319,6 +307,12 @@ class DictationCubit extends Cubit<DictationState> {
       // the transport, so a press never opens a second socket.
       final transport = await _ensureTransport(device, attempt: attempt);
       if (attempt != _attempt) return;
+      if (_generationChanged(device.id, generation)) {
+        // The account/device boundary moved while the press opened: send
+        // nothing and end calmly, with no error shown.
+        await _reset(clearText: true);
+        return;
+      }
       if (transport == null) {
         await _reset(clearText: true, errorCode: state.errorCode ?? 'connect_failed');
         return;
@@ -519,29 +513,47 @@ class DictationCubit extends Cubit<DictationState> {
   }
 
   /// Starts (or joins) the model download; the daemon owns its lifetime.
-  Future<void> installModel(String modelId, {required DeviceConfig device}) =>
-      _installModel(modelId, device: device);
+  ///
+  /// [stillCurrent] is the caller's ownership re-checked after every await,
+  /// right before anything is sent: a window closed by a device change (or
+  /// a generation raised by reset/removal) ends the call calmly, sending
+  /// nothing and showing no error.
+  Future<void> installModel(
+    String modelId, {
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) => _installModel(modelId, device: device, stillCurrent: stillCurrent);
 
   /// Abandons a running install; closing the sheet never stops it.
-  Future<void> cancelInstallModel({required DeviceConfig device}) =>
-      _cancelInstallModel(device: device);
+  Future<void> cancelInstallModel({
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) => _cancelInstallModel(device: device, stillCurrent: stillCurrent);
 
   /// Asks the daemon for status/catalog; overlapping reads join one read.
   Future<void> refreshStatus(
     DeviceConfig device, {
     Duration timeout = statusReplyTimeout,
     bool silent = false,
-  }) => _refreshStatus(device, timeout: timeout, silent: silent);
+    bool Function()? stillCurrent,
+  }) => _refreshStatus(device, timeout: timeout, silent: silent, stillCurrent: stillCurrent);
 
-  Future<void> selectModel(String modelId, {required DeviceConfig device}) =>
-      _selectModel(modelId, device: device);
+  Future<void> selectModel(
+    String modelId, {
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) => _selectModel(modelId, device: device, stillCurrent: stillCurrent);
 
   /// Asks the daemon to delete one installed model that is not in use.
-  Future<void> deleteModel(String modelId, {required DeviceConfig device}) =>
-      _deleteModel(modelId, device: device);
+  Future<void> deleteModel(
+    String modelId, {
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) => _deleteModel(modelId, device: device, stillCurrent: stillCurrent);
 
   /// Asks the daemon to (re)prepare the native dictation runtime.
-  Future<void> prepareRuntime(DeviceConfig device) => _prepareRuntime(device);
+  Future<void> prepareRuntime(DeviceConfig device, {bool Function()? stillCurrent}) =>
+      _prepareRuntime(device, stillCurrent: stillCurrent);
 
   Future<DictationTransport?> _ensureTransport(
     DeviceConfig device, {
@@ -549,14 +561,22 @@ class DictationCubit extends Cubit<DictationState> {
     int? attempt,
   }) async {
     _lastCommandDevice = device;
+    final generation = _generationFor(device.id);
     final existing = _transport;
     final sameDevice = _transportDeviceId == device.id;
-    if (existing != null && existing.isOpen && sameDevice) return existing;
+    if (existing != null && existing.isOpen && sameDevice) {
+      // A validated reuse re-tags the transport under the current
+      // generation; callers still re-check their own captured generation
+      // right before sending.
+      _transportGeneration = generation;
+      return existing;
+    }
     if (existing != null) {
       // A replacement closes the previous connection: an orphaned socket keeps a
       // daemon connection (and eventually its lease) alive with no owner.
       await _detachTransport(existing);
       if (attempt != null && attempt != _attempt) return null;
+      if (_generationChanged(device.id, generation)) return null;
     }
     if (!sameDevice) {
       // A projection — including an install — that answered another device is
@@ -570,21 +590,29 @@ class DictationCubit extends Cubit<DictationState> {
         device: device,
         sessionId: sessionId,
       );
-      if (attempt != null && attempt != _attempt) {
+      if ((attempt != null && attempt != _attempt) ||
+          _generationChanged(device.id, generation)) {
+        // The boundary moved while connecting: close the late transport and
+        // end calmly — no attach, no command, no error shown.
         await _closeLateTransport(transport);
         return null;
       }
       _transport = transport;
       _transportDeviceId = device.id;
+      _transportGeneration = generation;
       _transportEpoch++;
       _attachEvents(transport);
       return transport;
     } on DictationTransportUnavailable catch (error) {
-      if (attempt != null && attempt != _attempt) return null;
+      if ((attempt != null && attempt != _attempt) || _generationChanged(device.id, generation)) {
+        return null;
+      }
       if (!silent) emit(state.copyWith(errorCode: error.reason));
       return null;
     } on Object catch (error) {
-      if (attempt != null && attempt != _attempt) return null;
+      if ((attempt != null && attempt != _attempt) || _generationChanged(device.id, generation)) {
+        return null;
+      }
       _logger.warning('dictation connect failed: ${error.runtimeType}');
       if (!silent) emit(state.copyWith(errorCode: 'connect_failed'));
       return null;
@@ -640,15 +668,17 @@ class DictationCubit extends Cubit<DictationState> {
     _eventTransport = transport;
     _eventSubscription = transport.events.listen(
       (event) {
-        if (_eventShouldIgnore(epoch)) return;
+        // An event of a transport attached under an older generation writes
+        // nothing into the cache or state.
+        if (_eventShouldIgnore(epoch) || _transportGenerationStale) return;
         _handleEvent(event);
       },
       onError: (Object error) {
-        if (_eventShouldIgnore(epoch)) return;
+        if (_eventShouldIgnore(epoch) || _transportGenerationStale) return;
         _fail('transport_error');
       },
       onDone: () {
-        if (_eventShouldIgnore(epoch)) return;
+        if (_eventShouldIgnore(epoch) || _transportGenerationStale) return;
         _onTransportClosed();
       },
     );

@@ -20,6 +20,11 @@ class DictationModelCache extends ChangeNotifier {
   /// Before the first retention update every device is considered live.
   bool isLive(String deviceId) => _liveDeviceIds?.contains(deviceId) ?? true;
 
+  /// The live device ids from the last retention update, or null before the
+  /// first one. `DictationCubit` diffs successive values to raise its
+  /// per-device generations on removal and re-adding.
+  Set<String>? get liveDeviceIds => _liveDeviceIds;
+
   /// The last status answer read for [deviceId] in this run, or null when
   /// nothing was ever read for that device.
   DictationModelStatus? modelFor(String deviceId) => _models[deviceId];

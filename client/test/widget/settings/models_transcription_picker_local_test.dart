@@ -36,32 +36,48 @@ class _RecordingCubit extends DictationCubit {
     DeviceConfig device, {
     Duration timeout = const Duration(seconds: 4),
     bool silent = false,
+    bool Function()? stillCurrent,
   }) async {
     refreshes++;
   }
 
   @override
-  Future<void> prepareRuntime(DeviceConfig device) async {
+  Future<void> prepareRuntime(DeviceConfig device, {bool Function()? stillCurrent}) async {
     preparedFor.add(device.id);
   }
 
   @override
-  Future<void> installModel(String modelId, {required DeviceConfig device}) async {
+  Future<void> installModel(
+    String modelId, {
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) async {
     installedModels.add(modelId);
   }
 
   @override
-  Future<void> cancelInstallModel({required DeviceConfig device}) async {
+  Future<void> cancelInstallModel({
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) async {
     cancelledDownloads.add(device.id);
   }
 
   @override
-  Future<void> selectModel(String modelId, {required DeviceConfig device}) async {
+  Future<void> selectModel(
+    String modelId, {
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) async {
     selectedModels.add(modelId);
   }
 
   @override
-  Future<void> deleteModel(String modelId, {required DeviceConfig device}) async {
+  Future<void> deleteModel(
+    String modelId, {
+    required DeviceConfig device,
+    bool Function()? stillCurrent,
+  }) async {
     deletedModels.add(modelId);
   }
 }

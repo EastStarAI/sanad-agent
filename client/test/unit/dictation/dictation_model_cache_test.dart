@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transport.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_model_cache.dart';
 
@@ -167,16 +171,196 @@ void main() {
     expect(cache.modelFor('dev-a'), isNull);
 
     cache.retainDevices({'dev-a', 'dev-b'});
+    // Re-adding raises the generation: the old transport's late reply is
+    // still fenced, even though the device is live again.
     transport.emit(
       dictationStatusEvent(selected: 'again', ready: true, models: [model('again')]),
     );
     await pumpEventQueue();
-    expect(cache.modelFor('dev-a')!.models.single.id, 'again');
+    expect(cache.modelFor('dev-a'), isNull);
+
+    // A fresh read under the new generation re-validates the transport.
+    final fresh = cubit.refreshStatus(deviceA);
+    await pumpEventQueue();
+    transport.emit(
+      dictationStatusEvent(selected: 'fresh', ready: true, models: [model('fresh')]),
+    );
+    await pumpEventQueue();
+    await fresh;
+    expect(cache.modelFor('dev-a')!.models.single.id, 'fresh');
 
     final session = cache.pickerSession;
     cache.retainDevices({'dev-a'}, reset: true);
     expect(cache.pickerSession, session + 1);
     expect(cache.modelFor('dev-a'), isNull);
+    transport.emit(
+      dictationStatusEvent(selected: 'old-account', ready: true, models: [model('old-account')]),
+    );
+    await pumpEventQueue();
+    expect(cache.modelFor('dev-a'), isNull);
+  });
+
+  test('a retained device across sign-out drops late replies and joined reads of the older generation', () async {
+    // The reviewer's probe (r2-late-reset-repro): a local device survives
+    // logout in the live set, yet a late status on the old transport must
+    // not refill the cache cleared by the reset.
+    final resolver = FakeDictationResolver();
+    final cache = DictationModelCache();
+    addTearDown(cache.dispose);
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      sessionIdFactory: () => 's1',
+      modelCache: cache,
+    );
+    addTearDown(cubit.close);
+
+    final status = cubit.refreshStatus(deviceA);
+    await pumpEventQueue();
+    final transport = resolver.latest('dev-a');
+    transport.emit(
+      dictationStatusEvent(selected: 'a1', ready: true, models: [model('a1')]),
+    );
+    await pumpEventQueue();
+    await status;
+    expect(cache.modelFor('dev-a')!.models.single.id, 'a1');
+
+    // A joined read is in flight when the account resets around the
+    // retained local device.
+    final joined1 = cubit.refreshStatus(deviceA);
+    final joined2 = cubit.refreshStatus(deviceA);
+    expect(identical(joined1, joined2), isTrue);
+    await pumpEventQueue();
+    cache.retainDevices({'dev-a'}, reset: true);
+    await Future.wait([joined1, joined2]);
+    expect(cache.modelFor('dev-a'), isNull);
+    expect(cubit.state.model.models, isEmpty);
+
+    transport.emit(
+      dictationStatusEvent(selected: 'old-account', ready: true, models: [model('old-account')]),
+    );
+    await pumpEventQueue();
+    expect(cache.modelFor('dev-a'), isNull, reason: 'the probe: old-account must not refill');
+    expect(cubit.state.model.models, isEmpty);
+
+    // A fresh read under the new generation works again.
+    final fresh = cubit.refreshStatus(deviceA);
+    await pumpEventQueue();
+    transport.emit(
+      dictationStatusEvent(selected: 'fresh', ready: true, models: [model('fresh')]),
+    );
+    await pumpEventQueue();
+    await fresh;
+    expect(cache.modelFor('dev-a')!.models.single.id, 'fresh');
+  });
+
+  test('a slow connection resolving after the window closed by a device change sends nothing', () async {
+    final resolver = _GatedResolver();
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      sessionIdFactory: () => 's1',
+    );
+    addTearDown(cubit.close);
+
+    var windowCurrent = true;
+    final selecting = cubit.selectModel(
+      'a1',
+      device: deviceA,
+      stillCurrent: () => windowCurrent,
+    );
+    await pumpEventQueue();
+    windowCurrent = false; // the device change closed the window
+    resolver.complete('dev-a');
+    await selecting;
+    await pumpEventQueue();
+    expect(resolver.transports['dev-a']!.commands, isEmpty);
+    expect(cubit.state.errorCode, isNull);
+  });
+
+  test('a slow connection resolving after removal sends nothing and closes calmly', () async {
+    final resolver = _GatedResolver();
+    final cache = DictationModelCache();
+    addTearDown(cache.dispose);
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      sessionIdFactory: () => 's1',
+      modelCache: cache,
+    );
+    addTearDown(cubit.close);
+
+    final selecting = cubit.selectModel('a1', device: deviceA);
+    await pumpEventQueue();
+    cache.retainDevices({'dev-b'}); // A leaves the inventory mid-connect
+    resolver.complete('dev-a');
+    await selecting;
+    await pumpEventQueue();
+    final transport = resolver.transports['dev-a']!;
+    expect(transport.commands, isEmpty);
+    expect(transport.closed, isTrue);
+    expect(cubit.state.errorCode, isNull);
+  });
+
+  test('a plain reconnect of the same device keeps download progress', () async {
+    final resolver = FakeDictationResolver();
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      sessionIdFactory: () => 's1',
+      // Park the post-disconnect recovery: this test drives the reconnect
+      // itself instead of waiting out its bounded retries.
+      delay: (_) => Completer<void>().future,
+    );
+    addTearDown(cubit.close);
+
+    final status = cubit.refreshStatus(deviceA);
+    await pumpEventQueue();
+    final first = resolver.latest('dev-a');
+    first.emit(
+      dictationStatusEvent(
+        selected: 'a1',
+        ready: true,
+        models: [model('a1')],
+        install: {
+          'model_id': 'a1',
+          'received_bytes': 25,
+          'total_bytes': 100,
+          'bytes_per_second': 5,
+        },
+      ),
+    );
+    await pumpEventQueue();
+    await status;
+    expect(cubit.state.model.downloadProgress, closeTo(0.25, 1e-9));
+
+    // The socket drops and a plain reconnect (same device, same account)
+    // resolves a new transport: the generation does not rise, so the
+    // daemon's continuing download reports progress again.
+    await first.close();
+    await pumpEventQueue();
+    final reread = cubit.refreshStatus(deviceA);
+    await pumpEventQueue();
+    final second = resolver.latest('dev-a');
+    expect(second, isNot(same(first)));
+    second.emit(
+      dictationStatusEvent(
+        selected: 'a1',
+        ready: true,
+        models: [model('a1')],
+        install: {
+          'model_id': 'a1',
+          'received_bytes': 50,
+          'total_bytes': 100,
+          'bytes_per_second': 5,
+        },
+      ),
+    );
+    await pumpEventQueue();
+    await reread;
+    expect(cubit.state.model.installingModelId, 'a1');
+    expect(cubit.state.model.downloadProgress, closeTo(0.5, 1e-9));
+    expect(cubit.cachedModelFor('dev-a')!.downloadProgress, closeTo(0.5, 1e-9));
   });
 
   test('download progress builds on the answering device cache', () async {
@@ -216,4 +400,25 @@ void main() {
     expect(cubit.state.model.downloadProgress, closeTo(0.25, 1e-9));
     expect(cubit.cachedModelFor('dev-a')!.installingModelId, 'a1');
   });
+}
+
+/// A resolver whose connection lands only when the test completes it, so a
+/// boundary can move while `_ensureTransport` is still awaiting it.
+class _GatedResolver implements DictationResolver {
+  final Map<String, Completer<DictationTransport>> _gates = {};
+  final Map<String, FakeDictationTransport> transports = {};
+
+  @override
+  Future<DictationTransport> resolve({
+    required DeviceConfig device,
+    required String sessionId,
+  }) {
+    final transport = FakeDictationTransport(device.id);
+    transports[device.id] = transport;
+    final gate = Completer<DictationTransport>();
+    _gates[device.id] = gate;
+    return gate.future;
+  }
+
+  void complete(String deviceId) => _gates[deviceId]!.complete(transports[deviceId]!);
 }

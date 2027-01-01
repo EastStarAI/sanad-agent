@@ -42,6 +42,7 @@ class _RecordingCubit extends DictationCubit {
     DeviceConfig device, {
     Duration timeout = const Duration(seconds: 4),
     bool silent = false,
+    bool Function()? stillCurrent,
   }) async {
     refreshes++;
   }

@@ -563,7 +563,14 @@ answer per device in this app run, and the cloud half renders
 `ProviderPageClient.cachedSnapshotFor` for the opened device on its first
 frame, including when opened from the Models and Providers page. `DictationCubit`
 joins overlapping status reads for one device (`_statusRefreshes`) and drops late
-answers for departed devices. `ProviderPageClient` joins overlapping page reads
+answers for departed devices. Each device also carries a generation in
+`DictationCubit`, raised by that same retention call on account reset,
+removal, and re-adding: events of a transport attached under an older
+generation write nothing, joined reads of the older generation are dropped,
+and every command re-checks the generation (and a picker window's ownership)
+after its transport await and again right before sending — changed means
+send nothing, calmly, with no error. A plain reconnect of the same device
+and account does not raise it, so a running recording or download goes on. `ProviderPageClient` joins overlapping page reads
 and fences late answers by session/epoch. The new answer replaces rows in place;
 a failed quiet read leaves the cached list. A loading spinner or empty catalog
 sentence appears only when the device has never been read; an answered empty
