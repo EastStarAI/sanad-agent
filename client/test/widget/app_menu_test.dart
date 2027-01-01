@@ -709,15 +709,46 @@ void main() {
       return tester.getRect(_panel());
     }
 
-    testWidgets('the permission alignment follows the button leading edge inside the anchor', (tester) async {
-      final rtlPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStartInAnchor, rtl: true);
+    testWidgets('the permission alignment follows the button leading edge beside a panel', (tester) async {
+      // RTL with a 140-wide sidebar on the right: the anchor starts 140
+      // inside the screen, so the menu follows the button's leading edge.
+      final rtlPanel = await pumpAligned(
+        tester,
+        align: AppMenuAlign.buttonStartInAnchor,
+        rtl: true,
+        buttonLeft: 200,
+        anchorRightInset: 140,
+      );
       expect(rtlPanel.right, closeTo(tester.getRect(find.byKey(_buttonKey)).right, 0.01));
       expect(rtlPanel.bottom, closeTo(800 - 120 - 8, 0.01), reason: 'the menu stays 8 above the anchor');
       await tester.tapAt(const Offset(2, 2));
       await tester.pumpAndSettle();
 
-      final ltrPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStartInAnchor, rtl: false);
+      final ltrPanel = await pumpAligned(
+        tester,
+        align: AppMenuAlign.buttonStartInAnchor,
+        rtl: false,
+        buttonLeft: 200,
+        anchorLeft: 140,
+      );
       expect(ltrPanel.left, closeTo(tester.getRect(find.byKey(_buttonKey)).left, 0.01));
+      expect(ltrPanel.bottom, closeTo(800 - 120 - 8, 0.01));
+    });
+
+    testWidgets('the permission alignment keeps the approved screen-start picture on a full-width anchor', (
+      tester,
+    ) async {
+      // Phone/narrow window: the anchor fills the screen, so the menu stays
+      // 16 from the screen start edge exactly as before, not button-aligned
+      // (the button sits behind the row's leading controls).
+      final rtlPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStartInAnchor, rtl: true);
+      expect(rtlPanel.right, closeTo(440 - 16, 0.01));
+      expect(rtlPanel.bottom, closeTo(800 - 120 - 8, 0.01), reason: 'the menu stays 8 above the anchor');
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+
+      final ltrPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStartInAnchor, rtl: false);
+      expect(ltrPanel.left, closeTo(16, 0.01));
       expect(ltrPanel.bottom, closeTo(800 - 120 - 8, 0.01));
     });
 
