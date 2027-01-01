@@ -169,6 +169,7 @@ try {
 } finally {
   Pop-Location
 }
+if (-not (Select-String -LiteralPath $phonemize -SimpleMatch -Quiet 'name = "espeak-ng.exe" if os.name == "nt"')) { throw 'windows_frontend.patch did not apply' }
 
 # 4. espeak-ng fork source, built for the Windows toolchain. The compat
 # shims use __has_include_next, which this MSVC may not define
@@ -182,6 +183,10 @@ try {
   Invoke-Exe 'git' @('apply', (Join-Path $Here 'windows_espeak_has_include_next.patch'))
 } finally {
   Pop-Location
+}
+foreach ($header in @('endian.h', 'getopt.h', 'unistd.h')) {
+  $path = Join-Path $Esrc "src\include\compat\$header"
+  if (-not (Select-String -LiteralPath $path -SimpleMatch -Quiet '#define __has_include_next(x) 0')) { throw "windows_espeak_has_include_next.patch did not apply to $header" }
 }
 $Ebuild = Join-Path $Work 'espeak-build'
 Invoke-Exe 'cmake' @('-S', $Esrc, '-B', $Ebuild, '-G', $Generator, '-A', 'x64',

@@ -8,8 +8,6 @@ branch, getopt.h keeps the declarations src/compat/getopt.c implements, and
 unistd.h stays an empty shim. A compiler that has the directive is
 unaffected.
 
-diff --git a/src/include/compat/endian.h b/src/include/compat/endian.h
-index c0e988e..4af62c6 100644
 --- a/src/include/compat/endian.h
 +++ b/src/include/compat/endian.h
 @@ -20,6 +20,10 @@
@@ -23,8 +21,6 @@ index c0e988e..4af62c6 100644
  #if __has_include_next(<endian.h>)
  #	pragma GCC system_header // Silence "warning: #include_next is a GCC extension"
  #	include_next <endian.h>
-diff --git a/src/include/compat/getopt.h b/src/include/compat/getopt.h
-index be34d7a..5855be8 100644
 --- a/src/include/compat/getopt.h
 +++ b/src/include/compat/getopt.h
 @@ -21,6 +21,10 @@
@@ -38,8 +34,6 @@ index be34d7a..5855be8 100644
  #if __has_include_next(<getopt.h>)
  #pragma GCC system_header // Silence "warning: #include_next is a GCC extension"
  #include_next <getopt.h>
-diff --git a/src/include/compat/unistd.h b/src/include/compat/unistd.h
-index bd73997..6e15037 100644
 --- a/src/include/compat/unistd.h
 +++ b/src/include/compat/unistd.h
 @@ -19,6 +19,10 @@
