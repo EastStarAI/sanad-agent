@@ -1083,8 +1083,10 @@ void main() {
       await frames.cancel();
       await socket.close();
       await localRemoval;
-      // A disconnected instance keeps no display facts in memory.
-      expect(clientProfiles.profileFor(instanceId), isNull);
+      // A disconnected instance is no longer attached, but its display facts
+      // stay known so that a later notification step can still name it.
+      expect(deliveryPresence.isInstanceAttached(instanceId), isFalse);
+      expect(clientProfiles.localeFor(instanceId).code, 'ar');
     },
   );
 
