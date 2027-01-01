@@ -35,6 +35,7 @@ class PickerWindow extends StatefulWidget {
     this.onSearchChanged,
     this.searchController,
     this.searchFieldKey,
+    this.isUpdating = false,
   });
 
   /// Title slot (leading side of the header row).
@@ -65,6 +66,13 @@ class PickerWindow extends StatefulWidget {
   /// Optional external search controller; one is owned when omitted.
   final TextEditingController? searchController;
   final Key? searchFieldKey;
+
+  /// Shows the 2px progress line in its constant-height slot under the
+  /// search field while the list updates; the list stays visible and
+  /// nothing moves when it comes and goes. With it set, the refresh
+  /// button stays in place (disabled, no spinner): only the line shows
+  /// that work runs.
+  final bool isUpdating;
 
   @override
   State<PickerWindow> createState() => _PickerWindowState();
@@ -151,14 +159,16 @@ class _PickerWindowState extends State<PickerWindow> {
                 IconButton(
                   key: const Key('picker_window_refresh_btn'),
                   tooltip: widget.refreshTooltip,
-                  icon: widget.isRefreshing
+                  // While isUpdating the line below is the only progress
+                  // sign: the button keeps its glyph and place, disabled.
+                  icon: widget.isRefreshing && !widget.isUpdating
                       ? const SizedBox(
                           width: 18,
                           height: 18,
                           child: AppProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.refresh, size: 18),
-                  onPressed: widget.isRefreshing ? null : widget.onRefresh,
+                  onPressed: widget.isRefreshing || widget.isUpdating ? null : widget.onRefresh,
                   visualDensity: VisualDensity.compact,
                 ),
               if (widget.onSettings != null)
@@ -192,6 +202,17 @@ class _PickerWindowState extends State<PickerWindow> {
               onClear: _clearSearch,
             ),
           ),
+        // Constant-height slot (as under the model picker's search
+        // field): the line comes and goes without moving the list.
+        SizedBox(
+          height: 2,
+          child: widget.isUpdating
+              ? Padding(
+                  padding: EdgeInsets.symmetric(horizontal: horizontal),
+                  child: const LinearProgressIndicator(minHeight: 2),
+                )
+              : null,
+        ),
         Flexible(
           child: CustomScrollView(
             slivers: widget.slivers.isEmpty ? const [SliverToBoxAdapter(child: SizedBox.shrink())] : widget.slivers,
