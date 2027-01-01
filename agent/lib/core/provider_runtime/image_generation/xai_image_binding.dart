@@ -29,14 +29,8 @@ String xaiImageAspectRatio(ImageGenerationSize size) => switch (size) {
 };
 
 /// True when [baseUrl] is one of the official xAI connection addresses.
-bool isXaiImageAddress(String baseUrl) {
-  var normalized = baseUrl.trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.substring(0, normalized.length - 1);
-  }
-  final lower = normalized.toLowerCase();
-  return lower == xaiImageBaseUrl || lower == xaiImageLegacyBaseUrl;
-}
+bool isXaiImageAddress(String baseUrl) =>
+    isFixedImageAddress(baseUrl, xaiImageBaseUrl, xaiImageLegacyBaseUrl);
 
 /// One-attempt xAI image binding backed by an xAI API-key connection.
 ///
@@ -126,52 +120,10 @@ class XaiImageBinding extends HttpImageGenerationBinding
   /// The synchronous REST schema documents no refusal or moderation field, so
   /// an answer without inline data is never labelled a refusal.
   @override
-  ImageReplyReading readReply(Map<String, dynamic> payload) {
-    final data = payload['data'];
-    final first = data is List && data.isNotEmpty ? data.first : null;
-    final raw = first is Map ? first['b64_json'] : null;
-    if (raw is String && raw.trim().isNotEmpty) return ImageReplyPicture(raw);
-    final url = first is Map ? first['url'] : null;
-    if (url is String && url.trim().isNotEmpty) {
-      return returnedNoPicture('xAI returned no picture, only an address.');
-    }
-    return returnedNoPicture('xAI returned no picture.');
-  }
+  ImageReplyReading readReply(Map<String, dynamic> payload) =>
+      readInlineImageReply(payload, provider: 'xAI');
 
   @override
-  ImageGenerationFailure failureForStatus(int statusCode) {
-    if (statusCode == 401) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.unauthorized,
-        message: 'xAI did not accept the API key for image generation.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 402) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.paymentRequired,
-        message: 'xAI image generation requires paid credit on this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 403) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.forbidden,
-        message: 'xAI refused image generation for this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 429) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.rateLimited,
-        message: 'xAI rate limited the image request.',
-        statusCode: statusCode,
-      );
-    }
-    return ImageGenerationFailure(
-      kind: ImageGenerationFailureKind.upstreamError,
-      message: 'xAI image generation failed with HTTP $statusCode.',
-      statusCode: statusCode,
-    );
-  }
+  ImageGenerationFailure failureForStatus(int statusCode) =>
+      apiKeyImageFailureForStatus(statusCode, 'xAI');
 }
