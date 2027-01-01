@@ -229,6 +229,21 @@ void main() {
       );
     });
 
+    test('counts viewed pictures but never shown or generated ones', () {
+      final summary = projectConversationTimeline([
+        _tool('view-1', 'view_image'),
+        _tool('view-2', 'view_image'),
+        _tool('show-1', 'show_image'),
+        _tool('gen-1', 'generate_image'),
+        _tool('terminal', 'shell_execute'),
+      ]).single.toolSummary!;
+
+      expect(
+        summary.headerMetrics.map((metric) => '${metric.value}${metric.suffix}'),
+        ['2 view images', '1 terminal run'],
+      );
+    });
+
     test('aggregates MCP tools by server instead of individual operation', () {
       final summary = projectConversationTimeline([
         _tool('github-search', 'mcp__github__search_repositories'),
@@ -822,6 +837,78 @@ void main() {
       expect(items.single.events.map((event) => event.id), ['gen-1', 'gen-2']);
     });
   });
+
+  group('show_image stands outside the tool group', () {
+    test('two shown pictures form one outside row and never count in the title', () {
+      final items = projectConversationTimeline([
+        _tool('read', 'file_read'),
+        _showImage('show-1'),
+        _showImage('show-2'),
+        _tool('shell', 'shell_execute'),
+      ]);
+      expect(items, hasLength(2));
+      expect(items[0].isToolGroup, isTrue);
+      expect(items[0].events.map((event) => event.id), ['read', 'shell']);
+      expect(items[0].toolSummary!.toolCounts.keys, isNot(contains('show image')));
+      expect(items[1].isGeneratedPictures, isTrue);
+      expect(items[1].events.map((event) => event.id), ['show-1', 'show-2']);
+    });
+
+    test('a failed shown picture stays inside the group', () {
+      final items = projectConversationTimeline([
+        _tool('read', 'file_read'),
+        _showImage('show-1', status: EventStatus.error, error: 'not found'),
+        _tool('shell', 'shell_execute'),
+      ]);
+      expect(items, hasLength(1));
+      expect(items.single.isToolGroup, isTrue);
+      expect(items.single.events.map((event) => event.id), ['read', 'show-1', 'shell']);
+      expect(items.single.toolSummary!.toolCounts.keys, isNot(contains('show image')));
+    });
+
+    test('a running shown picture needs execution evidence to stand outside', () {
+      final waiting = _showImage('show-1', status: EventStatus.running, executionStarted: false);
+      final started = _showImage('show-1', status: EventStatus.running, executionStarted: true);
+      expect(
+        projectConversationTimeline([_tool('read', 'file_read'), waiting]).single.isToolGroup,
+        isTrue,
+      );
+      final executing = projectConversationTimeline([_tool('read', 'file_read'), started]);
+      expect(executing, hasLength(2));
+      expect(executing[1].isGeneratedPictures, isTrue);
+    });
+  });
+}
+
+CanonicalEvent _showImage(
+  String id, {
+  EventStatus status = EventStatus.done,
+  String? error,
+  bool executionStarted = true,
+}) {
+  return CanonicalEvent(
+    id: id,
+    kind: EventKind.toolCall,
+    status: status,
+    text: error ?? '',
+    tool: {
+      'name': 'show_image',
+      'input': const {'path': '/workspace/shot.png'},
+      if (status == EventStatus.done) 'output': 'The picture is shown to the user.',
+      if (status == EventStatus.done)
+        'media': {
+          'media_id': 'b' * 64,
+          'name': 'view-image.png',
+          'mime_type': 'image/png',
+          'width': 800,
+          'height': 600,
+          'availability': 'available',
+        },
+      if (error != null) 'isError': true,
+      if (status == EventStatus.running && executionStarted) 'execution_started': true,
+    },
+    timestamp: DateTime.utc(2026, 12, 31),
+  );
 }
 
 CanonicalEvent _generateImage(

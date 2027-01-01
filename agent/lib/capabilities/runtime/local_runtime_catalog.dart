@@ -238,6 +238,21 @@ class LocalRuntimeCatalog {
             workspacePath: workspacePath!,
           ),
     );
+    BaseTool showImageTool() => buildShowImageTool(
+      pathResolver: _pathResolver,
+      workspacePath: workspacePath,
+      admittedAttachmentPaths: admittedAttachmentPaths,
+      authorizeExternal: (canonicalPath, originalArguments, toolContext) =>
+          authorizeExternalWorkspacePath(
+            pathResolver: _pathResolver,
+            permissionManager: _permissionManager,
+            toolName: 'show_image',
+            arguments: {...originalArguments, 'path': canonicalPath},
+            context: toolContext,
+            request: request,
+            workspacePath: workspacePath!,
+          ),
+    );
     // No project folder: the read/search tools exist for this conversation's
     // own files only, so the guidance sentence sent with every disclosed file
     // is true. Writing tools stay absent.
@@ -252,6 +267,7 @@ class LocalRuntimeCatalog {
         admittedAttachmentPaths: admittedAttachmentPaths,
       ),
       viewImageTool(),
+      showImageTool(),
     ];
 
     if (hasWorkspace) {
@@ -279,6 +295,7 @@ class LocalRuntimeCatalog {
       );
       if (discovery != null) tools.add(discovery);
       tools.add(viewImageTool());
+      tools.add(showImageTool());
     } else if (admittedAttachmentPaths.isNotEmpty) {
       tools.addAll(ownFileTools());
     }

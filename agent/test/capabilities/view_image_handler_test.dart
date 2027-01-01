@@ -65,9 +65,10 @@ void main() {
 
     tearDown(() => root.delete(recursive: true));
 
-    ViewImageHandler handler({_FakeImageWorker? worker}) => ViewImageHandler(
+    ViewImageHandler handler({_FakeImageWorker? worker, bool show = false}) => ViewImageHandler(
       const WorkspacePathResolver(),
       imageWorker: worker ?? _FakeImageWorker(),
+      showToUser: show,
       readBytes: (path) async {
         reads++;
         readPaths.add(path);
@@ -487,6 +488,107 @@ void main() {
         expect(reads, 0);
       },
     );
+
+    group('show_image', () {
+      Future<ToolExecutionResult> show(
+        Map<String, dynamic> arguments, {
+        bool useWorkspace = true,
+        List<String> admitted = const [],
+        ToolContext? context,
+        bool deny = false,
+        _FakeImageWorker? worker,
+      }) => handler(show: true, worker: worker).executeResult(
+        arguments,
+        workspacePath: useWorkspace ? workspace.path : null,
+        admittedAttachmentPaths: admitted,
+        authorizeExternal: (path, arguments, context) async {
+          if (deny) throw Exception('denied');
+        },
+        context: context,
+      );
+
+      test('needs no vision and returns the shown note plus the block', () async {
+        for (final support in [
+          RouteImageSupport.unsupported,
+          RouteImageSupport.unknown,
+        ]) {
+          final progress = <Map<String, dynamic>>[];
+          final result = await show(
+            {'path': 'inside.bin'},
+            context: ToolContext(
+              sessionId: 'test-session',
+              imageSupport: support,
+              onExecutionProgress: progress.add,
+            ),
+          );
+          expect(result.isError, isFalse, reason: support.name);
+          expect(result.displayText, 'The picture is shown to the user.');
+          expect(result.blocks, [
+            isA<ToolTextBlock>(),
+            isA<ToolImageBlock>().having((block) => block.clientOnly, 'client only', true),
+          ]);
+          expect(progress, [
+            {'tool_name': 'show_image', 'execution_started': true},
+          ]);
+        }
+        final noContext = await show({'path': 'inside.bin'});
+        expect(noContext.isError, isFalse);
+      });
+
+      test('refuses symlink escape when denied, no workspace, non-image, too big', () async {
+        final link = Link('${workspace.path}/linked-image')..createSync(externalImage.path);
+        final denied = await show({'path': link.path}, deny: true);
+        expect(denied.errorCode, ToolResultErrorCode.permissionDenied);
+
+        final noWorkspace = await show(
+          {'path': externalImage.path},
+          useWorkspace: false,
+          admitted: [storeImage.path],
+        );
+        expect(noWorkspace.errorCode, ToolResultErrorCode.permissionDenied);
+
+        final notImage = await show(
+          {'path': internalImage.path},
+          worker: _FakeImageWorker(
+            failure: const ImagePolicyFailure(
+              code: ToolResultErrorCode.unsupportedFormat,
+              message: 'Unsupported image.',
+            ),
+          ),
+        );
+        expect(notImage.errorCode, ToolResultErrorCode.unsupportedFormat);
+
+        final big = File('${workspace.path}/big.bin')
+          ..writeAsBytesSync(List.filled(20 * 1024 * 1024 + 1, 0));
+        reads = 0;
+        final tooBig = await show({'path': big.path});
+        expect(tooBig.errorCode, ToolResultErrorCode.tooLarge);
+        expect(reads, 0);
+      });
+
+      test('shows exactly a stored picture of this conversation by file link', () async {
+        final mediaId = 'a' * 64;
+        final stored = File('${root.path}/tool-media/session-1/$mediaId.png')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(internalImage.readAsBytesSync());
+        final shown = await show(
+          {'path': Uri.file(stored.path).toString()},
+          useWorkspace: false,
+          admitted: [stored.path],
+        );
+        expect(shown.isError, isFalse);
+        expect(shown.displayText, 'The picture is shown to the user.');
+
+        final sibling = File('${root.path}/tool-media/session-1/${'b' * 64}.png')
+          ..writeAsBytesSync(internalImage.readAsBytesSync());
+        final refused = await show(
+          {'path': Uri.file(sibling.path).toString()},
+          useWorkspace: false,
+          admitted: [stored.path],
+        );
+        expect(refused.errorCode, ToolResultErrorCode.permissionDenied);
+      });
+    });
 
     test('missing context defaults to unknown capability', () async {
       final result = await handler().executeResult(

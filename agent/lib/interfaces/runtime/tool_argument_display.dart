@@ -17,7 +17,7 @@ abstract final class ToolArgumentDisplay {
     String toolName,
     Map<String, dynamic> arguments,
   ) {
-    if (toolName != 'view_image') return arguments;
+    if (toolName != 'view_image' && toolName != 'show_image') return arguments;
     return {
       'path': '[local image path redacted]',
       if (arguments['detail'] != null) 'detail': arguments['detail'],
@@ -38,7 +38,8 @@ abstract final class ToolArgumentDisplay {
         for (final field in fields is List ? fields : const <Object>[])
           if (field is Map && field['name'] != null)
             field['name'].toString()
-          else if (field is String && field.trim().isNotEmpty) field.trim(),
+          else if (field is String && field.trim().isNotEmpty)
+            field.trim(),
       ],
     };
   }

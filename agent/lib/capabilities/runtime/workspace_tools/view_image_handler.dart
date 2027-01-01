@@ -27,12 +27,22 @@ class ViewImageHandler {
     this._pathResolver, {
     ImageWorker? imageWorker,
     ImageByteReader? readBytes,
-  }) : _preparation = ImagePreparation(worker: imageWorker ?? ImageWorker()),
+    bool showToUser = false,
+  }) : _showToUser = showToUser,
+       _preparation = ImagePreparation(worker: imageWorker ?? ImageWorker()),
        _readBytes = readBytes ?? _readFileBytes;
 
   final WorkspacePathResolver _pathResolver;
   final ImagePreparation _preparation;
   final ImageByteReader _readBytes;
+
+  /// True for `show_image`: same resolution/permission/preparation as
+  /// `view_image`, but no model vision is required and the text block is the
+  /// short shown-to-user note (the image block stays for the Client/history
+  /// projection lists and is stripped from the model request downstream).
+  final bool _showToUser;
+
+  String get _toolName => _showToUser ? 'show_image' : 'view_image';
 
   Future<ToolExecutionResult> executeResult(
     Map<String, dynamic> arguments, {
@@ -45,17 +55,19 @@ class ViewImageHandler {
     if (inputPath is! String || inputPath.trim().isEmpty) {
       return _failure(
         ToolResultErrorCode.invalidInput,
-        'view_image requires one local file path.',
+        '$_toolName requires one local file path.',
       );
     }
     final trimmedPath = plainToolPath(inputPath);
     if (trimmedPath == null || trimmedPath.isEmpty) {
       return _failure(
         ToolResultErrorCode.invalidInput,
-        'view_image accepts local file paths only.',
+        '$_toolName accepts local file paths only.',
       );
     }
-    final detail = _parseDetail(arguments['detail']);
+    final detail = _showToUser
+        ? ToolImageDetail.auto
+        : _parseDetail(arguments['detail']);
     if (detail == null) {
       return _failure(
         ToolResultErrorCode.invalidInput,
@@ -64,13 +76,14 @@ class ViewImageHandler {
     }
 
     final imageSupport = context?.imageSupport ?? RouteImageSupport.unknown;
-    if (imageSupport == RouteImageSupport.unsupported) {
+    if (_showToUser) {
+      // Showing a picture needs no vision: never fail closed on the route.
+    } else if (imageSupport == RouteImageSupport.unsupported) {
       return _failure(
         ToolResultErrorCode.executionFailed,
         'Image inspection is not supported because the active model route does not support image input.',
       );
-    }
-    if (imageSupport == RouteImageSupport.unknown) {
+    } else if (imageSupport == RouteImageSupport.unknown) {
       return _failure(
         ToolResultErrorCode.executionFailed,
         'Image inspection is unavailable because image input capability is unknown for the active model route. Specify supports_image_input in config.yaml under model_capabilities.',
@@ -103,7 +116,7 @@ class ViewImageHandler {
     } on FormatException {
       return _failure(
         ToolResultErrorCode.invalidInput,
-        'view_image requires one local file path.',
+        '$_toolName requires one local file path.',
       );
     }
 
@@ -140,7 +153,7 @@ class ViewImageHandler {
       if (type != FileSystemEntityType.file) {
         return _failure(
           ToolResultErrorCode.invalidInput,
-          'view_image accepts one file, not a directory.',
+          '$_toolName accepts one file, not a directory.',
         );
       }
       final stat = await File(resolution.resolvedPath).stat();
@@ -149,6 +162,14 @@ class ViewImageHandler {
           ToolResultErrorCode.tooLarge,
           'Image exceeds the 20 MiB input limit.',
         );
+      }
+      // Positive evidence the call really began (its permission gate above
+      // passed or was not needed), so the Client may draw the plain frame.
+      if (_showToUser) {
+        context?.onExecutionProgress?.call({
+          'tool_name': _toolName,
+          'execution_started': true,
+        });
       }
       final bytes = await _readBytes(resolution.resolvedPath);
       final processed = await prepareToolImageBytes(
@@ -164,10 +185,12 @@ class ViewImageHandler {
       return ToolExecutionResult(
         blocks: [
           ToolTextBlock(
-            text:
-                'Image loaded (${prepared.width}×${prepared.height}, ${prepared.mimeType}, ${detail.name}).',
+            text: _showToUser
+                ? 'The picture is shown to the user.'
+                : 'Image loaded (${prepared.width}×${prepared.height}, ${prepared.mimeType}, ${detail.name}).',
           ),
           ToolImageBlock(
+            clientOnly: _showToUser,
             dataBase64: prepared.base64,
             mimeType: prepared.mimeType,
             width: prepared.width!,

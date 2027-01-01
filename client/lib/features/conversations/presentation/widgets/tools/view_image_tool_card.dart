@@ -90,6 +90,9 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
 
   Widget _buildError(BuildContext context) {
     final errorColor = Theme.of(context).colorScheme.error;
+    final l10n = AppLocalizations.of(context)!;
+    final shown = widget.event.toolName == 'show_image';
+    final title = shown ? l10n.imageShowFailed : l10n.imageInspectionFailed;
     final message = _safeErrorMessage(widget.event);
 
     return Container(
@@ -110,7 +113,7 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  AppLocalizations.of(context)!.imageInspectionFailed,
+                  title,
                   style: AppTypography.text(context,
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -121,15 +124,16 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            key: const Key('view_image_error_message'),
-            style: AppTypography.mono(
-              fontSize: 11,
-              color: errorColor,
+          if (message.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              message,
+              key: const Key('view_image_error_message'),
+              style: shown
+                  ? AppTypography.text(context, fontSize: 11, color: errorColor)
+                  : AppTypography.mono(fontSize: 11, color: errorColor),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -206,7 +210,7 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
         return trimmed;
       }
     }
-    return 'Image inspection failed.';
+    return '';
   }
 
   static bool _looksLikePayload(String text) {

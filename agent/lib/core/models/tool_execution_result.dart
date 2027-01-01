@@ -71,6 +71,7 @@ final class ToolImageBlock extends ToolResultBlock {
     required this.width,
     required this.height,
     required this.detail,
+    this.clientOnly = false,
   }) {
     _validate();
   }
@@ -100,6 +101,7 @@ final class ToolImageBlock extends ToolResultBlock {
         width: width,
         height: height,
         detail: parsedDetail,
+        clientOnly: json['clientOnly'] == true,
       );
     } on ArgumentError catch (error) {
       throw FormatException('Invalid tool image block: ${error.message}');
@@ -117,6 +119,9 @@ final class ToolImageBlock extends ToolResultBlock {
   final int width;
   final int height;
   final ToolImageDetail detail;
+
+  /// A display-only payload; never eligible for provider input.
+  final bool clientOnly;
 
   void _validate() {
     if (!supportedMimeTypes.contains(mimeType)) {
@@ -153,6 +158,7 @@ final class ToolImageBlock extends ToolResultBlock {
     'width': width,
     'height': height,
     'detail': detail.name,
+    if (clientOnly) 'clientOnly': true,
   };
 }
 
