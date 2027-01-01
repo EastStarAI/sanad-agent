@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -13,6 +14,9 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
 import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
+import 'package:sanad_agent/infrastructure/tts/cloud_tts_engine.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_sample_cache.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_engine.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_state.dart';
@@ -77,6 +81,32 @@ class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
       providerId == _geminiId && invalidSignIn;
 }
 
+class _FakeStream implements CloudTtsStream {
+  final StreamController<List<int>> controller = StreamController<List<int>>();
+
+  @override
+  Stream<List<int>> get bytes => controller.stream;
+
+  @override
+  void abort() {}
+}
+
+class _FakeTransport implements CloudTtsTransport {
+  final List<CloudTtsCall> calls = <CloudTtsCall>[];
+  final List<_FakeStream> streams = <_FakeStream>[];
+
+  @override
+  CloudTtsStream open(CloudTtsCall call) {
+    calls.add(call);
+    final stream = _FakeStream();
+    streams.add(stream);
+    return stream;
+  }
+}
+
+List<int> _sse(Map<String, dynamic> event) =>
+    utf8.encode('data: ${jsonEncode(event)}\n\n');
+
 ProviderInstance _instance(String id, String templateId, String name) =>
     ProviderInstance(
       id: id,
@@ -138,6 +168,10 @@ void main() {
     emitEnvelope: (envelope) async => emit(envelope),
   );
 
+  late FakeTtsEngine localEngine;
+  late _FakeTransport transport;
+  late ReadAloudSampleCache sampleCache;
+
   void rebuild([_Directory? selected]) {
     handler = ReadAloudCommandHandler(
       sessions: ReadAloudSessionOwner(engine: FakeTtsEngine.new),
@@ -146,6 +180,9 @@ void main() {
       localInstalled: () => installed,
       instances: () => instances,
       providers: selected ?? directory,
+      localEngine: () => localEngine,
+      cloudTransport: transport,
+      sampleCache: sampleCache,
     );
   }
 
@@ -159,6 +196,9 @@ void main() {
       _instance('conn-openai', 'openai', 'OpenAI'),
     ];
     directory = _Directory();
+    localEngine = FakeTtsEngine();
+    transport = _FakeTransport();
+    sampleCache = ReadAloudSampleCache(sanadHome: home);
     emitted = [];
     cursor = 0;
     rebuild();
@@ -940,6 +980,140 @@ void main() {
       // No unhandled async error reached the zone: reaching here is the
       // assertion, and the departed channel recorded nothing.
       expect(tapOf('local-1'), isEmpty);
+    });
+  });
+
+  group('read_aloud.sample (task 1398)', () {
+    void sample(String requestId, Map<String, dynamic> fields) => send(
+      CanonicalEventTypes.readAloudSample,
+      {'request_id': requestId, ...fields},
+    );
+
+    Future<void> waited(bool Function() test) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (!test()) {
+        if (DateTime.now().isAfter(deadline)) fail('condition never held');
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    test(
+      'the local sample speaks the fixed sentence in the given voice',
+      () async {
+        sample('s1', {
+          'provider_id': kLocalReadAloudProviderId,
+          'model': kLocalReadAloudModelId,
+          'voice': 'female',
+          'language': 'en',
+          'reading_id': 'r',
+          'seq': 1,
+        });
+        await waited(() => localEngine.spoken.isNotEmpty);
+        final utterance = localEngine.spoken.single;
+        expect(
+          utterance.text,
+          'Hello, this is a short sample of the reading voice.',
+        );
+        expect(utterance.voice, TtsVoice.female);
+        utterance.sound.add(Uint8List.fromList([1, 2]));
+        await utterance.sound.close();
+        final audio = await next(event: 'read_aloud.audio', requestId: 's1');
+        expect(base64Decode(audio.payload['pcm'] as String), [1, 2]);
+        final done = await next(event: 'read_aloud.done', requestId: 's1');
+        expect(done.payload['cancelled'], isFalse);
+        expect(
+          source.readState().choice,
+          isNull,
+          reason: 'a sample never changes the stored choice',
+        );
+      },
+    );
+
+    test('a cloud sample is paid once and heard again for free', () async {
+      void press(String requestId, int seq) => sample(requestId, {
+        'provider_id': _geminiId,
+        'model': kGeminiFlashLiteTtsModel,
+        'voice': 'Puck',
+        'language': 'ar',
+        'reading_id': 'r',
+        'seq': seq,
+      });
+      press('s1', 1);
+      await waited(() => transport.streams.isNotEmpty);
+      final call = transport.calls.single;
+      expect(
+        utf8.decode(call.body),
+        contains('قصيرة من صوت القراءة'),
+        reason: 'the fixed arabic sentence is what was asked for',
+      );
+      transport.streams.single.controller
+        ..add(
+          _sse({
+            'event_type': 'step.delta',
+            'delta': {
+              'type': 'audio',
+              'mime_type': 'audio/l16',
+              'data': base64Encode([1, 2]),
+            },
+          }),
+        )
+        ..add(
+          _sse({
+            'event_type': 'interaction.completed',
+            'interaction': {'id': 'i1', 'status': 'completed'},
+          }),
+        );
+      await transport.streams.single.controller.close();
+      await next(event: 'read_aloud.done', requestId: 's1');
+
+      press('s2', 2);
+      final audio = await next(event: 'read_aloud.audio', requestId: 's2');
+      expect(base64Decode(audio.payload['pcm'] as String), [1, 2]);
+      await next(event: 'read_aloud.done', requestId: 's2');
+      expect(
+        transport.calls,
+        hasLength(1),
+        reason: 'the second hearing is free',
+      );
+    });
+
+    test('an unknown voice is refused before any request', () async {
+      sample('s1', {
+        'provider_id': _geminiId,
+        'model': kGeminiFlashLiteTtsModel,
+        'voice': 'Nobody',
+        'language': 'en',
+      });
+      final answer = await next(requestId: 's1');
+      expect(answer.event, 'error');
+      expect(answer.payload['code'], 'unknown_voice');
+      expect(transport.calls, isEmpty);
+    });
+
+    test('a provider without a key is refused before any request', () async {
+      directory.key = null;
+      sample('s1', {
+        'provider_id': _geminiId,
+        'model': kGeminiFlashLiteTtsModel,
+        'voice': 'Puck',
+        'language': 'en',
+      });
+      final answer = await next(requestId: 's1');
+      expect(answer.payload['code'], 'missing_key');
+      expect(transport.calls, isEmpty);
+    });
+
+    test('an unsupported language is refused before any request', () async {
+      sample('s1', {
+        'provider_id': kLocalReadAloudProviderId,
+        'model': kLocalReadAloudModelId,
+        'voice': 'male',
+        'language': 'fr',
+      });
+      final answer = await next(requestId: 's1');
+      expect(answer.payload['code'], 'unsupported_language');
+      expect(localEngine.spoken, isEmpty);
+      expect(transport.calls, isEmpty);
     });
   });
 }

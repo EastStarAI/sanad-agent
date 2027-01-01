@@ -41,6 +41,11 @@ abstract final class ReadAloudErrorCodes {
   static const String missingKey = 'missing_key';
   static const String limit = 'limit';
   static const String failed = 'failed';
+
+  /// A sample was asked while a reading of the same Client is still live:
+  /// one audible owner at a time, so the sample is refused, never queued
+  /// behind the reading's sound.
+  static const String readingActive = 'reading_active';
 }
 
 /// Sends one event to the Client that asked.
@@ -48,13 +53,26 @@ typedef ReadAloudEmit =
     Future<void> Function(String event, Map<String, dynamic> payload);
 
 class _Request {
-  _Request(this.client, this.requestId, this.text, this.voice, this.emit);
+  _Request(
+    this.client,
+    this.requestId,
+    this.text,
+    this.voice,
+    this.emit, {
+    this.engine,
+    this.sample = false,
+  });
 
   final Object client;
   final String requestId;
   final String text;
   final TtsVoice? voice;
   final ReadAloudEmit emit;
+
+  /// One request's own engine (a sample's given voice), or null for the
+  /// stored choice's engine. [sample] marks a voice sample, not a reading.
+  final TtsEngine? engine;
+  final bool sample;
 
   final BytesBuilder sound = BytesBuilder(copy: false);
   Timer? flush;
@@ -148,6 +166,8 @@ class ReadAloudSessionOwner {
     required String text,
     required TtsVoice? voice,
     required ReadAloudEmit emit,
+    TtsEngine? engine,
+    bool sample = false,
   }) {
     if (_live(client, requestId) != null) return;
     final ordered = _ordered(readingId, seq);
@@ -161,7 +181,25 @@ class ReadAloudSessionOwner {
       }
       order.acceptReading(readingId, seq);
     }
-    final request = _Request(client, requestId, text, voice, emit);
+    final request = _Request(
+      client,
+      requestId,
+      text,
+      voice,
+      emit,
+      engine: engine,
+      sample: sample,
+    );
+    if (sample &&
+        _queue.any(
+          (pending) =>
+              !pending.sample &&
+              !pending.ended.isCompleted &&
+              pending.client == client,
+        )) {
+      _fail(request, ReadAloudErrorCodes.readingActive);
+      return;
+    }
     if (voice == null ||
         text.length > kReadAloudMaxTextLength ||
         text.trim().isEmpty ||
@@ -250,7 +288,7 @@ class ReadAloudSessionOwner {
     // Request ids belong to the Clients and may repeat between them.
     final id = 'read-aloud-${_utterances++}';
     try {
-      final engine = _engine();
+      final engine = request.engine ?? _engine();
       final sound = engine
           .speak(request.text, id: id, voice: request.voice!)
           .listen(

@@ -7,6 +7,8 @@ import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_install_control.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
+import 'package:sanad_agent/infrastructure/tts/cloud_tts_engine.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_sample_cache.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_state.dart';
 import 'package:sanad_agent/infrastructure/tts/tts_engine.dart';
@@ -36,6 +38,9 @@ class ReadAloudCommandHandler {
     CloudTtsGet? getVoices,
     TtsVoiceStore? voiceStore,
     TtsVoicePackage? Function()? package,
+    TtsEngine Function()? localEngine,
+    CloudTtsTransport? cloudTransport,
+    ReadAloudSampleCache? sampleCache,
   }) : _sessions = sessions,
        _available = available,
        _source = source,
@@ -44,7 +49,10 @@ class ReadAloudCommandHandler {
        _providers = providers,
        _getVoices = getVoices,
        _voiceStore = voiceStore,
-       _package = package ?? currentTtsVoicePackage;
+       _package = package ?? currentTtsVoicePackage,
+       _localEngine = localEngine,
+       _cloudTransport = cloudTransport,
+       _sampleCache = sampleCache;
 
   static const Set<String> commands = <String>{
     CanonicalEventTypes.readAloudSpeak,
@@ -53,6 +61,7 @@ class ReadAloudCommandHandler {
     CanonicalEventTypes.readAloudOptions,
     CanonicalEventTypes.readAloudVoices,
     CanonicalEventTypes.readAloudSelect,
+    CanonicalEventTypes.readAloudSample,
     CanonicalEventTypes.readAloudPackage,
   };
 
@@ -67,6 +76,9 @@ class ReadAloudCommandHandler {
   final CloudTtsGet? _getVoices;
   final TtsVoiceStore? _voiceStore;
   final TtsVoicePackage? Function() _package;
+  final TtsEngine Function()? _localEngine;
+  final CloudTtsTransport? _cloudTransport;
+  final ReadAloudSampleCache? _sampleCache;
   final _logger = Logger('ReadAloudCommandHandler');
 
   /// The one daemon-scoped package install (dictation's shared control).
@@ -149,6 +161,10 @@ class ReadAloudCommandHandler {
         unawaited(_voices(requestId, payload, emitEnvelope));
       case CanonicalEventTypes.readAloudSelect:
         unawaited(_select(requestId, payload, emitEnvelope));
+      case CanonicalEventTypes.readAloudSample:
+        unawaited(
+          _sample(client, requestId, payload, readingId, seq, emitEnvelope),
+        );
     }
   }
 
@@ -269,6 +285,87 @@ class ReadAloudCommandHandler {
           providers: _providers,
         ),
       }),
+    );
+  }
+
+  /// Speaks the fixed sample sentence in the given voice through the one
+  /// session owner, without changing the stored choice. The voice and the
+  /// provider are proven first ([_check], the same refusal codes as select),
+  /// so no paid request is made for an unknown voice or an unready provider.
+  /// A cloud answer is cached complete-only; the second hearing is free.
+  Future<void> _sample(
+    Object client,
+    String requestId,
+    Map<String, dynamic> payload,
+    String? readingId,
+    int? seq,
+    _Emit emit,
+  ) async {
+    final providerId = _text(payload['provider_id']);
+    final model = _text(payload['model']);
+    final voice = _text(payload['voice']);
+    final language = _text(payload['language']);
+    if (providerId == null ||
+        model == null ||
+        voice == null ||
+        language == null) {
+      return _fail(emit, requestId, 'invalid_request');
+    }
+    final sentence = readAloudSampleSentence(language);
+    if (sentence == null) {
+      return _fail(emit, requestId, 'unsupported_language');
+    }
+    try {
+      await _check(providerId, model, _connection(providerId), voice: voice);
+    } on TtsException catch (error) {
+      return _fail(emit, requestId, error.code);
+    }
+    final TtsEngine engine;
+    final TtsVoice ttsVoice;
+    if (providerId == kLocalReadAloudProviderId) {
+      ttsVoice = TtsVoice.values.byName(voice);
+      engine =
+          _localEngine?.call() ?? const UnavailableTtsEngine('not_installed');
+    } else {
+      ttsVoice = TtsVoice.male;
+      final inner = readAloudEngineFor(
+        state: ReadAloudSourceState(
+          ReadAloudChoice.cloud(
+            providerId: providerId,
+            model: model,
+            voice: voice,
+          ),
+        ),
+        local: _localEngine?.call() ?? const UnavailableTtsEngine('failed'),
+        providers: _providers,
+        transport: _cloudTransport,
+      );
+      final cache = _sampleCache;
+      final template = _providers?.find(providerId)?.templateId;
+      engine =
+          cache == null || template == null || inner is UnavailableTtsEngine
+          ? inner
+          : CachedReadAloudSampleEngine(
+              inner: inner,
+              cache: cache,
+              key: ReadAloudSampleCache.keyFor(
+                templateId: template,
+                model: model,
+                voiceId: voice,
+                language: language,
+              ),
+            );
+    }
+    _sessions.speak(
+      client: client,
+      requestId: requestId,
+      readingId: readingId,
+      seq: seq,
+      text: sentence,
+      voice: ttsVoice,
+      engine: engine,
+      sample: true,
+      emit: (event, fields) => emit(_event(event, fields)),
     );
   }
 
@@ -604,6 +701,10 @@ class ReadAloudCommandHandler {
         'unknown_model' => 'the provider offers no such model.',
         'unknown_voice' => 'the provider offers no such voice.',
         'missing_key' => 'the provider has no key.',
+        'unsupported_language' => 'the sample speaks ar or en only.',
+        'provider_not_found' => 'the provider is not connected.',
+        'unsupported_provider' => 'the provider offers no voice.',
+        'sign_in_invalid' => 'the provider sign-in is no longer valid.',
         'provider_changed' =>
           'the provider connection changed. Ask for its voices again.',
         _ => code,
