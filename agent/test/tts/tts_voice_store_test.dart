@@ -450,6 +450,54 @@ void main() {
       );
     });
 
+    test('installs an archive that wraps its members in eghelper/', () async {
+      server.bytes = await buildArchive(
+        {
+          'eghelper/eghelper': _helperScript,
+          'eghelper/_internal/data.txt': 'wrapped',
+        },
+        executables: {'eghelper/eghelper': _helperScript},
+      );
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+
+      await store.install(package);
+
+      final dir = store.installDir(package);
+      expect(store.isInstalled(package), isTrue);
+      expect(File('$dir/_internal/data.txt').readAsStringSync(), 'wrapped');
+      expect(Directory('$dir/eghelper').existsSync(), isFalse);
+      expect(Directory(store.stagingDir(package)).existsSync(), isFalse);
+    });
+
+    for (final sibling in ['file', 'link']) {
+      test('rejects a wrapped package with a sibling $sibling', () async {
+        server.bytes = await buildArchive(
+          {
+            'eghelper/eghelper': _helperScript,
+            if (sibling == 'file') 'extra.txt': 'unexpected sibling',
+          },
+          executables: {'eghelper/eghelper': _helperScript},
+          links: {if (sibling == 'link') 'extra': 'eghelper/eghelper'},
+        );
+        final package = packageFor(server.bytes);
+        final store = storeWith();
+
+        await expectLater(
+          store.install(package),
+          throwsA(
+            isA<SttException>().having(
+              (error) => error.code,
+              'code',
+              'extract_failed',
+            ),
+          ),
+        );
+        expect(store.isInstalled(package), isFalse);
+        expect(Directory(store.stagingDir(package)).existsSync(), isFalse);
+      });
+    }
+
     test('a non-https address outside loopback is refused', () async {
       server.bytes = await goodArchive();
       final package = packageFor(
@@ -881,7 +929,13 @@ void main() {
           );
       await waitFor(() => worker.state == TtsWorkerState.ready, 'helper ready');
 
-      server.bytes = await goodArchive(payload: 'v2');
+      server.bytes = await buildArchive(
+        {
+          'eghelper/eghelper': _helperScript,
+          'eghelper/_internal/data.txt': 'v2',
+        },
+        executables: {'eghelper/eghelper': _helperScript},
+      );
       package = packageFor(server.bytes);
       await store.install(package);
 

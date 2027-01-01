@@ -65,6 +65,32 @@ def bundle(*parts):
     return str(BASE.joinpath(*parts))
 
 
+def espeak_root():
+    """The bundled espeak folder as its native binary can open it.
+
+    espeak-ng reads ESPEAK_DATA_PATH through the Windows ANSI code page, so a
+    helper folder outside that code page (an Arabic or otherwise non-ASCII user
+    profile) makes it fall back to its compiled-in path and fail; the 8.3 short
+    name addresses the same folder in ASCII.
+    """
+    root = bundle("espeak")
+    if os.name != "nt" or root.isascii():
+        return root
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(root, buffer, len(buffer))
+    short = buffer.value if 0 < length < len(buffer) else ""
+    if short and short.isascii():
+        return short
+    try:
+        if root.encode("mbcs").decode("mbcs") == root:
+            return root
+    except UnicodeError:
+        pass
+    raise HelperError("lexicon_missing", "espeak data path needs a Windows 8.3 alias")
+
+
 def valid_id(value):
     return isinstance(value, (str, int)) and not isinstance(value, bool)
 
@@ -98,7 +124,7 @@ class _FrontEnd:
     def __init__(self):
         if not BASE.joinpath("cache", "arz_frontend").is_dir():
             raise HelperError("lexicon_missing", "the prebuilt lexicon cache is missing")
-        os.environ["ARZ_ESPEAK_ROOT"] = bundle("espeak")
+        os.environ["ARZ_ESPEAK_ROOT"] = espeak_root()
         os.environ["DIZIONE_DATA"] = bundle("phonemizer")
         os.environ["XDG_CACHE_HOME"] = bundle("cache")
         os.environ["HF_HUB_OFFLINE"] = "1"

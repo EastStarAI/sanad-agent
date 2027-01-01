@@ -234,6 +234,20 @@ class SanadPushBridgeCoreTest {
     }
 
     @Test
+    fun deliveredFinishedWorkTagsRoundTripTheirResultKind() {
+        // Tray reconciliation reads finished work back by the same tag: a
+        // completed result posted while the app slept keeps its kind and
+        // request id, so the seen owner can register it on open.
+        for (kind in listOf("completed", "failed", "scheduled_result")) {
+            val tag = SanadPushBridgeCore.notificationTag("sess-1", kind, "req-9")!!
+            val identity = SanadPushBridgeCore.splitNotificationTag(tag)!!
+            assertEquals("sess-1", identity.sessionId)
+            assertEquals(kind, identity.kind)
+            assertEquals("req-9", identity.requestId)
+        }
+    }
+
+    @Test
     fun locallyPresentedAskIsListedByItsTaggedHandle() {
         // A locally presented ask is listed by its tagged handle whatever id it
         // was posted with: the shared relay id 0 for the native copy, or a

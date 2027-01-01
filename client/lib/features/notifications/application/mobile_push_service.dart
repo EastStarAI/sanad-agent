@@ -83,7 +83,9 @@ class MobilePushService {
        _isAskResolvedByReplay = isAskResolvedByReplay,
        _resolveDeliveredAsk = resolveDeliveredAsk,
        _deliveredReadTimeout = deliveredReadTimeout ?? const Duration(milliseconds: 400),
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now {
+    _seenOwner?.addSeenChangedListener(_seenListener);
+  }
 
   /// Bound on waiting for the Agent's replayed ask, counted from the press's
   /// real arrival; the live cold start can need more than 8 s.
@@ -198,6 +200,19 @@ class MobilePushService {
 
   static final Logger _logger = Logger('notifications.push.service');
   static const int _maxCompletedTapIds = 64;
+
+  /// Tray result entries registered with the seen owner, by item identity,
+  /// each bound to the account generation that read it from the tray.
+  final Map<String, ({DeliveredPushAsk entry, String accountKey})> _deliveredResults = {};
+
+  /// Tray results already reported seen and removed, so a tray listing that
+  /// still shows the entry (removal raced the read) never reports twice.
+  final Set<String> _completedDeliveredResults = <String>{};
+
+  bool _reconcilingDelivered = false;
+  bool _deliveredReconcileQueued = false;
+
+  late final void Function(NotificationSeenItem item, bool seen) _seenListener = _handleItemSeen;
 
   final List<StreamSubscription<MobilePushMessage>> _subscriptions = [];
   final Set<String> _inFlightTapIds = <String>{};
@@ -443,19 +458,93 @@ class MobilePushService {
     }
   }
 
-  /// Reconciles delivered ask notifications against authoritative state on open
-  /// or resume.
+  /// Reconciles delivered notifications against authoritative state on open,
+  /// resume, or conversation open.
   ///
   /// An ask is removed only when its own replay proved resolution (or terminal
   /// session end), or when its own connected device's loaded authoritative
   /// pending snapshot does not hold its request id. Opening a conversation
   /// alone, an offline device, a missing or stale snapshot, a still-open ask,
   /// a newer ask, tray read failure/timeout, or an account switch removes
-  /// nothing.
+  /// nothing. Finished-work entries are instead registered with the seen
+  /// owner (see [_registerDeliveredResults]); they leave the tray only when
+  /// their end is seen on screen.
   static String _decisionKey(String sessionId, String requestId) =>
       '$sessionId\u0000$requestId';
 
+  /// A tray result the seen owner just reported becomes seen ended locally:
+  /// its tray copy leaves on this device even when the Agent no longer knows
+  /// the item. The Agent report itself stays the owner's normal path.
+  void _handleItemSeen(NotificationSeenItem item, bool seen) {
+    if (!seen || _disposed) return;
+    final tracked = _deliveredResults.remove(item.identity);
+    if (tracked == null) return;
+    final key = _deliveredResultKey(tracked.accountKey, tracked.entry);
+    if (!_completedDeliveredResults.add(key)) return;
+    while (_completedDeliveredResults.length > 64) {
+      _completedDeliveredResults.remove(_completedDeliveredResults.first);
+    }
+    unawaited(_removeSeenDeliveredResult(tracked));
+  }
+
+  Future<void> _removeSeenDeliveredResult(({DeliveredPushAsk entry, String accountKey}) tracked) async {
+    if (_disposed || !_isAuthenticated()) return;
+    if (_readSessionKey?.call() != tracked.accountKey) return;
+    try {
+      await _transport.removeDeliveredAsks(<DeliveredPushAsk>[tracked.entry]);
+    } catch (error) {
+      _logger.fine('could not remove a seen delivered result: $error');
+    }
+  }
+
+  static String _deliveredResultKey(String accountKey, DeliveredPushAsk entry) =>
+      '$accountKey\u0000${entry.sessionId}\u0000${entry.kind}\u0000'
+      '${entry.requestId.isNotEmpty ? entry.requestId : entry.eventId}';
+
+  /// Registers every finished-work tray entry with the seen owner.
+  ///
+  /// Registration does not evaluate: entries are wired for tray removal
+  /// first, then one refresh reports the ones already on screen.
+  void _registerDeliveredResults(List<DeliveredPushAsk> delivered, String accountKey) {
+    final owner = _seenOwner;
+    if (owner == null) return;
+    var tracked = false;
+    for (final entry in delivered) {
+      final kind = NotificationKind.fromWire(entry.kind);
+      if (kind == null || kind.isAsk) continue;
+      if (entry.requestId.isEmpty && entry.eventId.isEmpty) continue;
+      if (_completedDeliveredResults.contains(_deliveredResultKey(accountKey, entry))) continue;
+      final item = owner.trackDeliveredItem(
+        sessionId: entry.sessionId,
+        kind: kind,
+        requestId: entry.requestId.isEmpty ? null : entry.requestId,
+        eventId: entry.eventId.isEmpty ? null : entry.eventId,
+      );
+      _deliveredResults[item.identity] = (entry: entry, accountKey: accountKey);
+      tracked = true;
+    }
+    if (tracked) owner.refresh();
+  }
+
+  /// Coalesces overlapping reconciles (start, resume, attention, surface
+  /// changes) into at most one queued rerun.
   Future<void> reconcileDeliveredAsks() async {
+    if (_reconcilingDelivered) {
+      _deliveredReconcileQueued = true;
+      return;
+    }
+    _reconcilingDelivered = true;
+    try {
+      do {
+        _deliveredReconcileQueued = false;
+        await _reconcileDeliveredOnce();
+      } while (_deliveredReconcileQueued && !_disposed);
+    } finally {
+      _reconcilingDelivered = false;
+    }
+  }
+
+  Future<void> _reconcileDeliveredOnce() async {
     if (_disposed || !_transport.isSupported || !_isAuthenticated()) return;
     final capturedAccountKey = _readSessionKey?.call();
     if (capturedAccountKey == null) return;
@@ -471,9 +560,14 @@ class MobilePushService {
     }
     if (_disposed || !_isAuthenticated()) return;
     if (_readSessionKey?.call() != capturedAccountKey) return;
+    // Finished work painted while the app slept was never a live event:
+    // register it so seeing its end reports through the owner, and leaves
+    // the tray locally (see _handleItemSeen).
+    _registerDeliveredResults(delivered, capturedAccountKey);
+    if (_disposed || !_isAuthenticated()) return;
+    if (_readSessionKey?.call() != capturedAccountKey) return;
     final resolved = _isAskResolvedByReplay;
     final resolveAsk = _resolveDeliveredAsk;
-    if (resolved == null && resolveAsk == null) return;
     final matching = <DeliveredPushAsk>[
       for (final ask in delivered)
         if ((NotificationKind.fromWire(ask.kind)?.isAsk ?? false) &&
@@ -509,8 +603,7 @@ class MobilePushService {
     }
     if (_disposed) return;
     final requestedKind = kind?.trim() ?? '';
-    final hasExplicitIdentity =
-        (eventId?.trim().isNotEmpty ?? false) || (requestId?.trim().isNotEmpty ?? false);
+    final hasExplicitIdentity = (eventId?.trim().isNotEmpty ?? false) || (requestId?.trim().isNotEmpty ?? false);
     final matching = <DeliveredPushAsk>[
       for (final entry in delivered)
         if (_matchesWithdrawalEntry(
@@ -588,6 +681,8 @@ class MobilePushService {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _seenOwner?.removeSeenChangedListener(_seenListener);
+    _deliveredResults.clear();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
