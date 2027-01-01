@@ -113,11 +113,13 @@ void main() {
     bool iconOnly = false,
     bool isLoading = false,
     Locale locale = const Locale('en'),
+    ThemeData? theme,
   }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
         value: inputCubit,
         child: MaterialApp(
+          theme: theme,
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: kSupportedLocales,
@@ -413,7 +415,7 @@ void main() {
     expect(find.byType(AppMenuRow<WorkspacePermissionMode>), findsNWidgets(2));
     expect(find.text('Asks before sensitive commands'), findsOneWidget);
     expect(
-      find.text('Runs commands without asking; denied tools stay blocked and MCP forms still ask'),
+      find.text('No command approval prompts; MCP forms still ask'),
       findsOneWidget,
     );
 
@@ -438,7 +440,7 @@ void main() {
             ),
           )
           .color,
-      ComposerPermissionModeChip.fullAccessShieldColor,
+      const Color(0xFFB45309), // Light theme warning ink needs contrast.
     );
     expect(find.byKey(const Key('composer_permission_mode_check_default')), findsOneWidget);
     expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsNothing);
@@ -447,14 +449,14 @@ void main() {
   testWidgets('the permission menu copy is Arabic and full access keeps the amber shield and check', (
     tester,
   ) async {
-    await pumpChip(tester, WorkspacePermissionMode.fullAccess, locale: const Locale('ar'));
+    await pumpChip(tester, WorkspacePermissionMode.fullAccess, locale: const Locale('ar'), theme: ThemeData.dark());
     await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
     await tester.pumpAndSettle();
 
     expect(find.text('مستوى الإذن'), findsOneWidget);
     expect(find.text('يسأل قبل الأوامر الحساسة'), findsOneWidget);
     expect(
-      find.text('ينفّذ الأوامر دون سؤال؛ الأدوات المرفوضة تبقى محظورة ونماذج MCP ما زالت تسأل'),
+      find.text('لا يطلب إذنًا للأوامر؛ نماذج MCP ما زالت تسأل'),
       findsOneWidget,
     );
     final fullShield = tester.widget<Icon>(
@@ -463,7 +465,7 @@ void main() {
         matching: find.byIcon(Icons.shield_outlined),
       ),
     );
-    expect(fullShield.color, ComposerPermissionModeChip.fullAccessShieldColor);
+    expect(fullShield.color, const Color(0xFFFBBF24));
     expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsOneWidget);
     expect(find.byKey(const Key('composer_permission_mode_check_default')), findsNothing);
   });

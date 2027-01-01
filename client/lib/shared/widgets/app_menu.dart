@@ -476,7 +476,7 @@ class AppMenuPanelEntry<T> extends PopupMenuEntry<T> {
 
   /// Current height cap, read on build; takes precedence over [maxHeight] so
   /// an anchored menu's cap follows the space above its anchor.
-  final double Function()? maxHeightBuilder;
+  final double? Function()? maxHeightBuilder;
 
   /// Never used: the shared menu never passes a route `initialValue`, because
   /// the chosen row is rendered from the row model.
@@ -625,6 +625,19 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
   PopupMenuThemeData _popupMenuTheme = const PopupMenuThemeData();
   RenderBox? _cachedButtonRenderBox;
   RenderBox? _cachedOverlayRenderBox;
+  ModalRoute<T>? _openRoute;
+
+  @override
+  void dispose() {
+    final route = _openRoute;
+    if (route != null) {
+      // Disposal can happen while the navigator is building another route.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) route.navigator?.removeRoute(route);
+      });
+    }
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -726,6 +739,7 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
   @override
   void showButtonMenu() {
     _updateCachedObjects();
+    if (_isMenuExpanded) return;
     final menu = widget.menuBuilder(context);
     if (menu.entries.isEmpty) return;
     widget.onOpened?.call();
@@ -751,10 +765,12 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
         items: <PopupMenuEntry<T>>[
           AppMenuPanelEntry<T>(
             menu: menu,
-            maxHeightBuilder: () => anchoredCap ?? _screenCap(context),
+            maxHeightBuilder: () => anchoredCap ?? (mounted ? _screenCap(context) : null),
           ),
         ],
         positionBuilder: (routeContext, constraints) {
+          if (!mounted) return lastAnchoredPosition ?? _getDefaultPosition(constraints);
+          _openRoute ??= ModalRoute.of<T>(routeContext);
           if (usesAnchor) {
             final placement = _aboveAnchorPlacement(menu);
             if (placement != null) {
@@ -762,9 +778,7 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
               // The anchor lays out after this build runs, so when it moves
               // (a closing keyboard, a resized window) resync the route once
               // on the next frame until the menu sits at the new anchor top.
-              if (lastAnchoredPosition != null &&
-                  lastAnchoredPosition != placement.position &&
-                  !routeSyncScheduled) {
+              if (lastAnchoredPosition != null && lastAnchoredPosition != placement.position && !routeSyncScheduled) {
                 routeSyncScheduled = true;
                 final route = ModalRoute.of(routeContext);
                 WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -787,6 +801,7 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
         routeSettings: widget.routeSettings,
         requestFocus: widget.requestFocus,
       ).then<void>((T? newValue) {
+        _openRoute = null;
         if (!mounted) return;
         setState(() {
           _isMenuExpanded = false;

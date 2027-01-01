@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/core/theme/app_color_scheme.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
@@ -13,11 +14,6 @@ import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Permission-mode selector chip with its approval-gated menu.
 class ComposerPermissionModeChip extends StatelessWidget {
-  /// The warning amber of the full-access shield in the permission menu
-  /// (approved composer design `c2`), apart from the neutral grey of the
-  /// default mode's shield.
-  static const Color fullAccessShieldColor = Color(0xFFFBBF24);
-
   final WorkspacePermissionMode permissionMode;
   final bool isLoadingPermissionMode;
   final Color dimTextColor;
@@ -92,7 +88,9 @@ class ComposerPermissionModeChip extends StatelessWidget {
                 leading: Icon(
                   Icons.shield_outlined,
                   size: 20,
-                  color: mode == WorkspacePermissionMode.fullAccess ? fullAccessShieldColor : muted,
+                  color: mode == WorkspacePermissionMode.fullAccess
+                      ? Theme.of(context).colorScheme.warningColor
+                      : muted,
                 ),
                 selected: permissionMode == mode,
                 checkKey: Key('composer_permission_mode_check_${mode.value}'),
@@ -191,4 +189,3 @@ class ComposerPermissionModeChip extends StatelessWidget {
     );
   }
 }
-

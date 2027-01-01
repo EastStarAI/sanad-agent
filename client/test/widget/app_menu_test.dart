@@ -289,6 +289,73 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('a removed unanchored trigger does not leave a broken popup on resize', (tester) async {
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: visible,
+            builder: (context, value, _) => value
+                ? AppMenuButton<String>(
+                    key: _buttonKey,
+                    icon: const Icon(Icons.more_vert),
+                    menuBuilder: (_) => const AppMenu(
+                      entries: [AppMenuItem(value: 'a', label: 'A')],
+                    ),
+                  )
+                : const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(_buttonKey));
+    await tester.pumpAndSettle();
+    expect(_panel(), findsOneWidget);
+    visible.value = false;
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(410, 710);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(_panel(), findsNothing);
+  });
+
+  testWidgets('Tab skips disabled and native Back dismisses', (tester) async {
+    String? chosen;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AppMenuButton<String>(
+            key: _buttonKey,
+            icon: const Icon(Icons.more_vert),
+            menuBuilder: (_) => const AppMenu(
+              entries: [
+                AppMenuItem(value: 'a', label: 'A'),
+                AppMenuItem(value: 'b', label: 'B', enabled: false),
+                AppMenuItem(value: 'c', label: 'C'),
+              ],
+            ),
+            onSelected: (v) => chosen = v,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(_buttonKey));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(chosen, 'c');
+    await tester.tap(find.byKey(_buttonKey));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_panel(), findsNothing);
+  });
+
   testWidgets('a long list scrolls inside the glass and the panel stays inside the screen', (tester) async {
     tester.view.physicalSize = const Size(400, 320);
     tester.view.devicePixelRatio = 1;

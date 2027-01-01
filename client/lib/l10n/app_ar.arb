@@ -651,7 +651,7 @@
   "workspacePermissionModeFullAccess": "وصول كامل",
   "workspacePermissionModeMenuTitle": "مستوى الإذن",
   "workspacePermissionModeDefaultHint": "يسأل قبل الأوامر الحساسة",
-  "workspacePermissionModeFullAccessHint": "ينفّذ الأوامر دون سؤال؛ الأدوات المرفوضة تبقى محظورة ونماذج MCP ما زالت تسأل",
+  "workspacePermissionModeFullAccessHint": "لا يطلب إذنًا للأوامر؛ نماذج MCP ما زالت تسأل",
   "thinkingModeUnavailableLabel": "غير متاح",
   "thinkingModeUnavailableTooltip": "اختيار نمط التفكير غير متاح لهذا الجهاز.",
   "thinkingModeLoadingLabel": "جارٍ التحميل...",
