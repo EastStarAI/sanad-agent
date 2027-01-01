@@ -8,13 +8,32 @@ import 'image_generation_http.dart';
 const String openAiImageEndpoint =
     'https://api.openai.com/v1/images/generations';
 
+/// The only OpenAI image edit endpoint Sanad calls (`POST /images/edits`,
+/// JSON body with `images: [{image_url: data URL}]`; official reference read
+/// 2027-01-01). The key is never sent to any other host or path.
+const String openAiImageEditEndpoint =
+    'https://api.openai.com/v1/images/edits';
+
 /// The one connection address accepted for OpenAI image generation. A
 /// connection with a changed address is refused before anything is sent.
 const String openAiImageBaseUrl = 'https://api.openai.com/v1';
 
 /// Default OpenAI image model; the official image API lists it for
-/// `POST /v1/images/generations`.
+/// `POST /v1/images/generations` and the edit reference lists it for
+/// `POST /v1/images/edits`.
 const String openAiImageModel = 'gpt-image-2.6-flare';
+
+/// The official edit reference's `image_url` maximum length in characters.
+const int openAiImageEditMaxImageUrlChars = 20971520;
+
+/// OpenAI accepts PNG, JPEG, or WebP input and caps `image_url` at 20,971,520
+/// characters (`developers.openai.com/api/reference/resources/images/methods/edit`,
+/// read 2027-01-01).
+const ImageGenerationSourcePictureLimits openAiImageSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars: openAiImageEditMaxImageUrlChars,
+    );
 const Duration openAiImageTimeout = Duration(seconds: 300);
 
 /// True when [baseUrl] is the single fixed OpenAI API address.
@@ -52,6 +71,13 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
   Uri get endpoint => Uri.parse(openAiImageEndpoint);
 
   @override
+  bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
+      openAiImageSourcePictureLimits;
+
+  @override
   String get providerIdentity => 'openai:$instanceId';
 
   @override
@@ -68,6 +94,7 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
     required String prompt,
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
+    ImageGenerationSourcePicture? sourcePicture,
   }) {
     final instance = _instances.findById(instanceId);
     if (!isOpenAiImageAddress(instance?.effectiveBaseUrl ?? '')) {
@@ -91,6 +118,10 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
     }
     return ReadyImageRequest(
       PreparedImageRequest(
+        endpoint:
+            sourcePicture == null
+                ? null
+                : Uri.parse(openAiImageEditEndpoint),
         headers: {
           'Authorization': 'Bearer $key',
           'Content-Type': 'application/json',
@@ -103,6 +134,10 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
           'n': 1,
           'quality': quality.name,
           'size': size.wirePixelSize,
+          if (sourcePicture != null)
+            'images': [
+              {'image_url': sourcePicture.dataUri},
+            ],
         },
       ),
     );

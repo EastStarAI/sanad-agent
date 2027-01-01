@@ -36,17 +36,39 @@ enum ImageGenerationSize {
   }
 }
 
-/// One image-generation request: one prompt, one picture, no edits or masks.
+/// One image-generation request: one prompt, one picture, and an optional
+/// source picture for providers that accept one.
 class ImageGenerationRequest {
   const ImageGenerationRequest({
     required this.prompt,
     this.quality = ImageGenerationQuality.low,
     this.size = ImageGenerationSize.square,
+    this.sourcePicture,
   });
 
   final String prompt;
   final ImageGenerationQuality quality;
   final ImageGenerationSize size;
+  final ImageGenerationSourcePicture? sourcePicture;
+}
+
+/// One prepared source picture sent with the prompt as a data URL.
+class ImageGenerationSourcePicture {
+  const ImageGenerationSourcePicture({required this.dataUri});
+
+  final String dataUri;
+}
+
+/// The limits a provider states for one source picture: accepted content MIME
+/// types and the longest encoded data URL it accepts.
+class ImageGenerationSourcePictureLimits {
+  const ImageGenerationSourcePictureLimits({
+    required this.mimeTypes,
+    required this.maxEncodedDataUrlChars,
+  });
+
+  final Set<String> mimeTypes;
+  final int maxEncodedDataUrlChars;
 }
 
 /// Closed provider-neutral failure categories for image generation.
@@ -130,6 +152,13 @@ abstract final class ImageGenerationNotReadyReason {
 
 /// Provider-neutral binding for one image-generation call.
 abstract interface class ImageGenerationBinding {
+  /// True when the provider accepts one source picture with the prompt.
+  bool get acceptsSourcePicture;
+
+  /// The provider's stated limits for one source picture, or null when the
+  /// binding does not accept one.
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits;
+
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {
     Future<void>? cancelSignal,
