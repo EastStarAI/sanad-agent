@@ -576,6 +576,14 @@ class CanonicalEventTypes {
   static const String readAloudAudio = 'read_aloud.audio';
   static const String readAloudDone = 'read_aloud.done';
   static const String readAloudError = 'read_aloud.error';
+
+  // ── Task 1384: read aloud voice list and choice ─────────────────────
+  static const String readAloudOptions = 'read_aloud.options';
+  static const String readAloudVoices = 'read_aloud.voices';
+  static const String readAloudSelect = 'read_aloud.select';
+  static const String readAloudOptionsResult = 'read_aloud.options_result';
+  static const String readAloudVoicesResult = 'read_aloud.voices_result';
+  static const String readAloudSelectResult = 'read_aloud.select_result';
 }
 
 /// Additive `background` block carried on an existing tool event (Plan 252).

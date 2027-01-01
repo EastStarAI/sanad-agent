@@ -14,12 +14,18 @@ import 'package:test/test.dart';
 
 const _key = 'gemini-test-key';
 
-class _Directory implements CloudProviderDirectory {
-  _Directory({this.key = _key, this.templateId = 'gemini', this.exists = true});
+class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
+  _Directory({
+    this.key = _key,
+    this.templateId = 'gemini',
+    this.exists = true,
+    this.invalidSignIn = false,
+  });
 
   final String? key;
   final String templateId;
   final bool exists;
+  final bool invalidSignIn;
 
   @override
   CloudProviderRecord? find(String providerId) =>
@@ -33,6 +39,10 @@ class _Directory implements CloudProviderDirectory {
 
   @override
   String? apiKey(String providerId) => providerId == 'conn-1' ? key : null;
+
+  @override
+  bool signInInvalid(String providerId) =>
+      providerId == 'conn-1' && invalidSignIn;
 }
 
 class _CountingTransport implements CloudTtsTransport {
@@ -89,6 +99,29 @@ void main() {
   });
 
   ReadAloudSourceStore store() => ReadAloudSourceStore(sanadHome: home.path);
+
+  test(
+    'a refused commit preserves the previous choice and releases the writer',
+    () async {
+      final source = store();
+      const original = ReadAloudChoice.local(voice: 'female');
+      const proposed = ReadAloudChoice.local(voice: 'male');
+      await source.write(original);
+      await expectLater(
+        source.write(
+          proposed,
+          beforeCommit: () {
+            expect(source.readState().choice?.voice, 'female');
+            throw StateError('connection changed');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(source.readState().choice?.voice, 'female');
+      expect((await source.write(proposed)).choice?.voice, 'male');
+      expect(source.readState().choice?.voice, 'male');
+    },
+  );
 
   test(
     'an absent file is the local voice; a cloud choice round-trips',
@@ -238,6 +271,14 @@ void main() {
         state: cloud,
         localInstalled: true,
         providers: _Directory(key: null),
+      ),
+      isFalse,
+    );
+    expect(
+      readAloudVoiceReady(
+        state: cloud,
+        localInstalled: true,
+        providers: _Directory(invalidSignIn: true),
       ),
       isFalse,
     );
