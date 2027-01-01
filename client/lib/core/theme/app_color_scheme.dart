@@ -122,7 +122,7 @@ extension AppColorSchemeX on ColorScheme {
   /// surfaces, darkened on light surfaces so the mark stays readable there.
   Color get warningColor => brightness == Brightness.dark
       ? const Color(0xFFFBBF24)
-      : const Color(0xFFB45309);
+      : const Color(0xFF996B00);
 
   /// Solid actions use a deeper blue than links in dark themes.
   Color get solidActionColor => brightness == Brightness.dark

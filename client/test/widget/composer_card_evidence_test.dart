@@ -28,6 +28,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
@@ -415,7 +416,7 @@ void main() {
           expect(find.text(_modelId), findsOneWidget);
         }
 
-        expectLayout(792 - safeBottom);
+        expectLayout(800 - ComposerSurface.bottomGapFor(safeBottom));
         await tester.tap(find.byKey(const Key('chat_input')));
         tester.view.viewInsets = const FakeViewPadding(bottom: 300);
         tester.view.padding = const FakeViewPadding();
@@ -427,7 +428,7 @@ void main() {
         tester.view.viewInsets = const FakeViewPadding();
         tester.view.padding = FakeViewPadding(bottom: safeBottom);
         await harness.pumpFrames(tester, 12);
-        expectLayout(792 - safeBottom);
+        expectLayout(800 - ComposerSurface.bottomGapFor(safeBottom));
       });
     }
   }
@@ -471,7 +472,7 @@ void main() {
             of: find.byKey(const Key('permission_mode_selector_button')),
             matching: find.byIcon(Icons.shield_outlined),
           );
-          expect(tester.widget<Icon>(shield).color, const Color(0xFF03DAC6));
+          expect(tester.widget<Icon>(shield).color, const Color(0xFFFBBF24));
         }
 
         if (testCase.openThinkingMenu) {
@@ -486,7 +487,11 @@ void main() {
           of: find.byKey(const Key('route_thinking_mode_selector_button')),
           matching: find.byIcon(Symbols.neurology),
         );
-        expect(tester.widget<Icon>(chipIcon).color, const Color(0xFFFB7185), reason: 'Max in the dark theme');
+        expect(
+          tester.widget<Icon>(chipIcon).color,
+          const Color(0xFFA9A9A9),
+          reason: 'neutral thinking icon in the dark theme',
+        );
 
         final surface = find.byKey(const Key('composer_surface'));
         final surfaceRect = tester.getRect(surface);
@@ -506,7 +511,10 @@ void main() {
           final model = tester.renderObject<RenderParagraph>(find.text(_modelId));
           expect(model.didExceedMaxLines, isFalse, reason: 'the example model name fits at iPhone 17 width');
         }
-        expect(testCase.size.height - surfaceRect.bottom, closeTo(8 + testCase.safeBottom, 0.01));
+        expect(
+          testCase.size.height - surfaceRect.bottom,
+          closeTo(ComposerSurface.bottomGapFor(testCase.safeBottom), 0.01),
+        );
         expect(tester.getSize(find.byKey(const Key('composer_bottom_row'))).height, 48);
         expect(tester.takeException(), isNull);
 

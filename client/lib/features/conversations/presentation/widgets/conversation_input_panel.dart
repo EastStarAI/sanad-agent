@@ -856,6 +856,11 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     );
 
     final isBlurEnabled = widget.showBlur;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    // Scaffold consumes the IME inset; the view still reports intermediate frames.
+    final bottomGap = View.of(context).viewInsets.bottom > 0
+        ? ComposerSurface.edgeGap + bottomInset
+        : ComposerSurface.bottomGapFor(bottomInset);
 
     final borderCard = DropTarget(
       onDragEntered: (details) {
@@ -889,9 +894,9 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         _chatFocusNode.requestFocus();
       },
       child: Padding(
-        padding: EdgeInsets.only(bottom: ComposerSurface.edgeGap + MediaQuery.paddingOf(context).bottom),
+        padding: EdgeInsets.only(bottom: bottomGap),
         child: ClipRRect(
-          borderRadius: ComposerSurface.radiusFor(context, joinedTop: widget.joinedWithStatusBar),
+          borderRadius: ComposerSurface.radiusFor(context, joinedTop: widget.joinedWithStatusBar, bottomGap: bottomGap),
           // Without the blur the composer stays opaque, exactly as before.
           // The composer box is what the thinking and permission menus anchor
           // above: they open a fixed gap over it and never cover it.
@@ -901,6 +906,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
               blur: isBlurEnabled,
               translucent: isBlurEnabled,
               joinedTop: widget.joinedWithStatusBar,
+              bottomGap: bottomGap,
               color: _isDragging ? theme.colorScheme.primary.withValues(alpha: 0.1) : null,
               borderColor: _isDragging ? theme.colorScheme.primary : null,
               child: mainContent,

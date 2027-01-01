@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/theme/app_color_contrast.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -159,19 +160,19 @@ void main() {
     );
   });
 
-  // Regression since 31501e0f1: no app theme defined tertiary, so the chip
-  // fell back to the now-neutral secondary instead of the former accent
-  // (in v1.0.29 the teal the then-secondary froze into tertiary). A bare
-  // ThemeData would hide this fault, so every real theme is pumped.
-  testWidgets('Full Access paints the former tertiary accent in every real theme', (
+  // Full Access uses the approved warning amber on every theme, not the old
+  // tertiary turquoise; light and sepia take a darker amber so the shield and
+  // label stay readable there. A bare ThemeData would hide this fault, so
+  // every real theme is pumped.
+  testWidgets('Full Access paints the warning amber in every real theme', (
     tester,
   ) async {
     const dim = Color(0xFF123456);
-    const expectedTertiary = <AppThemeStyle, Color>{
-      AppThemeStyle.light: Color(0xFF0D9488),
-      AppThemeStyle.dark: Color(0xFF03DAC6),
-      AppThemeStyle.midnight: Color(0xFF03DAC6),
-      AppThemeStyle.sepia: Color(0xFF78350F),
+    const expectedWarning = <AppThemeStyle, Color>{
+      AppThemeStyle.light: Color(0xFF996B00),
+      AppThemeStyle.dark: Color(0xFFFBBF24),
+      AppThemeStyle.midnight: Color(0xFFFBBF24),
+      AppThemeStyle.sepia: Color(0xFF996B00),
     };
     late ColorScheme scheme;
 
@@ -231,14 +232,22 @@ void main() {
       expect(shieldDecoration().border, Border.all(color: Colors.grey));
     }
 
-    for (final entry in expectedTertiary.entries) {
+    for (final entry in expectedWarning.entries) {
       final theme = AppThemes.themeForStyle(entry.key);
       await pumpThemed(theme, WorkspacePermissionMode.fullAccess);
-      expect(scheme.tertiary, entry.value, reason: '${entry.key} tertiary');
-      expect(scheme.tertiary, isNot(scheme.secondary));
+      expect(entry.value, isNot(scheme.tertiary), reason: '${entry.key} is no longer the tertiary accent');
       expect(shieldColor(), entry.value, reason: '${entry.key} shield');
       expect(arrowColor(), entry.value, reason: '${entry.key} arrow');
       expect(labelColor('Full Access'), entry.value, reason: '${entry.key} label');
+      final chipSurface = Color.alphaBlend(
+        theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        theme.colorScheme.surface,
+      );
+      expect(
+        AppColorContrast.ratio(entry.value, chipSurface),
+        greaterThanOrEqualTo(AppColorContrast.minimumUi),
+        reason: '${entry.key} warning amber is readable on its surface',
+      );
       expect(shieldColor(), isNot(dim));
       expectNeutralDecoration();
 
@@ -246,6 +255,11 @@ void main() {
       expect(shieldColor(), entry.value);
       expect(shieldDecoration().color, entry.value.withValues(alpha: 0.10));
       expect(shieldDecoration().border, Border.all(color: entry.value.withValues(alpha: 0.20)));
+      expect(
+        AppColorContrast.ratio(entry.value, Color.alphaBlend(shieldDecoration().color!, scheme.surface)),
+        greaterThanOrEqualTo(AppColorContrast.minimumUi),
+        reason: '${entry.key} warning shield is readable on the actual tinted background',
+      );
 
       await pumpThemed(theme, WorkspacePermissionMode.defaultMode, iconOnly: true);
       expect(shieldColor(), dim);
@@ -260,14 +274,14 @@ void main() {
     // A pending reload keeps the previous mode styled while its menu is
     // disabled; the loading word never replaces the known mode.
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true);
-    expect(shieldColor(), scheme.tertiary);
-    expect(arrowColor(), scheme.tertiary);
-    expect(labelColor('Full Access'), scheme.tertiary);
+    expect(shieldColor(), const Color(0xFFFBBF24));
+    expect(arrowColor(), const Color(0xFFFBBF24));
+    expect(labelColor('Full Access'), const Color(0xFFFBBF24));
 
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true, iconOnly: true);
-    expect(shieldColor(), scheme.tertiary);
-    expect(shieldDecoration().color, scheme.tertiary.withValues(alpha: 0.10));
-    expect(shieldDecoration().border, Border.all(color: scheme.tertiary.withValues(alpha: 0.20)));
+    expect(shieldColor(), const Color(0xFFFBBF24));
+    expect(shieldDecoration().color, const Color(0xFFFBBF24).withValues(alpha: 0.10));
+    expect(shieldDecoration().border, Border.all(color: const Color(0xFFFBBF24).withValues(alpha: 0.20)));
   });
 
   testWidgets('the icon-only chip names its mode even without a path', (tester) async {
@@ -281,7 +295,6 @@ void main() {
     tester,
   ) async {
     final theme = AppThemes.themeForStyle(AppThemeStyle.dark, fontFamily: AppFontFamily.cairo);
-    final scheme = theme.colorScheme;
     Future<void> pump(
       WorkspacePermissionMode mode, {
       required bool isLoading,
@@ -314,10 +327,10 @@ void main() {
     expect(find.text('Full Access'), findsOneWidget, reason: 'the previous mode stays on screen');
     expect(find.text('Loading…'), findsNothing);
     expect(find.text('Loading...'), findsNothing);
-    expect(tester.widget<Text>(find.text('Full Access')).style!.color, scheme.tertiary);
+    expect(tester.widget<Text>(find.text('Full Access')).style!.color, const Color(0xFFFBBF24));
     expect(
       tester.widget<Icon>(find.byIcon(Icons.shield_outlined).first).color,
-      scheme.tertiary,
+      const Color(0xFFFBBF24),
     );
     expect(
       tester
@@ -391,7 +404,7 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('/work/root')), findsOneWidget);
     expect(
       tester.widget<Icon>(find.byIcon(Icons.shield_outlined)).color,
-      Theme.of(tester.element(find.byType(ComposerPermissionModeChip))).colorScheme.tertiary,
+      const Color(0xFF996B00),
     );
 
     await tester.tap(find.byKey(const Key('permission_mode_selector_button')));

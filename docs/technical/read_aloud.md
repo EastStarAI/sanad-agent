@@ -187,8 +187,8 @@ Egyptian Arabic with English words mixed in). The voice lives in a separate
 GPL-3.0 helper program; the Agent starts it as a child process and talks to it
 over stdin/stdout JSON lines. The Agent owns the package catalog and installer.
 The `read_aloud.package` command works on both transports and only an explicit
-`install` action starts a download. The Client still shows “Coming soon” for
-an uninstalled Egyptian voice; its install controls are a separate change.
+`install` action starts a download. The voice window's local row drives it
+(task 1447; see [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434)).
 
 ### Layout
 
@@ -656,12 +656,34 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
   deliberately not in this window).
 - **Local Sanad row.** Installed: the Egyptian voice model row opens its two
   voices (male/female, titled by the localized man/woman label, line
-  `Egyptian`). Selecting a voice stores `provider_id: local` with that voice
-  id. Not installed: one row carries the packed size and the coming-soon
-  state, has no play button and shows no voice rows; package
-  download/progress/delete are still not built here. Local voices come from
-  `local_models[0].voices` in `options`, so no `read_aloud.voices` call is
-  made for the local provider.
+  `Egyptian`), with the play button and check like every other voice, and a
+  delete icon on the model row. Selecting a voice stores `provider_id: local`
+  with that voice id. Local voices come from `local_models[0].voices` in
+  `options`, so no `read_aloud.voices` call is made for the local provider.
+  Not installed, the row carries the package states of the dictation model
+  rows (task 1447):
+  - ready: the packed size and a Download button at the row's end, no play
+    button and no voice rows;
+  - running: the real percent and size, the determinate bar under the row
+    and Cancel. The window follows the daemon-owned install through the
+    device's package progress/status events, so closing and reopening the
+    window mid-download rebuilds the bar from `local_models[0].install` in
+    `options` and keeps following; a tick addressed to another device never
+    moves this device's row. Cancel answers at once while the install
+    settles; its ending re-reads the catalogue as not installed, and the
+    kept partial makes the next Download resume it;
+  - failed: one localized sentence per code (`download_failed` no
+    connection, `storage_full` no space, `checksum_mismatch`/
+    `extract_failed` a damaged file, `busy`, and the generic failure) with
+    a Try again button. `unsupported_platform`/`not_hosted` — and a device
+    whose options state no packed size, which has no catalog row — show
+    the not-available reason and no button;
+  - an older Agent that never answers a package action keeps the
+    coming-soon row it had before.
+  Delete asks once, naming the freed size; when the Egyptian voice is the
+  chosen one the confirmation also says replies will not be read aloud
+  until it is downloaded again or another voice is chosen, because deleting
+  never changes the stored choice and never falls back.
 - **Model rows.** Multi-voice models show an expand arrow. A chosen model's
   row reads `voice: {voice} · {count}` with the voice name in an LTR isolate so
   it keeps its order inside Arabic; other models read `{count} voices`, or the

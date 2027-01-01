@@ -139,7 +139,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
   Widget _buildChip(BuildContext context, String text, String tooltipText) {
     final theme = Theme.of(context);
     final isFullAccess = permissionMode == WorkspacePermissionMode.fullAccess;
-    final color = isFullAccess ? theme.colorScheme.tertiary : dimTextColor;
+    final color = isFullAccess ? theme.colorScheme.warningColor : dimTextColor;
     final tint = iconOnly && isFullAccess ? color : null;
     final decoration = BoxDecoration(
       color: tint?.withValues(alpha: 0.10) ?? chipBgColor.withValues(alpha: 0.50),
