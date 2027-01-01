@@ -483,4 +483,71 @@ void main() {
     );
     flow.owner.dispose();
   });
+
+  // Study 1400 point 5: reopening/re-presenting the conversation (route
+  // change, history load, reporter replacement) must not make the visible
+  // question vanish for a moment and report seen, then not seen.
+  testWidgets('re-presenting the open conversation keeps the visible question seen', (tester) async {
+    final flow = _Flow()..configureCapable();
+    addTearDown(flow.dispose);
+    flow.show(asks: {'r1'});
+    const request = DeviceSuspendedRequest(
+      requestId: 'r1',
+      sessionId: 's1',
+      toolName: 'system_ask_user',
+      permissionClass: 'clarification',
+      scope: 'session',
+      workspaceId: 'ws-1',
+      workspaceName: 'repo',
+      workspacePath: '/repo',
+      toolInput: {'question': 'Which mode?'},
+      tool: {'name': 'system_ask_user'},
+    );
+
+    Widget surface(String key) => Provider<NotificationPresenceStore>.value(
+      value: flow.store,
+      child: MaterialApp(
+        home: Scaffold(
+          body: NotificationAskCardPresenceReporter(
+            key: ValueKey<String>(key),
+            requests: const [request],
+            cardKeys: const {},
+            child: const SizedBox(height: 120),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(surface('first'));
+    await tester.pump();
+    await tester.pump();
+    await flow.service.handleEvent(
+      _dispatchEvent(eventId: 'ask-question-2', kind: 'user_question'),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(
+      flow.conversations.reportedSeenItems.where(
+        (report) => report.requestId == 'r1' && report.kind == 'user_question' && report.seen,
+      ),
+      hasLength(1),
+    );
+
+    // The route re-presents the same conversation (new surface reporter
+    // identity, same session) as history loads.
+    flow.store.reportConversationSurface(deviceId: 'd1', sessionId: 's1');
+    await tester.pumpWidget(surface('second'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      flow.conversations.reportedSeenItems.where(
+        (report) => report.requestId == 'r1' && !report.seen,
+      ),
+      isEmpty,
+      reason: 'a momentary reporter/surface replacement must not report leaving',
+    );
+    expect(flow.store.presence.visibleAskRequestIds, contains('r1'));
+    flow.owner.dispose();
+  });
 }
