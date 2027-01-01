@@ -73,6 +73,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
        );
 
   DeviceSettingsSnapshot snapshot;
+  DeviceSettingsSnapshot? _cached;
   bool failLoad = false;
   Object? updateError;
   Completer<DeviceSettingsSnapshot>? gate;
@@ -120,10 +121,16 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
   );
 
   @override
+  DeviceSettingsSnapshot? cachedSnapshotFor(DeviceConfig device) => _cached;
+
+  @override
   Future<DeviceSettingsSnapshot> load(DeviceConfig device) async {
-    if (gate != null) return gate!.future;
+    if (gate != null) {
+      final result = await gate!.future;
+      return _cached = result;
+    }
     if (failLoad) throw StateError('offline');
-    return snapshot;
+    return _cached = snapshot;
   }
 
   @override
@@ -146,7 +153,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     if (key is String && key.trim().isNotEmpty) {
       snapshot = _copy(serperConfigured: true);
     }
-    return snapshot;
+    return _cached = snapshot;
   }
 }
 

@@ -194,6 +194,15 @@ class ProviderPageDto {
     this.searchHasKey = false,
   });
 
+  /// Connected providers that can make pictures, from the image task;
+  /// empty on an older Agent that sends no candidates.
+  List<ProviderPageImageCandidateDto> get imageCandidates {
+    for (final task in tasks) {
+      if (task.ability == 'image_generation') return task.candidates ?? const [];
+    }
+    return const [];
+  }
+
   factory ProviderPageDto.fromJson(Map<String, dynamic> json) {
     final rawSearch = json['search'];
     final search = rawSearch is Map ? Map<String, dynamic>.from(rawSearch) : const <String, dynamic>{};
