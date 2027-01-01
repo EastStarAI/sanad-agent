@@ -40,6 +40,34 @@ class ReadAloudClient {
     return (device.id, endpoint.protocolDeviceId, _coordinator.transportGenerationFor(endpoint));
   }
 
+  /// Catalogue replies belong to the exact transport that sent the command.
+  Future<Map<String, dynamic>> _catalogue(
+    DeviceConfig device,
+    String command,
+    String expectedEvent,
+    Duration timeout, [
+    Map<String, dynamic> payload = const {},
+  ]) async {
+    final endpoint = _coordinator.resolve(device);
+    final generation = _coordinator.transportGenerationFor(endpoint);
+    final answer = await _commands.requestViaEndpoint(
+      endpoint: endpoint,
+      device: device,
+      command: command,
+      expectedEvent: expectedEvent,
+      timeout: timeout,
+      payload: payload,
+    );
+    final current = _coordinator.resolve(device);
+    if (!isLive(device) ||
+        current.scope != endpoint.scope ||
+        current.protocolDeviceId != endpoint.protocolDeviceId ||
+        _coordinator.transportGenerationFor(current) != generation) {
+      throw DeviceCommandException('Connection changed.', code: 'provider_changed');
+    }
+    return answer;
+  }
+
   /// The open connection goes through the cloud relay.
   bool get isCloudConnected => _endpoint?.scope == ConnectionScope.cloud;
 
@@ -95,6 +123,62 @@ class ReadAloudClient {
     _readingId = const Uuid().v4();
     _commandNumber = 0;
   }
+
+  /// The voice catalogue of [device]: the local Egyptian row and every
+  /// connected cloud provider with its models and voice count (null when
+  /// the provider keeps its voices on the account).
+  Future<Map<String, dynamic>> options(DeviceConfig device) => _catalogue(
+    device,
+    'read_aloud.options',
+    'read_aloud.options_result',
+    const Duration(seconds: 5),
+  );
+
+  /// The voices of one [model] of one provider (`local` for the Egyptian
+  /// voice). An account provider's list is asked from the account.
+  Future<Map<String, dynamic>> voices(
+    DeviceConfig device,
+    String providerId,
+    String model,
+  ) => _catalogue(
+    device,
+    'read_aloud.voices',
+    'read_aloud.voices_result',
+    const Duration(seconds: 15),
+    {'provider_id': providerId, 'model': model},
+  );
+
+  /// Stores the chosen voice; resolves only with the Agent's confirmation
+  /// payload, so a mark may move only after this completes.
+  Future<Map<String, dynamic>> select(
+    DeviceConfig device, {
+    required String providerId,
+    required String model,
+    required String voice,
+  }) => _catalogue(
+    device,
+    'read_aloud.select',
+    'read_aloud.select_result',
+    const Duration(seconds: 15),
+    {'provider_id': providerId, 'model': model, 'voice': voice},
+  );
+
+  /// Asks for the fixed sample sentence of one voice; the sound arrives
+  /// as ordinary `read_aloud.audio` events for [requestId] on the open
+  /// connection, and `cancel` stops it.
+  void sample(
+    String requestId, {
+    required String providerId,
+    required String model,
+    required String voice,
+    required String language,
+  }) => _send('read_aloud.sample', {
+    'request_id': requestId,
+    'provider_id': providerId,
+    'model': model,
+    'voice': voice,
+    'language': language,
+  });
 
   void speak(String requestId, String text) =>
       _send('read_aloud.speak', {'request_id': requestId, 'text': text, 'voice': _voice});

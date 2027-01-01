@@ -278,6 +278,9 @@ void main() {
       expect(gemini['provider_id'], _geminiId);
       expect(gemini['name'], 'Gemini');
       expect(gemini['voice_count'], 30);
+      expect(gemini['default_model'], kGeminiFlashLiteTtsModel);
+      expect(gemini['default_voice'], 'Kore');
+      expect(localModel['default_voice'], 'male');
       expect(gemini.containsKey('template_id'), isFalse);
       expect(gemini.containsKey('ready'), isFalse);
       expect((gemini['models'] as List).map((m) => m['id']), [
@@ -406,7 +409,12 @@ void main() {
         expect(voices.first['id'], 'Zephyr');
         expect(voices.first['name'], 'Zephyr');
         expect(voices.first.containsKey('language'), isFalse);
-        expect(voices.first.containsKey('gender'), isFalse);
+        expect(voices.first['gender'], 'female');
+        expect(voices.singleWhere((v) => v['id'] == 'Puck')['gender'], 'male');
+        expect(
+          voices.every((v) => v['gender'] == 'male' || v['gender'] == 'female'),
+          isTrue,
+        );
       },
     );
 

@@ -1,2 +1,3 @@
 # git apply matches against the exact LF bytes fetched from upstream.
 windows_frontend.patch text eol=lf
+windows_espeak_has_include_next.patch text eol=lf

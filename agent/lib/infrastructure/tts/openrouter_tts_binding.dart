@@ -126,8 +126,8 @@ final Map<String, List<CloudTtsVoice>> _openRouterModelVoices = {
 };
 
 List<CloudTtsVoice> _openRouterGeminiVoices(List<String> languages) => [
-  for (final name in _geminiVoiceNames)
-    (id: name, name: name, languages: languages, gender: null),
+  for (final voice in _geminiVoiceGenders.entries)
+    (id: voice.key, name: voice.key, languages: languages, gender: voice.value),
 ];
 
 List<CloudTtsVoice> _openRouterMaiVoices(String modelSuffix) => [

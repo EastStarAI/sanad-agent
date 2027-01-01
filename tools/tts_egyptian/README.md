@@ -133,6 +133,15 @@ commit is claimed for their bytes.
 The build fails on any digest mismatch and on a built `arz_dict` whose sha256
 is not the recorded `eb56dfe1…9eb8`.
 
+`windows_espeak_has_include_next.patch` (GPL-3.0-only, like the rest of the
+helper source) is applied to the unpacked pinned espeak-ng fork source before
+CMake on Windows: the compat shims `src/include/compat/{endian,getopt,unistd}.h`
+give compilers without `__has_include_next` (the MSVC of the `windows-2025`
+runner, which rejects it with C7780/C1017) a fallback that evaluates to 0, so
+`endian.h` takes its `_WIN32` branch and `getopt.h` keeps the declarations
+`src/compat/getopt.c` implements. A compiler that has the directive is
+unaffected; the pinned archive and its SHA-256 stay as they are.
+
 `windows_frontend.patch` (GPL-3.0-only, under this folder like the rest of the
 helper source) is applied to the pinned `code/arz_frontend/phonemize.py` after
 its upstream bytes are checked against the pin: it selects `src/espeak-ng.exe`

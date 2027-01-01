@@ -19,6 +19,7 @@ import 'package:sanad_client/features/devices/presentation/state/device_command_
 import 'package:sanad_client/features/auth/domain/auth_repository.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_audio_capture.dart';
@@ -26,6 +27,8 @@ import 'package:sanad_client/features/dictation/domain/dictation_transport_resol
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/voice/domain/services/voice_stream_service.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
+import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
+import 'package:sanad_client/utils/phone_audio_handoff.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/features/notifications/application/notification_platform_readiness.dart';
@@ -35,6 +38,9 @@ import 'package:sanad_client/features/notifications/data/notification_preference
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
 import 'package:sanad_client/features/notifications/presentation/bloc/notification_settings_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_player.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
 import 'package:sanad_client/features/client_cli/presentation/bloc/client_cli_cubit.dart';
 import 'package:sanad_client/features/client_cli/domain/client_cli_platform.dart';
 import 'package:sanad_client/features/client_cli/data/client_cli_approval_coordinator.dart';
@@ -183,6 +189,24 @@ class AppProviders extends StatelessWidget {
         BlocProvider(
           create: (_) => getIt<ProviderUsageCubit>(),
         ),
+        // One app-scoped read-aloud owner: the conversation scope drives
+        // readings through it and the Models page samples voices through
+        // the same cubit and player, so a sample can never open a second
+        // output beside a reply being read.
+        BlocProvider(
+          create: (context) {
+            final voice = context.read<VoiceStreamCubit>();
+            final session = PhoneReadAloudSession();
+            late final ReadAloudCubit cubit;
+            cubit = ReadAloudCubit(
+              client: ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
+              player: ReadAloudPlayer(session: session, onHandoff: () => cubit.stop()),
+              session: session,
+              microphoneBusy: () => voice.state.isSessionActive || PhoneAudioHandoff.shared.dictating,
+            );
+            return cubit;
+          },
+        ),
         // Client CLI is desktop-only; remote-only platforms never resolve its
         // host, so they must not mount its settings cubit either.
         if (ClientCliPlatform.isSupported)
@@ -214,7 +238,20 @@ class AppProviders extends StatelessWidget {
             create: (_) => RightPanelController(),
           ),
         ],
-        child: ToastificationWrapper(child: child),
+        child: MultiBlocListener(
+          listeners: [
+            BlocListener<AuthCubit, AuthState>(
+              listenWhen: (before, after) =>
+                  before is AuthAuthenticated && (after is! AuthAuthenticated || before.userId != after.userId),
+              listener: (context, _) => context.read<ReadAloudCubit>().stop(),
+            ),
+            BlocListener<VoiceStreamCubit, VoiceStreamState>(
+              listenWhen: (before, after) => !before.isSessionActive && after.isSessionActive,
+              listener: (context, _) => context.read<ReadAloudCubit>().stopSample(),
+            ),
+          ],
+          child: ToastificationWrapper(child: child),
+        ),
       ),
     );
   }

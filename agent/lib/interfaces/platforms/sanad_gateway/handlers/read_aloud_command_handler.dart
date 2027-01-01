@@ -190,6 +190,8 @@ class ReadAloudCommandHandler {
           providers.add({
             'provider_id': instance.id,
             'name': instance.displayName,
+            'default_model': binding.defaultModel,
+            'default_voice': binding.defaultVoice,
             'models': [
               for (final model in binding.models)
                 {'id': model.id, 'name': model.name},
@@ -203,6 +205,7 @@ class ReadAloudCommandHandler {
           {
             'id': kLocalReadAloudModelId,
             'name': kLocalReadAloudModelName,
+            'default_voice': TtsVoice.male.name,
             'installed': _localInstalled?.call() ?? false,
             'download_bytes': currentTtsVoicePackage()?.packedBytes ?? 0,
             if (_installs.state case final state?)

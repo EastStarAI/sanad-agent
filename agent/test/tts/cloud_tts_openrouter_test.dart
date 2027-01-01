@@ -218,9 +218,8 @@ void main() {
           'en',
         ]);
         expect(
-          gemini38.every((voice) => voice.gender == null),
-          isTrue,
-          reason: 'the list states no gender',
+          gemini38.singleWhere((voice) => voice.id == 'Kore').gender,
+          'female',
         );
 
         final gemini25 = await binding.voices(
@@ -228,9 +227,14 @@ void main() {
         );
         expect(gemini25, hasLength(30));
         expect(gemini25.first.languages, isEmpty);
+        expect(
+          gemini25.singleWhere((voice) => voice.id == 'Puck').gender,
+          'male',
+        );
 
         final mai = await binding.voices(model: _maiModel);
         expect(mai, hasLength(97));
+        expect(mai.every((voice) => voice.gender == null), isTrue);
         final us = mai.firstWhere((voice) => voice.id == _maiVoice);
         expect(us.languages, containsAll(['en-US', 'en']));
         expect(

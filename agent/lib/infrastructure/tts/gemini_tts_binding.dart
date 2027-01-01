@@ -8,8 +8,7 @@ part of 'cloud_tts_bindings.dart';
 /// answer; `error` refuses it). The offline fixture
 /// `agent/test/tts/fixtures/gemini_sse_stream.txt` holds that shape; no live
 /// request was made. The language table lists Egyptian Arabic for both
-/// `gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts`; the prebuilt voice
-/// table states no gender.
+/// `gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts`.
 
 /// Template id of the Gemini connection.
 const String kGeminiTemplateId = 'gemini';
@@ -28,39 +27,39 @@ const int kGeminiTtsMaxCharacters = 2000;
 /// page states them per model, not per voice.
 const List<String> _geminiLanguages = ['ar-EG', 'ar', 'en'];
 
-/// The 30 prebuilt Gemini voices named on the speech-generation page.
-const List<String> _geminiVoiceNames = [
-  'Zephyr',
-  'Puck',
-  'Charon',
-  'Kore',
-  'Fenrir',
-  'Leda',
-  'Orus',
-  'Aoede',
-  'Callirrhoe',
-  'Autonoe',
-  'Enceladus',
-  'Iapetus',
-  'Umbriel',
-  'Algieba',
-  'Despina',
-  'Erinome',
-  'Algenib',
-  'Rasalgethi',
-  'Laomedeia',
-  'Achernar',
-  'Alnilam',
-  'Schedar',
-  'Gacrux',
-  'Pulcherrima',
-  'Achird',
-  'Zubenelgenubi',
-  'Vindemiatrix',
-  'Sadachbia',
-  'Sadaltager',
-  'Sulafat',
-];
+/// The 30 prebuilt names, with gender from the Chirp 3: HD voice-options table.
+const Map<String, String> _geminiVoiceGenders = {
+  'Zephyr': 'female',
+  'Puck': 'male',
+  'Charon': 'male',
+  'Kore': 'female',
+  'Fenrir': 'male',
+  'Leda': 'female',
+  'Orus': 'male',
+  'Aoede': 'female',
+  'Callirrhoe': 'female',
+  'Autonoe': 'female',
+  'Enceladus': 'male',
+  'Iapetus': 'male',
+  'Umbriel': 'male',
+  'Algieba': 'male',
+  'Despina': 'female',
+  'Erinome': 'female',
+  'Algenib': 'male',
+  'Rasalgethi': 'male',
+  'Laomedeia': 'female',
+  'Achernar': 'female',
+  'Alnilam': 'male',
+  'Schedar': 'male',
+  'Gacrux': 'female',
+  'Pulcherrima': 'female',
+  'Achird': 'male',
+  'Zubenelgenubi': 'male',
+  'Vindemiatrix': 'female',
+  'Sadachbia': 'male',
+  'Sadaltager': 'male',
+  'Sulafat': 'female',
+};
 
 class _GeminiTtsBinding implements CloudTtsBinding {
   static const List<CloudTtsModel> _models = [
@@ -69,8 +68,13 @@ class _GeminiTtsBinding implements CloudTtsBinding {
   ];
 
   static final List<CloudTtsVoice> _voices = [
-    for (final name in _geminiVoiceNames)
-      (id: name, name: name, languages: _geminiLanguages, gender: null),
+    for (final voice in _geminiVoiceGenders.entries)
+      (
+        id: voice.key,
+        name: voice.key,
+        languages: _geminiLanguages,
+        gender: voice.value,
+      ),
   ];
 
   @override
