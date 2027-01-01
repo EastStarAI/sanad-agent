@@ -235,10 +235,15 @@ class ProviderInstanceVerifier {
         return _verifySearchOnly(instance);
       }
       // Task 1383: a voice-only template (ElevenLabs, Cartesia) proves its
-      // bound key with the binding's own cheap authenticated GET.
+      // bound key with the binding's own cheap authenticated GET. A template
+      // that also declares transcription (Deepgram, task 1394) keeps its
+      // transcription key check on the instance's own base.
       final voiceBinding = boundCloudTtsBinding(instance.templateId);
       if (voiceBinding != null &&
-          instance.template!.abilities.contains(ProviderAbility.readAloud)) {
+          instance.template!.abilities.contains(ProviderAbility.readAloud) &&
+          !instance.template!.abilities.contains(
+            ProviderAbility.transcription,
+          )) {
         return _verifyReadAloudOnly(instance, voiceBinding);
       }
       return _verifyTranscriptionOnly(instance);

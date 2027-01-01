@@ -103,6 +103,9 @@ class _ElevenLabsTtsBinding implements CloudTtsBinding {
   bool get requiresCompleteHttpFrame => true;
 
   @override
+  bool acceptsLanguage({required String voice, required String text}) => true;
+
+  @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,

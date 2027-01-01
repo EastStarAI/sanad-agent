@@ -234,6 +234,29 @@ void main() {
       }
     });
 
+    test(
+      'Groq and Deepgram add read-aloud beside their existing ability (task 1394)',
+      () {
+        final groq = ProviderRegistry.findByNameOrAlias('groq')!;
+        expect(groq.abilities, [
+          ProviderAbility.chat,
+          ProviderAbility.transcription,
+          ProviderAbility.readAloud,
+        ]);
+        expect(groq.readAloudWire, 'cloud');
+        expect(groq.declaresChat, isTrue);
+
+        final deepgram = ProviderRegistry.findByNameOrAlias('deepgram')!;
+        expect(deepgram.abilities, [
+          ProviderAbility.transcription,
+          ProviderAbility.readAloud,
+        ]);
+        expect(deepgram.readAloudWire, 'cloud');
+        expect(deepgram.declaresChat, isFalse);
+        expect(deepgram.transcriptionWire, 'streaming');
+      },
+    );
+
     test('OpenRouter keeps chat and adds read-aloud on the cloud wire', () {
       // Task 1393 (card 855): the present OpenRouter row reads text aloud.
       final openrouter = ProviderRegistry.findByNameOrAlias('openrouter')!;

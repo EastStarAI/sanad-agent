@@ -109,6 +109,9 @@ class _RawPcmBinding implements CloudTtsBinding {
   bool get requiresCompleteHttpFrame => false;
 
   @override
+  bool acceptsLanguage({required String voice, required String text}) => true;
+
+  @override
   CloudTtsGetSpec keyCheckRequest({required String apiKey}) => CloudTtsGetSpec(
     path: '/key',
     headers: {'authorization': 'Bearer $apiKey'},
@@ -228,7 +231,8 @@ void main() {
       binding.offers(model: kGeminiFlashTtsModel, voice: 'Nobody'),
       isFalse,
     );
-    expect(boundCloudTtsBinding('groq'), isNull);
+    expect(boundCloudTtsBinding('groq'), isNotNull);
+    expect(boundCloudTtsBinding('deepgram'), isNotNull);
     expect(boundCloudTtsBinding(kElevenLabsTemplateId), kElevenLabsTts);
     expect(boundCloudTtsBinding(kCartesiaTemplateId), kCartesiaTts);
   });

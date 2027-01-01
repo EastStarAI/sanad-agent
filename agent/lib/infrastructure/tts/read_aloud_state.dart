@@ -66,9 +66,9 @@ Map<String, dynamic> readAloudStatePayload({
   final reason = switch ((instance, binding)) {
     (null, _) => 'provider_missing',
     (_, null) => 'unsupported_provider',
-    (_, final CloudTtsBinding b) when !b.offers(model: model) => 'unknown_model',
-    (_, final CloudTtsBinding b)
-        when !b.offers(model: model, voice: voice) =>
+    (_, final CloudTtsBinding b) when !b.offers(model: model) =>
+      'unknown_model',
+    (_, final CloudTtsBinding b) when !b.offers(model: model, voice: voice) =>
       'unknown_voice',
     _ => readAloudCloudProblem(providerId: providerId, providers: providers!),
   };

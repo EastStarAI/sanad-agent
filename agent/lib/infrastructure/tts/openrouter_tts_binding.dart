@@ -220,6 +220,9 @@ class _OpenRouterTtsBinding implements CloudTtsBinding {
   /// check. This row declares chat, so the shared verifier proves its key
   /// through its chat discovery instead and never calls this hook.
   @override
+  bool acceptsLanguage({required String voice, required String text}) => true;
+
+  @override
   CloudTtsGetSpec keyCheckRequest({required String apiKey}) => CloudTtsGetSpec(
     path: kOpenRouterKeyCheckPath,
     headers: {'authorization': 'Bearer $apiKey'},

@@ -182,7 +182,11 @@ class ReadAloudCommandHandler {
           if (problem != null) continue;
           final voiceCount = binding.listsAccountVoices
               ? null
-              : (await binding.voices()).length;
+              : {
+                  for (final model in binding.models)
+                    for (final voice in await binding.voices(model: model.id))
+                      voice.id,
+                }.length;
           providers.add({
             'provider_id': instance.id,
             'name': instance.displayName,
@@ -428,6 +432,7 @@ class ReadAloudCommandHandler {
       voices = await binding.voices(
         apiKey: expected.key,
         providerId: providerId,
+        model: model,
         get: _getVoices,
       );
     } on TtsException {

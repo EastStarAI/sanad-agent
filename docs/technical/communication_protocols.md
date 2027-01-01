@@ -388,7 +388,7 @@ for an unknown field type or a missing required field (`invalid_request`).
 - **Exactly one end for each request:**
   - `read_aloud.done` — `{"request_id", "cancelled": true|false}`.
   - `read_aloud.error` — `{"request_id", "code"}` with `not_installed` (the local helper is not installed),
-    `unsupported_language` (the voice found nothing it can read), `reading_active` (a sample asked while a reading of the same Client is live), `missing_key` (the chosen cloud voice has
+    `unsupported_language` (the voice found nothing it can read, or its voice lists no such language, as Deepgram's voices list no Arabic), `reading_active` (a sample asked while a reading of the same Client is live), `missing_key` (the chosen cloud voice has
     no stored connection or key), `limit` (the cloud voice reached its limit: HTTP 429 or a quota refusal),
     or `failed` (everything else, including a text that is empty or too long and an unknown voice). A
     failure never switches to another voice. Sound may have been sent before an error. A Client that does

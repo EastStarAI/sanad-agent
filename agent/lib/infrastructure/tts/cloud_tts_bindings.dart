@@ -10,24 +10,30 @@
 /// This file owns the interface, the registry, and the shared bound-GET and
 /// raw-PCM helpers. Each provider wire lives in its own part file —
 /// `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
-/// `cartesia_tts_binding.dart` and `openrouter_tts_binding.dart` — so adding
-/// a provider does not reopen the other implementations. Official pages were
+/// `cartesia_tts_binding.dart`, `openrouter_tts_binding.dart`,
+/// `groq_tts_binding.dart` and `deepgram_tts_binding.dart` — so adding a
+/// provider does not reopen the other implementations. Official pages were
 /// read 2027-01-01; no live or paid request was made.
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
 import '../stt/cloud_batch_transport.dart' show denyCloudRedirects;
+import '../stt/cloud_transcription_bindings.dart'
+    show kDeepgramTemplateId, kGroqTemplateId;
 import 'tts_engine.dart';
 
 part 'gemini_tts_binding.dart';
 part 'elevenlabs_tts_binding.dart';
 part 'cartesia_tts_binding.dart';
+part 'groq_tts_binding.dart';
+part 'deepgram_tts_binding.dart';
 part 'openrouter_tts_binding.dart';
 
 /// One model a binding offers.
@@ -222,10 +228,13 @@ abstract class CloudTtsBinding {
     DateTime Function()? now,
   });
 
+  /// Whether the binding can admit [text] for [voice] before dispatch.
+  bool acceptsLanguage({required String voice, required String text});
+
   /// One cheap authenticated GET that proves [apiKey] without a paid request.
   CloudTtsGetSpec keyCheckRequest({required String apiKey});
 
-  /// The one request for one sentence; [apiKey] goes only in a header.
+  /// One request for a sentence or part; [apiKey] goes only in a header.
   CloudTtsRequestSpec request({
     required String apiKey,
     required String model,
@@ -236,6 +245,34 @@ abstract class CloudTtsBinding {
   /// A fresh decoder for one answer.
   CloudTtsDecoder decoder();
 }
+
+// Script checks can rule out incompatible text without guessing among
+// languages that share a script. Mixed Arabic/Japanese may contain Latin names.
+final _letter = RegExp(r'\p{L}', unicode: true);
+final _nonLatinLetter = RegExp(
+  r'(?!\p{Script_Extensions=Latin})\p{L}',
+  unicode: true,
+);
+final _nonArabicOrLatinLetter = RegExp(
+  r'(?![\p{Script_Extensions=Arabic}\p{Script_Extensions=Latin}])\p{L}',
+  unicode: true,
+);
+final _nonJapaneseOrLatinLetter = RegExp(
+  r'(?![\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Latin}])\p{L}',
+  unicode: true,
+);
+
+bool _acceptsVoiceScript(String language, String text) => switch (language) {
+  'ar' =>
+    !_letter.hasMatch(text) ||
+        (_nonLatinLetter.hasMatch(text) &&
+            !_nonArabicOrLatinLetter.hasMatch(text)),
+  'ja' =>
+    !_letter.hasMatch(text) ||
+        (_nonLatinLetter.hasMatch(text) &&
+            !_nonJapaneseOrLatinLetter.hasMatch(text)),
+  _ => !_nonLatinLetter.hasMatch(text),
+};
 
 /// One voice id is a short safe token: never a path or query escape.
 final RegExp _cloudVoiceIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
@@ -252,12 +289,20 @@ final CloudTtsBinding kCartesiaTts = _CartesiaTtsBinding();
 /// The OpenRouter binding: its public speech models list, raw PCM 24 kHz.
 final CloudTtsBinding kOpenRouterTts = _OpenRouterTtsBinding();
 
+/// The Groq binding: Orpheus English and Arabic (Saudi), WAV 24 kHz answers.
+final CloudTtsBinding kGroqTts = _GroqTtsBinding();
+
+/// The Deepgram binding: Aura voices, linear16 24 kHz with no container.
+final CloudTtsBinding kDeepgramTts = _DeepgramTtsBinding();
+
 /// Every binding this build offers.
 final List<CloudTtsBinding> kBoundCloudTts = [
   kGeminiTts,
   kElevenLabsTts,
   kCartesiaTts,
   kOpenRouterTts,
+  kGroqTts,
+  kDeepgramTts,
 ];
 
 /// The binding for [templateId], or null when this build binds no such

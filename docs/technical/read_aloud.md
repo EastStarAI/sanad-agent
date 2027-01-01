@@ -219,10 +219,13 @@ the package installer and the Client voice list are later cards.
 - `agent/lib/infrastructure/tts/cloud_tts_bindings.dart`,
   `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
   `cartesia_tts_binding.dart`, `openrouter_tts_binding.dart`,
+  `groq_tts_binding.dart`, `deepgram_tts_binding.dart`,
   `cloud_tts_engine.dart` and
   `read_aloud_source.dart` — the cloud voice binding interface/registry and
   shared helpers, one file per provider wire, its engine, and the stored voice
-  choice; see [Cloud voice: Gemini](#cloud-voice-gemini-task-1374).
+  choice; see [Cloud voice: Gemini](#cloud-voice-gemini-task-1374), [Voice-only
+  providers: ElevenLabs and Cartesia](#voice-only-providers-elevenlabs-and-cartesia-task-1383)
+  and [Cloud voice: Groq and Deepgram](#cloud-voice-groq-and-deepgram-task-1394).
 - `agent/lib/infrastructure/tts/tts_egyptian_config.dart` — the timing and
   boundary constants: idle timeout 2 minutes, ready timeout 60 seconds,
   shutdown timeout 3 seconds, progress timeout 15 seconds, daemon exit-close
@@ -439,23 +442,26 @@ the 30 prebuilt voices are offered.
 interface, the registry, and the shared bound-GET/cache and raw-PCM helpers;
 each provider wire lives in its own part file (`gemini_tts_binding.dart`,
 `elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`,
-`openrouter_tts_binding.dart`), so adding a provider does not reopen the
+`openrouter_tts_binding.dart`, `groq_tts_binding.dart`,
+`deepgram_tts_binding.dart`), so adding a provider does not reopen the
 others. A binding describes one provider only:
 its pinned HTTPS origin,
-one POST request for one sentence (relative path, query, every header with the
+one POST request per sentence or part (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
 24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
 models it offers, its voices (id, name, provider-stated language/accent tokens
 in `languages`, and gender only when the official page states it — the Gemini
-prebuilt voice table states none), and the largest text one request carries
-(2000, the read-aloud sentence bound). Voices are asked with the asynchronous
-`voices(...)`: a fixed catalog (Gemini) answers at once, while a provider that
-keeps voices on the account performs one bounded cached GET (see the voice-only
-section below). The user chooses provider, then model, then voice, like chat;
-the stored choice names all three. Bindings are looked up by provider template
-and checked with `offers(model, voice)`. A further provider is one more
-binding, never a new engine; no resampler, no mp3 decoder, no WAV container
-parser exists here.
+prebuilt voice table states none), the largest text one request carries (2000
+for the read-aloud sentence bound, 200 for Groq's official request limit), and
+`acceptsLanguage`, which refuses a text a voice cannot read before any request
+(Deepgram's Arabic refusal). Voices are asked with the asynchronous
+`voices(...)`: a fixed catalog (Gemini, Groq, Deepgram) answers at once, while
+a provider that keeps voices on the account performs one bounded cached GET
+(see the voice-only section below). The user chooses provider, then model, then
+voice, like chat; the stored choice names all three. Bindings are looked up by
+provider template and checked with `offers(model, voice)`. A further provider
+is one more binding, never a new engine; no resampler and no mp3 decoder exist
+here, and the only container reader is Groq's strict WAV header reader.
 
 The Gemini binding posts JSON to `https://generativelanguage.googleapis.com`
 `/v1beta/interactions` with `x-goog-api-key` and `stream: true`, and decodes
@@ -481,15 +487,21 @@ URL, log or error), and refuses redirects through the shared
 `denyCloudRedirects` helper of `cloud_batch_transport.dart`. An answer is
 successful only with valid non-empty even-length sound **and** the provider's
 own end: an empty answer, metadata only, a cut stream, an unreadable event or a
-refused format is `failed`, and no sentence is ever posted twice. The answer
-has a size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
+refused format is `failed`, with no retry. All parts of a sentence share a
+size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
 (`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
 sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
-the typed `limit`; a missing connection or key is `missing_key`. `cancel(id)`
-closes the HTTP request and the output stream at once, and late sound is
-dropped; the session owner still speaks one sentence at a time, so no batching
-is added. Dart's opt-in non-product HTTP profiler captures request headers and
-body, so it stays off for credentialed voice requests.
+the typed `limit`; a missing connection or key is `missing_key`. A text longer
+than the binding's `maxCharacters` is `failed` before any request unless Groq
+can split it as described below. The Agent refuses a detectable script
+mismatch before any paid call (`unsupported_language`). It does not guess
+which language a sentence uses within a shared script: the selected voice
+still receives it, and the provider may charge for the request even if the
+user stops playback.
+`cancel(id)` closes the HTTP request and the output stream at once, and late
+sound is dropped; the session owner still speaks one sentence at a time, so no
+batching is added. Dart's opt-in non-product HTTP profiler captures request
+headers and body, so it stays off for credentialed voice requests.
 
 ### Stored choice and capability
 
@@ -527,13 +539,14 @@ so no Gateway change is needed.
   (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
   `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
   connection whose template has a cloud voice binding, with `provider_id`,
-  `name`, `models` (`id`, `name`) and `voice_count` (the fixed catalog's count,
-  read locally without network; for a provider whose voices are listed from the
-  account the count is unknown, `null`, because options never asks the
-  account). It reads disk and the provider runtime only, never the network.
+  `name`, `models` (`id`, `name`) and `voice_count` (distinct voice IDs across
+  the fixed catalog's models, counted locally; for a provider whose voices are
+  listed from the account the count is unknown, `null`, because options never
+  asks the account). It reads disk and the provider runtime only, never the network.
 - **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
   connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
-  and `gender` only when the source states it. A fixed catalog answers locally;
+  and `gender` only when the source states it. A fixed catalog answers locally
+  for the requested model;
   an account provider performs the binding's bounded voice-list GET (the only
   command beside select that may await that list). Refusals: `invalid_request`,
   `provider_not_found`, `unsupported_provider`, `unknown_model`, `missing_key`,
@@ -792,3 +805,64 @@ Realtime API model that the deprecations page states **cannot run on
 `/v1/audio/speech`**. The model catalog names no other speech-generation model
 on that endpoint. No OpenAI voice binding is built; the deprecation date and
 this fact are recorded here instead.
+
+## Cloud voice: Groq and Deepgram (task 1394)
+
+The official pages were read on **2027-01-01**:
+
+- <https://console.groq.com/docs/text-to-speech>,
+  <https://console.groq.com/docs/text-to-speech/orpheus>,
+  <https://console.groq.com/docs/model/canopylabs/orpheus-v1-english> and
+  <https://console.groq.com/docs/model/canopylabs/orpheus-arabic-saudi>.
+- <https://developers.deepgram.com/reference/text-to-speech-api>,
+  <https://developers.deepgram.com/docs/tts-models> and
+  <https://developers.deepgram.com/docs/text-to-speech>.
+
+Both providers are connections already used for transcription; the
+`read_aloud` ability (wire `cloud`) is added to their templates beside the
+present abilities (Groq `chat`, `transcription`; Deepgram `transcription`).
+Their verification is unchanged: Groq keeps chat model discovery and Deepgram
+keeps the cheap `GET /v1/projects` on the instance's own base. Only a template
+whose non-chat ability is `read_aloud` alone (ElevenLabs, Cartesia) uses the
+binding's key check. No live or paid request was made; fixtures only.
+
+- **Groq binding** (`agent/lib/infrastructure/tts/groq_tts_binding.dart`):
+  `POST https://api.groq.com/openai/v1/audio/speech` with
+  `Authorization: Bearer` and body `model`, `input`, `voice`,
+  `response_format: "wav"` (the only format the page lists). Models:
+  `canopylabs/orpheus-v1-english` (default; voices `autumn` default, `diana`,
+  `hannah`, `austin`, `daniel`, `troy`) and
+  `canopylabs/orpheus-arabic-saudi` (voices `abdullah`, `fahad`, `sultan`,
+  `lulwa`, `noura`, `aisha`); a voice belongs to its model only. One request
+  carries at most 200 characters. Only WAV is proven, so the answer is read
+  strictly: RIFF/WAVE, a `fmt ` chunk of PCM (format 1), mono, 16-bit, 24 kHz
+  — any other container, channel count, bit depth or sample rate is a clear
+  `failed` before any sound — then the `data` chunk is streamed without a
+  resampler, unknown chunks are skipped with their pad byte, and an unfinished
+  RIFF container (including any trailing chunks) or a chunk outside its
+  declared boundary fails. The offline fixture is
+  `agent/test/tts/fixtures/groq_orpheus.wav`. **Long sentences:** the Agent
+  splits a 201–250 character Client sentence at whitespace into two parts of
+  at most 200 characters. It starts the second POST only after a complete
+  first WAV and HTTP frame. Stop aborts the current POST and prevents any
+  unsent part; an error in either part fails the whole sentence without retry.
+  A sentence without a valid split is refused before the first POST.
+- **Deepgram binding** (`agent/lib/infrastructure/tts/deepgram_tts_binding.dart`):
+  `POST https://api.deepgram.com/v1/speak` with `Authorization: Token`, query
+  `model` (the Aura voice id), `encoding=linear16`, `sample_rate=24000`,
+  `container=none`, and body `{text}` at most 2,000 characters. The models are
+  the two Aura families `aura-2` (default; voice `aura-2-thalia-en` default)
+  and `aura-1`; the fixed catalog lists the 102 voices the page publishes with
+  their provider-stated locale (`en-us`, `en-gb`, `en-au`, `en-ph`, `en-ie`,
+  `es-es`, `es-mx`, `es-co`, `es-419`, `es-ar`, `de-de`, `fr-fr`, `nl-nl`,
+  `it-it`, `ja-jp`), base language token and stated gender. Aura lists no
+  Arabic: the language stands on each voice, and an Arabic sentence is
+  answered `unsupported_language` by the engine before any request (never a
+  paid call). The answer is raw linear16 24 kHz and requires a complete HTTP
+  frame.
+
+Published USD per 1,000 characters (pay as you go, checked 2027-01-01):
+[Groq Orpheus](https://console.groq.com/docs/text-to-speech/orpheus#pricing)
+English **$0.022**, Arabic Saudi **$0.040**;
+[Deepgram Aura](https://deepgram.com/product/text-to-speech) Aura-1 **$0.015**,
+Aura-2 **$0.030**. Volume or contract rates may differ.
